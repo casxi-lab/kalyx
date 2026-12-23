@@ -5,17 +5,22 @@
 //! The fields of each kind implement [`AnswerFields`], and this module chooses
 //! among them. The encoder reads what it wrote once, so both sides make the same
 //! checks in the same order.
+//!
+//! A relation has functions of its own, since its completeness stands in front
+//! of the length and its residual is compared with the payload.
 
+use crate::real_sets::RealRelation;
 use crate::value::{KindDescriptor, Value};
-use crate::{Context, LimitField, LimitScope, Result};
+use crate::{Completeness, Context, LimitField, LimitScope, Result};
 
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
+use super::codes::{completeness_code, completeness_from_code};
 use super::fields::{AnswerFields, CostMeter, FieldReader};
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
 use super::payload::{LEAST_COST, settled};
 use super::reader::Reader;
 use super::root_lists::{ComplexRootFields, RealRootFields};
-use super::sets::SetFields;
+use super::sets::{SetFields, join_relation, read_relation, write_relation};
 use super::writer::Writer;
 
 /// One of the results of the algebra, the lists of roots, the sets and the
@@ -32,6 +37,7 @@ pub(super) enum AnswerKind {
     FlatFactorization,
     ComplexRoots,
     RealSet,
+    Relation,
 }
 
 // ---------------------------------------------------------------------------
@@ -63,6 +69,7 @@ pub(super) fn write_answer(
         AnswerKind::FlatFactorization => payload_of::<FlatFactorFields>(value, context),
         AnswerKind::ComplexRoots => payload_of::<ComplexRootFields>(value, context),
         AnswerKind::RealSet => payload_of::<SetFields>(value, context),
+        AnswerKind::Relation => relation_payload(value, context),
     }
 }
 
@@ -77,6 +84,28 @@ fn payload_of<F: AnswerFields>(value: &Value, context: &mut Context) -> Result<O
     context.charge(payload.len() as u64)?;
     read_fields::<F>(&payload, context)?;
     Ok(Some(payload))
+}
+
+/// The payload of a value that is a relation.
+fn relation_payload(value: &Value, context: &mut Context) -> Result<Option<Vec<u8>>> {
+    let Some(relation) = value.downcast_atom::<RealRelation>() else {
+        return Ok(None);
+    };
+    let mut writer = Writer::payload();
+    write_relation(relation, &mut writer, context)?;
+    let payload = writer.into_bytes();
+    context.charge(payload.len() as u64)?;
+    read_relation(started(&payload, context)?, context)?;
+    Ok(Some(payload))
+}
+
+/// The codes that `value` writes in front of the length: the completeness of a
+/// relation.
+pub(super) fn answer_codes(value: &Value) -> Vec<u8> {
+    match value.downcast_atom::<RealRelation>() {
+        Some(relation) => vec![completeness_code(relation.completeness())],
+        None => Vec::new(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +126,10 @@ pub(super) fn read_answer(
     reader: &mut Reader<'_>,
     context: &mut Context,
 ) -> Result<Option<Value>> {
+    let completeness = match kind {
+        AnswerKind::Relation => completeness_from_code(reader.byte()?)?,
+        _ => Completeness::Complete,
+    };
     let length = reader.size(LimitField::InputBytes, context)?;
     let payload = reader.take(length)?;
     match kind {
@@ -116,6 +149,7 @@ pub(super) fn read_answer(
         }
         AnswerKind::ComplexRoots => read_value::<ComplexRootFields>(payload, descriptor, context),
         AnswerKind::RealSet => read_value::<SetFields>(payload, descriptor, context),
+        AnswerKind::Relation => read_relation_value(completeness, payload, descriptor, context),
     }
 }
 
@@ -148,4 +182,32 @@ pub(super) fn started<'a>(payload: &'a [u8], context: &Context) -> Result<FieldR
         reader: Reader::new(payload),
         meter: CostMeter::comparing(),
     })
+}
+
+/// The relation with this `completeness` whose payload is `payload`.
+fn read_relation_value(
+    completeness: Completeness,
+    payload: &[u8],
+    descriptor: KindDescriptor,
+    context: &mut Context,
+) -> Result<Option<Value>> {
+    let fields = read_relation(started(payload, context)?, context)?;
+    let joined = join_relation(&fields, completeness, payload, context);
+    let Some(Some(relation)) = settled(joined)? else {
+        return Ok(None);
+    };
+    let is_consistent = is_consistent(&relation);
+    let value = Value::from_atom(descriptor, relation, context)?;
+    Ok(if is_consistent { Some(value) } else { None })
+}
+
+/// Whether the completeness of `relation` agrees with its other fields: it is
+/// `Complete` exactly without a residual, and `Unsolved` only without a known
+/// solution.
+fn is_consistent(relation: &RealRelation) -> bool {
+    match relation.completeness() {
+        Completeness::Complete => relation.residual().is_none(),
+        Completeness::PartialWithResidual => relation.residual().is_some(),
+        Completeness::Unsolved => relation.residual().is_some() && relation.solutions().is_empty(),
+    }
 }

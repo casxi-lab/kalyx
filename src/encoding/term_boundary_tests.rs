@@ -38,7 +38,7 @@ use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::numerical::{Precision, RoundedReal};
 use crate::real_roots::{ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots};
-use crate::real_sets::RealSet;
+use crate::real_sets::{RealRelation, RealSet};
 use crate::term::{Relation, TermPart};
 use crate::test_support::{Sequence, case};
 use crate::value::{AtomPayload, BaseScalarRing, find_kind};
@@ -307,6 +307,14 @@ fn a_difference_of_squares_round_trips_on_a_two_mebibyte_stack() {
 }
 
 #[test]
+fn a_relation_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let value = built("relation", false);
+    for needs in check_entries(&value) {
+        assert_eq!(need(&needs, LimitField::Depth), 3);
+    }
+}
+
+#[test]
 fn a_sum_of_the_largest_depth_needs_exactly_its_resources() {
     let value = value_of("sum", deep_sum(12));
     for needs in check_entries(&value) {
@@ -556,6 +564,7 @@ fn cost_of_payload(value: &Value) -> Storage {
         of::<MultivariateDivision>(value),
         of::<RealRoots>(value),
         of::<RealSet>(value),
+        of::<RealRelation>(value),
     ];
     costs.into_iter().flatten().next().unwrap()
 }
@@ -866,7 +875,8 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         | "multivariate-polynomial"
         | "multivariate-division"
         | "roots"
-        | "real-set" => answer_tests::random_value(name, random),
+        | "real-set"
+        | "relation" => answer_tests::random_value(name, random),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
             numeric_tests::random_value(name, random)
         }

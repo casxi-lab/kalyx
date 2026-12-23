@@ -6,11 +6,11 @@
 //! [`term_boundary_tests`](super::term_boundary_tests) cover these kinds too.
 
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
-use super::answers::read_fields;
+use super::answers::{read_fields, started};
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
 use super::root_lists::{ComplexRootFields, RealRootFields};
-use super::sets::SetFields;
-use super::term_tests::{check_round_trip, hex, real_root, value_of};
+use super::sets::{SetFields, read_relation};
+use super::term_tests::{check_round_trip, hex, ordered, real_root, value_of};
 use super::tests::{
     assert_rejected, assert_same, context_with, decoded, default_context, encoded, exceeded_field,
     fault,
@@ -27,7 +27,8 @@ use crate::context::Storage;
 use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{RealAlgebraic, isolate_complex_roots, isolate_real_roots};
-use crate::real_sets::{Endpoint, RealSet};
+use crate::real_sets::{Endpoint, RealSet, solve_condition};
+use crate::term::Relation;
 use crate::test_support::Sequence;
 use crate::{Limits, Settled, parse};
 
@@ -192,6 +193,25 @@ fn union(first: &RealSet, second: &RealSet) -> RealSet {
 
 const ABOVE_ALL: (Endpoint, bool) = (Endpoint::PositiveInfinity, false);
 
+/// The solution in `x` of the disjunction of these comparisons with 0.
+fn solved(comparisons: &[(&str, Relation)], reversed: bool) -> Value {
+    let context = &mut default_context();
+    let zero = parse("0", context).unwrap();
+    let operands: Vec<Term> = comparisons
+        .iter()
+        .map(|(left, relation)| {
+            let context = &mut default_context();
+            let left = parse(left, context).unwrap();
+            Term::comparison(*relation, &left, &zero, context).unwrap()
+        })
+        .collect();
+    let condition = Term::or(&ordered(&operands, reversed), context).unwrap();
+    value_of(
+        "relation",
+        solve_condition(&condition, "x", context).unwrap(),
+    )
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -258,6 +278,10 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             };
             value_of(name, set)
         }
+        "relation" => {
+            let comparisons = [("x - 1", Relation::Gt), ("sin(x)", Relation::Gt)];
+            solved(&comparisons, reversed)
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -289,6 +313,7 @@ pub(super) fn edges() -> Vec<Value> {
         division(&flat("3"), &["x"]),
         real_roots("3"),
         value_of("real-set", RealSet::empty(&mut default_context()).unwrap()),
+        solved(&[("x^2", Relation::Lt)], false),
     ]
 }
 
@@ -336,6 +361,11 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             );
             let root = Endpoint::Finite(real_root(&[(3, 1), (1, 1), (0, c)], 0));
             value_of(name, union(&first, &interval((root, b > 0), ABOVE_ALL)))
+        }
+        "relation" => {
+            let first = format!("(x - ({a}))*(x - {positive} - 5)");
+            let second = format!("sin(x) + ({c})");
+            solved(&[(&first, Relation::Lt), (&second, Relation::Gt)], false)
         }
         _ => panic!("no value of the kind {name}"),
     }
@@ -454,6 +484,9 @@ fn flat_factor_list(leading: i64, factors: &[(u64, &[FlatTerm<'_>])]) -> Vec<u8>
 /// and does not validate them again.
 fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
     let mut reader = Reader::new(&bytes[2..]);
+    if bytes[1] == 0x14 {
+        reader.byte()?;
+    }
     let length = reader.size(LimitField::InputBytes, context)?;
     let payload = reader.take(length)?;
     match bytes[1] {
@@ -467,6 +500,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         0x13 => read_fields::<SetFields>(payload, context).map(drop),
+        0x14 => read_relation(started(payload, context)?, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
     }
 }
@@ -589,6 +623,12 @@ fn examples() -> Vec<Example> {
             "01 13 20 FF 02 FF 02 01 FF FF FF 01 01 FF 01 FF FF 01 01 FF 01 FF FF 01 01 FF 01 FF \
              FF 01 02 FF 01 FF FF 03",
             Some((13, 55)),
+        ),
+        (
+            solved(&[("x", Relation::Gt), ("sin(x)", Relation::Gt)], false),
+            "01 14 31 24 FF 01 FF 78 01 FF 01 01 FF FF FF 03 01 FF 00 03 01 22 02 04 1C 03 FF 73 \
+             69 6E 01 FF 1B 01 FF 78 17 00 FF 01 FF",
+            Some((15, 66)),
         ),
     ]
 }
@@ -739,6 +779,13 @@ fn rejected_examples() -> Vec<RejectedExample> {
             defaults.with_max_nodes(3),
             None,
         ),
+        (
+            "01 14 30 24 FF 01 FF 78 01 FF 01 01 FF FF FF 03 01 FF 00 03 01 22 02 04 1C 03 FF 73 \
+             69 6E 01 FF 1B 01 FF 78 17 00 FF 01 FF",
+            defaults,
+            None,
+        ),
+        ("01 14 30 09 FF 01 FF 78 01 FF 00 03 FF 00", defaults, None),
     ]
 }
 
@@ -822,6 +869,17 @@ fn a_reserved_name_is_rejected_before_anything_is_factored() {
                     terms(&[(0, 1), (2, 1)]),
                     uint(1),
                     terms(&[(0, 1), (2, 1)]),
+                ],
+            ),
+            message(
+                &[0x14, 0x30],
+                &[
+                    name.clone(),
+                    uint(0),
+                    uint(1),
+                    vec![0x02],
+                    number(2, &[(0, -2)], 0),
+                    vec![0x03, 0x00],
                 ],
             ),
         ]
@@ -1586,4 +1644,82 @@ fn intervals_that_are_empty_or_not_separate_are_rejected() {
             two((OPEN, integer(1)), (BELOW, vec![])),
         ),
     ]);
+}
+
+/// The condition `sin(x) > 0` and one that its constructor would write as this.
+const RESIDUAL: &str = "22 02 04 1C 03 FF 73 69 6E 01 FF 1B 01 FF 78 17 00 FF 01 FF";
+const DOUBLE_NEGATION: &str =
+    "22 05 22 05 22 02 04 1C 03 FF 73 69 6E 01 FF 1B 01 FF 78 17 00 FF 01 FF";
+
+/// A relation in `x` over all reals with this completeness, these solutions and
+/// the nodes of this residual.
+fn relation(completeness: u8, solutions: &[(u8, Vec<u8>)], residual: Option<&str>) -> Vec<u8> {
+    let residual = match residual {
+        Some(nodes) => [vec![0x01], hex(nodes)].concat(),
+        None => vec![0x00],
+    };
+    let reals = set_fields(&[(BELOW, vec![]), (ABOVE, vec![])]);
+    let fields = [name("x"), set_fields(solutions), reals, residual];
+    message(&[0x14, completeness], &fields)
+}
+
+#[test]
+fn the_completeness_of_a_relation_agrees_with_its_fields() {
+    let [complete, partial, unsolved] = [0x30, 0x31, 0x32];
+    let positive = [(OPEN, integer(0)), (ABOVE, vec![])];
+    assert_accepted(&relation(complete, &positive, None));
+    assert_accepted(&relation(complete, &[], None));
+    assert_accepted(&relation(partial, &positive, Some(RESIDUAL)));
+    assert_accepted(&relation(partial, &[], Some(RESIDUAL)));
+    let value = solved(&[("sin(x)", Relation::Gt)], false);
+    assert_eq!(encoded(&value), relation(unsolved, &[], Some(RESIDUAL)));
+    check_round_trip(&value);
+    assert_rejected_last(&[
+        (
+            "a partial solution without a residual",
+            relation(partial, &positive, None),
+        ),
+        (
+            "an unsolved condition with a solution",
+            relation(unsolved, &positive, Some(RESIDUAL)),
+        ),
+        (
+            "an unsolved condition without a residual",
+            relation(unsolved, &[], None),
+        ),
+        (
+            "a residual that is not canonical",
+            relation(partial, &positive, Some(DOUBLE_NEGATION)),
+        ),
+    ]);
+    assert_rejected_while_reading(&[
+        (
+            "a residual that is no condition",
+            relation(partial, &positive, Some("1B 01 FF 78")),
+        ),
+        (
+            "bytes after the residual",
+            relation(partial, &positive, Some(&format!("{RESIDUAL} 00"))),
+        ),
+    ]);
+    assert_rejected(&relation(0x33, &positive, None), FaultKind::InvalidEncoding);
+}
+
+#[test]
+fn a_relation_is_as_deep_as_its_residual() {
+    let value = solved(&[("sin(x)", Relation::Gt)], false);
+    let bytes = encoded(&value);
+    let limits = |depth| Limits::new().with_max_depth(depth);
+    // A comparison, a call and a symbol.
+    assert_eq!(
+        encode_value(&value, &mut context_with(limits(3))).unwrap(),
+        bytes
+    );
+    decode_value(&bytes, &mut context_with(limits(3))).unwrap();
+    let result = encode_value(&value, &mut context_with(limits(2)));
+    assert_eq!(exceeded_field(result), LimitField::Depth);
+    let result = decode_value(&bytes, &mut context_with(limits(2)));
+    assert_eq!(exceeded_field(result), LimitField::Depth);
+    let without = relation(0x30, &[], None);
+    decode_value(&without, &mut context_with(limits(0))).unwrap();
 }

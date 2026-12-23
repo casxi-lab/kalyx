@@ -75,7 +75,7 @@ use crate::value::{
 };
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
-use answers::{AnswerKind, read_answer, write_answer};
+use answers::{AnswerKind, answer_codes, read_answer, write_answer};
 use codes::{
     StoredClass, VERSION, evidence_code, evidence_from_code, stored_class_from_code, truth_code,
     truth_from_code,
@@ -233,6 +233,7 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x11 => Ok(CoveredKind::Leaf(LeafKind::ComplexNumber)),
         0x12 => Ok(CoveredKind::Answer(AnswerKind::ComplexRoots)),
         0x13 => Ok(CoveredKind::Answer(AnswerKind::RealSet)),
+        0x14 => Ok(CoveredKind::Answer(AnswerKind::Relation)),
         0x15 => Ok(CoveredKind::Structured(StructuredKind::NumberField)),
         0x16 => Ok(CoveredKind::Structured(StructuredKind::FieldElement)),
         NUMBER_SHAPE => Ok(CoveredKind::Number),
@@ -304,7 +305,7 @@ fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Paylo
             }
         }
         CoveredKind::Answer(kind) => match write_answer(kind, value, context)? {
-            Some(bytes) => Payload::Structured(Vec::new(), bytes),
+            Some(bytes) => Payload::Structured(answer_codes(value), bytes),
             None => return Err(foreign_payload()),
         },
     };

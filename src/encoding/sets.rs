@@ -1,18 +1,23 @@
-//! The real sets, the finite unions of intervals.
+//! The real sets, the finite unions of intervals, and the relations that hold
+//! two of them.
 //!
 //! An endpoint is a code and, when it is finite, its number. A number that ends
 //! one interval and begins the next is written twice and validated twice.
+//! The residual of a relation ends its payload and is read with the stack of
+//! nodes of [`payload`](super::payload).
 
 use std::cmp::Ordering;
 
 use crate::context::Storage;
 use crate::real_roots::{RealAlgebraic, RootIdentity};
-use crate::real_sets::{Endpoint, RealInterval, RealSet};
-use crate::{Context, Result};
+use crate::real_sets::{Endpoint, RealInterval, RealRelation, RealSet};
+use crate::term::check_name;
+use crate::{Completeness, Context, Result};
 
 use super::fields::{AnswerFields, FieldReader};
 use super::invalid;
-use super::terms::{read_identity, write_identity};
+use super::payload::{WireNode, read_optional_condition, rebuild, write_optional_condition};
+use super::terms::{read_identity, read_name, write_identity};
 use super::writer::Writer;
 
 const NEGATIVE_INFINITY: u8 = 0x00;
@@ -41,6 +46,15 @@ enum EndpointFields {
     Open(RootIdentity),
     Closed(RootIdentity),
     AboveAll,
+}
+
+/// The fields of a relation after its completeness.
+pub(super) struct RelationFields {
+    variable: String,
+    solutions: SetFields,
+    domain: SetFields,
+    /// The nodes of the residual, none without one.
+    residual: Vec<WireNode>,
 }
 
 // ---------------------------------------------------------------------------
@@ -210,4 +224,76 @@ const fn is_ascending(order: Ordering, admits_equal: bool) -> bool {
         Ordering::Equal => admits_equal,
         Ordering::Greater => false,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Relations
+
+/// Writes the fields of a relation after its completeness.
+///
+/// # Errors
+///
+/// As [`AnswerFields::write`].
+pub(super) fn write_relation(
+    relation: &RealRelation,
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
+    writer.identifier(relation.variable(), context)?;
+    SetFields::write(relation.solutions(), writer, context)?;
+    SetFields::write(relation.domain(), writer, context)?;
+    write_optional_condition(relation.residual().cloned(), writer, context)
+}
+
+/// Reads the fields of a relation after its completeness, which end the payload.
+///
+/// # Errors
+///
+/// As [`AnswerFields::read`].
+pub(super) fn read_relation(
+    mut state: FieldReader<'_>,
+    context: &mut Context,
+) -> Result<RelationFields> {
+    let variable = read_name(&mut state.reader, context)?;
+    state.add(Storage::new(1, variable.len() as u64 + 8), context)?;
+    Ok(RelationFields {
+        solutions: SetFields::read(&mut state, context)?,
+        domain: SetFields::read(&mut state, context)?,
+        residual: read_optional_condition(state, context)?,
+        variable,
+    })
+}
+
+/// The relation with these fields and this `completeness`, or `None` when there
+/// is none. The name is checked first, then the two sets, then the residual,
+/// which was read from `payload`, and last that the solutions lie in the domain.
+/// Whether `completeness` agrees with the fields is left to the caller.
+///
+/// # Errors
+///
+/// As [`AnswerFields::join`].
+pub(super) fn join_relation(
+    fields: &RelationFields,
+    completeness: Completeness,
+    payload: &[u8],
+    context: &mut Context,
+) -> Result<Option<RealRelation>> {
+    let variable = &fields.variable;
+    check_name(variable)?;
+    let Some(solutions) = fields.solutions.join(context)? else {
+        return Ok(None);
+    };
+    let Some(domain) = fields.domain.join(context)? else {
+        return Ok(None);
+    };
+    let Some(mut terms) = rebuild(&fields.residual, payload, context)? else {
+        return Ok(None);
+    };
+    if !solutions.difference(&domain, context)?.is_empty() {
+        return Ok(None);
+    }
+    let residual = terms.pop();
+    let relation =
+        RealRelation::from_parts(variable, solutions, domain, completeness, residual, context)?;
+    Ok(Some(relation))
 }
