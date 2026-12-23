@@ -370,31 +370,37 @@ fn parse_field_element_inner(source: &str, context: &mut Context) -> Result<Fiel
 ///
 /// # Errors
 ///
-/// - `Fault(Syntax)` for input outside `literal_input`, including malformed
-///   strings, tokens that are no key where a key stands, and trailing commas
-///   other than that of `(a,)`;
+/// - `Fault(Syntax)` for input outside `literal_input`, including unknown call
+///   heads, arity mismatches, duplicate binding variables in `substitute`,
+///   malformed strings, tokens that are no key where a key stands, and
+///   trailing commas other than that of `(a,)`;
 /// - `Fault(InvalidBinding)` for a key that the same record or map has
 ///   already;
-/// - `Fault(Unsupported)` for a truth value, a string or a collection that is
-///   an operand or an argument of an expression, and for a reserved name in a
-///   symbol-name slot;
+/// - `Fault(Unsupported)` when the evaluation of an expression reaches a truth
+///   value, a string or a collection, which is no operand or argument of a
+///   term, and for a reserved name in a symbol-name slot. The conditions
+///   `true` and `false` are no such truth values, and a `piecewise` whose
+///   condition is decided evaluates only its chosen branch;
 /// - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact
 ///   argument outside a function's domain, for a `derivative` order that is no
-///   non-negative integer, and for `root` or `croot` when the first argument is
-///   no polynomial of positive degree with rational coefficients or the index
-///   is not that of a root;
-/// - `Fault(UnknownSymbol)` when the first argument of `root` or `croot` has
-///   more than one symbol;
+///   non-negative integer, and for `root` or `croot` when the first argument
+///   is no polynomial of positive degree with rational coefficients or the
+///   index is not that of a root;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of `root` or
+///   `croot` has more than one free symbol, whether it is a polynomial or not;
 /// - `Fault(NonIntegerExponent)` for an exponent that is not an integer
 ///   constant, and `Fault(DivisionByZero)` for a division by zero or a
 ///   negative power of zero;
 /// - `ResourceLimit` naming `max_input_bytes` for the length of `source`,
-///   `max_depth` for its nesting, for a term, and for the containers around a
-///   term and the depth of the term together, `max_nodes` for its syntax nodes,
-///   `max_nodes` and `max_storage_bytes` for a term and for the cost of the
-///   value, `max_integer_bits` for an integer, `max_exponent` for an exponent,
-///   a degree, an order or an index, `max_frames` for factoring the polynomial
-///   of `root` or `croot`, and `max_work` for the charges;
+///   `max_depth` for the depth of its syntax, for a term, and for the
+///   containers around a term and the depth of the term together, `max_nodes`
+///   for its syntax nodes, `max_nodes` and `max_storage_bytes` for a term, for
+///   the computation of a `root` or `croot`, and for the cost of the value,
+///   `max_integer_bits` for an integer, `max_exponent` for an exponent, a
+///   degree, an order or an index, `max_frames` for isolating the roots of the
+///   polynomial of `root` or `croot` or factoring it, or `max_work`. The
+///   computation of a `root` or `croot` can exceed a limit that its text and
+///   its value respect;
 /// - `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
 pub fn parse_literal(source: &str, context: &mut Context) -> Result<Value> {
     let mark = context.mark();

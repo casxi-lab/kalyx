@@ -121,25 +121,29 @@ signatures above unchanged and adding no crate-root re-exports; see
 [planned release 0.3 grammar extensions](#planned-release-03-grammar-extensions).
 
 Crate-internal items of other components that the parser uses:
-`Rational::literal_at` of the exact numbers; the rule of symbol names
-(`starts_name`, `continues_name`, `is_digit`, `character_length`),
-`is_reserved` and `integer_exponent` of the term core; `lookup` and `record`
-of the function registry; `Error::with_default_span` of the errors; and
-`charge_at`, `check_at` and `check_storage_at` of the context, which put the
-parser's span on their errors. The value of a literal is built by
-`Value::from_literal`, crate-internal, in the module of the collection values,
+`Rational::literal_at`, `Integer::magnitude_u64` and `Integer::negated` of the
+exact numbers; the rule of symbol names (`starts_name`, `continues_name`,
+`is_digit`, `character_length`), `is_reserved` and `integer_exponent` of the
+term core; `lookup` and `record` of the function registry;
+`Error::with_default_span` of the errors; and `charge_at`, `check_at`,
+`check_storage_at` and `check_width_at` of the context, which put the parser's
+span on their errors. The value of a literal is built by `Value::from_literal`,
+crate-internal, in the module of the collection values,
 `src/value/collection/literal.rs`, where the stored form of a container is
-visible. In turn, that module uses these crate-internal items of the parser:
-`SyntaxTree`, the tree that it is given; `SyntaxTerms` and `SyntaxElement`,
-which give it each element as a term or as a literal; and `SyntaxLiteral`,
-`SyntaxEntry` and `SyntaxRange`, the literals of the tree, their entries and
-their places. Public items used include the constructors and
-`CondShape`/`Relation` types of `kalyx::term`, `MapKey` of `kalyx::value` for
-the keys of map and record literals, `Assumptions`/`Property` of
-`kalyx::assumptions`, `NumberField`/`Rationals` of `kalyx::coefficient`,
-`PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`, `ComplexAlgebraic`,
-`FieldElement`, `evaluate_algebraic_term` and `number_field_from_polynomial` of
-`kalyx::real_roots`, and `RealSet`/`Endpoint` of `kalyx::real_sets`.
+visible. That module uses `Error::with_default_span`, `charge_at` and
+`check_at` as well, `check_bound_at` of the context, and the items inside the
+collection values that [extractability](#extractability) lists. Of the parser,
+it uses these crate-internal items: `SyntaxTree`, the tree that it is given;
+`SyntaxTerms` and `SyntaxElement`, which give it each element as a term or as a
+literal; and `SyntaxLiteral`, `SyntaxEntry` and `SyntaxRange`, the literals of
+the tree, their entries and their places. Public items used include the
+constructors and `CondShape`/`Relation` types of `kalyx::term`, `MapKey` of
+`kalyx::value` for the keys of map and record literals,
+`Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
+`kalyx::coefficient`, `PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`,
+`ComplexAlgebraic`, `FieldElement`, `evaluate_algebraic_term` and
+`number_field_from_polynomial` of `kalyx::real_roots`, and `RealSet`/`Endpoint`
+of `kalyx::real_sets`.
 
 ## Rules
 
@@ -470,18 +474,20 @@ list holds for the eight entry points:
   the parser, `max_integer_bits` from a literal, the term core,
   `evaluate_algebraic_term`, `RealSet`, `PolynomialRing::expand`,
   `number_field_from_polynomial`, `FieldElement::from_term`, or polynomial
-  expansion and root isolation in `root(p, k)` or `croot(p, k)`, `max_exponent`
-  from an exponent, `rootn` degree, `derivative` order, `root`, `croot`, or
-  `field` index (capped at `u32::MAX`, matching `RealAlgebraic::from_root`,
-  `ComplexAlgebraic::from_root`, and `number_field_from_polynomial`),
-  polynomial-degree expansion in `root(p, k)`, `croot(p, k)`, or `field(p, k)`,
+  expansion, root isolation and factoring in `root(p, k)` or `croot(p, k)`,
+  `max_exponent` from an exponent, `rootn` degree, `derivative` order, `root`,
+  `croot`, or `field` index (capped at `u32::MAX`, matching
+  `RealAlgebraic::from_root`, `ComplexAlgebraic::from_root`, and
+  `number_field_from_polynomial`), the degree of a polynomial in the expansion,
+  root isolation or factoring of `root(p, k)`, `croot(p, k)`, or `field(p, k)`,
   `evaluate_algebraic_term`, or the term core, `max_nodes`, `max_storage_bytes`
   or `max_depth` from the term core, assumption system,
   `evaluate_algebraic_term`, `RealSet`, `PolynomialRing::expand`,
   `number_field_from_polynomial`, `FieldElement::from_term`, or root isolation
-  in `root(p, k)` or `croot(p, k)` (which may report `LimitScope::Temporary`),
-  the same three in `parse_literal` for the value of the literal, `max_nodes`
-  and `max_storage_bytes` with the scope `Value`, `max_frames` from a greatest
+  and factoring in `root(p, k)` or `croot(p, k)` (which may report
+  `LimitScope::Temporary` or `LimitScope::Frame`), the same three in
+  `parse_literal` for the value of the literal, `max_nodes` and
+  `max_storage_bytes` with the scope `Value`, `max_frames` from a greatest
   common divisor of polynomials, which opens one frame at a time, when
   `root(p, k)`, `croot(p, k)`, `evaluate_algebraic_term` or
   `number_field_from_polynomial` isolates the roots of a polynomial of degree 2
@@ -532,16 +538,16 @@ there. Where two rules apply to the same text, reading order decides:
 
 ### Traversal and stack
 
-- **No native recursion.** The lexer reads one token per call with index
-  loops over the bytes; the parser is one loop over its steps, with all open
-  constructs (parentheses, unary minus signs, powers, chains, calls, bindings,
-  comparisons and collection literals) on an explicit stack on the heap whose frames hold copied
-  scalars and owned vectors, never borrowed references; scope reading is one
-  loop over facts; the builder is one loop over an explicit heap stack of
-  build steps (with postorder child-index validation `child < parent`); and the
-  builder of the values of literals is one loop over a heap stack of the open
-  containers. No
-  function of the component calls itself, directly or through another.
+- **No native recursion.** The lexer reads one token per call with loops over
+  the bytes and, in a string literal, the characters of the source; the parser
+  is one loop over its steps, with all open constructs (parentheses, unary
+  minus signs, powers, chains, calls, bindings, comparisons and collection
+  literals) on an explicit stack on the heap whose frames hold copied scalars
+  and owned data, never borrowed references; scope reading is one loop over
+  facts; the builder is one loop over an explicit heap stack of build steps
+  (with postorder child-index validation `child < parent`); and the builder of
+  the values of literals is one loop over a heap stack of the open containers.
+  No function of the component calls itself, directly or through another.
 - **Drop.** The syntax tree is a flat vector with indices and the scope fact
   list is a flat vector, so dropping them does not recurse, terms are
   dropped by the iterative drop of the term core, and a value that is built in
@@ -1565,8 +1571,8 @@ a rewrite; none of its code has been extracted.
   `TRUTH_STORAGE` and `truth_from_bool`, and these items inside the collection
   values: the stored form `Tree` with its `Drop`; the fields of `Text`, `List`,
   `Tuple`, `Record` and `Map`, which `literal.rs` builds directly; and
-  `container`, `text_cost`, `grow`, `sorted_order`, `has_repeated_key`,
-  `Key::logical_bytes` and `is_identifier`.
+  `CostSum`, `container`, `text_cost`, `grow`, `sorted_order`,
+  `has_repeated_key`, `Key::logical_bytes` and `is_identifier`.
 
 ## Current deviations
 
