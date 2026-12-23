@@ -100,6 +100,16 @@
       ],
       "modules": [],
       "budget": 600
+    },
+    {
+      "name": "registry",
+      "components": [
+        "Registry",
+        "RegistryLookup",
+        "RegistryItems"
+      ],
+      "modules": [],
+      "budget": 900
     }
   ]
 }
