@@ -14,7 +14,9 @@ use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::term::Term;
 use crate::value::{List, Map, MapKey, Record, Text, Tuple, Value};
-use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result, Truth};
+use crate::{
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Result, Truth,
+};
 
 /// Limits that no request below reaches.
 fn roomy() -> Limits {
@@ -716,6 +718,45 @@ fn iterator_costs_follow_the_formula_and_each_limit_is_exact() {
     }
 }
 
+/// The cost of the two sides is checked before the cost of the stage is added,
+/// so the error names the limit that the sides exceed; a cost beyond `u64::MAX`
+/// exceeds every limit.
+#[test]
+fn a_zip_names_the_first_limit_that_its_cost_exceeds() {
+    let side = counter(0, 1);
+    let refused = |nodes, bytes| {
+        let limits = roomy().with_max_nodes(nodes).with_max_storage_bytes(bytes);
+        limit_of(&side.zip(&side, &mut tight(limits)).unwrap_err())
+    };
+    // The sides cost (3, 25) each, and the whole iterator (8, 74).
+    assert_eq!(refused(5, 74), LimitField::Nodes);
+    assert_eq!(refused(6, 49), LimitField::StorageBytes);
+    assert_eq!(refused(6, 50), LimitField::Nodes);
+    assert_eq!(refused(8, 73), LimitField::StorageBytes);
+
+    // Both sides count, also when they are one node, so 58 zips of an iterator
+    // with itself cost 41 * 2^58 - 16 bytes beside the envelope.
+    let unlimited = || {
+        let limits = Limits::new()
+            .with_max_nodes(u64::MAX)
+            .with_max_storage_bytes(u64::MAX)
+            .with_max_work(u64::MAX);
+        tight(limits)
+    };
+    let mut iterator = side.clone();
+    for _ in 0..58 {
+        iterator = iterator.zip(&iterator, &mut unlimited()).unwrap();
+    }
+    assert_eq!(
+        iterator.storage(),
+        Storage::new(4 << 58, (41 << 58) - 16 + 8)
+    );
+    let error = iterator.zip(&iterator, &mut unlimited()).unwrap_err();
+    assert_eq!(limit_of(&error), LimitField::StorageBytes);
+    let amount = error.exceeded().unwrap().amount();
+    assert_eq!(amount, LimitAmount::Bound(u64::MAX));
+}
+
 #[test]
 fn a_zip_forecasts_the_side_that_ends_first() {
     let never = IteratorForecast::Never;
@@ -954,7 +995,7 @@ fn equal_iterators_compare_by_their_stored_forms() {
 #[test]
 fn iterators_are_compared_within_their_exact_bounds() {
     type Make = fn() -> IteratorValue;
-    let cases: [(&str, Make, u64); 9] = [
+    let cases: [(&str, Make, u64); 10] = [
         ("a range", || range(-5, 5, 4), 1 + 1 + 3),
         ("a counter", || counter(0, 1), 1 + 1 + 2),
         ("a string", || repeat(&text("é")), 1 + 1 + (1 + 3)),
@@ -997,7 +1038,12 @@ fn iterators_are_compared_within_their_exact_bounds() {
             1 + 1 + (1 + (1 + (1 + 1) + 3) + (1 + (6 + 1) + 3) + 1 + 1),
         ),
         (
-            "a record as an element",
+            "a map",
+            || repeat(&map_of(2, &truth(true))),
+            1 + 1 + (6 + 1) + 3,
+        ),
+        (
+            "a record",
             || repeat(&record_of("ab", &truth(true))),
             1 + 1 + (2 + 1) + (1 + 1) + 1,
         ),
@@ -1214,6 +1260,11 @@ fn parts_held_twice_are_released_with_their_last_holder() {
         ])),
         valued(waiting(twice, twice, &inner)),
     ];
+    // A list with another holder is not searched for the iterators in it.
+    let list = list_of(&[inner.clone()]);
+    assert_eq!(dropped(valued(elements(&list))), 0);
+    drop(list);
+
     let root = Rc::clone(&twice.root);
     let references = Rc::strong_count(&root);
     assert!(references > 2);

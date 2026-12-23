@@ -629,8 +629,10 @@ are planned for release 0.3, and so are the stages `map` and `filter` over
   `FaultKind::InvalidInterval`. The positions of a list and of an enumeration
   count from zero. An enumeration chooses positions and not values, so equal
   elements at two positions are two choices, and it yields its choices in the
-  lexicographic order of their positions: the last position moves first. No text
-  or option selects another convention.
+  lexicographic order of their positions: the last position moves first. The
+  constructors state these rules only in their documentation, so they do not
+  follow
+  [convention 17](../../conventions/public-api.md#17-no-implicit-conventions).
 - **Sharing.** Every stage is a node behind a reference count and never changes.
   A copy of an iterator shares its root, and a `zip` shares the stages of its two
   sides. The storage cost and every charge count a shared part once for each
@@ -638,8 +640,10 @@ are planned for release 0.3, and so are the stages `map` and `filter` over
 - **Construction order.** A constructor checks its arguments, computes the cost
   of its result from the cached costs of its parts, checks the cost by the rules
   of `Context::check_storage` at `LimitScope::Value`, charges it, and only then
-  allocates the result. It computes no element. A failure returns no iterator and
-  leaves the arguments and `Context::retained()` as they were.
+  allocates the result. The error names the limit of the first addition that
+  exceeds one, the nodes before the bytes. A constructor computes no element. A
+  failure returns no iterator and leaves the arguments and `Context::retained()`
+  as they were.
 - **Forecast.** `IteratorValue::forecast` answers how many elements are left:
   `Exact(n)`, `Unknown` or `Never`, where `Never` means that no run ends. The
   number of a range is $\lceil \lvert e - s \rvert / \lvert d \rvert \rceil$
@@ -691,8 +695,8 @@ deadline.
 | `IteratorValue::counter` | the integers from a start in steps, without end | `InvalidInterval` for a step of zero | `zero_steps_and_values_that_are_no_list_are_refused` |
 | `IteratorValue::repeat` | one value, again and again | none | `iterators_are_built_within_their_exact_bounds` |
 | `IteratorValue::list` | the elements of a list, in their order | `Unsupported` for a value that is no list | `zero_steps_and_values_that_are_no_list_are_refused` |
-| `IteratorValue::zip` | the pairs, as tuples, of the elements of two iterators, up to the end of the first one that ends | none | `a_zip_forecasts_the_side_that_ends_first` |
-| `IteratorValue::product` | the tuples of one element of each list, and the empty tuple alone for no list | `Unsupported` for a source that is no list | `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
+| `IteratorValue::zip` | the pairs, as tuples, of the elements of two iterators, up to the end of the first one that ends | none | `a_zip_forecasts_the_side_that_ends_first`, `a_zip_names_the_first_limit_that_its_cost_exceeds` |
+| `IteratorValue::product` | the tuples of one element of each list, and the empty tuple alone for no list | `Unsupported` for a source that is no list | `choices_of_no_positions_are_the_product_without_factors`, `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
 | `IteratorValue::permutations`, `combinations` | the tuples of $k$ elements of a list at distinct positions, or at increasing ones; the empty tuple alone for $k = 0$, and none for a $k$ beyond the length | `Unsupported` for a source that is no list | `choices_of_no_positions_are_the_product_without_factors`, `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
 | `Value::from_iterator` | the value of an iterator, with its cost | none | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
 
