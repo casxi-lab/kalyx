@@ -86,6 +86,7 @@ mod build;
 pub(crate) use build::{build_complex_root, build_real_root};
 mod lexer;
 mod parser;
+mod string;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tree;
