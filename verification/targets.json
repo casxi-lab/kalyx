@@ -444,6 +444,389 @@
           ]
         }
       ]
+    },
+    {
+      "name": "binary64-eft",
+      "state": "planned",
+      "budget": 1800,
+      "module": "Binary64Eft",
+      "feature": null,
+      "description": "The error-free transformations of the binary64 path (src/binary64/error_free.rs: two_sum and two_product) and the integer code on 64-bit patterns (src/binary64.rs: from_bits, to_bits, classification, the sign operations, the comparisons and the neighbours). The integer code refines the pattern functions of Kalyx.Spec.Binary64 on every pattern; the transformations refine Format.twoSum and Format.twoProduct and are exact, under the stated hypotheses on the operations add, sub, mul and fma of the primitive module, which the extraction cuts.",
+      "start_from": [
+        "crate::binary64::error_free::two_sum",
+        "crate::binary64::error_free::two_product",
+        "crate::binary64::classify",
+        "crate::binary64::sign_bit",
+        "crate::binary64::is_nan",
+        "crate::binary64::is_infinite",
+        "crate::binary64::is_finite",
+        "crate::binary64::is_zero",
+        "crate::binary64::negate",
+        "crate::binary64::abs",
+        "crate::binary64::next_up",
+        "crate::binary64::next_down",
+        "crate::binary64::less",
+        "crate::binary64::less_or_equal",
+        "crate::binary64::equal",
+        "crate::binary64::identical",
+        "crate::binary64::Binary64::from_bits",
+        "crate::binary64::Binary64::to_bits"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::binary64::primitive::add",
+          "source": "src/binary64/primitive.rs",
+          "reason": "The hardware rounding to nearest of the sum of its operands, computed with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about two_sum take what the contract (docs/components/binary64/contract.md, FP-R04 and FP-R05) states of the operation as the hypothesis Kalyx.Statements.Binary64.EftCode.DeliversAdd, and PremisesSatisfiable shows that the hypotheses can be met."
+        },
+        {
+          "pattern": "crate::binary64::primitive::sub",
+          "source": "src/binary64/primitive.rs",
+          "reason": "The hardware rounding to nearest of the difference of its operands, computed with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about two_sum take what the contract (docs/components/binary64/contract.md, FP-R04 and FP-R05) states of the operation as the hypothesis Kalyx.Statements.Binary64.EftCode.DeliversSub, and PremisesSatisfiable shows that the hypotheses can be met."
+        },
+        {
+          "pattern": "crate::binary64::primitive::mul",
+          "source": "src/binary64/primitive.rs",
+          "reason": "The hardware rounding to nearest of the product of its operands, computed with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about two_product take what the contract (docs/components/binary64/contract.md, FP-R04 and FP-R05) states of the operation as the hypothesis Kalyx.Statements.Binary64.EftCode.DeliversMul, and PremisesSatisfiable shows that the hypotheses can be met."
+        },
+        {
+          "pattern": "crate::binary64::primitive::fma",
+          "source": "src/binary64/primitive.rs",
+          "reason": "The hardware rounding to nearest of a * b + c, rounded once, computed with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about two_product take what the contract (docs/components/binary64/contract.md, FP-R04 and FP-R05) states of the operation as the hypothesis Kalyx.Statements.Binary64.EftCode.DeliversFma, and PremisesSatisfiable shows that the hypotheses can be met."
+        }
+      ],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/binary64/error_free.rs#two_sum",
+        "src/binary64/error_free.rs#two_product",
+        "src/binary64.rs#Binary64::from_bits",
+        "src/binary64.rs#Binary64::to_bits",
+        "src/binary64.rs#classify",
+        "src/binary64.rs#abs",
+        "src/binary64.rs#less_or_equal",
+        "src/binary64.rs#equal",
+        "src/binary64.rs#identical"
+      ],
+      "unclosed": [
+        "src/binary64.rs#sign_bit",
+        "src/binary64.rs#is_nan",
+        "src/binary64.rs#is_infinite",
+        "src/binary64.rs#is_finite",
+        "src/binary64.rs#is_zero",
+        "src/binary64.rs#negate",
+        "src/binary64.rs#next_up",
+        "src/binary64.rs#next_down",
+        "src/binary64.rs#less",
+        "src/binary64/primitive.rs#add",
+        "src/binary64/primitive.rs#sub",
+        "src/binary64/primitive.rs#mul",
+        "src/binary64/primitive.rs#fma"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Binary64.BitsRefinement",
+        "Kalyx.Proofs.Binary64.EftRefinement",
+        "Kalyx.Proofs.Binary64.EftVectors",
+        "Kalyx.Proofs.Binary64.RoundingBounds"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.Binary64.PremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.EftRefinement.premisesSatisfiable"
+          ]
+        },
+        {
+          "id": "two-sum-refines",
+          "statement": "Kalyx.Statements.Binary64.TwoSumRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines"
+          ]
+        },
+        {
+          "id": "two-product-refines",
+          "statement": "Kalyx.Statements.Binary64.TwoProductRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoProductRefines"
+          ]
+        },
+        {
+          "id": "two-sum-exact",
+          "statement": "Kalyx.Statements.Binary64.TwoSumExactHolds",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoSumExactHolds"
+          ]
+        },
+        {
+          "id": "two-product-exact",
+          "statement": "Kalyx.Statements.Binary64.TwoProductExactHolds",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoProductExactHolds"
+          ]
+        },
+        {
+          "id": "rounding-bounds",
+          "statement": "Kalyx.Statements.Binary64.RoundingBounds",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.RoundingBounds.roundingBounds"
+          ]
+        },
+        {
+          "id": "bit-operations",
+          "statement": "Kalyx.Statements.Binary64.BitOperationsRefine",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine"
+          ]
+        },
+        {
+          "id": "comparisons",
+          "statement": "Kalyx.Statements.Binary64.ComparisonsRefine",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine"
+          ]
+        },
+        {
+          "id": "neighbours",
+          "statement": "Kalyx.Statements.Binary64.NeighboursRefine",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.neighboursRefine"
+          ]
+        },
+        {
+          "id": "eft-vector-witnesses",
+          "statement": "Kalyx.Statements.Binary64.EftVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.EftVectors.eftVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "fma-split",
+          "file": "src/binary64/error_free.rs",
+          "find": "primitive::fma(a, b, negate(product))",
+          "replace": "primitive::add(primitive::fma(a, b, Binary64 { bits: 0 }), negate(product))",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoProductRefines"
+          ]
+        },
+        {
+          "name": "two-sum-wrong-operand",
+          "file": "src/binary64/error_free.rs",
+          "find": "let b_virtual = primitive::sub(sum, a);",
+          "replace": "let b_virtual = primitive::sub(sum, b);",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines"
+          ]
+        },
+        {
+          "name": "two-product-unnegated",
+          "file": "src/binary64/error_free.rs",
+          "find": "primitive::fma(a, b, negate(product))",
+          "replace": "primitive::fma(a, b, product)",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoProductRefines"
+          ]
+        },
+        {
+          "name": "two-sum-reconstructs-from-input-b",
+          "file": "src/binary64/error_free.rs",
+          "find": "let a_virtual = primitive::sub(sum, b_virtual);",
+          "replace": "let a_virtual = primitive::sub(sum, b);",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines"
+          ]
+        },
+        {
+          "name": "two-sum-first-error-reversed",
+          "file": "src/binary64/error_free.rs",
+          "find": "primitive::sub(a, a_virtual)",
+          "replace": "primitive::sub(a_virtual, a)",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines"
+          ]
+        },
+        {
+          "name": "two-sum-second-error-reversed",
+          "file": "src/binary64/error_free.rs",
+          "find": "primitive::sub(b, b_virtual)",
+          "replace": "primitive::sub(b_virtual, b)",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines"
+          ]
+        },
+        {
+          "name": "two-sum-residual-subtracts-parts",
+          "file": "src/binary64/error_free.rs",
+          "find": "let error = primitive::add(primitive::sub(a, a_virtual), primitive::sub(b, b_virtual));",
+          "replace": "let error = primitive::sub(primitive::sub(a, a_virtual), primitive::sub(b, b_virtual));",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoSumRefines"
+          ]
+        },
+        {
+          "name": "two-product-residual-wrong-right-input",
+          "file": "src/binary64/error_free.rs",
+          "find": "primitive::fma(a, b, negate(product))",
+          "replace": "primitive::fma(a, a, negate(product))",
+          "fails": [
+            "Kalyx.Proofs.Binary64.EftRefinement.twoProductRefines"
+          ]
+        },
+        {
+          "name": "bits-constructor-drops-sign",
+          "file": "src/binary64.rs",
+          "find": "        Binary64 { bits }",
+          "replace": "        Binary64 { bits: bits & MAGNITUDE }",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine"
+          ]
+        },
+        {
+          "name": "classify-smallest-normal-as-subnormal",
+          "file": "src/binary64.rs",
+          "find": "else if magnitude < MIN_NORMAL",
+          "replace": "else if magnitude <= MIN_NORMAL",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine"
+          ]
+        },
+        {
+          "name": "absolute-value-keeps-sign",
+          "file": "src/binary64.rs",
+          "find": "bits: a.bits & MAGNITUDE,",
+          "replace": "bits: a.bits,",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine"
+          ]
+        },
+        {
+          "name": "nonnegative-order-rejects-ties",
+          "file": "src/binary64.rs",
+          "find": "        magnitude_a <= magnitude_b",
+          "replace": "        magnitude_a < magnitude_b",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine"
+          ]
+        },
+        {
+          "name": "numerical-equality-splits-signed-zero",
+          "file": "src/binary64.rs",
+          "find": "(a.bits & MAGNITUDE == 0 && b.bits & MAGNITUDE == 0) || a.bits == b.bits",
+          "replace": "a.bits == b.bits",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine"
+          ]
+        },
+        {
+          "name": "identity-compares-nan-payloads",
+          "file": "src/binary64.rs",
+          "find": "(is_nan(a) && is_nan(b)) || a.bits == b.bits",
+          "replace": "a.bits == b.bits",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine"
+          ]
+        },
+        {
+          "name": "successor-skips-first-subnormal",
+          "file": "src/binary64.rs",
+          "find": "return Binary64 { bits: 1 };",
+          "replace": "return Binary64 { bits: 2 };",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.neighboursRefine"
+          ]
+        },
+        {
+          "name": "predecessor-uses-successor",
+          "file": "src/binary64.rs",
+          "find": "negate(next_up(negate(a)))",
+          "replace": "next_up(a)",
+          "fails": [
+            "Kalyx.Proofs.Binary64.BitsRefinement.neighboursRefine"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "binary64-positive-normalization",
+      "state": "planned",
+      "budget": 1800,
+      "module": "Binary64Normalization",
+      "feature": null,
+      "description": "The normalization of positive finite data (src/binary64/normalize.rs: normalize_positive). For every positive finite pattern, subnormal ones included, it returns the mantissa in [1, 2) and the exponent of normalizePositive in Kalyx.Spec.Binary64, whose product is exactly the operand. Its code is integer code and reaches no operation of the primitive module.",
+      "start_from": [
+        "crate::binary64::normalize::normalize_positive"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/binary64/normalize.rs#normalize_positive"
+      ],
+      "unclosed": [
+        "src/binary64.rs#Binary64::from_bits"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Binary64.NormalizeRefinement"
+      ],
+      "obligations": [
+        {
+          "id": "normalize-positive",
+          "statement": "Kalyx.Statements.Binary64.NormalizePositiveRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizePositiveRefines"
+          ]
+        },
+        {
+          "id": "normalization-vector-witnesses",
+          "statement": "Kalyx.Statements.Binary64.NormalizationVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizationVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "normalization-wrong-normal-bias",
+          "file": "src/binary64/normalize.rs",
+          "find": "field as i32 - 1023,",
+          "replace": "field as i32 - 1022,",
+          "fails": [
+            "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizePositiveRefines"
+          ]
+        },
+        {
+          "name": "normalization-wrong-loop-cutoff",
+          "file": "src/binary64/normalize.rs",
+          "find": "let mut exponent = -1022;\n    while significand < (1_u64 << 52) {",
+          "replace": "let mut exponent = -1022;\n    while significand < (1_u64 << 53) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizePositiveRefines"
+          ]
+        },
+        {
+          "name": "normalization-doubles-twice",
+          "file": "src/binary64/normalize.rs",
+          "find": "let mut exponent = -1022;\n    while significand < (1_u64 << 52) {\n        significand <<= 1;",
+          "replace": "let mut exponent = -1022;\n    while significand < (1_u64 << 52) {\n        significand <<= 2;",
+          "fails": [
+            "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizePositiveRefines"
+          ]
+        },
+        {
+          "name": "normalization-loses-normal-binade",
+          "file": "src/binary64/normalize.rs",
+          "find": "Binary64::from_bits(ONE.bits | fraction),\n            field as i32 - 1023,",
+          "replace": "Binary64::from_bits(fraction),\n            field as i32 - 1023,",
+          "fails": [
+            "Kalyx.Proofs.Binary64.NormalizeRefinement.normalizePositiveRefines"
+          ]
+        }
+      ]
     }
   ]
 }
