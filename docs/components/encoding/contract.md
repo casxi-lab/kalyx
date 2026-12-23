@@ -1106,10 +1106,11 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     100 working bits does so under `max_integer_bits` of 64. An input that exceeds
     a limit and otherwise only breaks a
     [condition checked after every limit](#values-that-the-library-can-hold) fails
-    with `ResourceLimit`. Validating a payload again stops at the first part that
-    the library cannot hold. A limit that only a later part would exceed is not
-    reached, so such an input fails with `InvalidEncoding`, under every larger limit
-    too.
+    with `ResourceLimit`. Validating one value of the [first
+    part](#formal-specification-partition) again stops at the first term or number
+    that the library cannot hold. A limit that only the rest of this value would
+    exceed is not reached, so an input with this value alone fails with
+    `InvalidEncoding`, under every larger limit too.
 - **Exact error mapping.** Decoder rejections map strictly to four library
   error outcomes (never panicking and never returning `FaultKind::Internal`):
   - `ErrorKind::ResourceLimit` (with the corresponding `LimitField`): declared
