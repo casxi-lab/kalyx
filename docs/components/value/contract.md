@@ -1532,7 +1532,15 @@ src/value/polynomial.rs
   (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
   planned for tier A3 (implementation proved). Its functions reach atoms and
   keys only through two crate-internal traits, so they contain neither type
-  erasure nor integer arithmetic of keys. The function `check_items`, which
+  erasure nor integer arithmetic of keys. The functions that the planned
+  target reaches charge through the function `charge` of `tree.rs`, which only
+  calls `Context::charge`: two targets may not both reach one external item
+  ([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)),
+  so the target cuts this function in place of the method. The function
+  `take_children` uses `std::mem::replace`, of which the library of the proof
+  tools has a model, in place of `std::mem::take`, of which it has none, and
+  carries `#[expect(clippy::mem_replace_with_default, ..)]` with that reason.
+  The function `check_items`, which
   only the planned session environment will call, carries
   `#[cfg_attr(not(test), expect(dead_code, ..))]` with its reason, which
   changes a lint and not the code: the function is the same in every build.
