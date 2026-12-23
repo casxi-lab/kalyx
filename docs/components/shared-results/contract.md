@@ -213,10 +213,11 @@ value), each variant maps to a fixed lowercase ASCII keyword:
 `QueryAnswer::format_display` formats a query pair as
 `<truth>; evidence: <evidence>` and charges every output byte through
 `Context::charge_output` before allocating. Approximate entries that emit
-`Guarantee` in output lines format the keyword through `guarantee_keyword`
-and charge every output byte before allocating. None of these sub-values has
-an independent input syntax in this release; stable value encoding is planned
-for release 0.3.
+`Guarantee` in output lines format the keyword through `guarantee_keyword` and
+charge every output byte before writing it. None of these sub-values has an
+independent input syntax in this release. Their fixed codes in the
+[stable value encoding](../encoding/contract.md#shared-result-enum-code-ranges)
+are implemented inside the crate; no public operation calls the encoding yet.
 
 ## Requirements
 
