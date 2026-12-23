@@ -2139,9 +2139,13 @@ corrects the rules:
   [`mgcd`](../algebra/contract.md#alg-r12) name `max_work`. The allowed value
   of such an error is the fixed bound and not the value of the field.
 
-Five other statements are not exact, without an effect on a result, on a
+Six other statements are not exact, without an effect on a result, on a
 charge or on a line. A later change corrects them as well:
 
+- [Interface](#interface) names three crate-internal interfaces of other
+  components that this one uses. It uses more, such as `read_tree` of the
+  syntax, `check_name` of the terms and `format_multivariate_ring` of the
+  algebra.
 - [The dispatch table](#the-dispatch-table) says that no other place of the
   library looks an operation up by its name. `kalyx::command::operation` does,
   in the metadata that are built from the table.
@@ -2162,6 +2166,12 @@ charge or on a line. A later change corrects them as well:
   messages of `Internal` in `src/command/numerical.rs` hold the name of the
   operation, also a name of the library. They report a table that does not
   match its signature, which no request reaches.
+
+The same change brings the descriptions up to date that still know only
+`eval`, `expand` and `diff`: the [scope](#scope),
+[step 4](#the-request-and-its-order), and the second
+[testing obligation](#testing-obligations), which says that no operation
+reads a role.
 
 Two rules are not followed everywhere, one by the code and one by the tests:
 
