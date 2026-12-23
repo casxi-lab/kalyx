@@ -222,9 +222,10 @@ the forms, the line format and the rules for invalid lines.
 | 3 | Reading standard input or writing standard output failed, for example because the reader of a pipe closed it. The program stops at once. |
 
 In line mode the status is the highest status of its lines. Diagnostics
-go to standard error, prefixed with `kalyx:`. For a line that is not a request,
-and for an error in a line that has the fifth field, the diagnostic also gives
-the place in the whole line, as `bytes A..B`; the result lines stay the same.
+go to standard error, prefixed with `kalyx:`. A line that is not a request has
+a diagnostic with the place in the whole line, as `bytes A..B`, and so has an
+error with a span in a line that has the fifth field; the result lines stay the
+same.
 
 ## Limitations
 
