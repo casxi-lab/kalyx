@@ -1,15 +1,18 @@
 //! The kalyx command-line program.
 //!
-//! The program runs requests of the command entry: `eval`, `expand` and
-//! `diff`. Given an operation in its arguments, it runs that one request
-//! (argument mode); given no argument, it reads one request from each line
-//! of its standard input (line mode). For every request it creates a fresh
-//! context with the limits of the request, a cancellation flag of its own
-//! and, when `--deadline` gives one, a deadline on the monotonic clock, runs
+//! The program runs requests of the command entry, for every operation of
+//! its dispatch table. Given an operation in its arguments, it runs that one
+//! request (argument mode); given no argument, it reads one request from
+//! each line of its standard input (line mode), whose format has no field
+//! for the operand table yet. For every request it creates a fresh context
+//! with the limits of the request, a cancellation flag of its own and, when
+//! `--deadline` gives one, a deadline on the monotonic clock, runs
 //! [`execute`], and writes the line of the outcome that [`serialize`] gives,
 //! whole, to standard output. It writes results in no other form.
 //! Diagnostics go to standard error, and the exit status says how the run
-//! went.
+//! went. The help lists the operations by the metadata of the dispatch
+//! table, [`operations`], and argument mode checks by it that a request has
+//! every operand that its operation requires.
 //!
 //! `README.md` shows how to run the program; the command-line forms, the
 //! line format and the exit statuses are stated in `docs/semantics.md`.
@@ -19,7 +22,7 @@ use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write, stderr, stdin, stdout};
 use std::process::ExitCode;
 
-use kalyx::command::serialize;
+use kalyx::command::{OperationMeta, RolePresence, operation, operations, serialize};
 use kalyx::context::{CancelFlag, Clock, MonotonicClock};
 use kalyx::{Context, Limits, Outcome, Request, execute};
 
@@ -46,19 +49,20 @@ const LIMIT_FIELDS: usize = 9;
 /// The index of `max_work` among the fields of `Limits`.
 const WORK_FIELD: usize = 0;
 
-/// The usage text, written for `--help` and after a usage error.
+/// The usage text, written after a usage error and, with the list of the
+/// operations after it, for `--help`.
 const USAGE_TEXT: &str = "\
 Usage: kalyx [OPTIONS] OPERATION [VARIABLE] INPUT
        kalyx
        kalyx --version
        kalyx --help
 
-With an operation, runs one request: eval INPUT, expand VARIABLE INPUT or
-diff VARIABLE INPUT. Without arguments, reads one request from each line of
-standard input: OPERATION, VARIABLE, INPUT and optionally LIMITS, separated
-by tabs. LIMITS is - or field=value settings separated by ;, such as
-max_work=1000;max_depth=32, with work as another name of max_work. Writes
-one result line per request to standard output.
+With an operation, such as eval INPUT or diff VARIABLE INPUT, runs that one
+request; the help lists the operations. Without arguments, reads one request
+from each line of standard input: OPERATION, VARIABLE, INPUT and optionally
+LIMITS, separated by tabs. LIMITS is - or field=value settings separated
+by ;, such as max_work=1000;max_depth=32, with work as another name of
+max_work. Writes one result line per request to standard output.
 
 Options, all before the operation; every argument after it is an operand:
   --limits LIMITS      the limits of the request
@@ -70,6 +74,14 @@ Options, all before the operation; every argument after it is an operand:
 
 Exit status: 0 every request gave a value, 1 a request failed, 2 usage
 error, 3 reading standard input or writing standard output failed.
+";
+
+/// The start of the list of the operations in the help.
+const OPERATIONS_TEXT: &str = "
+Operations, each with its operands: VARIABLE and INPUT follow the name, and a
+name in lower case is a role, given with --operand ROLE=TEXT before the
+operation. [role] may be left out, role... is given once or more, and
+[role]... any number of times.
 ";
 
 /// The usage problem of every invalid value of `--work`, a missing one
@@ -86,7 +98,7 @@ const INVALID_DEADLINE: &str = "--deadline needs a whole number and a unit, ns, 
 enum Invocation {
     /// `--version`: write the name and the version of the package.
     Version,
-    /// `--help`: write the usage text.
+    /// `--help`: write the usage text and the list of the operations.
     Help,
     /// No argument: line mode.
     Lines,
@@ -131,7 +143,7 @@ fn main() -> ExitCode {
 fn run(arguments: Vec<OsString>) -> u8 {
     match invocation(arguments) {
         Ok(Invocation::Version) => write_text(&version_text()),
-        Ok(Invocation::Help) => write_text(USAGE_TEXT),
+        Ok(Invocation::Help) => write_text(&help_text(operations())),
         Ok(Invocation::Lines) => run_lines(),
         Ok(Invocation::Single(request, limits, timeout)) => run_single(&request, limits, timeout),
         Err(problem) => {
@@ -149,6 +161,38 @@ fn version_text() -> String {
     let mut text = String::from("kalyx ");
     text.push_str(env!("CARGO_PKG_VERSION"));
     text.push('\n');
+    text
+}
+
+/// The text of `--help`: the usage text, then two lines for each of
+/// `operations`, its name with its operands and its summary.
+fn help_text(operations: &[OperationMeta]) -> String {
+    let mut text = String::from(USAGE_TEXT);
+    text.push_str(OPERATIONS_TEXT);
+    for operation in operations {
+        text.push_str("  ");
+        text.push_str(operation.name());
+        if operation.reads_variable() {
+            text.push_str(" VARIABLE");
+        }
+        if operation.reads_input() {
+            text.push_str(" INPUT");
+        }
+        for role in operation.roles() {
+            let (before, after) = match role.presence() {
+                RolePresence::Optional => (" [", "]"),
+                RolePresence::Repeatable => (" [", "]..."),
+                RolePresence::RequiredRepeatable => (" ", "..."),
+                _ => (" ", ""),
+            };
+            text.push_str(before);
+            text.push_str(role.name());
+            text.push_str(after);
+        }
+        text.push_str("\n      ");
+        text.push_str(operation.summary());
+        text.push('\n');
+    }
     text
 }
 
@@ -173,14 +217,16 @@ fn write_text(text: &str) -> u8 {
 /// option, or gives an option without a valid value or without an operation;
 /// when an option other than `--operand` is repeated, `--work` is given with
 /// a `--limits` that sets the same limit, in either order, or `--var` with a
-/// variable among the operands; or when an operation has no input or more
-/// than two operands.
-fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
+/// variable among the operands; when an operation of the dispatch table has
+/// no input that it reads, or no operand of a role that it requires; when
+/// another operation has no input; or when any has more than two operands
+/// after its name.
+fn invocation(arguments: Vec<OsString>) -> Result<Invocation, String> {
     let mut texts = Vec::with_capacity(arguments.len());
     for argument in arguments {
         match argument.into_string() {
             Ok(text) => texts.push(text),
-            Err(_) => return Err("an argument is not UTF-8"),
+            Err(_) => return Err("an argument is not UTF-8".into()),
         }
     }
     match texts.as_slice() {
@@ -225,11 +271,11 @@ fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
                 let entry = value.and_then(|text| text.split_once('='));
                 let (role, text) = entry.ok_or("--operand needs ROLE=TEXT")?;
                 if role.is_empty() {
-                    return Err("--operand role must not be empty");
+                    return Err("--operand role must not be empty".into());
                 }
                 operands.push((role, text));
             }
-            _ => return Err("unknown option"),
+            _ => return Err("unknown option".into()),
         }
         // Every option above has a value, or the function has returned.
         rest = &after[1..];
@@ -237,7 +283,7 @@ fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
     let (mut limits, sets_work) = limits.unwrap_or((Limits::new(), false));
     if let Some(units) = work {
         if sets_work {
-            return Err("--work and --limits both set the limit max_work");
+            return Err("--work and --limits both set the limit max_work".into());
         }
         limits = limits.with_max_work(units);
     }
@@ -277,26 +323,66 @@ fn nanoseconds(duration: &str) -> Option<u64> {
 
 /// The request of argument mode for `rest`, the operation and its
 /// positional operands, with the variable that `--var` gives and the
-/// `operands` that the options give by role.
+/// `operands` that the options give by role. An operation that the dispatch
+/// table does not hold needs an input and is otherwise left to the command
+/// entry, which rejects it.
 fn single(
     rest: &[String],
     variable: Option<&str>,
     operands: &[(&str, &str)],
-) -> Result<Request, &'static str> {
-    let mut request = match rest {
-        [] => return Err("an option needs an operation"),
-        [_] => return Err("the operation needs an input"),
-        [operation, input] => Request::new(operation, variable.unwrap_or(""), input),
-        [_, _, _] if variable.is_some() => {
-            return Err("--var and an operand before the input both give the variable");
-        }
-        [operation, variable, input] => Request::new(operation, variable, input),
-        _ => return Err("too many arguments: an operation takes a variable and an input"),
+) -> Result<Request, String> {
+    let Some((name, positional)) = rest.split_first() else {
+        return Err("an option needs an operation".into());
     };
+    let known = operation(name);
+    let mut request = match positional {
+        [] if known.is_some_and(|known| !known.reads_input()) => {
+            Request::new(name, variable.unwrap_or(""), "")
+        }
+        [] => return Err("the operation needs an input".into()),
+        [input] => Request::new(name, variable.unwrap_or(""), input),
+        [_, _] if variable.is_some() => {
+            return Err("--var and an operand before the input both give the variable".into());
+        }
+        [variable, input] => Request::new(name, variable, input),
+        _ => {
+            return Err("too many arguments: an operation takes a variable and an input".into());
+        }
+    };
+    if let Some(known) = known {
+        check_roles(known, operands)?;
+    }
     for &(role, text) in operands {
         request = request.with_operand(role, text);
     }
     Ok(request)
+}
+
+/// Checks that `operands` holds each role that `operation` requires.
+///
+/// # Errors
+///
+/// The usage problem that names the missing roles.
+fn check_roles(operation: &OperationMeta, operands: &[(&str, &str)]) -> Result<(), String> {
+    let mut missing = String::new();
+    for role in operation.roles() {
+        let required = matches!(
+            role.presence(),
+            RolePresence::Required | RolePresence::RequiredRepeatable
+        );
+        if required && operands.iter().all(|(given, _)| *given != role.name()) {
+            missing.push(' ');
+            missing.push_str(role.name());
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut problem = String::from("the operation ");
+    problem.push_str(operation.name());
+    problem.push_str(" needs an --operand ROLE=TEXT for each of its roles:");
+    problem.push_str(&missing);
+    Err(problem)
 }
 
 /// The context of one request: its limits, `clock`, a cancellation flag of
@@ -1133,12 +1219,12 @@ mod tests {
         request: Request,
         limits: Limits,
         timeout: Option<u64>,
-    ) -> Result<Invocation, &'static str> {
+    ) -> Result<Invocation, String> {
         Ok(Invocation::Single(Box::new(request), limits, timeout))
     }
 
     /// The problem of the arguments `texts`, `None` when they have none.
-    fn problem_of(texts: &[&str]) -> Option<&'static str> {
+    fn problem_of(texts: &[&str]) -> Option<String> {
         invocation(arguments(texts)).err()
     }
 
@@ -1169,10 +1255,15 @@ mod tests {
                 None
             )
         );
-        // An unknown operation is a request, which the command entry rejects.
+        // An unknown operation is a request, which the command entry rejects,
+        // whatever its operands.
         assert_eq!(
-            invocation(arguments(&["simplify", "x"])),
-            single_request(Request::new("simplify", "", "x"), Limits::new(), None)
+            invocation(arguments(&["--operand", "divisor=1", "unknown", "x"])),
+            single_request(
+                Request::new("unknown", "", "x").with_operand("divisor", "1"),
+                Limits::new(),
+                None
+            )
         );
         // Repeatable `--operand ROLE=TEXT` attaches role operands in order.
         assert_eq!(
@@ -1286,7 +1377,7 @@ mod tests {
 
     #[test]
     fn every_invalid_work_value_reports_one_message() {
-        assert_eq!(problem_of(&["--work"]), Some(INVALID_WORK));
+        assert_eq!(problem_of(&["--work"]).as_deref(), Some(INVALID_WORK));
         for value in [
             "",
             " ",
@@ -1300,7 +1391,7 @@ mod tests {
             "18446744073709551616",
         ] {
             let problem = problem_of(&["--work", value, "eval", "1"]);
-            assert_eq!(problem, Some(INVALID_WORK), "{value}");
+            assert_eq!(problem.as_deref(), Some(INVALID_WORK), "{value}");
         }
     }
 
@@ -1364,7 +1455,10 @@ mod tests {
 
     #[test]
     fn invalid_deadlines_are_rejected() {
-        assert_eq!(problem_of(&["--deadline"]), Some(INVALID_DEADLINE));
+        assert_eq!(
+            problem_of(&["--deadline"]).as_deref(),
+            Some(INVALID_DEADLINE)
+        );
         for duration in [
             "",
             "5",
@@ -1392,7 +1486,7 @@ mod tests {
             "18446744074s",
         ] {
             let problem = problem_of(&["--deadline", duration, "eval", "1"]);
-            assert_eq!(problem, Some(INVALID_DEADLINE), "{duration}");
+            assert_eq!(problem.as_deref(), Some(INVALID_DEADLINE), "{duration}");
         }
     }
 
@@ -1433,6 +1527,8 @@ mod tests {
             &["--deadline", "1s"],
             &["--var", "x"],
             &["--var", "x", "diff"],
+            &["unknown"],
+            &["unknown", "x", "1", "2"],
             // The options that stand alone, beside another argument.
             &["--version", "--help"],
             &["--help", "eval"],
@@ -1442,6 +1538,94 @@ mod tests {
         ] {
             assert!(problem_of(texts).is_some(), "{texts:?}");
         }
+    }
+
+    /// The operations of `table` whose name starts no line of the list of the
+    /// operations in `help`.
+    fn unlisted(help: &str, table: &[OperationMeta]) -> Vec<&'static str> {
+        let (_, list) = help.split_once(OPERATIONS_TEXT).unwrap();
+        let listed: Vec<&str> = list
+            .lines()
+            .filter_map(|line| line.strip_prefix("  "))
+            .filter(|line| !line.starts_with(' '))
+            .map(|line| line.split(' ').next().unwrap())
+            .collect();
+        table
+            .iter()
+            .map(OperationMeta::name)
+            .filter(|name| !listed.contains(name))
+            .collect()
+    }
+
+    #[test]
+    fn the_help_lists_every_operation_of_the_dispatch_table() {
+        let help = help_text(operations());
+        assert!(help.starts_with(USAGE_TEXT));
+        assert!(unlisted(&help, operations()).is_empty());
+        let (_, list) = help.split_once(OPERATIONS_TEXT).unwrap();
+        assert_eq!(list.lines().count(), 2 * operations().len());
+        for operation in operations() {
+            assert!(
+                list.contains(&format!("\n      {}\n", operation.summary())),
+                "{}",
+                operation.name()
+            );
+        }
+        // One operation for each way to read the variable and the input and
+        // for each presence of a role.
+        for line in [
+            "eval INPUT",
+            "diff VARIABLE INPUT",
+            "poly-ring variables monomial_order",
+            "count-roots VARIABLE INPUT [lower] [upper]",
+            "mdiv INPUT variables monomial_order [divisor]...",
+            "subs INPUT binding...",
+        ] {
+            assert!(list.contains(&format!("  {line}\n")), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_help_without_a_registered_operation_fails_the_check() {
+        for index in 0..operations().len() {
+            let mut table = operations().to_vec();
+            let removed = table.remove(index);
+            assert_eq!(unlisted(&help_text(&table), operations()), [removed.name()]);
+        }
+    }
+
+    #[test]
+    fn every_required_role_is_checked_on_its_own() {
+        let mut checked = 0;
+        for operation in operations() {
+            let required: Vec<&str> = operation
+                .roles()
+                .iter()
+                .filter(|role| {
+                    matches!(
+                        role.presence(),
+                        RolePresence::Required | RolePresence::RequiredRepeatable
+                    )
+                })
+                .map(|role| role.name())
+                .collect();
+            let given: Vec<(&str, &str)> = required.iter().map(|role| (*role, "1")).collect();
+            assert_eq!(check_roles(operation, &given), Ok(()));
+            for (index, role) in required.iter().enumerate() {
+                let mut rest = given.clone();
+                rest.remove(index);
+                // An empty text is an operand, and another role is none.
+                let mut empty = rest.clone();
+                empty.push((role, ""));
+                assert_eq!(check_roles(operation, &empty), Ok(()));
+                rest.push(("other", "1"));
+                let problem = check_roles(operation, &rest).unwrap_err();
+                assert!(problem.ends_with(&format!("roles: {role}")), "{problem}");
+                assert!(problem.contains(operation.name()), "{problem}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 53);
     }
 
     #[cfg(unix)]

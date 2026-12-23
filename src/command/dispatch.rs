@@ -25,7 +25,8 @@ use crate::{
 };
 
 use super::bindings::{parse_function_binding, parse_term_binding};
-use super::operands::{self, Entry, Presence, Role, Signature, Table};
+use super::metadata::{RoleMeta, RolePresence};
+use super::operands::{self, Entry, Signature, Table};
 use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
 
 /// An operation of the command entry.
@@ -246,99 +247,82 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 69] = [
 
 /// The signature with one required role `"embedding"`.
 const EMBEDDING_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "embedding",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("embedding", RolePresence::Required, "input")],
 };
 
 /// The signature with one required role `"field"`.
 const FIELD_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "field",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new(
+        "field",
+        RolePresence::Required,
+        "field_input",
+    )],
 };
 
 /// The signature with one required role `"divisor"`.
 const DIVREM_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "divisor",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("divisor", RolePresence::Required, "input")],
 };
 
-/// The signature with one required role `"right"`.
-const BINARY_RIGHT_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "right",
-        presence: Presence::Required,
-    }],
+/// The signature with one required role `"right"`, an expression.
+const RIGHT_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new("right", RolePresence::Required, "input")],
+};
+
+/// The signature with one required role `"right"`, a real set.
+const SET_RIGHT_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new("right", RolePresence::Required, "set_input")],
+};
+
+/// The signature with one required role `"right"`, a condition.
+const CONDITION_RIGHT_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "right",
+        RolePresence::Required,
+        "condition_input",
+    )],
 };
 
 /// The signature with one required role `"inner"`.
 const COMPOSE_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "inner",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("inner", RolePresence::Required, "input")],
 };
 
 /// The signature with optional roles `"lower"` and `"upper"`.
 const COUNT_ROOTS_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "lower",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "upper",
-            presence: Presence::Optional,
-        },
+        RoleMeta::new("lower", RolePresence::Optional, "input"),
+        RoleMeta::new("upper", RolePresence::Optional, "input"),
     ],
 };
 
 /// The signature with one required role `"width"`.
 const REFINE_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "width",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("width", RolePresence::Required, "input")],
 };
 
 /// The signature with one optional role `"scope"`.
 const SCOPE_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "scope",
-        presence: Presence::Optional,
-    }],
+    roles: &[RoleMeta::new(
+        "scope",
+        RolePresence::Optional,
+        "scope_input",
+    )],
 };
 
 /// The signature with a required `"property"` role and an optional `"scope"` role.
 const PROPERTY_AND_SCOPE_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "property",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "scope",
-            presence: Presence::Optional,
-        },
+        RoleMeta::new("property", RolePresence::Required, "property"),
+        RoleMeta::new("scope", RolePresence::Optional, "scope_input"),
     ],
 };
 
 /// The signature with required `"variables"` and `"monomial_order"` roles.
 const MULTIVARIATE_RING_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "variables",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "monomial_order",
-            presence: Presence::Required,
-        },
+        RoleMeta::new("variables", RolePresence::Required, "symbols"),
+        RoleMeta::new("monomial_order", RolePresence::Required, "monomial_order"),
     ],
 };
 
@@ -346,18 +330,9 @@ const MULTIVARIATE_RING_SIGNATURE: Signature = Signature {
 /// and repeatable `"divisor"`.
 const MDIV_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "variables",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "monomial_order",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "divisor",
-            presence: Presence::Repeatable,
-        },
+        RoleMeta::new("variables", RolePresence::Required, "symbols"),
+        RoleMeta::new("monomial_order", RolePresence::Required, "monomial_order"),
+        RoleMeta::new("divisor", RolePresence::Repeatable, "input"),
     ],
 };
 
@@ -365,18 +340,9 @@ const MDIV_SIGNATURE: Signature = Signature {
 /// and required `"right"`.
 const MGCD_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "variables",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "monomial_order",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "right",
-            presence: Presence::Required,
-        },
+        RoleMeta::new("variables", RolePresence::Required, "symbols"),
+        RoleMeta::new("monomial_order", RolePresence::Required, "monomial_order"),
+        RoleMeta::new("right", RolePresence::Required, "input"),
     ],
 };
 
@@ -384,18 +350,9 @@ const MGCD_SIGNATURE: Signature = Signature {
 /// and repeatable `"value"`.
 const MP_AT_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "variables",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "monomial_order",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "value",
-            presence: Presence::Repeatable,
-        },
+        RoleMeta::new("variables", RolePresence::Required, "symbols"),
+        RoleMeta::new("monomial_order", RolePresence::Required, "monomial_order"),
+        RoleMeta::new("value", RolePresence::Repeatable, "input"),
     ],
 };
 
@@ -403,32 +360,17 @@ const MP_AT_SIGNATURE: Signature = Signature {
 /// and repeatable `"binding"`.
 const MSUBS_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "variables",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "monomial_order",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "binding",
-            presence: Presence::Repeatable,
-        },
+        RoleMeta::new("variables", RolePresence::Required, "symbols"),
+        RoleMeta::new("monomial_order", RolePresence::Required, "monomial_order"),
+        RoleMeta::new("binding", RolePresence::Repeatable, "binding"),
     ],
 };
 
 /// The signature of `f-diff`: optional `"scope"` and optional `"order"`.
 const F_DIFF_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "scope",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "order",
-            presence: Presence::Optional,
-        },
+        RoleMeta::new("scope", RolePresence::Optional, "scope_input"),
+        RoleMeta::new("order", RolePresence::Optional, "input"),
     ],
 };
 
@@ -436,104 +378,60 @@ const F_DIFF_SIGNATURE: Signature = Signature {
 /// required `"order"`.
 const F_SERIES_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "scope",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "center",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "order",
-            presence: Presence::Required,
-        },
+        RoleMeta::new("scope", RolePresence::Optional, "scope_input"),
+        RoleMeta::new("center", RolePresence::Required, "input"),
+        RoleMeta::new("order", RolePresence::Required, "input"),
     ],
 };
 
 /// The signature of `alg-root`: required `"index"`.
 const ALG_ROOT_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "index",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("index", RolePresence::Required, "input")],
 };
 
 /// The signature of `radical`: required `"degree"`.
 const RADICAL_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "degree",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("degree", RolePresence::Required, "input")],
 };
 
 /// The signature of `alg-at`: required `"point"`.
 const ALG_AT_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "point",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("point", RolePresence::Required, "input")],
 };
 
 /// The signature of `f-subs`: optional `"scope"` and zero or more `"binding"`
 /// operands.
 const F_SUBS_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "scope",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "binding",
-            presence: Presence::Repeatable,
-        },
+        RoleMeta::new("scope", RolePresence::Optional, "scope_input"),
+        RoleMeta::new("binding", RolePresence::Repeatable, "binding"),
     ],
 };
 
 /// The signature of `subs`: one or more required `"binding"` operands.
 const SUBS_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "binding",
-        presence: Presence::RequiredRepeatable,
-    }],
+    roles: &[RoleMeta::new(
+        "binding",
+        RolePresence::RequiredRepeatable,
+        "binding",
+    )],
 };
 
 /// The signature of `at`: one required `"point"` operand.
 const AT_SIGNATURE: Signature = Signature {
-    roles: &[Role {
-        name: "point",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("point", RolePresence::Required, "input")],
 };
 
 /// The signature of `precision`: required `"rounding"` and optional paired
 /// tolerances, guard bits, and `"max_iterations"`.
 const PRECISION_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "rounding",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "abs_tolerance",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "rel_tolerance",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "initial_guard_bits",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "max_guard_bits",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "max_iterations",
-            presence: Presence::Optional,
-        },
+        RoleMeta::new("rounding", RolePresence::Required, "rounding"),
+        RoleMeta::new("abs_tolerance", RolePresence::Optional, "input"),
+        RoleMeta::new("rel_tolerance", RolePresence::Optional, "input"),
+        RoleMeta::new("initial_guard_bits", RolePresence::Optional, "u32"),
+        RoleMeta::new("max_guard_bits", RolePresence::Optional, "u32"),
+        RoleMeta::new("max_iterations", RolePresence::Optional, "usize"),
     ],
 };
 
@@ -541,36 +439,18 @@ const PRECISION_SIGNATURE: Signature = Signature {
 /// optional paired `"imag_lower"` and `"imag_upper"`.
 const BALL_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "real_lower",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "real_upper",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "imag_lower",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "imag_upper",
-            presence: Presence::Optional,
-        },
+        RoleMeta::new("real_lower", RolePresence::Required, "input"),
+        RoleMeta::new("real_upper", RolePresence::Required, "input"),
+        RoleMeta::new("imag_lower", RolePresence::Optional, "input"),
+        RoleMeta::new("imag_upper", RolePresence::Optional, "input"),
     ],
 };
 
 /// The signature of `round`: required `"bits"` and `"rounding"`.
 const ROUND_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "bits",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "rounding",
-            presence: Presence::Required,
-        },
+        RoleMeta::new("bits", RolePresence::Required, "u32"),
+        RoleMeta::new("rounding", RolePresence::Required, "rounding"),
     ],
 };
 
@@ -578,18 +458,9 @@ const ROUND_SIGNATURE: Signature = Signature {
 /// repeatable `"binding"` (`NAME = EXPR` or ball literal), giving arity >= 3.
 const APPROX_SIGNATURE: Signature = Signature {
     roles: &[
-        Role {
-            name: "precision",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "scope",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "binding",
-            presence: Presence::Repeatable,
-        },
+        RoleMeta::new("precision", RolePresence::Required, "precision"),
+        RoleMeta::new("scope", RolePresence::Required, "scope_input"),
+        RoleMeta::new("binding", RolePresence::Repeatable, "binding"),
     ],
 };
 
@@ -666,12 +537,11 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Gcdex
         | CommandOperation::Resultant
         | CommandOperation::AlgCompare
-        | CommandOperation::ComplexEqual
-        | CommandOperation::SetUnion
+        | CommandOperation::ComplexEqual => RIGHT_SIGNATURE,
+        CommandOperation::SetUnion
         | CommandOperation::SetIntersect
-        | CommandOperation::SetDifference
-        | CommandOperation::RelAnd
-        | CommandOperation::RelOr => BINARY_RIGHT_SIGNATURE,
+        | CommandOperation::SetDifference => SET_RIGHT_SIGNATURE,
+        CommandOperation::RelAnd | CommandOperation::RelOr => CONDITION_RIGHT_SIGNATURE,
         CommandOperation::Compose => COMPOSE_SIGNATURE,
         CommandOperation::CountRoots => COUNT_ROOTS_SIGNATURE,
         CommandOperation::Refine => REFINE_SIGNATURE,
