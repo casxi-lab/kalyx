@@ -45,7 +45,8 @@ implemented as well, and has no entry point yet.
   three limits of the parser (input bytes, syntax depth and syntax nodes); the
   charges of reading and building; the spans of every error; the faults of
   syntax, unknown call or set heads, arity mismatches, duplicate bindings,
-  reserved names in symbol slots, and evaluated `undefined`; lazy branch
+  repeated keys of records and maps, reserved names in symbol slots, evaluated
+  `undefined`, and literals that are no terms; lazy branch
   selection in `piecewise`; the grammar, the syntax tree and the terms of the
   elements of [collection and string literals](#collection-and-string-literals);
   exact algebraic endpoint evaluation and canonical
@@ -120,9 +121,9 @@ Crate-internal items of other components that the parser uses:
 `is_reserved` and `integer_exponent` of the term core; `lookup` and `record`
 of the function registry; `Error::with_default_span` of the errors; and
 `charge_at`, `check_at` and `check_storage_at` of the context, which put the
-parser's span on their errors. The keys of a map or record literal are the
-`MapKey` of `kalyx::value`. Public items used include the constructors and
-`CondShape`/`Relation` types of `kalyx::term`, `Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
+parser's span on their errors. Public items used include the constructors and
+`CondShape`/`Relation` types of `kalyx::term`, `MapKey` of `kalyx::value` for
+the keys of map and record literals, `Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
 `kalyx::coefficient`, `PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`,
 `ComplexAlgebraic`, `FieldElement`, `evaluate_algebraic_term` and
 `number_field_from_polynomial` of `kalyx::real_roots`, and `RealSet`/`Endpoint`
@@ -299,11 +300,11 @@ same work under every limits that admit it.
 | --- | --- |
 | The checks of the input bytes, of a level and of a node count | none |
 | A token | 1 per byte from the end of the previous token to the end of this one, its leading whitespace included (so two-byte tokens `==`, `!=`, `<=`, `>=` charge leading whitespace plus 2); the end of the input 1 more; charged after the token is scanned and before it is used |
-| A number literal | as `Rational::literal_at`: the check of 4 bits per digit against `max_integer_bits`, then 1 per digit |
+| A number literal, and the digits of an integer key | as `Rational::literal_at`: the check of 4 bits per digit against `max_integer_bits`, then 1 per digit; nothing when the text does not have the form that its place asks for |
 | A syntax node (reading) | 1, after its node check |
 | Checking `substitute` binding uniqueness | 1 per binding when `)` closes `substitute`, at the binding variable's span |
-| Comparing a key of a record or map literal with the keys before it | 1, and 1 per byte of a name or of the text that a string stands for, after the node of the key and at its span |
-| Building a syntax node | 1, before the term core, assumption system, real-set, or number-field constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, non-empty `union(...)` after folding its intervals, `field(p, k)` before `number_field_from_polynomial`, and `field_element(field(p, k), e)` before `FieldElement::from_term` |
+| Comparing a key of a record or map literal with the keys before it | 1, and 1 per byte of a name or of the text that a string stands for, after the node of the key and at its span, before the key is compared; the key meets a number of keys that grows with the logarithm of their count, and these comparisons are not charged one by one |
+| Building a syntax node | 1, before the term core, assumption system, real-set, or number-field constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, non-empty `union(...)` after folding its intervals, `field(p, k)` before `number_field_from_polynomial`, and `field_element(field(p, k), e)` before `FieldElement::from_term`; and a truth value, a string or a collection that a term reaches before it fails, as `undefined` |
 | The terms, scopes, real sets, and number fields | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, and `FieldElement::from_term` |
 
 All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
@@ -311,14 +312,15 @@ All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
 bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
 their sum). A node that its node check rejects is not charged, so `x` under
 `max_nodes` 0 charges 2, for its token and the end of the input; neither is a
-character that starts no token (including bare `!` and `:` outside
-`scope_input`), nor a malformed string literal, nor the whitespace before
+character that starts no token (including bare `!` in every mode and `:` in
+`LexMode::Core`), nor a malformed string literal, nor the whitespace before
 either. Every other token is charged
 when it is read, before it is used, even when a check then rejects it: the
 token that opens a level beyond `max_depth`, an unknown call head and its
-`(`, and a literal that its form or `max_integer_bits` rejects (which is not
-charged its digits). A reserved name in a symbol-name slot charges only its
-own token.
+`(`, a literal that its form or `max_integer_bits` rejects, and a number with
+a point where the key of a map stands. The last two are not charged their
+digits, so `map(1.5: 0)` charges 7, for its first three tokens. A reserved
+name in a symbol-name slot charges only its own token.
 
 ### Spans
 
@@ -332,9 +334,9 @@ span does not name its unit.
 | Error | Span |
 | --- | --- |
 | The input is longer than `max_input_bytes` | the whole source |
-| A character that starts no token (incl. bare `!`, or `:` outside `scope_input`) | the whole character |
+| A character that starts no token (incl. bare `!`, or `:` in `LexMode::Core`) | the whole character |
 | A malformed number literal | its first character outside the form `1` or `1.5`, or an empty span at its end when a digit is missing after the point |
-| A literal beyond `max_integer_bits` | the whole literal |
+| A literal, or an integer key, beyond `max_integer_bits` | the whole literal, or the digits of the key without its `-` |
 | A string literal without its closing quote | from the opening quote to the end of the source |
 | A control character in a string literal | the character |
 | A malformed escape in a string literal | from its `\` to the end of the first character that it does not admit, as `\q`; only `\u` when no `{` follows it; `\u{}` whole; up to the seventh digit when there are more than six; whole when its digits name no Unicode scalar value; and to the end of the source when the source ends after `\u{` and its digits |
@@ -347,7 +349,7 @@ span does not name its unit.
 | An empty argument list `sin()` or `Icc()`, or wrong argument count on a known call or interval constructor | the whole call from the start of the head to the end of `)` |
 | A trailing comma in a call, `union(...)`, scope or literal | the closing bracket (in a call, `union(...)` or a literal) or the empty span at the end (in a scope) |
 | A closing bracket other than the one that the open collection or call needs | the bracket |
-| A token that starts no key of its record or map literal, or that follows a key in place of its `:` | the token; after the `-` of an integer key, the token after the `-` |
+| A token that starts no key of its record or map literal, a number with a point among them, or that follows a key in place of its `:` | the token; after the `-` of an integer key, the token after the `-` |
 | A key that a record or map literal has already | the second key, with its sign |
 | A duplicate binding variable in `substitute` | the duplicate variable identifier |
 | A reserved name (`pi`, `i`, `undefined`) in a symbol-name slot (`derivative` variable, binding name, scope symbol) | the name |
@@ -357,7 +359,7 @@ span does not name its unit.
 | A syntax node beyond `max_nodes` | the node |
 | A request failure of a charge | the token or the node that charged |
 | An evaluated `undefined` | `undefined` (without enclosing parentheses) |
-| A truth value, string or collection that a term reaches | the literal (without enclosing parentheses) |
+| A truth value, string or collection that a term reaches, and a failure of its charge | the literal (without enclosing parentheses) |
 | An exponent that is not an integer, or beyond `max_exponent` | the exponent, with its parentheses |
 | A negation of the operand of a subtraction, or the power $-1$ of a divisor, that fails | the operation: from the start of the chain to the end of that operand |
 | An endpoint evaluation error from `evaluate_algebraic_term` in `parse_real_set` | the endpoint expression, with its parentheses |
@@ -391,14 +393,20 @@ already set.
 
 ### Errors
 
-The parser returns a value or one of these errors, and no other kind:
+The parser returns a value or one of these errors, and no other kind. The
+list holds for the seven entry points and for `literal_input`; no entry point
+gives the errors of literals yet:
 
 - `Fault(Syntax)` for input outside the grammar, including unknown call
   heads, empty argument lists, arity mismatches, trailing commas, duplicate
   bindings in `substitute`, invalid `is_*` predicates, unknown scope
   properties, parenthesized conditions and chained comparisons;
 - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
-  symbol-name slot (`derivative` variable, binding name or scope symbol);
+  symbol-name slot (`derivative` variable, binding name or scope symbol), and
+  in `literal_input` when a term reaches a truth value, a string or a
+  collection, which is no operand or argument of a term;
+- `Fault(InvalidBinding)` in `literal_input` for a key that the same record or
+  map literal has already;
 - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact argument
   outside a registered function's domain, for a non-integer or negative
   `derivative` order, for a `root(p, k)` or `croot(p, k)` literal whose
@@ -478,7 +486,11 @@ rules apply to the same text, reading order decides:
   as a symbol on the left of a comparison.
 - A token that starts an operand right after a complete operand fails at
   once with `Syntax` and the span of that token: `1 pi`, `1 f(x)` and `1 2x`
-  fail at `pi`, `f` and `2x`.
+  fail at `pi`, `f` and `2x`. So do `=`, `:`, `:=` and `;`, which neither
+  continue nor end an operand, before the operation that the operand belongs
+  to is a node; a `,` or a closing bracket completes that operation first. In
+  `literal_input` under `max_nodes` 1, `[-1;` fails with `Syntax` at `;`, and
+  `[-1)` with `max_nodes` at `-1`.
 
 ### Traversal and stack
 
@@ -575,6 +587,8 @@ map_key         = truth_lit | [ "-" ] , integer_lit | string_lit ;
   written as such, and no expression. An integer is its digits with at most
   one `-` in front, and whitespace may stand between them, so `01` and `1` are
   the same key, and so are `-0` and `0`; `1.0`, `--2` and `(1)` are no keys.
+  The form comes before the value: a number with a point fails with `Syntax`
+  whatever `max_integer_bits` is, and its digits are not charged.
 - **Repeated keys.** Each key is compared with the keys before it as soon as
   it is read, before its `:`, by the value that it stands for: `"a"` and
   `"\u{61}"` are the same key, and `1`, `"1"` and `true` are three keys. A
@@ -614,20 +628,23 @@ escapes included, so a malformed string charges nothing.
 `SyntaxTerms`, crate-internal, holds the tree of an input and builds the term
 of one node by its index. The term of an element or of the value of an entry
 is the term of the same text as the whole input of `parse`, with the same
-charges of building and the same errors at their places in the source. A
+charges of building and the same errors at their places in the source, unless
+an operand in it is named `true` or `false`: `parse` reads such an operand as
+a symbol, so `true + 1` has a term there, while here it is a truth value. A
 truth value, a string or a collection that is itself an element is given out
 as it was read, without a charge. Each node is given out or built at most
 once.
 
 A truth value, a string and a collection are no terms, so none of them is an
 operand of an expression, an argument of a call, a side of a comparison or
-the value of a binding: such an input is read, and building fails with
-`Fault(Unsupported)` at the literal when the term reaches it, as in
-`[1, 2] + 1`, `sin("a")` and `2^true`. The builder reaches the operands from
-left to right, and the literal itself before any of its elements, so
-`[1/0] + 1` fails at `[1/0]` with `Unsupported`, and `1/0 + "a"` with
-`DivisionByZero`. A literal in a branch that `piecewise` does not select is
-not reached.
+the value of a binding: such an input is read, and when the term reaches the
+literal, building charges one unit at it, as it does for `undefined`, and
+then fails there with `Fault(Unsupported)`, as in `[1, 2] + 1`, `sin("a")`
+and `2^true`. When that charge fails, its failure is the error. The builder
+reaches the operands from left to right, and the literal itself before any of
+its elements, so `[1/0] + 1` fails at `[1/0]` with `Unsupported`, and
+`1/0 + "a"` with `DivisionByZero`. A literal in a branch that `piecewise`
+does not select is not reached.
 
 ### Examples of the productions of literals
 
@@ -1010,12 +1027,16 @@ builder builds the terms in it.
   `unterminated_strings_are_syntax_errors_with_their_span`,
   `malformed_text_is_a_syntax_error_with_its_span` and
   `a_string_literal_stands_for_its_decoded_text`; the rules in
+  `no_other_start_symbol_reads_a_literal`,
   `tokens_and_brackets_out_of_place_are_syntax_errors`,
+  `a_token_out_of_place_fails_before_the_node_that_it_follows`,
   `parentheses_group_and_names_stay_symbols`,
   `special_forms_read_their_arguments_in_their_roles`,
   `an_expression_reads_as_in_input`,
-  `keys_are_names_of_records_and_typed_values_of_maps` and
-  `a_repeated_key_fails_at_its_second_place`; the limits and the charges in
+  `keys_are_names_of_records_and_typed_values_of_maps`,
+  `the_form_of_an_integer_key_comes_before_its_value`,
+  `a_repeated_key_fails_at_its_second_place` and
+  `seeded_15000_written_literals_use_every_production`; the limits and the charges in
   `reading_charges_tokens_digits_nodes_and_keys`,
   `keys_and_entries_are_checked_as_they_are_completed`,
   `every_open_literal_is_one_level` and
@@ -1218,8 +1239,9 @@ list, and never a panic.
   `full_inputs_give_only_the_listed_errors_with_spans_in_the_input`,
   `seeded_10000_random_syntax_inputs_never_panic`,
   `seeded_2000_random_real_set_inputs_never_panic` and
-  `seeded_2000_random_number_field_inputs_never_panic`; for literals,
-  `seeded_20000_random_literals_never_panic` in `src/syntax/literal_tests.rs`.
+  `seeded_2000_random_number_field_inputs_never_panic`; for literals, in
+  `src/syntax/literal_tests.rs`, `seeded_20000_random_literals_never_panic`
+  and `seeded_15000_written_literals_use_every_production`.
 
 ## Testing obligations
 
@@ -1284,8 +1306,13 @@ list, and never a panic.
     its nodes and ranges, or its error kind and span; strings, keys, repeated
     keys, limits, charges at every charge point, and the terms of elements
     have cases of their own; an expression reads in `literal_input` as in
-    `input`; and none of 20,000 inputs from a fixed seed, put together from
-    pieces of literals or made from the examples, panics.
+    `input`, and no other start symbol reads a literal; none of 20,000 inputs
+    from a fixed seed, put together from pieces of literals or made from the
+    examples, panics; and each of 5,000 inputs from a fixed seed that the
+    productions of literals make is read with the charges that they count,
+    with every production and special form in at least 100 of them, while none
+    of 10,000 inputs made from the same productions, with one character
+    replaced or with repeated keys and reserved names, panics.
 11. **Unchanged input.** An extension of the grammar changes no outcome and no
     work of the 28,971 operands of `tests/syntax_corpus.rs`; the pinned
     constants of that file never change.
@@ -1306,8 +1333,10 @@ a rewrite; none of its code has been extracted.
   `SyntaxTokenKind`, `SyntaxOperator`, `SyntaxShape`, `SyntaxLiteral`,
   `SyntaxIntervalKind`, `SyntaxSetShape`, `SyntaxChainKind`,
   `SyntaxCallKind`, `SyntaxHead`, `SyntaxCollectionKind`,
-  `SyntaxCollectionForm`, `SyntaxArgRole`, `SyntaxFrame`, `SyntaxStep`,
-  `SyntaxBuildStep` and `SyntaxElement` (R6).
+  `SyntaxCollectionForm`, `SyntaxArgRole`, `SyntaxFrame`, `SyntaxBuildStep`
+  and `SyntaxElement` (R6). The name of `SyntaxStep` is not unique:
+  `src/functions/build.rs` has a private enumeration of the same name. No
+  proof target extracts either of the two.
   R7 concerns Lean code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body, and no function with a loop returns early before the loop while
@@ -1351,7 +1380,7 @@ a rewrite; none of its code has been extracted.
   binding checks in `substitute` and for the keys of literals, `MapKey`),
   `Option::take`, `Option::is_none` in `Error::with_default_span`,
   `String::from`, `String::new`, `String::push`, `str::chars` with `next`,
-  `slice::contains`, `char::len_utf8`, `char::is_control`, `char::to_digit`,
+  `str::split_once`, `char::len_utf8`, `char::is_control`, `char::to_digit`,
   `char::from_u32`, `char::from` for a byte, and `saturating_add` and
   `saturating_sub` on `usize` and `u64`. An extraction also needs the
   operations of `Rational` and `Integer` (`is_integer`, `numerator`,
