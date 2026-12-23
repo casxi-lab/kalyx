@@ -379,14 +379,6 @@
       "contract": "docs/components/context/contract.md"
     },
     {
-      "item": "src/context.rs#clone_guard::not_clone",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Remains open in release 0.3 pending `Context` accounting-core proof target registration and disposition.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#field_exceeded",
       "kind": "code",
       "verified_state": "neither",
