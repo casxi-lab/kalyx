@@ -3,7 +3,6 @@ module
 public import Kalyx.Statements.Binary64.DoubleDouble
 import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.Operations
-import Kalyx.Proofs.Binary64.Bits
 import Kalyx.Proofs.Binary64.Eft
 import Kalyx.Proofs.Binary64.Neighbours
 import Kalyx.Proofs.Binary64.Directed
@@ -25,7 +24,6 @@ open Kalyx.Spec.Binary64
 open Kalyx.Statements.Binary64
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.Operations
-open Kalyx.Proofs.Binary64.Bits
 open Kalyx.Proofs.Binary64.DoubleDoubleParts
 
 /-! ## The low part of the normal form -/
@@ -322,6 +320,8 @@ private theorem answerAt_self (f : DoubleDoubleBits -> DoubleDoubleBits -> Optio
     (a b : DoubleDoubleBits) (r : Option DoubleDoubleBits) : answerAt f a b r a b = r :=
   ite_eq_left ⟨rfl, rfl⟩
 
+/-- An addition without an answer at the end `2 ^ 1022` of its domain does not
+meet its obligation; without one just beyond the end it still does. -/
 private theorem add_domain_end
     (f : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits) (eps : Real) :
     Not (DDAddBound (answerAt f (.mk 0x7fc0000000000000#64 0x0000000000000000#64)
@@ -348,6 +348,7 @@ private theorem add_domain_end
       abs_of_pos (add_pos hp hl), thresholds.1]
     linarith
 
+/-- The same for a multiplication at the end `2 ^ 1022` of its domain. -/
 private theorem mul_domain_end
     (f : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits) (eps : Real) :
     Not (DDMulBound (answerAt f (.mk 0x5fe0000000000000#64 0x0000000000000000#64)
@@ -374,6 +375,9 @@ private theorem mul_domain_end
       abs_of_pos (mul_pos hp (add_pos hp hl)), thresholds.2.1]
     exact mul_lt_mul_of_pos_left (lt_add_of_pos_right _ hl) hp
 
+/-- A multiplication that answers `1` for a product of exactly `2 ^ -916` meets
+no obligation with a constant of at most one; just below `2 ^ -916` the answer
+is allowed. -/
 private theorem mul_accuracy_end
     (f : DoubleDoubleBits -> DoubleDoubleBits -> Option DoubleDoubleBits) (eps : Real) :
     (eps <= 1 ->

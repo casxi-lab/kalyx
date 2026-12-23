@@ -107,7 +107,7 @@ public theorem isZeroBits_of_reading {w : BitVec 64} {x : Real} (h : (ofBits w).
 
 /-- A real of magnitude below the overflow threshold rounds to the datum of its
 nearest representable value. -/
-public theorem round_reading (F : Format) {x : Real} (h : |x| < F.threshold) :
+private theorem round_reading (F : Format) {x : Real} (h : |x| < F.threshold) :
     (F.round .nearestEven x).toReal = some (F.nearest x) := by
   obtain ⟨h1, h2⟩ := abs_lt.1 h
   by_cases h0 : x = 0
@@ -118,7 +118,7 @@ public theorem round_reading (F : Format) {x : Real} (h : |x| < F.threshold) :
     exact ofValue_toReal F (nearest_mem F x) _
 
 /-- A real with a finite rounding to nearest is below the overflow threshold. -/
-public theorem abs_lt_threshold_of_round (F : Format) {x v : Real}
+private theorem abs_lt_threshold_of_round (F : Format) {x v : Real}
     (h : (F.round .nearestEven x).toReal = some v) : |x| < F.threshold := by
   by_contra hc
   rcases le_abs.1 (not_lt.1 hc) with h1 | h1
