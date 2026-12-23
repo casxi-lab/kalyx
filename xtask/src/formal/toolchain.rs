@@ -1452,7 +1452,7 @@ mod tests {
     const PIN: &str = include_str!("../../../verification/image-pin.json");
 
     /// The reference of the committed pin, the image that main published.
-    const PINNED: &str = "ghcr.io/casxi-lab/krepi-formal@sha256:cd3bd69b780538593e4cfe247c45145d82a0c351048bcc21882062537300f013";
+    const PINNED: &str = "ghcr.io/casxi-lab/krepi-formal@sha256:a8a4b903a5a388407a4c04b9fc8ba87fe16c67607a4e70c5971c28d5548b01fb";
 
     /// The version manifest of the pinned image.
     const VERSIONS: &str = include_str!("fixtures/image/versions.json");
@@ -1466,7 +1466,7 @@ mod tests {
 
     #[test]
     fn an_image_pin_without_its_schema_repository_digest_or_commit_is_rejected() {
-        let digest = "sha256:cd3bd69b780538593e4cfe247c45145d82a0c351048bcc21882062537300f013";
+        let digest = "sha256:a8a4b903a5a388407a4c04b9fc8ba87fe16c67607a4e70c5971c28d5548b01fb";
         for (from, to) in [
             ("\"schema\": 1", "\"schema\": 2"),
             ("\"schema\": 1,", ""),
@@ -1475,8 +1475,8 @@ mod tests {
             ("ghcr.io/casxi-lab/krepi-formal", ""),
             (digest, &digest[7..]),
             (digest, &digest[..70]),
-            (digest, &digest.replace("cd3b", "CD3B")),
-            ("08316d310722d8277604a38e2608d4c9497866fe", "08316d3"),
+            (digest, &digest.replace("a8a4b9", "A8A4B9")),
+            ("a7007e677b34849b25997dc9927bc647cc4fac05", "a7007e6"),
             ("\"revision\"", "\"commit\""),
         ] {
             let text = PIN.replace(from, to);
@@ -1506,7 +1506,7 @@ mod tests {
 
     #[test]
     fn the_published_version_manifest_agrees_with_the_committed_manifest() {
-        let digest = "8b5e39cb407d4d8f5cf7fd29d0485e43a439276ea6e3808a60e24f4c196a24e6";
+        let digest = "2899f25e6db7ed595e8a842410cf4a2c5b46ce14b5ac7a7e0b4218f1ab6948e7";
         assert_eq!(sha256(VERSIONS.as_bytes()), digest);
         let (found, problems) = image_problems(Some(VERSIONS), COMMITTED);
         assert_eq!(problems, Vec::<String>::new());

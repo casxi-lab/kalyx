@@ -73,7 +73,7 @@ env:
   # The image that verification/image-pin.json pins. The workflows step of
   # `cargo xtask check` requires every mention of the image's repository in
   # this file to be this reference.
-  IMAGE: ghcr.io/casxi-lab/krepi-formal@sha256:cd3bd69b780538593e4cfe247c45145d82a0c351048bcc21882062537300f013
+  IMAGE: ghcr.io/casxi-lab/krepi-formal@sha256:a8a4b903a5a388407a4c04b9fc8ba87fe16c67607a4e70c5971c28d5548b01fb
   # The flags of every container that runs the gate or its tools, besides
   # the user, which is the runner's own, the mount and the working directory.
   GATE_FLAGS: "--pull never --init --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --network none"
