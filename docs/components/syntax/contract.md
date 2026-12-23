@@ -444,23 +444,24 @@ list holds for the eight entry points:
   map literal has already;
 - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact argument
   outside a registered function's domain, for a non-integer or negative
-  `derivative` order, for a `root(p, k)` or `croot(p, k)` literal whose
-  first argument has no free symbol or is not a univariate rational polynomial,
-  or whose index is negative, non-integer, non-numeric or out of range for the
-  real or complex roots of `p`, in `parse_real_set` when an endpoint
-  expression contains a non-algebraic constant, unsupported call or
+  `derivative` order, for a `root(p, k)` or `croot(p, k)` literal when the
+  canonical term of its first argument has no free symbol, or has one and is
+  no polynomial of positive degree with rational coefficients, or when its
+  index is negative, non-integer, non-numeric or out of range for the real or
+  complex roots of `p`, in `parse_real_set` when the canonical term of an
+  endpoint expression contains a non-algebraic constant, unsupported call or
   out-of-domain radical, or in `parse_number_field` / `parse_field_element`
   when `p` is constant, multivariate, reducible or has repeated factors, `k` is
-  negative, non-integer, non-numeric or `>= deg(p)`, or `e` contains a
-  constant, condition or call;
+  negative, non-integer, non-numeric or `>= deg(p)`, or the canonical term of
+  `e` contains a constant, condition or call;
 - `Fault(NotPolynomial)` in `parse_number_field` and `parse_field_element` when
   the defining expression `p` is not a univariate rational polynomial (the
   other six entry points never return `Fault(NotPolynomial)`);
-- `Fault(UnknownSymbol)` for a `root(p, k)` or `croot(p, k)` literal whose
-  first argument holds more than one distinct free symbol, in
-  `parse_real_set` when an endpoint expression contains an unbound symbol, or
-  in `parse_field_element` when the canonical term of `e` contains any free
-  symbol other than `a`;
+- `Fault(UnknownSymbol)` for a `root(p, k)` or `croot(p, k)` literal when the
+  canonical term of its first argument has more than one free symbol, whether
+  it is a polynomial or not, in `parse_real_set` when the canonical term of an
+  endpoint expression contains a free symbol, or in `parse_field_element` when
+  the canonical term of `e` contains any free symbol other than `a`;
 - `Fault(InvalidInterval)` in `parse_real_set` when a finite interval has
   `lower > upper`;
 - `Fault(ContradictoryAssumptions)` in `parse_scope` when two facts for the
