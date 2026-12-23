@@ -20,6 +20,7 @@
 //! The cost formulas and the complexity table are stated in the component
 //! contract, `docs/components/value/contract.md#collection-values`.
 
+mod iteration;
 mod key;
 #[cfg(test)]
 mod tests;
