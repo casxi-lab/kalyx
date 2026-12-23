@@ -34,7 +34,7 @@ enum Pair<'a> {
 /// hold. Every step charges one unit, beside what the comparisons of keys,
 /// strings and atoms charge; that both sides may be one node shortens nothing.
 ///
-/// The cost and the forecast of a node and the lengths and the number `k` of an
+/// The cost and the forecast of a node and the lengths of the sources of an
 /// enumeration follow from what is compared, so they are not compared.
 pub(super) fn stored_equal(left: &Node, right: &Node, context: &mut Context) -> Result<bool> {
     let mut work = vec![Pair::Nodes(left, right)];
@@ -121,6 +121,7 @@ fn pair_stages<'a>(
             Stage::Enumeration {
                 kind,
                 sources,
+                k,
                 positions,
                 done,
                 ..
@@ -128,12 +129,14 @@ fn pair_stages<'a>(
             Stage::Enumeration {
                 kind: other_kind,
                 sources: other_sources,
+                k: other_k,
                 positions: other_positions,
                 done: other_done,
                 ..
             },
         ) => {
             let same = kind == other_kind
+                && k == other_k
                 && done == other_done
                 && sources.len() == other_sources.len()
                 && same_positions(positions, other_positions, context)?;
