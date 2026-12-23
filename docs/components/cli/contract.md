@@ -28,13 +28,14 @@ limits, deadlines, and cancellation to [context](../context/contract.md).
 the deadline runs on an injected clock. The unit tests of `src/main.rs` and
 `tests/cli.rs` cover them, and `one_function_of_the_program_reads_the_options`
 in `tests/root_names.rs` checks that no other item under `src/` holds a string
-literal that is the name of an option or starts with one and `=`; a second test
-there, `main_alone_reads_the_arguments_of_the_process`, checks that no other
-function reads the arguments of the process. The other extensions specified
-in this contract have no implementation yet and are planned for release 0.3:
-the fifth line-mode field `OPERANDS`, `kalyx repl` subcommand dispatch, the
-usage error for a missing required role, the help generated from the dispatch
-table, and the read-only `kalyx::command` metadata API.
+literal that is the name of an option, starts with one and `=`, is exactly
+`--`, or starts with `--{`; a second test there,
+`main_alone_reads_the_arguments_of_the_process`, checks that only `main` reads
+the arguments of the process. The other extensions specified in this contract
+have no implementation yet and are planned for release 0.3: the fifth line-mode
+field `OPERANDS`, `kalyx repl` subcommand dispatch, the usage error for a
+missing required role, the help generated from the dispatch table, and the
+read-only `kalyx::command` metadata API.
 
 ## Scope
 

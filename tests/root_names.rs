@@ -26,13 +26,19 @@
 //!
 //! Two last checks hold the reading of the command-line options in one
 //! function of `src/main.rs`. The first reads the same files with their
-//! string literals: a literal that is the name of an option, or starts with
-//! one and `=`, as in `--work=`, stands in no other item under `src/`. An
-//! option name that is put together from parts or written with escapes is not
-//! seen. The second finds every use of `args_os` and `args` of `std::env`:
-//! only `main` reads the arguments of the process, so another function gets
-//! them only when it is handed them. Neither follows the arguments from `main`
-//! through the program. Both skip the items that only tests compile.
+//! string literals: a literal that is the name of an option or starts with one
+//! and `=`, as in `--work=`, stands in no other item under `src/`, and neither
+//! does one that is exactly `--`, which a parser strips from an argument or
+//! puts before a name, or that starts with `--{`, a format that builds a name.
+//! A parser that removes the dashes in another way, such as
+//! `trim_start_matches('-')` or a slice from the third byte, is not seen, nor
+//! is an option name put together from other parts or written with escapes. The
+//! second looks for `args_os` and `args` of `std::env` by name: only `main`
+//! reads the arguments of the process, so another function gets them only when
+//! it is handed them. It sees the glob `env::*` but not one in braces or
+//! through another name of the module. Neither check follows the arguments
+//! from `main` through the program, and a function inside another item counts
+//! as part of that item. Both skip the items that only tests compile.
 
 #![allow(
     clippy::expect_used,
@@ -764,14 +770,17 @@ fn items(source: &str) -> Result<Vec<(String, Vec<Token>)>, String> {
     Ok(items)
 }
 
-/// Whether the string literal `text` names an option: it is exactly the name
-/// or starts with the name and `=`. A message or a usage text that mentions an
-/// option inside a longer text does not name one.
+/// Whether the string literal `text` names an option or serves to take a name
+/// apart or to build one: it is exactly the name, starts with the name and `=`,
+/// is exactly `--`, or starts with `--{`, as in `format!("--{name}")`. A message
+/// or a usage text that mentions an option inside a longer text does not count.
 fn names_option(text: &str) -> bool {
-    OPTIONS.iter().any(|option| {
-        text.strip_prefix(option)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
-    })
+    text == "--"
+        || text.starts_with("--{")
+        || OPTIONS.iter().any(|option| {
+            text.strip_prefix(option)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        })
 }
 
 /// Checks that one function of `src/main.rs` holds every option name, and
@@ -1192,7 +1201,8 @@ fn one_function_of_the_program_reads_the_options() {
 // A second place with an option name fails the check, in the program or in
 // the library and whatever item it is in, and so does an option that the
 // function no longer names. A name with `=` after it, the prefix of a parser of
-// `--work=5`, counts as the name. Test code, comments and longer texts, such as
+// `--work=5`, counts as the name, and so do `--` alone and a format that starts
+// with it and a placeholder. Test code, comments and longer texts, such as
 // messages and usage texts, do not count.
 #[test]
 fn a_second_place_with_an_option_name_fails_the_check() {
@@ -1218,6 +1228,18 @@ fn a_second_place_with_an_option_name_fails_the_check() {
         }
     }
     for addition in [
+        "\nfn second(text: &str) -> bool { text.strip_prefix(\"--\") == Some(\"work\") }\n",
+        "\nfn second(text: &[u8]) -> bool { text.strip_prefix(b\"--\") == Some(b\"work\") }\n",
+        "\nfn second(text: &str) -> bool { text == concat!(\"--\", \"work\") }\n",
+        "\nfn second(text: &str, name: &str) -> bool { text == format!(\"--{name}\") }\n",
+        "\nfn second(text: &str, name: &str) -> bool { text == format!(\"--{}\", name) }\n",
+    ] {
+        for file in ["src/main.rs", "src/command.rs"] {
+            let error = with(file, addition).unwrap_err();
+            assert!(error.contains("fn second"), "{file} {addition}: {error}");
+        }
+    }
+    for addition in [
         "\nconst WORK: &str = \"--work\";\n",
         "\nstatic NAMES: [&str; 1] = [r#\"--var\"#];\n",
         "\nimpl Reply { fn is(text: &[u8]) -> bool { text == b\"-h\" } }\n",
@@ -1235,6 +1257,8 @@ fn a_second_place_with_an_option_name_fails_the_check() {
         "\nconst PROBLEM: &str = \"write --work 5, not --work=5\";\n",
         "\nconst USAGE: &str = \"Usage: kalyx --work=N\\n  --work N  a limit\";\n",
         "\n#[cfg(test)]\nfn second() -> &'static str { \"--work=\" }\n",
+        "\n#[cfg(test)]\nfn second() -> &'static str { \"--\" }\n",
+        "\nfn second(name: &str) -> String { format!(\"write --{name}, not -- alone\") }\n",
     ] {
         assert_eq!(
             with("src/main.rs", addition).unwrap(),
