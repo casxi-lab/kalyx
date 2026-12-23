@@ -15,6 +15,13 @@ The patch changes the Lean backend only:
 2. A generated name counts as taken when another generated name extends it
    by a `.` component, so that no definition shares its name with the
    namespace of another one.
+3. The instance of `Discriminant` that the attribute `discriminant` gives an
+   enumeration is named `<enumeration>.instDiscriminant`, beside
+   `<enumeration>.read_discriminant`. Without a name, Lean names it at the
+   root after the last component of the path of the enumeration, such as
+   `instDiscriminantErrorIsize`, so that the definitions generated from two
+   enumerations of one name, or twice from one enumeration, cannot be
+   imported together (https://github.com/AeneasVerif/aeneas/issues/1366).
 
 Origin: ported from cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78,
 file `verification/tooling/aeneas-option-unwrap-mut-and-prefix.patch` (SHA-256
@@ -24,7 +31,9 @@ differs only in the hunk of `backends/lean/Aeneas/Std/Core/Core.lean`: the
 hunk starts at line 75, and the binders of its context and of the added
 definition read `{T : Type _}`, as upstream commit
 6c2788d1366f09d69fd55b2b9be71cd17d28a9ab changed them. The other seven
-hunks are unchanged.
+hunks of the port are unchanged. The hunk of
+`backends/lean/Aeneas/Data/Discriminant.lean`, the third change, was written
+for krepi and is not in that file.
 
 License: this patch modifies source files of Aeneas, which is licensed under
 the Apache License, Version 2.0, and is itself distributed under that
@@ -153,4 +162,18 @@ KIND, either express or implied.
 +         || StringSet.exists shadows ctx.names_maps.strict_names_map.names_set))
    in
    basename_to_unique_aux collision name_append_index name
+ 
+--- a/backends/lean/Aeneas/Data/Discriminant.lean
++++ b/backends/lean/Aeneas/Data/Discriminant.lean
+@@ -130,7 +130,10 @@
+   -- Generate the syntax for the instance
+   let binders := binders.extract 0 indVal.numParams
+   let args := header.argNames.map mkIdent
+-  let instStx ← `(@[expose] public instance $binders:bracketedBinder* :
++  -- Named below the declaration, as `read_discriminant` is: Lean would name it
++  -- at the root after the last component of `declName` alone.
++  let instName := Name.mkStr declName "instDiscriminant"
++  let instStx ← `(@[expose] public instance $(mkIdent instName):ident $binders:bracketedBinder* :
+       Aeneas.Std.Discriminant ($header.targetType) ($ty) where
+       read_discriminant := @$(mkIdent auxFunName):ident $args*)
  

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "6f1c4cd350ccc5b518e042072e43ab2d06a1d167",
+  "hash": "34407f0ad4ffa829a25d7c0621ece4ad7c4ab714",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1789,6 +1789,42 @@
       "theorem": "Kalyx.Proofs.ResultStates.Core.capTextAndState",
       "module": "Kalyx.Proofs.ResultStates.Core",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.ErrorAbstractionFaithful",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.errorAbstractionFaithful",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.SettleRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.settleRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.EvaluationStopRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.evaluationStopRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.HaltFromRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.haltFromRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.CapMessageRefines",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.capMessageRefines",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ResultStates.FrozenVectorWitnesses",
+      "theorem": "Kalyx.Proofs.ResultStates.Refinement.frozenVectorWitnesses",
+      "module": "Kalyx.Proofs.ResultStates.Refinement",
+      "state": "planned"
     }
   ]
 }
