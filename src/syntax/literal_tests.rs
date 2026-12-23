@@ -3,12 +3,16 @@
 //! levels, the nodes and the charges, and the terms that the builder makes of
 //! the elements.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::build::{SyntaxElement, SyntaxTerms, build};
 use super::lexer::{LexMode, SyntaxTokenKind, next_token};
-use super::parser::{read, read_literal};
+use super::parser::{
+    read, read_binding, read_condition, read_field_element, read_literal, read_number_field,
+    read_real_set, read_scope,
+};
 use super::tests::{check_postorder, context, tokens};
 use super::tree::{
     SyntaxEntry, SyntaxLiteral, SyntaxNode, SyntaxOperator, SyntaxShape, SyntaxTree, text_at,
@@ -44,6 +48,27 @@ fn place(error: &Error) -> (ErrorKind, usize, usize) {
 /// The syntax error from byte `start` to byte `end`.
 fn syntax(start: usize, end: usize) -> (ErrorKind, usize, usize) {
     (ErrorKind::Fault(FaultKind::Syntax), start, end)
+}
+
+/// What ends a reading: a fault, or the limit that the input exceeds.
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    Fault(FaultKind),
+    Limit(LimitField),
+}
+
+/// What ends the reading of `source` under `limits`, its span, and the work
+/// charged before it.
+fn stop(source: &str, limits: Limits) -> (Stop, usize, usize, u64) {
+    let c = &mut Context::new(limits, CancelFlag::new());
+    let error = read_literal(source, c).unwrap_err();
+    let (kind, start, end) = place(&error);
+    let stop = match (kind, error.exceeded().map(|exceeded| exceeded.id())) {
+        (ErrorKind::Fault(kind), None) => Stop::Fault(kind),
+        (ErrorKind::ResourceLimit, Some(LimitId::Field(field))) => Stop::Limit(*field),
+        _ => panic!("{source}: {error}"),
+    };
+    (stop, start, end, c.work_used())
 }
 
 /// The tree of `source` as text: the kind, the value and the range of every
@@ -593,6 +618,51 @@ fn a_string_literal_stands_for_its_decoded_text() {
     }
 }
 
+// Every other start symbol keeps its mode: where it reads an operand, a
+// literal fails as before the grammar of literals was added, at the character
+// that starts no token or at the head that is no function.
+#[test]
+fn no_other_start_symbol_reads_a_literal() {
+    type Read = fn(&str, &mut Context) -> Option<Error>;
+    let starts: [(&str, &str, Read); 7] = [
+        ("", "", |source, c| read(source, c).err()),
+        ("", " == 1", |source, c| read_condition(source, c).err()),
+        ("y = ", "", |source, c| read_binding(source, c).err()),
+        ("Icc(0, ", ")", |source, c| read_real_set(source, c).err()),
+        ("field(", ", 0)", |source, c| {
+            read_number_field(source, c).err()
+        }),
+        ("field_element(field(", ", 0), a)", |source, c| {
+            read_field_element(source, c).err()
+        }),
+        ("field_element(field(x^2 + 1, 0), ", ")", |source, c| {
+            read_field_element(source, c).err()
+        }),
+    ];
+    for (before, after, read) in starts {
+        for (literal, start, end) in [
+            ("[x]", 0, 1),
+            ("{}", 0, 1),
+            ("\"a\"", 0, 1),
+            ("()", 1, 2),
+            ("(x, 1)", 2, 3),
+            ("list(x)", 0, 4),
+            ("tuple()", 0, 5),
+            ("record(a: 1)", 0, 6),
+            ("map()", 0, 3),
+        ] {
+            let source = format!("{before}{literal}{after}");
+            let error = read(&source, &mut context()).unwrap();
+            let expected = syntax(before.len() + start, before.len() + end);
+            assert_eq!(place(&error), expected, "{source}");
+        }
+    }
+    for (source, start, end) in [("x: \"a\"", 3, 4), ("x:=real", 2, 3)] {
+        let error = read_scope(source, &mut context()).unwrap_err();
+        assert_eq!(place(&error), syntax(start, end), "{source}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The grammar
 
@@ -620,9 +690,14 @@ fn tokens_and_brackets_out_of_place_are_syntax_errors() {
         ("{a: 1]", 5, 6),
         ("list(1]", 6, 7),
         ("sin(1]", 5, 6),
+        ("sin(1}", 5, 6),
         ("sin((1})", 6, 7),
+        ("1[2]", 1, 2),
+        ("1{}", 1, 2),
         ("substitute(x, x = 1]", 19, 20),
+        ("substitute(x, x = 1}", 19, 20),
         ("piecewise(x > 1], 1, 2)", 15, 16),
+        ("piecewise(x > 1}, 1, 2)", 15, 16),
         ("piecewise([1], 1, 2)", 13, 14),
         ("[", 1, 1),
         ("(", 1, 1),
@@ -638,6 +713,26 @@ fn tokens_and_brackets_out_of_place_are_syntax_errors() {
         ("(,)", 1, 2),
     ] {
         assert_eq!(failure(source), syntax(start, end), "{source}");
+    }
+}
+
+// A token that neither continues nor ends an operand fails before the
+// operation that the operand belongs to is completed, and so before the check
+// of its node; a `,` and a closing bracket complete the operation first.
+#[test]
+fn a_token_out_of_place_fails_before_the_node_that_it_follows() {
+    let one_node = Limits::new().with_max_nodes(1);
+    for next in [";", ":", ":=", "=", "1", "x", "(", "[", "{", "\"a\""] {
+        let source = format!("[-1 {next}");
+        let (found, start, end, _) = stop(&source, one_node);
+        let expected = (Stop::Fault(FaultKind::Syntax), 4, source.len());
+        assert_eq!((found, start, end), expected, "{source}");
+    }
+    for next in [",", ")", "]", "}"] {
+        let source = format!("[-1 {next}");
+        let (found, start, end, _) = stop(&source, one_node);
+        let expected = (Stop::Limit(LimitField::Nodes), 1, 3);
+        assert_eq!((found, start, end), expected, "{source}");
     }
 }
 
@@ -690,6 +785,10 @@ fn special_forms_read_their_arguments_in_their_roles() {
         (
             "piecewise(list(1) == \"a\", 1, 2)",
             "piecewise 0..31 [comparison 10..24 [list 10..17 [number 1 15..16], text \"a\" 21..24], number 1 26..27, number 2 29..30]",
+        ),
+        (
+            "piecewise(\"a\" == \"a\", 1, 2)",
+            "piecewise 0..27 [comparison 10..20 [text \"a\" 10..13, text \"a\" 17..20], number 1 22..23, number 2 25..26]",
         ),
         (
             "piecewise(and(true, defined(\"a\"), {} != (1,)), true, 2)",
@@ -819,6 +918,42 @@ fn keys_are_names_of_records_and_typed_values_of_maps() {
     }
 }
 
+// The form of an integer key comes before its value: a number with a point is
+// no key, whatever its value and the limits, and is not charged its digits.
+// The digits of an integer are checked and charged, without the sign.
+#[test]
+fn the_form_of_an_integer_key_comes_before_its_value() {
+    let default = Limits::new();
+    let bits = |bits| Limits::new().with_max_integer_bits(bits);
+    let work = |work| Limits::new().with_max_work(work);
+    let long = format!("map(1.{}: 0)", "0".repeat(1_024));
+    for (source, limits, start, end) in [
+        (long.as_str(), default, 4, 1_030),
+        ("map(1.5: 0)", default, 4, 7),
+        ("map(1.5: 0)", bits(4), 4, 7),
+        ("map(1.5: 0)", work(7), 4, 7),
+        ("{-1.5: 0}", bits(4), 2, 5),
+        ("{-1.5: 0}", work(5), 2, 5),
+        ("map(1_0: 0)", bits(4), 5, 6),
+        ("map(1.5.: 0)", bits(4), 7, 8),
+    ] {
+        let (found, from, to, _) = stop(source, limits);
+        let expected = (Stop::Fault(FaultKind::Syntax), start, end);
+        assert_eq!((found, from, to), expected, "{source}");
+    }
+    // Only the bytes of the tokens are charged.
+    assert_eq!(stop(&long, default).3, 1_030);
+    assert_eq!(stop("map(1.5: 0)", default).3, 7);
+    for (source, start, end) in [("map(12345: 1)", 4, 9), ("map(-12345: 1)", 5, 10)] {
+        read_literal(source, &mut Context::new(bits(20), CancelFlag::new())).unwrap();
+        assert_eq!(
+            stop(source, bits(19)),
+            (Stop::Limit(LimitField::IntegerBits), start, end, end as u64),
+            "{source}"
+        );
+    }
+}
+
 // Keys are compared by what they stand for, right after they are read: before
 // their `:` and before the errors of anything after them.
 #[test]
@@ -945,6 +1080,27 @@ fn keys_and_entries_are_checked_as_they_are_completed() {
         let error = read_literal(source, &mut Context::new(limits, CancelFlag::new())).unwrap_err();
         assert_eq!(error.span(), Span::new(start, end), "{work} units");
     }
+    // The node is checked before the comparison is charged, and the
+    // comparison is charged before it is made: a repeated key that the work
+    // does not reach is not found.
+    let limits = Limits::new().with_max_nodes(0);
+    assert_eq!(
+        stop(source, limits),
+        (Stop::Limit(LimitField::Nodes), 1, 3, 3)
+    );
+    assert_eq!(
+        stop(source, limits.with_max_work(3)),
+        (Stop::Limit(LimitField::Nodes), 1, 3, 3)
+    );
+    let source = "{a: 1, a: 2}";
+    assert_eq!(
+        stop(source, Limits::new()),
+        (Stop::Fault(FaultKind::InvalidBinding), 7, 8, 17)
+    );
+    assert_eq!(
+        stop(source, Limits::new().with_max_work(16)),
+        (Stop::Limit(LimitField::Work), 7, 8, 15)
+    );
 }
 
 /// The span and the amount of the depth error of `source` under `max_depth`.
@@ -961,7 +1117,8 @@ fn too_deep(source: &str, max_depth: u64) -> (Option<Span>, LimitAmount) {
 }
 
 // Each open literal is one level, checked at its bracket before anything in
-// it is read; the number of its elements adds none.
+// it is read; the number of its elements adds none, and a closed literal or
+// group is an operand at the level at which it was opened.
 #[test]
 fn every_open_literal_is_one_level() {
     let nested =
@@ -981,6 +1138,12 @@ fn every_open_literal_is_one_level() {
         "(1, 2, 3)",
         "record(a: 1, b: x, c: \"d\")",
         "{-1: 1, 2: 2}",
+        "(1)+2",
+        "(1)^2",
+        "[1]+2",
+        "{a: 1}^2",
+        "(1, 2)/3",
+        "list(1)*2",
         &format!("[{}1]", "1, ".repeat(999)),
     ] {
         read_literal(source, &mut Context::new(levels, CancelFlag::new())).unwrap();
@@ -1148,8 +1311,23 @@ fn a_literal_is_no_operand_of_a_term() {
         element_failure("[1/0 + \"a\"]").0,
         (ErrorKind::Fault(FaultKind::DivisionByZero), 1, 4)
     );
-    // The literal charges one unit, as `undefined` does.
+    // The literal charges one unit, as `undefined` does, and a failure of
+    // that charge comes first.
     assert_eq!(element_failure("[\"a\" + 1]").1, 1);
+    let no_work = Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+    for (mut c, kind) in [
+        (no_work, ErrorKind::ResourceLimit),
+        (cancelled_after(0).0, ErrorKind::Cancelled),
+    ] {
+        let source = "[1] + 1";
+        let tree = literal(source);
+        let root = tree.nodes.len() - 1;
+        let error = SyntaxTerms::new(tree)
+            .term(source, root, &mut c)
+            .unwrap_err();
+        assert_eq!(place(&error), (kind, 0, 3));
+        assert_eq!(c.work_used(), 0);
+    }
     for source in ["piecewise(true, 1, \"a\")", "piecewise(false, [1/0], 1)"] {
         let tree = literal(source);
         let root = tree.nodes.len() - 1;
@@ -1179,18 +1357,98 @@ fn a_node_is_taken_out_of_the_tree_once() {
     }
 }
 
-/// The error of a reading or a building, after the check that its span is a
-/// range of whole characters of `source`.
-fn fault(source: &str, error: &Error) -> FaultKind {
+// ---------------------------------------------------------------------------
+// Random input
+
+/// The kind of `error`, after the check that its span is a range of whole
+/// characters of `source`.
+fn checked_kind(source: &str, error: &Error) -> ErrorKind {
     let (kind, start, end) = place(error);
     assert!(
         source.get(start..end).is_some(),
         "{source:?}: {start}..{end}"
     );
-    match kind {
-        ErrorKind::Fault(kind) => kind,
-        other => panic!("{source:?}: {other:?}"),
+    kind
+}
+
+/// Reads `source` and builds the term of its tree, and gives the kind of the
+/// error of the reading, or else that of the building, if there is one. A
+/// reading under the default limits fails with a fault of the contract, and
+/// no building fails with `Internal`.
+fn attempt(source: &str) -> Result<Option<ErrorKind>, FaultKind> {
+    let tree = match read_literal(source, &mut context()) {
+        Ok(tree) => tree,
+        Err(error) => match checked_kind(source, &error) {
+            ErrorKind::Fault(
+                kind @ (FaultKind::Syntax | FaultKind::InvalidBinding | FaultKind::Unsupported),
+            ) => return Err(kind),
+            other => panic!("{source:?}: {other:?}"),
+        },
+    };
+    check_postorder(source, &tree.nodes);
+    let root = tree.nodes.len() - 1;
+    match SyntaxTerms::new(tree).term(source, root, &mut context()) {
+        Ok(_) => Ok(None),
+        Err(error) => {
+            let kind = checked_kind(source, &error);
+            assert_ne!(kind, ErrorKind::Fault(FaultKind::Internal), "{source:?}");
+            Ok(Some(kind))
+        }
     }
+}
+
+/// Pieces of literals, whole tokens and parts of them.
+const PIECES: [&str; 40] = [
+    "[",
+    "]",
+    "(",
+    ")",
+    "{",
+    "}",
+    ",",
+    ",",
+    ":",
+    ":",
+    ":=",
+    ";",
+    "=",
+    "==",
+    "<",
+    "+",
+    "-",
+    "*",
+    "/",
+    "^",
+    " ",
+    "\"",
+    "\"a\"",
+    "\"\\u{61}\"",
+    "\\",
+    "\\n",
+    "\\u{",
+    "é",
+    "\u{1}",
+    "1",
+    "0",
+    "1.5",
+    "a",
+    "true",
+    "list(",
+    "record(",
+    "map(",
+    "sin(",
+    "piecewise(",
+    "undefined",
+];
+
+/// `source` with one of the pieces in the place of one of its characters.
+fn with_a_piece(random: &mut Sequence, source: &str) -> String {
+    let characters: Vec<char> = source.chars().collect();
+    let place = random.index(characters.len());
+    let mut changed: String = characters[..place].iter().collect();
+    changed.push_str(random.pick(&PIECES));
+    changed.extend(&characters[place + 1..]);
+    changed
 }
 
 // Inputs put together from pieces of literals, and examples of the contract
@@ -1198,87 +1456,421 @@ fn fault(source: &str, error: &Error) -> FaultKind {
 // their terms are built or fail, each with an error of the contract.
 #[test]
 fn seeded_20000_random_literals_never_panic() {
-    const PIECES: [&str; 40] = [
-        "[",
-        "]",
-        "(",
-        ")",
-        "{",
-        "}",
-        ",",
-        ",",
-        ":",
-        ":",
-        ":=",
-        ";",
-        "=",
-        "==",
-        "<",
-        "+",
-        "-",
-        "*",
-        "/",
-        "^",
-        " ",
-        "\"",
-        "\"a\"",
-        "\"\\u{61}\"",
-        "\\",
-        "\\n",
-        "\\u{",
-        "é",
-        "\u{1}",
-        "1",
-        "0",
-        "1.5",
-        "a",
-        "true",
-        "list(",
-        "record(",
-        "map(",
-        "sin(",
-        "piecewise(",
-        "undefined",
-    ];
     let mut random = Sequence::new(0x4c17_e4a1);
     let mut outcomes = [0_u32; 3];
     for round in 0..20_000 {
-        let mut source = String::new();
-        if round % 2 == 0 {
+        let source = if round % 2 == 0 {
+            let mut pieces = String::new();
             for _ in 0..random.next_in(1, 12) {
-                source.push_str(random.pick(&PIECES));
+                pieces.push_str(random.pick(&PIECES));
             }
+            pieces
         } else {
-            let characters: Vec<char> = random.pick(&TREES).1.chars().collect();
-            let place = random.index(characters.len());
-            source.extend(&characters[..place]);
-            source.push_str(random.pick(&PIECES));
-            source.extend(&characters[place + 1..]);
-        }
-        let tree = match read_literal(&source, &mut context()) {
-            Ok(tree) => tree,
-            Err(error) => {
-                let kind = fault(&source, &error);
-                assert!(
-                    matches!(
-                        kind,
-                        FaultKind::Syntax | FaultKind::InvalidBinding | FaultKind::Unsupported
-                    ),
-                    "{source:?}: {kind:?}"
-                );
-                outcomes[0] += 1;
-                continue;
-            }
+            let example = random.pick(&TREES).1;
+            with_a_piece(&mut random, example)
         };
-        check_postorder(&source, &tree.nodes);
-        let root = tree.nodes.len() - 1;
-        match SyntaxTerms::new(tree).term(&source, root, &mut context()) {
-            Ok(_) => outcomes[1] += 1,
-            Err(error) => {
-                assert_ne!(fault(&source, &error), FaultKind::Internal, "{source:?}");
-                outcomes[2] += 1;
+        let outcome = match attempt(&source) {
+            Err(_) => 0,
+            Ok(None) => 1,
+            Ok(Some(ErrorKind::Fault(_))) => 2,
+            Ok(Some(other)) => panic!("{source:?}: {other:?}"),
+        };
+        outcomes[outcome] += 1;
+    }
+    assert!(outcomes.iter().all(|count| *count >= 500), "{outcomes:?}");
+}
+
+/// Writes inputs by the productions of literals. An input is in the grammar by
+/// the way it is made, and the writer notes the productions that it uses and
+/// counts the units that reading it charges.
+struct Writer {
+    random: Sequence,
+    /// Whether the keys of a literal and the names of a `substitute` differ
+    /// and no name of a variable is reserved; the grammar rules out nothing
+    /// else that the writer makes.
+    sound: bool,
+    text: String,
+    used: Vec<&'static str>,
+    /// The units charged beside the bytes of `text` and its end.
+    units: u64,
+}
+
+impl Writer {
+    /// Writes one input; its nesting follows from `depth`.
+    fn write(&mut self, sound: bool, depth: usize) -> String {
+        self.sound = sound;
+        self.text.clear();
+        self.used.clear();
+        self.units = 0;
+        self.used.push("literal_input");
+        self.expr(depth);
+        self.text.clone()
+    }
+
+    /// A token, now and then after whitespace.
+    fn put(&mut self, token: &str) {
+        self.text
+            .push_str(self.random.pick(&["", "", "", " ", "\n\t", "\r\x0C"]));
+        self.text.push_str(token);
+    }
+
+    fn put_one(&mut self, tokens: &[&str]) {
+        let token = self.random.pick(tokens);
+        self.put(token);
+    }
+
+    /// A syntax node, one unit, by `production`.
+    fn node(&mut self, production: &'static str) {
+        self.used.push(production);
+        self.units += 1;
+    }
+
+    fn coin(&mut self) -> bool {
+        self.random.index(2) == 0
+    }
+
+    fn expr(&mut self, depth: usize) {
+        self.term(depth);
+        while self.random.index(4) == 0 {
+            self.put_one(&["+", "-"]);
+            self.node("lit_expr");
+            self.term(depth);
+        }
+    }
+
+    fn term(&mut self, depth: usize) {
+        self.unary(depth);
+        while self.random.index(4) == 0 {
+            self.put_one(&["*", "/"]);
+            self.node("lit_term");
+            self.unary(depth);
+        }
+    }
+
+    fn unary(&mut self, depth: usize) {
+        if self.random.index(6) == 0 {
+            self.put("-");
+            self.node("lit_unary");
+            self.unary(depth);
+            return;
+        }
+        self.primary(depth);
+        if self.random.index(6) == 0 {
+            self.put("^");
+            self.node("lit_power");
+            self.unary(depth);
+        }
+    }
+
+    /// An operand; at depth 0 it is one token.
+    fn primary(&mut self, depth: usize) {
+        let inner = depth.saturating_sub(1);
+        match self.random.index(if depth == 0 { 4 } else { 16 }) {
+            0 => {
+                let number = *self.random.pick(&["0", "7", "042", "1.5", "0.250"]);
+                self.put(number);
+                self.node("number");
+                self.units += number.bytes().filter(u8::is_ascii_digit).count() as u64;
+            }
+            1 => {
+                self.put_one(&["x", "y", "unknown", "list", "fn", "pi", "i", "undefined"]);
+                self.node("identifier");
+            }
+            2 => {
+                self.put_one(&["true", "false"]);
+                self.node("truth_lit");
+            }
+            3 => self.string(),
+            4 => {
+                self.used.push("lit_primary");
+                self.put("(");
+                self.expr(inner);
+                self.put(")");
+            }
+            5 | 6 => self.list(inner),
+            7 => self.tuple(inner),
+            8 | 9 => self.record(inner),
+            10 | 11 => self.map(inner),
+            12 => {
+                let calls = [("sin", 1), ("rootn", 2), ("root", 2), ("croot", 2)];
+                let (head, arguments) = *self.random.pick(&calls);
+                self.used.push("lit_call");
+                self.node(head);
+                self.put(head);
+                self.put("(");
+                self.items(arguments, ")", |writer, _| writer.expr(inner));
+            }
+            _ => self.special_form(inner),
+        }
+    }
+
+    fn string(&mut self) {
+        self.put_one(&["\"\"", "\"a\"", "\"é [;\\u{1F600}\\n\""]);
+        self.node("string_lit");
+    }
+
+    /// `count` items, each written from its place, with commas between them,
+    /// and `close`.
+    fn items(&mut self, count: usize, close: &str, item: impl Fn(&mut Self, usize)) {
+        for place in 0..count {
+            if place > 0 {
+                self.put(",");
+            }
+            item(self, place);
+        }
+        self.put(close);
+    }
+
+    /// The start of a collection of `production`: `open`, or the call of
+    /// `constructor` in place of it when there is one.
+    fn open(&mut self, production: &'static str, open: &str, constructor: Option<&'static str>) {
+        self.node(production);
+        match constructor {
+            Some(name) => {
+                self.used.push(name);
+                self.put(name);
+                self.put("(");
+            }
+            None => self.put(open),
+        }
+    }
+
+    fn list(&mut self, depth: usize) {
+        let named = self.coin();
+        self.open("list_lit", "[", named.then_some("list"));
+        let count = self.random.index(4);
+        let close = if named { ")" } else { "]" };
+        self.items(count, close, |writer, _| writer.expr(depth));
+    }
+
+    fn tuple(&mut self, depth: usize) {
+        let named = self.coin();
+        self.open("tuple_lit", "(", named.then_some("tuple"));
+        let count = self.random.index(4);
+        self.items(count, ")", |writer, _| {
+            writer.expr(depth);
+            if count == 1 && !named {
+                writer.put(",");
+            }
+        });
+    }
+
+    fn record(&mut self, depth: usize) {
+        let named = self.coin();
+        self.open("record_lit", "{", named.then_some("record"));
+        let count = self.random.index(3) + usize::from(!named);
+        let close = if named { ")" } else { "}" };
+        let last = if named { "true" } else { "undefined" };
+        self.items(count, close, |writer, place| {
+            let mut key = String::from(*writer.random.pick(&["a", "pi", last]));
+            match writer.key_place(place) {
+                0 => {}
+                place => key.push_str(&place.to_string()),
+            }
+            writer.put(&key);
+            writer.entry("record_key", "record_entry", key.len(), depth);
+        });
+    }
+
+    fn map(&mut self, depth: usize) {
+        let named = self.coin();
+        self.open("map_lit", "{", named.then_some("map"));
+        let count = self.random.index(4);
+        let close = if named { ")" } else { "}" };
+        self.items(count, close, |writer, place| {
+            let place = writer.key_place(place);
+            let bytes = match writer.random.index(3) {
+                0 if place < 2 => {
+                    writer.put(["true", "false"][place]);
+                    0
+                }
+                1 => {
+                    writer.put(&format!("\"\\u{{e9}}{place}\""));
+                    "é0".len()
+                }
+                _ => {
+                    if writer.coin() {
+                        writer.put("-");
+                    }
+                    writer.put(&format!("0{place}"));
+                    writer.used.push("integer_lit");
+                    writer.units += 2;
+                    0
+                }
+            };
+            writer.entry("map_key", "map_entry", bytes, depth);
+        });
+    }
+
+    /// The place of a key, which makes it another key than those before it, or
+    /// often not when the input is not sound.
+    fn key_place(&mut self, place: usize) -> usize {
+        if self.sound {
+            place
+        } else {
+            self.random.index(2)
+        }
+    }
+
+    /// The rest of an entry after its key, whose text has `bytes` bytes.
+    fn entry(&mut self, key: &'static str, entry: &'static str, bytes: usize, depth: usize) {
+        self.node(key);
+        self.units += 1 + bytes as u64;
+        self.put(":");
+        self.expr(depth);
+        self.node(entry);
+    }
+
+    fn special_form(&mut self, depth: usize) {
+        let name = *self.random.pick(&["piecewise", "derivative", "substitute"]);
+        self.node(name);
+        self.put(name);
+        self.put("(");
+        match name {
+            "piecewise" => {
+                self.condition(depth);
+                self.put(",");
+                self.items(2, ")", |writer, _| writer.expr(depth));
+            }
+            "derivative" => {
+                self.expr(depth);
+                self.put(",");
+                self.variable(0);
+                self.put(",");
+                self.expr(depth);
+                self.put(")");
+            }
+            _ => {
+                self.expr(depth);
+                self.put(",");
+                let count = 1 + self.random.index(2);
+                self.items(count, ")", |writer, place| {
+                    writer.variable(place);
+                    writer.put("=");
+                    writer.expr(depth);
+                    // The binding, and its comparison with the others.
+                    writer.units += 2;
+                });
             }
         }
     }
-    assert!(outcomes.iter().all(|count| *count >= 500), "{outcomes:?}");
+
+    /// The name of a variable, a node.
+    fn variable(&mut self, place: usize) {
+        if self.sound {
+            self.put(["x", "y"][place]);
+        } else {
+            self.put_one(&["x", "y", "pi"]);
+        }
+        self.units += 1;
+    }
+
+    fn condition(&mut self, depth: usize) {
+        let inner = depth.saturating_sub(1);
+        match self.random.index(if depth == 0 { 2 } else { 6 }) {
+            0 => {
+                self.put_one(&["true", "false"]);
+                self.node("condition");
+            }
+            1 => {
+                // The left side starts with no name, so with no truth literal.
+                match self.random.index(4) {
+                    0 => self.string(),
+                    1 => self.list(inner),
+                    2 => self.map(inner),
+                    _ => {
+                        self.put("-");
+                        self.node("lit_unary");
+                        self.unary(inner);
+                    }
+                }
+                self.put_one(&["==", "!=", "<", "<=", ">", ">="]);
+                self.expr(inner);
+                self.node("comparison");
+            }
+            2 | 3 => {
+                let (head, count) = *self.random.pick(&[("not", 1), ("and", 2), ("or", 3)]);
+                self.node(head);
+                self.put(head);
+                self.put("(");
+                self.items(count, ")", |writer, _| writer.condition(inner));
+            }
+            _ => {
+                let head = *self.random.pick(&["defined", "is_real"]);
+                self.node(head);
+                self.put(head);
+                self.put("(");
+                self.expr(inner);
+                self.put(")");
+            }
+        }
+    }
+}
+
+// Every input that the productions make is read, with the units that they
+// count, and each production and special form is used by many of them. The
+// same inputs with a piece in the place of a character, and inputs whose keys
+// repeat and whose variables may be reserved, read or fail with an error of
+// the contract.
+#[test]
+fn seeded_15000_written_literals_use_every_production() {
+    let mut writer = Writer {
+        random: Sequence::new(0x71e6_0b2d),
+        sound: true,
+        text: String::new(),
+        used: Vec::new(),
+        units: 0,
+    };
+    let mut uses: BTreeMap<&'static str, u32> = BTreeMap::new();
+    let [mut changed, mut repeated, mut reserved, mut bound_twice] = [0_u32; 4];
+    for round in 0..5_000 {
+        let source = writer.write(true, 1 + round % 3);
+        let c = &mut context();
+        let tree = match read_literal(&source, c) {
+            Ok(tree) => tree,
+            Err(error) => panic!("{source:?}: {error}"),
+        };
+        check_postorder(&source, &tree.nodes);
+        let work = source.len() as u64 + 1 + writer.units;
+        assert_eq!(c.work_used(), work, "{source:?}");
+        writer.used.sort_unstable();
+        writer.used.dedup();
+        for production in &writer.used {
+            *uses.entry(production).or_default() += 1;
+        }
+        assert!(attempt(&source).is_ok(), "{source:?}");
+        let source = with_a_piece(&mut writer.random, &source);
+        changed += u32::from(attempt(&source).is_ok());
+        match attempt(&writer.write(false, 1 + round % 3)) {
+            Err(FaultKind::InvalidBinding) => repeated += 1,
+            Err(FaultKind::Unsupported) => reserved += 1,
+            // Nothing else in such an input breaks the grammar.
+            Err(_) => bound_twice += 1,
+            Ok(_) => {}
+        }
+    }
+    let others = [
+        "list",
+        "tuple",
+        "record",
+        "map",
+        "root",
+        "croot",
+        "piecewise",
+        "derivative",
+        "substitute",
+        "condition",
+        "comparison",
+        "not",
+        "and",
+        "or",
+        "defined",
+        "is_real",
+    ];
+    for production in PRODUCTIONS.iter().chain(&others) {
+        let count = uses.get(production).copied().unwrap_or_default();
+        assert!(count >= 100, "{production}: {count}");
+    }
+    let outcomes = [changed, repeated, reserved, bound_twice];
+    assert!(outcomes.iter().all(|count| *count >= 100), "{outcomes:?}");
 }
