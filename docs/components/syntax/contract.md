@@ -1,12 +1,14 @@
 # Syntax
 
 This contract states the parser of kalyx: how `parse`, `parse_condition`,
-`parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`, and
-`parse_field_element` read text in the one input
+`parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`,
+`parse_field_element`, and `parse_literal` read text in the one input
 grammar of the library into canonical terms of the term core, assumption
-scopes, canonical real sets, embedded number fields, or field elements; the three limits of the parser with their
+scopes, canonical real sets, embedded number fields, field elements, or
+values; the three limits of the parser with their
 measures; its charges; the spans of its errors; and its tests. It applies to
-the module `src/syntax.rs` with its submodules in `src/syntax/`. The grammar
+the module `src/syntax.rs` with its submodules in `src/syntax/`, and to
+`src/value/collection/literal.rs`, which builds the values of literals. The grammar
 itself, with its precedence and associativity, its lexical rules, its calls,
 conditions, bindings, assumption scopes, real sets, number fields, field elements, reserved names and the
 mapping to terms, scopes, real sets, and number fields, is stated in
@@ -22,7 +24,8 @@ every public interface follows. The limits and the charges belong to the
 [function registry](../registry/contract.md), the assumption scopes to the
 [assumption system](../assumptions/contract.md), exact real algebraic endpoint
 evaluation to [real root isolation and real algebraic numbers](../real-roots/contract.md),
-and canonical interval sets to [real sets](../real-sets/contract.md).
+canonical interval sets to [real sets](../real-sets/contract.md), and the values
+of literals to the [value model](../value/contract.md).
 
 **Status.** Implemented in `src/syntax.rs` and `src/syntax/`, at tier A1
 (tested with a written contract). The parser is written anew for kalyx; from
@@ -32,23 +35,24 @@ characters and the escapes of string literals are taken over, in
 `src/syntax/literal_tests.rs` are adapted from its tests, as
 [PORTING](../../../PORTING.md) records. The first caller of the parser in the
 library is the [command entry](../command/contract.md), which gives it the
-input of every request. The grammar of
-[collection and string literals](#collection-and-string-literals) is
-implemented as well, and has no entry point yet.
+input of every request. The entry point of
+[collection and string literals](#collection-and-string-literals),
+`parse_literal`, is implemented as well; no command uses it yet.
 
 ## Scope
 
 - **Included.** The lexer, the parser and the private syntax tree, and the
   builder that turns the tree, set tree, field/element tree or fact list into a canonical term,
-  `Assumptions` scope, `RealSet`, embedded `NumberField`, or `FieldElement`; all seven entry points (`parse`,
-  `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`, `parse_field_element`); the
+  `Assumptions` scope, `RealSet`, embedded `NumberField`, `FieldElement`, or the `Value` of a literal; all eight entry points (`parse`,
+  `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`, `parse_field_element`, `parse_literal`); the
   three limits of the parser (input bytes, syntax depth and syntax nodes); the
   charges of reading and building; the spans of every error; the faults of
   syntax, unknown call or set heads, arity mismatches, duplicate bindings,
   repeated keys of records and maps, reserved names in symbol slots, evaluated
   `undefined`, and literals that are no terms; lazy branch
-  selection in `piecewise`; the grammar, the syntax tree and the terms of the
-  elements of [collection and string literals](#collection-and-string-literals);
+  selection in `piecewise`; the grammar, the syntax tree, the terms of the
+  elements and the building of the value of
+  [collection and string literals](#collection-and-string-literals);
   exact algebraic endpoint evaluation and canonical
   interval assembly for `parse_real_set`; univariate polynomial expansion,
   irreducibility certification, and generator-`a` reduction for
@@ -72,16 +76,16 @@ implemented as well, and has no entry point yet.
     split a request into its operation, variable, input and limits before
     the input reaches the parser, and are not part of the grammar:
     [the command-line program](../../semantics.md#the-command-line-program).
-  - The values that literals stand for, their construction, storage cost, order
-    of keys and [display](../value/contract.md#display-of-collection-values),
-    which is written in the constructor forms of literals: the
+  - The kinds of value that literals stand for, with their checked
+    constructors, storage cost, order of keys, equality and
+    [display](../value/contract.md#display-of-collection-values), which is
+    written in the constructor forms of literals: the
     [value model](../value/contract.md#collection-values).
   - Canonical interval representation, `InvalidInterval` validation, set
     algebra and real-set display: [real sets](../real-sets/contract.md).
   - Later extensions of the grammar, which come with their first user:
-    extended assumption scopes (`&` and unary `!`), the entry point of
-    collection and string literals, and user-function and program syntax,
-    planned for release 0.3 (specified in
+    extended assumption scopes (`&` and unary `!`), and user-function and
+    program syntax, planned for release 0.3 (specified in
     [planned release 0.3 grammar extensions](#planned-release-03-grammar-extensions);
     dot field access `r.field` is explicitly excluded in release 0.3); linear
     matrix and vector syntax, deferred to release 0.4; and the number literals
@@ -89,7 +93,7 @@ implemented as well, and has no entry point yet.
 
 ## Interface
 
-The module `kalyx::syntax` holds seven functions:
+The module `kalyx::syntax` holds eight functions:
 
 ```rust
 pub fn parse(source: &str, context: &mut Context) -> Result<Term>
@@ -99,6 +103,7 @@ pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions>
 pub fn parse_real_set(source: &str, context: &mut Context) -> Result<RealSet>
 pub fn parse_number_field(source: &str, context: &mut Context) -> Result<NumberField>
 pub fn parse_field_element(source: &str, context: &mut Context) -> Result<FieldElement>
+pub fn parse_literal(source: &str, context: &mut Context) -> Result<Value>
 ```
 
 Each has the shape of
@@ -109,9 +114,9 @@ span of the text that caused it. The crate root re-exports `parse` as
 [convention 3](../../conventions/public-api.md#3-extensible-enums-and-records)
 names. Nothing else of the component is public: the tokens, the syntax tree
 and the stages are private, so internal representations can change without
-changing the interface. Release 0.3 plans five additional `kalyx::syntax` entry
-points (`parse_literal`, `parse_user_function`, `parse_program`, `parse_call`,
-and `parse_with_calls`) plus a read-only `UserCallTable`, keeping all seven
+changing the interface. Release 0.3 plans four additional `kalyx::syntax` entry
+points (`parse_user_function`, `parse_program`, `parse_call`,
+and `parse_with_calls`) plus a read-only `UserCallTable`, keeping all eight
 signatures above unchanged and adding no crate-root re-exports; see
 [planned release 0.3 grammar extensions](#planned-release-03-grammar-extensions).
 
@@ -121,7 +126,9 @@ Crate-internal items of other components that the parser uses:
 `is_reserved` and `integer_exponent` of the term core; `lookup` and `record`
 of the function registry; `Error::with_default_span` of the errors; and
 `charge_at`, `check_at` and `check_storage_at` of the context, which put the
-parser's span on their errors. Public items used include the constructors and
+parser's span on their errors. The value of a literal is built by
+`Value::from_literal`, crate-internal, in the module of the collection values,
+where the stored form of a container is visible. Public items used include the constructors and
 `CondShape`/`Relation` types of `kalyx::term`, `MapKey` of `kalyx::value` for
 the keys of map and record literals, `Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
 `kalyx::coefficient`, `PolynomialRing` of `kalyx::polynomial`, `RealAlgebraic`,
@@ -141,7 +148,8 @@ Every entry point works in two stages:
    tree with a shared postorder endpoint syntax tree (for `parse_real_set`), a
    number-field or field-element tree with a shared postorder syntax tree (for
    `parse_number_field` and `parse_field_element`), or
-   a fact list (for `parse_scope`). In a syntax tree, every node comes after the
+   a fact list (for `parse_scope`). The tree of `parse_literal` is a syntax
+   tree with the nodes of literals. In a syntax tree, every node comes after the
    nodes of its operands, which it names by their indices, and the root is
    the last node. Parentheses add no node and only widen the outer range of
    the operand they enclose, so `(undefined)` still points directly to
@@ -165,8 +173,8 @@ Every entry point works in two stages:
    [lexical mode](#lexical-modes) that the start symbol chooses. The
    parser evaluates nothing during reading, so every syntax error, unknown
    call or set head, arity mismatch, duplicate binding, reserved symbol-slot
-   name and parser limit is reported before any term, scope, real set, number
-   field or field element is built.
+   name, repeated key and parser limit is reported before any term, scope, real
+   set, number field, field element or value is built.
 2. **Building.** For `parse`, `parse_condition` and `parse_binding`, the
    builder walks the postorder tree from the root using an explicit heap
    stack without native recursion and builds canonical terms through the
@@ -197,7 +205,10 @@ Every entry point works in two stages:
    `max_exponent` (capped at `u32::MAX`), charges the `field` node, and calls
    `number_field_from_polynomial`. For `parse_field_element`, the builder
    builds the embedded `NumberField` from `field(p, k)`, builds `e`, charges
-   the `field_element` node, and calls `FieldElement::from_term`.
+   the `field_element` node, and calls `FieldElement::from_term`. For
+   `parse_literal`, the builder guards its work with `Context::mark`/`restore`
+   and builds the elements as
+   [the values of literals](#the-values-of-literals) state.
 
 ### Lexical modes
 
@@ -207,10 +218,10 @@ The start symbol chooses one of three modes of the lexer, `LexMode`:
 | --- | --- | --- |
 | `Core` | identifiers, number literals, `+`, `-`, `*`, `/`, `^`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `=`, `,`, `(` and `)` | `parse`, `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field` and `parse_field_element` |
 | `Scope` | those of `Core`, and `:` | `parse_scope` |
-| `Extended` | those of `Core`, and `:`, `:=`, `;`, `[`, `]`, `{`, `}` and [string literals](#string-literals) | `literal_input`, the start symbol of [collection and string literals](#collection-and-string-literals) |
+| `Extended` | those of `Core`, and `:`, `:=`, `;`, `[`, `]`, `{`, `}` and [string literals](#string-literals) | `parse_literal`, whose start symbol is the `literal_input` of [collection and string literals](#collection-and-string-literals) |
 
 A character that starts no token of the mode fails with `Syntax`, so the
-tokens of `Extended` change nothing that the seven entry points read. In
+tokens of `Extended` change nothing that the other seven entry points read. In
 `Extended`, `:=` is one token and `: =` are two; `Scope` reads both as two.
 `:=` and `;` are tokens of `Extended` that no production of a literal uses: in
 a literal, each fails with `Syntax` at its own range. `|`, `&` and a bare `!`
@@ -273,7 +284,8 @@ place.
   An excess fails with `LimitId::Field(Nodes)`, the scope `Value` and the
   span of the node. The tree is not retained against the limits after the
   check; the terms and scopes that the builder makes are checked by the term
-  core and assumption system, node by node.
+  core and assumption system, node by node, and the value of a literal by the
+  builder, element by element.
 
 The term core, assumption system, `evaluate_algebraic_term`, `RealSet`,
 `PolynomialRing::expand`, `number_field_from_polynomial`, and
@@ -282,7 +294,10 @@ scope, algebraic endpoint, real set, number field, and field element that the
 builder makes against the same `max_depth`, `max_nodes` and
 `max_storage_bytes`, with their own measures. A term can be
 deeper than its syntax: `x/y + 1` has the syntax depth 2, and its product
-$x y^{-1}$ the depth 3. Depth tests therefore set `max_depth` to at least the
+$x y^{-1}$ the depth 3. For a term in a literal, the builder checks the
+containers around it and the depth of the term together, as
+[the values of literals](#the-values-of-literals) state: `[x/y]` has the syntax
+depth 3 and needs a `max_depth` of 4. Depth tests therefore set `max_depth` to at least the
 depth that they test, as
 [convention 15](../../conventions/public-api.md#15-depth) asks. The syntax
 depth and the syntax nodes do not follow
@@ -305,7 +320,11 @@ same work under every limits that admit it.
 | Checking `substitute` binding uniqueness | 1 per binding when `)` closes `substitute`, at the binding variable's span |
 | Comparing a key of a record or map literal with the keys before it | 1, and 1 per byte of a name or of the text that a string stands for, after the node of the key and at its span, before the key is compared; the key meets a number of keys that grows with the logarithm of their count, and these comparisons are not charged one by one |
 | Building a syntax node | 1, before the term core, assumption system, real-set, or number-field constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, non-empty `union(...)` after folding its intervals, `field(p, k)` before `number_field_from_polynomial`, and `field_element(field(p, k), e)` before `FieldElement::from_term`; and a truth value, a string or a collection that a term reaches before it fails, as `undefined` |
-| The terms, scopes, real sets, and number fields | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, and `FieldElement::from_term` |
+| Taking a key of a record or map into the value of a literal | 1, and 1 per logical byte of the key, after the check of the bytes |
+| Taking an element into the value of a literal | 1, and 1 per node and per logical byte of its part of the [storage cost](../value/contract.md#storage-cost-formulas), after the check of both: the whole cost of a term, a truth value or a string, and the one node and 8 bytes of a container without its keys and elements. A term has the charges of building it before, and a term and a truth value those of `Value::from_term` and `Value::from_truth` after |
+| Closing a container of a literal | 1; and for a record or a map of $n$ entries the charges of ordering its keys as its checked constructor has them, the comparison of each key with the next one, and $n$ for moving the entries into their order |
+| Finishing the value of a literal | the charges of the checked constructor of its kind, which walks the whole value once; none for a term and a truth value |
+| The terms, scopes, real sets, number fields, and values | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, `FieldElement::from_term`, and `Value` |
 
 All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
 6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its 7
@@ -360,6 +379,12 @@ span does not name its unit.
 | A request failure of a charge | the token or the node that charged |
 | An evaluated `undefined` | `undefined` (without enclosing parentheses) |
 | A truth value, string or collection that a term reaches, and a failure of its charge | the literal (without enclosing parentheses) |
+| A term in a literal that, with the containers around it, is deeper than `max_depth` | the term (without enclosing parentheses) |
+| The cost of a literal beyond `max_nodes` or `max_storage_bytes` at a key, or a failure of the charge of that key | the key, with its sign |
+| The same at an element of a list or a tuple, or at the whole literal | the element (without enclosing parentheses) |
+| The same at the value of an entry of a record or a map | the entry, from its key to the end of its value |
+| A failure of a charge for closing a container of a literal | the container |
+| A failure of the checked constructor that finishes the value of a literal | the whole source |
 | An exponent that is not an integer, or beyond `max_exponent` | the exponent, with its parentheses |
 | A negation of the operand of a subtraction, or the power $-1$ of a divisor, that fails | the operation: from the start of the chain to the end of that operand |
 | An endpoint evaluation error from `evaluate_algebraic_term` in `parse_real_set` | the endpoint expression, with its parentheses |
@@ -385,17 +410,17 @@ operand in parentheses includes them in its enclosing operation's span, so
 the division in `0*(1/0)` is at bytes 3 to 6, and the one in `(1)/0` at bytes
 0 to 5. Errors of the term core, assumption system, `evaluate_algebraic_term`,
 `RealSet`, `PolynomialRing::expand`, `number_field_from_polynomial`, and
-`FieldElement::from_term` carry no span; the builder gives each of them the
+`FieldElement::from_term` and of the constructors of `Value` carry no span;
+the builder gives each of them the
 span of its node, fact, endpoint expression, interval call, set call,
-polynomial or index expression, `field` call, element expression, or
-`field_element` call through `Error::with_default_span`, which keeps any span
-already set.
+polynomial or index expression, `field` call, element expression,
+`field_element` call, or element, entry, container or source of a literal
+through `Error::with_default_span`, which keeps any span already set.
 
 ### Errors
 
 The parser returns a value or one of these errors, and no other kind. The
-list holds for the seven entry points and for `literal_input`; no entry point
-gives the errors of literals yet:
+list holds for the eight entry points:
 
 - `Fault(Syntax)` for input outside the grammar, including unknown call
   heads, empty argument lists, arity mismatches, trailing commas, duplicate
@@ -403,9 +428,9 @@ gives the errors of literals yet:
   properties, parenthesized conditions and chained comparisons;
 - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
   symbol-name slot (`derivative` variable, binding name or scope symbol), and
-  in `literal_input` when a term reaches a truth value, a string or a
+  in `parse_literal` when a term reaches a truth value, a string or a
   collection, which is no operand or argument of a term;
-- `Fault(InvalidBinding)` in `literal_input` for a key that the same record or
+- `Fault(InvalidBinding)` in `parse_literal` for a key that the same record or
   map literal has already;
 - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact argument
   outside a registered function's domain, for a non-integer or negative
@@ -420,7 +445,7 @@ gives the errors of literals yet:
   constant, condition or call;
 - `Fault(NotPolynomial)` in `parse_number_field` and `parse_field_element` when
   the defining expression `p` is not a univariate rational polynomial (the
-  other five entry points never return `Fault(NotPolynomial)`);
+  other six entry points never return `Fault(NotPolynomial)`);
 - `Fault(UnknownSymbol)` for a `root(p, k)` or `croot(p, k)` literal whose
   first argument holds more than one distinct free symbol, in
   `parse_real_set` when an endpoint expression contains an unbound symbol, or
@@ -449,7 +474,8 @@ gives the errors of literals yet:
   `evaluate_algebraic_term`, `RealSet`, `PolynomialRing::expand`,
   `number_field_from_polynomial`, `FieldElement::from_term`, or root isolation
   in `root(p, k)` or `croot(p, k)` (which may report `LimitScope::Temporary`),
-  and `max_work`;
+  the same three in `parse_literal` for the value of the literal, `max_nodes`
+  and `max_storage_bytes` with the scope `Value`, and `max_work`;
 - `Cancelled` and `DeadlineExceeded`, the request failures of the charges;
 - `Fault(Internal)`, only when an internal invariant is broken.
 
@@ -461,8 +487,9 @@ reports the first failure in reading order. It checks the input bytes, then
 level 1, then reads tokens one at a time, each only when it needs it, and
 checks a level or a syntax node at the step that opens the level or completes
 the node, as [limits and their measures](#limits-and-their-measures) state;
-every failure of reading comes before any term or scope is built. Where two
-rules apply to the same text, reading order decides:
+every failure of reading comes before any term, scope or value is built.
+[Building a literal](#the-values-of-literals) has an order of its own, stated
+there. Where two rules apply to the same text, reading order decides:
 
 - Every syntax error, unknown call head, arity mismatch, duplicate binding,
   reserved symbol-slot name and parser limit fails during reading before any
@@ -500,16 +527,20 @@ rules apply to the same text, reading order decides:
   constructs (parentheses, unary minus signs, powers, chains, calls, bindings,
   comparisons and collection literals) on an explicit stack on the heap whose frames hold copied
   scalars and owned vectors, never borrowed references; scope reading is one
-  loop over facts; and the builder is one loop over an explicit heap stack of
-  build steps (with postorder child-index validation `child < parent`). No
+  loop over facts; the builder is one loop over an explicit heap stack of
+  build steps (with postorder child-index validation `child < parent`); and the
+  builder of the values of literals is one loop over a heap stack of the open
+  containers. No
   function of the component calls itself, directly or through another.
 - **Drop.** The syntax tree is a flat vector with indices and the scope fact
-  list is a flat vector, so dropping them does not recurse, and terms are
-  dropped by the iterative drop of the term core.
+  list is a flat vector, so dropping them does not recurse, terms are
+  dropped by the iterative drop of the term core, and a value that is built in
+  part by the iterative drop of the collection values.
 - **Depth.** The native stack use of the parser therefore does not grow with
   the nesting of the input: 20,000 nested parentheses parse on a stack of
-  2 MiB, and so does an input that builds a term of depth 20,001. Both the
-  parser frame stack and the builder step stack live on the heap and grow at
+  2 MiB, and so do an input that builds a term of depth 20,001 and a list
+  nested 100,000 deep. The parser frame stack, the builder step stack and the
+  stack of open containers live on the heap and grow at
   most linearly with the size of the input.
 
 ## Collection and string literals
@@ -517,10 +548,8 @@ rules apply to the same text, reading order decides:
 The start symbol `literal_input` reads an expression whose operands may also
 be the literals of values that are no terms: truth values, strings, lists,
 tuples, records and maps. The parser reads it into the same syntax tree as an
-expression, and the builder builds the terms in it. No entry point uses it
-yet: `parse_literal`, which will build the [value](../value/contract.md) of a
-literal, is [planned](#planned-entry-points-and-usercalltable) for release
-0.3.
+expression, the builder builds the terms in it, and `parse_literal` returns the
+[value](../value/contract.md) of the literal.
 
 ### Grammar of literals
 
@@ -601,9 +630,9 @@ map_key         = truth_lit | [ "-" ] , integer_lit | string_lit ;
 The [limits](#limits-and-their-measures), the [charges](#charges) and the
 [spans](#spans) of literals are in the tables and lists of the parser, and an
 input that breaks more than one rule fails with the first failure in reading
-order, as [errors](#errors) state for the entry points. Every failure of
+order, as [errors](#errors) state. Every failure of
 reading, a malformed string and a repeated key among them, comes before any
-term is built.
+element is built.
 
 ### String literals
 
@@ -647,6 +676,53 @@ its elements, so `[1/0] + 1` fails at `[1/0]` with `Unsupported`, and
 `1/0 + "a"` with `DivisionByZero`. A literal in a branch that `piecewise`
 does not select is not reached.
 
+### The values of literals
+
+`parse_literal` returns a value of the kind `term` for an expression, of the
+kind `truth` for `true` and `false`, of the kind `text` for a string, and of
+the kinds `list`, `tuple`, `record` and `map` for the collections. Every name
+in an expression is a symbol, whatever is bound to it elsewhere. Both ways of
+writing a container give the same value, with the same stored form and the same
+storage cost, although they charge different work: `[1, 2]` and `list(1, 2)`,
+`(1, 2)` and `tuple(1, 2)`, `{b: 1, a: 2}` and `record(a: 2, b: 1)`, and
+`{1: 2}` and `map(1: 2)`. It is the value that the
+[constructors](../value/contract.md#constructors-and-accessors) of the value
+model give for the same elements, by these rules:
+
+- **Order.** The elements are built from left to right, each before the
+  container that holds it, and the first error ends the request:
+  `[1, 1/0, undefined]` fails with `DivisionByZero` at `1/0`. The key of an
+  entry is taken before its value is built.
+- **Steps of an element.** A term is built first, with the errors and the
+  charges of [terms in literals](#terms-in-literals), and then its depth is
+  checked. Every element is then taken: its part of the storage cost is added
+  to that of everything taken before it, the sum is checked with
+  `check_storage` at `LimitScope::Value`, the nodes before the bytes, and the
+  part is charged. A container is taken when it opens, with one node and 8
+  bytes, and a key with its logical bytes.
+- **Depth.** The containers around a term and the depth of the term together
+  may not exceed `max_depth`: an excess fails with `LimitId::Field(Depth)`, the
+  amount `Required` of the sum and no scope. A term without a container around
+  it is checked in the same way. Truth values, strings and keys add no depth,
+  and the syntax depth bounds the containers alone. So the depth of every value
+  that `parse_literal` returns, counted by the rule of its
+  [encoding](../encoding/contract.md), is at most `max_depth`: 127 lists around
+  `1`, or 125 around `x/y`, have the depth 128.
+- **Order of keys.** The entries of a record or a map are put into the
+  [order of their keys](../value/contract.md#map-key-total-order-mapkey) when
+  the container is closed.
+- **One construction.** An element is built once and moved into its container,
+  never copied, and only the finished form goes through a checked constructor
+  of `Value`. The work therefore grows linearly with the number of elements,
+  whatever their nesting, beside the terms and the ordering of the keys.
+- **Failure without a partial result.** After a success and after a failure,
+  `Context::retained()` is what it was before the call, and a failure returns
+  the error alone.
+
+A tree that the parser does not make, with a repeated key, a name of a record
+that is no identifier, or a node that is used twice, fails with
+`Fault(Internal)`.
+
 ### Examples of the productions of literals
 
 Every production of literals has at least two positive and two negative
@@ -683,7 +759,7 @@ The positive examples of entries and keys are the contents of a constructor,
 This section specifies the additive release 0.3 grammar extensions ahead of
 their implementation in `src/syntax/`, but for the grammar of
 [collection and string literals](#collection-and-string-literals), which is
-implemented and which these extensions use. None of the release 0.1 or 0.2
+implemented with its entry point and which these extensions use. None of the release 0.1 or 0.2
 productions, entry-point signatures, or canonical forms are changed; the six
 non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
 `parse_real_set`, `parse_number_field`, and `parse_field_element`) preserve
@@ -692,13 +768,12 @@ for byte.
 
 ### Planned entry points and UserCallTable
 
-Alongside the seven existing entry points (all signatures unchanged), release
-0.3 adds five strongly typed public functions in `kalyx::syntax`, each
+Alongside the eight existing entry points (all signatures unchanged), release
+0.3 adds four strongly typed public functions in `kalyx::syntax`, each
 following [convention 5](../../conventions/public-api.md#5-uniform-parse-signature)
 (`source` first, `context` last) and adding no new crate-root re-export:
 
 ```rust
-pub fn parse_literal(source: &str, context: &mut Context) -> Result<Value>
 pub fn parse_user_function(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledFunction>
 pub fn parse_program(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledProgram>
 pub fn parse_call(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledCall>
@@ -749,7 +824,7 @@ The planned entry points use the three implemented
 - `LexMode::Scope`: `parse_scope`, with `&` and unary `!` added to its tokens
   for property-mask conjunction and negation. It does not enable `:=`, `[`,
   `]`, `{`, `}`, `"`, `;`, or `|`.
-- `LexMode::Extended`: `parse_literal`, `parse_user_function`,
+- `LexMode::Extended`: also `parse_user_function`,
   `parse_program`, and `parse_call`, with no further token. Its `:` separates
   the keys and values of literals, its `:=` belongs to delayed function
   definitions only, and its `;` is the sole separator of statements in program
@@ -914,7 +989,7 @@ ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
 
 ### Planned limits, charges, spans, and reading-order errors
 
-- **Explicit heap stack.** All five new entry points follow the two-stage
+- **Explicit heap stack.** All four new entry points follow the two-stage
   explicit-stack architecture with zero native recursion and iterative drop.
 - **Flat depth charging for blocks.** Opening a program block (`{`)
   increments syntax depth by 1, as opening a collection does. Every `;` in a
@@ -970,16 +1045,18 @@ The earlier implementation has no requirement identifiers for its parser, so
 the requirements of this component are named after what they state. Tests
 are in `tests/syntax.rs` unless the entry names `src/syntax/tests.rs`,
 `src/syntax/literal_tests.rs`, `src/error.rs`, `src/term/exponent.rs`,
-`tests/syntax_corpus.rs` or `tests/syntax_properties.rs`.
+`src/value/collection/literal/tests.rs`, `tests/literals.rs`,
+`tests/literal_properties.rs`, `tests/syntax_corpus.rs` or
+`tests/syntax_properties.rs`.
 
 ### The single grammar
 
 `parse`, `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`,
-`parse_number_field` and `parse_field_element`
+`parse_number_field`, `parse_field_element` and `parse_literal`
 read exactly the grammar of [the input syntax](../../semantics.md): its value
 expressions, registered and special-form calls, named constants and `undefined`,
 conditions, bindings, assumption scopes, real sets, embedded number fields,
-number-field elements, operator precedence and
+number-field elements, [literals](#literals-of-collections-and-strings), operator precedence and
 associativity, unary minus in front of every value operand and after `^`, and
 whitespace. The parser does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
@@ -1010,15 +1087,16 @@ and the returned term does not name the grammar.
 
 ### Literals of collections and strings
 
-`literal_input` reads the grammar of
-[collection and string literals](#collection-and-string-literals), and the
-builder builds the terms in it.
+`parse_literal` reads the grammar of
+[collection and string literals](#collection-and-string-literals) and returns
+[the value](#the-values-of-literals) of the literal.
 
 - **Implemented here.** `read_literal` and `value_head` in
   `src/syntax/parser.rs`, `src/syntax/parser/collection.rs`,
   `src/syntax/string.rs`, the tokens of `LexMode::Extended` in
-  `src/syntax/lexer.rs`, and `SyntaxTerms` in `src/syntax/build.rs`.
-- **Evidence.** In `src/syntax/literal_tests.rs`: the examples of every
+  `src/syntax/lexer.rs`, `SyntaxTerms` in `src/syntax/build.rs`, and
+  `src/value/collection/literal.rs`.
+- **Evidence.** For reading, in `src/syntax/literal_tests.rs`: the examples of every
   production, by the nodes with their ranges or by the kind and the span of
   the error, in `the_positive_examples_of_the_contract_have_their_trees`,
   `the_negative_examples_of_the_contract_fail_at_their_spans` and
@@ -1044,7 +1122,38 @@ builder builds the terms in it.
   `deep_literals_are_read_on_a_2_mib_stack`; and the terms in
   `the_terms_of_the_elements_are_those_of_their_text`,
   `a_literal_is_no_operand_of_a_term` and
-  `a_node_is_taken_out_of_the_tree_once`.
+  `a_node_is_taken_out_of_the_tree_once`. For the values, in
+  `tests/literals.rs`: the values of the examples in
+  `the_examples_of_the_contract_have_their_values` and
+  `literals_build_the_values_they_display`; the two ways of writing a
+  container in `both_ways_of_writing_a_container_give_the_same_value`; names,
+  strings and operands in
+  `names_are_symbols_and_only_true_and_false_are_truth_values`,
+  `escapes_read_back_as_their_characters`,
+  `the_text_of_a_string_is_never_parsed` and
+  `a_literal_is_no_operand_or_argument_of_a_term`; the order in
+  `elements_are_built_from_left_to_right_after_the_whole_input_is_read` and
+  `a_key_needs_its_colon_and_an_operation_is_complete_at_the_next_token`; the
+  limits, the charges and their places in
+  `the_containers_and_the_term_inside_share_max_depth`,
+  `the_depth_of_a_term_is_checked_at_the_term_and_before_its_cost`,
+  `literals_are_bounded_by_the_parser_limits`,
+  `every_growth_step_is_admitted_against_the_value_budget`,
+  `reading_charges_every_byte_before_it_starts`,
+  `representative_literals_have_their_costs_and_charges`,
+  `exact_limits_admit_a_literal_and_one_less_names_the_limit`,
+  `a_literal_is_cancelled_at_every_charge` and
+  `a_deadline_ends_the_reading_and_the_building`; and the work and the stack
+  in `the_work_of_nested_lists_is_linear_in_their_depth`,
+  `deep_literals_are_read_without_native_recursion` and
+  `wide_literals_are_sorted_and_need_no_depth`. In
+  `tests/literal_properties.rs`: `displays_read_back_as_the_same_values`,
+  `random_texts_give_a_value_or_an_error_in_the_text` and
+  `random_literals_are_read_and_their_edits_never_panic`. In
+  `src/value/collection/literal/tests.rs`:
+  `the_nodes_of_the_value_are_checked_before_its_bytes`,
+  `a_tree_that_the_parser_does_not_make_is_an_internal_fault` and
+  `doubling_the_keys_of_a_literal_multiplies_the_comparisons_by_at_most_two_and_a_half`.
 
 ### Number literals
 
@@ -1080,8 +1189,8 @@ with `ResourceLimit`, its own field and a span.
 Input of any nesting that the limits admit is read and built with a native
 stack that does not grow with its nesting.
 
-- **Implemented here.** The explicit-stack loops of `src/syntax/parser.rs`
-  and `src/syntax/build.rs`.
+- **Implemented here.** The explicit-stack loops of `src/syntax/parser.rs`,
+  `src/syntax/build.rs` and `src/value/collection/literal.rs`.
 - **Evidence.** `twenty_thousand_nested_parentheses_on_a_2_mib_stack`, with
   `max_depth` raised above the tested depth for the result and the default
   limits for the failure, unary minus signs nested as deeply, and
@@ -1093,7 +1202,9 @@ stack that does not grow with its nesting.
   nested endpoint expressions and wide `union(...)` inputs on a 2 MiB stack,
   and `parse_number_field_and_parse_field_element_reject_invalid_inputs` for
   deeply nested polynomial and field-element expressions (including Stage-2
-  arithmetic depth) on a 2 MiB stack.
+  arithmetic depth) on a 2 MiB stack; and, in `tests/literals.rs`,
+  `deep_literals_are_read_without_native_recursion` for a list nested 100,000
+  deep.
 
 ### Calls, reserved names and command words
 
@@ -1220,14 +1331,16 @@ depend on the limits.
 - **Implemented here.** `next_token` in `src/syntax/lexer.rs`,
   `SyntaxParser::complete` and `read_one_fact` in `src/syntax/parser.rs`,
   `entry_key` in `src/syntax/parser/collection.rs`, and the charges of
-  `src/syntax/build.rs`.
+  `src/syntax/build.rs` and `src/value/collection/literal.rs`.
 - **Evidence.** `charges_follow_the_charge_table`, the charge of a rejected
   node in `syntax_nodes_are_checked_against_max_nodes`,
   `extended_entry_points_enforce_exact_resource_bounds`,
   `cancellation_at_every_charge_point_across_entry_points`,
   `real_set_parser_enforces_limits_cancellation_and_2mib_stack`,
-  `parse_number_field_and_parse_field_element_accept_valid_inputs`, and
-  `tokens_cover_the_input_and_charge_its_bytes` in `src/syntax/tests.rs`.
+  `parse_number_field_and_parse_field_element_accept_valid_inputs`,
+  `tokens_cover_the_input_and_charge_its_bytes` in `src/syntax/tests.rs`, and
+  `representative_literals_have_their_costs_and_charges` in
+  `tests/literals.rs`.
 
 ### Arbitrary input
 
@@ -1242,7 +1355,10 @@ list, and never a panic.
   `seeded_2000_random_real_set_inputs_never_panic` and
   `seeded_2000_random_number_field_inputs_never_panic`; for literals, in
   `src/syntax/literal_tests.rs`, `seeded_20000_random_literals_never_panic`
-  and `seeded_15000_written_literals_use_every_production`.
+  and `seeded_15000_written_literals_use_every_production`, and, through
+  `parse_literal` in `tests/literal_properties.rs`,
+  `random_texts_give_a_value_or_an_error_in_the_text` and
+  `random_literals_are_read_and_their_edits_never_panic`.
 
 ## Testing obligations
 
@@ -1313,7 +1429,17 @@ list, and never a panic.
     productions of literals make is read with the charges that they count,
     with every production and special form in at least 100 of them, while none
     of 10,000 inputs made from the same productions, with one character
-    replaced or with repeated keys and reserved names, panics.
+    replaced or with repeated keys and reserved names, panics. Through
+    `parse_literal`, every positive example, but for the one that needs
+    `UserCallTable`, has its value; both ways of writing
+    each container give the same value; representative literals have pinned
+    costs and charges, succeed with exactly the work, nodes and bytes that they
+    need, fail with one unit less of each, and are cancelled at every charge;
+    the depth is checked at its bound; the work of nested lists is at most 2.5
+    times as much for twice the depth, and so are the comparisons for twice as
+    many keys; and 12,000 inputs from fixed seeds give a value or a listed error
+    in the text without a panic, with every production in at least 300 of the
+    2,000 that the productions make.
 11. **Unchanged input.** An extension of the grammar changes no outcome and no
     work of the 28,971 operands of `tests/syntax_corpus.rs`; the pinned
     constants of that file never change.
@@ -1368,8 +1494,7 @@ a rewrite; none of its code has been extracted.
   levels, syntax node counts and source ranges are explicit fields (5). Every
   syntax type is private to the component, so no compile-time guard is needed
   (6). There is no `Cell`, no `RefCell` and no `cfg` other than the test
-  modules and, until the entry point of literals exists, the expectation that
-  its parts are unused outside tests (7, 8), and the library forbids `unsafe` code (9).
+  modules (7, 8), and the library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
   the records that the [term core](../terms/contract.md#extractability)
   cites. Recorded as external: `Vec::pop`, `str::len` and `str::as_bytes`.

@@ -2264,9 +2264,9 @@ const TEST_FILES: [(&str, &str); 5] = [
 /// The cell of a part that a later change of release 0.3 implements.
 const PLANNED: &str = "release 0.3, planned";
 
-/// The kinds, as the table writes them, that can be built and displayed before
-/// their literals are implemented: only these rows may leave their round-trip
-/// cell planned.
+/// The kinds, as the table writes them, that the input grammar reads before
+/// tests take their display back to the value: only these rows may leave their
+/// round-trip cell planned.
 const PLANNED_ROUND_TRIP_KINDS: [&str; 5] = ["`text`", "`list`", "`tuple`", "`record`", "`map`"];
 
 /// Asserts that the cell `cell` names at least one test, as
@@ -2748,23 +2748,23 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
             ),
             "`text`" => (
                 "a value-model collection value, `Text`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`list`" => (
                 "a value-model collection value, `List`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`tuple`" => (
                 "a value-model collection value, `Tuple`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`record`" => (
                 "a value-model collection value, `Record`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`map`" => (
                 "a value-model collection value, `Map`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`binary64`" => (
                 "a value-model scalar, `Binary64Value`".to_owned(),

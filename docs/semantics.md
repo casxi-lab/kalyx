@@ -2,14 +2,16 @@
 
 This document states the one grammar of the input of kalyx, the text of an
 expression, condition, binding, assumption scope, real set, embedded number
-field, or number-field element that a request gives to the library, and how
-that text becomes a term of the [term core](components/terms/contract.md), an
+field, number-field element, or literal that a request gives to the library,
+and how that text becomes a term of the [term core](components/terms/contract.md), an
 [assumption scope](components/assumptions/contract.md), a
-[canonical real set](components/real-sets/contract.md), or an
-[embedded number field or field element](components/real-roots/contract.md). The
-parser exposes seven entry points in `kalyx::syntax`: `parse` (also
+[canonical real set](components/real-sets/contract.md), an
+[embedded number field or field element](components/real-roots/contract.md), or a
+[value](components/value/contract.md). The
+parser exposes eight entry points in `kalyx::syntax`: `parse` (also
 `kalyx::parse`), `parse_condition`, `parse_binding`, `parse_scope`,
-`parse_real_set`, `parse_number_field`, and `parse_field_element`. Its
+`parse_real_set`, `parse_number_field`, `parse_field_element`, and
+`parse_literal`. Its
 [contract](components/syntax/contract.md) states the limits of the parser
 with their measures, its charges, its spans and errors, and its tests. The
 section [output lines](#output-lines) states the bytes of the one output
@@ -22,7 +24,7 @@ extensions of release 0.3 are stated in
 [release 0.3 grammar extensions](#release-03-grammar-extensions-planned) and
 detailed with per-production examples in the syntax contract, those of
 [collection and string literals](components/syntax/contract.md#collection-and-string-literals),
-which the parser reads but no entry point uses yet, and
+which `parse_literal` reads, and
 [the planned ones](components/syntax/contract.md#planned-release-03-grammar-extensions).
 
 **Status.** The grammar of this release reads value expressions (numbers, the
@@ -34,9 +36,11 @@ property predicates `is_<property>`, `defined`, and the connectives `not`,
 `and` and `or`), bindings (`identifier = expression`), assumption scopes
 (`identifier: property, ...`), real sets (`reals()`, `union(...)`, and the
 eight interval constructors `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`, `Ioi`
-and `Iio`), embedded number fields (`field(p, k)`), and self-contained
-number-field elements (`field_element(field(p, k), e)`), and is implemented in
-`src/syntax.rs` and `src/syntax/`. Later releases extend it as
+and `Iio`), embedded number fields (`field(p, k)`), self-contained
+number-field elements (`field_element(field(p, k), e)`), and literals (truth
+values, strings, lists, tuples, records and maps, and expressions), and is
+implemented in `src/syntax.rs` and `src/syntax/`, with the building of the
+values of literals in `src/value/collection/literal.rs`. Later releases extend it as
 [the single-grammar rule](#the-single-grammar-rule) states. The output lines
 are implemented in `src/command/line.rs`, and the command-line program in
 `src/main.rs`.
@@ -44,8 +48,8 @@ are implemented in `src/command/line.rs`, and the command-line program in
 ## The single-grammar rule
 
 kalyx has one input grammar. Every expression, condition, binding,
-assumption scope, real set, embedded number field, and field element that the
-library reads is read by this grammar, and a feature
+assumption scope, real set, embedded number field, field element, and literal
+that the library reads is read by this grammar, and a feature
 that needs more syntax extends this grammar; it never writes a scanner or a
 parser of its own. An extension only adds productions for input that the
 grammar rejects, and never changes the meaning or the canonical form of input
@@ -174,11 +178,18 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
 - **Characters and whitespace.** The input is UTF-8 text, and every token is
   ASCII. Whitespace, which is space, tab, line feed, form feed and carriage
   return, separates tokens and has no other meaning. The punctuation and
-  operator tokens are `+`, `-`, `*`, `/`, `^`, `(`, `)`, `,`, `=`, `==`, `!=`,
-  `<`, `<=`, `>`, `>=`, and (only in `scope_input`) `:`. The two-byte
+  operator tokens of every start symbol are `+`, `-`, `*`, `/`, `^`, `(`, `)`,
+  `,`, `=`, `==`, `!=`, `<`, `<=`, `>` and `>=`. Which other tokens there are
+  depends on the lexical mode that the start symbol chooses: `scope_input` also
+  has `:`, and `literal_input` has `:`, `:=`, `;`, `[`, `]`, `{`, `}` and string
+  literals, as the table of
+  [lexical domains and reserved tokens](#lexical-domains-and-reserved-tokens)
+  and the [lexical modes](components/syntax/contract.md#lexical-modes) of the
+  contract state. The two-byte
   operators `==`, `!=`, `<=` and `>=` are scanned greedily. A bare `!` not
-  followed by `=`, a `:` outside `scope_input`, or any other character that
-  starts no token (such as a vertical tab or any character outside ASCII) is a
+  followed by `=`, or any other character that starts no token of the mode
+  (such as a `:` in `input`, a vertical tab or, outside a string literal, any
+  character outside ASCII) is a
   syntax error with the span of the whole character: `1+λ` fails at bytes 2 to
   4.
 - **Number literals.** A number literal starts with a digit or a point, and
@@ -269,11 +280,15 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   with `Syntax` at `diff`.
 - **Other notation.** Unary plus, `**`, parenthesized conditions such as
   `(x > 0)`, chained comparisons such as `0 < x < 1`, bare `!`, `:` outside
-  `scope_input`, brackets (including bracket interval notation such as
-  `[0, 1)`), bare `inf` or `empty` in `set_input`, and operators outside ASCII
+  `scope_input` and `literal_input`, brackets outside `literal_input`, bracket
+  interval notation such as
+  `[0, 1)`, bare `inf` or `empty` in `set_input`, and operators outside ASCII
   are not part of the grammar and are syntax errors.
 
 ### Release 0.3 grammar extensions (planned)
+
+Of the extensions of this section, `literal_input` with its entry point
+`parse_literal` is implemented; everything else is planned.
 
 Release 0.3 extends the input grammar additively without altering any release
 0.1 or 0.2 production, entry-point signature, or canonical form. The six
@@ -281,18 +296,15 @@ non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
 `parse_real_set`, `parse_number_field`, and `parse_field_element`) keep their
 exact release 0.1 and 0.2 behavior, error spans, and work charges byte for
 byte. `parse_scope` is extended additively to accept conjunction (`&`) and
-negation (`!`) of property masks, and five new strongly typed entry points are
-planned in `kalyx::syntax` (with `source` first and `context` last, and no new
-crate-root re-exports):
+negation (`!`) of property masks, and `kalyx::syntax` has five new strongly
+typed entry points (with `source` first and `context` last, and no new
+crate-root re-exports), of which the last four are planned:
 
 - `parse_literal(source, context) -> Result<Value>` (`literal_input`)
 - `parse_user_function(source, user_calls, context) -> Result<CompiledFunction>` (`fn_input`)
 - `parse_program(source, user_calls, context) -> Result<CompiledProgram>` (`program_input`)
 - `parse_call(source, user_calls, context) -> Result<CompiledCall>` (`call_input`)
 - `parse_with_calls(source, user_calls, context) -> Result<CompiledExpr>` (`input` with `UserCallTable`)
-
-Of these extensions, the parser has the grammar of `literal_input`, but not
-yet its entry point `parse_literal`; everything else is planned.
 
 #### Additive ISO EBNF
 
@@ -381,13 +393,13 @@ entry points never observe new tokens:
 
 | Token | Release 0.1-0.2 status | Release 0.3 mode | Release 0.3 syntactic role | Compatibility |
 | --- | --- | --- | --- | --- |
-| `[`, `]` | `Syntax` | `Extended` | List literals `[e1, ...]` and `[]` in `literal_input` and `program_input` | All 7 existing entry points still report `Syntax` at the same span |
-| `{`, `}` | `Syntax` | `Extended` | 1. Record/Map literals `{k: v}` and `{}` in value position; 2. statement blocks `{ stmt ; ... }` after `program`, `fn ... :=`, `then`, `else`, and `do` | All 7 existing entry points still report `Syntax`; literal and block positions are syntactically disjoint |
-| `"` | `Syntax` | `Extended` | Single-token UTF-8 string literals `"..."` | All 7 existing entry points still report `Syntax` |
-| `:` | `scope_input` only | `Scope`, `Extended` | `sym: prop_conj` in `scope_input`; key-value separator `k: v` in `Extended` | The 6 non-scope entry points still report `Syntax`; positive `scope_input` unchanged |
+| `[`, `]` | `Syntax` | `Extended` | List literals `[e1, ...]` and `[]` in `literal_input` and `program_input` | The 7 entry points of releases 0.1 and 0.2 still report `Syntax` at the same span |
+| `{`, `}` | `Syntax` | `Extended` | 1. Record/Map literals `{k: v}` and `{}` in value position; 2. statement blocks `{ stmt ; ... }` after `program`, `fn ... :=`, `then`, `else`, and `do` | The 7 entry points of releases 0.1 and 0.2 still report `Syntax`; literal and block positions are syntactically disjoint |
+| `"` | `Syntax` | `Extended` | Single-token UTF-8 string literals `"..."` | The 7 entry points of releases 0.1 and 0.2 still report `Syntax` |
+| `:` | `scope_input` only | `Scope`, `Extended` | `sym: prop_conj` in `scope_input`; key-value separator `k: v` in `Extended` | The 6 non-scope entry points of releases 0.1 and 0.2 still report `Syntax`; positive `scope_input` unchanged |
 | `:=` | `Syntax` (at `:`) | `Extended` | Delayed function definition `fn f(x) := { ... }` only | Not enabled in `Scope` (`x: =` already fails); zero conflict |
 | `=` | `binding_input`, `substitute` | All modes | Binding only (`binding_input`, `substitute`, `fn f(x) = EXPR`, local `let x = e`); never an equation or assignment expression | Identical to releases 0.1 and 0.2 |
-| `;` | `Syntax` | `Extended` | Sole statement separator inside `block` (no empty statements, no trailing `;`; rejected inside `[...]`) | All 7 existing entry points still report `Syntax` |
+| `;` | `Syntax` | `Extended` | Sole statement separator inside `block` (no empty statements, no trailing `;`; rejected inside `[...]`) | The 7 entry points of releases 0.1 and 0.2 still report `Syntax` |
 | `&`, bare `!` | `Syntax` (except `!=`) | `Scope` only | Composite and negated masks `complex&!real`, `!real` (rejects `!!real`) | All other entry points still report `Syntax` |
 | `|` | `Syntax` | None (reserved) | Not accepted in release 0.3; reserved for future set-builder and pattern-alternation syntax | All entry points report `Syntax` |
 | `.` | Consumed by numbers | Unchanged | Release 0.3 does not accept `r.field`; dot-consumption rules for numbers stay unchanged | Byte-for-byte identical to releases 0.1 and 0.2 |
@@ -530,14 +542,17 @@ ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
 ## From syntax to terms
 
 The parser reads the whole input first, and only then builds the term,
-assumption scope, real set, embedded number field, or field element, so every
-syntax error, unknown call head, arity mismatch, duplicate binding and parser
-limit is reported before any term, scope, real set, number field, or field
-element is built. Terms are built through the constructors of the term core,
+assumption scope, real set, embedded number field, field element, or value, so every
+syntax error, unknown call head, arity mismatch, duplicate binding, repeated
+key and parser
+limit is reported before any term, scope, real set, number field, field
+element, or value is built. Terms are built through the constructors of the term core,
 which keep them in canonical form, scopes through `Assumptions::with`, real
-sets through `evaluate_algebraic_term` and `RealSet`, and number fields and
+sets through `evaluate_algebraic_term` and `RealSet`, number fields and
 field elements through `PolynomialRing::expand`,
-`number_field_from_polynomial`, and `FieldElement::from_term`:
+`number_field_from_polynomial`, and `FieldElement::from_term`, and the values
+of literals as [the contract](components/syntax/contract.md#the-values-of-literals)
+states:
 
 | Syntax | Result |
 | --- | --- |
@@ -569,6 +584,11 @@ field elements through `PolynomialRing::expand`,
 | `Ici`/`Iic`/`Ioi`/`Iio(a)` (`set_input`) | evaluates `a` via `evaluate_algebraic_term` and builds the matching closed/open ray via `RealSet::interval` |
 | `field(p, k)` (`field_input`) | expands the univariate rational polynomial `p` in its unique local symbol, evaluates non-negative integer `k`, and builds an embedded `NumberField` via `number_field_from_polynomial` |
 | `field_element(field(p, k), e)` (`element_input`) | builds `field(p, k)` and reduces `e` in the local generator `a` via `FieldElement::from_term` |
+| an expression (`literal_input`) | the value `Value::from_term` of its term |
+| `true`, `false` (`literal_input`) | the truth value `Value::from_truth` |
+| `"..."` (`literal_input`) | a `text` of its characters, with the escapes decoded |
+| `[a1, ...]`, `list(a1, ...)`, `(a1, ...)`, `tuple(a1, ...)` (`literal_input`) | a `list` or a `tuple` of the values of its elements, in their order |
+| `{k1: a1, ...}`, `record(k1: a1, ...)`, `map(k1: a1, ...)` (`literal_input`) | a `record` or a `map` of the values of its entries, in the order of their keys |
 
 - **Order.** Operands are built before their operation, from left to right,
   and the first failure ends the request. In a chain, the operand after a
@@ -1050,11 +1070,12 @@ into `Truth`) and 4 reserved non-constructible slots (`quantity`, `date`,
 constructible kinds are appended as rows to the table below in the changes that
 implement their modules, display rules, and tests; the four reserved slots are
 non-constructible in release 0.3 and receive rows only when their implementing
-releases land. The five collection kinds `text`, `list`, `tuple`, `record` and
-`map` can be built and displayed through the library before their literals are
-implemented: until then their reading and round-trip cells say
-`release 0.3, planned`, and the test of the table accepts a planned round-trip
-cell in these five rows only.
+releases land. The input grammar reads the five collection kinds `text`, `list`,
+`tuple`, `record` and `map` through `parse_literal`, as long as their elements
+are values that a literal can have. Their round-trip tests, from
+the display text back to the value, land with the commands of the collection
+values: until then their round-trip cells say `release 0.3, planned`, and the
+test of the table accepts a planned round-trip cell in these five rows only.
 
 | Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1099,11 +1120,11 @@ cell in these five rows only.
 | `condition` | a shape in a term, `TermKind::Condition` | [term core](components/terms/contract.md) | `answer` (`CONDITION` column and `piecewise` first argument) | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | release 0.3, planned |
 | `truth` | a sub-value of `Answer::Query`, `Truth` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text prefix) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | release 0.3, planned |
 | `evidence` | a sub-value of `Answer::Query`, `Evidence` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text `evidence` part) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | release 0.3, planned |
-| `text` | a value-model collection value, `Text` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::text_value_display_determinism_and_output_bounds` | release 0.3, planned | release 0.3, planned | release 0.3, planned |
-| `list` | a value-model collection value, `List` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::list_value_display_determinism_and_output_bounds` | release 0.3, planned | release 0.3, planned | release 0.3, planned |
-| `tuple` | a value-model collection value, `Tuple` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::tuple_value_display_determinism_and_output_bounds` | release 0.3, planned | release 0.3, planned | release 0.3, planned |
-| `record` | a value-model collection value, `Record` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::record_value_display_determinism_and_output_bounds` | release 0.3, planned | release 0.3, planned | release 0.3, planned |
-| `map` | a value-model collection value, `Map` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::map_value_display_determinism_and_output_bounds` | release 0.3, planned | release 0.3, planned | release 0.3, planned |
+| `text` | a value-model collection value, `Text` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::text_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
+| `list` | a value-model collection value, `List` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::list_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
+| `tuple` | a value-model collection value, `Tuple` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::tuple_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
+| `record` | a value-model collection value, `Record` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::record_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
+| `map` | a value-model collection value, `Map` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::map_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
 | `binary64` | a value-model scalar, `Binary64Value` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#canonical-display-of-binary64-values) | `tests/value.rs::binary64_value_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::binary64_value_display_grammar_parses_back` | release 0.3, planned |
 | `polynomial` | a value-model erased polynomial, `ErasedPolynomial` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial) | `tests/value.rs::erased_polynomial_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::erased_polynomial_display_grammar_parses_back` | release 0.3, planned |
 

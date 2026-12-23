@@ -1,6 +1,6 @@
 //! The input syntax: the one grammar of the library's input, read into terms
 //! of the term core, assumption scopes, canonical real sets, embedded number
-//! fields, and number-field elements.
+//! fields, number-field elements, and values.
 //!
 //! [`parse`] reads a value expression of numbers, named constants (`pi`, `i`),
 //! identifiers, calls of registered functions, special forms (`piecewise`,
@@ -14,34 +14,37 @@
 //! [`Assumptions`] value, [`parse_real_set`] reads a real interval or finite
 //! union (`reals()`, `union(...)`, `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`,
 //! `Ioi`, `Iio`) into a canonical [`RealSet`], [`parse_number_field`] reads an
-//! embedded number field `field(p, k)` into a [`NumberField`], and
+//! embedded number field `field(p, k)` into a [`NumberField`],
 //! [`parse_field_element`] reads a self-contained number-field element
-//! `field_element(field(p, k), e)` into a [`FieldElement`].
+//! `field_element(field(p, k), e)` into a [`FieldElement`], and
+//! [`parse_literal`] reads a truth value, a string, a list, a tuple, a record,
+//! a map or an expression into a [`Value`].
 //!
 //! Reading and building are two separate stages: the parser first reads the
 //! whole input into a private syntax tree, set tree, field/element tree, or
 //! fact list, with an explicit stack and without evaluating anything, so every
 //! syntax error, unknown call head, arity mismatch, duplicate binding and
-//! parser limit is reported before any term, scope, real set, number field, or
-//! field element is built; the builder then turns the tree into a canonical
-//! term (lazily skipping the unselected branch of a `piecewise` whose condition
-//! reduces to `true` or `false`), builds the assumption scope, evaluates exact
-//! real algebraic endpoints into a canonical real set, or expands and certifies
-//! an embedded number field and reduces its field element. Neither stage
-//! recurses natively, so native stack use does not grow with input nesting.
+//! parser limit is reported before any term, scope, real set, number field,
+//! field element, or value is built; the builder then turns the tree into a
+//! canonical term (lazily skipping the unselected branch of a `piecewise` whose
+//! condition reduces to `true` or `false`), builds the assumption scope,
+//! evaluates exact real algebraic endpoints into a canonical real set, expands
+//! and certifies an embedded number field and reduces its field element, or
+//! builds the elements of a literal into its value. Neither stage recurses
+//! natively, so native stack use does not grow with input nesting.
 //!
 //! The grammar, with its precedence and associativity, the lexical rules of
 //! numbers and identifiers, the reserved names and the mapping to the term
-//! core and real sets, is stated in `docs/semantics.md`; the limits, charges,
-//! spans and errors of the parser are stated in the component contract,
-//! `docs/components/syntax/contract.md`.
+//! core, real sets and values, is stated in `docs/semantics.md`; the limits,
+//! charges, spans and errors of the parser are stated in the component
+//! contract, `docs/components/syntax/contract.md`.
 //!
 //! ```
 //! use kalyx::context::CancelFlag;
 //! use kalyx::real_roots::format_number_field;
 //! use kalyx::syntax::{
-//!     parse, parse_binding, parse_condition, parse_field_element, parse_number_field,
-//!     parse_real_set, parse_scope,
+//!     parse, parse_binding, parse_condition, parse_field_element, parse_literal,
+//!     parse_number_field, parse_real_set, parse_scope,
 //! };
 //! use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
 //!
@@ -72,6 +75,11 @@
 //!     elem.format_display(&mut context)?,
 //!     "field_element(field(1 + x^2, 1), -a)"
 //! );
+//! let value = parse_literal(r#"{b: [1 + 1, "two"], a: true}"#, &mut context)?;
+//! assert_eq!(
+//!     value.display(&mut context)?,
+//!     r#"record(a: true, b: list(2, "two"))"#
+//! );
 //!
 //! let error = parse("2^(1/2)", &mut context).unwrap_err();
 //! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::NonIntegerExponent));
@@ -79,6 +87,9 @@
 //! let error = parse("foo(x)", &mut context).unwrap_err();
 //! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
 //! assert_eq!(error.span(), Span::new(0, 3));
+//! let error = parse_literal("[1, 2] + 1", &mut context).unwrap_err();
+//! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+//! assert_eq!(error.span(), Span::new(0, 6));
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 

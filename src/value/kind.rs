@@ -176,8 +176,7 @@ impl KindDescriptor {
     }
 
     /// Whether the input grammar of release 0.3 has a literal or constructor
-    /// syntax for this kind. The syntax of the kinds `text`, `list`, `tuple`,
-    /// `record` and `map` is not implemented yet.
+    /// syntax for this kind.
     #[must_use]
     pub const fn has_input_syntax(&self) -> bool {
         self.has_input_syntax
@@ -280,7 +279,7 @@ pub const KIND_POLYNOMIAL: KindDescriptor =
 /// kalyx: all 37 existing kinds from releases 0.1 and 0.2 (`0x00..=0x24`), the
 /// 4 merged release 0.3 numerical kinds (`0x40..=0x43`), the 5 collection kinds
 /// (`0x44..=0x48`), `binary64` (`0x4C`), and `polynomial` (`0x4E`). The grammar of
-/// the collection literals lands later in release 0.3.
+/// the collection literals is read by [`parse_literal`](crate::syntax::parse_literal).
 ///
 /// There is no separate `boolean` kind: booleans are unified into `truth`
 /// (`0x23`).
