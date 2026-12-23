@@ -151,7 +151,8 @@ variants follow the assigned ones, and any unassigned code fails with
 
 ### Values that the library can hold
 
-Decoding returns only values that a constructor of the library makes. An input
+Decoding returns only values that a constructor of the library makes, apart from
+the pending value of a `Zip` as described at the end of this section. An input
 with a canonical spelling whose value cannot exist fails with
 `FaultKind::InvalidEncoding`. The following is rejected only after every limit has
 been checked:
@@ -247,7 +248,8 @@ no iterator of the library has reached.
     - `0x03 Zip(left_idx, right_idx, Option<pending_left>)` with
       `left_idx < right_idx == self_idx - 1`;
     - `0x04 Enumeration(kind, sources, k, positions, done)`:
-      - every source is the body of a `list`, and their number is written;
+      - every source is the body of a `list`, with the failures of a cursor for any
+        other tag in its place; the number of sources is written before them;
       - a product has `k = 0` and one position for each source; a permutation or a
         combination has exactly one source, `1 <= k <= source_len`, and `k`
         positions. The number of positions is not written;
@@ -585,19 +587,26 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     last follow. With `max_integer_bits` of 5, a polynomial modulo 7 with a zero
     coefficient fails with `ResourceLimit`, since validating the modulus comes
     first, and with 6 it fails with `InvalidEncoding`.
-  - **Containers and iterators.** They are charged as they are read, in the order of
-    their constructors. First the depth is checked and `(1, 8)` charged; then the
-    number of entries is read, which is at most the nodes that are left. Each value
-    inside is read and charged before the next one. An entry of a `record` or a `map`
-    checks the order of its key when it is read, then charges the bytes of the key,
-    then reads the value. An iterator stage reads its fields and charges the values
-    inside; then its state and its children are checked, then its depth, and last its
-    own cost is charged. The [conditions checked
-    last](#values-that-the-library-can-hold) of the values inside are checked after
-    every limit of the whole value.
+  - **Containers and iterators.** They are charged as they are read, containers in the
+    order of their constructors. First the depth is checked and `(1, 8)` charged; then
+    the number of entries or stages is read, which is at most the nodes that are left.
+    Each value inside is read and charged before the next one. An entry of a `record`
+    or a `map` checks the order of its key when it is read, then charges the bytes of
+    the key, then reads the value. An iterator stage reads its fields and charges the
+    values inside; then its state and its children are checked, then its depth, and
+    last its own cost is charged. Two fields have a bound that is checked where they
+    are read, before the values that follow them: a child index of a `Zip` that is
+    greater than the number of stages before the `Zip` fails with `InvalidEncoding`,
+    while any other wrong index fails after the pending value has been charged; and
+    more sources of an enumeration than nodes are left fail with `ResourceLimit`
+    naming `LimitField::Nodes`, since every source costs at least one. The [conditions
+    checked last](#values-that-the-library-can-hold) of the values inside are checked
+    after every limit of the whole value.
   - **Tags inside a value.** Where a value stands inside another one, its tag is
     checked first, as at the top: a reserved tag fails with `Unsupported` and an
-    unassigned one with `InvalidEncoding`, also at a depth beyond `max_depth`.
+    unassigned one with `InvalidEncoding`, also at a depth beyond `max_depth`. In the
+    place of a source, a tag that is neither reserved nor that of a `list` counts as
+    unassigned.
   - **Two failures in one input.** A spelling that is not canonical and a condition
     that shows in the fields fail with `InvalidEncoding` where they are read, also
     when a later field exceeds a limit: a `real-ball` with the endpoints 1 and 0 and
@@ -853,12 +862,12 @@ All 12 are planned. Like those of Part 1 they hold for every
 | `CompositeRoundTripAndSoundness` | `decode` accepts an input exactly when it is the encoding of a canonical, well-formed value that the library can hold and that fits the limits; the encoding of a value over the limits fails with `ResourceLimit`, and one that only holds an atom outside the library with `InvalidEncoding`. |
 | `CompositeInjectivityAndDigests` | Encodings are equal exactly for the same value, and digests follow. |
 | `CompositeStrictRejection` | Empty, truncated, prolonged and too long input, wrong versions, and reserved and unknown tags at the top and inside a value. |
-| `MapKeyTagAndCanonicalOrder` | The three kinds of map keys and their encodings; the order of keys; entries given in another order encode alike, and unordered or repeated keys fail with `InvalidEncoding`. |
+| `MapKeyTagAndCanonicalOrder` | The three kinds of map keys and their encodings; the order of keys; entries given in another order encode alike; unordered or repeated keys, unknown key tags and other bytes than `0x00` and `0x01` of a truth key fail with `InvalidEncoding`. |
 | `CompositeLimitMonotonicity` | Larger limits change no result other than a `ResourceLimit`. |
 | `CompositeDepthBoundary` | The depth of every kind and stage, and `max_depth` as a sharp boundary of decoding. |
 | `CompositeExtendsPartOne` | On the kinds and tags of Part 1 this codec is the one of Part 1. |
 | `CompositeCostAgreement` | The costs are those of the value model; the costs of iterators; the forecast is the number of values that an iterator still gives. |
-| `IteratorCanonicalStages` | A stage tree has exactly one table and a table at most one tree; every other table, every illegal state and every unknown stage tag fails with `InvalidEncoding`. |
+| `IteratorCanonicalStages` | A stage tree has exactly one table and a table at most one tree; every other table, every illegal state and every unknown stage tag fails with `InvalidEncoding`, and so does a cursor or an enumeration whose first source is not a `list`, unless the tag there is reserved. |
 | `IteratorResumption` | A decoded iterator gives, skips and ends like the one that was encoded, from any state and for any number of steps. |
 | `CompositeWitnesses` | Bytes, costs and depths of a value of each kind, each kind of key and each stage, and one refusal for each main rule. |
 
