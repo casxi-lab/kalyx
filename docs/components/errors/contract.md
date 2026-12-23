@@ -258,8 +258,9 @@ requirement.
   symbol, and multivariate polynomial substitution (`msubs`) added
   `InvalidBinding`, a malformed or duplicate binding in a substitution request.
   Release 0.3 appended four kinds together, ahead of their first producers:
-  `StaleEnvironment` (a request's context version does not match the current
-  session environment), `DimensionMismatch` (mismatched dimensions, shapes or
+  `StaleEnvironment` (the context version of a request, or the
+  `expected_version` of a typed method of `Session`, is not the current version
+  of the session), `DimensionMismatch` (mismatched dimensions, shapes or
   iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
   bytes) and `VerificationFailure` (a decoded value failed structural or
   certificate verification). All four have producers now: the session
@@ -354,8 +355,9 @@ scope, the allowed value and the amount.
   operations that enter another operation or a fixed step of the library add
   the frame after it, by the list of nested categories of the
   [fallback line](../command/contract.md#the-fallback-line): `alg-at`,
-  `field-value`, `contains`, `rel-and`, `rel-or` and `rel-not`. An error of a
-  library function that is called directly has no frame.
+  `field-value`, `contains`, `rel-and`, `rel-or` and `rel-not`, and
+  `session-set` when it runs one of these, with its own name in the entry
+  frame. An error of a library function that is called directly has no frame.
 
 ### Bounds set by a machine width
 

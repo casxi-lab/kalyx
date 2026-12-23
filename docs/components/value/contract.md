@@ -54,10 +54,12 @@ of collection literals, whose
 [grammar](../syntax/contract.md#collection-and-string-literals) the parser
 has, and the wire encoding of collection values and iterators remain planned
 for release 0.3.
-Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
-variants) and `Outcome` accessors in the
-[command entry](../command/contract.md) remain unchanged. The requirement IDs
-`COL-R01` through `COL-R20` are carried from the reference collection contract
+The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
+the earlier `Outcome` accessors in the
+[command entry](../command/contract.md) are unchanged; `Answer::List`, the
+answer of `session-vars`, holds a `Value` of the kind `list`. The requirement
+IDs `COL-R01` through `COL-R20` are carried from the reference collection
+contract
 at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
@@ -145,8 +147,8 @@ and are never renumbered or reused.
   a reserved slot in release 0.3 fails with `FaultKind::Unsupported`, while
   unassigned wire tags fail `resolve_constructible_tag` with
   `FaultKind::InvalidEncoding`.
-- **Unchanged command surface.** `kalyx::command::Answer` (23 variants) and the
-  existing `Outcome` accessors are not altered by the value-model skeleton.
+- **Unchanged command surface.** `kalyx::command::Answer` and the existing
+  `Outcome` accessors are not altered by the value-model skeleton.
 
 ### Heterogeneous polynomial erasure (`ErasedPolynomial`)
 
@@ -869,7 +871,9 @@ release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
 `polynomial`), matching the 49 active built-in entries in `VALUE_KINDS` alongside
 the 4 reserved non-constructible slots in `RESERVED_SLOTS` (53 slots total). The
 input syntax of the five collection kinds in the table below is the plan of
-release 0.3; until it lands, the kinds are built through the library only.
+release 0.3; until it lands, the only collection value that a request gives is
+the `list` of `text` of `session-vars`, and every other one is built through the
+library.
 
 ### Existing kinds from releases 0.1 and 0.2 (37 kinds, tags `0x00..=0x24`)
 
@@ -1138,7 +1142,7 @@ lists the line numbers of every group.
 | Data: the variants `Column` and `DataTable`, their trees and the module of data operations | 22 | 23 | release 0.6 |
 | Conversions of specialized results | 1 | 0 | release 0.6 |
 | Environment: the cost pair and the four budgets of a value | 14 | 9 | `Storage` and `Context::check_storage` (implemented) |
-| Environment: the cost of a binding, and the error of an unbound name | 4 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
+| Environment: the cost of a binding, and the error of an unbound name | 4 | 0 | the [session environment](../session/contract.md) (implemented) and the collection commands, 0.3 |
 | User functions: the variant `Callable` and the comparison of functions and captures; one of the lines also imports the binding of the environment | 21 | 0 | [user functions and programs](../program/contract.md), 0.3 |
 | Iteration: the variant `Iterator` and the module of iterators | 8 | 0 | the [iterators](#iterators) (implemented) |
 | Collection operations | 3 | 0 | the [operations](#operations) (implemented) |
@@ -1158,7 +1162,7 @@ lists the lines.
 | Operands by value, name or literal text, and the enumeration of the operations | 113 | 0 | the collection commands, 0.3 |
 | Positions as exact numbers and their messages | 11 | 0 | the collection commands, 0.3; the operations take `usize` |
 | Evaluation of the text of a position | 4 | 0 | the collection commands, 0.3 |
-| The environment and its bindings | 9 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
+| The environment and its bindings | 9 | 0 | the [session environment](../session/contract.md) (implemented) and the collection commands, 0.3 |
 | The cost pair of an operand | 6 | 0 | `Storage` and the cached cost of a value (implemented) |
 | Construction from operands | 29 | 0 | the checked constructors above (implemented) |
 | Reading of literal text | 2 | 0 | the literals of collection values, 0.3 |
@@ -1186,7 +1190,7 @@ is accounted for below without renumbering or reuse.
 | `COL-R07` | Arrays and matrices | Deferred (release 0.5) | Multidimensional arrays and matrix-array conversion are not implemented in release 0.3. |
 | `COL-R08` | Exact logical storage costs | Active (adapted) | Exact `(nodes, bytes)` `Storage` cached in $O(1)$ per `Value`. Array and typed-table cost formulas deferred to 0.5 and 0.6. |
 | `COL-R09` | Check before allocating | Active (adapted) | Checks precomputed result `Storage` via `Context::check_storage` against the unified 9-field `Limits` (`max_nodes`, `max_storage_bytes`) including open frames and reserved temporaries. |
-| `COL-R10` | Atomic assignment | Active (session layer, planned) | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. |
+| `COL-R10` | Atomic assignment | Active | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. Implemented by the [session environment](../session/contract.md#execution-versioning-and-atomic-commit). |
 | `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The planned proof of the tree and text core covers the charges of the copy and equality traversals, for `COL-R01` and for this requirement. |
 | `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
 | `COL-R13` | Iterators and generators | Active (adapted, planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; the constructors of all but `Map` and `Filter` are implemented, and the steps are planned. Clears the earlier deviation: iterators have a canonical wire encoding. |
@@ -1374,10 +1378,11 @@ src/value/polynomial.rs
   `take_children` uses `std::mem::replace`, of which the library of the proof
   tools has a model, in place of `std::mem::take`, of which it has none, and
   carries `#[expect(clippy::mem_replace_with_default, ..)]` with that reason.
-  The function `check_items`, which
-  only the planned session environment will call, carries
-  `#[cfg_attr(not(test), expect(dead_code, ..))]` with its reason, which
-  changes a lint and not the code: the function is the same in every build.
+  The function `check_items`, which only the tests call, because a session
+  [never checks again](../session/contract.md#complexity) the values that it
+  holds, carries `#[cfg_attr(not(test), expect(dead_code, ..))]` with its
+  reason, which changes a lint and not the code: the function is the same in
+  every build.
 
 No proof target covers the collection values yet. Which functions a target
 proves or leaves open is read from `verification/targets.json` and

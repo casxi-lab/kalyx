@@ -47,7 +47,9 @@ in [command entry](../command/contract.md).
 
 ## Scope
 
-- **Included in release 0.3 (planned).**
+- **Included in release 0.3.** The session-scoped assumptions and the operations
+  `assume`, `assumptions`, `fn` and `call` are still planned, as the Status
+  states.
   - Stateful `kalyx::session::Session` storing named `kalyx::value::Value`
     bindings (in deterministic UTF-8 byte order via `BTreeMap`), session-scoped
     `Assumptions`, and a monotonic `u64` version counter starting at `0`.
@@ -158,7 +160,8 @@ impl Session {
     version numbers, leaving the session unchanged.
   - `get` and `list_names` never commit and never advance `self.version()`.
     `list_names` returns bound names in strictly ascending UTF-8 byte order
-    (`BTreeMap` order), checking output/storage budgets before allocation.
+    (`BTreeMap` order), and checks the storage of the list against `max_nodes`
+    and `max_storage_bytes` before it allocates the list.
   - `remove` and `clear` commit as `session-clear` does: on a session whose
     version is `u64::MAX`, each fails with `FaultKind::Internal` (without a
     span or cause frame) and leaves the session unchanged; on success, each
@@ -266,7 +269,7 @@ and are never registered in the dispatch table.
 
 | Operation | Roles | Reads of the request beside its table |
 | --- | --- | --- |
-| `session-set` | `name`, required: the name to bind; `operation`, required: the name of the operation that computes the value; the roles of that operation | the input, and the variable when that operation reads it |
+| `session-set` | `name`, required: the name to bind; `operation`, required: the name of the operation that computes the value; the roles of that operation | the input and the variable, each when that operation reads it |
 | `session-get` | `name`, required | none |
 | `session-vars` | none | none |
 | `session-clear` | `name`, optional: without it every binding is removed | none |
@@ -316,7 +319,9 @@ An operand that is an expression, a condition or a function expression is read
 to its end, and then each free symbol of it that the session binds is replaced by
 its stored term, all at the same time. This happens at step 7, one operand
 after the other, for every operation of the dispatch table, inside `session-set`
-as well.
+as well. For the input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`,
+`f-subs` and `approx`, step 7 only reads the text: its names are replaced at
+step 8, when the function value is built, after the other operands are read.
 
 - A symbol of a stored term is not looked up again: after `a` is bound to
   `x + 1` and `x` to `2`, `a + x` is `x + 3`.
@@ -350,10 +355,10 @@ without bindings, reading charges and returns what the parser does.
   ([value model](../value/contract.md#nine-field-limits-mapping-and-unified-session-pool)).
   Session bindings, session-scoped assumptions, open frames, reserved
   temporaries, and newly admitted values share `max_nodes` and
-  `max_storage_bytes` directly through `Context::check_storage`. Every binding
-  accounts for at least 1 node plus its UTF-8 name byte length plus its value's
-  cached `Storage`. Session state counts against every request run through
-  `Session::execute`, and step 9 verifies the post-commit total at
+  `max_storage_bytes` directly through `Context::check_storage`. A binding
+  accounts for the cached `Storage` of its value, which has at least 1 node,
+  plus the UTF-8 bytes of its name. Session state counts against every request
+  run through `Session::execute`, and step 9 verifies the post-commit total at
   `LimitScope::Value` before committing.
 - **How a request holds the bindings.** After step 2b, `Session::execute`
   reserves the storage of all bindings in the context of the request
@@ -383,12 +388,15 @@ without bindings, reading charges and returns what the parser does.
   reference-counted, so the answer of a request and the binding share them. No
   operation that `session-set` runs returns a list yet. The payload of every
   other kind is copied once when `session-set` binds it and once when
-  `session-get` reads it back. The storage of the value is checked and its nodes
-  and bytes are charged before each copy, so when a limit, cancellation or the
-  deadline stops the charge nothing is copied, the bindings, the version and the
-  retained storage stay as they were, and no part of a line is written. The copy
-  of `session-get` is charged once: it is the one of the row "Reading a value
-  back" under [Complexity](#complexity). `session-get` counts its copy with the
+  `session-get` reads it back. So as long as the caller keeps the outcome of
+  such a `session-set`, the answer in it and the copy of the session are both
+  in memory, and the storage pool counts only the copy. The storage of the
+  value is checked and its nodes and bytes are charged before each copy, so
+  when a limit, cancellation or the deadline stops the charge nothing is
+  copied, the bindings, the version and the retained storage stay as they were,
+  and no part of a line is written. The copy of `session-get` is charged once:
+  it is the one of the row "Reading a value back" under
+  [Complexity](#complexity). `session-get` counts its copy with the
   bindings of the session, as every value of a request. `Session::get` returns
   the stored value itself, which is shared, and checks its storage alone, so it
   can read a value that `session-get` cannot under the same limits.
