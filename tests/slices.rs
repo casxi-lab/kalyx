@@ -25,6 +25,11 @@
 //! difference. A scope, a ring and the operands of a command become entries of
 //! the operand table of the request, and a condition and a scope of an answer
 //! are split from its text. The rows of the pending slices are counted.
+//!
+//! The rows about the command line itself, its usage errors, its help and the
+//! place of its options, run through the program instead of `execute`:
+//! `PROGRAM_CASES` names them, with what the program does today and, where
+//! that differs from the row, why.
 //! `vectors/README.md` states how a row becomes a request and under which
 //! limits it runs.
 
@@ -42,10 +47,11 @@
 mod full_vectors;
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use full_vectors::{CLI_CASES, File, LIBRARY, ROOT_CALLS};
+use full_vectors::{CLI_CASES, File, INTEGRATION_TESTS, LIBRARY, ROOT_CALLS};
 use kalyx::algebra::{RationalFunction, yun_squarefree};
 use kalyx::assumptions::Assumptions;
 use kalyx::coefficient::{CoefficientRing, Rationals};
@@ -133,7 +139,7 @@ struct Slice {
 /// $\mathbb{Q}[x]$ in the syntax of release 0.1.
 const POLYNOMIAL_INPUTS: [&str; 8] = ["(-x)^2", "(x+x)^3", "-x", "-x^3", "0", "0^0", "x", "x+x-x"];
 
-/// The 8 command-line cases of the pending `command_line` slice (including the
+/// The 8 command-line cases of the `command_line` slice (including the
 /// missing-command row whose raw `command` column is `-`, decoded as `None`).
 const COMMAND_LINE_CLI_IDS: &[&str] = &[
     "interface/help-lists-mat-add",
@@ -427,7 +433,7 @@ static SLICES: [Slice; 23] = [
     },
     Slice {
         name: "command_line",
-        state: SliceState::Pending,
+        state: SliceState::Enabled,
         cli: CliSelector::Ids(COMMAND_LINE_CLI_IDS),
         requests: &[],
         operations: &[],
@@ -628,9 +634,10 @@ enum Disposition {
     /// The row ran as a request; `Err` says how its outcome differs from
     /// the expectation of the row.
     Compared(Result<(), String>),
-    /// A usage error of the command-line program, exit status 2, which the
-    /// library entry does not have: not compared.
-    Usage,
+    /// The row ran through the command-line program, as its entry of
+    /// `PROGRAM_CASES` says; `Err` says how the program differs from the
+    /// entry.
+    Program(Result<(), String>),
     /// A budget in the earlier work units other than 0 and the full budget,
     /// whose outcome depends on how work is counted: not compared.
     Budget,
@@ -641,8 +648,8 @@ enum Disposition {
 struct Replay {
     /// The rows that ran and were compared.
     compared: usize,
-    /// The usage errors, not compared.
-    usage: usize,
+    /// The rows that ran through the command-line program.
+    program: usize,
     /// The rows under a budget that depends on how work is counted, not
     /// compared.
     budget: usize,
@@ -655,18 +662,25 @@ struct Replay {
 
 impl Replay {
     fn add(&mut self, file: &File, row: &Row, disposition: Disposition) {
-        match disposition {
+        let result = match disposition {
             Disposition::Compared(result) => {
                 self.compared += 1;
-                if let Err(difference) = result {
-                    let id = row.text("id");
-                    self.differences
-                        .push(format!("{} {id}: {difference}", file.name));
-                    self.differing_ids.push((file.name, id.to_owned()));
-                }
+                result
             }
-            Disposition::Usage => self.usage += 1,
-            Disposition::Budget => self.budget += 1,
+            Disposition::Program(result) => {
+                self.program += 1;
+                result
+            }
+            Disposition::Budget => {
+                self.budget += 1;
+                return;
+            }
+        };
+        if let Err(difference) = result {
+            let id = row.text("id");
+            self.differences
+                .push(format!("{} {id}: {difference}", file.name));
+            self.differing_ids.push((file.name, id.to_owned()));
         }
     }
 }
@@ -701,14 +715,17 @@ fn run(request: &Request, limits: Limits, cancelled: bool) -> Outcome {
 /// and the field that a `ResourceLimit` must name, or how the case is
 /// replayed without a request. Its arguments are the input, `--var NAME`,
 /// the variable, `x` when it is not given, and `--work N`, the budget; the
-/// case runs under the default limits, with `max_work=0` for `--work 0`. A
-/// scope argument such as `{x:positive}` becomes the entry of the role
+/// case runs under the default limits, with `max_work=0` for `--work 0`, and
+/// with `max_work=N` for the other budgets of `PROGRAM_CASES`. A scope
+/// argument such as `{x:positive}` becomes the entry of the role
 /// `scope`, and a ring argument such as `Q[x,y]:lex` the entries of the
 /// roles `variables` and `monomial_order`; after them a request takes one
 /// argument, its input.
 fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Disposition> {
     if row.text("kind") == "usage" {
-        return Err(Disposition::Usage);
+        return Err(Disposition::Compared(Err(
+            "a usage error without an entry in `PROGRAM_CASES`".to_owned(),
+        )));
     }
     let args: Vec<&str> = row
         .get("args")
@@ -748,7 +765,7 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
             }
         }
     }
-    if budget.is_some_and(|n| n != 0) {
+    if budget.is_some_and(|n| n != 0) && program_case(row.text("id")).is_none() {
         return Err(Disposition::Budget);
     }
     let command = row.text("command");
@@ -958,10 +975,10 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                 ))));
             }
         };
-    let (limits, field) = if budget == Some(0) {
-        (Limits::new().with_max_work(0), Some(LimitField::Work))
-    } else {
-        (Limits::new(), None)
+    let (limits, field) = match budget {
+        Some(0) => (Limits::new().with_max_work(0), Some(LimitField::Work)),
+        Some(budget) => (Limits::new().with_max_work(budget), None),
+        None => (Limits::new(), None),
     };
     let rewritten_input = rewrite_frozen_algebraic_literals(&input);
     let mut request = Request::new(command, variable, &rewritten_input);
@@ -1237,8 +1254,12 @@ fn is_name(text: &str) -> bool {
 }
 
 /// Replays a command-line case as its request; its expectation is its
-/// `kind` and, for `ok`, its standard output without the final line feed.
+/// `kind` and, for `ok`, its standard output without the final line feed. A
+/// case of `PROGRAM_CASES` runs through the program instead.
 fn cli_case(row: &Row) -> Disposition {
+    if let Some(case) = program_case(row.text("id")) {
+        return Disposition::Program(replay_through_program(case, row));
+    }
     let (request, limits, field) = match cli_request(row) {
         Ok(request) => request,
         Err(disposition) => return disposition,
@@ -1461,6 +1482,321 @@ fn root_call(row: &Row) -> Disposition {
         ))),
     }
 }
+
+// ---------------------------------------------------------------------------
+// The rows that run through the program
+
+/// What the program does with a row of `PROGRAM_CASES`.
+#[derive(Clone, Copy, Debug)]
+enum ProgramOutcome {
+    /// A usage error: status 2, a diagnostic and nothing on standard output.
+    UsageError,
+    /// Status 0 and the line that the command entry gives for the request of
+    /// the row under its limits, whose answer is that of the row.
+    Answer,
+    /// Status 1 and the error line of this kind, by its name in the line.
+    Error(&'static str),
+    /// Status 0 and the help, which does not hold this name.
+    HelpWithout(&'static str),
+    /// Status 0 and no output: line mode without a line.
+    NoLine,
+}
+
+/// Why the program differs from a row of the earlier program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProgramDifference {
+    /// The row has options after the operation. The program reads options
+    /// only before it, and every argument after it is an operand.
+    OptionsBeforeTheOperation,
+    /// The row finds an operation of a later release in the help, which the
+    /// program writes from its dispatch table.
+    GeneratedHelp,
+    /// The contract of the command-line program states another behavior: no
+    /// argument is line mode, an unknown operation is a request that fails,
+    /// and an optional role that is left out is no usage error.
+    Contract,
+}
+
+/// A row of `cli_cases.tsv` that runs through the program.
+struct ProgramCase {
+    /// The `id` of the row.
+    id: &'static str,
+    /// The arguments of the program, or `None` for those of the row.
+    arguments: Option<&'static [&'static str]>,
+    /// What the program does with them.
+    outcome: ProgramOutcome,
+    /// Why that, or the arguments, differ from the row, if they do.
+    difference: Option<ProgramDifference>,
+}
+
+/// The case of a row that the program answers with a usage error, as the
+/// earlier program did.
+const fn usage_error(id: &'static str) -> ProgramCase {
+    ProgramCase {
+        id,
+        arguments: None,
+        outcome: ProgramOutcome::UsageError,
+        difference: None,
+    }
+}
+
+/// The case of a row whose arguments give another outcome than its own.
+const fn changed(
+    id: &'static str,
+    outcome: ProgramOutcome,
+    difference: ProgramDifference,
+) -> ProgramCase {
+    ProgramCase {
+        id,
+        arguments: None,
+        outcome,
+        difference: Some(difference),
+    }
+}
+
+/// The case of a row whose answer stays, with its options written before the
+/// operation and its roles as `--operand`.
+const fn rewritten(id: &'static str, arguments: &'static [&'static str]) -> ProgramCase {
+    ProgramCase {
+        id,
+        arguments: Some(arguments),
+        outcome: ProgramOutcome::Answer,
+        difference: Some(ProgramDifference::OptionsBeforeTheOperation),
+    }
+}
+
+/// The arguments of the three rows of `mfactor` with a budget.
+const MFACTOR_ARGUMENTS: &[&str] = &[
+    "--work",
+    "1000000",
+    "--operand",
+    "variables=x,y",
+    "--operand",
+    "monomial_order=lex",
+    "mfactor",
+    "(x+y)^2*(x-y)",
+];
+
+/// The rows of the enabled slices that run through the program: the usage
+/// errors of the earlier program, five answers under a budget, which kalyx
+/// counts in its own units but which these rows stay far below, and the rows
+/// of the slice `command_line`.
+static PROGRAM_CASES: [ProgramCase; 29] = [
+    usage_error("core/eval-variable-option-is-a-usage-error"),
+    usage_error("core/eval-without-expression-is-a-usage-error"),
+    usage_error("symbolic/simplify-variable-option-is-a-usage-error"),
+    usage_error("algebra/at-missing-point-is-a-usage-error"),
+    usage_error("algebra/at-missing-variable-name-is-a-usage-error"),
+    usage_error("symbolic/subs-duplicate-binding-is-a-usage-error"),
+    usage_error("symbolic/subs-empty-value-is-a-usage-error"),
+    usage_error("symbolic/subs-without-binding-is-a-usage-error"),
+    usage_error("algebra/rat-diff-without-expression-is-a-usage-error"),
+    usage_error("algebra/divrem-missing-divisor-is-a-usage-error"),
+    usage_error("algebra/gcd-extra-operand-is-a-usage-error"),
+    usage_error("algebra/resultant-missing-operand-fails"),
+    // The variable `x` and the input `--var`.
+    changed(
+        "algebra/factor-missing-variable-name-is-a-usage-error",
+        ProgramOutcome::Error("UnknownSymbol"),
+        ProgramDifference::OptionsBeforeTheOperation,
+    ),
+    // The variable `x` and the input `0`, whose bounds are optional roles.
+    changed(
+        "equations/count-roots-missing-bound-is-a-usage-error",
+        ProgramOutcome::Error("OutsideDomain"),
+        ProgramDifference::Contract,
+    ),
+    usage_error("algebra/complex-rejects-empty-work"),
+    usage_error("algebra/complex-rejects-negative-work"),
+    rewritten("algebra/mfactor-lists-difference", MFACTOR_ARGUMENTS),
+    rewritten("algebra/mfactor-lists-squared-sum", MFACTOR_ARGUMENTS),
+    rewritten("algebra/mfactor-prints-five-lines", MFACTOR_ARGUMENTS),
+    rewritten(
+        "algebra/complex-equal-principal-square-root",
+        &[
+            "--work",
+            "1000000",
+            "--operand",
+            "right=2+i",
+            "complex-equal",
+            "rootn(3+4*i,2)",
+        ],
+    ),
+    rewritten(
+        "algebra/field-value-with-named-variable",
+        &[
+            "--work",
+            "1000000",
+            "--var",
+            "t",
+            "--operand",
+            "field=field(t^2+1,1)",
+            "field-value",
+            "a^2",
+        ],
+    ),
+    changed(
+        "interface/help-lists-mat-add",
+        ProgramOutcome::HelpWithout("mat-add"),
+        ProgramDifference::GeneratedHelp,
+    ),
+    changed(
+        "interface/help-lists-mat-mul",
+        ProgramOutcome::HelpWithout("mat-mul"),
+        ProgramDifference::GeneratedHelp,
+    ),
+    changed(
+        "interface/help-lists-mat-scale",
+        ProgramOutcome::HelpWithout("mat-scale"),
+        ProgramDifference::GeneratedHelp,
+    ),
+    changed(
+        "interface/help-lists-mat-sub",
+        ProgramOutcome::HelpWithout("mat-sub"),
+        ProgramDifference::GeneratedHelp,
+    ),
+    changed(
+        "interface/help-lists-matrix",
+        ProgramOutcome::HelpWithout("matrix"),
+        ProgramDifference::GeneratedHelp,
+    ),
+    changed(
+        "interface/help-lists-transpose",
+        ProgramOutcome::HelpWithout("transpose"),
+        ProgramDifference::GeneratedHelp,
+    ),
+    changed(
+        "interface/missing-command-is-a-usage-error",
+        ProgramOutcome::NoLine,
+        ProgramDifference::Contract,
+    ),
+    changed(
+        "interface/unknown-command-is-a-usage-error",
+        ProgramOutcome::Error("Unsupported"),
+        ProgramDifference::Contract,
+    ),
+];
+
+/// The case of `PROGRAM_CASES` for the row `id`.
+fn program_case(id: &str) -> Option<&'static ProgramCase> {
+    PROGRAM_CASES.iter().find(|case| case.id == id)
+}
+
+/// The arguments of the program in `row`: its command, then the others.
+fn row_arguments(row: &Row) -> Vec<&str> {
+    let command = row.get("command").into_iter();
+    command
+        .chain(
+            row.get("args")
+                .into_iter()
+                .flat_map(|args| args.split('\t')),
+        )
+        .collect()
+}
+
+/// Runs the program on `row` as `case` says, with an empty standard input,
+/// and compares its status and its output with the outcome of the case.
+fn replay_through_program(case: &ProgramCase, row: &Row) -> Result<(), String> {
+    let arguments = case
+        .arguments
+        .map_or_else(|| row_arguments(row), <[&str]>::to_vec);
+    let output = Command::new(env!("CARGO_BIN_EXE_kalyx"))
+        .args(&arguments)
+        .stdin(Stdio::null())
+        .output()
+        .expect("the program runs");
+    let status = output.status.code().expect("the program exits");
+    let stdout = String::from_utf8(output.stdout).expect("standard output is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("standard error is UTF-8");
+    let as_expected = match case.outcome {
+        ProgramOutcome::UsageError => {
+            status == 2 && stdout.is_empty() && stderr.starts_with("kalyx: ")
+        }
+        ProgramOutcome::Answer => {
+            let Ok((request, limits, field)) = cli_request(row) else {
+                return Err("the row is no request".to_owned());
+            };
+            let mut context = Context::new(limits, CancelFlag::new());
+            let outcome = execute(&request, &mut context);
+            let answer = row.text("stdout").trim_end_matches('\n');
+            compare_outcome(row.text("kind"), Some(answer), field, None, None, &outcome)?;
+            let line = serialize(&outcome, &mut context).expect("the answer has a line");
+            status == 0 && stdout.as_bytes() == line && stderr.is_empty()
+        }
+        ProgramOutcome::Error(kind) => {
+            let fields: Vec<&str> = stdout.split('\t').collect();
+            status == 1
+                && matches!(fields[0], "error" | "error-at")
+                && fields.get(4) == Some(&kind)
+                && stderr.is_empty()
+        }
+        ProgramOutcome::HelpWithout(name) => {
+            status == 0
+                && stdout.starts_with("Usage: ")
+                && !stdout.contains(name)
+                && stderr.is_empty()
+        }
+        ProgramOutcome::NoLine => status == 0 && stdout.is_empty() && stderr.is_empty(),
+    };
+    if as_expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected {:?} of {arguments:?}, observed status {status}, standard output \
+             {stdout:?} and standard error {stderr:?}",
+            case.outcome
+        ))
+    }
+}
+
+/// The 8 rows of `integration_tests.tsv` about the command line, each with
+/// the tests of `tests/cli.rs` or of this file that check the same behavior
+/// and, where kalyx has another one, the reason.
+const COMMAND_LINE_TESTS: [(&str, &[&str], Option<ProgramDifference>); 8] = [
+    (
+        "interface::cases::command_line_cases",
+        &["the_rows_of_the_enabled_slices_replay_without_a_difference"],
+        None,
+    ),
+    (
+        "interface::cli::examples::ex1_help_and_version_print_on_standard_output",
+        &[
+            "help_writes_the_usage_to_standard_output",
+            "version_writes_the_package_version",
+        ],
+        None,
+    ),
+    (
+        "interface::cli::examples::ex2_a_result_goes_to_standard_output",
+        &["argument_mode_runs_each_operation"],
+        None,
+    ),
+    (
+        "interface::cli::examples::ex3_a_calculation_error_exits_with_status_1",
+        &["argument_mode_writes_an_error_line_and_exits_with_1"],
+        None,
+    ),
+    (
+        "interface::cli::examples::ex4_usage_errors_exit_with_status_2",
+        &["the_usage_errors_of_the_earlier_program_follow_the_contract"],
+        Some(ProgramDifference::Contract),
+    ),
+    (
+        "interface::cli::examples::ex5_options_select_the_variable_and_the_work_budget",
+        &["options_before_the_operation_select_the_variable_and_the_work_limit"],
+        Some(ProgramDifference::Contract),
+    ),
+    (
+        "interface::cli::examples::ex6_the_command_module_serves_the_library",
+        &["the_command_module_serves_the_library"],
+        Some(ProgramDifference::Contract),
+    ),
+    (
+        "interface::cli::properties::version_follows_the_package_version",
+        &["version_writes_the_package_version"],
+        None,
+    ),
+];
 
 // ---------------------------------------------------------------------------
 // The comparison
@@ -4682,21 +5018,22 @@ fn assert_known_real_sets_differences(replay: &Replay) {
 // `function_expressions`, `questions_and_refinement`, `substitution`,
 // `function_derivatives`, `series`, `multivariate_polynomials` and
 // `real_algebraic_numbers`. Of the 9
-// cases of `eval`, 2 are usage errors; of the 256 polynomial expansions of the
+// cases of `eval`, 2 run through the program; of the 256 polynomial expansions of the
 // library, 96 have the full budget, the budget 0 or a cancelled flag, and 160
 // depend on how work is counted; of the 3,814 rows of `function_expressions`,
-// 1,563 are compared, 1 is a usage error, and 2,250 are intermediate budgets;
-// of the 3,303 rows of `questions_and_refinement`, 1,443 are compared, 0 are
-// usage errors, and 1,860 are intermediate budgets; of the 182 rows of
+// 1,563 are compared, 1 runs through the program, and 2,250 are intermediate
+// budgets;
+// of the 3,303 rows of `questions_and_refinement`, 1,443 are compared and
+// 1,860 are intermediate budgets; of the 182 rows of
 // `substitution`, 177 are compared (155 exact matches and 22 accounted
-// `root_calls.tsv` differences) and 5 are usage errors; of the 3,144 rows of
-// `function_derivatives`, 1,283 are compared, 1 is a usage error, and 1,860
-// are intermediate budgets; of the 164 rows of `series`, all 164 are compared;
-// of the 16 cases of `univariate_polynomials`, 3 are usage errors; of the 7
-// cases of `univariate_factorization`, 1 is a usage error; of the 17 cases of
+// `root_calls.tsv` differences) and 5 run through the program; of the 3,144 rows of
+// `function_derivatives`, 1,283 are compared, 1 runs through the program, and
+// 1,860 are intermediate budgets; of the 164 rows of `series`, all 164 are compared;
+// of the 16 cases of `univariate_polynomials`, 3 run through the program; of the
+// 7 cases of `univariate_factorization`, 1 runs through the program; of the 17 cases of
 // `multivariate_polynomials`, 14 are compared (13 exact matches and 1 accounted
-// error-kind difference) and 3 carry an explicit non-zero `--work` budget; of
-// the 12 cases of `real_roots`, 1 is a usage error; of the 12 cases of
+// error-kind difference) and 3 run through the program with their `--work`
+// budget; of the 12 cases of `real_roots`, 1 runs through the program; of the 12 cases of
 // `real_algebraic_numbers`, all 12 are compared (10 exact matches and 2
 // accounted `alg-root` error-kind differences).
 /// The sorted `(file, id)` manifest of the 32 specification differences in the
@@ -4784,8 +5121,9 @@ fn assert_known_numerical_evaluation_differences(replay: &Replay) {
     );
 }
 
-/// The `(slice, compared, usage, budget)` replay counts of the 18 enabled slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 18] = [
+/// The `(slice, compared, program, budget)` replay counts of the 19 enabled
+/// slices.
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 19] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -4795,15 +5133,16 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 18] = [
     ("series", 164, 0, 0),
     ("univariate_polynomials", 13, 3, 0),
     ("univariate_factorization", 6, 1, 0),
-    ("multivariate_polynomials", 14, 0, 3),
+    ("multivariate_polynomials", 14, 3, 0),
     ("real_roots", 11, 1, 0),
     ("real_algebraic_numbers", 12, 0, 0),
-    ("complex_algebraic_numbers", 16, 2, 1),
-    ("number_fields", 5, 0, 1),
+    ("complex_algebraic_numbers", 16, 3, 0),
+    ("number_fields", 5, 1, 0),
     ("real_sets_and_inequalities", 19, 0, 0),
     ("numerical_rounding", 0, 0, 1),
     ("numerical_evaluation", 326, 0, 1),
     ("binary64_scalar_fixtures", 0, 0, 0),
+    ("command_line", 0, 8, 0),
 ];
 
 #[test]
@@ -4813,7 +5152,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     let mut differences = Vec::new();
     for slice in SLICES.iter().filter(|slice| enabled(slice)) {
         let replay = replay(&select(slice, vectors));
-        enabled_slices.push((slice.name, replay.compared, replay.usage, replay.budget));
+        enabled_slices.push((slice.name, replay.compared, replay.program, replay.budget));
         if slice.name == "function_expressions" {
             assert_known_function_expression_differences(&replay);
         } else if slice.name == "questions_and_refinement" {
@@ -4860,7 +5199,7 @@ fn real_sets_and_inequalities_slice_replays_19_rows_without_pending() {
     let selection = select(rs_slice, vectors());
     assert_eq!(selection.rows(), [19, 0, 0]);
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (19, 0, 0));
+    assert_eq!((replay.compared, replay.program, replay.budget), (19, 0, 0));
     assert_known_real_sets_differences(&replay);
 }
 
@@ -4877,7 +5216,7 @@ fn multivariate_polynomials_slice_replays_all_17_rows_without_pending() {
     let selection = select(mp_slice, vectors());
     assert_eq!(selection.rows(), [17, 0, 0]);
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (14, 0, 3));
+    assert_eq!((replay.compared, replay.program, replay.budget), (14, 3, 0));
     assert_known_multivariate_polynomials_differences(&replay);
 }
 
@@ -4900,7 +5239,7 @@ fn univariate_factorization_slice_replays_without_pending() {
         replay.differences.len(),
         replay.differences.join("\n")
     );
-    assert_eq!((replay.compared, replay.usage, replay.budget), (6, 1, 0));
+    assert_eq!((replay.compared, replay.program, replay.budget), (6, 1, 0));
 }
 
 #[test]
@@ -4918,7 +5257,7 @@ fn function_expressions_slice_replays_3814_rows_without_pending() {
     assert_eq!(selection.rows().iter().sum::<usize>(), 3_814);
     let replay = replay(&selection);
     assert_eq!(
-        (replay.compared, replay.usage, replay.budget),
+        (replay.compared, replay.program, replay.budget),
         (1_563, 1, 2_250)
     );
     assert_known_function_expression_differences(&replay);
@@ -4939,7 +5278,7 @@ fn questions_and_refinement_slice_replays_3303_rows_without_pending() {
     assert_eq!(selection.rows().iter().sum::<usize>(), 3_303);
     let replay = replay(&selection);
     assert_eq!(
-        (replay.compared, replay.usage, replay.budget),
+        (replay.compared, replay.program, replay.budget),
         (1_443, 0, 1_860)
     );
     assert_known_questions_and_refinement_differences(&replay);
@@ -4964,7 +5303,7 @@ fn real_roots_slice_replays_12_cli_cases_without_pending() {
         replay.differences.len(),
         replay.differences.join("\n")
     );
-    assert_eq!((replay.compared, replay.usage, replay.budget), (11, 1, 0));
+    assert_eq!((replay.compared, replay.program, replay.budget), (11, 1, 0));
 }
 
 #[test]
@@ -4982,7 +5321,7 @@ fn function_derivatives_slice_replays_3144_rows_without_pending() {
     assert_eq!(selection.rows().iter().sum::<usize>(), 3_144);
     let replay = replay(&selection);
     assert_eq!(
-        (replay.compared, replay.usage, replay.budget),
+        (replay.compared, replay.program, replay.budget),
         (1_283, 1, 1_860)
     );
     assert_known_function_derivatives_differences(&replay);
@@ -5002,7 +5341,10 @@ fn series_slice_replays_164_rows_without_pending() {
     assert_eq!(selection.rows(), [2, 0, 162]);
     assert_eq!(selection.rows().iter().sum::<usize>(), 164);
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (164, 0, 0));
+    assert_eq!(
+        (replay.compared, replay.program, replay.budget),
+        (164, 0, 0)
+    );
     assert_known_series_differences(&replay);
 }
 
@@ -5019,7 +5361,7 @@ fn real_algebraic_numbers_slice_replays_12_cli_cases_without_pending() {
     let selection = select(alg_slice, vectors());
     assert_eq!(selection.rows(), [12, 0, 0]);
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (12, 0, 0));
+    assert_eq!((replay.compared, replay.program, replay.budget), (12, 0, 0));
     assert_known_real_algebraic_differences(&replay);
 }
 
@@ -5054,7 +5396,7 @@ fn complex_algebraic_numbers_slice_replays_19_cli_cases_without_pending() {
     let selection = select(complex_slice, vectors());
     assert_eq!(selection.rows(), [19, 0, 0]);
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (16, 2, 1));
+    assert_eq!((replay.compared, replay.program, replay.budget), (16, 3, 0));
     assert_known_complex_algebraic_differences(&replay);
 }
 
@@ -5072,7 +5414,10 @@ fn substitution_slice_replays_182_rows_without_pending() {
     assert_eq!(selection.rows(), [20, 0, 162]);
     assert_eq!(selection.rows().iter().sum::<usize>(), 182);
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (177, 5, 0));
+    assert_eq!(
+        (replay.compared, replay.program, replay.budget),
+        (177, 5, 0)
+    );
     assert_known_substitution_differences(&replay);
 }
 
@@ -5089,22 +5434,12 @@ fn number_fields_slice_replays_all_six_cli_cases_with_zero_differences() {
     let selection = select(nf_slice, vectors());
     assert_eq!(selection.rows(), [6, 0, 0]);
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (5, 0, 1));
+    assert_eq!((replay.compared, replay.program, replay.budget), (5, 1, 0));
     assert!(
         replay.differences.is_empty(),
         "unexpected differences in number_fields slice: {:?}",
         replay.differences
     );
-    // Also verify the 6th row (`--work 1000000`, classified as `Budget` by
-    // `cli_request`) directly against its frozen answer `-1`.
-    let mut c = Context::new(Limits::new().with_max_work(1_000_000), CancelFlag::new());
-    let req = Request::new("field-value", "t", "a^2").with_operand("field", "field(t^2+1,1)");
-    let settled = execute(&req, &mut c).into_result().unwrap();
-    let Settled::Value(Answer::ComplexAlgebraic(val)) = settled else {
-        panic!("expected Answer::ComplexAlgebraic for field-value");
-    };
-    let minus_one = evaluate_complex_term(&parse("-1", &mut c).unwrap(), &mut c).unwrap();
-    assert_eq!(val.equals(&minus_one, &mut c).unwrap(), Evidence::Proved);
 }
 
 #[test]
@@ -5122,7 +5457,7 @@ fn numerical_rounding_slice_replays_round_cli_case_with_zero_differences() {
     let row = selection.cli[0];
     assert_eq!(row.text("id"), "numerics/round-to-nearest-reports-relation");
     let replay = replay(&selection);
-    assert_eq!((replay.compared, replay.usage, replay.budget), (0, 0, 1));
+    assert_eq!((replay.compared, replay.program, replay.budget), (0, 0, 1));
     assert!(
         replay.differences.is_empty(),
         "unexpected differences in numerical_rounding slice: {:?}",
@@ -5224,7 +5559,7 @@ fn numerical_evaluation_slice_replays_327_rows_with_accounted_differences() {
     assert_eq!(selection.rows().iter().sum::<usize>(), 327);
 
     let r = replay(&selection);
-    assert_eq!((r.compared, r.usage, r.budget), (326, 0, 1));
+    assert_eq!((r.compared, r.program, r.budget), (326, 0, 1));
     assert_known_numerical_evaluation_differences(&r);
 
     // Also verify the budgeted CLI row (`numerics/approx-pi-converges`, carrying
@@ -5427,6 +5762,116 @@ fn numerical_evaluation_slice_replays_327_rows_with_accounted_differences() {
     );
 }
 
+// `PROGRAM_CASES` holds 29 rows of the enabled slices, each once. A case
+// without a difference is a usage error for the arguments of its row, as in
+// the row; a case with one gives another status than its row, takes other
+// arguments for the same answer, or lacks in the help what the row finds
+// there. The replay reports a usage error that the table does not hold.
+#[test]
+fn the_program_cases_are_rows_of_the_enabled_slices() {
+    let mut rows = BTreeMap::new();
+    for slice in SLICES.iter().filter(|slice| enabled(slice)) {
+        for row in select(slice, vectors()).cli {
+            rows.insert(row.text("id"), row);
+        }
+    }
+    let ids: BTreeSet<&str> = PROGRAM_CASES.iter().map(|case| case.id).collect();
+    assert_eq!(ids.len(), PROGRAM_CASES.len());
+    let mut differences = [0; 3];
+    for case in &PROGRAM_CASES {
+        let id = case.id;
+        let row = rows
+            .get(id)
+            .unwrap_or_else(|| panic!("no enabled row {id}"));
+        let (status, stdout) = (row.text("status"), row.get("stdout"));
+        let changed = match case.outcome {
+            ProgramOutcome::UsageError => (status, stdout) != ("2", None),
+            ProgramOutcome::Answer => {
+                assert_eq!(status, "0", "{id}");
+                case.arguments.is_some_and(|new| new != row_arguments(row))
+            }
+            ProgramOutcome::Error(_) => status != "1",
+            ProgramOutcome::HelpWithout(name) => stdout.unwrap().contains(name),
+            ProgramOutcome::NoLine => status != "0",
+        };
+        assert_eq!(case.difference.is_some(), changed, "{id}");
+        if let Some(difference) = case.difference {
+            differences[difference as usize] += 1;
+        }
+    }
+    // Options before the operation, the generated help, the contract.
+    assert_eq!(differences, [6, 6, 3]);
+}
+
+// The replay through the program finds a wrong expectation: an answer that
+// the row does not have, and each kind of outcome for a row of another kind.
+#[test]
+fn a_wrong_program_case_fails_the_replay() {
+    let vectors = vectors();
+    let row = |id: &str| -> &Row { vectors.cli.iter().find(|row| row.text("id") == id).unwrap() };
+    let wrong = [
+        (
+            "core/eval-without-expression-is-a-usage-error",
+            ProgramOutcome::NoLine,
+        ),
+        (
+            "interface/missing-command-is-a-usage-error",
+            ProgramOutcome::UsageError,
+        ),
+        (
+            "interface/unknown-command-is-a-usage-error",
+            ProgramOutcome::Error("Syntax"),
+        ),
+        (
+            "interface/help-lists-matrix",
+            ProgramOutcome::HelpWithout("mfactor"),
+        ),
+    ];
+    for (id, outcome) in wrong {
+        let case = changed(id, outcome, ProgramDifference::Contract);
+        assert!(replay_through_program(&case, row(id)).is_err(), "{id}");
+    }
+
+    let id = "algebra/field-value-with-named-variable";
+    let corrupted = Vectors::read(
+        &corrupted(&CLI_CASES, id, "stdout", "1\\n"),
+        LIBRARY.bytes,
+        ROOT_CALLS.bytes,
+    );
+    let replay = replay(&select(slice("number_fields"), &corrupted));
+    assert_eq!(replay.differing_ids, [(CLI_CASES.name, id.to_owned())]);
+}
+
+// The inventory of the integration tests has 8 rows about the command line,
+// the replay of the command-line cases and the tests of the program, and
+// each names kalyx tests that exist.
+#[test]
+fn every_inventory_row_of_the_command_line_has_its_tests() {
+    let sources = [include_str!("cli.rs"), include_str!("slices.rs")];
+    let inventory = read(&INTEGRATION_TESTS, INTEGRATION_TESTS.bytes);
+    let rows: BTreeSet<&str> = inventory
+        .iter()
+        .map(|row| row.text("id"))
+        .filter(|id| id.starts_with("interface::cases::") || id.starts_with("interface::cli::"))
+        .collect();
+    let named: BTreeSet<&str> = COMMAND_LINE_TESTS.iter().map(|(id, _, _)| *id).collect();
+    assert_eq!(named, rows);
+    for (id, tests, difference) in COMMAND_LINE_TESTS {
+        assert!(!tests.is_empty(), "{id}");
+        for test in tests {
+            let item = format!("#[test]\nfn {test}() {{");
+            assert!(
+                sources.iter().any(|source| source.contains(&item)),
+                "{id}: no test {test}"
+            );
+        }
+        assert!(matches!(
+            difference,
+            None | Some(ProgramDifference::Contract)
+        ));
+    }
+}
+
 // The slices marked pending are counted and printed, not replayed; the
 // enabled and pending slice counts match the registered table.
 #[test]
@@ -5454,18 +5899,17 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 18);
+    assert_eq!(enabled_count, 19);
     assert_eq!(
         pending,
         [
             "collections",
             "session_environment",
-            "command_line",
             "programs",
             "terminal_session",
         ]
     );
-    assert_eq!(rows, [44, 0, 0]);
+    assert_eq!(rows, [36, 0, 0]);
     assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)
@@ -5619,16 +6063,13 @@ fn vectors_readme_slice_table_matches_slices() {
             });
             let detail = detail.split(" (").next().unwrap();
             let mut compared = 0;
-            let mut usage = 0;
+            let mut program = 0;
             let mut budget = 0;
             for part in detail.split(", ") {
                 if let Some(n) = part.strip_suffix(" compared") {
                     compared = parse_count(n);
-                } else if let Some(n) = part
-                    .strip_suffix(" usage errors")
-                    .or_else(|| part.strip_suffix(" usage error"))
-                {
-                    usage = parse_count(n);
+                } else if let Some(n) = part.strip_suffix(" through the program") {
+                    program = parse_count(n);
                 } else if let Some(n) = part.strip_suffix(" under other budgets") {
                     budget = parse_count(n);
                 } else {
@@ -5642,13 +6083,13 @@ fn vectors_readme_slice_table_matches_slices() {
                     panic!("{}: missing from ENABLED_SLICE_REPLAY_COUNTS", slice.name)
                 });
             assert_eq!(
-                (compared, usage, budget),
+                (compared, program, budget),
                 (expected.1, expected.2, expected.3),
                 "{}: enabled replay counts mismatch",
                 slice.name
             );
             assert_eq!(
-                compared + usage + budget,
+                compared + program + budget,
                 slice.rows.iter().sum::<usize>(),
                 "{}: enabled counts do not sum to selected rows",
                 slice.name

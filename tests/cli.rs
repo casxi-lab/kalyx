@@ -1,7 +1,7 @@
 //! The command-line program, run as a process: argument mode for each
 //! operation and with each option, line mode with and without a line feed
-//! after the last line, the exit statuses, usage errors, a closed standard
-//! output, a standard input that cannot be read, `--version`, and the replay
+//! after the last line, the exit statuses, usage errors, missing operands of
+//! every operation, the help, a closed standard output, a standard input that cannot be read, `--version`, and the replay
 //! of every case of `vectors/r02.tsv` through line mode, compared byte for
 //! byte with the lines of the command entry. The forms, the line format and
 //! the exit statuses are those of `docs/semantics.md`.
@@ -18,9 +18,9 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use kalyx::command::serialize;
+use kalyx::command::{operation, operations, serialize};
 use kalyx::context::CancelFlag;
-use kalyx::{Context, Limits, Request, execute};
+use kalyx::{Context, ErrorKind, FaultKind, Limits, Request, execute};
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
 
@@ -234,6 +234,8 @@ fn usage_errors_exit_with_2_and_write_no_line() {
         &["--var", "x", "diff", "x", "x^2"],
         &["--deadline", "5", "eval", "1"],
         &["--deadline", "1s"],
+        &["unknown"],
+        &["unknown", "x", "1", "2"],
     ] {
         let output = run(arguments, b"");
         assert_eq!(status(&output), 2, "{arguments:?}");
@@ -241,17 +243,229 @@ fn usage_errors_exit_with_2_and_write_no_line() {
         let text = stderr(&output);
         assert!(text.starts_with("kalyx: "), "{text}");
         assert!(text.contains("Usage: kalyx"), "{text}");
+        assert!(!text.contains("[role]"), "only the help lists operations");
     }
+}
+
+/// The operations that require operands beside the input, each with these
+/// roles, written out apart from the dispatch table.
+const REQUIRED_ROLES: [(&str, &[&str]); 40] = [
+    ("divrem", &["divisor"]),
+    ("gcd", &["right"]),
+    ("gcdex", &["right"]),
+    ("resultant", &["right"]),
+    ("compose", &["inner"]),
+    ("refine", &["width"]),
+    ("ask", &["property"]),
+    ("f-ask", &["property"]),
+    ("poly-ring", &["variables", "monomial_order"]),
+    ("mpoly", &["variables", "monomial_order"]),
+    ("mdiv", &["variables", "monomial_order"]),
+    ("mgcd", &["variables", "monomial_order", "right"]),
+    ("mfactor", &["variables", "monomial_order"]),
+    ("mp-at", &["variables", "monomial_order"]),
+    ("msubs", &["variables", "monomial_order"]),
+    ("mdiff", &["variables", "monomial_order"]),
+    ("f-series", &["center", "order"]),
+    ("alg-root", &["index"]),
+    ("radical", &["degree"]),
+    ("alg-compare", &["right"]),
+    ("alg-at", &["point"]),
+    ("subs", &["binding"]),
+    ("at", &["point"]),
+    ("complex-root", &["index"]),
+    ("principal-root", &["degree"]),
+    ("complex-at", &["point"]),
+    ("complex-equal", &["right"]),
+    ("set-union", &["right"]),
+    ("set-intersect", &["right"]),
+    ("set-difference", &["right"]),
+    ("contains", &["point"]),
+    ("rel-and", &["right"]),
+    ("rel-or", &["right"]),
+    ("number-field", &["embedding"]),
+    ("field-element", &["field"]),
+    ("field-value", &["field"]),
+    ("precision", &["rounding"]),
+    ("ball", &["real_lower", "real_upper"]),
+    ("round", &["bits", "rounding"]),
+    ("approx", &["precision", "scope"]),
+];
+
+// Every operation of the dispatch table that requires an operand by its role
+// gives a usage error without it: no request runs, the diagnostic names each
+// missing role, and nothing goes to standard output. The same request in a
+// line of line mode still runs and fails with an error line.
+#[test]
+fn a_recognized_operation_without_a_required_operand_is_a_usage_error() {
+    let mut lines = String::new();
+    for (name, roles) in REQUIRED_ROLES {
+        let arguments: &[&str] = if name == "poly-ring" {
+            &[name]
+        } else {
+            &[name, "x", "1"]
+        };
+        let output = run(arguments, b"");
+        assert_eq!(status(&output), 2, "{name}");
+        assert!(output.stdout.is_empty(), "{name}");
+        let text = stderr(&output);
+        let first = text.lines().next().unwrap();
+        assert!(first.starts_with("kalyx: "), "{first}");
+        assert!(first.contains(&format!("operation {name} ")), "{first}");
+        assert!(
+            first.ends_with(&format!("roles: {}", roles.join(" "))),
+            "{first}"
+        );
+        lines.push_str(&format!("{name}\tx\t1\n"));
+    }
+    let output = run(&[], lines.as_bytes());
+    assert_eq!(status(&output), 1);
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.lines().count(), REQUIRED_ROLES.len());
+    for (line, (name, _)) in text.lines().zip(REQUIRED_ROLES) {
+        assert!(
+            line.starts_with("error\t0\t0\t0\tSyntax\t-\t"),
+            "{name}: {line}"
+        );
+    }
+
+    // Every operation that reads the input requires it, and no other
+    // operation of the table requires a role.
+    let mut without_roles = 0;
+    for operation in operations() {
+        let name = operation.name();
+        if name != "poly-ring" {
+            let output = run(&[name], b"");
+            assert_eq!(status(&output), 2, "{name}");
+            assert!(output.stdout.is_empty(), "{name}");
+            assert!(stderr(&output).starts_with("kalyx: the operation needs an input\n"));
+        }
+        if REQUIRED_ROLES.iter().all(|(known, _)| *known != name) {
+            assert_ne!(status(&run(&[name, "x", "1"], b"")), 2, "{name}");
+            without_roles += 1;
+        }
+    }
+    assert_eq!(without_roles + REQUIRED_ROLES.len(), operations().len());
+}
+
+#[test]
+fn an_operation_that_reads_no_input_takes_none() {
+    let ring = [
+        "--operand",
+        "variables=x,y",
+        "--operand",
+        "monomial_order=lex",
+        "poly-ring",
+    ];
+    let output = run(&ring, b"");
+    assert_eq!(status(&output), 0, "{}", stderr(&output));
+    let request = Request::new("poly-ring", "", "")
+        .with_operand("variables", "x,y")
+        .with_operand("monomial_order", "lex");
+    assert_eq!(
+        Some(&output.stdout),
+        entry_line(&request, Limits::new()).as_ref()
+    );
+    // An input and a variable that are given are ignored.
+    for ignored in [&["1"][..], &["x", "1"]] {
+        let given = run(&[&ring[..], ignored].concat(), b"");
+        assert_eq!(status(&given), 0);
+        assert_eq!(given.stdout, output.stdout);
+    }
+}
+
+// The usage errors that the tests of the earlier program ran are usage
+// errors here as well, but for two: no argument is line mode, and an unknown
+// operation is a request that fails.
+#[test]
+fn the_usage_errors_of_the_earlier_program_follow_the_contract() {
+    for arguments in [
+        &["eval", "1", "--var", "x"][..],
+        &["eval", "1", "--work", "10"],
+        &["igcd", "12", "18", "--work", "x"],
+    ] {
+        let output = run(arguments, b"");
+        assert_eq!(status(&output), 2, "{arguments:?}");
+        assert!(output.stdout.is_empty(), "{arguments:?}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+
+        let child = start(
+            Command::new(PROGRAM)
+                .arg(std::ffi::OsStr::from_bytes(b"\xff"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
+        let output = child.wait_with_output().expect("the program ends");
+        assert_eq!(status(&output), 2);
+        assert!(output.stdout.is_empty());
+        assert!(stderr(&output).starts_with("kalyx: an argument is not UTF-8\n"));
+    }
+
+    let output = run(&[], b"");
+    assert_eq!(status(&output), 0);
+    assert!(output.stdout.is_empty());
+    let output = run(&["unknown", "x"], b"");
+    assert_eq!(status(&output), 1);
+    assert!(output.stdout.starts_with(b"error\t0\t0\t0\tUnsupported\t"));
+}
+
+// The earlier program took these options after the operation. The operation
+// `igcd` of its test belongs to a later release, so `eval` runs under the
+// work limit 0 here.
+#[test]
+fn options_before_the_operation_select_the_variable_and_the_work_limit() {
+    let output = run(&["--var", "t", "diff", "(t^3 - 2*t)/3"], b"");
+    assert_eq!(status(&output), 0);
+    assert_eq!(output.stdout, b"value\t0\t0\t0\t-2/3 + t^2\n");
+    let output = run(&["--work", "0", "eval", "1/3 + 1/6"], b"");
+    assert_eq!(status(&output), 1);
+    assert!(
+        output
+            .stdout
+            .starts_with(b"error\t0\t0\t0\tResourceLimit\t")
+    );
+    let output = run(&["igcd", "12", "18"], b"");
+    assert_eq!(status(&output), 1);
+    assert!(output.stdout.starts_with(b"error\t0\t0\t0\tUnsupported\t"));
+}
+
+// The library runs without the program: `operation` tells which operations a
+// request may name, and `execute` runs one.
+#[test]
+fn the_command_module_serves_the_library() {
+    assert!(operation("eval").is_some());
+    assert!(operation("igcd").is_none());
+    let request = Request::new("eval", "", "1/3+1/6");
+    assert_eq!(
+        entry_line(&request, Limits::new()).unwrap(),
+        b"value\t0\t0\t0\t1/2\n"
+    );
+    let mut context = Context::new(Limits::new(), CancelFlag::new());
+    let outcome = execute(&Request::new("igcd", "12", "18"), &mut context);
+    assert_eq!(
+        outcome.result().as_ref().unwrap_err().kind(),
+        ErrorKind::Fault(FaultKind::Unsupported)
+    );
 }
 
 #[test]
 fn help_writes_the_usage_to_standard_output() {
     let output = run(&["--help"], b"");
     assert_eq!(status(&output), 0);
+    assert!(output.stderr.is_empty());
     assert!(output.stdout.starts_with(b"Usage: kalyx"));
     let text = String::from_utf8(output.stdout.clone()).unwrap();
     for option in ["--limits", "--work", "--deadline", "--var", "--operand"] {
         assert!(text.contains(option), "{option}");
+    }
+    for operation in operations() {
+        let line = format!("\n  {} ", operation.name());
+        assert!(text.contains(&line), "{}", operation.name());
     }
     let short = run(&["-h"], b"");
     assert_eq!(status(&short), 0);
