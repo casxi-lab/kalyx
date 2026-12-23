@@ -612,18 +612,21 @@ fn iterators_are_built_and_stepped_within_their_exact_bounds() {
 /// An iterator that every call builds anew.
 type Make = Box<dyn Fn() -> IteratorValue>;
 
-/// The steps with exact bounds: the iterator, how many steps come before, the
-/// work with the number of charges, the most that is held at a time, and the
-/// outcome.
-///
-/// All are worked out by hand. A step is one unit, two for each stage on its
+/// A label, an iterator, the steps before, the work and the charges, the most
+/// that is held at a time, and the outcome.
+type StepBounds = (&'static str, Make, usize, [u64; 2], Storage, &'static str);
+
+/// As [`StepBounds`], for the list of all elements.
+type ListBounds = (&'static str, Make, [u64; 2], Storage, &'static str);
+
+/// The steps with exact bounds, all worked out by hand. A step is one unit, two for each stage on its
 /// path, the work of the leaf, and for each `zip` on the path its new forecast,
 /// its own cost and the pair that it completes. A stage costs (1, 16) itself,
 /// with the bytes of its forecast and its integers and positions, and is charged
 /// both numbers. A number n costs one node and its bits and four bytes: 4 for 0,
 /// 5 for 1, 6 for 2 and 3, 7 for 4 to 7, 8 for 8 to 15 and 9 for 16. The charges
 /// follow the same sum with one for every copy.
-fn steps() -> Vec<(&'static str, Make, usize, [u64; 2], Storage, &'static str)> {
+fn steps() -> Vec<StepBounds> {
     let zips = || -> Make {
         Box::new(|| {
             let pairs = zip(&range(0, 2, 1), &elements(&first(3)));
@@ -743,12 +746,10 @@ fn steps() -> Vec<(&'static str, Make, usize, [u64; 2], Storage, &'static str)> 
     ]
 }
 
-/// The lists of all elements with exact bounds: the iterator, the work with the
-/// number of charges, the most that is held at a time, and the list. As
-/// [`steps`], without the first unit of each step, and with one unit for the
+/// The lists of all elements with exact bounds. As [`steps`], without the first unit of each step, and with one unit for the
 /// call, the empty list, the copy of each element into the list and the walk of
 /// the cost of the result.
-fn lists() -> Vec<(&'static str, Make, [u64; 2], Storage, &'static str)> {
+fn lists() -> Vec<ListBounds> {
     let list_of_lists = list_of(&[first(2), list(&[3]), list(&[])]);
     let five = first(5);
     vec![
