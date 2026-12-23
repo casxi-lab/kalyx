@@ -1040,14 +1040,14 @@ sets:
    line under `Context::new(Limits::new(), CancelFlag::new())` and at most
    $d$ nested frames; and every place of the library that builds a
    `LimitId::Parameter` takes its name from the list, which review checks.
-   The operations of the nested categories come with later changes. The
-   change that delivers the operation of a category adds the examples of
-   that category and adds the operation to the generator of the random
-   requests, which would otherwise check nothing for it; until then
-   [Current deviations](#current-deviations) lists the missing examples and
-   the operations that the generator lacks. These deviations are cleared
-   before the tag `v0.3.0` is made, and those that are left then are named
-   in the notice of that tag to krepi.
+   The operations of the four nested categories are registered, with the
+   examples of each category, and the generator of the random requests covers
+   them. A change that adds an operation entering a listed category adds its
+   examples and adds the operation to the generator, which would otherwise
+   check nothing for it; until then [Current deviations](#current-deviations)
+   lists what is missing. These deviations are cleared before the tag `v0.3.0`
+   is made, and those that are left then are named in the notice of that tag
+   to krepi.
 
 ### Determinism
 
