@@ -1110,7 +1110,7 @@ fn session_sequence(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
             (read("a"), limits, "ok"),
             (read("p"), limits, "ok"),
             (read("q"), limits, "UnknownSymbol"),
-            (Request::new("eval", "x", "a + 1"), limits, "ok"),
+            (Request::new("simplify", "x", "a + 1"), limits, "ok"),
             (Request::new("eval", "x", "p + 1"), limits, "Unsupported"),
             (Request::new("session-vars", "", ""), limits, "ok"),
             (
