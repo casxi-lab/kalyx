@@ -60,7 +60,9 @@ and the notation `krepi@` of a source.
 - `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/encode.rs`
   (839 lines) flattens expressions into arrays in postorder to evaluate
   substitutions and to estimate storage; it writes no bytes. No code of it is
-  in `src/encoding.rs` or `src/encoding/`, which are written anew from the
+  in `src/encoding.rs` or `src/encoding/`, nor in `src/term/part.rs` and
+  `src/real_roots/identity.rs`, which take terms and algebraic numbers apart for
+  the encoding; all of them are written anew from the
   [encoding contract](docs/components/encoding/contract.md).
 
 ## Modules
