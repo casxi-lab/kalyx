@@ -35,10 +35,10 @@ kinds of
 (`0x00` to `0x02`, `0x06`, `0x0A`, `0x0F` to `0x11`, `0x15`, `0x16`, `0x18` to
 `0x24`). The other kinds of the
 [value-kind registry](../value/contract.md#value-kind-registry-table), 13 of the
-[first part](#formal-specification-partition) and the five collections, fail with
-`FaultKind::Unsupported` in both directions until their payloads are implemented. No
-public entry point calls these functions yet. The internal SHA-256 wrapper
-(`src/digest.rs`, exposing crate-internal `sha256` and `Sha256Hasher`) is
+[first part](#formal-specification-partition), the five collections and `iterator`,
+fail with `FaultKind::Unsupported` in both directions until their payloads are
+implemented. No public entry point calls these functions yet. The internal SHA-256
+wrapper (`src/digest.rs`, exposing crate-internal `sha256` and `Sha256Hasher`) is
 implemented and verified against NIST CAVP test vectors. The requirement IDs
 `ENC-R01` through `ENC-R12` are carried from the reference stable-encoding
 contract at
@@ -1388,7 +1388,7 @@ The unit tests in `src/encoding/tests.rs` and
 of `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives,
 `number`, `binary64` and stored values; one test per rejected spelling; the
 five shared code tables and those of the numerical fields; one value of each of the
-43 kinds other than the collections, of which 30 round trip and 13 are
+44 kinds other than the collections, of which 30 round trip and 14 are
 `Unsupported`; and, for a `number` of 4,000 bits and the `binary64` value
 $-0.0$, the exact limits and one less, cancellation at every charge, a passed
 deadline, the state after a failure, and 256 fixed-seed random values with
@@ -1524,7 +1524,8 @@ Part 1 registers 15 statements in `verification/statements.json` under the
 ### Registered Part 2 statements
 
 Part 2 registers 12 statements in `verification/statements.json` under the same lane.
-All 12 are planned. Like those of Part 1 they hold for every
+Nine are proved; `CompositeCostAgreement`, `IteratorCanonicalStages` and
+`IteratorResumption` are planned. Like those of Part 1 they hold for every
 [parameter](#parameter-for-the-parts-outside-the-specification) `Reval`:
 
 | Statement of `Kalyx.Statements.Encoding` | Content |
