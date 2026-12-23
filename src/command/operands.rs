@@ -22,38 +22,15 @@ use crate::syntax::parse;
 use crate::term::Term;
 use crate::{CauseFrame, Error, FaultKind, LimitField, Result};
 
+use super::metadata::{RoleMeta, RolePresence};
 use super::{Operand, Request};
-
-/// How often a role of a signature may appear in the operand table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Presence {
-    /// Exactly once.
-    Required,
-    /// At most once; the operation applies the default that its signature
-    /// states when the table does not hold the role.
-    Optional,
-    /// Any number of times (zero or more), in the order of the table.
-    Repeatable,
-    /// One or more times, in the order of the table.
-    RequiredRepeatable,
-}
-
-/// A role of the operand table that a signature reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Role {
-    /// The name of the role, a name of the library of the form
-    /// `[a-z][a-z0-9_]*`.
-    pub(super) name: &'static str,
-    /// How often the role may appear.
-    pub(super) presence: Presence,
-}
 
 /// The signature of an operation: the roles of the operand table that it
 /// reads, in their order. The input, the operand 0, comes before them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Signature {
     /// The roles of the table, in the order of the signature.
-    pub(super) roles: &'static [Role],
+    pub(super) roles: &'static [RoleMeta],
 }
 
 impl Signature {
@@ -163,7 +140,7 @@ pub(super) fn check_table<'a>(
         let taken = &mut roles[role];
         if !matches!(
             signature.roles[role].presence,
-            Presence::Repeatable | Presence::RequiredRepeatable
+            RolePresence::Repeatable | RolePresence::RequiredRepeatable
         ) && !taken.is_empty()
         {
             return Err(at_operand(
@@ -187,7 +164,7 @@ pub(super) fn check_table<'a>(
         let role = signature.roles[required];
         if matches!(
             role.presence,
-            Presence::Required | Presence::RequiredRepeatable
+            RolePresence::Required | RolePresence::RequiredRepeatable
         ) {
             context.charge(1)?;
             if roles[required].is_empty() {

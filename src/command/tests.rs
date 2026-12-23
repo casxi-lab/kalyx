@@ -1,6 +1,6 @@
 //! Unit tests of the command entry for what code outside the library cannot
-//! build: the dispatch table and its index in the contract, the rejection
-//! of settings other than the default, the operand table under signatures
+//! build: the dispatch table, its index in the contract and its metadata, the
+//! rejection of settings other than the default, the operand table under signatures
 //! with roles, including synthetic optional and repeatable roles, the lines
 //! of a state, of an answer, of a request parameter, of messages that need
 //! escaping and of errors with cause frames, the representative lines of
@@ -13,6 +13,7 @@
 //! unknown operation, has the bytes that the bound of the fallback line
 //! counts.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,7 +28,8 @@ use super::dispatch::{
     CATEGORY_NAMES, CommandOperation, NESTED_FRAMES, OPERATIONS, lookup, signature,
 };
 use super::line::answer_line;
-use super::operands::{self, Operands, Presence, Role, Signature};
+use super::metadata::{RoleMeta, RolePresence, operation, operations};
+use super::operands::{self, Operands, Signature};
 use super::{Answer, Outcome, Request, check_default, execute, guarantee_keyword, serialize};
 
 fn context(limits: Limits) -> Context {
@@ -259,6 +261,175 @@ struct LaterSettings {
     precision: u32,
 }
 
+/// Every operation with its first version, what it reads beside its roles,
+/// and its roles, each with its presence and its start symbol, written out
+/// apart from the dispatch table.
+const METADATA: &str = "\
+eval | v0.1.0 | input | -
+expand | v0.1.0 | variable input | -
+diff | v0.1.0 | variable input | -
+divrem | v0.2.0 | variable input | divisor required input
+gcd | v0.2.0 | variable input | right required input
+gcdex | v0.2.0 | variable input | right required input
+resultant | v0.2.0 | variable input | right required input
+discriminant | v0.2.0 | variable input | -
+compose | v0.2.0 | variable input | inner required input
+squarefree | v0.2.0 | variable input | -
+roots | v0.2.0 | variable input | -
+count-roots | v0.2.0 | variable input | lower optional input, upper optional input
+refine | v0.2.0 | variable input | width required input
+fexpr | v0.2.0 | input | scope optional scope_input
+simplify | v0.2.0 | input | -
+factor | v0.2.0 | variable input | -
+apart | v0.2.0 | variable input | -
+f-refine | v0.2.0 | input | scope optional scope_input
+ask | v0.2.0 | input | property required property, scope optional scope_input
+f-ask | v0.2.0 | input | property required property, scope optional scope_input
+poly-ring | v0.2.0 | - | variables required symbols, monomial_order required monomial_order
+mpoly | v0.2.0 | input | variables required symbols, monomial_order required monomial_order
+mdiv | v0.2.0 | input | variables required symbols, monomial_order required monomial_order, divisor repeatable input
+mgcd | v0.2.0 | input | variables required symbols, monomial_order required monomial_order, right required input
+mfactor | v0.2.0 | input | variables required symbols, monomial_order required monomial_order
+mp-at | v0.2.0 | input | variables required symbols, monomial_order required monomial_order, value repeatable input
+msubs | v0.2.0 | input | variables required symbols, monomial_order required monomial_order, binding repeatable binding
+mdiff | v0.2.0 | variable input | variables required symbols, monomial_order required monomial_order
+f-diff | v0.2.0 | variable input | scope optional scope_input, order optional input
+rat-diff | v0.2.0 | variable input | -
+f-series | v0.2.0 | variable input | scope optional scope_input, center required input, order required input
+alg | v0.2.0 | input | -
+alg-root | v0.2.0 | variable input | index required input
+radical | v0.2.0 | input | degree required input
+alg-compare | v0.2.0 | input | right required input
+minpoly | v0.2.0 | variable input | -
+alg-at | v0.2.0 | variable input | point required input
+f-subs | v0.2.0 | input | scope optional scope_input, binding repeatable binding
+subs | v0.2.0 | input | binding required repeatable binding
+at | v0.2.0 | variable input | point required input
+complex | v0.2.0 | input | -
+complex-roots | v0.2.0 | variable input | -
+complex-root | v0.2.0 | variable input | index required input
+conjugate | v0.2.0 | input | -
+norm2 | v0.2.0 | input | -
+principal-root | v0.2.0 | input | degree required input
+complex-minpoly | v0.2.0 | variable input | -
+complex-at | v0.2.0 | variable input | point required input
+complex-equal | v0.2.0 | input | right required input
+complex-real | v0.2.0 | input | -
+complex-imag | v0.2.0 | input | -
+ineq | v0.2.0 | variable input | -
+interval | v0.2.0 | input | -
+set | v0.2.0 | input | -
+set-union | v0.2.0 | input | right required set_input
+set-intersect | v0.2.0 | input | right required set_input
+set-difference | v0.2.0 | input | right required set_input
+set-complement | v0.2.0 | input | -
+contains | v0.2.0 | input | point required input
+rel-and | v0.2.0 | variable input | right required condition_input
+rel-or | v0.2.0 | variable input | right required condition_input
+rel-not | v0.2.0 | variable input | -
+number-field | v0.2.0 | variable input | embedding required input
+field-element | v0.2.0 | input | field required field_input
+field-value | v0.2.0 | input | field required field_input
+precision | v0.3.0 | input | rounding required rounding, abs_tolerance optional input, rel_tolerance optional input, initial_guard_bits optional u32, max_guard_bits optional u32, max_iterations optional usize
+ball | v0.3.0 | input | real_lower required input, real_upper required input, imag_lower optional input, imag_upper optional input
+round | v0.3.0 | input | bits required u32, rounding required rounding
+approx | v0.3.0 | input | precision required precision, scope required scope_input, binding repeatable binding
+";
+
+// The metadata has one entry for each operation of the dispatch table, in its
+// order, with the roles of its signature, and gives what the table above and
+// the operation index of the contract state. No operation of this release
+// needs a session, so none of the session-only operations that the contract
+// names is there.
+#[test]
+fn the_metadata_matches_the_dispatch_table() {
+    let index = table_rows(
+        CONTRACT,
+        "| Operation | Contract | Signature | Result | Since |",
+    );
+    let expected: Vec<&str> = METADATA.lines().collect();
+    assert_eq!(operations().len(), OPERATIONS.len());
+    assert_eq!(expected.len(), OPERATIONS.len());
+    assert_eq!(index.len(), OPERATIONS.len());
+    let mut summaries = BTreeSet::new();
+    for (position, meta) in operations().iter().enumerate() {
+        let (name, command) = OPERATIONS[position];
+        assert_eq!(meta.name(), name);
+        assert_eq!(meta.roles(), signature(command).roles, "{name}");
+        assert!(
+            operation(name).is_some_and(|found| std::ptr::eq(found, meta)),
+            "{name}"
+        );
+
+        let reads = match (meta.reads_variable(), meta.reads_input()) {
+            (true, true) => "variable input",
+            (false, true) => "input",
+            (true, false) => "variable",
+            (false, false) => "-",
+        };
+        let roles: Vec<String> = meta
+            .roles()
+            .iter()
+            .map(|role| {
+                let presence = match role.presence() {
+                    RolePresence::Required => "required",
+                    RolePresence::Optional => "optional",
+                    RolePresence::Repeatable => "repeatable",
+                    RolePresence::RequiredRepeatable => "required repeatable",
+                };
+                format!("{} {presence} {}", role.name(), role.start_symbol())
+            })
+            .collect();
+        let roles = if roles.is_empty() {
+            "-".to_owned()
+        } else {
+            roles.join(", ")
+        };
+        assert_eq!(
+            format!("{name} | {} | {reads} | {roles}", meta.since()),
+            expected[position]
+        );
+
+        let (text, since) = (index[position][2], index[position][4]);
+        assert_eq!(since, format!("`{}`", meta.since()), "{name}");
+        assert_eq!(
+            text.contains("the typed field `variable`"),
+            meta.reads_variable(),
+            "{name}"
+        );
+        assert_eq!(
+            text.contains("`input`, required"),
+            meta.reads_input(),
+            "{name}"
+        );
+        for role in meta.roles() {
+            assert!(text.contains(&format!("`{}`", role.name())), "{name}");
+        }
+
+        let summary = meta.summary();
+        assert!(!summary.is_empty() && !summary.ends_with('.'), "{name}");
+        assert!(!summary.contains(['\n', '\t']), "{name}");
+        assert!(summaries.insert(summary), "{name}: {summary}");
+        assert!(!meta.requires_session(), "{name}");
+    }
+    for name in [
+        "session-set",
+        "session-clear",
+        "assume",
+        "fn",
+        "session-get",
+        "session-vars",
+        "assumptions",
+        "call",
+    ] {
+        assert!(CONTRACT.contains(&format!("`{name}`")), "{name}");
+        assert!(operation(name).is_none(), "{name}");
+    }
+    for name in ["", "Eval", "eval ", " eval", "evaluate", "solve", "dif"] {
+        assert!(operation(name).is_none(), "{name:?}");
+    }
+}
+
 // Settings other than the default are unsupported. The settings of this
 // release have no field, so their only value is the default, which the
 // check accepts; the same check rejects a record with a setting other than
@@ -474,32 +645,17 @@ const PROBE: &str = "probe";
 
 /// A signature with one required role of the table.
 const ONE_REQUIRED: Signature = Signature {
-    roles: &[Role {
-        name: "left",
-        presence: Presence::Required,
-    }],
+    roles: &[RoleMeta::new("left", RolePresence::Required, "input")],
 };
 
 /// A signature with a required, a repeatable, an optional and a second
 /// required role, in this order.
 const MIXED: Signature = Signature {
     roles: &[
-        Role {
-            name: "left",
-            presence: Presence::Required,
-        },
-        Role {
-            name: "items",
-            presence: Presence::Repeatable,
-        },
-        Role {
-            name: "order",
-            presence: Presence::Optional,
-        },
-        Role {
-            name: "right",
-            presence: Presence::Required,
-        },
+        RoleMeta::new("left", RolePresence::Required, "input"),
+        RoleMeta::new("items", RolePresence::Repeatable, "input"),
+        RoleMeta::new("order", RolePresence::Optional, "input"),
+        RoleMeta::new("right", RolePresence::Required, "input"),
     ],
 };
 
@@ -1719,7 +1875,7 @@ fn longest_message() -> u64 {
         .filter(|role| {
             matches!(
                 role.presence,
-                Presence::Required | Presence::RequiredRepeatable
+                RolePresence::Required | RolePresence::RequiredRepeatable
             )
         })
         .map(|role| role.name.len() as u64)

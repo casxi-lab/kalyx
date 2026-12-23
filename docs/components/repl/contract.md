@@ -155,7 +155,7 @@ dispatch table (`OPERATIONS`); each is translated by `kalyx-repl` into public
 | `:quit` / `:exit` | Ends the interactive session loop | Exits with the highest status observed so far |
 | Unknown `:meta` | Unrecognized colon-prefixed command | Writes stderr diagnostic, records status `2` (`USAGE`), session unchanged |
 | `let NAME = ...` (top-level) | Evaluates and binds `NAME` via `Session::define` / `session-set` | Commits binding atomically and writes `committed` line; strictly distinct from program-local `let` inside `program { ... }` and delayed `fn`, which is frame-local and never mutates `Session` |
-| `<OPERATION> ...` | Looks up `<OPERATION>` in `kalyx::command::operation` and runs via `Session::execute` | Writes byte-identical `serialize` line (`value`, `answer`, `state`, `error`, `error-at`, or `committed`). Missing a required operand (`INPUT` when required, or any `RolePresence::Required` role) on a recognized command is a usage error (stderr diagnostic with whole-line span, status `2`, no fallback) |
+| `<OPERATION> ...` | Looks up `<OPERATION>` in `kalyx::command::operation` and runs via `Session::execute` | Writes byte-identical `serialize` line (`value`, `answer`, `state`, `error`, `error-at`, or `committed`). Missing a required operand (`INPUT` when required, or any `RolePresence::Required` or `RolePresence::RequiredRepeatable` role) on a recognized command is a usage error (stderr diagnostic with whole-line span, status `2`, no fallback) |
 
 ### Ctrl-C (`SIGINT`) semantics
 
