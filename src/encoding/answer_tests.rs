@@ -7,7 +7,7 @@
 
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
 use super::answers::read_fields;
-use super::multivariate::{FlatFactorFields, FlatPolynomialFields};
+use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
 use super::root_lists::ComplexRootFields;
 use super::term_tests::{check_round_trip, hex, value_of};
 use super::tests::{
@@ -15,8 +15,9 @@ use super::tests::{
 };
 use super::*;
 use crate::algebra::{
-    FACTOR_MAX_PRIMES, Factorization, MultivariateFactorization, PartialFractions,
-    RationalFunction, factor_multivariate, factor_univariate, partial_fractions, yun_squarefree,
+    FACTOR_MAX_PRIMES, Factorization, MultivariateDivision, MultivariateFactorization,
+    PartialFractions, RationalFunction, factor_multivariate, factor_univariate,
+    multivariate_divide, partial_fractions, yun_squarefree,
 };
 use crate::coefficient::Rationals;
 use crate::command::MultivariatePolynomialAnswer;
@@ -155,6 +156,14 @@ fn flat_answer(order: MonomialOrder, terms: &[([u32; 2], i64)], reversed: bool) 
     value_of("multivariate-polynomial", answer)
 }
 
+fn division(dividend: &MultivariatePolynomial<Rationals>, divisors: &[&str]) -> Value {
+    let divisors: Vec<_> = divisors.iter().map(|source| flat(source)).collect();
+    let (ring, context) = (plane(MonomialOrder::Lex), &mut default_context());
+    let division: MultivariateDivision =
+        multivariate_divide(&ring, dividend, &divisors, context).unwrap();
+    value_of("multivariate-division", division)
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -197,6 +206,15 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             let terms = [([1, 2], 1), ([0, 3], -4), ([2, 0], 5), ([0, 0], 2)];
             flat_answer(MonomialOrder::GradedLex, &terms, reversed)
         }
+        "multivariate-division" => {
+            let (ring, context) = (plane(MonomialOrder::Lex), &mut default_context());
+            let (left, right) = (flat("x^2*y + x*y^2"), flat("y^2 + 1"));
+            let dividend = match reversed {
+                false => ring.add(&left, &right, context),
+                true => ring.add(&right, &left, context),
+            };
+            division(&dividend.unwrap(), &["x*y - 1", "y^2 - 1"])
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -224,6 +242,8 @@ pub(super) fn edges() -> Vec<Value> {
         ),
         flat_answer(MonomialOrder::Lex, &[], false),
         flat_answer(MonomialOrder::Lex, &[([0, 0], 3)], false),
+        division(&flat("0"), &[]),
+        division(&flat("3"), &["x"]),
     ]
 }
 
@@ -257,6 +277,11 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             ]);
             let terms = [([1, 2], a), ([0, 3], b), ([2, positive as u32], c)];
             flat_answer(order, &terms, false)
+        }
+        "multivariate-division" => {
+            let dividend = flat(&format!("({a})*x^2*y + ({b})*x*y^2 + ({c})"));
+            let divisor = format!("x*y - {positive}");
+            division(&dividend, &[divisor.as_str(), "y^2 - 1"])
         }
         _ => panic!("no value of the kind {name}"),
     }
@@ -383,6 +408,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
         0x08 => read_fields::<FractionFields>(payload, context).map(drop),
         0x09 => read_fields::<QuotientFields>(payload, context).map(drop),
         0x0C => read_fields::<FlatPolynomialFields>(payload, context).map(drop),
+        0x0D => read_fields::<DivisionFields>(payload, context).map(drop),
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
@@ -469,6 +495,12 @@ fn examples() -> Vec<Example> {
             "01 0C 1F FF 02 FF 01 FF 78 01 FF 79 02 02 FF FF 00 02 FF 01 FF 02 FF FF 01 FF 01 FF \
              02 FF 00 01 FF 01 FF",
             Some((11, 37)),
+        ),
+        (
+            division(&flat("x*y + 1"), &["x"]),
+            "01 0D 20 FF 02 FF 01 FF 78 01 FF 79 00 01 FF 01 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF \
+             01 FF FF 00 01 FF 01 FF",
+            Some((6, 19)),
         ),
         (
             flat_factorization("2*x^2*(x + y)"),
@@ -584,6 +616,12 @@ fn rejected_examples() -> Vec<RejectedExample> {
         (
             "01 0C 0D FF 01 FF 01 FF 78 00 01 FF FF 00 FF 04 FF",
             two_bits,
+            None,
+        ),
+        (
+            "01 0D 19 FF 02 FF 01 FF 78 01 FF 79 00 01 FF 01 FF 01 FF 02 FF 01 FF 00 01 FF 01 FF \
+             FF",
+            defaults,
             None,
         ),
         (
@@ -1196,4 +1234,23 @@ fn a_term_is_charged_for_every_variable_of_its_ring() {
     };
     // Two terms.
     assert_eq!(work(200) - work(100), 200);
+}
+
+#[test]
+fn a_division_without_divisors_or_with_a_quotient_of_zero_round_trips() {
+    let bytes = |quotients: &[&[FlatTerm<'_>]], remainder| {
+        let mut fields = vec![lex(&["x", "y"]), uint(quotients.len() as u64)];
+        fields.extend(quotients.iter().map(|quotient| flat_terms(quotient)));
+        fields.push(flat_terms(remainder));
+        message(&[0x0D], &fields)
+    };
+    let value = division(&flat("y"), &[]);
+    assert_eq!(encoded(&value), bytes(&[], FLAT_Y));
+    check_round_trip(&value);
+    let value = division(&flat("y"), &["x", "y"]);
+    assert_eq!(encoded(&value), bytes(&[&[], &[(&[], 1)]], &[]));
+    check_round_trip(&value);
+    // The divisors are no fields, so a remainder that one of them would divide is
+    // not rejected.
+    assert_accepted(&bytes(&[&[]], FLAT_X));
 }

@@ -61,6 +61,21 @@ pub struct MultivariateDivision {
 }
 
 impl MultivariateDivision {
+    /// The division in `ring` with these quotients and this remainder. The
+    /// divisors are not part of the value, so whether a term of the remainder is
+    /// divisible by the leading monomial of one of them is left to the caller.
+    pub(crate) const fn from_parts(
+        ring: MultivariateRing<Rationals>,
+        quotients: Vec<MultivariatePolynomial<Rationals>>,
+        remainder: MultivariatePolynomial<Rationals>,
+    ) -> Self {
+        Self {
+            ring,
+            quotients,
+            remainder,
+        }
+    }
+
     /// The multivariate ring in which the division was computed.
     #[must_use]
     pub const fn ring(&self) -> &MultivariateRing<Rationals> {

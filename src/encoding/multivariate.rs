@@ -9,7 +9,9 @@
 
 use std::cmp::Ordering;
 
-use crate::algebra::{FACTOR_MAX_PRIMES, MultivariateFactor, MultivariateFactorization};
+use crate::algebra::{
+    FACTOR_MAX_PRIMES, MultivariateDivision, MultivariateFactor, MultivariateFactorization,
+};
 use crate::coefficient::Rationals;
 use crate::command::MultivariatePolynomialAnswer;
 use crate::context::{Storage, StorageCost};
@@ -413,6 +415,80 @@ impl AnswerFields for FlatPolynomialFields {
         let polynomial = flat_polynomial_of(&ring, &self.polynomial, context)?;
         Ok(Some(MultivariatePolynomialAnswer::new(ring, polynomial)))
     }
+}
+
+// ---------------------------------------------------------------------------
+// Divisions
+
+/// The fields of a division in several variables. Whether a term of the
+/// remainder is divisible by the leading monomial of a divisor does not follow
+/// from them.
+pub(super) struct DivisionFields {
+    ring: RingFields,
+    /// The quotients in the order of the divisors.
+    quotients: Vec<FlatTerms>,
+    remainder: FlatTerms,
+}
+
+impl AnswerFields for DivisionFields {
+    type Answer = MultivariateDivision;
+
+    fn write(
+        answer: &MultivariateDivision,
+        writer: &mut Writer,
+        context: &mut Context,
+    ) -> Result<()> {
+        RingFields::write(answer.ring(), writer, context)?;
+        write_quotients(answer.quotients(), writer, context)?;
+        write_flat_poly(answer.remainder(), writer, context)
+    }
+
+    fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self> {
+        let ring = read_ring(state, context)?;
+        let count = state.count(context)?;
+        Ok(Self {
+            quotients: read_quotients(count, &ring, state, context)?,
+            remainder: read_flat_poly(false, &ring, state, context)?,
+            ring,
+        })
+    }
+
+    fn join(&self, context: &mut Context) -> Result<Option<MultivariateDivision>> {
+        let ring = join_ring(&self.ring, context)?;
+        let quotients = flat_polynomials_of(&ring, &self.quotients, context)?;
+        let remainder = flat_polynomial_of(&ring, &self.remainder, context)?;
+        let division = MultivariateDivision::from_parts(ring, quotients, remainder);
+        Ok(Some(division))
+    }
+}
+
+/// Writes the number of `quotients` and each of them.
+fn write_quotients(
+    quotients: &[MultivariatePolynomial<Rationals>],
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
+    writer.size(quotients.len() as u64, context)?;
+    let mut index = 0;
+    while index < quotients.len() {
+        write_flat_poly(&quotients[index], writer, context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Reads `count` quotients.
+fn read_quotients(
+    count: usize,
+    ring: &RingFields,
+    state: &mut FieldReader<'_>,
+    context: &mut Context,
+) -> Result<Vec<FlatTerms>> {
+    let mut quotients = Vec::new();
+    while quotients.len() < count {
+        quotients.push(read_flat_poly(false, ring, state, context)?);
+    }
+    Ok(quotients)
 }
 
 // ---------------------------------------------------------------------------

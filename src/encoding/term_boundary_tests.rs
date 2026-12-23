@@ -25,8 +25,8 @@ use super::tests::{
 use super::*;
 use super::{answer_tests, numeric_tests, polynomial_tests};
 use crate::algebra::{
-    Factorization, MultivariateFactorization, PartialFractions, RationalFunction,
-    SquarefreeDecomposition,
+    Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
+    RationalFunction, SquarefreeDecomposition,
 };
 use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::NumberField;
@@ -552,6 +552,7 @@ fn cost_of_payload(value: &Value) -> Storage {
         of::<PartialFractions>(value),
         of::<RationalFunction>(value),
         of::<MultivariatePolynomialAnswer>(value),
+        of::<MultivariateDivision>(value),
     ];
     costs.into_iter().flatten().next().unwrap()
 }
@@ -859,7 +860,8 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         | "squarefree"
         | "partial-fractions"
         | "rational-function"
-        | "multivariate-polynomial" => answer_tests::random_value(name, random),
+        | "multivariate-polynomial"
+        | "multivariate-division" => answer_tests::random_value(name, random),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
             numeric_tests::random_value(name, random)
         }

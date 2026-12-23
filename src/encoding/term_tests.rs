@@ -216,7 +216,8 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
         | "squarefree"
         | "partial-fractions"
         | "rational-function"
-        | "multivariate-polynomial" => answer_tests::built(name, reversed),
+        | "multivariate-polynomial"
+        | "multivariate-division" => answer_tests::built(name, reversed),
         _ => numeric_tests::built(name, reversed),
     }
 }
@@ -238,7 +239,7 @@ pub(super) fn check_round_trip(value: &Value) {
 macro_rules! kind_tests {
     ($($module:ident = $name:literal,)*) => {
         /// The kinds of this module.
-        pub(super) const KINDS: [&str; 35] = [$($name),*];
+        pub(super) const KINDS: [&str; 36] = [$($name),*];
 
         $(
         mod $module {
@@ -296,6 +297,7 @@ kind_tests! {
     partial_fractions = "partial-fractions",
     rational_function = "rational-function",
     multivariate_polynomial = "multivariate-polynomial",
+    multivariate_division = "multivariate-division",
 }
 
 /// A value, its encoding, and its cost in nodes and bytes where it does not
