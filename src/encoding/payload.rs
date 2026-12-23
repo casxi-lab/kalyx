@@ -46,7 +46,7 @@ const PRESENT: u8 = 0x01;
 
 /// The least storage cost of a value, and that of the truth value and the
 /// evidence of a query.
-const LEAST_COST: Storage = Storage::new(1, 1);
+pub(super) const LEAST_COST: Storage = Storage::new(1, 1);
 
 /// The storage cost of a scope besides its entries.
 const SCOPE_COST: Storage = Storage::new(1, 8);

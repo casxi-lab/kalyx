@@ -7,17 +7,26 @@
 //! [`ComplexAlgebraic::from_identity`] build the number again: they factor the
 //! polynomial to see that it is irreducible and isolate the root.
 //! [`decoded_number_field`] does the same for a number field, whose encoding
-//! holds its minimal polynomial and the index of its embedding.
+//! holds its minimal polynomial and the index of its embedding, and
+//! [`ComplexRoots::from_identities`] for a complete list of complex roots.
 
-use crate::algebra::{Factorization, factor_univariate};
+use std::boxed::Box;
+use std::cmp::Ordering;
+
+use crate::algebra::{
+    FACTOR_MAX_PRIMES, Factorization, compare_canonical_polynomial, irreducible_factorization,
+};
 use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::{Context, Result, Settled};
+use crate::{Completeness, Context, Result};
 
 use super::algebraic::{RealAlgebraic, RealAlgebraicRepr};
-use super::complex::{ComplexAlgebraic, isolate_irreducible_complex_roots};
+use super::complex::{
+    ComplexAlgebraic, ComplexRoot, ComplexRoots, isolate_factor_entries,
+    isolate_irreducible_complex_roots,
+};
 use super::isolate_real_roots;
 use super::sturm::{bit_length, internal, sparse_storage_no_var};
 
@@ -90,7 +99,7 @@ impl RootIdentity {
         context: &mut Context,
     ) -> Result<Option<Polynomial<Rationals>>> {
         let polynomial = ring.sparse_polynomial(&self.degrees, &self.coefficients, context)?;
-        match irreducible_factorization(ring, &polynomial, context)? {
+        match irreducible_factorization(ring, &polynomial, FACTOR_MAX_PRIMES, context)? {
             Some(_) => Ok(Some(polynomial)),
             None => Ok(None),
         }
@@ -100,6 +109,18 @@ impl RootIdentity {
     /// data: $(1, 4)$ and the rational for degree 1, and otherwise the index
     /// and the polynomial. A rational has no isolating data.
     pub(crate) fn storage(&self) -> Storage {
+        let index = if self.degree() < 2 {
+            0
+        } else {
+            bit_length(self.index)
+        };
+        self.storage_without_index()
+            .saturating_add(Storage::new(0, index))
+    }
+
+    /// As [`storage`](Self::storage), without the bits of the index: a real root
+    /// is stored with its index among the real roots, which may be smaller.
+    pub(crate) fn storage_without_index(&self) -> Storage {
         if self.degree() < 2 {
             let value = match self.coefficients.first() {
                 Some(constant) if self.coefficients.len() > 1 => constant.storage(),
@@ -107,8 +128,25 @@ impl RootIdentity {
             };
             return Storage::new(1, 4).saturating_add(value);
         }
-        Storage::new(1, bit_length(self.index).saturating_add(4))
-            .saturating_add(sparse_storage_no_var(&self.degrees, &self.coefficients))
+        Storage::new(1, 4).saturating_add(sparse_storage_no_var(&self.degrees, &self.coefficients))
+    }
+
+    /// Whether `other` has the same polynomial, for one unit and one for each
+    /// compared term.
+    fn has_polynomial_of(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge(1)?;
+        if self.degrees.len() != other.degrees.len() {
+            return Ok(false);
+        }
+        for (position, degree) in self.degrees.iter().enumerate() {
+            context.charge(1)?;
+            if *degree != other.degrees[position]
+                || self.coefficients[position] != other.coefficients[position]
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -231,24 +269,142 @@ impl ComplexAlgebraic {
     }
 }
 
-/// The factorization of the monic `polynomial` when it is irreducible, so that
-/// its only factor is the polynomial itself. A factorization that gives up does
-/// not show that it is.
-fn irreducible_factorization(
-    ring: &PolynomialRing<Rationals>,
-    polynomial: &Polynomial<Rationals>,
-    context: &mut Context,
-) -> Result<Option<Factorization>> {
-    let factorization = match factor_univariate(ring, polynomial, context)? {
-        Settled::Value(factorization) => factorization,
-        Settled::State(_) => return Ok(None),
-    };
-    match factorization.factors() {
-        [only] if only.multiplicity() == 1 && only.factor().degree() == polynomial.degree() => {
-            Ok(Some(factorization))
+impl ComplexRoots {
+    /// The multiplicity and the identity of each root, whose index counts all
+    /// roots of its polynomial.
+    ///
+    /// The list holds all roots of each polynomial in ascending order, so the
+    /// index of a root is the number of the entries before it with the same
+    /// polynomial, and nothing is isolated. Only that of an irrational real root
+    /// is counted, for the charges of comparing its polynomial with those of the
+    /// entries before it; the list has every other index.
+    ///
+    /// # Errors
+    ///
+    /// The request failures of the charges and `Fault(Internal)` for a broken
+    /// invariant.
+    pub(crate) fn identities(&self, context: &mut Context) -> Result<Vec<(u64, RootIdentity)>> {
+        let mut entries: Vec<(u64, RootIdentity)> = Vec::with_capacity(self.roots.len());
+        for root in &self.roots {
+            let mut identity = root.value.identity(context)?;
+            if root.value.as_real().is_some() && identity.degree() > 1 {
+                identity.index = 0;
+                for (_, earlier) in &entries {
+                    if identity.has_polynomial_of(earlier, context)? {
+                        identity.index += 1;
+                    }
+                }
+            }
+            entries.push((root.multiplicity, identity));
         }
-        _ => Ok(None),
+        Ok(entries)
     }
+
+    /// The list whose [`identities`](Self::identities) are `entries`, or `None`
+    /// when there is none: the list that [`isolate_complex_roots`] gives for the
+    /// product of the different polynomials of `entries` with their
+    /// multiplicities.
+    ///
+    /// The number of the entries is compared with the degrees of the polynomials
+    /// first, so nothing is factored or isolated for a list that is not
+    /// complete.
+    ///
+    /// # Errors
+    ///
+    /// As [`isolate_complex_roots`], and `Fault(Unsupported)` for a reserved name
+    /// of the variable.
+    ///
+    /// [`isolate_complex_roots`]: super::isolate_complex_roots
+    pub(crate) fn from_identities(
+        variable: &str,
+        entries: &[(u64, RootIdentity)],
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        restoring(context, |context| {
+            let ring = PolynomialRing::new(Rationals, variable, context)?;
+            let Some(factors) = listed_factors(&ring, entries, context)? else {
+                return Ok(None);
+            };
+            let mut borrowed = Vec::with_capacity(factors.len());
+            for (polynomial, multiplicity) in &factors {
+                borrowed.push((polynomial, *multiplicity));
+            }
+            let mut roots = Vec::with_capacity(entries.len());
+            for (value, multiplicity) in isolate_factor_entries(&ring, &borrowed, true, context)? {
+                roots.push(ComplexRoot {
+                    value,
+                    multiplicity,
+                });
+            }
+            let list = Self {
+                variable: Box::from(variable),
+                roots,
+                completeness: Completeness::Complete,
+            };
+            list.check(context)?;
+            for (made, read) in list.identities(context)?.iter().zip(entries) {
+                if made.0 != read.0
+                    || made.1.index != read.1.index
+                    || !made.1.has_polynomial_of(&read.1, context)?
+                {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(list))
+        })
+    }
+}
+
+/// The different polynomials of `entries` in the canonical order, each with the
+/// multiplicity of its first entry, or `None` when their degrees do not add up
+/// to the number of the entries or one of them is reducible.
+fn listed_factors(
+    ring: &PolynomialRing<Rationals>,
+    entries: &[(u64, RootIdentity)],
+    context: &mut Context,
+) -> Result<Option<Vec<(Polynomial<Rationals>, u64)>>> {
+    let mut different: Vec<&(u64, RootIdentity)> = Vec::new();
+    let mut roots = 0_u64;
+    for entry in entries {
+        let mut known = false;
+        for (_, earlier) in &different {
+            if entry.1.has_polynomial_of(earlier, context)? {
+                known = true;
+                break;
+            }
+        }
+        if !known {
+            roots = roots.saturating_add(entry.1.degree());
+            different.push(entry);
+        }
+    }
+    if roots != entries.len() as u64 {
+        return Ok(None);
+    }
+    let mut factors: Vec<(Polynomial<Rationals>, u64)> = Vec::with_capacity(different.len());
+    for (multiplicity, identity) in different {
+        let polynomial = if identity.degree() < 2 {
+            ring.sparse_polynomial(&identity.degrees, &identity.coefficients, context)?
+        } else {
+            match identity.irreducible_polynomial(ring, context)? {
+                Some(polynomial) => polynomial,
+                None => return Ok(None),
+            }
+        };
+        let mut position = factors.len();
+        factors.push((polynomial, *multiplicity));
+        while position > 0
+            && compare_canonical_polynomial(
+                &factors[position - 1].0,
+                &factors[position].0,
+                context,
+            )? == Ordering::Greater
+        {
+            factors.swap(position - 1, position);
+            position -= 1;
+        }
+    }
+    Ok(Some(factors))
 }
 
 /// The number field whose minimal polynomial has these `degrees`, strictly
@@ -271,7 +427,8 @@ pub(crate) fn decoded_number_field(
     restoring(context, |context| {
         let ring = PolynomialRing::new(Rationals, "x", context)?;
         let polynomial = ring.sparse_polynomial(degrees, coefficients, context)?;
-        let factorization = irreducible_factorization(&ring, &polynomial, context)?;
+        let factorization =
+            irreducible_factorization(&ring, &polynomial, FACTOR_MAX_PRIMES, context)?;
         let Some([only]) = factorization.as_ref().map(Factorization::factors) else {
             return Ok(None);
         };

@@ -221,8 +221,8 @@ pub(super) fn read_part(
     match shape {
         NUMBER_SHAPE => Ok(TermPart::Number(reader.rational(context)?)),
         NAMED_SHAPE => Ok(TermPart::Named(constant_from_code(reader.byte()?)?)),
-        REAL_ROOT_SHAPE => Ok(TermPart::RealRoot(read_identity(true, reader, context)?)),
-        COMPLEX_ROOT_SHAPE => Ok(TermPart::ComplexRoot(read_identity(true, reader, context)?)),
+        REAL_ROOT_SHAPE => Ok(TermPart::RealRoot(read_identity(None, reader, context)?)),
+        COMPLEX_ROOT_SHAPE => Ok(TermPart::ComplexRoot(read_identity(None, reader, context)?)),
         SYMBOL_SHAPE => Ok(TermPart::Symbol(read_name(reader, context)?)),
         CALL_SHAPE => {
             let name = read_name(reader, context)?;
@@ -355,24 +355,24 @@ fn read_condition(
     Ok(TermPart::Condition(shape, operands))
 }
 
-/// The fields of an algebraic number or constant. A constant holds every
-/// coefficient of its polynomial in one node, so `max_input_bytes` limits the
-/// count of those that are written, while each term of the polynomial of a
-/// number costs at least one node.
+/// The fields of an algebraic number or constant; `used` are the nodes of the
+/// value so far when each term of the polynomial costs at least one node. That
+/// is so for a number. A constant holds every coefficient of its polynomial in
+/// one node, so `used` is `None` and `max_input_bytes` limits the count of the
+/// terms.
 ///
 /// # Errors
 ///
 /// As [`read_part`].
 pub(super) fn read_identity(
-    is_constant: bool,
+    used: Option<u64>,
     reader: &mut Reader<'_>,
     context: &mut Context,
 ) -> Result<RootIdentity> {
     let degree = read_positive_degree(reader, context)?;
-    let count = if is_constant {
-        reader.size(LimitField::InputBytes, context)?
-    } else {
-        reader.count(0, context)? as u64
+    let count = match used {
+        Some(used) => reader.count(used, context)? as u64,
+        None => reader.size(LimitField::InputBytes, context)?,
     };
     // The cost of a number has other parts, which are added after its root is
     // isolated, and the cost of a constant is that of one node.

@@ -37,6 +37,9 @@
 )]
 
 #[cfg(test)]
+mod answer_tests;
+mod answers;
+#[cfg(test)]
 mod boundary_tests;
 mod codes;
 mod fields;
@@ -49,6 +52,7 @@ mod polynomial_tests;
 mod polynomials;
 mod reader;
 mod results;
+mod root_lists;
 #[cfg(test)]
 mod term_boundary_tests;
 #[cfg(test)]
@@ -66,8 +70,9 @@ use crate::value::{
     Binary64Value, ErasedPolynomial, KIND_BINARY64, KindDescriptor, Value,
     resolve_constructible_tag,
 };
-use crate::{Context, Error, Evidence, FaultKind, LimitField, LimitScope, Result, Truth};
+use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
+use answers::{AnswerKind, read_answer, write_answer};
 use codes::{
     StoredClass, VERSION, evidence_code, evidence_from_code, stored_class_from_code, truth_code,
     truth_from_code,
@@ -109,8 +114,11 @@ enum CoveredKind {
     Numeric(NumericKind),
     /// The erased polynomials, whose cost is compared while they are read.
     Polynomial,
-    /// The kinds whose payload begins with its length.
+    /// The kinds made of terms and the number fields, whose payload begins with
+    /// its length.
     Structured(StructuredKind),
+    /// The other kinds whose payload begins with its length.
+    Answer(AnswerKind),
 }
 
 /// The content of a value that passed the checks of the encoder.
@@ -121,9 +129,9 @@ enum Payload<'a> {
     Leaf(Vec<u8>),
     /// A polynomial whose fields meet their limits.
     Polynomial(&'a ErasedPolynomial),
-    /// The bytes after the length, and the truth value and the evidence that
-    /// stand before the length of a query.
-    Structured(Option<(Truth, Evidence)>, Vec<u8>),
+    /// The codes before the length, which only some kinds have, and the bytes
+    /// after it.
+    Structured(Vec<u8>, Vec<u8>),
 }
 
 /// The fault of bytes, or of a value, outside the canonical encoding.
@@ -212,6 +220,7 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x0F => Ok(CoveredKind::Structured(StructuredKind::Series)),
         0x10 => Ok(CoveredKind::Leaf(LeafKind::RealNumber)),
         0x11 => Ok(CoveredKind::Leaf(LeafKind::ComplexNumber)),
+        0x12 => Ok(CoveredKind::Answer(AnswerKind::ComplexRoots)),
         0x15 => Ok(CoveredKind::Structured(StructuredKind::NumberField)),
         0x16 => Ok(CoveredKind::Structured(StructuredKind::FieldElement)),
         NUMBER_SHAPE => Ok(CoveredKind::Number),
@@ -271,15 +280,21 @@ fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Paylo
             let Some((fields, terms)) = split_structured(kind, value) else {
                 return Err(foreign_payload());
             };
-            let decision = match kind {
-                StructuredKind::Query => Some((fields.truth, fields.evidence)),
-                _ => None,
+            let codes = match kind {
+                StructuredKind::Query => {
+                    vec![truth_code(fields.truth), evidence_code(fields.evidence)]
+                }
+                _ => Vec::new(),
             };
             match write_payload(kind, &fields, terms, context)? {
-                Some(bytes) => Payload::Structured(decision, bytes),
+                Some(bytes) => Payload::Structured(codes, bytes),
                 None => return Err(foreign_payload()),
             }
         }
+        CoveredKind::Answer(kind) => match write_answer(kind, value, context)? {
+            Some(bytes) => Payload::Structured(Vec::new(), bytes),
+            None => return Err(foreign_payload()),
+        },
     };
     context.check_storage(value.storage(), LimitScope::Value)?;
     Ok(payload)
@@ -315,11 +330,8 @@ fn write_content(payload: &Payload<'_>, writer: &mut Writer, context: &mut Conte
         Payload::Binary64(bits) => writer.u64_big_endian(*bits, context),
         Payload::Leaf(bytes) => writer.append(bytes, context),
         Payload::Polynomial(polynomial) => write_polynomial(polynomial, writer, context),
-        Payload::Structured(decision, bytes) => {
-            if let Some((truth, evidence)) = decision {
-                writer.byte(truth_code(*truth), context)?;
-                writer.byte(evidence_code(*evidence), context)?;
-            }
+        Payload::Structured(codes, bytes) => {
+            writer.append(codes, context)?;
             writer.size(bytes.len() as u64, context)?;
             writer.append(bytes, context)
         }
@@ -441,6 +453,7 @@ fn read_value(mut reader: Reader<'_>, context: &mut Context) -> Result<Value> {
         CoveredKind::Structured(structured) => {
             return read_structured(structured, kind, reader, context);
         }
+        CoveredKind::Answer(answer) => read_answer(answer, kind, &mut reader, context)?,
     };
     reader.finish()?;
     accepted(value)

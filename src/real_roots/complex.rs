@@ -823,13 +823,26 @@ fn isolate_complex_entries(
         }
     };
 
-    let factor_count = factorization.factors().len();
+    let mut factors = Vec::with_capacity(factorization.factors().len());
+    for entry in factorization.factors() {
+        factors.push((entry.factor(), entry.multiplicity()));
+    }
+    isolate_factor_entries(ring, &factors, separate_cross_factor, context)
+}
+
+/// The entries of [`isolate_complex_entries`] for the product of `factors`, the
+/// different monic irreducible factors of a polynomial in canonical order, each
+/// with its multiplicity.
+pub(super) fn isolate_factor_entries(
+    ring: &PolynomialRing<Rationals>,
+    factors: &[(&Polynomial<Rationals>, u64)],
+    separate_cross_factor: bool,
+    context: &mut Context,
+) -> Result<Vec<(ComplexAlgebraic, u64)>> {
     let mut entries: Vec<(ComplexAlgebraic, u64)> = Vec::new();
 
-    for entry in factorization.factors() {
+    for &(factor, mult) in factors {
         context.charge(1)?;
-        let factor = entry.factor();
-        let mult = entry.multiplicity();
         match factor.degree() {
             Some(1) => {
                 let r = linear_root(factor, context)?;
@@ -849,7 +862,7 @@ fn isolate_complex_entries(
     // Separate cross-factor isolating regions when building ComplexRoots so
     // every returned pair has strictly disjoint rectangles / intervals, while
     // preserving exact conjugate mirroring between upper and lower half-planes.
-    if separate_cross_factor && factor_count > 1 {
+    if separate_cross_factor && factors.len() > 1 {
         separate_cross_factor_entries(&mut entries, context)?;
     }
 

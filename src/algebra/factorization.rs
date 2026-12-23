@@ -410,6 +410,28 @@ pub fn factor_univariate(
     )
 }
 
+/// The factorization of the monic `polynomial` when it is irreducible, so that
+/// its only factor is the polynomial itself. A factorization that gives up after
+/// `max_primes` primes does not show that it is.
+pub(crate) fn irreducible_factorization(
+    ring: &PolynomialRing<Rationals>,
+    polynomial: &Polynomial<Rationals>,
+    max_primes: u64,
+    context: &mut Context,
+) -> Result<Option<Factorization>> {
+    let modulus = FACTOR_MAX_PRIME_MODULUS;
+    let settled = factor_univariate_with_limits(ring, polynomial, max_primes, modulus, context)?;
+    let Settled::Value(factorization) = settled else {
+        return Ok(None);
+    };
+    match factorization.factors() {
+        [only] if only.multiplicity() == 1 && only.factor().degree() == polynomial.degree() => {
+            Ok(Some(factorization))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Crate-internal entry point for [`factor_univariate`] with explicit prime
 /// caps, surfacing [`FactorizationFailure::MethodAbandoned`] as
 /// `Ok(Settled::State(MathState::NotApplicable))` and
