@@ -4,11 +4,12 @@
 //! `diff`. Given an operation in its arguments, it runs that one request
 //! (argument mode); given no argument, it reads one request from each line
 //! of its standard input (line mode). For every request it creates a fresh
-//! context with the limits of the request and a cancellation flag of its
-//! own, runs [`execute`], and writes the line of the outcome that
-//! [`serialize`] gives, whole, to standard output. It writes results in no
-//! other form. Diagnostics go to standard error, and the exit status says
-//! how the run went.
+//! context with the limits of the request, a cancellation flag of its own
+//! and, when `--deadline` gives one, a deadline on the monotonic clock, runs
+//! [`execute`], and writes the line of the outcome that [`serialize`] gives,
+//! whole, to standard output. It writes results in no other form.
+//! Diagnostics go to standard error, and the exit status says how the run
+//! went.
 //!
 //! `README.md` shows how to run the program; the command-line forms, the
 //! line format and the exit statuses are stated in `docs/semantics.md`.
@@ -19,15 +20,15 @@ use std::io::{BufRead, IsTerminal, Write, stderr, stdin, stdout};
 use std::process::ExitCode;
 
 use kalyx::command::serialize;
-use kalyx::context::CancelFlag;
+use kalyx::context::{CancelFlag, Clock, MonotonicClock};
 use kalyx::{Context, Limits, Outcome, Request, execute};
 
 /// The exit status when every request gave a value or a state, or when the
 /// version or the usage text was written as asked.
 const SUCCESS: u8 = 0;
 
-/// The exit status when some request ended with an error, or its value did
-/// not fit the limits of the request.
+/// The exit status when some request ended with an error, or its value has
+/// no line under the limits and the deadline of the request.
 const REQUEST_FAILED: u8 = 1;
 
 /// The exit status of a usage error: arguments that the program does not
@@ -42,24 +43,43 @@ const STREAM_FAILED: u8 = 3;
 /// set.
 const LIMIT_FIELDS: usize = 9;
 
+/// The index of `max_work` among the fields of `Limits`.
+const WORK_FIELD: usize = 0;
+
 /// The usage text, written for `--help` and after a usage error.
 const USAGE_TEXT: &str = "\
-Usage: kalyx [--limits LIMITS] [--operand ROLE=TEXT]... OPERATION [VARIABLE] INPUT
+Usage: kalyx [OPTIONS] OPERATION [VARIABLE] INPUT
        kalyx
        kalyx --version
        kalyx --help
 
 With an operation, runs one request: eval INPUT, expand VARIABLE INPUT or
-diff VARIABLE INPUT, with optional repeatable --operand ROLE=TEXT entries
-before the operation. Without arguments, reads one request from each line of
+diff VARIABLE INPUT. Without arguments, reads one request from each line of
 standard input: OPERATION, VARIABLE, INPUT and optionally LIMITS, separated
 by tabs. LIMITS is - or field=value settings separated by ;, such as
-max_work=1000;max_depth=32. Writes one result line per request to standard
-output.
+max_work=1000;max_depth=32, with work as another name of max_work. Writes
+one result line per request to standard output.
+
+Options, all before the operation; every argument after it is an operand:
+  --limits LIMITS      the limits of the request
+  --work N             the limit max_work=N, beside the others of --limits
+  --deadline DURATION  the time that the request may take, a whole number
+                       with a unit: ns, us, ms or s, such as 500ms
+  --var NAME           the variable, in place of VARIABLE
+  --operand ROLE=TEXT  an operand by its role; may be repeated
 
 Exit status: 0 every request gave a value, 1 a request failed, 2 usage
 error, 3 reading standard input or writing standard output failed.
 ";
+
+/// The usage problem of every invalid value of `--work`, a missing one
+/// included.
+const INVALID_WORK: &str = "--work needs a whole number of 64 bits, in decimal digits only";
+
+/// The usage problem of every invalid value of `--deadline`, a missing one
+/// included.
+const INVALID_DEADLINE: &str = "--deadline needs a whole number and a unit, ns, us, ms or s, \
+                                such as 500ms, of at most 2^64 - 1 nanoseconds";
 
 /// What the arguments ask the program to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,8 +90,9 @@ enum Invocation {
     Help,
     /// No argument: line mode.
     Lines,
-    /// An operation: argument mode, one request under its limits.
-    Single(Request, Limits),
+    /// An operation: argument mode, one request under its limits and, when
+    /// `--deadline` gives one, within its time in nanoseconds.
+    Single(Request, Limits, Option<u64>),
 }
 
 /// How the line of one request went.
@@ -81,8 +102,9 @@ enum Reply {
     Answered,
     /// The request ended with an error, and its error line was written.
     Failed,
-    /// The request has no line: its value or state did not fit the limits
-    /// of the request, so nothing was written.
+    /// The request has no line: the line of its value or state did not fit
+    /// the limits of the request, or its deadline passed while the line was
+    /// built, so nothing was written.
     Unwritten,
     /// Writing the line failed.
     WriteFailed,
@@ -111,7 +133,7 @@ fn run(arguments: Vec<OsString>) -> u8 {
         Ok(Invocation::Version) => write_text(&version_text()),
         Ok(Invocation::Help) => write_text(USAGE_TEXT),
         Ok(Invocation::Lines) => run_lines(),
-        Ok(Invocation::Single(request, limits)) => run_single(&request, limits),
+        Ok(Invocation::Single(request, limits, timeout)) => run_single(&request, limits, timeout),
         Err(problem) => {
             let mut err = stderr().lock();
             // Nothing is left to report a failed write of standard error to.
@@ -141,14 +163,18 @@ fn write_text(text: &str) -> u8 {
     }
 }
 
-/// Reads the invocation from `arguments`.
+/// Reads the invocation from `arguments`. This is the only function of the
+/// program that reads options, all before the operation: every argument
+/// after the operation is an operand, whatever it starts with.
 ///
 /// # Errors
 ///
 /// The usage problem, when an argument is not UTF-8, names an unknown
-/// option, or gives `--limits` or `--operand` without a valid value or without
-/// an operation, or an operation without an input or with more than two
-/// operands.
+/// option, or gives an option without a valid value or without an operation;
+/// when an option other than `--operand` is repeated, `--work` is given with
+/// a `--limits` that sets the same limit, in either order, or `--var` with a
+/// variable among the operands; or when an operation has no input or more
+/// than two operands.
 fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
     let mut texts = Vec::with_capacity(arguments.len());
     for argument in arguments {
@@ -163,66 +189,131 @@ fn invocation(arguments: Vec<OsString>) -> Result<Invocation, &'static str> {
         [only] if only == "--help" || only == "-h" => return Ok(Invocation::Help),
         _ => {}
     }
-    let mut limits = Limits::new();
-    let mut saw_limits = false;
+    let mut limits = None;
+    let mut work = None;
+    let mut timeout = None;
+    let mut variable = None;
     let mut operands: Vec<(&str, &str)> = Vec::new();
-    let mut index = 0;
-    while index < texts.len() {
-        let current = texts[index].as_str();
-        if current == "--limits" {
-            if saw_limits {
-                return Err("--limits may not be repeated");
+    let mut rest = texts.as_slice();
+    while let [option, after @ ..] = rest
+        && option.starts_with('-')
+    {
+        let value = after.first().map(String::as_str);
+        match option.as_str() {
+            "--limits" => {
+                let spec = value.ok_or("--limits needs a value")?;
+                set_once(
+                    &mut limits,
+                    limits_of(spec)?,
+                    "--limits may not be repeated",
+                )?;
             }
-            let Some(spec) = texts.get(index + 1) else {
-                return Err("--limits needs a value");
-            };
-            limits = limits_of(spec)?;
-            saw_limits = true;
-            index += 2;
-        } else if current == "--operand" {
-            let Some(spec) = texts.get(index + 1) else {
-                return Err("--operand needs ROLE=TEXT");
-            };
-            let Some((role, value)) = spec.split_once('=') else {
-                return Err("--operand needs ROLE=TEXT");
-            };
-            if role.is_empty() {
-                return Err("--operand role must not be empty");
+            "--work" => {
+                let units = value.and_then(|text| decimal(text).ok());
+                let units = units.ok_or(INVALID_WORK)?;
+                set_once(&mut work, units, "--work may not be repeated")?;
             }
-            operands.push((role, value));
-            index += 2;
-        } else if current.starts_with('-') {
-            return Err("unknown option");
-        } else {
-            break;
+            "--deadline" => {
+                let nanos = value.and_then(nanoseconds).ok_or(INVALID_DEADLINE)?;
+                set_once(&mut timeout, nanos, "--deadline may not be repeated")?;
+            }
+            "--var" => {
+                let name = value.ok_or("--var needs a name")?;
+                set_once(&mut variable, name, "--var may not be repeated")?;
+            }
+            "--operand" => {
+                let entry = value.and_then(|text| text.split_once('='));
+                let (role, text) = entry.ok_or("--operand needs ROLE=TEXT")?;
+                if role.is_empty() {
+                    return Err("--operand role must not be empty");
+                }
+                operands.push((role, text));
+            }
+            _ => return Err("unknown option"),
         }
+        // Every option above has a value, or the function has returned.
+        rest = &after[1..];
     }
-    single(&texts[index..], limits, &operands)
+    let (mut limits, sets_work) = limits.unwrap_or((Limits::new(), false));
+    if let Some(units) = work {
+        if sets_work {
+            return Err("--work and --limits both set the limit max_work");
+        }
+        limits = limits.with_max_work(units);
+    }
+    let request = single(rest, variable, &operands)?;
+    Ok(Invocation::Single(request, limits, timeout))
 }
 
-/// The invocation of argument mode for `rest`, the operation and its
-/// positional operands, under `limits` and pre-operation `operands`.
+/// Stores `value`, the value of an option that may be given once, in `slot`.
+///
+/// # Errors
+///
+/// `repeated`, when the slot already holds a value.
+fn set_once<T>(slot: &mut Option<T>, value: T, repeated: &'static str) -> Result<(), &'static str> {
+    match slot.replace(value) {
+        Some(_) => Err(repeated),
+        None => Ok(()),
+    }
+}
+
+/// The nanoseconds of `duration`, the decimal digits of a `u64` followed by
+/// a unit, `ns`, `us`, `ms` or `s`; `None` for any other text and beyond
+/// `u64::MAX` nanoseconds.
+fn nanoseconds(duration: &str) -> Option<u64> {
+    // `s` ends the other three units, so it comes last.
+    for (unit, scale) in [
+        ("ns", 1),
+        ("us", 1_000),
+        ("ms", 1_000_000),
+        ("s", 1_000_000_000),
+    ] {
+        if let Some(digits) = duration.strip_suffix(unit) {
+            return decimal(digits).ok()?.checked_mul(scale);
+        }
+    }
+    None
+}
+
+/// The request of argument mode for `rest`, the operation and its
+/// positional operands, with the variable that `--var` gives and the
+/// `operands` that the options give by role.
 fn single(
     rest: &[String],
-    limits: Limits,
+    variable: Option<&str>,
     operands: &[(&str, &str)],
-) -> Result<Invocation, &'static str> {
+) -> Result<Request, &'static str> {
     let mut request = match rest {
         [] => return Err("an option needs an operation"),
         [_] => return Err("the operation needs an input"),
-        [operation, input] => Request::new(operation, "", input),
+        [operation, input] => Request::new(operation, variable.unwrap_or(""), input),
+        [_, _, _] if variable.is_some() => {
+            return Err("--var and an operand before the input both give the variable");
+        }
         [operation, variable, input] => Request::new(operation, variable, input),
         _ => return Err("too many arguments: an operation takes a variable and an input"),
     };
     for &(role, text) in operands {
         request = request.with_operand(role, text);
     }
-    Ok(Invocation::Single(request, limits))
+    Ok(request)
 }
 
-/// Argument mode: runs `request` under `limits` and returns the exit status.
-fn run_single(request: &Request, limits: Limits) -> u8 {
-    let mut context = Context::new(limits, CancelFlag::new());
+/// The context of one request: its limits, `clock`, a cancellation flag of
+/// its own and, with `timeout`, a deadline that many nanoseconds after one
+/// reading of `clock`, taken now.
+fn context_of(limits: Limits, timeout: Option<u64>, clock: Box<dyn Clock>) -> Context {
+    let context = Context::with_observers(limits, clock, Box::new(CancelFlag::new()));
+    match timeout {
+        Some(nanos) => context.with_timeout(nanos),
+        None => context,
+    }
+}
+
+/// Argument mode: runs `request` under `limits`, and within `timeout`
+/// nanoseconds when it is given, and returns the exit status.
+fn run_single(request: &Request, limits: Limits, timeout: Option<u64>) -> u8 {
+    let mut context = context_of(limits, timeout, Box::new(MonotonicClock::new()));
     let mut out = stdout().lock();
     let reply = respond(request, &mut context, &mut out);
     status_of(&reply, None)
@@ -263,11 +354,12 @@ fn run_lines() -> u8 {
 }
 
 /// Runs the request of `line`, the line `number` of line mode, writes its
-/// line to `out` and returns its exit status.
+/// line to `out` and returns its exit status. Line mode takes no option, so
+/// its requests have no deadline.
 fn run_line<W: Write>(line: &[u8], number: u64, out: &mut W) -> u8 {
     match request_of_line(line) {
         Ok((request, limits)) => {
-            let mut context = Context::new(limits, CancelFlag::new());
+            let mut context = context_of(limits, None, Box::new(MonotonicClock::new()));
             let reply = respond(&request, &mut context, out);
             status_of(&reply, Some(number))
         }
@@ -285,7 +377,8 @@ fn status_of(reply: &Reply, number: Option<u64>) -> u8 {
         Reply::Answered => SUCCESS,
         Reply::Failed => REQUEST_FAILED,
         Reply::Unwritten => {
-            let problem = "the result does not fit the limits of its request, so it has no line";
+            let problem = "the result has no line: writing it did not fit the limits or \
+                           the deadline of its request";
             match number {
                 Some(number) => report_line(number, problem),
                 None => report(problem),
@@ -307,7 +400,7 @@ fn status_of(reply: &Reply, number: Option<u64>) -> u8 {
 /// under a fresh context with the default limits, a fresh flag and no
 /// deadline, the fallback step of the contract of the command entry. A
 /// value or a state whose line fails under `context` is never written, so a
-/// cancellation or a limit leaves the whole line or nothing.
+/// cancellation, a limit or a deadline leaves the whole line or nothing.
 fn respond<W: Write>(request: &Request, context: &mut Context, out: &mut W) -> Reply {
     let outcome = execute(request, context);
     let Some(line) = line_of(&outcome, context) else {
@@ -432,10 +525,10 @@ fn request_of_line(bytes: &[u8]) -> Result<(Request, Limits), &'static str> {
         [operation, variable, input] => {
             Ok((Request::new(operation, variable, input), Limits::new()))
         }
-        [operation, variable, input, spec] => match limits_of(spec) {
-            Ok(limits) => Ok((Request::new(operation, variable, input), limits)),
-            Err(problem) => Err(problem),
-        },
+        [operation, variable, input, spec] => {
+            let (limits, _) = limits_of(spec)?;
+            Ok((Request::new(operation, variable, input), limits))
+        }
         _ => Err("the line has more than four fields"),
     }
 }
@@ -457,26 +550,28 @@ fn fields(text: &str) -> Vec<&str> {
     fields
 }
 
-/// The limits that `spec` gives: the default limits for `-` or the empty
-/// text, otherwise the defaults with the `field=value` settings of `spec`,
-/// separated by `;`, applied, the format of the `limits` column of the
-/// answer vectors.
+/// The limits that `spec` gives, and whether it sets `max_work`: the
+/// default limits for `-` or the empty text, otherwise the defaults with the
+/// `field=value` settings of `spec`, separated by `;`, applied. This is the
+/// format of the `limits` column of the answer vectors, with `work` as
+/// another name of `max_work`.
 ///
 /// # Errors
 ///
 /// The problem of a setting without `=`, of an unknown field of `Limits`, of
-/// a field set twice, or of a value that is not the decimal digits of a
-/// `u64`.
-fn limits_of(spec: &str) -> Result<Limits, &'static str> {
+/// a field set twice, under either name, or of a value that is not the
+/// decimal digits of a `u64`.
+fn limits_of(spec: &str) -> Result<(Limits, bool), &'static str> {
     if spec.is_empty() || spec == "-" {
-        Ok(Limits::new())
+        Ok((Limits::new(), false))
     } else {
         apply_settings(spec)
     }
 }
 
-/// The default limits with the settings of `spec` applied.
-fn apply_settings(spec: &str) -> Result<Limits, &'static str> {
+/// The default limits with the settings of `spec` applied, and whether one
+/// of them sets `max_work`.
+fn apply_settings(spec: &str) -> Result<(Limits, bool), &'static str> {
     let bytes = spec.as_bytes();
     let mut limits = Limits::new();
     let mut seen = [false; LIMIT_FIELDS];
@@ -494,7 +589,7 @@ fn apply_settings(spec: &str) -> Result<Limits, &'static str> {
         }
         index += 1;
     }
-    Ok(limits)
+    Ok((limits, seen[WORK_FIELD]))
 }
 
 /// `limits` with the setting `field=value` applied, and the index of the
@@ -505,7 +600,7 @@ fn apply_setting(limits: Limits, setting: &str) -> Result<(Limits, usize), &'sta
     };
     let value = decimal(digits)?;
     match name {
-        "max_work" => Ok((limits.with_max_work(value), 0)),
+        "max_work" | "work" => Ok((limits.with_max_work(value), WORK_FIELD)),
         "max_input_bytes" => Ok((limits.with_max_input_bytes(value), 1)),
         "max_output_bytes" => Ok((limits.with_max_output_bytes(value), 2)),
         "max_depth" => Ok((limits.with_max_depth(value), 3)),
@@ -553,8 +648,10 @@ fn append_digit(value: u64, digit: u64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use std::io::BufReader;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-    use kalyx::context::{CancelProbe, MonotonicClock};
+    use kalyx::context::CancelProbe;
 
     use super::*;
 
@@ -634,6 +731,47 @@ mod tests {
             Box::new(MonotonicClock::new()),
             Box::new(CancelAt { at, polls: 0 }),
         )
+    }
+
+    /// A clock whose reading the test holds: each reading adds `step` to the
+    /// next one, so that a step of 0 stops the clock.
+    #[derive(Clone)]
+    struct TestClock {
+        next: Arc<AtomicU64>,
+        step: u64,
+    }
+
+    impl TestClock {
+        fn new(start: u64, step: u64) -> Self {
+            Self {
+                next: Arc::new(AtomicU64::new(start)),
+                step,
+            }
+        }
+
+        /// The next reading, without taking it.
+        fn next(&self) -> u64 {
+            self.next.load(Ordering::Relaxed)
+        }
+    }
+
+    impl Clock for TestClock {
+        fn now(&mut self) -> u64 {
+            self.next.fetch_add(self.step, Ordering::Relaxed)
+        }
+
+        fn fork(&self) -> Box<dyn Clock> {
+            Box::new(self.clone())
+        }
+    }
+
+    /// The reply to `request` under the default limits and `timeout` on
+    /// `clock`, with what it wrote.
+    fn respond_on(clock: &TestClock, request: &Request, timeout: u64) -> (Reply, Recorder) {
+        let mut out = Recorder::default();
+        let mut context = context_of(Limits::new(), Some(timeout), Box::new(clock.clone()));
+        let reply = respond(request, &mut context, &mut out);
+        (reply, out)
     }
 
     /// The line of `request` that the library gives under `limits`, with the
@@ -719,6 +857,75 @@ mod tests {
         }
         assert!(errors > 0, "no cancellation fell into the work");
         assert!(unwritten > 0, "no cancellation fell into the line");
+    }
+
+    #[test]
+    fn a_deadline_that_passes_ends_the_request_on_a_fake_clock() {
+        let request = Request::new("eval", "", "1/3 + 1/6");
+        // The clock stands still, and a reading equal to the deadline has
+        // reached it; or it moves past the deadline after the one reading
+        // that the context takes to set it.
+        for (step, timeout) in [(0, 0), (1, 0), (1, 1), (1_000, 999)] {
+            let clock = TestClock::new(5_000, step);
+            let (reply, out) = respond_on(&clock, &request, timeout);
+            assert_eq!(reply, Reply::Failed, "{step} {timeout}");
+            assert_eq!(status_of(&reply, None), REQUEST_FAILED);
+            // The line fails under the expired context, so it comes from the
+            // fallback step, whole.
+            assert_eq!(out.writes.len(), 1);
+            assert!(out.writes[0].starts_with(b"error\t0\t0\t0\tDeadlineExceeded\t"));
+            assert!(is_whole_line(&out.writes[0]));
+            assert_eq!(out.flushes, 1);
+        }
+    }
+
+    #[test]
+    fn a_deadline_that_does_not_pass_keeps_the_value_on_a_fake_clock() {
+        let request = Request::new("eval", "", "1/3 + 1/6");
+        for (step, timeout) in [(0, 1), (1, 1_000_000), (1, u64::MAX)] {
+            let clock = TestClock::new(5_000, step);
+            let (reply, out) = respond_on(&clock, &request, timeout);
+            assert_eq!(reply, Reply::Answered, "{step} {timeout}");
+            assert_eq!(out.writes, [b"value\t0\t0\t0\t1/2\n".to_vec()]);
+        }
+        // A context takes one reading to set a deadline and none without one.
+        let clock = TestClock::new(5_000, 1);
+        let _ = context_of(Limits::new(), Some(7), Box::new(clock.clone()));
+        assert_eq!(clock.next(), 5_001);
+        let _ = context_of(Limits::new(), None, Box::new(clock.clone()));
+        assert_eq!(clock.next(), 5_001);
+    }
+
+    #[test]
+    fn a_value_whose_deadline_passes_while_its_line_is_written_has_no_line() {
+        let request = Request::new("expand", "x", "(x + 1)^20");
+        // The readings, counted from 0, that setting the deadline and the
+        // work take: the next one falls into the line.
+        let clock = TestClock::new(0, 1);
+        let mut context = context_of(Limits::new(), Some(u64::MAX), Box::new(clock.clone()));
+        let outcome = execute(&request, &mut context);
+        assert!(outcome.result().is_ok());
+        let in_line = clock.next();
+        assert!(serialize(&outcome, &mut context).is_ok());
+        let after = clock.next();
+        assert!(after > in_line, "the line reads no clock");
+
+        // The deadline is reached by the first reading of the line: the
+        // value is there, but neither its line nor another one is written.
+        let (reply, out) = respond_on(&TestClock::new(0, 1), &request, in_line);
+        assert_eq!(reply, Reply::Unwritten);
+        assert!(out.writes.is_empty());
+        assert_eq!(out.flushes, 0);
+        assert_eq!(status_of(&reply, None), REQUEST_FAILED);
+
+        // One reading earlier it ends the work, with an error line; after the
+        // last reading of the line it changes nothing.
+        let (reply, out) = respond_on(&TestClock::new(0, 1), &request, in_line - 1);
+        assert_eq!(reply, Reply::Failed);
+        assert!(out.writes[0].starts_with(b"error\t0\t0\t0\tDeadlineExceeded\t"));
+        let (reply, out) = respond_on(&TestClock::new(0, 1), &request, after);
+        assert_eq!(reply, Reply::Answered);
+        assert_eq!(out.writes, [library_line(&request, Limits::new()).unwrap()]);
     }
 
     #[test]
@@ -818,6 +1025,13 @@ mod tests {
         let (request, limits) = request_of_line(b"eval\t\t1 + 2\t").unwrap();
         assert_eq!(request, Request::new("eval", "", "1 + 2"));
         assert_eq!(limits, Limits::new());
+        // The limits of a line have the format of `--limits`, with its alias.
+        let (_, limits) = request_of_line(b"eval\t\t1\twork=9;max_depth=4").unwrap();
+        assert_eq!(limits, Limits::new().with_max_work(9).with_max_depth(4));
+        // A line takes no option: its first field is the operation.
+        let (request, limits) = request_of_line(b"--deadline\t1s\teval").unwrap();
+        assert_eq!(request, Request::new("--deadline", "1s", "eval"));
+        assert_eq!(limits, Limits::new());
     }
 
     #[test]
@@ -825,15 +1039,19 @@ mod tests {
         assert!(request_of_line(b"eval\tx\t1\t-\textra").is_err());
         assert!(request_of_line(b"eval\tx\t\xff").is_err());
         assert!(request_of_line(b"eval\tx\t1\tmax_wrk=1").is_err());
+        assert!(request_of_line(b"eval\tx\t1\twork=1;max_work=1").is_err());
     }
 
     #[test]
     fn limits_take_the_format_of_the_answer_vectors() {
-        assert_eq!(limits_of("-"), Ok(Limits::new()));
-        assert_eq!(limits_of(""), Ok(Limits::new()));
+        assert_eq!(limits_of("-"), Ok((Limits::new(), false)));
+        assert_eq!(limits_of(""), Ok((Limits::new(), false)));
         assert_eq!(
             limits_of("max_depth=32;max_work=18446744073709551615"),
-            Ok(Limits::new().with_max_depth(32).with_max_work(u64::MAX))
+            Ok((
+                Limits::new().with_max_depth(32).with_max_work(u64::MAX),
+                true
+            ))
         );
         let every = "max_work=1;max_input_bytes=2;max_output_bytes=3;max_depth=4;max_nodes=5;\
                      max_storage_bytes=6;max_integer_bits=7;max_exponent=8;max_frames=9";
@@ -847,7 +1065,23 @@ mod tests {
             .with_max_integer_bits(7)
             .with_max_exponent(8)
             .with_max_frames(9);
-        assert_eq!(limits_of(every), Ok(expected));
+        assert_eq!(limits_of(every), Ok((expected, true)));
+    }
+
+    #[test]
+    fn limits_take_work_as_an_alias() {
+        assert_eq!(
+            limits_of("work=7"),
+            Ok((Limits::new().with_max_work(7), true))
+        );
+        assert_eq!(
+            limits_of("max_depth=3;work=0"),
+            Ok((Limits::new().with_max_depth(3).with_max_work(0), true))
+        );
+        assert_eq!(
+            limits_of("max_depth=3"),
+            Ok((Limits::new().with_max_depth(3), false))
+        );
     }
 
     #[test]
@@ -860,6 +1094,12 @@ mod tests {
             "max_work=1x",
             "max_work=18446744073709551616",
             "max_work=1;max_work=2",
+            "work=1;work=1",
+            "work=1;max_work=1",
+            "max_work=1;max_depth=2;work=1",
+            "work",
+            "work=",
+            "work=-1",
             "max_work=1;",
             ";max_work=1",
             "bogus=1",
@@ -872,6 +1112,11 @@ mod tests {
     /// The arguments `texts` as the program receives them.
     fn arguments(texts: &[&str]) -> Vec<OsString> {
         texts.iter().map(OsString::from).collect()
+    }
+
+    /// The problem of the arguments `texts`, `None` when they have none.
+    fn problem_of(texts: &[&str]) -> Option<&'static str> {
+        invocation(arguments(texts)).err()
     }
 
     #[test]
@@ -887,7 +1132,8 @@ mod tests {
             invocation(arguments(&["eval", "-2"])),
             Ok(Invocation::Single(
                 Request::new("eval", "", "-2"),
-                Limits::new()
+                Limits::new(),
+                None
             ))
         );
         assert_eq!(
@@ -900,7 +1146,8 @@ mod tests {
             ])),
             Ok(Invocation::Single(
                 Request::new("diff", "x", "x^2"),
-                Limits::new().with_max_exponent(3)
+                Limits::new().with_max_exponent(3),
+                None
             ))
         );
         // An unknown operation is a request, which the command entry rejects.
@@ -908,7 +1155,8 @@ mod tests {
             invocation(arguments(&["simplify", "x"])),
             Ok(Invocation::Single(
                 Request::new("simplify", "", "x"),
-                Limits::new()
+                Limits::new(),
+                None
             ))
         );
         // Repeatable `--operand ROLE=TEXT` attaches role operands in order.
@@ -928,8 +1176,197 @@ mod tests {
                     .with_operand("bits", "2")
                     .with_operand("rounding", "nearest"),
                 Limits::new().with_max_work(50_000),
+                None,
             ))
         );
+        // Every argument after the operation is an operand, also one that
+        // reads like an option.
+        assert_eq!(
+            invocation(arguments(&["eval", "--work", "5"])),
+            Ok(Invocation::Single(
+                Request::new("eval", "--work", "5"),
+                Limits::new(),
+                None
+            ))
+        );
+        assert_eq!(
+            invocation(arguments(&["factor", "x", "--var"])),
+            Ok(Invocation::Single(
+                Request::new("factor", "x", "--var"),
+                Limits::new(),
+                None
+            ))
+        );
+    }
+
+    #[test]
+    fn work_sets_the_work_limit_beside_other_limits() {
+        let request = || Request::new("eval", "", "1");
+        for (options, limits) in [
+            (&["--work", "9"][..], Limits::new().with_max_work(9)),
+            (&["--work", "0"], Limits::new().with_max_work(0)),
+            (
+                &["--work", "18446744073709551615"],
+                Limits::new().with_max_work(u64::MAX),
+            ),
+            (
+                &["--work", "9", "--limits", "-"],
+                Limits::new().with_max_work(9),
+            ),
+            (
+                &["--work", "9", "--limits", "max_depth=3;max_nodes=4"],
+                Limits::new()
+                    .with_max_work(9)
+                    .with_max_depth(3)
+                    .with_max_nodes(4),
+            ),
+            (
+                &["--limits", "max_depth=3;max_nodes=4", "--work", "9"],
+                Limits::new()
+                    .with_max_work(9)
+                    .with_max_depth(3)
+                    .with_max_nodes(4),
+            ),
+        ] {
+            let texts = [options, &["eval", "1"]].concat();
+            assert_eq!(
+                invocation(arguments(&texts)),
+                Ok(Invocation::Single(request(), limits, None)),
+                "{options:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn work_conflicts_with_limits_in_both_orders() {
+        let mut problems = Vec::new();
+        // The same value twice is a conflict as well.
+        for spec in ["work=9", "max_work=9", "work=1", "max_depth=3;max_work=1"] {
+            problems.push(problem_of(&["--work", "9", "--limits", spec, "eval", "1"]));
+            problems.push(problem_of(&["--limits", spec, "--work", "9", "eval", "1"]));
+        }
+        assert!(problems[0].is_some());
+        assert!(problems.iter().all(|problem| *problem == problems[0]));
+    }
+
+    #[test]
+    fn every_invalid_work_value_reports_one_message() {
+        assert_eq!(problem_of(&["--work"]), Some(INVALID_WORK));
+        for value in [
+            "",
+            " ",
+            "+5",
+            "-1",
+            "0x10",
+            "1.5",
+            "1e3",
+            "five",
+            "5 ",
+            "18446744073709551616",
+        ] {
+            let problem = problem_of(&["--work", value, "eval", "1"]);
+            assert_eq!(problem, Some(INVALID_WORK), "{value}");
+        }
+    }
+
+    #[test]
+    fn var_sets_the_variable() {
+        // The name takes the place of the positional variable as it is: the
+        // command entry reads it, or ignores it, as it does a positional one.
+        for (operation, name) in [
+            ("diff", "t"),
+            ("diff", ""),
+            ("diff", "1x"),
+            ("diff", "--work"),
+            ("eval", "t"),
+        ] {
+            let by_option = invocation(arguments(&["--var", name, operation, "t^2"]));
+            assert_eq!(
+                by_option,
+                invocation(arguments(&[operation, name, "t^2"])),
+                "{operation} {name}"
+            );
+            assert_eq!(
+                by_option,
+                Ok(Invocation::Single(
+                    Request::new(operation, name, "t^2"),
+                    Limits::new(),
+                    None
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn var_conflicts_with_a_positional_variable() {
+        // Also with the same name and with an operation without a variable.
+        for texts in [
+            &["--var", "x", "diff", "t", "t^2"][..],
+            &["--var", "t", "diff", "t", "t^2"],
+            &["--var", "", "diff", "", "t^2"],
+            &["--var", "x", "eval", "x", "1"],
+        ] {
+            assert!(problem_of(texts).is_some(), "{texts:?}");
+        }
+    }
+
+    #[test]
+    fn deadline_reads_four_units() {
+        for (duration, nanos) in [
+            ("0s", 0),
+            ("7ns", 7),
+            ("7us", 7_000),
+            ("7ms", 7_000_000),
+            ("7s", 7_000_000_000),
+            ("18446744073709551615ns", u64::MAX),
+            ("18446744073709551us", 18_446_744_073_709_551_000),
+            ("18446744073709ms", 18_446_744_073_709_000_000),
+            ("18446744073s", 18_446_744_073_000_000_000),
+        ] {
+            assert_eq!(
+                invocation(arguments(&["--deadline", duration, "eval", "1"])),
+                Ok(Invocation::Single(
+                    Request::new("eval", "", "1"),
+                    Limits::new(),
+                    Some(nanos)
+                )),
+                "{duration}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_deadlines_are_rejected() {
+        assert_eq!(problem_of(&["--deadline"]), Some(INVALID_DEADLINE));
+        for duration in [
+            "",
+            "5",
+            "s",
+            "ms",
+            "-5s",
+            "+5s",
+            "1.5s",
+            "5 s",
+            " 5s",
+            "5s ",
+            "5S",
+            "5MS",
+            "5m",
+            "5min",
+            "5h",
+            "5ks",
+            "5ps",
+            "5\u{b5}s",
+            "s5",
+            "5s5s",
+            "18446744073709551616ns",
+            "18446744073709552us",
+            "18446744073710ms",
+            "18446744074s",
+        ] {
+            let problem = problem_of(&["--deadline", duration, "eval", "1"]);
+            assert_eq!(problem, Some(INVALID_DEADLINE), "{duration}");
+        }
     }
 
     #[test]
@@ -954,8 +1391,29 @@ mod tests {
             &["--operand", "noequals", "eval", "1"],
             &["--operand", "=value", "eval", "1"],
             &["--operand", "bits=2"],
+            // An option after the operation is an operand, one too many.
+            &["eval", "1", "--work", "5"],
+            &["factor", "x^2", "--var", "x"],
+            &["eval", "x", "1", "--work"],
+            // Repeated options, also with the same value.
+            &["--limits", "-", "--limits", "-", "eval", "1"],
+            &["--work", "5", "--work", "5", "eval", "1"],
+            &["--deadline", "1s", "--deadline", "1s", "eval", "1"],
+            &["--var", "x", "--var", "x", "diff", "x^2"],
+            &["--var"],
+            // Options without an operation, or without its input.
+            &["--work", "5"],
+            &["--deadline", "1s"],
+            &["--var", "x"],
+            &["--var", "x", "diff"],
+            // The options that stand alone, beside another argument.
+            &["--version", "--help"],
+            &["--help", "eval"],
+            &["-h", "--work", "5"],
+            &["--work", "5", "--version"],
+            &["--limits", "-", "-h"],
         ] {
-            assert!(invocation(arguments(texts)).is_err(), "{texts:?}");
+            assert!(problem_of(texts).is_some(), "{texts:?}");
         }
     }
 
