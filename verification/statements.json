@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "34407f0ad4ffa829a25d7c0621ece4ad7c4ab714",
+  "hash": "4b8ad97013bcc31f354a53b24ae6125c78b94716",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1164,7 +1164,7 @@
       "name": "Kalyx.Statements.Value.UnifiedLimitsAdmission",
       "theorem": "Kalyx.Proofs.Value.Cost.unifiedLimitsAdmission",
       "module": "Kalyx.Proofs.Value.Cost",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Value.TextScanAndSliceBounds",
