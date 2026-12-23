@@ -260,9 +260,9 @@ implemented yet, and sessions only in part;
 - **Included.** The request, with its operation, variable, input, operand
   table, versions and settings; the entries `execute` and
   `Session::execute`, step 2b context-version verification with
-  `FaultKind::StaleEnvironment`, the checks of step 9 before a commit, of the
-  version and of the session storage pool, and the order of the checks of a
-  request; the dispatch table with the signatures of its operations, the
+  `FaultKind::StaleEnvironment`, the two checks of step 9 before a commit
+  (the version, then the session storage pool), and the order of the checks
+  of a request; the dispatch table with the signatures of its operations, the
   operation index, and the closed set of session-only and mutating
   operations; the outcome, which
   echoes the versions of its request, reports
@@ -1630,8 +1630,9 @@ keeps such macros out of the crate root.
 ### The allocation check
 
 A request leaves no memory behind: run 100 times, every case of the answer
-vectors and a request with an operand table return the live bytes of the
-process to their baseline after every run.
+vectors, a request with an operand table, and the number-field, numerical,
+value-model and session cases return the live bytes of the process to their
+baseline after every run.
 
 - **The check.** `checks/allocation/` is a Rust package of its own, a
   workspace outside the kalyx package that depends on it by path, since the
@@ -1646,16 +1647,17 @@ process to their baseline after every run.
   and publishes an `error-at` line. It also builds cases of the number fields,
   the numerical operations, the numerical kernel and the value model, and three
   sequences of requests, each run in a new session with a context for every
-  request: one that assigns, replaces, reads, lists and clears values, one
-  whose `committed` line does not fit its limits, and one whose first commit
-  does not. It then tests its own measurement and allocates the room in which
-  it records the runs, and the live bytes after that are the baseline. Each of
-  100 runs of a case of one request creates a context with the limits of the
-  case, executes the request, publishes the line of its outcome as a host
-  does, by the [fallback step](#the-fallback-line) for an error whose line does
-  not fit the context of its request, and drops them. A run of another case
-  takes the steps of that case, and a summary of its results or the lines of
-  its session stand in place of the line. Every run must leave the live
+  request: one that assigns, replaces, reads and lists values, exceeds a limit
+  and clears them, one whose `committed` line does not fit its limits, and one
+  whose first commit does not. It then tests its own measurement and allocates
+  the room in which it records the runs, and the live bytes after that are the
+  baseline. Each case then runs 100 times. A run of a case with one request
+  creates a context with the limits of the case, executes the request,
+  publishes the line of its outcome as a host does, by the
+  [fallback step](#the-fallback-line) for an error whose line does not fit the
+  context of its request, and drops them. A run of any other case takes steps
+  of its own, and a summary of its results, or the lines of its session, stands
+  for the line. Every run must leave the live
   bytes at the baseline, 0 bytes above it, end with the result kind of its
   case and publish a line, the same line as the first run of its case. The
   program prints nothing before the last run, since the first print keeps a
@@ -1922,7 +1924,8 @@ names, and an `error-at` line writes the frames as its location.
 - **Implemented here.** `at_operand` and `in_operand` in
   `src/command/operands.rs`, the operations in `src/command/dispatch.rs`,
   `src/command/multivariate.rs`, `src/command/numerical.rs` and
-  `src/command/session.rs`, and the location in `src/command/line.rs`; the
+  `src/command/session.rs`, the reading of a `binding` in
+  `src/command/bindings.rs`, and the location in `src/command/line.rs`; the
   frames themselves in the
   [errors](../errors/contract.md#cause-frames).
 - **Evidence.** `the_entry_frame_names_the_operation_and_the_operand`;
@@ -2107,8 +2110,9 @@ $d$ nested frames.
   `random_sessions_do_not_panic` of `src/session/tests.rs`, 256 sessions of 40
   requests each from fixed seeds, with the four session operations, in which
   `session-set` enters every nested category; each error
-  is also written under `Context::new(Limits::new(), CancelFlag::new())`, and
-  a failing request is reported with its index and the seed.
+  is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
+  a failing request is reported with its index and the seed, and a panic in one
+  of the random sessions with the index and the seed of that session.
 
 ### CMD-R17
 
@@ -2195,8 +2199,9 @@ baseline.
    by kind and limit, never by text, and one negative case of a corrupted
    expectation.
 6. **Names of the crate root.** One positive and one negative case.
-7. **Allocation.** 100 runs of every case of `vectors/r02.tsv` and of the
-   request with an operand table under the counting allocator.
+7. **Allocation.** 100 runs of every case of `vectors/r02.tsv`, of the
+   request with an operand table and of the number-field, numerical,
+   value-model and session cases under the counting allocator.
 8. **Host fixtures and random requests.** One test for each of the four
    fixtures planned for krepi's worker, and 10,000 random requests from a
    fixed seed in four categories of fixed counts, each error with its
