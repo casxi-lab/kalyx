@@ -443,17 +443,20 @@ private theorem erasedPoly_checkClassFits_mono {W W' : WireLimits} (hW : WireLe 
     cases emb <;> (dsimp only [ErasedPoly.checkClassFits, Option.bind]; check_mono hW hF)
   | _ => dsimp only [ErasedPoly.checkClassFits]; check_mono hW hF
 
-private theorem checkClassFits_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
-    (v : Part1Value) : v.checkClassFits M W = none -> v.checkClassFits M W' = none := by
+public theorem checkFields_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
+    (v : Part1Value) : v.checkFields M W = none -> v.checkFields M W' = none := by
   have hF := fields_mono hW
-  refine firstExceeded_cons_mono ?_
-    (firstExceeded_cons_mono (exceeds_mono _ hW.limits.depth _) id)
   cases v with
   | polynomial p => exact erasedPoly_checkClassFits_mono hW p
   | algebraic fl _ => cases fl <;> (dsimp only [Part1Value.checkFields]; check_mono hW hF)
   | _ => dsimp only [Part1Value.checkFields]; check_mono hW hF
 
-private theorem checkRecheck_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L')
+private theorem checkClassFits_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
+    (v : Part1Value) : v.checkClassFits M W = none -> v.checkClassFits M W' = none :=
+  firstExceeded_cons_mono (checkFields_mono M hW v)
+    (firstExceeded_cons_mono (exceeds_mono _ hW.limits.depth _) id)
+
+public theorem checkRecheck_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L')
     (v : Part1Value) : v.checkRecheck M L = none -> v.checkRecheck M L' = none := by
   unfold Part1Value.checkRecheck
   cases v.revalItem with
