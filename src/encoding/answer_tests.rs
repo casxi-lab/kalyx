@@ -447,8 +447,11 @@ fn complex_list(entries: &[(u64, Vec<u8>)]) -> Vec<u8> {
     message(&[0x12], &fields)
 }
 
-/// A polynomial with these `(degree, coefficient)` pairs.
-fn terms(pairs: &[(u64, i64)]) -> Vec<u8> {
+/// The degrees of the terms of a polynomial, each with its coefficient.
+type Pairs<'a> = &'a [(u64, i64)];
+
+/// A polynomial with these terms.
+fn terms(pairs: Pairs<'_>) -> Vec<u8> {
     let mut bytes = uint(pairs.len() as u64);
     for (degree, coefficient) in pairs {
         bytes.extend(uint(*degree));
@@ -1255,7 +1258,7 @@ fn a_factorization_opens_all_frames_of_the_default_limits_on_a_two_mebibyte_stac
 /// Partial fractions in `x` with the polynomial part 0, these powers, numerators
 /// and bases, and these conditions.
 fn fraction_list(
-    fractions: &[(u64, &[(u64, i64)], &[(u64, i64)])],
+    fractions: &[(u64, Pairs<'_>, Pairs<'_>)],
     conditions: &[&[(u64, i64)]],
 ) -> Vec<u8> {
     let mut fields = vec![name("x"), terms(&[]), uint(fractions.len() as u64)];
@@ -1514,7 +1517,7 @@ fn rings_with_different_orders_have_different_encodings() {
 
 /// A list of real roots in `x` with these multiplicities, endpoints and, unless
 /// these are equal, polynomials.
-fn real_list(entries: &[(u64, &str, &str, &[(u64, i64)])]) -> Vec<u8> {
+fn real_list(entries: &[(u64, &str, &str, Pairs<'_>)]) -> Vec<u8> {
     let mut fields = vec![name("x"), uint(entries.len() as u64)];
     for (multiplicity, lower, upper, polynomial) in entries {
         fields.push(uint(*multiplicity));

@@ -465,7 +465,7 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     let context = &mut default_context();
     let extension = KindDescriptor::extension("test-extension", 0x60, false).unwrap();
     let number = number(1, 2);
-    let list = List::from_values(&[number.clone()], context).unwrap();
+    let list = List::from_values(std::slice::from_ref(&number), context).unwrap();
     for value in [
         Value::from_atom(extension, Truth::True, context).unwrap(),
         Value::from_text(Text::new("text", context).unwrap(), context).unwrap(),

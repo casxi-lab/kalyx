@@ -495,6 +495,9 @@ impl ComplexRoots {
     }
 }
 
+/// A polynomial and its multiplicity.
+type ListedFactor = (Polynomial<Rationals>, u64);
+
 /// The different polynomials of `entries` in the canonical order, each with the
 /// multiplicity of its first entry, or `None` when their degrees do not add up
 /// to the number of the entries or one of them is reducible.
@@ -502,7 +505,7 @@ fn listed_factors(
     ring: &PolynomialRing<Rationals>,
     entries: &[(u64, RootIdentity)],
     context: &mut Context,
-) -> Result<Option<Vec<(Polynomial<Rationals>, u64)>>> {
+) -> Result<Option<Vec<ListedFactor>>> {
     let mut different: Vec<&(u64, RootIdentity)> = Vec::new();
     let mut roots = 0_u64;
     for entry in entries {
@@ -521,7 +524,7 @@ fn listed_factors(
     if roots != entries.len() as u64 {
         return Ok(None);
     }
-    let mut factors: Vec<(Polynomial<Rationals>, u64)> = Vec::with_capacity(different.len());
+    let mut factors: Vec<ListedFactor> = Vec::with_capacity(different.len());
     for (multiplicity, identity) in different {
         let polynomial = if identity.degree() < 2 {
             ring.sparse_polynomial(&identity.degrees, &identity.coefficients, context)?
