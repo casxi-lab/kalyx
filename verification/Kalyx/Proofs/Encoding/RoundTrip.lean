@@ -8,18 +8,20 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding Part 1: round-trip, over-limit, and soundness proofs
 
-Proves, for the readers below `decodeErasedPoly` and `readFields`:
-* `< 256` byte bounds of polynomial terms and minimal polynomials;
+Proves, for the readers of polynomials, minimal polynomials and scope entries:
 * `DecFitsOrLimit` combinators and exact round-trip / over-limit laws;
 * unique-spelling soundness;
 * that none of them reports `unverified`.
+
+It also proves that `encode` writes only bytes `< 256`.
+`Kalyx.Proofs.Encoding.Fields` continues with the readers of the other kinds and
+with whole values.
 -/
 
 namespace Kalyx.Proofs.Encoding.RoundTrip
 
 open Kalyx.Spec.Fields (LimitField Storage)
-open Kalyx.Spec.Value (BaseScalarRing Limits MathState Truth ValueKind isFiniteBinary64Bits
-  storageAdd storageZero stringLt compareString)
+open Kalyx.Spec.Value (BaseScalarRing Limits storageAdd storageZero stringLt compareString)
 open Kalyx.Spec.Encoding
 open Kalyx.Proofs.Encoding.Primitives
 open Kalyx.Proofs.Encoding.Values
@@ -123,6 +125,69 @@ private theorem singleton_lt_256 {x : Byte} (hx : x < 256) (c : Byte) (hc : List
     c < 256 := by
   cases hc with | head => exact hx | tail _ h => cases h
 
+private theorem cons_lt_256 {x : Byte} {xs : List Byte} (hx : x < 256)
+    (hxs : forall c, List.Mem c xs -> c < 256) (b : Byte) (hb : List.Mem b (x :: xs)) :
+    b < 256 := by
+  cases hb with | head => exact hx | tail _ h => exact hxs b h
+
+/-- Splits an encoding into its fields and bounds the bytes of each field. -/
+local macro "byte_bounds" : tactic => `(tactic|
+  repeat' with_reducible first
+    | exact encodeNat_lt_256 _
+    | exact encodeInt_lt_256 _
+    | exact encodeFraction_lt_256 _
+    | exact encodeIdent_lt_256 _
+    | exact encodeByteSeq_lt_256 _
+    | exact encodeU64BE_lt_256 _
+    | exact encodeAlgMinPoly_lt_256 _
+    | exact encodePolyTerms_lt_256 _ encodeNat_lt_256 _
+    | exact encodePolyTerms_lt_256 _ encodeInt_lt_256 _
+    | exact encodePolyTerms_lt_256 _ encodeFraction_lt_256 _
+    | refine mem_append_lt ?_ ?_
+    | refine singleton_lt_256 ?_
+    | refine cons_lt_256 ?_ ?_)
+
+private theorem encodeErasedPoly_lt_256 (p : ErasedPoly) :
+    forall b, List.Mem b (encodeErasedPoly p) -> b < 256 := by
+  cases p with
+  | numberField mp emb v ts _ =>
+    have hc := encodePolyTerms_lt_256 encodeNfCoeff
+      (fun c => encodePolyTerms_lt_256 encodeFraction encodeFraction_lt_256 c.terms) ts
+    unfold encodeErasedPoly encodeEmbedding
+    cases emb <;> (dsimp only; byte_bounds) <;> first | exact hc | decide
+  | _ => unfold encodeErasedPoly; byte_bounds; decide
+
+private theorem encodeScopeEntries_lt_256 (es : List (Prod Ident PropertyMask)) :
+    forall b, List.Mem b (encodeScopeEntries es) -> b < 256 := by
+  refine mem_append_lt (encodeNat_lt_256 es.length) (fun c hc => ?_)
+  obtain ⟨e, _, he⟩ := List.mem_flatMap.mp hc
+  have hm : forall m, List.Mem m propertyMasks -> m < 256 := by decide
+  exact mem_append_lt (encodeIdent_lt_256 e.1)
+    (singleton_lt_256 (hm _ (List.contains_iff_mem.mp e.2.valid))) c he
+
+private theorem encodeBody_lt_256 (v : Part1Value) :
+    forall b, List.Mem b (encodeBody v) -> b < 256 := by
+  refine cons_lt_256 (part1Value_tag_lt_256 v) ?_
+  cases v with
+  | polynomial p => exact encodeErasedPoly_lt_256 p
+  | assumptionScope es _ => exact encodeScopeEntries_lt_256 es
+  | constant c => cases c <;> (dsimp only; byte_bounds) <;> decide
+  | truth t => cases t <;> (dsimp only; byte_bounds) <;> decide
+  | evidence e => cases e <;> (dsimp only; byte_bounds) <;> decide
+  | query t e bs => cases t <;> cases e <;> (dsimp only; byte_bounds) <;> decide
+  | relation c bs => cases c <;> (dsimp only; byte_bounds) <;> decide
+  | precision bits _ mode => cases mode <;> (dsimp only; byte_bounds) <;> decide
+  | roundedReal _ mode _ _ r => cases mode <;> cases r <;> (dsimp only; byte_bounds) <;> decide
+  | realBall _ _ _ g _ _ _ _ _ m =>
+    dsimp only; byte_bounds; { cases g <;> decide }; { cases m <;> decide }
+  | complexBall _ _ _ _ _ _ g _ _ _ _ _ _ m =>
+    dsimp only; byte_bounds; { cases g <;> decide }; { cases m <;> decide }
+  | _ => dsimp only; byte_bounds
+
+public theorem encode_lt_256 (v : Part1Value) (b : Byte) (hb : List.Mem b (encode v)) :
+    b < 256 :=
+  cons_lt_256 (by decide) (encodeBody_lt_256 v.canonicalize) b hb
+
 /-! ## Sub-decoder step-cost helpers -/
 
 private def polyTermsStepCost {C : Type} (len : Nat) (costC : C -> Storage) :
@@ -154,28 +219,6 @@ private theorem polyTermsStepCost_none_eq {C : Type} (len : Nat) (costC : C -> S
       polyTermsStepCost, joinCost, storageAdd_zero_right, polyTermsCost]
     rw [polyTermsStepCost_some_eq len costC t.1 rest]
 
-private def algLowerStepCost : List (Prod Nat RawFraction) -> Storage
-  | [] => storageZero
-  | t :: ts =>
-    storageAdd (storageAdd (polyTermCost 1 (ratCost t.2) t.1) (Storage.mk 1 4))
-      (algLowerStepCost ts)
-
-private theorem algLowerStepCost_eq (ts : List (Prod Nat RawFraction)) :
-    algLowerStepCost ts =
-      ts.foldl (fun acc t =>
-        storageAdd acc (storageAdd (polyTermCost 1 (ratCost t.2) t.1) (Storage.mk 1 4)))
-        storageZero := by
-  induction ts with
-  | nil => rfl
-  | cons t rest ih =>
-    simp only [algLowerStepCost, List.foldl_cons, storageAdd_zero_left]
-    rw [foldl_storageAdd_shift, ih]
-
-private def scopeEntriesStepCost : List (Prod Ident (List UInt8)) -> Storage
-  | [] => storageZero
-  | e :: es =>
-    storageAdd (Storage.mk 1 (8 + e.1.bytes.length + e.2.length)) (scopeEntriesStepCost es)
-
 private theorem degreeAbove_of_prev {C : Type} {prev : Option Nat} {t : Prod Nat C}
     (h : forall p, prev = some p -> p < t.1) : degreeAbove prev t.1 = true := by
   cases prev with | none => rfl | some p => simp [degreeAbove, h p rfl]
@@ -187,6 +230,16 @@ private theorem identAbove_of_prev {prev : Option Ident} {x : Ident}
   | some p => simp [identAbove, show compareString p.name x.name = .lt from h p rfl]
 
 /-! ## Sub-decoder `DecFitsOrLimit` and soundness theorems -/
+
+public theorem within_fitsOrLimit (o : Option LimitField) :
+    DecFitsOrLimit (within o) (o = none) () := by
+  cases o with
+  | none => exact decFitsOrLimit_congr (by simp) (decFitsOrLimit_ok ())
+  | some f => exact And.intro (fun h => by cases h) (fun _ => Exists.intro f rfl)
+
+public theorem within_ok_iff (o : Option LimitField) (u : Unit) :
+    within o = .ok u <-> o = none := by
+  cases o <;> simp [within]
 
 private theorem decodePolyTerms_fitsOrLimit {C : Type} (L : Limits) (len : Nat)
     (encC : C -> List Byte) (decC : Nat -> List Byte -> Dec (Prod C (List Byte)))
@@ -344,6 +397,68 @@ private theorem decodeNfTerms_sound (L : Limits) (deg : Nat) :
       | head => exact And.intro hpds.1 (And.intro hneed.2 (And.intro (hpfs.2.2.1 rfl) (And.intro hpfs.1 hpfs.2.1)))
       | tail _ htl => exact ih.2.1 u htl) ?_)
     simp only [List.flatMap_cons, List.append_assoc]; rw [<- ih.2.2, <- hpfs.2.2.2]; exact hpds.2
+
+public theorem decodeAlgMinPoly_fitsOrLimit (L : Limits) (field : LimitField) (cap : Nat)
+    (p : AlgMinPoly) (hcan : p.Canonical) (rest : List Byte) :
+    DecFitsOrLimit (decodeAlgMinPoly L field cap (encodeAlgMinPoly p ++ rest))
+      (checkAlgMinPolyFits L p = none /\ p.lower.length <= cap) (p, rest) := by
+  unfold decodeAlgMinPoly encodeAlgMinPoly encodePolyTerms
+  rw [List.append_assoc, List.append_assoc, checkAlgMinPolyFits_eq_none_iff]
+  refine decFitsOrLimit_congr ?_
+    (decFitsOrLimit_bind (readSize_fitsOrLimit .exponent L.maxExponent p.deg _) (fun _ => by
+      simp only [p.deg_pos, dite_true]
+      exact decFitsOrLimit_bind (readSize_fitsOrLimit field cap p.lower.length _) (fun _ =>
+        decFitsOrLimit_bind (decodeNfTerms_fitsOrLimit L p.deg none p.lower rest
+          p.sorted (fun _ h => by cases h) p.belowDeg hcan) (fun _ => by
+          split
+          { split
+            { cases p; exact decFitsOrLimit_ok _ }
+            { exact absurd p.belowDeg (by assumption) } }
+          { exact absurd p.sorted (by assumption) }))))
+  exact Iff.intro (fun h => And.intro (And.intro h.1 h.2.2.1) h.2.1)
+    (fun h => And.intro h.1.1 (And.intro h.2 (And.intro h.1.2 trivial)))
+
+public theorem decodeAlgMinPoly_sound (L : Limits) (field : LimitField) (cap : Nat)
+    (bs : List Byte) (p : AlgMinPoly) (rest : List Byte)
+    (h : decodeAlgMinPoly L field cap bs = .ok (p, rest)) :
+    p.Canonical /\ checkAlgMinPolyFits L p = none /\ bs = encodeAlgMinPoly p ++ rest := by
+  unfold decodeAlgMinPoly at h
+  obtain ⟨pdeg, h1, h⟩ := (bind_eq_ok_iff _ _ _).mp h
+  split at h <;> [skip; cases h]
+  obtain ⟨pn, h2, h⟩ := (bind_eq_ok_iff _ _ _).mp h
+  obtain ⟨q, h3, h⟩ := (bind_eq_ok_iff _ _ _).mp h
+  split at h <;> [split at h <;> [skip; cases h]; cases h]
+  have hdeg := readSize_sound .exponent L.maxExponent pdeg.1 bs pdeg.2 h1
+  have hlen := readSize_sound field cap pn.1 pdeg.2 pn.2 h2
+  have hts := decodeNfTerms_sound L pdeg.1 none pn.1 pn.2 q.1 q.2 h3
+  cases h
+  refine And.intro (fun t ht => (hts.2.1 t ht).2.2.imp_right And.left) (And.intro ?_ ?_)
+  { rw [checkAlgMinPolyFits_eq_none_iff]
+    exact And.intro hdeg.1 (fun t ht => And.intro (hts.2.1 t ht).1 (hts.2.1 t ht).2.2.2.2) }
+  { unfold encodeAlgMinPoly encodePolyTerms
+    rw [List.append_assoc, List.append_assoc, <- hts.2.2, hts.1, <- hlen.2]; exact hdeg.2 }
+
+private theorem decodeEmbedding_fitsOrLimit (L : Limits) (e : Option Nat) (rest : List Byte) :
+    DecFitsOrLimit (decodeEmbedding L (encodeEmbedding e ++ rest))
+      (e.bind (exceeds .exponent L.maxExponent) = none) (e, rest) := by
+  cases e with
+  | none => exact decFitsOrLimit_congr (by simp) (decFitsOrLimit_ok (none, rest))
+  | some k =>
+    exact decFitsOrLimit_congr (exceeds_eq_none_iff .exponent L.maxExponent k).symm
+      (decFitsOrLimit_map (fun p : Prod Nat (List Byte) => (some p.1, p.2))
+        (readSize_fitsOrLimit .exponent L.maxExponent k rest))
+
+private theorem decodeEmbedding_sound (L : Limits) (bs : List Byte) (e : Option Nat)
+    (rest : List Byte) (h : decodeEmbedding L bs = .ok (e, rest)) :
+    e.bind (exceeds .exponent L.maxExponent) = none /\ bs = encodeEmbedding e ++ rest := by
+  unfold decodeEmbedding at h
+  split at h
+  { cases h; exact And.intro rfl rfl }
+  { obtain ⟨p, hp, he⟩ := (map_eq_ok_iff _ _ _).mp h
+    cases he
+    have hs := readSize_sound .exponent L.maxExponent p.1 _ p.2 hp
+    exact And.intro ((exceeds_eq_none_iff _ _ _).mpr hs.1) (congrArg (List.cons 0x01) hs.2) }
+  { cases h }
 
 private theorem decodeNfCoeff_fitsOrLimit (L : Limits) (nodeLimit deg : Nat) (c : NfCoeff deg)
     (hcan : c.Canonical) (hne : Ne c.terms []) (rest : List Byte) :
@@ -507,119 +622,11 @@ private theorem decodeModCoeff_sound (B m r : Nat) (bs rest : List Byte)
   have heq := h2.2; simp only [Except.ok.injEq, Prod.mk.injEq] at heq
   rw [<- heq.1, <- heq.2]; exact And.intro hneed (And.intro hps.1 hps.2)
 
-private theorem decodeModRing_fitsOrLimit (L : Limits) (b : Storage) (m : Nat) (hm : 2 <= m)
-    (v : Ident) (ts : List (Prod Nat Nat)) (hpw : ts.Pairwise fun a b => a.1 < b.1)
-    (hcan : forall t, List.Mem t ts -> 0 < t.2 /\ t.2 < m) (rest : List Byte)
-    (ctor : forall m' : Nat, 2 <= m' -> Ident -> (l : List (Prod Nat Nat)) ->
-      l.Pairwise (fun a b => a.1 < b.1) -> ErasedPoly) :
-    DecFitsOrLimit
-      ((readNatBits L.maxIntegerBits (encodeNat m ++ (encodeIdent v ++ (encodePolyTerms encodeNat ts ++ rest)))).bind fun pm =>
-        if hpm : 2 <= pm.1 then
-          (charge (Storage.mk 1 (natBytes pm.1)) b).bind fun b0 =>
-            (decodePolyTail L (fun _ => decodeModCoeff L.maxIntegerBits pm.1)
-              (fun r => Storage.mk 1 (natBytes r)) b0 pm.2).map fun q =>
-              (ctor pm.1 hpm q.1.1 q.1.2.1 q.1.2.2, q.2)
-        else .error .invalid)
-      ((if L.maxIntegerBits < m.size then some .integerBits
-        else if L.maxInputBytes < v.bytes.length then some .inputBytes
-        else firstLimitFailure (fun t =>
-          if L.maxExponent < t.1 then some .exponent
-          else if L.maxIntegerBits < t.2.size then some .integerBits else none) ts) = none /\
-        BudgetLe (storageAdd (Storage.mk 1 (natBytes m))
-          (storageAdd (polyTermsCost v.bytes.length (fun r => Storage.mk 1 (natBytes r)) ts)
-            (nameCost v.bytes.length ts))) b)
-      (ctor m hm v ts hpw,
-        storageSub b (storageAdd (Storage.mk 1 (natBytes m))
-          (storageAdd (polyTermsCost v.bytes.length (fun r => Storage.mk 1 (natBytes r)) ts)
-            (nameCost v.bytes.length ts))), rest) := by
-  rw [<- storageSub_sub]
-  refine decFitsOrLimit_congr ?_
-    (decFitsOrLimit_bind (readNatBits_fitsOrLimit L.maxIntegerBits m _) (fun _ => by
-      simp only [hm, dite_true]
-      exact decFitsOrLimit_bind (charge_fitsOrLimit (Storage.mk 1 (natBytes m)) b) (fun _ =>
-        decFitsOrLimit_map (fun q => (ctor m hm q.1.1 q.1.2.1 q.1.2.2, q.2))
-          (decodePolyTail_fitsOrLimit L encodeNat (fun _ => decodeModCoeff L.maxIntegerBits m)
-            (fun r => Storage.mk 1 (natBytes r)) (fun r => And.intro (Nat.le_refl 1) (by simp [natBytes]))
-            (fun r => r.size <= L.maxIntegerBits) (fun r => 0 < r /\ r < m) (fun _ => 0)
-            (fun _ => Nat.zero_le _)
-            (fun r _ rem hok => decFitsOrLimit_congr (by simp)
-              (decodeModCoeff_fitsOrLimit L.maxIntegerBits m r hok rem))
-            v ts hpw hcan (storageSub b (Storage.mk 1 (natBytes m))) rest))))
-  constructor
-  { intro h
-    refine And.intro ?_ ((budgetLe_sub_iff h.2.1).mp h.2.2.2)
-    have hnm : Not (L.maxIntegerBits < m.size) := Nat.not_lt.mpr h.1
-    have hnv : Not (L.maxInputBytes < v.bytes.length) := Nat.not_lt.mpr h.2.2.1.1
-    simp only [hnm, hnv, ite_false, firstLimitFailure_eq_none_iff]
-    intro t ht; have hti := h.2.2.1.2 t ht
-    simp [Nat.not_lt.mpr hti.1, Nat.not_lt.mpr hti.2] }
-  { intro h
-    have h1c := budgetLe_trans (budgetLe_add_left (Storage.mk 1 (natBytes m)) _) h.2
-    have h2c := (budgetLe_sub_iff h1c).mpr h.2
-    by_cases hm1 : L.maxIntegerBits < m.size
-    { simp [hm1] at h }
-    { by_cases hv : L.maxInputBytes < v.bytes.length
-      { simp [hm1, hv] at h }
-      { simp only [hm1, hv, ite_false, firstLimitFailure_eq_none_iff] at h
-        refine And.intro (Nat.not_lt.mp hm1) (And.intro h1c (And.intro (And.intro (Nat.not_lt.mp hv) (fun t ht => ?_)) h2c))
-        have hti := h.1 t ht
-        by_cases hd : L.maxExponent < t.1
-        { simp [hd] at hti }
-        { by_cases hr : L.maxIntegerBits < t.2.size
-          { simp [hd, hr] at hti }
-          { exact And.intro (Nat.not_lt.mp hd) (Nat.not_lt.mp hr) } } } } }
-
 private theorem readBaseRing (r : BaseScalarRing) (xs : List Byte) :
     readEnumByte decodeBaseRingByte (baseRingByte r :: xs) = .ok (r, xs) := by
   cases r <;> rfl
 
-private theorem ok_bind {A B : Type} (a : A) (f : A -> Dec B) :
-    (Except.ok a : Dec A).bind f = f a := rfl
-
-private theorem decodeSimpleRing_fitsOrLimit {C : Type} (L : Limits) (b : Storage)
-    (encC : C -> List Byte) (decC : List Byte -> Dec (Prod C (List Byte)))
-    (costC : C -> Storage) (hcostPos : forall c, 1 <= (costC c).nodes /\ 4 <= (costC c).bytes)
-    (fitsC okC : C -> Prop)
-    (hdecC : forall c rem, okC c -> DecFitsOrLimit (decC (encC c ++ rem)) (fitsC c) (c, rem))
-    (v : Ident) (ts : List (Prod Nat C)) (hpw : ts.Pairwise fun a b => a.1 < b.1)
-    (hcan : forall t, List.Mem t ts -> okC t.2) (rest : List Byte)
-    (ctor : Ident -> (l : List (Prod Nat C)) -> l.Pairwise (fun a b => a.1 < b.1) -> ErasedPoly) :
-    DecFitsOrLimit
-      ((charge (Storage.mk 1 4) b).bind fun b0 =>
-        (decodePolyTail L (fun _ => decC) costC b0 (encodeIdent v ++ (encodePolyTerms encC ts ++ rest))).map fun q =>
-          (ctor q.1.1 q.1.2.1 q.1.2.2, q.2))
-      ((v.bytes.length <= L.maxInputBytes /\
-        forall t, List.Mem t ts -> t.1 <= L.maxExponent /\ fitsC t.2) /\
-        BudgetLe (storageAdd (Storage.mk 1 4)
-          (storageAdd (polyTermsCost v.bytes.length costC ts) (nameCost v.bytes.length ts))) b)
-      (ctor v ts hpw,
-        storageSub b (storageAdd (Storage.mk 1 4)
-          (storageAdd (polyTermsCost v.bytes.length costC ts) (nameCost v.bytes.length ts))), rest) := by
-  have h1 := charge_fitsOrLimit (Storage.mk 1 4) b
-  have h2 := decodePolyTail_fitsOrLimit L encC (fun _ => decC) costC hcostPos fitsC okC
-    (fun _ => 0) (fun _ => Nat.zero_le _)
-    (fun c _ rem hok => decFitsOrLimit_congr (Iff.intro (fun h => And.intro h (Nat.zero_le _)) And.left) (hdecC c rem hok))
-    v ts hpw hcan (storageSub b (Storage.mk 1 4)) rest
-  constructor
-  { intro h
-    have h1c := budgetLe_trans (budgetLe_add_left (Storage.mk 1 4) _) h.2
-    rw [h1.1 h1c, ok_bind, h2.1 (And.intro h.1 ((budgetLe_sub_iff h1c).mpr h.2))]
-    simp only [Except.map, storageSub_sub] }
-  { intro hnf
-    by_cases c1 : BudgetLe (Storage.mk 1 4) b
-    { rw [h1.1 c1, ok_bind]
-      have nc2 : Not ((v.bytes.length <= L.maxInputBytes /\
-          forall t, List.Mem t ts -> t.1 <= L.maxExponent /\ fitsC t.2) /\
-          BudgetLe (storageAdd (polyTermsCost v.bytes.length costC ts) (nameCost v.bytes.length ts))
-            (storageSub b (Storage.mk 1 4))) := fun c2 => hnf (And.intro c2.1 ((budgetLe_sub_iff c1).mp c2.2))
-      cases h2.2 nc2 with | intro f hf => rw [hf]; exact Exists.intro f rfl }
-    { cases h1.2 c1 with | intro f hf => rw [hf]; exact Exists.intro f rfl } }
-
-/-! ## Tag dispatch and enum reader helpers -/
-
-private theorem ite_nat_f {A : Type} {m n : Nat} [Decidable (m = n)] {a b : A} (h : Not (m = n)) : (if m = n then a else b) = b := by simp [h]
-
-private theorem readEnumByte_eq_ok {E : Type} (dec : Byte -> Dec E) (bs : List Byte)
+public theorem readEnumByte_eq_ok {E : Type} (dec : Byte -> Dec E) (bs : List Byte)
     (e : E) (rest : List Byte) (h : readEnumByte dec bs = .ok (e, rest)) :
     exists b, bs = b :: rest /\ dec b = .ok e := by
   cases bs with
@@ -630,20 +637,315 @@ private theorem readEnumByte_eq_ok {E : Type} (dec : Byte -> Dec E) (bs : List B
     have h1 := he.2; simp only [Prod.mk.injEq] at h1
     rw [<- h1.1, <- h1.2]; exact Exists.intro b (And.intro rfl he.1)
 
+public theorem ok_bind {A B : Type} (a : A) (f : A -> Dec B) :
+    (Except.ok a : Dec A).bind f = f a := rfl
+
+/-! ## Erased polynomials: one coefficient codec for each ring -/
+
+/-- What the polynomial readers ask of a coefficient codec: every coefficient costs
+at least `(1, 4)` and as many nodes as its reader needs, a coefficient with `okC` reads
+back or exceeds a limit, and a coefficient that was read has `okC`, `fitsC` and one
+spelling. -/
+private structure CoeffCodec {C : Type} (encC : C -> List Byte)
+    (decC : Nat -> List Byte -> Dec (Prod C (List Byte))) (costC : C -> Storage)
+    (okC fitsC : C -> Prop) (needNodes : C -> Nat) : Prop where
+  cost_pos : forall c, 1 <= (costC c).nodes /\ 4 <= (costC c).bytes
+  need_le : forall c, needNodes c <= (costC c).nodes
+  reads : forall c n rem, okC c ->
+    DecFitsOrLimit (decC n (encC c ++ rem)) (fitsC c /\ needNodes c <= n) (c, rem)
+  sound : forall n c bs rem, decC n bs = .ok (c, rem) -> okC c /\ fitsC c /\ bs = encC c ++ rem
+
+private theorem fractionCodec (B : Nat) :
+    CoeffCodec encodeFraction (fun _ => decodeFraction B true) ratCost
+      (fun f => Ne f.num 0 /\ f.Reduced) (FractionFits B) (fun _ => 0) where
+  cost_pos f := And.intro (Nat.le_refl 1) (ratBytes_ge_four f)
+  need_le _ := Nat.zero_le _
+  reads f _ rem h := decFitsOrLimit_congr (by simp)
+    (decodeFraction_fitsOrLimit B true f h.2 (fun _ => h.1) rem)
+  sound _ f bs rem h :=
+    have hs := decodeFraction_sound B true f bs rem h
+    And.intro (And.intro (hs.2.2.1 rfl) hs.1) (And.intro hs.2.1 hs.2.2.2)
+
+private theorem intCodec (B : Nat) :
+    CoeffCodec encodeInt (fun _ => decodeInt B true) (fun z => Storage.mk 1 (intBytes z))
+      (fun z => Ne z 0) (fun z => z.natAbs.size <= B) (fun _ => 0) where
+  cost_pos _ := And.intro (Nat.le_refl 1) (Nat.le_add_left 4 _)
+  need_le _ := Nat.zero_le _
+  reads z _ rem h := decFitsOrLimit_congr (by simp)
+    (decodeInt_fitsOrLimit B true z (fun _ => h) rem)
+  sound _ z bs rem h :=
+    have hs := decodeInt_sound B true z bs rem h
+    And.intro (hs.2.1 rfl) (And.intro hs.1 hs.2.2)
+
+private theorem residueCodec (B m : Nat) :
+    CoeffCodec encodeNat (fun _ => decodeModCoeff B m) (fun r => Storage.mk 1 (natBytes r))
+      (fun r => 0 < r /\ r < m) (fun r => r.size <= B) (fun _ => 0) where
+  cost_pos _ := And.intro (Nat.le_refl 1) (Nat.le_add_left 4 _)
+  need_le _ := Nat.zero_le _
+  reads r _ rem h := decFitsOrLimit_congr (by simp) (decodeModCoeff_fitsOrLimit B m r h rem)
+  sound _ r bs rem h := decodeModCoeff_sound B m r bs rem h
+
+private theorem nfCodec (L : Limits) (deg : Nat) :
+    CoeffCodec encodeNfCoeff (fun n => decodeNfCoeff L n deg) nfCoeffCost
+      (fun c => c.Canonical /\ Ne c.terms [])
+      (fun c => forall u, List.Mem u c.terms ->
+        u.1 <= L.maxExponent /\ FractionFits L.maxIntegerBits u.2)
+      (fun c => c.terms.length) where
+  cost_pos c := And.intro (nfCoeffCost_bounds c).1 (nfCoeffCost_bounds c).2.1
+  need_le c := (nfCoeffCost_bounds c).2.2
+  reads c n rem h := decodeNfCoeff_fitsOrLimit L n deg c h.1 h.2 rem
+  sound n c bs rem h := decodeNfCoeff_sound L n deg c bs rem h
+
+/-- Reads back what follows the fields of a ring header: the cost `hdr` of the header is
+charged, then the variable and the terms are read. -/
+private theorem chargedTail_fitsOrLimit {C : Type} (L : Limits) {encC : C -> List Byte}
+    {decC : Nat -> List Byte -> Dec (Prod C (List Byte))} {costC : C -> Storage}
+    {okC fitsC : C -> Prop} {needNodes : C -> Nat}
+    (hc : CoeffCodec encC decC costC okC fitsC needNodes) (hdr b : Storage) (v : Ident)
+    (ts : List (Prod Nat C)) (hpw : ts.Pairwise fun a b => a.1 < b.1)
+    (hok : forall t, List.Mem t ts -> okC t.2) (rest : List Byte)
+    (ctor : Ident -> (l : List (Prod Nat C)) -> l.Pairwise (fun a b => a.1 < b.1) -> ErasedPoly) :
+    DecFitsOrLimit
+      ((charge hdr b).bind fun b0 =>
+        (decodePolyTail L decC costC b0 (encodeIdent v ++ (encodePolyTerms encC ts ++ rest))).map
+          fun q => (ctor q.1.1 q.1.2.1 q.1.2.2, q.2))
+      ((v.bytes.length <= L.maxInputBytes /\
+          forall t, List.Mem t ts -> t.1 <= L.maxExponent /\ fitsC t.2) /\
+        BudgetLe (storageAdd hdr (storageAdd (polyTermsCost v.bytes.length costC ts)
+          (nameCost v.bytes.length ts))) b)
+      (ctor v ts hpw,
+        storageSub b (storageAdd hdr (storageAdd (polyTermsCost v.bytes.length costC ts)
+          (nameCost v.bytes.length ts))), rest) := by
+  rw [<- storageSub_sub]
+  refine decFitsOrLimit_congr ?_ (decFitsOrLimit_bind (charge_fitsOrLimit hdr b) (fun _ =>
+    decFitsOrLimit_map _ (decodePolyTail_fitsOrLimit L encC decC costC hc.cost_pos fitsC okC
+      needNodes hc.need_le hc.reads v ts hpw hok (storageSub b hdr) rest)))
+  constructor
+  { intro h; exact And.intro h.2.1 ((budgetLe_sub_iff h.1).mp h.2.2) }
+  { intro h
+    have hh := budgetLe_trans (budgetLe_add_left hdr _) h.2
+    exact And.intro hh (And.intro h.1 ((budgetLe_sub_iff hh).mpr h.2)) }
+
+/-- The variable and terms that `chargedTail_fitsOrLimit` reads back are the only ones that
+the reader accepts. -/
+private theorem chargedTail_sound {C : Type} (L : Limits) {encC : C -> List Byte}
+    {decC : Nat -> List Byte -> Dec (Prod C (List Byte))} {costC : C -> Storage}
+    {okC fitsC : C -> Prop} {needNodes : C -> Nat}
+    (hc : CoeffCodec encC decC costC okC fitsC needNodes) (hdr b : Storage) (bs : List Byte)
+    (ctor : Ident -> (l : List (Prod Nat C)) -> l.Pairwise (fun a b => a.1 < b.1) -> ErasedPoly)
+    (p : ErasedPoly) (b' : Storage) (rest : List Byte)
+    (h : ((charge hdr b).bind fun b0 => (decodePolyTail L decC costC b0 bs).map
+      fun q => (ctor q.1.1 q.1.2.1 q.1.2.2, q.2)) = .ok (p, b', rest)) :
+    exists v ts hpw, p = ctor v ts hpw /\ (forall t, List.Mem t ts -> okC t.2) /\
+      (v.bytes.length <= L.maxInputBytes /\
+        forall t, List.Mem t ts -> t.1 <= L.maxExponent /\ fitsC t.2) /\
+      BudgetLe (storageAdd hdr (storageAdd (polyTermsCost v.bytes.length costC ts)
+        (nameCost v.bytes.length ts))) b /\
+      b' = storageSub b (storageAdd hdr (storageAdd (polyTermsCost v.bytes.length costC ts)
+        (nameCost v.bytes.length ts))) /\
+      bs = encodeIdent v ++ (encodePolyTerms encC ts ++ rest) := by
+  obtain ⟨b0, hb0, h⟩ := (bind_eq_ok_iff _ _ _).mp h
+  obtain ⟨hh, rfl⟩ := (charge_ok_iff hdr b b0).mp hb0
+  obtain ⟨⟨⟨v, ts, hpw⟩, b1, r⟩, hq, h⟩ := (map_eq_ok_iff _ _ _).mp h
+  cases h
+  have hs := decodePolyTail_sound L encC decC costC okC fitsC hc.sound _ bs v ⟨ts, hpw⟩ b' rest
+    hq
+  rw [storageSub_sub, budgetLe_sub_iff hh, List.append_assoc] at hs
+  exact ⟨v, ts, hpw, rfl, fun t ht => (hs.2.1 t ht).2.1,
+    ⟨hs.1, fun t ht => ⟨(hs.2.1 t ht).1, (hs.2.1 t ht).2.2⟩⟩, hs.2.2⟩
+
+private theorem charge_zero (b : Storage) : charge storageZero b = .ok b := by
+  rw [charge_of_le (And.intro (Nat.zero_le _) (Nat.zero_le _)), storageSub_zero]
+
+/-- Turns the class checks of a polynomial into the bounds that the readers check. -/
+local macro "class_bounds" : tactic => `(tactic| simp only [ErasedPoly.checkClassFits,
+  firstExceeded_cons, firstExceeded_nil, exceeds_eq_none_iff, firstLimitFailure_eq_none_iff,
+  checkFracFits_eq_none_iff, and_true])
+
+public theorem decodeErasedPoly_fitsOrLimit (M : Reval) (W : WireLimits) (b : Storage)
+    (p : ErasedPoly) (hcan : p.Canonical) (rest : List Byte) :
+    DecFitsOrLimit (decodeErasedPoly M W b (encodeErasedPoly p ++ rest))
+      (p.checkClassFits W = none /\
+        (Part1Value.polynomial p).checkRecheck M W.toLimits = none /\ BudgetLe p.cost b)
+      (p, storageSub b p.cost, rest) := by
+  unfold decodeErasedPoly encodeErasedPoly
+  cases p with
+  | rationals v ts hpw =>
+    simp only [List.cons_append, List.append_assoc, readBaseRing, ok_bind]
+    have h := chargedTail_fitsOrLimit W.fields (fractionCodec W.fields.maxIntegerBits) storageZero b
+      v ts hpw hcan rest .rationals
+    rw [charge_zero, ok_bind] at h
+    refine decFitsOrLimit_congr ?_ h
+    class_bounds
+    exact Iff.intro (fun h => And.intro h.1 (And.intro rfl h.2)) (fun h => And.intro h.1 h.2.2)
+  | primeField m hm v ts hpw =>
+    simp only [List.cons_append, List.append_assoc, readBaseRing, ok_bind]
+    refine decFitsOrLimit_congr ?_
+      (decFitsOrLimit_bind (readNatBits_fitsOrLimit W.primeBits m _) (fun _ => by
+        simp only [hm, dite_true]
+        exact decFitsOrLimit_bind (within_fitsOrLimit _) (fun _ =>
+          chargedTail_fitsOrLimit W.fields (residueCodec _ m) (Storage.mk 1 (natBytes m)) b v ts
+            hpw hcan rest (.primeField m hm))))
+    class_bounds
+    exact Iff.intro (fun h => And.intro (And.intro h.1 h.2.2.1) (And.intro h.2.1 h.2.2.2))
+      (fun h => And.intro h.1.1 (And.intro h.2.1 (And.intro h.1.2 h.2.2)))
+  | numberField mp emb v ts hpw =>
+    simp only [List.cons_append, List.append_assoc, readBaseRing, ok_bind]
+    refine decFitsOrLimit_congr ?_
+      (decFitsOrLimit_bind (decodeAlgMinPoly_fitsOrLimit W.fields .nodes b.nodes mp hcan.1 _)
+        (fun _ => decFitsOrLimit_bind (decodeEmbedding_fitsOrLimit W.fields emb _) (fun _ =>
+          decFitsOrLimit_bind (within_fitsOrLimit _) (fun _ =>
+            chargedTail_fitsOrLimit W.fields (nfCodec W.fields mp.deg) (fieldCost mp emb) b v ts
+              hpw hcan.2 rest (.numberField mp emb)))))
+    class_bounds
+    constructor
+    { intro h
+      exact And.intro (And.intro h.1.1 (And.intro h.2.1 h.2.2.2.1)) (And.intro h.2.2.1 h.2.2.2.2) }
+    { intro h
+      have hlen : mp.lower.length <= b.nodes := by
+        have hmp := (algMinPolyCost_bounds 1 mp).2.2
+        have hb := h.2.2.1
+        simp only [ErasedPoly.cost, ringHeaderCost, fieldCost, storageAdd] at hb
+        omega
+      exact And.intro (And.intro h.1.1 hlen)
+        (And.intro h.1.2.1 (And.intro h.2.1 (And.intro h.1.2.2 h.2.2))) }
+  | integers v ts hpw =>
+    simp only [List.cons_append, List.append_assoc, readBaseRing, ok_bind]
+    have h := chargedTail_fitsOrLimit W.fields (intCodec W.fields.maxIntegerBits) storageZero b
+      v ts hpw hcan rest .integers
+    rw [charge_zero, ok_bind] at h
+    refine decFitsOrLimit_congr ?_ h
+    class_bounds
+    exact Iff.intro (fun h => And.intro h.1 (And.intro rfl h.2)) (fun h => And.intro h.1 h.2.2)
+  | residueRing m hm v ts hpw =>
+    simp only [List.cons_append, List.append_assoc, readBaseRing, ok_bind]
+    refine decFitsOrLimit_congr ?_
+      (decFitsOrLimit_bind (readNatBits_fitsOrLimit W.fields.maxIntegerBits m _) (fun _ => by
+        simp only [hm, dite_true]
+        exact chargedTail_fitsOrLimit W.fields (residueCodec _ m) (Storage.mk 1 (natBytes m)) b v ts
+          hpw hcan rest (.residueRing m hm)))
+    class_bounds
+    exact Iff.intro (fun h => And.intro (And.intro h.1 h.2.1) (And.intro rfl h.2.2))
+      (fun h => And.intro h.1.1 (And.intro h.1.2 h.2.2))
+
+public theorem decodeErasedPoly_sound (M : Reval) (W : WireLimits) (b : Storage)
+    (bs : List Byte) (p : ErasedPoly) (b' : Storage) (rest : List Byte)
+    (h : decodeErasedPoly M W b bs = .ok (p, b', rest)) :
+    p.Canonical /\ p.checkClassFits W = none /\
+      (Part1Value.polynomial p).checkRecheck M W.toLimits = none /\
+      BudgetLe p.cost b /\ b' = storageSub b p.cost /\ bs = encodeErasedPoly p ++ rest := by
+  unfold decodeErasedPoly at h
+  obtain ⟨⟨r, bs1⟩, h1, hr⟩ := (bind_eq_ok_iff _ _ _).mp h
+  obtain ⟨rb, rfl, hrb⟩ := readEnumByte_eq_ok _ _ _ _ h1
+  cases decodeBaseRingByte_sound rb r hrb
+  cases r with
+  | rationals =>
+    obtain ⟨v, ts, hpw, rfl, hok, hfit, hb, rfl, rfl⟩ := chargedTail_sound W.fields
+      (fractionCodec _) storageZero b bs1 .rationals p b' rest (by rw [charge_zero]; exact hr)
+    refine ⟨hok, ?_, rfl, hb, rfl, by simp [encodeErasedPoly]⟩
+    class_bounds; exact hfit
+  | primeField =>
+    obtain ⟨⟨m, bs2⟩, h2, hm⟩ := (bind_eq_ok_iff _ _ _).mp hr
+    dsimp only at hm; split at hm <;> [skip; cases hm]
+    obtain ⟨_, h3, ht⟩ := (bind_eq_ok_iff _ _ _).mp hm
+    obtain ⟨v, ts, hpw, rfl, hok, hfit, hb, rfl, rfl⟩ := chargedTail_sound W.fields
+      (residueCodec _ m) (Storage.mk 1 (natBytes m)) b bs2
+      (.primeField m (by assumption)) p b' rest ht
+    obtain ⟨hsize, rfl⟩ := readNatBits_sound _ _ _ _ h2
+    refine ⟨hok, ?_, (within_ok_iff _ _).mp h3, hb, rfl, by simp [encodeErasedPoly]⟩
+    class_bounds; exact And.intro hsize hfit
+  | numberField =>
+    obtain ⟨⟨mp, bs2⟩, h2, hmp⟩ := (bind_eq_ok_iff _ _ _).mp hr
+    obtain ⟨⟨emb, bs3⟩, h3, hemb⟩ := (bind_eq_ok_iff _ _ _).mp hmp
+    obtain ⟨_, h4, ht⟩ := (bind_eq_ok_iff _ _ _).mp hemb
+    obtain ⟨v, ts, hpw, rfl, hok, hfit, hb, rfl, rfl⟩ := chargedTail_sound W.fields
+      (nfCodec W.fields mp.deg) (fieldCost mp emb) b bs3 (.numberField mp emb) p b' rest ht
+    obtain ⟨hindex, rfl⟩ := decodeEmbedding_sound _ _ _ _ h3
+    obtain ⟨hcan, hpoly, rfl⟩ := decodeAlgMinPoly_sound _ _ _ _ _ _ h2
+    refine ⟨And.intro hcan hok, ?_, (within_ok_iff _ _).mp h4, hb, rfl, ?_⟩
+    { class_bounds; exact And.intro hpoly (And.intro hindex hfit) }
+    { simp [encodeErasedPoly] }
+  | integers =>
+    obtain ⟨v, ts, hpw, rfl, hok, hfit, hb, rfl, rfl⟩ := chargedTail_sound W.fields
+      (intCodec _) storageZero b bs1 .integers p b' rest (by rw [charge_zero]; exact hr)
+    refine ⟨hok, ?_, rfl, hb, rfl, by simp [encodeErasedPoly]⟩
+    class_bounds; exact hfit
+  | residueRing =>
+    obtain ⟨⟨m, bs2⟩, h2, hm⟩ := (bind_eq_ok_iff _ _ _).mp hr
+    dsimp only at hm; split at hm <;> [skip; cases hm]
+    obtain ⟨v, ts, hpw, rfl, hok, hfit, hb, rfl, rfl⟩ := chargedTail_sound W.fields
+      (residueCodec _ m) (Storage.mk 1 (natBytes m)) b bs2
+      (.residueRing m (by assumption)) p b' rest hm
+    obtain ⟨hsize, rfl⟩ := readNatBits_sound _ _ _ _ h2
+    refine ⟨hok, ?_, rfl, hb, rfl, by simp [encodeErasedPoly]⟩
+    class_bounds; exact And.intro hsize hfit
+
+/-! ## Entries of an assumption scope -/
+
+private theorem readMask (m : PropertyMask) (rest : List Byte) :
+    readEnumByte PropertyMask.ofByte (m.bits :: rest) = .ok (m, rest) := by
+  simp only [readEnumByte, PropertyMask.ofByte, m.valid, dite_true, Except.map]
+
+private theorem propertyMask_ofByte_sound (b : Byte) (m : PropertyMask)
+    (h : PropertyMask.ofByte b = .ok m) : b = m.bits := by
+  unfold PropertyMask.ofByte at h; split at h <;> cases h; rfl
+
+public theorem decodeScopeEntries_fitsOrLimit (L : Limits) (prev : Option Ident)
+    (es : List (Prod Ident PropertyMask)) (rest : List Byte)
+    (hpw : es.Pairwise fun a b => stringLt a.1.name b.1.name)
+    (hprev : forall p, prev = some p -> forall e, List.Mem e es -> stringLt p.name e.1.name) :
+    DecFitsOrLimit
+      (decodeScopeEntries L prev es.length
+        ((es.flatMap fun e => encodeIdent e.1 ++ [e.2.bits]) ++ rest))
+      (forall e, List.Mem e es -> e.1.bytes.length <= L.maxInputBytes) (es, rest) := by
+  induction es generalizing prev with
+  | nil =>
+    exact decFitsOrLimit_congr (Iff.intro (fun _ _ hm => by cases hm) (fun _ => trivial))
+      (decFitsOrLimit_ok ([], rest))
+  | cons e es ih =>
+    unfold decodeScopeEntries
+    simp only [List.length_cons, List.flatMap_cons, List.append_assoc]
+    have hab := identAbove_of_prev (fun p hp => hprev p hp e (List.Mem.head _))
+    have hes := List.pairwise_cons.mp hpw
+    exact decFitsOrLimit_congr List.forall_mem_cons.symm
+      (decFitsOrLimit_bind (decodeIdent_fitsOrLimit .inputBytes L.maxInputBytes e.1 _) (fun _ =>
+        decFitsOrLimit_bind_true (need_pos hab .invalid)
+          (decFitsOrLimit_bind_true (readMask e.2 _)
+            (decFitsOrLimit_map (fun q => (e :: q.1, q.2))
+              (ih (some e.1) hes.2 (fun p hp u hu => by cases hp; exact hes.1 u hu))))))
+
+public theorem decodeScopeEntries_sound (L : Limits) (prev : Option Ident) (n : Nat)
+    (bs : List Byte) (es : List (Prod Ident PropertyMask)) (rest : List Byte)
+    (h : decodeScopeEntries L prev n bs = .ok (es, rest)) :
+    es.length = n /\ bs = (es.flatMap fun e => encodeIdent e.1 ++ [e.2.bits]) ++ rest := by
+  induction n generalizing prev bs es with
+  | zero => cases h; exact And.intro rfl rfl
+  | succ n ih =>
+    obtain ⟨⟨x, bs1⟩, h1, h2⟩ := (bind_eq_ok_iff _ _ _).mp h
+    obtain ⟨_, _, h3⟩ := (bind_eq_ok_iff _ _ _).mp h2
+    obtain ⟨⟨m, bs2⟩, h4, h5⟩ := (bind_eq_ok_iff _ _ _).mp h3
+    obtain ⟨⟨es', r⟩, h6, h7⟩ := (map_eq_ok_iff _ _ _).mp h5
+    cases h7
+    obtain ⟨hlen, rfl⟩ := ih _ _ _ h6
+    obtain ⟨mb, rfl, hmb⟩ := readEnumByte_eq_ok _ _ _ _ h4
+    cases propertyMask_ofByte_sound mb m hmb
+    obtain ⟨_, rfl⟩ := decodeIdent_sound _ _ _ _ _ h1
+    exact And.intro (congrArg Nat.succ hlen) (by simp)
+
 /-! ## No reader reports `unverified` -/
 
-private theorem decode_ne_unv_of_not_unv {A B : Type} {r : Dec A} {f : A -> Dec B}
+public theorem decode_ne_unv_of_not_unv {A B : Type} {r : Dec A} {f : A -> Dec B}
     (hr : Ne r (.error .unverified)) (hf : forall a, Ne (f a) (.error .unverified)) :
     Ne (r.bind f) (.error .unverified) := by
   cases r with
   | ok a => exact hf a
   | error _ => intro h; exact hr (by simp only [Except.bind, Except.error.injEq] at h; rw [h])
 
-private theorem map_ne_unv {A B : Type} (g : A -> B) {r : Dec A}
+public theorem map_ne_unv {A B : Type} (g : A -> B) {r : Dec A}
     (hr : Ne r (.error .unverified)) : Ne (r.map g) (.error .unverified) := by
   cases r with | ok _ => intro h; cases h | error _ => intro h; exact hr (by simp only [Except.map, Except.error.injEq] at h; rw [h])
 
-private theorem need_ne_unv (P : Prop) [Decidable P] {k : Rejection} (hk : Ne k .unverified) :
+public theorem need_ne_unv (P : Prop) [Decidable P] {k : Rejection} (hk : Ne k .unverified) :
     Ne (need P k) (.error .unverified) := by
   unfold need; split; (intro h; cases h); intro h; exact hk (by injection h)
 
@@ -663,7 +965,7 @@ private theorem readCapped_ne_unv (k : Rejection) (hk : Ne k .unverified) (cap :
     Ne (readCapped k cap bs) (.error .unverified) :=
   decode_ne_unv_of_not_unv (readDigits_ne_unv k hk cap bs) (fun _ => by split <;> (intro h; cases h))
 
-private theorem readSize_ne_unv (f : LimitField) (limit : Nat) (bs : List Byte) :
+public theorem readSize_ne_unv (f : LimitField) (limit : Nat) (bs : List Byte) :
     Ne (readSize f limit bs) (.error .unverified) :=
   decode_ne_unv_of_not_unv (readCapped_ne_unv _ (by intro h; cases h) _ bs)
     (fun _ => decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ => by intro h; cases h))
@@ -673,7 +975,7 @@ private theorem readNatBits_ne_unv (B : Nat) (bs : List Byte) :
   decode_ne_unv_of_not_unv (readCapped_ne_unv _ (by intro h; cases h) _ bs)
     (fun _ => decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ => by intro h; cases h))
 
-private theorem readBytes_ne_unv : forall (n : Nat) (bs : List Byte), Ne (readBytes n bs) (.error .unverified)
+public theorem readBytes_ne_unv : forall (n : Nat) (bs : List Byte), Ne (readBytes n bs) (.error .unverified)
   | 0, _ => by intro h; cases h
   | _ + 1, [] => by intro h; cases h
   | n + 1, b :: rest => by unfold readBytes; split; exact map_ne_unv _ (readBytes_ne_unv n rest); intro h; cases h
@@ -688,16 +990,16 @@ private theorem decodeInt_ne_unv (B : Nat) (nz : Bool) (bs : List Byte) :
         decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ =>
           decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ => by intro h; cases h))))
 
-private theorem decodeFraction_ne_unv (B : Nat) (nz : Bool) (bs : List Byte) :
+public theorem decodeFraction_ne_unv (B : Nat) (nz : Bool) (bs : List Byte) :
     Ne (decodeFraction B nz bs) (.error .unverified) :=
   decode_ne_unv_of_not_unv (decodeInt_ne_unv B nz bs) (fun pn => decode_ne_unv_of_not_unv (readNatBits_ne_unv B pn.2) (fun _ => by
     split; exact decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ => by intro h; cases h); intro h; cases h))
 
-private theorem decodeByteSeq_ne_unv (f : LimitField) (limit : Nat) (bs : List Byte) :
+public theorem decodeByteSeq_ne_unv (f : LimitField) (limit : Nat) (bs : List Byte) :
     Ne (decodeByteSeq f limit bs) (.error .unverified) :=
   decode_ne_unv_of_not_unv (readSize_ne_unv f limit bs) (fun pn => map_ne_unv _ (readBytes_ne_unv pn.1 pn.2))
 
-private theorem decodeIdent_ne_unv (f : LimitField) (limit : Nat) (bs : List Byte) :
+public theorem decodeIdent_ne_unv (f : LimitField) (limit : Nat) (bs : List Byte) :
     Ne (decodeIdent f limit bs) (.error .unverified) :=
   decode_ne_unv_of_not_unv (readSize_ne_unv f limit bs) (fun p => decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ =>
     decode_ne_unv_of_not_unv (readBytes_ne_unv p.1 p.2) (fun q => by
@@ -705,7 +1007,7 @@ private theorem decodeIdent_ne_unv (f : LimitField) (limit : Nat) (bs : List Byt
       | none => intro h; cases h
       | some s => by_cases hv : validIdent (String.ofList s) = true <;> [simp only [hv, dite_true]; simp only [hv]] <;> (intro h; cases h))))
 
-private theorem readEnumByte_ne_unv {E : Type} (dec : Byte -> Dec E)
+public theorem readEnumByte_ne_unv {E : Type} (dec : Byte -> Dec E)
     (hdec : forall b, Ne (dec b) (.error .unverified)) (bs : List Byte) :
     Ne (readEnumByte dec bs) (.error .unverified) := by
   cases bs with | nil => intro h; cases h | cons b _ => exact map_ne_unv _ (hdec b)
@@ -752,5 +1054,64 @@ private theorem decodeModCoeff_ne_unv (B m : Nat) (bs : List Byte) :
     Ne (decodeModCoeff B m bs) (.error .unverified) :=
   decode_ne_unv_of_not_unv (readNatBits_ne_unv B bs)
     (fun _ => decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ => by intro h; cases h))
+
+public theorem within_ne_unv (o : Option LimitField) : Ne (within o) (.error .unverified) := by
+  cases o <;> (intro h; cases h)
+
+private theorem decodeEmbedding_ne_unv (L : Limits) (bs : List Byte) :
+    Ne (decodeEmbedding L bs) (.error .unverified) := by
+  unfold decodeEmbedding; split
+  { intro h; cases h }
+  { exact map_ne_unv _ (readSize_ne_unv .exponent L.maxExponent _) }
+  { intro h; cases h }
+
+public theorem decodeAlgMinPoly_ne_unv (L : Limits) (field : LimitField) (cap : Nat)
+    (bs : List Byte) : Ne (decodeAlgMinPoly L field cap bs) (.error .unverified) :=
+  decode_ne_unv_of_not_unv (readSize_ne_unv .exponent L.maxExponent bs) (fun pdeg => by
+    split
+    { exact decode_ne_unv_of_not_unv (readSize_ne_unv field cap pdeg.2) (fun pn =>
+        decode_ne_unv_of_not_unv (decodeNfTerms_ne_unv L pdeg.1 none pn.1 pn.2) (fun _ => by
+          split <;> [split <;> (intro h; cases h); (intro h; cases h)])) }
+    { intro h; cases h })
+
+public theorem decodeErasedPoly_ne_unv (M : Reval) (W : WireLimits) (b : Storage)
+    (bs : List Byte) : Ne (decodeErasedPoly M W b bs) (.error .unverified) :=
+  decode_ne_unv_of_not_unv (readEnumByte_ne_unv decodeBaseRingByte
+      (fun _ => by unfold decodeBaseRingByte; split <;> (intro h; cases h)) bs)
+    (fun pr => by
+      cases pr.1 with
+      | rationals =>
+        exact map_ne_unv _ (decodePolyTail_ne_unv _ _ (fun _ => decodeFraction_ne_unv _ _) _ _ _)
+      | primeField =>
+        refine decode_ne_unv_of_not_unv (readNatBits_ne_unv _ _) (fun pm => ?_)
+        split <;> [skip; (intro h; cases h)]
+        exact decode_ne_unv_of_not_unv (within_ne_unv _) (fun _ =>
+          decode_ne_unv_of_not_unv (charge_never_unverified _ b) (fun _ =>
+            map_ne_unv _ (decodePolyTail_ne_unv _ _ (fun _ => decodeModCoeff_ne_unv _ _) _ _ _)))
+      | numberField =>
+        exact decode_ne_unv_of_not_unv (decodeAlgMinPoly_ne_unv _ _ _ _) (fun pmp =>
+          decode_ne_unv_of_not_unv (decodeEmbedding_ne_unv _ _) (fun _ =>
+            decode_ne_unv_of_not_unv (within_ne_unv _) (fun _ =>
+              decode_ne_unv_of_not_unv (charge_never_unverified _ b) (fun _ =>
+                map_ne_unv _
+                  (decodePolyTail_ne_unv _ _ (fun n => decodeNfCoeff_ne_unv _ n _) _ _ _)))))
+      | integers =>
+        exact map_ne_unv _ (decodePolyTail_ne_unv _ _ (fun _ => decodeInt_ne_unv _ _) _ _ _)
+      | residueRing =>
+        refine decode_ne_unv_of_not_unv (readNatBits_ne_unv _ _) (fun pm => ?_)
+        split <;> [skip; (intro h; cases h)]
+        exact decode_ne_unv_of_not_unv (charge_never_unverified _ b) (fun _ =>
+          map_ne_unv _ (decodePolyTail_ne_unv _ _ (fun _ => decodeModCoeff_ne_unv _ _) _ _ _)))
+
+public theorem decodeScopeEntries_ne_unv (L : Limits) (prev : Option Ident) (n : Nat)
+    (bs : List Byte) : Ne (decodeScopeEntries L prev n bs) (.error .unverified) := by
+  induction n generalizing prev bs with
+  | zero => intro h; cases h
+  | succ n ih =>
+    exact decode_ne_unv_of_not_unv (decodeIdent_ne_unv .inputBytes L.maxInputBytes bs) (fun _ =>
+      decode_ne_unv_of_not_unv (need_ne_unv _ (by intro h; cases h)) (fun _ =>
+        decode_ne_unv_of_not_unv (readEnumByte_ne_unv PropertyMask.ofByte
+          (fun _ => by unfold PropertyMask.ofByte; split <;> (intro h; cases h)) _)
+          (fun _ => map_ne_unv _ (ih _ _))))
 
 end Kalyx.Proofs.Encoding.RoundTrip
