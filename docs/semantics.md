@@ -957,7 +957,7 @@ and in fields 5 to 11 of an `error-at` line:
   | Variable | a variable that is not a symbol name or is reserved |
   | Byte sum | with a nonempty operand table, a sum over `max_input_bytes` |
   | Operands | a name that a session cannot bind, and for `session-get` a name that it does not bind; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; an error of replacing the bound names of an operand by their stored terms |
-  | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value or the list of `session-vars` exceeds |
+  | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value, or the answer of `session-vars` or `session-clear`, exceeds |
   | Commit, in a session | a version that cannot advance; bindings that exceed `max_nodes` or `max_storage_bytes` |
 
   The request failure of a charge has the span `-` as well, unless the parser
