@@ -470,7 +470,7 @@ fn write_number(identity: &RootIdentity, context: &mut Context) -> Result<Vec<u8
     write_identity(identity, &mut writer, context)?;
     let payload = writer.into_bytes();
     context.charge(payload.len() as u64)?;
-    read_identity(false, &mut Reader::new(&payload), context)?;
+    read_identity(Some(0), &mut Reader::new(&payload), context)?;
     Ok(payload)
 }
 
@@ -499,14 +499,14 @@ pub(super) fn read_leaf_value(
             Ok(Some(Value::from_atom(descriptor, evidence, context)?))
         }
         LeafKind::RealNumber => {
-            let identity = read_identity(false, reader, context)?;
+            let identity = read_identity(Some(0), reader, context)?;
             match RealAlgebraic::from_identity(&identity, context)? {
                 Some(number) => Ok(Some(Value::from_atom(descriptor, number, context)?)),
                 None => rejected_number(&identity, context),
             }
         }
         LeafKind::ComplexNumber => {
-            let identity = read_identity(false, reader, context)?;
+            let identity = read_identity(Some(0), reader, context)?;
             match ComplexAlgebraic::from_identity(&identity, context)? {
                 Some(number) => Ok(Some(Value::from_atom(descriptor, number, context)?)),
                 None => rejected_number(&identity, context),

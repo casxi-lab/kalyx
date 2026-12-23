@@ -109,6 +109,7 @@ pub use factorization::{
     FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, Factorization,
     INDEPENDENT_IRREDUCIBILITY_MAX_DEGREE, IrreducibleFactor, factor_univariate,
 };
+pub(crate) use factorization::{compare_canonical_polynomial, irreducible_factorization};
 pub use gcd::{MULTIMODULAR_GCD_MAX_PRIMES, multimodular_gcd};
 #[cfg(test)]
 pub(crate) use multivariate::multivariate_counters as multivariate_foundation_counters;

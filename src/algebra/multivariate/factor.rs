@@ -8,8 +8,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::algebra::factorization::{
-    bit_length, check_rational_bits, compare_canonical_polynomial, factor_univariate,
-    rational_polys_equal,
+    FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, Factorization, bit_length, check_rational_bits,
+    compare_canonical_polynomial, factor_univariate_with_limits, rational_polys_equal,
 };
 use crate::algebra::gcd::multimodular_gcd;
 use crate::algebra::primitive::internal;
@@ -18,7 +18,7 @@ use crate::context::{Storage, StorageCost};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled};
+use crate::{Context, Error, FaultKind, LimitField, LimitScope, MathState, Result, Settled};
 
 use super::display::write_piece;
 use super::division::validate_poly;
@@ -150,6 +150,54 @@ pub struct MultivariateFactorization {
 }
 
 impl MultivariateFactorization {
+    /// The factorization in `ring` with the constant `leading` and `factors`,
+    /// monic polynomials of total degree at least 1, each with one of the
+    /// `multiplicities`, all at least 1, or `None` when there is none: the
+    /// factors are not in strictly ascending canonical order or one of them is
+    /// reducible. A factorization that gives up after `max_primes` primes does
+    /// not show that a factor is irreducible.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`factor_multivariate`].
+    pub(crate) fn from_factors(
+        ring: MultivariateRing<Rationals>,
+        leading: Rational,
+        multiplicities: &[u64],
+        factors: Vec<MultivariatePolynomial<Rationals>>,
+        max_primes: u64,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut entries: Vec<MultivariateFactor> = Vec::with_capacity(factors.len());
+        for (factor, &multiplicity) in factors.into_iter().zip(multiplicities) {
+            if let Some(last) = entries.last()
+                && compare_canonical_multivariate(&ring, &last.factor, &factor, context)?
+                    != Ordering::Less
+            {
+                return Ok(None);
+            }
+            let settled = factor_multivariate_with_limits(&ring, &factor, max_primes, context)?;
+            let is_irreducible = match settled {
+                Settled::Value(only) => {
+                    matches!(only.factors(), [only] if only.multiplicity == 1)
+                }
+                Settled::State(_) => false,
+            };
+            if !is_irreducible {
+                return Ok(None);
+            }
+            entries.push(MultivariateFactor {
+                factor,
+                multiplicity,
+            });
+        }
+        Ok(Some(Self {
+            ring,
+            leading,
+            factors: entries,
+        }))
+    }
+
     /// The multivariate polynomial ring in which this factorization was
     /// computed.
     #[must_use]
@@ -267,11 +315,12 @@ impl MultivariateFactorization {
 /// The pipeline validates the input, extracts monomial content, performs
 /// recursive variable-by-variable square-free decomposition via
 /// [`multivariate_gcd`], delegates single-variable factors directly to
-/// [`factor_univariate`], factors genuinely multivariate square-free components
-/// via half-degree Kronecker substitution (with full-base fallback when the
-/// half-degree image vanishes) and iterative subset recombination with exact
-/// trial division, canonically orders the monic factors, and verifies exact
-/// recomposition equality before returning.
+/// [`factor_univariate`](crate::algebra::factor_univariate), factors
+/// genuinely multivariate square-free components via half-degree Kronecker
+/// substitution (with full-base fallback when the half-degree image vanishes)
+/// and iterative subset recombination with exact trial division, canonically
+/// orders the monic factors, and verifies exact recomposition equality before
+/// returning.
 ///
 /// # Errors
 ///
@@ -293,18 +342,82 @@ pub fn factor_multivariate(
         super::multivariate_counters::record_monomial_order();
     }
 
+    match factor_multivariate_with_limits(ring, polynomial, FACTOR_MAX_PRIMES, context)? {
+        Settled::Value(factorization) => Ok(factorization),
+        Settled::State(_) => Err(unsettled_univariate()),
+    }
+}
+
+/// Crate-internal entry point of [`factor_multivariate`] with an explicit cap
+/// on the primes of each univariate factorization. A univariate factorization
+/// that gives up is the state it settled on here, and not a fault.
+pub(crate) fn factor_multivariate_with_limits(
+    ring: &MultivariateRing<Rationals>,
+    polynomial: &MultivariatePolynomial<Rationals>,
+    max_primes: u64,
+    context: &mut Context,
+) -> Result<Settled<MultivariateFactorization>> {
     let mark = context.mark();
-    let result = factor_multivariate_inner(ring, polynomial, context);
+    let mut collected = CollectedFactors {
+        factors: Vec::new(),
+        max_primes,
+        abandoned: None,
+    };
+    let result = factor_multivariate_inner(ring, polynomial, &mut collected, context);
     if result.is_err() {
         context.restore(mark);
     }
-    result
+    match (result, collected.abandoned) {
+        (Err(_), Some(state)) => Ok(Settled::State(state)),
+        (result, _) => result.map(Settled::Value),
+    }
+}
+
+/// The monic irreducible factors found so far with their multiplicities, and
+/// the univariate factorizations that find them.
+struct CollectedFactors {
+    factors: Vec<(MultivariatePolynomial<Rationals>, u64)>,
+    max_primes: u64,
+    abandoned: Option<MathState>,
+}
+
+impl CollectedFactors {
+    /// Factors `polynomial` with at most `max_primes` primes. When that gives
+    /// up, records the state in `abandoned` and fails, which ends the whole
+    /// multivariate factorization.
+    fn factor_univariate(
+        &mut self,
+        ring: &PolynomialRing<Rationals>,
+        polynomial: &Polynomial<Rationals>,
+        context: &mut Context,
+    ) -> Result<Factorization> {
+        match factor_univariate_with_limits(
+            ring,
+            polynomial,
+            self.max_primes,
+            FACTOR_MAX_PRIME_MODULUS,
+            context,
+        )? {
+            Settled::Value(factorization) => Ok(factorization),
+            Settled::State(state) => {
+                self.abandoned = Some(state);
+                Err(unsettled_univariate())
+            }
+        }
+    }
+}
+
+/// The fault of the public entry point for a univariate factorization that
+/// gave up.
+fn unsettled_univariate() -> Error {
+    internal("univariate factorization did not settle during multivariate factorization")
 }
 
 /// Inner implementation of [`factor_multivariate`] under a `Context::mark` guard.
 fn factor_multivariate_inner(
     ring: &MultivariateRing<Rationals>,
     polynomial: &MultivariatePolynomial<Rationals>,
+    collected: &mut CollectedFactors,
     context: &mut Context,
 ) -> Result<MultivariateFactorization> {
     validate_poly(ring, polynomial, context)?;
@@ -332,10 +445,9 @@ fn factor_multivariate_inner(
     }
 
     let monic_poly = monic(ring, polynomial, context)?;
-    let mut collected: Vec<(MultivariatePolynomial<Rationals>, u64)> = Vec::new();
 
     // Step A: extract monomial content.
-    let remainder = extract_monomial_content(ring, &monic_poly, &mut collected, context)?;
+    let remainder = extract_monomial_content(ring, &monic_poly, &mut collected.factors, context)?;
 
     // Step B: recursive variable-by-variable square-free decomposition.
     if remainder.total_degree().unwrap_or(0) >= 1 {
@@ -344,13 +456,14 @@ fn factor_multivariate_inner(
 
         // Step C: factor each square-free component.
         for (comp, mult) in sqf_components {
-            factor_component(ring, &comp, mult, &mut collected, context)?;
+            factor_component(ring, &comp, mult, collected, context)?;
         }
     }
 
     // Step D: canonical sort, merge equal monic factors, recompose self-check, and storage check.
-    sort_canonical_factors(ring, &mut collected, context)?;
-    let merged = merge_sorted_factors(collected)?;
+    let mut factors = std::mem::take(&mut collected.factors);
+    sort_canonical_factors(ring, &mut factors, context)?;
+    let merged = merge_sorted_factors(factors)?;
     finalize_factorization(ring, polynomial, leading, merged, context)
 }
 
@@ -440,7 +553,7 @@ fn extract_monomial_content(
 /// Musser's square-free decomposition in that variable.
 ///
 /// Single-active-variable polynomials are emitted directly as `(monic(poly), 1)`
-/// so [`factor_univariate`] performs their square-free and complete
+/// so [`factor_univariate_with_limits`] performs their square-free and complete
 /// factorization in one pass.
 fn squarefree_decompose_multivariate(
     ring: &MultivariateRing<Rationals>,
@@ -567,7 +680,7 @@ fn factor_component(
     ring: &MultivariateRing<Rationals>,
     comp: &MultivariatePolynomial<Rationals>,
     mult: u64,
-    out: &mut Vec<(MultivariatePolynomial<Rationals>, u64)>,
+    out: &mut CollectedFactors,
     context: &mut Context,
 ) -> Result<()> {
     let total_deg = comp.total_degree().unwrap_or(0);
@@ -575,7 +688,7 @@ fn factor_component(
         return Ok(());
     }
     if total_deg == 1 {
-        out.push((monic(ring, comp, context)?, mult));
+        out.factors.push((monic(ring, comp, context)?, mult));
         return Ok(());
     }
 
@@ -592,7 +705,7 @@ fn factor_component(
         return Ok(());
     }
     if work_deg == 1 {
-        out.push((monic(ring, &work, context)?, mult));
+        out.factors.push((monic(ring, &work, context)?, mult));
         return Ok(());
     }
     let work_active = active_variables(&work, n_vars);
@@ -604,14 +717,14 @@ fn factor_component(
 }
 
 /// Factors a polynomial that depends on a single variable `var_idx` by
-/// delegating to [`factor_univariate`] and lifting its monic irreducible factors
-/// back into `ring`.
+/// delegating to [`factor_univariate_with_limits`] and lifting its monic
+/// irreducible factors back into `ring`.
 fn factor_single_variable(
     ring: &MultivariateRing<Rationals>,
     poly: &MultivariatePolynomial<Rationals>,
     var_idx: usize,
     mult: u64,
-    out: &mut Vec<(MultivariatePolynomial<Rationals>, u64)>,
+    out: &mut CollectedFactors,
     context: &mut Context,
 ) -> Result<()> {
     let u_ring = PolynomialRing::new(Rationals, &ring.variables()[var_idx], context)?;
@@ -625,27 +738,18 @@ fn factor_single_variable(
     factor_univariate_and_lift(ring, &u_ring, &u_poly, var_idx, mult, out, context)
 }
 
-/// Factors `u_poly` in `u_ring` via [`factor_univariate`] and lifts every
-/// irreducible factor into `ring` along variable `var_idx`.
+/// Factors `u_poly` in `u_ring` via [`factor_univariate_with_limits`] and
+/// lifts every irreducible factor into `ring` along variable `var_idx`.
 fn factor_univariate_and_lift(
     ring: &MultivariateRing<Rationals>,
     u_ring: &PolynomialRing<Rationals>,
     u_poly: &Polynomial<Rationals>,
     var_idx: usize,
     mult: u64,
-    out: &mut Vec<(MultivariatePolynomial<Rationals>, u64)>,
+    out: &mut CollectedFactors,
     context: &mut Context,
 ) -> Result<()> {
-    let fac = match factor_univariate(u_ring, u_poly, context)? {
-        Settled::Value(fac) => fac,
-        Settled::State(_) => {
-            return Err(Error::new(
-                FaultKind::Internal,
-                None,
-                "univariate factorization did not settle during multivariate factorization",
-            ));
-        }
-    };
+    let fac = out.factor_univariate(u_ring, u_poly, context)?;
 
     for entry in fac.factors() {
         let lifted = lift_univariate_to_ring(ring, entry.factor(), var_idx, context)?;
@@ -653,7 +757,7 @@ fn factor_univariate_and_lift(
         let combined_mult = mult
             .checked_mul(entry.multiplicity())
             .ok_or_else(|| internal("factor multiplicity overflow"))?;
-        out.push((monic_lifted, combined_mult));
+        out.factors.push((monic_lifted, combined_mult));
     }
     Ok(())
 }
@@ -688,12 +792,13 @@ fn lift_univariate_to_ring(
 
 /// Strips any single-variable polynomial divisor in each active variable of
 /// `comp` via univariate [`multimodular_gcd`], factors each stripped univariate
-/// content via [`factor_univariate`], and returns the remaining monic cofactor.
+/// content via [`factor_univariate_with_limits`], and returns the remaining
+/// monic cofactor.
 fn strip_univariate_contents(
     ring: &MultivariateRing<Rationals>,
     comp: &MultivariatePolynomial<Rationals>,
     mult: u64,
-    out: &mut Vec<(MultivariatePolynomial<Rationals>, u64)>,
+    out: &mut CollectedFactors,
     context: &mut Context,
 ) -> Result<MultivariatePolynomial<Rationals>> {
     let n_vars = ring.variables().len();
@@ -769,7 +874,7 @@ fn factor_kronecker(
     work: &MultivariatePolynomial<Rationals>,
     active: &[usize],
     mult: u64,
-    out: &mut Vec<(MultivariatePolynomial<Rationals>, u64)>,
+    out: &mut CollectedFactors,
     context: &mut Context,
 ) -> Result<()> {
     let n_vars = ring.variables().len();
@@ -804,20 +909,11 @@ fn factor_kronecker(
     // In half-degree mode, a nonzero constant image proves `work` is irreducible:
     // any proper factor of total degree <= floor(D/2) maps injectively to degree >= 1.
     if half_degree && f_t.degree() == Some(0) {
-        out.push((monic(ring, work, context)?, mult));
+        out.factors.push((monic(ring, work, context)?, mult));
         return Ok(());
     }
 
-    let u_fac = match factor_univariate(&t_ring, &f_t, context)? {
-        Settled::Value(fac) => fac,
-        Settled::State(_) => {
-            return Err(Error::new(
-                FaultKind::Internal,
-                None,
-                "univariate factorization did not settle during multivariate factorization",
-            ));
-        }
-    };
+    let u_fac = out.factor_univariate(&t_ring, &f_t, context)?;
 
     // Expand univariate factors with multiplicity into a flat canonically sorted list.
     let mut remaining: Vec<Polynomial<Rationals>> = Vec::new();
@@ -893,7 +989,7 @@ fn factor_kronecker(
                     context,
                 )? && let Some(next_cofactor) = exact_divide(ring, &cofactor, &cand, context)?
                 {
-                    out.push((monic(ring, &cand, context)?, mult));
+                    out.factors.push((monic(ring, &cand, context)?, mult));
 
                     // Remove chosen indices from `remaining`.
                     let mut next_remaining = Vec::with_capacity(remaining.len() - sel.len());
@@ -913,7 +1009,7 @@ fn factor_kronecker(
                         return Ok(());
                     }
                     if next_total_deg == 1 {
-                        out.push((cofactor, mult));
+                        out.factors.push((cofactor, mult));
                         return Ok(());
                     }
                     let next_active = active_variables(&cofactor, n_vars);
@@ -958,7 +1054,7 @@ fn factor_kronecker(
     }
 
     if cofactor.total_degree().unwrap_or(0) >= 1 {
-        out.push((monic(ring, &cofactor, context)?, mult));
+        out.factors.push((monic(ring, &cofactor, context)?, mult));
     }
     Ok(())
 }

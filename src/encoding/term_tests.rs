@@ -2,9 +2,11 @@
 //! for each kind, one encoding whatever the order of construction and a round
 //! trip; the byte examples of the component contract; and the rejection of the
 //! payloads that no value has. The tests for each kind cover the numerical
-//! values, the polynomials and the number fields too, whose other tests are in
-//! [`numeric_tests`](super::numeric_tests) and
-//! [`polynomial_tests`](super::polynomial_tests). The limits are tested in
+//! values, the polynomials, the number fields, the results of the algebra, the
+//! roots, the sets and the relations too, whose other tests are in
+//! [`numeric_tests`](super::numeric_tests),
+//! [`polynomial_tests`](super::polynomial_tests) and
+//! [`answer_tests`](super::answer_tests). The limits are tested in
 //! [`term_boundary_tests`](super::term_boundary_tests).
 
 use super::payload::read_leaf;
@@ -14,7 +16,7 @@ use super::tests::{
     fault,
 };
 use super::*;
-use super::{numeric_tests, polynomial_tests};
+use super::{answer_tests, numeric_tests, polynomial_tests};
 use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::Rationals;
 use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
@@ -24,7 +26,7 @@ use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
 use crate::term::Relation;
 use crate::value::{AtomPayload, find_kind, truth_from_bool};
-use crate::{Limits, parse};
+use crate::{Evidence, Limits, Truth, parse};
 
 /// The bytes written as pairs of hexadecimal digits.
 pub(super) fn hex(text: &str) -> Vec<u8> {
@@ -208,6 +210,19 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
         "evidence" => value_of(name, Evidence::NumericEvidence),
         "term" | "sum" => value_of(name, inner),
         "polynomial" | "number-field" | "field-element" => polynomial_tests::built(name, reversed),
+        "complex-roots"
+        | "factorization"
+        | "multivariate-factorization"
+        | "squarefree"
+        | "partial-fractions"
+        | "rational-function"
+        | "multivariate-polynomial"
+        | "multivariate-division"
+        | "roots"
+        | "real-set"
+        | "relation"
+        | "root-count"
+        | "multivariate-ring" => answer_tests::built(name, reversed),
         _ => numeric_tests::built(name, reversed),
     }
 }
@@ -229,7 +244,7 @@ pub(super) fn check_round_trip(value: &Value) {
 macro_rules! kind_tests {
     ($($module:ident = $name:literal,)*) => {
         /// The kinds of this module.
-        pub(super) const KINDS: [&str; 28] = [$($name),*];
+        pub(super) const KINDS: [&str; 41] = [$($name),*];
 
         $(
         mod $module {
@@ -280,6 +295,19 @@ kind_tests! {
     polynomial_kind = "polynomial",
     number_field = "number-field",
     field_element = "field-element",
+    complex_roots = "complex-roots",
+    factorization = "factorization",
+    multivariate_factorization = "multivariate-factorization",
+    squarefree = "squarefree",
+    partial_fractions = "partial-fractions",
+    rational_function = "rational-function",
+    multivariate_polynomial = "multivariate-polynomial",
+    multivariate_division = "multivariate-division",
+    roots = "roots",
+    real_set = "real-set",
+    relation = "relation",
+    root_count = "root-count",
+    multivariate_ring = "multivariate-ring",
 }
 
 /// A value, its encoding, and its cost in nodes and bytes where it does not
@@ -576,7 +604,7 @@ fn assert_all_rejected(inputs: &[(&str, Vec<u8>)]) {
         let read = match structured_payload(bytes) {
             Some((kind, payload)) => read_payload(kind, payload, context).map(drop),
             None => match bytes[1] {
-                0x10 | 0x11 => read_identity(false, &mut reader, context).map(drop),
+                0x10 | 0x11 => read_identity(Some(0), &mut reader, context).map(drop),
                 shape => read_leaf(shape, &mut reader, context).map(drop),
             },
         };
