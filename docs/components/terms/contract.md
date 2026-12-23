@@ -1872,7 +1872,7 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   (R5). The enumerations have names that are unique in kalyx:
   `TermKind`, `CallClass`, `Relation`, `CondShape`, `TermShape`,
   `ConstantShape`, `NamedConstant`, `TermOrderStep`, `TermDisplayStep`,
-  `TermDisplayToken`, `SumOperand`, `ProductRound` and `FreeStep`
+  `TermDisplayToken`, `SumOperand`, `ProductRound`, `FreeStep` and `TermPart`
   (R6). R7 concerns Lean
   code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
