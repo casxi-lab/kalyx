@@ -11,8 +11,8 @@ Helper module of the interval proofs; it registers nothing. It holds
 
 * the bounds of a product by the four products of the endpoints of its factors,
   and which of the four the signs of the endpoints select;
-* the hull of an interval, of its negation and of its inverse, and the hull of
-  the sums, products and square roots of two sets from the hulls of the sets. An
+* the hull of an interval, of its inverses and of its square roots, and the hull
+  of the sums and of the products of two sets from the hulls of the sets. An
   endpoint that is not attained is a limit of enclosed reals, so these follow
   from the continuity of the operation; `0 * inf`, where multiplication is not
   continuous, is a limit of products with a factor that tends to zero.
