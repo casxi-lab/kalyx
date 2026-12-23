@@ -7,6 +7,7 @@
 //! they find. They are written in the code shapes that the proof tools
 //! translate; the step of `str::chars` has no model in the tools' library.
 
+use super::tree::charge;
 use crate::{Context, Result};
 
 /// Whether `byte` starts a character of a UTF-8 encoding: its two high bits
@@ -21,7 +22,7 @@ pub(super) fn char_count(text: &str, context: &mut Context) -> Result<usize> {
     let mut count = 0;
     let mut index = 0;
     while index < bytes.len() {
-        context.charge(1)?;
+        charge(context, 1)?;
         if starts_character(bytes[index]) {
             count += 1;
         }
@@ -38,7 +39,7 @@ pub(super) fn char_offset(text: &str, position: usize, context: &mut Context) ->
     let mut seen = 0;
     let mut index = 0;
     while index < bytes.len() {
-        context.charge(1)?;
+        charge(context, 1)?;
         if starts_character(bytes[index]) {
             if seen == position {
                 return Ok(index);
