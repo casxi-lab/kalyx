@@ -351,12 +351,7 @@ pub(super) fn read_payload(
         state.read_node(shape, 1, context)?;
         state.read_pending(context)?;
     }
-    let schema = payload_fields(kind);
-    let mut index = 0;
-    while index < schema.len() {
-        state.read_field(schema[index], context)?;
-        index += 1;
-    }
+    state.read_fields(payload_fields(kind), context)?;
     state.reader.finish()?;
     Ok(ReadPayload {
         nodes: state.nodes,
@@ -369,6 +364,16 @@ impl PayloadReader<'_> {
     fn add(&mut self, cost: Storage, context: &Context) -> Result<()> {
         self.cost = self.cost.saturating_add(cost);
         context.check_storage(self.cost, LimitScope::Value)
+    }
+
+    /// Reads the fields of `schema` in their order.
+    fn read_fields(&mut self, schema: &[PayloadField], context: &mut Context) -> Result<()> {
+        let mut index = 0;
+        while index < schema.len() {
+            self.read_field(schema[index], context)?;
+            index += 1;
+        }
+        Ok(())
     }
 
     /// Reads one field.
@@ -539,15 +544,19 @@ impl PayloadReader<'_> {
 
 /// Rejects a condition where a value stands and the reverse.
 fn check_class(shape: u8, class: NodeClass) -> Result<()> {
-    let fits = match class {
-        NodeClass::Value => shape != CONDITION_SHAPE,
-        NodeClass::Condition => shape == CONDITION_SHAPE,
-        NodeClass::Either => true,
-    };
-    if fits {
+    if is_of_class(shape, class) {
         Ok(())
     } else {
         Err(invalid("a term of the wrong class"))
+    }
+}
+
+/// Whether a node of the shape `shape` is of `class`.
+const fn is_of_class(shape: u8, class: NodeClass) -> bool {
+    match class {
+        NodeClass::Value => shape != CONDITION_SHAPE,
+        NodeClass::Condition => shape == CONDITION_SHAPE,
+        NodeClass::Either => true,
     }
 }
 

@@ -243,20 +243,29 @@ fn is_acceptable(kind: StructuredKind, fields: &PlainFields, terms: &[Term]) -> 
 /// variable.
 fn share_variable(terms: &[Term]) -> bool {
     let mut variable: Option<&str> = None;
-    let mut shared = true;
     let mut index = 0;
-    while shared && index < terms.len() {
-        match leading_term(&terms[index]) {
-            Some(leading) => match (variable, leading.variable) {
-                (Some(known), Some(own)) => shared = known == own,
-                (None, own) => variable = own,
-                (Some(_), None) => {}
-            },
-            None => shared = false,
+    while index < terms.len() {
+        let own = match leading_term(&terms[index]) {
+            Some(leading) => leading.variable,
+            None => return false,
+        };
+        if !is_compatible(variable, own) {
+            return false;
+        }
+        if own.is_some() {
+            variable = own;
         }
         index += 1;
     }
-    shared
+    true
+}
+
+/// Whether two variables are the same one or one of them is missing.
+fn is_compatible(known: Option<&str>, own: Option<&str>) -> bool {
+    match (known, own) {
+        (Some(known), Some(own)) => known == own,
+        _ => true,
+    }
 }
 
 /// The term of the highest degree of a number or an expanded polynomial.
@@ -274,12 +283,11 @@ struct LeadingTerm<'a> {
 /// a sum whose cores are of the first two forms. Reads shapes only, so it
 /// charges nothing and is linear in the number of cores.
 fn leading_term(term: &Term) -> Option<LeadingTerm<'_>> {
-    let one = [Rational::from(1_i64)];
     if let Some(value) = term.as_number() {
         return Some(LeadingTerm {
             variable: None,
             degree: 0,
-            monic_or_zero: value.is_zero() || *value == one[0],
+            monic_or_zero: is_zero_or_one(value),
         });
     }
     if let Some((coefficient, factors)) = term.as_product() {
@@ -290,8 +298,13 @@ fn leading_term(term: &Term) -> Option<LeadingTerm<'_>> {
     }
     match term.as_sum() {
         Some((_, coefficients, cores)) => leading_core(coefficients, cores),
-        None => leading_core(&one, std::slice::from_ref(term)),
+        None => leading_core(&[Rational::from(1_i64)], std::slice::from_ref(term)),
     }
+}
+
+/// Whether `value` is 0 or 1.
+fn is_zero_or_one(value: &Rational) -> bool {
+    value.is_zero() || *value == Rational::from(1_i64)
 }
 
 /// The variable and the degree of a symbol or a positive power of one.
@@ -312,31 +325,39 @@ fn variable_power(term: &Term) -> Option<(&str, i64)> {
 /// and cores when every core is a power of the same variable.
 fn leading_core<'a>(coefficients: &[Rational], cores: &'a [Term]) -> Option<LeadingTerm<'a>> {
     let mut leading: Option<LeadingTerm<'a>> = None;
-    let mut fits = true;
     let mut index = 0;
-    while fits && index < cores.len() && index < coefficients.len() {
-        match variable_power(&cores[index]) {
-            Some((variable, degree)) => {
-                let higher = match &leading {
-                    Some(known) => {
-                        fits = known.variable == Some(variable);
-                        degree > known.degree
-                    }
-                    None => true,
-                };
-                if higher {
-                    leading = Some(LeadingTerm {
-                        variable: Some(variable),
-                        degree,
-                        monic_or_zero: coefficients[index] == Rational::from(1_i64),
-                    });
-                }
-            }
-            None => fits = false,
+    while index < cores.len() && index < coefficients.len() {
+        let (variable, degree) = variable_power(&cores[index])?;
+        if !is_in_variable(leading.as_ref(), variable) {
+            return None;
+        }
+        if is_above(leading.as_ref(), degree) {
+            leading = Some(LeadingTerm {
+                variable: Some(variable),
+                degree,
+                monic_or_zero: coefficients[index] == Rational::from(1_i64),
+            });
         }
         index += 1;
     }
-    if fits { leading } else { None }
+    leading
+}
+
+/// Whether the leading term so far, if there is one, has the variable
+/// `variable`.
+fn is_in_variable(leading: Option<&LeadingTerm<'_>>, variable: &str) -> bool {
+    match leading {
+        Some(known) => known.variable == Some(variable),
+        None => true,
+    }
+}
+
+/// Whether `degree` is above that of the leading term so far, if there is one.
+fn is_above(leading: Option<&LeadingTerm<'_>>, degree: i64) -> bool {
+    match leading {
+        Some(known) => degree > known.degree,
+        None => true,
+    }
 }
 
 // ---------------------------------------------------------------------------
