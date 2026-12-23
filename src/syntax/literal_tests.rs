@@ -667,13 +667,17 @@ fn no_other_start_symbol_reads_a_literal() {
 // The grammar
 
 // `:=`, `;` and `:` are tokens that no literal has, except the `:` after a
-// key, and a closing bracket closes only its own opening one.
+// key, and a closing bracket closes only its own opening one. The calls keep
+// the names, signs and parentheses that they have in `input`: a string is no
+// name, and none of these tokens stands for a `(`, `,`, `=`, `)` or comparison
+// operator.
 #[test]
 fn tokens_and_brackets_out_of_place_are_syntax_errors() {
     for (source, start, end) in [
         ("1 := 2", 2, 4),
         (":= 1", 0, 2),
         ("{a := 1}", 3, 5),
+        ("{a; 1}", 2, 3),
         ("1; 2", 1, 2),
         ("[;]", 1, 2),
         ("{a: 1; b: 2}", 5, 6),
@@ -685,20 +689,51 @@ fn tokens_and_brackets_out_of_place_are_syntax_errors() {
         ("1}", 1, 2),
         ("(1]", 2, 3),
         ("(1, 2]", 5, 6),
+        ("(1, 2}", 5, 6),
         ("[1)", 2, 3),
         ("[1 + 2}", 6, 7),
         ("{a: 1]", 5, 6),
+        ("{a: 1)", 5, 6),
         ("list(1]", 6, 7),
+        ("list(1}", 6, 7),
+        ("[)", 1, 2),
+        ("(]", 1, 2),
+        ("{)", 1, 2),
+        ("list(]", 5, 6),
+        ("sin(]", 4, 5),
         ("sin(1]", 5, 6),
         ("sin(1}", 5, 6),
         ("sin((1})", 6, 7),
         ("1[2]", 1, 2),
         ("1{}", 1, 2),
+        ("sin[x]", 3, 4),
+        ("record{a: 1}", 6, 7),
+        ("\"sin\"(x)", 5, 6),
+        ("derivative(x, \"x\", 1)", 14, 17),
+        ("derivative(x, x; 1)", 15, 16),
+        ("derivative(x, x: 1)", 15, 16),
+        ("derivative(x, x := 1)", 16, 18),
+        ("derivative(x, x], 1)", 15, 16),
+        ("derivative(x, x}, 1)", 15, 16),
+        ("substitute(x, \"x\" = 1)", 14, 17),
+        ("substitute(x, x := 1)", 16, 18),
+        ("substitute(x, x: 1)", 15, 16),
+        ("substitute(x, x; 1)", 15, 16),
         ("substitute(x, x = 1]", 19, 20),
         ("substitute(x, x = 1}", 19, 20),
         ("piecewise(x > 1], 1, 2)", 15, 16),
         ("piecewise(x > 1}, 1, 2)", 15, 16),
         ("piecewise([1], 1, 2)", 13, 14),
+        ("piecewise(x], 1, 2)", 11, 12),
+        ("piecewise(x = 1, 1, 2)", 12, 13),
+        ("piecewise(x := 1, 1, 2)", 12, 14),
+        ("piecewise(x: 1, 1, 2)", 11, 12),
+        ("piecewise(true; 1, 2)", 14, 15),
+        ("piecewise(true: 1, 2)", 14, 15),
+        ("piecewise(true := 1, 2)", 15, 17),
+        ("piecewise(true], 1, 2)", 14, 15),
+        ("piecewise(true}, 1, 2)", 14, 15),
+        ("piecewise(defined[x], 1, 2)", 17, 18),
         ("[", 1, 1),
         ("(", 1, 1),
         ("{", 1, 1),
@@ -718,7 +753,8 @@ fn tokens_and_brackets_out_of_place_are_syntax_errors() {
 
 // A token that neither continues nor ends an operand fails before the
 // operation that the operand belongs to is completed, and so before the check
-// of its node; a `,` and a closing bracket complete the operation first.
+// of its node; a `,`, a closing bracket, a comparison operator and the end of
+// the input complete the operation first, in place or not.
 #[test]
 fn a_token_out_of_place_fails_before_the_node_that_it_follows() {
     let one_node = Limits::new().with_max_nodes(1);
@@ -728,7 +764,7 @@ fn a_token_out_of_place_fails_before_the_node_that_it_follows() {
         let expected = (Stop::Fault(FaultKind::Syntax), 4, source.len());
         assert_eq!((found, start, end), expected, "{source}");
     }
-    for next in [",", ")", "]", "}"] {
+    for next in [",", ")", "]", "}", "==", "!=", "<", "<=", ">", ">=", ""] {
         let source = format!("[-1 {next}");
         let (found, start, end, _) = stop(&source, one_node);
         let expected = (Stop::Limit(LimitField::Nodes), 1, 3);
@@ -900,6 +936,7 @@ fn keys_are_names_of_records_and_typed_values_of_maps() {
         ("map(--2: 1)", 5, 6),
         ("map(-(2): 1)", 5, 6),
         ("map(-true: 1)", 5, 9),
+        ("map(-\"1\": 1)", 5, 8),
         ("map(-: 1)", 5, 6),
         ("map(+1: 1)", 4, 5),
         ("map(1.0: 1)", 4, 7),
@@ -1101,6 +1138,27 @@ fn keys_and_entries_are_checked_as_they_are_completed() {
         stop(source, Limits::new().with_max_work(16)),
         (Stop::Limit(LimitField::Work), 7, 8, 15)
     );
+    // A key is one node with its `-`, where its comparison is charged too,
+    // and its digits are charged without the `-`. An entry ends with the
+    // parentheses around its value, which the node of the value leaves out.
+    let nodes = |nodes| Limits::new().with_max_nodes(nodes);
+    let work = |work| Limits::new().with_max_work(work);
+    for (source, limits, field, start, end) in [
+        ("{-1: 1}", nodes(0), LimitField::Nodes, 1, 3),
+        ("{-1: 1}", work(3), LimitField::Work, 2, 3),
+        ("{-1: 1}", work(4), LimitField::Work, 1, 3),
+        ("{-1: 1}", work(5), LimitField::Work, 1, 3),
+        ("{a: (1)}", nodes(1), LimitField::Nodes, 5, 6),
+        ("{a: (1)}", nodes(2), LimitField::Nodes, 1, 7),
+        ("{a: (1)}", work(13), LimitField::Work, 1, 7),
+    ] {
+        let (found, from, to, _) = stop(source, limits);
+        assert_eq!(
+            (found, from, to),
+            (Stop::Limit(field), start, end),
+            "{source}: {limits:?}"
+        );
+    }
 }
 
 /// The span and the amount of the depth error of `source` under `max_depth`.

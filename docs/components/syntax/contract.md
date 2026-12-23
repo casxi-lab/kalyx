@@ -488,9 +488,10 @@ rules apply to the same text, reading order decides:
   once with `Syntax` and the span of that token: `1 pi`, `1 f(x)` and `1 2x`
   fail at `pi`, `f` and `2x`. So do `=`, `:`, `:=` and `;`, which neither
   continue nor end an operand, before the operation that the operand belongs
-  to is a node; a `,` or a closing bracket completes that operation first. In
+  to is a node; a `,`, a closing bracket, a comparison operator or the end of
+  the input completes that operation first, even where it is out of place. In
   `literal_input` under `max_nodes` 1, `[-1;` fails with `Syntax` at `;`, and
-  `[-1)` with `max_nodes` at `-1`.
+  `[-1)`, `[-1 == 2]` and `[-1` fail with `max_nodes` at `-1`.
 
 ### Traversal and stack
 
