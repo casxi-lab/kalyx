@@ -1515,6 +1515,9 @@ enum ProgramDifference {
     /// argument is line mode, an unknown operation is a request that fails,
     /// and an optional role that is left out is no usage error.
     Contract,
+    /// The row uses an operation or a session that this release does not
+    /// have yet.
+    LaterRelease,
 }
 
 /// A row of `cli_cases.tsv` that runs through the program.
@@ -1751,12 +1754,12 @@ fn replay_through_program(case: &ProgramCase, row: &Row) -> Result<(), String> {
 
 /// The 8 rows of `integration_tests.tsv` about the command line, each with
 /// the tests of `tests/cli.rs` or of this file that check the same behavior
-/// and, where kalyx has another one, the reason.
-const COMMAND_LINE_TESTS: [(&str, &[&str], Option<ProgramDifference>); 8] = [
+/// and, where kalyx has another one, the reasons.
+const COMMAND_LINE_TESTS: [(&str, &[&str], &[ProgramDifference]); 8] = [
     (
         "interface::cases::command_line_cases",
         &["the_rows_of_the_enabled_slices_replay_without_a_difference"],
-        None,
+        &[],
     ),
     (
         "interface::cli::examples::ex1_help_and_version_print_on_standard_output",
@@ -1764,37 +1767,40 @@ const COMMAND_LINE_TESTS: [(&str, &[&str], Option<ProgramDifference>); 8] = [
             "help_writes_the_usage_to_standard_output",
             "version_writes_the_package_version",
         ],
-        None,
+        &[],
     ),
     (
         "interface::cli::examples::ex2_a_result_goes_to_standard_output",
         &["argument_mode_runs_each_operation"],
-        None,
+        &[],
     ),
     (
         "interface::cli::examples::ex3_a_calculation_error_exits_with_status_1",
         &["argument_mode_writes_an_error_line_and_exits_with_1"],
-        None,
+        &[],
     ),
     (
         "interface::cli::examples::ex4_usage_errors_exit_with_status_2",
         &["the_usage_errors_of_the_earlier_program_follow_the_contract"],
-        Some(ProgramDifference::Contract),
+        &[ProgramDifference::Contract],
     ),
     (
         "interface::cli::examples::ex5_options_select_the_variable_and_the_work_budget",
         &["options_before_the_operation_select_the_variable_and_the_work_limit"],
-        Some(ProgramDifference::Contract),
+        &[
+            ProgramDifference::OptionsBeforeTheOperation,
+            ProgramDifference::LaterRelease,
+        ],
     ),
     (
         "interface::cli::examples::ex6_the_command_module_serves_the_library",
         &["the_command_module_serves_the_library"],
-        Some(ProgramDifference::Contract),
+        &[ProgramDifference::LaterRelease],
     ),
     (
         "interface::cli::properties::version_follows_the_package_version",
         &["version_writes_the_package_version"],
-        None,
+        &[],
     ),
 ];
 
@@ -5777,7 +5783,7 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
     }
     let ids: BTreeSet<&str> = PROGRAM_CASES.iter().map(|case| case.id).collect();
     assert_eq!(ids.len(), PROGRAM_CASES.len());
-    let mut differences = [0; 3];
+    let mut differences = [0; 4];
     for case in &PROGRAM_CASES {
         let id = case.id;
         let row = rows
@@ -5799,8 +5805,9 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
             differences[difference as usize] += 1;
         }
     }
-    // Options before the operation, the generated help, the contract.
-    assert_eq!(differences, [6, 6, 3]);
+    // Options before the operation, the generated help, the contract, a later
+    // release.
+    assert_eq!(differences, [6, 6, 3, 0]);
 }
 
 // The replay through the program finds a wrong expectation: an answer that
@@ -5844,7 +5851,8 @@ fn a_wrong_program_case_fails_the_replay() {
 
 // The inventory of the integration tests has 8 rows about the command line,
 // the replay of the command-line cases and the tests of the program, and
-// each names kalyx tests that exist.
+// each names kalyx tests that exist. Three of them differ, `ex4`, `ex5` and
+// `ex6` of the program.
 #[test]
 fn every_inventory_row_of_the_command_line_has_its_tests() {
     let sources = [include_str!("cli.rs"), include_str!("slices.rs")];
@@ -5856,7 +5864,9 @@ fn every_inventory_row_of_the_command_line_has_its_tests() {
         .collect();
     let named: BTreeSet<&str> = COMMAND_LINE_TESTS.iter().map(|(id, _, _)| *id).collect();
     assert_eq!(named, rows);
-    for (id, tests, difference) in COMMAND_LINE_TESTS {
+    let mut differing = 0;
+    let mut differences = [0; 4];
+    for (id, tests, reasons) in COMMAND_LINE_TESTS {
         assert!(!tests.is_empty(), "{id}");
         for test in tests {
             let item = format!("#[test]\nfn {test}() {{");
@@ -5865,11 +5875,15 @@ fn every_inventory_row_of_the_command_line_has_its_tests() {
                 "{id}: no test {test}"
             );
         }
-        assert!(matches!(
-            difference,
-            None | Some(ProgramDifference::Contract)
-        ));
+        differing += usize::from(!reasons.is_empty());
+        for reason in reasons {
+            differences[*reason as usize] += 1;
+        }
     }
+    assert_eq!(differing, 3);
+    // Options before the operation, the generated help, the contract, a later
+    // release.
+    assert_eq!(differences, [1, 0, 1, 2]);
 }
 
 // The slices marked pending are counted and printed, not replayed; the
