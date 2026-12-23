@@ -456,13 +456,14 @@ fn is_covered(tag: u8) -> bool {
         | 0x03
         | 0x08
         | 0x09
+        | 0x0C
     )
 }
 
 #[test]
 fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     let covered = VALUE_KINDS.iter().filter(|kind| is_covered(kind.tag()));
-    assert_eq!(covered.count(), 36);
+    assert_eq!(covered.count(), 37);
     for kind in VALUE_KINDS {
         if !is_covered(kind.tag()) {
             assert_header_rejected(&[0x01, kind.tag()], FaultKind::Unsupported);
@@ -483,7 +484,7 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
 }
 
 /// The 44 kinds of one value, which are all but the five collections: each has
-/// a payload that a [`Value`] holds and displays; 36 of them have an encoding.
+/// a payload that a [`Value`] holds and displays; 37 of them have an encoding.
 #[test]
 fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut values = vec![
@@ -506,7 +507,7 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert_eq!((values.len(), encoded_kinds.len()), (44, 36));
+    assert_eq!((values.len(), encoded_kinds.len()), (44, 37));
 
     for (name, value) in values {
         assert_eq!(value.descriptor().name(), name);

@@ -7,7 +7,7 @@
 
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
 use super::answers::read_fields;
-use super::multivariate::FlatFactorFields;
+use super::multivariate::{FlatFactorFields, FlatPolynomialFields};
 use super::root_lists::ComplexRootFields;
 use super::term_tests::{check_round_trip, hex, value_of};
 use super::tests::{
@@ -19,6 +19,7 @@ use crate::algebra::{
     RationalFunction, factor_multivariate, factor_univariate, partial_fractions, yun_squarefree,
 };
 use crate::coefficient::Rationals;
+use crate::command::MultivariatePolynomialAnswer;
 use crate::context::Storage;
 use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use crate::polynomial::{Polynomial, PolynomialRing};
@@ -138,6 +139,22 @@ fn fractions_of(quotient: &RationalFunction) -> Value {
     value_of("partial-fractions", fractions)
 }
 
+/// The polynomial with these terms, given as exponents and coefficients, in the
+/// ring of [`plane`], the last one first when `reversed` says so.
+fn flat_answer(order: MonomialOrder, terms: &[([u32; 2], i64)], reversed: bool) -> Value {
+    let (ring, context) = (plane(order), &mut default_context());
+    let mut terms: Vec<(&[u32], Rational)> = terms
+        .iter()
+        .map(|(powers, coefficient)| (&powers[..], Rational::from(*coefficient)))
+        .collect();
+    if reversed {
+        terms.reverse();
+    }
+    let polynomial = ring.from_terms(&terms, context).unwrap();
+    let answer = MultivariatePolynomialAnswer::new(ring, polynomial);
+    value_of("multivariate-polynomial", answer)
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -176,6 +193,10 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             };
             value_of(name, quotient_of(&numerator, &denominator, &["x"]))
         }
+        "multivariate-polynomial" => {
+            let terms = [([1, 2], 1), ([0, 3], -4), ([2, 0], 5), ([0, 0], 2)];
+            flat_answer(MonomialOrder::GradedLex, &terms, reversed)
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -201,6 +222,8 @@ pub(super) fn edges() -> Vec<Value> {
             "rational-function",
             quotient_of(&expand("3"), &expand("1"), &["x"]),
         ),
+        flat_answer(MonomialOrder::Lex, &[], false),
+        flat_answer(MonomialOrder::Lex, &[([0, 0], 3)], false),
     ]
 }
 
@@ -224,6 +247,16 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             let numerator = expand(&format!("({c})*x + ({a})"));
             let denominator = expand(&format!("x^2 - {positive}"));
             value_of(name, quotient_of(&numerator, &denominator, &["x + 7"]))
+        }
+        "multivariate-polynomial" => {
+            let order = *random.pick(&[
+                MonomialOrder::Lex,
+                MonomialOrder::GradedLex,
+                MonomialOrder::GradedReverseLex,
+                MonomialOrder::block(1),
+            ]);
+            let terms = [([1, 2], a), ([0, 3], b), ([2, positive as u32], c)];
+            flat_answer(order, &terms, false)
         }
         _ => panic!("no value of the kind {name}"),
     }
@@ -349,6 +382,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
         0x08 => read_fields::<FractionFields>(payload, context).map(drop),
         0x09 => read_fields::<QuotientFields>(payload, context).map(drop),
+        0x0C => read_fields::<FlatPolynomialFields>(payload, context).map(drop),
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
@@ -426,6 +460,15 @@ fn examples() -> Vec<Example> {
             ),
             "01 09 0D FF 01 FF 78 FF 01 FF FF 00 01 FF 01 FF FF",
             Some((2, 10)),
+        ),
+        (
+            {
+                let terms = [([1, 2], 1), ([0, 0], 2)];
+                flat_answer(MonomialOrder::GradedReverseLex, &terms, false)
+            },
+            "01 0C 1F FF 02 FF 01 FF 78 01 FF 79 02 02 FF FF 00 02 FF 01 FF 02 FF FF 01 FF 01 FF \
+             02 FF 00 01 FF 01 FF",
+            Some((11, 37)),
         ),
         (
             flat_factorization("2*x^2*(x + y)"),
@@ -529,6 +572,17 @@ fn rejected_examples() -> Vec<RejectedExample> {
         ("01 09 06 FF 01 FF 78 FF FF FF", one_node, None),
         (
             "01 09 13 FF 01 FF 78 01 FF FF 00 FF 04 FF 01 FF FF 00 01 FF 01 FF FF",
+            two_bits,
+            None,
+        ),
+        (
+            "01 0C 1F FF 02 FF 01 FF 78 01 FF 79 02 02 FF 02 FF FF 01 FF 01 FF 02 FF 00 01 FF 01 \
+             FF FF 00 02 FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
+            "01 0C 0D FF 01 FF 01 FF 78 00 01 FF FF 00 FF 04 FF",
             two_bits,
             None,
         ),
@@ -1068,4 +1122,78 @@ fn a_rational_function_that_is_not_canonical_is_rejected() {
         ("0 over x", quotient(&[], X, &[X])),
         ("a constant condition", quotient(ONE, ONE, &[ONE])),
     ]);
+}
+
+// ---------------------------------------------------------------------------
+// Polynomials and divisions in several variables
+
+/// A polynomial with these terms in the ring of these variables.
+fn flat_message(names: &[&str], terms: &[FlatTerm<'_>]) -> Vec<u8> {
+    message(&[0x0C], &[lex(names), flat_terms(terms)])
+}
+
+#[test]
+fn constants_in_several_variables_count_every_name_unless_they_are_zero() {
+    for (constant, names) in [(0, 0), (7, 2)] {
+        let value = flat_answer(MonomialOrder::Lex, &[([0, 0], constant)], false);
+        let terms: &[FlatTerm<'_>] = &[(&[], constant)];
+        let bytes = flat_message(&["x", "y"], if constant == 0 { &[] } else { terms });
+        assert_eq!(encoded(&value), bytes);
+        let number = Rational::from(constant).storage();
+        let cost = Storage::new(number.nodes + 2, number.bytes + 2 + names);
+        assert_eq!(value.storage(), cost);
+        check_round_trip(&value);
+    }
+    assert_accepted(&flat_message(&[], &[(&[], 3)]));
+    assert_accepted(&flat_message(&[], &[]));
+}
+
+#[test]
+fn terms_that_no_polynomial_in_several_variables_has_are_rejected() {
+    let plane = |terms| flat_message(&["x", "y"], terms);
+    assert_rejected_while_reading(&[
+        ("the exponent 0", plane(&[(&[(0, 0)], 1)])),
+        ("a variable twice", plane(&[(&[(0, 1), (0, 2)], 1)])),
+        ("variables out of order", plane(&[(&[(1, 1), (0, 1)], 1)])),
+        ("the third of two variables", plane(&[(&[(2, 1)], 1)])),
+        (
+            "more pairs than variables",
+            plane(&[(&[(0, 1), (1, 1), (2, 1)], 1)]),
+        ),
+        ("a monomial twice", plane(&[(&[(0, 1)], 1), (&[(0, 1)], 2)])),
+        (
+            "a constant after a term",
+            plane(&[(&[(0, 1)], 1), (&[], 2)]),
+        ),
+        ("the coefficient 0", plane(&[(&[(0, 1)], 0)])),
+    ]);
+}
+
+#[test]
+fn a_total_degree_meets_the_limit_of_exponents_and_the_width_of_the_library() {
+    let bytes = |first, second| flat_message(&["x", "y"], &[(&[(0, first), (1, second)], 1)]);
+    assert_accepted(&bytes(4000, 96));
+    let result = decode_value(&bytes(4000, 97), &mut default_context());
+    assert_eq!(exceeded_field(result), LimitField::Exponent);
+    let ample = Limits::new().with_max_exponent(u64::MAX);
+    let width = u64::from(u32::MAX);
+    decode_value(&bytes(width - 1, 1), &mut context_with(ample)).unwrap();
+    for bytes in [bytes(width, 1), bytes(1, width), bytes(width + 1, 1)] {
+        let result = decode_value(&bytes, &mut context_with(ample));
+        assert_eq!(exceeded_field(result), LimitField::Exponent);
+    }
+}
+
+#[test]
+fn a_term_is_charged_for_every_variable_of_its_ring() {
+    let work = |variables: usize| {
+        let names: Vec<String> = (0..variables).map(|index| format!("v{index:03}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let bytes = flat_message(&names, &[(&[], 1), (&[(0, 1)], 1)]);
+        let context = &mut default_context();
+        read_only(&bytes, context).unwrap();
+        context.work_used()
+    };
+    // Two terms.
+    assert_eq!(work(200) - work(100), 200);
 }

@@ -1,4 +1,5 @@
-//! The factorizations in several variables.
+//! The multivariate results: polynomials, divisions and factorizations in
+//! several variables, and the rings themselves.
 //!
 //! Every payload begins with the fields of the ring: the names of the variables
 //! and the monomial order, both a part of the value. A term is read as the pairs
@@ -10,6 +11,7 @@ use std::cmp::Ordering;
 
 use crate::algebra::{FACTOR_MAX_PRIMES, MultivariateFactor, MultivariateFactorization};
 use crate::coefficient::Rationals;
+use crate::command::MultivariatePolynomialAnswer;
 use crate::context::{Storage, StorageCost};
 use crate::multivariate::{
     ADDITION_COST, EXPONENT_WIDTH, MonomialOrder, MultivariatePolynomial, MultivariateRing,
@@ -378,6 +380,39 @@ fn borrowed_terms(fields: &FlatTerms) -> Vec<(&[u32], Rational)> {
         index += 1;
     }
     terms
+}
+
+/// The fields of a polynomial with its ring.
+pub(super) struct FlatPolynomialFields {
+    ring: RingFields,
+    polynomial: FlatTerms,
+}
+
+impl AnswerFields for FlatPolynomialFields {
+    type Answer = MultivariatePolynomialAnswer;
+
+    fn write(
+        answer: &MultivariatePolynomialAnswer,
+        writer: &mut Writer,
+        context: &mut Context,
+    ) -> Result<()> {
+        RingFields::write(answer.ring(), writer, context)?;
+        write_flat_poly(answer.polynomial(), writer, context)
+    }
+
+    fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self> {
+        let ring = read_ring(state, context)?;
+        Ok(Self {
+            polynomial: read_flat_poly(false, &ring, state, context)?,
+            ring,
+        })
+    }
+
+    fn join(&self, context: &mut Context) -> Result<Option<MultivariatePolynomialAnswer>> {
+        let ring = join_ring(&self.ring, context)?;
+        let polynomial = flat_polynomial_of(&ring, &self.polynomial, context)?;
+        Ok(Some(MultivariatePolynomialAnswer::new(ring, polynomial)))
+    }
 }
 
 // ---------------------------------------------------------------------------
