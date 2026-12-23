@@ -96,6 +96,8 @@
 
 mod build;
 pub(crate) use build::{SyntaxElement, SyntaxTerms, build_complex_root, build_real_root};
+#[cfg(test)]
+mod keyword_tests;
 mod lexer;
 #[cfg(test)]
 mod literal_tests;
