@@ -156,17 +156,6 @@ pub fn substitute_term(
     bindings: &[(String, Term)],
     context: &mut Context,
 ) -> Result<Term> {
-    let mark = context.mark();
-    let result = substitute_term_inner(term, bindings, context);
-    context.restore(mark);
-    result
-}
-
-fn substitute_term_inner(
-    term: &Term,
-    bindings: &[(String, Term)],
-    context: &mut Context,
-) -> Result<Term> {
     if term.is_condition() {
         return Err(Error::new(
             FaultKind::Syntax,
@@ -174,6 +163,32 @@ fn substitute_term_inner(
             "the target of `substitute_term` must be a value",
         ));
     }
+    substitute_operand(term, bindings, context)
+}
+
+/// [`substitute_term`] for an operand of a request, which may also be a
+/// condition: the comparisons and connectives of a condition are built again
+/// from the replaced operands as the parser builds them.
+///
+/// # Errors
+///
+/// As [`substitute_term`], but a condition `term` is not an error.
+pub(crate) fn substitute_operand(
+    term: &Term,
+    bindings: &[(String, Term)],
+    context: &mut Context,
+) -> Result<Term> {
+    let mark = context.mark();
+    let result = substitute_operand_inner(term, bindings, context);
+    context.restore(mark);
+    result
+}
+
+fn substitute_operand_inner(
+    term: &Term,
+    bindings: &[(String, Term)],
+    context: &mut Context,
+) -> Result<Term> {
     context.charge(SUBS_CHARGE)?;
     let mut map = BTreeMap::new();
     let truth = Term::truth(true, context)?;

@@ -2,14 +2,17 @@
 //!
 //! A line is a run of fields separated by tabs and ended by a line feed. The
 //! first field says what the line holds, `value`, `state`, `error`,
-//! `error-at` or `answer`, and the next three are the input, context and
+//! `error-at`, `answer` or `committed`, and the next three are the input, context and
 //! settings versions of the request. A value line adds the display text of
 //! its term, a state line the name of its state, an error line its kind,
 //! span, limit, scope, allowed value, amount and message, and an `error-at`
 //! line the same fields and the location of the error, written from its
 //! cause frames. An answer line adds the kind, the text, the condition and
-//! the assumptions of a value. `docs/semantics.md` states the bytes of every
-//! field.
+//! the assumptions of a value. The value of a request that committed a change
+//! of its session is on a `committed` line instead: after the versions of the
+//! request, the version that it committed, then the fields that an answer
+//! line gives after them, for a term too. `docs/semantics.md` states the bytes
+//! of every field.
 //!
 //! Before it writes a line, `serialize` estimates its size from the fields
 //! that it knows, every field but the display text of a value, and reserves
@@ -90,6 +93,9 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 /// `max_integer_bits` for a number beyond that limit of `context`.
 pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
     match &outcome.result {
+        Ok(Settled::Value(Answer::Term(term))) if outcome.committed_context_version.is_some() => {
+            write_precharged_answer_line(outcome, b"term", |ctx| term.display(ctx), context)
+        }
         Ok(Settled::Value(Answer::Term(term))) => {
             let mut line = Vec::new();
             reserve(&mut line, b"value", outcome, &[Vec::new()], context);
@@ -488,6 +494,15 @@ fn write_line(
     Ok(line)
 }
 
+/// The first field of the line of `outcome` that `tag` would begin outside a
+/// commit: `committed` when the request of the outcome committed a change.
+const fn first_field<'a>(tag: &'a [u8], outcome: &Outcome) -> &'a [u8] {
+    match outcome.committed_context_version {
+        Some(_) => b"committed",
+        None => tag,
+    }
+}
+
 /// Reserves the estimated size of the line of the first field `tag`, the
 /// versions of `outcome` and `fields`, with their tabs and the line feed, at
 /// most the output that `context` has left; charges nothing. A value line
@@ -502,7 +517,7 @@ fn reserve(
     context: &Context,
 ) {
     // `usize` is 64 bits wide on every target of the library.
-    let mut estimate = tag.len() as u64;
+    let mut estimate = first_field(tag, outcome).len() as u64;
     let versions = [
         outcome.input_version,
         outcome.context_version,
@@ -514,6 +529,9 @@ fn reserve(
             .saturating_add(1)
             .saturating_add(digits(versions[index]));
         index += 1;
+    }
+    if let Some(version) = outcome.committed_context_version {
+        estimate = estimate.saturating_add(1).saturating_add(digits(version));
     }
     index = 0;
     while index < fields.len() {
@@ -541,17 +559,23 @@ const fn digits(value: u64) -> u64 {
     count
 }
 
-/// Writes the first field `tag` and the three versions of `outcome`.
+/// Writes the first field `tag` and the three versions of `outcome`; for a
+/// request that committed a change, `committed` in place of `tag` and the
+/// committed version after the three.
 fn write_head(
     line: &mut Vec<u8>,
     tag: &[u8],
     outcome: &Outcome,
     context: &mut Context,
 ) -> Result<()> {
-    write(line, tag, context)?;
+    write(line, first_field(tag, outcome), context)?;
     write_field(line, &decimal(outcome.input_version), context)?;
     write_field(line, &decimal(outcome.context_version), context)?;
-    write_field(line, &decimal(outcome.settings_version), context)
+    write_field(line, &decimal(outcome.settings_version), context)?;
+    match outcome.committed_context_version {
+        Some(version) => write_field(line, &decimal(version), context),
+        None => Ok(()),
+    }
 }
 
 /// The seven fields of `error` after the versions: its kind, span, limit,
