@@ -654,9 +654,10 @@ request with several errors has. These operations take another order, and
     not above the upper one, and rounding them to the bits of `precision`
     stays within the limits, such as `max_integer_bits`.
   - `round` checks that `input` is a number, and `precision` and `ball` that
-    each tolerance and each bound is one. They leave to step 8 whether a
-    number of bits, which they read as a `u32`, is positive and within
-    `max_integer_bits`, whether a tolerance is negative and whether a lower
+    each tolerance and each bound is one. They leave to step 8 whether
+    `bits`, which they read as a `u32`, is positive and within
+    `max_integer_bits`, whether `initial_guard_bits` is above
+    `max_guard_bits`, whether a tolerance is negative and whether a lower
     bound is above its upper one.
 
   So `precision` of `0` with `rounding` of `bad` fails with `Syntax` at the
