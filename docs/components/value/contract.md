@@ -1443,12 +1443,12 @@ and not only of the first. Three things stay open:
 
 - What follows the last charge that a step makes itself, once it has succeeded,
   until the next step begins or the function returns, is fixed by the result
-  alone, except that the clauses above fix what the step does before it calls
-  `copy_keys` or `same_keys`. A string or a key that is read or copied elsewhere
-  there without a charge does not show: one of the next step, one of a pair that
-  need not be compared, such as the keys of two records with different numbers of
-  entries, or one of the step itself, a second time. The code has no such reading
-  or copy.
+  alone, except that the clauses above fix what the step does before a call of
+  `copy_keys` or `same_keys` that charges. A string or a key that is read or
+  copied elsewhere there without a charge does not show: one of the next step, one
+  of a pair that need not be compared, such as the keys of two records with
+  different numbers of entries, or one of the step itself, a second time. The code
+  has no such reading or copy.
 - The order of copying is fixed only in part. A `copy_items` that copied the
   entries of a container before it called `copy_keys` would not meet its
   statement. One that charged for all keys, then copied the entries and then the
