@@ -193,6 +193,15 @@ meta def zipNested : Stage DataValue :=
     [[r, r, .zip 1 0 none], [r, .zip 0 0 none], [r, r, .zip 1 1 none], [r, r], []].all fun rows =>
       table rows == .error .invalid
 
+-- The position of a child fails where it is read when it is greater than the number of rows
+-- before the `zip`; every other wrong one fails after the pending value has been charged.
+#guard
+  let r : StageRow DataValue := .leaf (.range 0 2 1)
+  let table (left right : Nat) := DataValue.decode strict { big with maxNodes := 14 }
+    (encodeTable [r, r, .zip left right (some (.list (List.replicate 10 yes)))])
+  table 3 1 == .error .invalid && table 0 3 == .error .invalid &&
+    [table 0 1, table 1 0, table 2 1].all (. == .error (.resourceLimit .nodes))
+
 /-! ## Enumerations -/
 
 meta def enum (kind : EnumKind) (sources : List (List Int)) (k : Nat) (at_ : List Nat)
@@ -226,6 +235,23 @@ meta def product (at_ : List Nat) (done : Bool) : DataValue :=
   refused (enum .combination [[1, 2, 3]] 2 [1, 0] false) &&
   refused (enum .product [[1], []] 0 [0, 0] false) &&
   keeps big (enum .permutation [[1, 2, 3]] 2 [1, 0] false)
+
+-- The source of an enumeration is a list as well, here `[true]`, and no tuple.
+#guard
+  let table (tag : Byte) :=
+    [0x49, 0x01, 0xFF, 0x04, 0x00, 0x01, 0xFF, tag, 0x01, 0xFF, 0x23, 0x11, 0xFF, 0xFF, 0x00]
+  read (version :: table 0x45) == .ok (iter (.enumeration .product [[yes]] 0 [0] false)) &&
+    bad (table 0x46)
+-- A source of another kind fails at its tag, also when the limits have no room for it.
+#guard [[0x00], [0x04, 0x00, 0x01, 0xFF], [0x04, 0x02, 0x01, 0xFF]].all fun stage =>
+  let source (tag : Byte) := DataValue.decode strict { big with maxNodes := 3 } ([0x01, 0x49, 0x01,
+    0xFF] ++ stage ++ tag :: (DataValue.list (List.replicate 9 yes)).encodeBody.drop 1)
+  source 0x45 == .error (.resourceLimit .nodes) && source 0x46 == .error .invalid &&
+    source 0xC0 == .error .unsupported
+-- The number of sources is at most the nodes that are left, here 4095.
+#guard
+  let sources (n : Nat) := read ([0x01, 0x49, 0x01, 0xFF, 0x04, 0x00] ++ encodeNat n)
+  sources 4096 == .error (.resourceLimit .nodes) && sources 4095 == .error .invalid
 
 -- The tags of the stages that apply functions, and one behind the last.
 #guard

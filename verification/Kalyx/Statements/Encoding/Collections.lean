@@ -160,7 +160,8 @@ def CompositeStrictRejection : Prop :=
   of an entry of a map;
 * a key of a kind with a smaller tag comes before every key of a kind with a larger one,
   and texts and names stand in the order of their UTF-8 bytes;
-* maps and records do not remember the order in which their entries came;
+* maps and records without a repeated key do not remember the order in which their entries
+  came;
 * every decoded map and record has strictly ascending keys, and the wire form of a value
   with unordered or repeated keys anywhere inside fails with `invalid`. -/
 def MapKeyTagAndCanonicalOrder : Prop :=
@@ -177,11 +178,13 @@ def MapKeyTagAndCanonicalOrder : Prop :=
     0x02 < t -> decodeMapKey W (t :: bs) = .error .invalid) /\
   (forall (W : WireLimits) (b : Byte) (bs : List Byte),
     0x01 < b -> decodeMapKey W (0x00 :: b :: bs) = .error .invalid) /\
-  (forall (M : Reval) (L : Limits) (n : Nat) (t : Byte) (rest : List Byte),
-    let bs := version :: 0x48 :: encodeNat (n + 1) ++ t :: rest
-    0x02 < t -> n + 2 <= L.maxNodes -> 8 <= L.maxStorageBytes -> 1 <= L.maxDepth ->
-    bs.length <= L.maxInputBytes ->
-    DataValue.decode M L bs = .error .invalid) /\
+  (forall (M : Reval) (L : Limits) (n : Nat) (b : Byte) (rest : List Byte),
+    let input (entry : List Byte) := version :: 0x48 :: encodeNat (n + 1) ++ entry
+    n + 2 <= L.maxNodes -> 8 <= L.maxStorageBytes -> 1 <= L.maxDepth ->
+    (0x02 < b -> (input (b :: rest)).length <= L.maxInputBytes ->
+      DataValue.decode M L (input (b :: rest)) = .error .invalid) /\
+    (0x01 < b -> (input (0x00 :: b :: rest)).length <= L.maxInputBytes ->
+      DataValue.decode M L (input (0x00 :: b :: rest)) = .error .invalid)) /\
   (forall j k : MapKey, j.tag < k.tag -> j.ltDec k = true) /\
   (forall a b : String, compareString a b = .lt <-> utf8 a.toList < utf8 b.toList) /\
   (forall es fs : List (Prod MapKey DataValue),

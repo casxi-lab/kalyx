@@ -20,9 +20,10 @@ such values:
 * `Accepted` and `FitsBody`, as for the first part, of which both are the conditions
   on the atoms.
 
-The formulas are those of `docs/components/value/contract.md#storage-cost-formulas`
-and `docs/components/encoding/contract.md`, and the constants of the containers are
-the ones of `Kalyx.Spec.Value.Cost`.
+The costs of containers, strings and keys are those of
+`docs/components/value/contract.md#storage-cost-formulas`, with the constants of
+`Kalyx.Spec.Value.Cost`; the cost of a stage is `stageCost`, which defines it. Depth,
+legal states and limits follow `docs/components/encoding/contract.md`.
 -/
 
 @[expose] public section

@@ -38,7 +38,10 @@ open Kalyx.Spec.Encoding
   combination of no or several sources or with `k = 0`, positions that the enumeration does
   not give, and `done` before the last positions;
 * a stage tag other than the six fails with `invalid`, those of the stages that apply
-  functions included, and so does a cursor over anything but a list. -/
+  functions included;
+* the source of a cursor and the first source of an enumeration of each kind fail at their
+  tag unless it is the one of a list, whatever follows it and whatever the limits leave
+  for the source: a reserved tag with `unsupported`, every other one with `invalid`. -/
 def IteratorCanonicalStages : Prop :=
   (forall (V : Type) (s : Stage V), stageOfRows (s.rows 0) = some s) /\
   (forall (V : Type) (rows : List (StageRow V)) (s : Stage V),
@@ -69,9 +72,13 @@ def IteratorCanonicalStages : Prop :=
     (Not (List.Mem t [0x00, 0x01, 0x02, 0x03, 0x04, 0x07]) ->
       (input (t :: rest)).length <= L.maxInputBytes ->
       DataValue.decode M L (input (t :: rest)) = .error .invalid) /\
-    (Ne t 0x45 -> ReservedSlot.ofTag? t = none ->
-      (input (0x00 :: t :: rest)).length <= L.maxInputBytes ->
-      DataValue.decode M L (input (0x00 :: t :: rest)) = .error .invalid))
+    (Ne t 0x45 ->
+      let refused (row : List Byte) := (input row).length <= L.maxInputBytes ->
+        DataValue.decode M L (input row) =
+          .error (if (ReservedSlot.ofTag? t).isSome then .unsupported else .invalid)
+      refused (0x00 :: t :: rest) /\
+      forall (kind : EnumKind) (m : Nat), m + 2 <= L.maxNodes ->
+        refused (0x04 :: kind.byte :: encodeNat (m + 1) ++ t :: rest)))
 
 /-- Going on after decoding (`ENC-R05`). Let `s` be a well-formed tree of stages, taken
 through any number `n` of steps, so that a `zip` may hold a pending value and any stage may
