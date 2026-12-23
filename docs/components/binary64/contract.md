@@ -244,10 +244,14 @@ These rules cover the positive finite normalization core of **FP-R11**
   takes exactly `-1022 - e` iterations for the returned `e`, which is at least
   `-1074`. The proved statement `NormalizePositiveRefines` says that the
   function returns for every positive finite datum, with the result of the
-  specification and the postcondition above; the number of iterations is read
-  off the returned exponent and is not a theorem of its own. Separating
-  `normalize_positive` into `src/binary64/normalize.rs` isolates a pure integer
-  proof target with zero floating-point primitives or elementary lookup tables.
+  specification and the postcondition above; the number of iterations of the
+  code is read off the returned exponent and is not a theorem of its own. The
+  proved statement `PositiveNormalization` bounds the shifts of the loop of the
+  specification, at least 1 and at most 52 for a subnormal pattern, and no
+  registered statement connects them with the iterations of the code.
+  Separating `normalize_positive` into `src/binary64/normalize.rs` isolates a
+  pure integer proof target with zero floating-point primitives or elementary
+  lookup tables.
 
 ## Outward-rounded intervals
 
@@ -702,8 +706,11 @@ hypotheses (zero Lean axioms), in two layers:
 The generated code declares the four primitives as constants without a body
 (in Lean an `axiom` whose type is that of a function), so the axiom audit lists
 those that the code calls among the axioms of each theorem about `two_sum` or
-`two_product`. These declarations assert no property; everything assumed about
-the behaviour of the primitives is a hypothesis.
+`two_product`. These declarations assert no property. Since they have the form
+of functions, equal operands give equal bits, which Rust does not promise for a
+NaN result; no statement speaks of the bits of a NaN that a primitive returns.
+Everything else that is assumed about the behaviour of the primitives is a
+hypothesis.
 
 `Primitives.Refines` states three primitive assumptions:
 
@@ -779,12 +786,12 @@ Statements about sums take the exactness of `two_sum`, the proposition
 `Format.TwoSumExact`, as a hypothesis. `TwoSumExactHolds` proves this
 proposition for every format; the statements of the specification keep the
 hypothesis. `TwoProductExactHolds` proves the counterpart for products,
-`Format.TwoProductExact`, for every format: the two results of the product of
-$x$ and $y$ add up to $x y$ exactly when both are finite and
-$\lvert x y \rvert \ge 2^{e_{\min} + p}$, which is $2^{-969}$ for binary64.
-That the double-double algorithms satisfy `DDAddBound`, `DDSubBound` and
-`DDMulBound` with the constants of FP-R09 is not part of the specification; it
-belongs to the refinement of the code.
+`Format.TwoProductExact`, for every format: whenever the two results of
+TwoProduct on operands with the values $x$ and $y$ are both finite and
+$\lvert x y \rvert \ge 2^{e_{\min} + p}$, which is $2^{-969}$ for binary64,
+their sum is exactly $x y$. That the double-double algorithms satisfy
+`DDAddBound`, `DDSubBound` and `DDMulBound` with the constants of FP-R09 is not
+part of the specification; it belongs to the refinement of the code.
 
 The module list of the component checked by the `subset` step of
 `cargo xtask check` holds the six extractable modules and the primitive module,
@@ -813,13 +820,15 @@ kalyx divides it into two targets, so that each has at most 30 mutants:
 
 A source mutant is one edit of the source that a proof of its target must
 reject. Neither target is registered in `verification/targets.json` yet: the
-tables below state what each target is to hold, and none of their mutants has
-been run on the code of kalyx. The 9 functions of `src/binary64.rs` in the first
-table are already proved to agree with the specification: they are covered by
-`BitOperationsRefine`, `ComparisonsRefine` and `NeighboursRefine`, whose
+tables below state what each target is to hold, and none of the mutants in them
+has been run on the code of kalyx. The 9 functions of `src/binary64.rs` in the
+first table are already proved to agree with the specification: they are covered
+by `BitOperationsRefine`, `ComparisonsRefine` and `NeighboursRefine`, whose
 theorems belong to the formal target `binary64-eft`. That target lists them as
-`unclosed`, since their mutants and their closing in the inventory are left to
-`binary64-directed`. No other function in the tables is proved.
+`unclosed`, so they are not among the 10 functions at tier A3: closing them in
+the inventory, with their mutants in the second table, is left to
+`binary64-directed`. Two other mutants, one of `next_up` and one of `next_down`,
+already belong to `binary64-eft`. No other function in the tables is proved.
 
 Functions of `binary64-directed`:
 
