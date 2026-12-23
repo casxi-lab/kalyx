@@ -27,7 +27,7 @@ pub fn two_sum(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     let sum = primitive::add(a, b);
     let b_virtual = primitive::sub(sum, a);
     let a_virtual = primitive::sub(sum, b_virtual);
-    let error = primitive::add(primitive::sub(a_virtual, a), primitive::sub(b, b_virtual));
+    let error = primitive::add(primitive::sub(a, a_virtual), primitive::sub(b, b_virtual));
     (sum, error)
 }
 
@@ -43,5 +43,5 @@ pub fn two_sum(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
 /// of the opposite sign.
 pub fn two_product(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     let product = primitive::mul(a, b);
-    (product, primitive::add(primitive::fma(a, b, Binary64 { bits: 0 }), negate(product)))
+    (product, primitive::fma(a, b, negate(product)))
 }

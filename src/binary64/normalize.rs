@@ -24,7 +24,7 @@ pub(crate) fn normalize_positive(value: Binary64) -> (Binary64, i32) {
     }
     let mut significand = fraction;
     let mut exponent = -1022;
-    while significand < (1_u64 << 53) {
+    while significand < (1_u64 << 52) {
         significand <<= 1;
         exponent -= 1;
     }
