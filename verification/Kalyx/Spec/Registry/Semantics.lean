@@ -93,7 +93,11 @@ def Key.Every (key : Key) (P : (ℂ → Option ℂ) → Prop) : Prop := ∀ n : 
 def domainOf (f : ℂ → Option ℂ) : Set ℂ := {u | (f u).isSome}
 
 /-- The values of `f` tend to `v` at `u` within `s`, along the points of `s`
-where `f` is defined; the others count for nothing. -/
+where `f` is defined; the others count for nothing. So every `v` is a limit
+where no such point is near `u`. The labels use it where this does not occur: at
+a point `u` of `s` in the domain, where only the value at `u` can be the limit,
+or from below at a jump, near which there are points of the domain below, since
+the record is continuous from above there. -/
 def TendsWithin (f : ℂ → Option ℂ) (s : Set ℂ) (u v : ℂ) : Prop :=
   Tendsto (fun z => (f z).getD v) (𝓝[s] u) (𝓝 v)
 

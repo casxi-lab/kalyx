@@ -103,8 +103,9 @@ No function of the module takes a request context, and none charges work.
   `pi` and `i`, `undefined`, the special forms `piecewise`, `derivative` and
   `substitute`, the literal heads `root` and `croot`, the truth values, the
   condition heads `and`, `or`, `not` and `defined`, the heads of other start
-  symbols and the names that are never constants; and no registered name
-  starts with `is_`, the prefix of the property predicates.
+  symbols, the generator `a` of a number field and the names that are never
+  constants; and no registered name starts with `is_`, the prefix of the
+  property predicates.
 - **No declared functions.** kalyx does not support declared functions.
   There is no table of declarations to look in, and the entry reports every
   name that the registry does not hold as `Fault(Syntax)`.
@@ -421,16 +422,18 @@ The other slots of the group:
   record is not differentiable: the holomorphic region is the set of all
   points where it has a complex derivative, and at a real point outside both
   it has no derivative along the real line. `Domain`: the whole domain on
-  every path. `OffCutOrRealDomain`: off the cut on every path, and along real
-  paths on the whole domain. `OffCutOrRealNonzero`: off the cut on every
-  path, and along real paths at the nonzero operands, since the record is not
-  differentiable at the branch point 0; at degree 1 there is no cut, and the
-  holomorphic region is the whole plane, 0 included. `RealOpenUnitInterval`,
-  `RealLine` and `RealNonzero`: along real paths only, on $(-1, 1)$, on the
-  real line and at the nonzero operands; the holomorphic region of these is
-  the empty set, a value of the slot. `RealNonzero` adds no condition of its
-  own, since the case split of `Sign` leaves 0 out, so it is the region of the
-  formula `Sign` and of no other.
+  every path. `OffCutOrRealDomain`, for a record with a cut: off the cut on
+  every path, and along real paths on the whole domain.
+  `OffCutOrRealNonzero`, for a record with a cut and with a value at the
+  branch point 0: off the cut on every path, and along real paths at the
+  nonzero operands, since the record is not differentiable at the branch
+  point 0; at degree 1 there is no cut, and the holomorphic region is the
+  whole plane, 0 included. `RealOpenUnitInterval`, `RealLine` and
+  `RealNonzero`: along real paths only, on $(-1, 1)$, on the real line and at
+  the nonzero operands; the holomorphic region of these is the empty set, a
+  value of the slot. `RealNonzero` adds no condition of its own, since the
+  case split of `Sign` leaves 0 out, so it is the region of the formula `Sign`
+  and of no other.
 
 ### Series
 
@@ -763,7 +766,7 @@ a value.
 to its operand on an open region of the holomorphic path, of real paths or
 both, and no region holds a pole of `tan`, an end of the domain of `asin` or
 `acos`, the cusp 0 of `abs` or, on the holomorphic path, a point of the cut
-of `log`.
+of `log`, of `sqrt` or, from degree 2, of `rootn`.
 
 - **Implemented here.** The formula and the regions of
   [derivatives](#derivatives).

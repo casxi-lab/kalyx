@@ -147,8 +147,10 @@ private meta def namesIn (slots : List Slot) (key : Key) : List String :=
 
 /-! ## Records and lookup -/
 
-/-- The records with their names, lengths, arities and roles, and the number of
-reserved words. -/
+/-- The records with their names, lengths, arities and roles, and the 33 reserved
+words, those of the table "Words by position" in `docs/architecture.md` in its
+order, without the eleven names and the predicates, and with the eight interval
+heads in the order of its table of the start symbols. -/
 private meta def recordTable : Bool :=
   records =
     [⟨.sin, [115, 105, 110, 0, 0, 0, 0, 0], 3, 1, [.operand, .operand]⟩,
@@ -162,6 +164,11 @@ private meta def recordTable : Bool :=
       ⟨.sqrt, [115, 113, 114, 116, 0, 0, 0, 0], 4, 1, [.operand, .operand]⟩,
       ⟨.rootn, [114, 111, 111, 116, 110, 0, 0, 0], 5, 2, [.operand, .degree]⟩,
       ⟨.abs, [97, 98, 115, 0, 0, 0, 0, 0], 3, 1, [.operand, .operand]⟩] &&
+    reservedWords =
+      ["pi", "i", "undefined", "piecewise", "derivative", "substitute", "root", "croot", "true",
+        "false", "and", "or", "not", "defined", "field", "field_element", "Icc", "Ico", "Ioc",
+        "Ioo", "Ici", "Iic", "Ioi", "Iio", "union", "reals", "a", "e", "E", "I", "Pi", "inf",
+        "empty"] &&
     reservedWords.length = 33
 
 #guard recordTable

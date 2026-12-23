@@ -15,8 +15,9 @@ record `key` holds it.
 The meaning of a fact follows from that fact alone: a label that speaks of the
 cut, the domain or the derivative of its record reads them from the function
 of the record (`Kalyx.Spec.Registry.Semantics`), never from another slot. A
-label is read at every degree `n ≥ 1` (`Key.Every`), where only `NoParity` and
-the existence of a jump speak of some degree, and operands are complex numbers.
+label is read at every degree `n ≥ 1` (`Key.Every`), where only `NoParity`, the
+existence of a jump and the missing derivative at 0 of `OffCutOrRealNonzero`
+speak of some degree, and operands are complex numbers.
 The jumps and the cut, the values of the principal branch, the periods, the
 zeros, the poles and the holomorphic region are stated as equalities, so a label
 with a larger or a smaller set is false; the undefined points are only some of
@@ -102,7 +103,9 @@ def Cut.HoldsFor (f : ℂ → Option ℂ) : Cut → Prop
   | .rootFromDegreeTwo => False
 
 /-- At every degree the record has the cut that the label gives there
-(`Cut.atDegree`). -/
+(`Cut.atDegree`). The degree is meant to be that of the call and not
+`Key.degree`, so `RootFromDegreeTwo` is false of `sqrt`, which has its cut
+whatever `n` is. -/
 def Cut.Holds (key : Key) (x : Cut) : Prop :=
   ∀ n, 1 ≤ n → (x.atDegree n).HoldsFor (key.fn n)
 
@@ -335,11 +338,16 @@ def Region.real (f : ℂ → Option ℂ) : Region → Set ℝ
 /-- Both regions are open. The holomorphic one is the set of the points at
 which the record has a complex derivative. The record has a derivative along
 the real line at every point of the other one, and at no real point outside
-both. -/
+both. The two labels that name the cut are those of a record that has one at
+some degree, and `OffCutOrRealNonzero` is that of a record that also has, at some
+degree, a value at 0 and no derivative along the real line there. -/
 def Region.Holds (key : Key) (x : Region) : Prop :=
-  key.Every fun f =>
-    IsOpen (x.complex f) ∧ IsOpen (x.real f) ∧ x.complex f = complexSet f ∧
-      x.real f ⊆ realSet f ∧ ∀ t ∈ realSet f, t ∈ x.real f ∨ (t : ℂ) ∈ x.complex f
+  (x ∈ [.offCutOrRealDomain, .offCutOrRealNonzero] → key.HasJump) ∧
+    (x = .offCutOrRealNonzero →
+      ∃ n, 1 ≤ n ∧ (0 : ℂ) ∈ domainOf (key.fn n) ∧ (0 : ℝ) ∉ realSet (key.fn n)) ∧
+    key.Every fun f =>
+      IsOpen (x.complex f) ∧ IsOpen (x.real f) ∧ x.complex f = complexSet f ∧
+        x.real f ⊆ realSet f ∧ ∀ t ∈ realSet f, t ∈ x.real f ∨ (t : ℂ) ∈ x.complex f
 
 /-! ## Series -/
 
@@ -427,7 +435,7 @@ def Analyticity.Holds (key : Key) : Analyticity → Prop
 /-- The classes of the values from the classes of the argument. `Root`, for the
 degree `d` of the record: positive for a positive argument, nonnegative for a
 nonnegative one, nonzero for a nonzero one; and for a negative argument the
-argument itself at degree 1, not real from degree 2, and imaginary at
+argument itself at degree 1, not real from degree 2, and imaginary only at
 degree 2. -/
 def Inference.Holds (key : Key) : Inference → Prop
   | .realOnReals => key.Every RealOnReals
@@ -442,7 +450,7 @@ def Inference.Holds (key : Key) : Inference → Prop
       (∀ x : ℝ, 0 ≤ x → ∃ y : ℝ, 0 ≤ y ∧ key.fn n x = some (y : ℂ)) ∧
       (∀ u, u ≠ 0 → key.fn n u ≠ some 0) ∧
       ∀ x : ℝ, x < 0 → ∃ v, key.fn n x = some v ∧
-        (d = 1 → v = x) ∧ (2 ≤ d → v.im ≠ 0) ∧ (d = 2 → v.re = 0)
+        (d = 1 → v = x) ∧ (2 ≤ d → v.im ≠ 0) ∧ (v.re = 0 ↔ d = 2)
 
 /-! ## Labels and facts -/
 

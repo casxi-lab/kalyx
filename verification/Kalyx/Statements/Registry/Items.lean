@@ -148,14 +148,17 @@ def ZerosAndPoles : Prop :=
   with a complex derivative, so it holds no point of a cut, it is empty for the
   real-only records and for `abs`, and it is the whole plane for `rootn` of
   degree 1. The record has a derivative along the real line at every point of
-  the real region, and at no real point outside both regions.
+  the real region, and at no real point outside both regions;
+* a region off the cut is that of a record with a cut, and one that also leaves
+  out 0 on real paths is that of a record with a value and no derivative at 0.
 
 So the formula is the derivative on both regions, and outside them the record has
 none.
 It rejects the region `[-1, 1]` for `asin`, a region of `log` or of a root that
 holds a negative real in the complex plane, a real region of `sqrt` with 0, a
-complex region of `abs`, a region of `atan` that is only `(-1, 1)`, `log` as its
-own derivative, and a missing sign in the derivative of `acos`. -/
+complex region of `abs`, a region of `atan` that is only `(-1, 1)`, a region of
+`sin` off a cut, the region of `sqrt` for `log`, `log` as its own derivative, and
+a missing sign in the derivative of `acos`. -/
 def DerivativesOnRegions : Prop :=
   ∀ key, (registry.label key .derivative).Holds key ∧ (registry.label key .region).Holds key
 
@@ -179,8 +182,8 @@ def AnalyticityHolds : Prop := ∀ key, (registry.label key .analyticity).Holds 
 
 /-- For every record, at every degree, the classes of its values follow from
 those of its argument as its label says. For a root of a negative argument, the
-value is not real from degree 2, imaginary at degree 2, and the argument itself
-at degree 1.
+value is not real from degree 2, imaginary only at degree 2, and the argument
+itself at degree 1.
 
 It rejects real values of `log` or `sqrt` for every real argument, an imaginary
 value of `rootn` for a negative argument at every degree, a real value of `sin`
@@ -334,8 +337,10 @@ def FalseFactsRejected : Prop :=
       (registry.replace fact).identities.map (·.id) = registry.identities.map (·.id) ∧
       ∀ entry ∈ (registry.replace fact).identities,
         entry ∈ registry.identities ∨ fact = .identity entry) ∧
-    ∀ slot, slot ∉ exemptSlots → slot ≠ .expansion →
-      ∃ key label, .cell key label ∈ falseFacts ++ otherFalseFacts ∧ label.slot = slot
+    (∀ slot, slot ∉ exemptSlots → slot ≠ .expansion →
+      ∃ key label, .cell key label ∈ falseFacts ++ otherFalseFacts ∧ label.slot = slot) ∧
+    ∀ cls : IdentityClass,
+      ∃ entry, .identity entry ∈ falseFacts ++ otherFalseFacts ∧ entry.cls = cls
 
 end Kalyx.Statements.Registry
 
