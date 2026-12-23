@@ -27,7 +27,7 @@ partition, and five shared result enum fixed 16-code tables of
     `0x4C`, `0x4E`, `0x4F` [7]) + 4 reserved slots (`0xC0..=0xC3`) + stored
     classes `0xD0..=0xD2`, snapshot marker `0xE0`, escape `0xFF`.
   - Part 2: 6 constructible kinds (`0x44..=0x48` collections with `MapKey` +
-    base iterator `0x49` stages `0x00..=0x04`).
+    base iterator `0x49` stages `0x00..=0x04` and `0x07`).
   - Part 3: 3 constructible kinds (`0x4A` user-function, `0x4B` program,
     `0x4D` random-stream) + higher-order iterator stages (`0x05`, `0x06`).
 * Five shared result enum non-overlapping 16-code byte tables:
@@ -355,7 +355,7 @@ specification part:
 * `part1` (44 kinds): `0x00..=0x24` (37) + `0x40..=0x43`, `0x4C`, `0x4E`,
   `0x4F` (7);
 * `part2` (6 kinds): `0x44..=0x48` collections with `MapKey` + `0x49` base
-  iterator (`0x00..=0x04`);
+  iterator (`0x00..=0x04` and `0x07`);
 * `part3` (3 kinds): `0x4A` user-function, `0x4B` program, `0x4D`
   random-stream (plus higher-order iterator stages `0x05`/`0x06`). -/
 def encodingPartOf : ValueKind -> EncodingPart
