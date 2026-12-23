@@ -46,6 +46,7 @@ open Aeneas Aeneas.Std Result
 open KalyxGen.CollectionTreeText
 open Kalyx.Spec.Fields (LimitField)
 open Kalyx.Spec.Value
+open Kalyx.Statements.Value (infallibleChargeModel)
 
 namespace Kalyx.Statements.CollectionTreeText
 
