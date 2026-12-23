@@ -160,7 +160,7 @@ exceptions are listed here:
 | Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md)) | A1 | none | the command entry, in 0.1 |
 | Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
-| Command-line program (`src/main.rs`; implemented, but for the fifth field of line mode and `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
+| Command-line program (`src/main.rs`; implemented, but for the fifth field of line mode, the whole-line spans in diagnostics and `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
 
 ### Later foundations
 

@@ -94,7 +94,7 @@ impl RoleMeta {
     ///
     /// - `property`: the keyword of a
     ///   [`Property`](crate::assumptions::Property), such as `positive`;
-    /// - `symbols`: distinct symbol names separated by commas;
+    /// - `symbols`: distinct symbol names separated by commas, or none;
     /// - `monomial_order`: `lex`, `grlex` or `grevlex`;
     /// - `binding`: `NAME = VALUE`, where `VALUE` is an expression or, for
     ///   `approx`, also a ball literal;

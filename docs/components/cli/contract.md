@@ -38,9 +38,9 @@ the arguments of the process. The
 [metadata API](#read-only-dispatch-table-metadata-api) is implemented in
 `src/command/metadata.rs`; the program writes its help from it and checks by it
 that argument mode has every required operand. The fifth line-mode field
-`OPERANDS` and the `kalyx repl` subcommand have no implementation yet and are
-planned for release 0.3; [current deviations](#current-deviations) says what
-the program does with them today.
+`OPERANDS`, the whole-line spans in diagnostics and the `kalyx repl` subcommand
+have no implementation yet and are planned for release 0.3;
+[current deviations](#current-deviations) says what the program does today.
 
 ## Scope
 
@@ -55,9 +55,9 @@ the program does with them today.
   - Backward-compatible stateless line mode extending the four tab-separated
     fields of release 0.2 with an optional fifth field `OPERANDS` carrying
     escaped `ROLE=TEXT` entries (planned).
-  - Three-entry byte-identical stdout output through `kalyx::command::serialize`,
-    whole-line diagnostic spans confined to stderr and REPL prompts, and
-    missing-operand usage error rules for argument mode and the REPL.
+  - Three-entry byte-identical stdout output through `kalyx::command::serialize`
+    and missing-operand usage error rules for argument mode and the REPL.
+  - Whole-line diagnostic spans confined to stderr and REPL prompts (planned).
   - Public, static, zero-allocation read-only dispatch-table metadata API in
     `kalyx::command` (`OperationMeta`, `RoleMeta`, `RolePresence`,
     `operations`, `operation`).
@@ -292,8 +292,8 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
 
 The unit tests of `src/main.rs`, `tests/cli.rs`, `tests/root_names.rs`,
 `tests/slices.rs` and `src/command/tests.rs` cover the items below, but for the
-parts marked planned, which the change that implements the fifth line-mode
-field or `kalyx repl` covers:
+parts marked planned, which the changes that implement the fifth line-mode
+field, the whole-line spans and `kalyx repl` cover:
 
 1. **Single option parser and conflict matrix.** Mechanical check that
    `src/main.rs` has exactly one option-parsing function; tests for negative
@@ -306,7 +306,8 @@ field or `kalyx repl` covers:
    `vectors/r02.tsv` unchanged byte for byte; and, planned, positive and
    negative tests for `OPERANDS` escaping (`\\`, `\;`, `\t`, `\n`, `\r`),
    repeatable roles, empty entries, invalid roles, unknown escapes, and lines
-   with more than 5 fields.
+   with more than 5 fields; and, planned, a comparison that whole-line spans
+   in diagnostics leave the bytes of the result lines unchanged.
 3. **Missing-operand scope and exit codes.** Argument-mode missing `INPUT` and
    missing required role returning exit `2` for every operation that has one,
    unrecognized operation with 1 or 2
@@ -335,13 +336,18 @@ contract has no `paths` block.
 
 ## Current deviations
 
-Two parts of this contract are not implemented yet:
+Three parts of this contract are not implemented yet:
 
 - **The fifth field of line mode.** The program reads up to four fields. A line
   with a fifth field, also an empty one, is not a request: it has a diagnostic
   and status `2`. An operation that requires a role therefore runs in argument
   mode or through the library only.
+- **Whole-line spans in diagnostics.** A diagnostic states the problem and, in
+  line mode, the number of the line, without a span. The only span that the
+  program writes is the one in the result line of an error, in bytes of the
+  operand.
 - **`kalyx repl`.** The dispatch table holds no operation `repl`, so
   `kalyx repl` is an operation without an input, a usage error with status `2`,
   and `kalyx repl INPUT` a request that fails with `Fault(Unsupported)`. The
-  help does not list it.
+  help does not list it. There is no REPL yet, so no program follows what this
+  contract states for it.

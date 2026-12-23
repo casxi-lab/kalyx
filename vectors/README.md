@@ -661,7 +661,8 @@ a scope.
 
 #### Rows that run through the program
 
-29 command-line cases test the command line itself, not a request:
+29 command-line cases run through the program: 24 test the command line
+itself, and five are requests with an answer and `--work 1000000`.
 `PROGRAM_CASES` in `tests/slices.rs` names them, and the replay runs the
 program `kalyx` on each, with an empty standard input, and checks its exit
 status and what it writes. 14 of them are usage errors with the same
@@ -670,7 +671,7 @@ and the file keeps them as they are:
 
 | Reason | Cases | What kalyx does |
 | --- | --- | --- |
-| Options are read only before the operation; every argument after it is an operand. | the three `algebra/mfactor-...` cases with `--work 1000000`, `algebra/complex-equal-principal-square-root`, `algebra/field-value-with-named-variable` | The replay writes the options before the operation and the operands of the roles as `--operand ROLE=TEXT`. The status is 0, the answer is that of the case, and the line is the one that `execute` and `serialize` give for the same request under the same `max_work`. |
+| Options are read only before the operation; every argument after it is an operand. | the three `algebra/mfactor-...` cases with `--work 1000000`, `algebra/complex-equal-principal-square-root`, `algebra/field-value-with-named-variable` | The replay writes the options before the operation and the operands of the roles as `--operand ROLE=TEXT`; in `algebra/complex-equal-principal-square-root` it also writes `principal(3+4*i,2)` as `rootn(3+4*i,2)`, by the rewrites of literals above. The status is 0, the answer is that of the case, and the line is the one that `execute` and `serialize` give for the same request under the same `max_work`. |
 | The same | `algebra/factor-missing-variable-name-is-a-usage-error` | `factor x --var` factors the input `--var` in the variable `x` and fails with `UnknownSymbol`, status 1. |
 | The help is written from the dispatch table and lists only the operations of this release. | the six `interface/help-lists-...` cases | The help has status 0 and does not name the matrix operation of the case. |
 | The [contract of the command line](../docs/components/cli/contract.md) states another behavior. | `equations/count-roots-missing-bound-is-a-usage-error` | The bounds of `count-roots` are optional roles, so `count-roots x 0` counts the roots of the polynomial 0 and fails with `OutsideDomain`, status 1. |
@@ -683,9 +684,10 @@ The slice `command_line` also covers 8 rows of `integration_tests.tsv`,
 check; `COMMAND_LINE_TESTS` names the tests of each row. The answers of
 `ex5_options_select_the_variable_and_the_work_budget` and
 `ex6_the_command_module_serves_the_library` that need `igcd`, an operation of
-a later release, or a session have no counterpart yet, and two of the six
-usage errors of `ex4_usage_errors_exit_with_status_2` are the two cases of
-the interface above.
+a later release, or a session have no counterpart yet. The first of the two
+also has its options after the operation. Two of the six usage errors of
+`ex4_usage_errors_exit_with_status_2` are the two cases of the interface
+above.
 
 #### The slices
 
