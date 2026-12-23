@@ -204,14 +204,13 @@ impl Value {
 /// The contents of a string, list or tuple, or `None` for another kind.
 fn elements(value: &Value) -> Option<Elements<'_>> {
     if let Some(text) = value.as_text() {
-        Some(Elements::Text(text.as_str()))
-    } else if let Some(list) = value.as_list() {
-        Some(Elements::List(&list.0))
-    } else if let Some(tuple) = value.as_tuple() {
-        Some(Elements::Tuple(&tuple.0))
-    } else {
-        None
+        return Some(Elements::Text(text.as_str()));
     }
+    if let Some(list) = value.as_list() {
+        return Some(Elements::List(&list.0));
+    }
+    let tuple = value.as_tuple()?;
+    Some(Elements::Tuple(&tuple.0))
 }
 
 /// The character of `text` at `position`, as a string.

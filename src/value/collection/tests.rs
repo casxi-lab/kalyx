@@ -3050,6 +3050,9 @@ mod resources {
         Free,
     }
 
+    /// Generates one request and passes on its label, its end and its operation.
+    type Generate = fn(&mut Sequence, &mut dyn FnMut(&str, Expected, Run<'_>));
+
     /// One request, with its inputs and independent copies of them.
     struct Request<'a> {
         label: String,
@@ -3915,10 +3918,7 @@ mod resources {
     // room again, where its unchanged inputs give the same result. Finds a panic,
     // a result that depends on the limits, a limit or an interruption that is
     // reported as another error, and a failure that changes its inputs.
-    fn check_random_requests(
-        seed: u64,
-        request: fn(&mut Sequence, &mut dyn FnMut(&str, Expected, Run<'_>)),
-    ) {
+    fn check_random_requests(seed: u64, request: Generate) {
         let mut sequence = Sequence::new(seed);
         let mut ends = [0_u32; 4];
         for index in 0..256 {
