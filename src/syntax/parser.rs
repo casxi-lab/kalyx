@@ -904,10 +904,15 @@ fn operand(
             Ok(SyntaxStep::Operator(part))
         }
         SyntaxTokenKind::Identifier => identifier(source, parser, token, level, context),
-        _ => Err(syntax(
-            token.range,
-            "expected a number, an identifier, `-` or `(`",
-        )),
+        _ => Err(syntax(token.range, operand_starts(parser.mode))),
+    }
+}
+
+/// The message of the error of a token that starts no operand in `mode`.
+const fn operand_starts(mode: LexMode) -> &'static str {
+    match mode {
+        LexMode::Core | LexMode::Scope => "expected a number, an identifier, `-` or `(`",
+        LexMode::Extended => "expected a number, an identifier, a string, `-`, `(`, `[` or `{`",
     }
 }
 
