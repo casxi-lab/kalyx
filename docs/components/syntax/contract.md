@@ -1487,16 +1487,20 @@ a rewrite; none of its code has been extracted.
   No proof target extracts either of the two.
   R7 concerns Lean code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
-  body, and no function with a loop returns early before the loop while
-  owning drop values; byte slices, operand lists, binding lists and fact
-  lists are walked by index loops, the characters of a string by `while let`
-  over a step function, the builder slots by `while let` over `Vec::pop`, the builder steps by `while let` over `stack.pop()`, scope
-  facts by `while more`, and the parser steps by `while let` over a step
-  function called with `?`; no loop condition is a macro.
-- **Frames and state.** The frames of the parser and the steps of the builder
-  hold copied scalars and owned vectors; no frame and no structure has a
-  lifetime parameter, since the source is passed to each function that reads
-  it.
+  body, and no function with a loop returns early before the loop while owning
+  drop values; byte slices, operand lists, binding lists, fact lists and the
+  order of the keys of a literal are walked by index loops, the characters of a
+  string by `while let` over a step function, the builder slots and the names
+  of a record by `while let` over `Vec::pop`, the builder steps by `while let`
+  over `stack.pop()`, scope facts by `while more`, and the parser steps and the
+  steps of the value of a literal by `while let` over a step function called
+  with `?`; no loop condition is a macro.
+- **Frames and state.** The frames of the parser, the steps of the builder and
+  the open containers of a literal hold copied scalars and owned data: vectors,
+  the keys of a collection and the built elements of a literal. A step of the
+  value of a literal can hold the element built last, which is owned as well.
+  No frame and no structure has a lifetime parameter, since the source is
+  passed to each function that reads it.
 - **Integer conversions.** `usize` to `u64` is an `as` cast, which loses
   nothing on the 64-bit targets that the library supports; an exponent
   becomes an `i64` by an `as` cast of its magnitude after the bound check of
@@ -1506,41 +1510,63 @@ a rewrite; none of its code has been extracted.
 - **Design rules.** The check of the input bytes and depth 1 comes before any
   charge, and the check of a node count before the charge and write of its
   node; a level is checked after the charge of the token that opens it and
-  before its frame is pushed; and a literal is charged as a token before
-  `literal_at` checks it (1). The tree, frame stack, fact list and builder
-  stack are allocated at run time and bounded by the input bytes, `max_nodes`
-  and `max_depth`; tokens are copied values and are never stored; rules 2 and
-  3 are written for kernels and do not apply. Every loop is bounded by
-  charged steps or postorder node indices (`child < parent`) (4). Operand
-  levels, syntax node counts and source ranges are explicit fields (5). Every
-  syntax type is private to the component, so no compile-time guard is needed
-  (6). There is no `Cell`, no `RefCell` and no `cfg` other than the test
-  modules (7, 8), and the library forbids `unsafe` code (9).
+  before its frame is pushed; a number literal is charged as a token before
+  `literal_at` checks it; and in the value of a literal, the depth of a term
+  and the cost of a key or an element are checked before the charge for taking
+  it, and a container is opened after both (1). The tree, frame stack, fact
+  list, builder stack and the open containers of a literal with their built
+  elements are allocated at run time and bounded by the input bytes,
+  `max_nodes` and `max_depth`; tokens are copied values and are never stored;
+  rules 2 and 3 are written for kernels and do not apply. Every loop is bounded
+  by charged steps or postorder node indices (`child < parent`) (4). Operand
+  levels, syntax node counts, source ranges and the cost of the keys and
+  elements taken so far are explicit fields (5). No type of the component is
+  public, so no compile-time guard is needed (6). There is no `Cell`, no
+  `RefCell` and no `cfg` other than the test modules (7, 8), and the library
+  forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
-  the records that the [term core](../terms/contract.md#extractability)
-  cites. Recorded as external: `Vec::pop`, `str::len` and `str::as_bytes`.
-  Recorded as translated with library models: `Vec::push`, slice indexing and
-  `len` of `Vec` and slices. Not recorded: `Vec::new`, `Vec::with_capacity`,
-  `Vec::is_empty`, `Vec::reverse`, the `vec!` macro, `slice::get`, `slice::get_mut`,
-  `slice::last`, `str::get` with a range, `str::strip_prefix`, `str::parse`
-  for `Property`, `Result::is_ok`, `BTreeSet::new` and `BTreeSet::insert` (for duplicate
-  binding checks in `substitute` and for the keys of literals, `MapKey`),
-  `Option::take`, `Option::is_none` in `Error::with_default_span`,
-  `String::from`, `String::new`, `String::push`, `str::chars` with `next`,
-  `str::split_once`, `char::len_utf8`, `char::is_control`, `char::to_digit`,
-  `char::from_u32`, `char::from` for a byte, and `saturating_add` and
-  `saturating_sub` on `usize` and `u64`. An extraction also needs the
-  operations of `Rational` and `Integer` (`is_integer`, `numerator`,
-  `Rational::literal_at`, `Integer::magnitude_u64`, `Integer::negated`), the
-  context methods (`check_at`, `check_storage_at`, `charge_at`, `check_width_at`, `mark`,
-  `restore`, `Storage::new`), the public constructors and accessors of `Term`
-  and the shared helpers (`integer_exponent`, `is_reserved`, `starts_name`,
-  `continues_name`, `is_digit`, `character_length`), `registry::lookup` and
-  `registry::record`, `Assumptions::new`, `Assumptions::with` and
-  `Property::from_str`, `NumberField`, `PolynomialRing::new`,
-  `PolynomialRing::expand`, `Polynomial::degree`, `number_field_from_polynomial`,
-  `FieldElement::from_term`, `evaluate_algebraic_term`, `RealSet::{reals, empty,
-  interval, union}`, `Endpoint`, `Span::new`, and `Error::new`.
+  the records that the [term core](../terms/contract.md#extractability) cites.
+  Recorded as external: `Vec::pop`, `Vec::is_empty`, `str::len`, `String::len`,
+  `str::as_bytes`, `String::new`, `String::push`, the equality of `str`, also
+  in a `match` on string literals, and `std::mem::take` with `Default` for
+  `Vec`. Recorded as translated with library models: `Vec::push`, indexing and
+  `len` of `Vec` and slices, and `std::mem::replace`. The machine-integer
+  operations `saturating_add` and `saturating_sub` on `usize` and `u64` are not
+  recorded as external, as for the term core, and the step of `str::chars`, its
+  `next`, is recorded as opaque in the library of the tools, without a model.
+  Not recorded: `Vec::new`, `Vec::with_capacity`, `Vec::reverse`, the `vec!`
+  macro, `slice::get`, `slice::get_mut`, `slice::last`, `slice::last_mut`,
+  `str::get` with a range, `str::strip_prefix`, `str::split_once`, `str::parse`
+  for `Property`, `String::from`, the dereference of `String`, `Default` for
+  `String` in `std::mem::take`, `BTreeSet::new` and `BTreeSet::insert` (for
+  duplicate binding checks in `substitute` and for the keys of literals,
+  `MapKey`), `Option::take`, `Option::is_none`, `Option::is_some`,
+  `Result::is_ok`, `char::len_utf8`, `char::is_control`, `char::to_digit`,
+  `char::from_u32` and `char::from` for a byte. An extraction also needs the
+  operations of `Rational` and `Integer` (`is_integer`, `is_negative`,
+  `numerator`, `Rational::literal_at`, `Integer::magnitude_u64`,
+  `Integer::negated`, `Clone` of `Integer`), the context methods (`check_at`,
+  `check_bound_at`, `check_storage_at`, `charge_at`, `check_width_at`, `mark`,
+  `restore`) with `Storage::new` and `Storage::ZERO`, the public constructors
+  and accessors of `Term` with its `StorageCost::storage`, and the shared
+  helpers (`integer_exponent`, `is_reserved`, `starts_name`, `continues_name`,
+  `is_digit`, `character_length`), `registry::lookup` and `registry::record`,
+  `Assumptions::new`, `Assumptions::with` and `Property::from_str`,
+  `NumberField`, `Rationals`, `PolynomialRing::new`, `PolynomialRing::expand`,
+  `Polynomial::degree`, `RealAlgebraic::from_root`,
+  `ComplexAlgebraic::from_root`, `number_field_from_polynomial`,
+  `FieldElement::from_term`, `evaluate_algebraic_term`,
+  `RealSet::{reals, empty, interval, union}`, `Endpoint`, `Span::new`,
+  `Error::new`, `Error::kind` and `Error::with_default_span`. Of the
+  [value model](../value/contract.md#extractability) it needs `MapKey` with its
+  `Clone` and `Ord`, `Value::from_term`, `Value::from_truth`,
+  `Value::from_text`, `Value::from_list`, `Value::from_tuple`,
+  `Value::from_record` and `Value::from_map`, `Clone` of `Value`,
+  `TRUTH_STORAGE` and `truth_from_bool`, and these items inside the collection
+  values: the stored form `Tree` with its `Drop`; the fields of `Text`, `List`,
+  `Tuple`, `Record` and `Map`, which `literal.rs` builds directly; and
+  `container`, `text_cost`, `grow`, `sorted_order`, `has_repeated_key`,
+  `Key::logical_bytes` and `is_identifier`.
 
 ## Current deviations
 
