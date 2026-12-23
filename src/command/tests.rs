@@ -1984,10 +1984,10 @@ const TEST_FILES: [(&str, &str); 5] = [
 /// The cell of a part that a later change of release 0.3 implements.
 const PLANNED: &str = "release 0.3, planned";
 
-/// The kinds, as the table writes them, that can be built before their
-/// display and their literals are implemented: only these rows may leave
-/// their two test cells planned.
-const PLANNED_DISPLAY_KINDS: [&str; 5] = ["`text`", "`list`", "`tuple`", "`record`", "`map`"];
+/// The kinds, as the table writes them, that can be built and displayed before
+/// their literals are implemented: only these rows may leave their round-trip
+/// cell planned.
+const PLANNED_ROUND_TRIP_KINDS: [&str; 5] = ["`text`", "`list`", "`tuple`", "`record`", "`map`"];
 
 /// Asserts that the cell `cell` names at least one test, as
 /// `` `file::name` ``, and that each is a function of its file.
@@ -2009,7 +2009,7 @@ fn assert_tests_exist(cell: &str) {
 // and every row names its display tests and its round-trip tests, each a
 // function of the test file that the row names, and the release of its
 // value model and encoding. Only the rows of the five collection kinds may
-// leave their test cells planned. The variants are read from the source of the
+// leave their round-trip cell planned. The variants are read from the source of the
 // two enums: a value of each variant is listed below, so a new variant
 // fails until it is listed, and the matches above, which have no wildcard,
 // give every variant its row(s).
@@ -2518,10 +2518,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         assert_eq!(row[1], level, "{row:?}");
         assert_eq!(row[8], reading, "{row:?}");
         assert_eq!(row[10], PLANNED, "{row:?}");
-        if PLANNED_DISPLAY_KINDS.contains(&row[0]) {
-            assert_eq!((row[7], row[9]), (PLANNED, PLANNED), "{row:?}");
+        assert_tests_exist(row[7]);
+        if PLANNED_ROUND_TRIP_KINDS.contains(&row[0]) {
+            assert_eq!(row[9], PLANNED, "{row:?}");
         } else {
-            assert_tests_exist(row[7]);
             assert_tests_exist(row[9]);
         }
     }

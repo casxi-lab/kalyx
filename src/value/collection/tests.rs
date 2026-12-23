@@ -2026,6 +2026,40 @@ mod operations {
         }
     }
 
+    // The operands hold `n` truth values, or `n` characters of two bytes.
+    #[test]
+    fn work_follows_the_parts_that_are_read_or_copied() {
+        let work = |run: &dyn Fn(&mut Context)| {
+            let mut context = wide();
+            run(&mut context);
+            context.work_used()
+        };
+        let of = |n: u64| vec![truth(Truth::True); n as usize];
+        for n in [3, 40, 400] {
+            let value = list(&of(n));
+            assert_eq!(work(&|c| assert_eq!(value.length(c).unwrap() as u64, n)), 1);
+            let text = string(&"é".repeat(n as usize));
+            let bytes = work(&|c| assert_eq!(text.length(c).unwrap() as u64, n));
+            assert_eq!(bytes, 2 * n);
+            // The operation, two steps for the cost and two for the copy of
+            // every element, the cost of the result and its traversal.
+            let slice = work(&|c| drop(value.slice(1, 3, c).unwrap()));
+            assert_eq!(slice, 1 + 2 * 4 + (3 + 10) + (3 + 1), "{n} elements");
+            // The operation, the cost, the steps of the two copies, and the
+            // traversal of the result.
+            let joined = work(&|c| drop(value.concatenate(&value, c).unwrap()));
+            let cost = (1 + 2 * n) + (8 + 2 * n);
+            assert_eq!(joined, 1 + cost + 2 * (n + 1) + (2 * n + 1) + 1);
+            // One step for every element and the end, and the output bytes.
+            let mut context = wide();
+            value.display(&mut context).unwrap();
+            assert_eq!(context.work_used(), n + 1 + context.output_used());
+            let mut context = wide();
+            text.display(&mut context).unwrap();
+            assert_eq!(context.work_used(), 2 * n + 2);
+        }
+    }
+
     #[test]
     fn copies_are_charged_their_cost_and_leave_operands_unchanged() {
         let value = witness();
