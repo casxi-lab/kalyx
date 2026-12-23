@@ -1011,6 +1011,7 @@ fn run_through(iterator: &IteratorValue) -> Value {
     let mut items = Vec::new();
     let mut state = iterator.clone();
     loop {
+        assert!(items.len() < 1_000, "{}", stored_name(&state));
         let advance = step(&state, &mut wide()).unwrap();
         state = advance.next;
         match advance.outcome {
@@ -1372,6 +1373,8 @@ fn finished_iterators_stay_finished_and_keep_their_stage() {
         assert_eq!(last.forecast(), &exactly(0), "{state}");
         let done = step(&last, &mut wide()).unwrap();
         assert_eq!(shown(&done.outcome), "done", "{state}");
+        // The step holds the iterator, although it changes nothing.
+        needs_storage(state, last.storage(), |c| step(&last, c));
         for finished in [
             done.next,
             after(&make(), count + 2),
@@ -1478,6 +1481,46 @@ fn accumulator_admission_includes_the_live_cursor_before_append() {
     let list = materialize(&iterator, &mut tight(limits)).unwrap();
     assert_eq!(numbers(&list), "(1 2)");
     same_state("refused", &iterator, &elements(&first(2)));
+
+    // The empty list counts from the first step on: beside the cursor alone, and
+    // beside one that holds a byte more than after its only element.
+    for (count, storage) in [
+        (0, Storage::new(1 + 3, 8 + 24 + 8)),
+        (1, Storage::new(1 + 4 + 1, 8 + (24 + 1 + 13) + 5)),
+    ] {
+        let iterator = elements(&first(count));
+        needs_storage("a short list", storage, |c| materialize(&iterator, c));
+    }
+}
+
+/// A value that does not fit is refused before its copy is charged: the work is
+/// that of the call, of the way to the leaf and of reading what is refused.
+#[test]
+fn values_beyond_a_limit_are_refused_before_their_charge() {
+    let nodes = |nodes| roomy().with_max_nodes(nodes);
+    let choices = permutations(&first(3), 3);
+    for (iterator, limits, field, work) in [
+        (
+            counter(4, 1),
+            roomy().with_max_integer_bits(2),
+            LimitField::IntegerBits,
+            2,
+        ),
+        (counter(0, 1), nodes(4), LimitField::Nodes, 2),
+        (repeat(&number(1)), nodes(3), LimitField::Nodes, 2),
+        // The access of the element and two steps for its cost.
+        (elements(&first(1)), nodes(4), LimitField::Nodes, 2 + 3),
+        // One source; then the empty tuple with its (1, 8), and two steps for the
+        // cost of the first element, which fits by itself and not in the tuple.
+        (choices.clone(), nodes(6), LimitField::Nodes, 2 + 1),
+        (choices, nodes(7), LimitField::Nodes, 2 + 1 + 9 + 2),
+    ] {
+        let mut context = tight(limits);
+        let error = step(&iterator, &mut context).unwrap_err();
+        assert_eq!(limit_of(&error), field, "{}", stored_name(&iterator));
+        assert_eq!(context.work_used(), work, "{}", stored_name(&iterator));
+        assert_eq!(context.retained(), Storage::ZERO);
+    }
 }
 
 #[test]

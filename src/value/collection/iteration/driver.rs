@@ -545,7 +545,8 @@ pub(super) fn step(iterator: &IteratorValue, context: &mut Context) -> Result<It
 pub(super) fn collect(iterator: &IteratorValue, context: &mut Context) -> Result<Value> {
     let mark = context.mark();
     context.charge(1)?;
-    let mut total = admitted(Ok(container()), context)?;
+    // The empty list fits: the check of the forecast counts it.
+    let mut total = container();
     charge_copy(total, context)?;
     let _ = context.reserve(total)?;
     let mut items = Vec::new();

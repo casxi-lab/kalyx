@@ -820,7 +820,8 @@ predicate.
   `existing_iterator_measurement_does_not_recount_frames_but_copy_reserves_pending`).
   No part is counted twice: what is replaced is given up before what replaces it
   is checked, and a new value is checked, charged and made before it is reserved,
-  since its constructor checks it beside everything that is reserved. This holds
+  since its constructor checks it beside everything that is reserved
+  (`values_beyond_a_limit_are_refused_before_their_charge`). This holds
   - for each stage on the path, from the leaf to the root, which gets its new
     state while the stages above it still have the old one;
   - for the pair of a `zip`, in the place of the element that waited and of the
