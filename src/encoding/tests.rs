@@ -411,6 +411,7 @@ fn binary64_decodes_with_integer_operations_only_and_so_on_every_host() {
         include_str!("answers.rs"),
         include_str!("codes.rs"),
         include_str!("fields.rs"),
+        include_str!("multivariate.rs"),
         include_str!("numerics.rs"),
         include_str!("payload.rs"),
         include_str!("polynomials.rs"),
@@ -451,13 +452,14 @@ fn is_covered(tag: u8) -> bool {
         0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x15..=0x24 | 0x40..=0x43 | 0x4C | 0x4E
         | 0x12
         | 0x07
+        | 0x0E
     )
 }
 
 #[test]
 fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     let covered = VALUE_KINDS.iter().filter(|kind| is_covered(kind.tag()));
-    assert_eq!(covered.count(), 32);
+    assert_eq!(covered.count(), 33);
     for kind in VALUE_KINDS {
         if !is_covered(kind.tag()) {
             assert_header_rejected(&[0x01, kind.tag()], FaultKind::Unsupported);
@@ -478,7 +480,7 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
 }
 
 /// The 44 kinds of one value, which are all but the five collections: each has
-/// a payload that a [`Value`] holds and displays; 32 of them have an encoding.
+/// a payload that a [`Value`] holds and displays; 33 of them have an encoding.
 #[test]
 fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut values = vec![
@@ -501,7 +503,7 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert_eq!((values.len(), encoded_kinds.len()), (44, 32));
+    assert_eq!((values.len(), encoded_kinds.len()), (44, 33));
 
     for (name, value) in values {
         assert_eq!(value.descriptor().name(), name);

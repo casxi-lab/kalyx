@@ -140,7 +140,15 @@ fn write_part(part: &TermPart, writer: &mut Writer, context: &mut Context) -> Re
 }
 
 /// Writes `names`, each as an identifier.
-fn write_names(names: &[String], writer: &mut Writer, context: &mut Context) -> Result<()> {
+///
+/// # Errors
+///
+/// As [`Writer::natural`].
+pub(super) fn write_names(
+    names: &[String],
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
     let mut index = 0;
     while index < names.len() {
         writer.identifier(&names[index], context)?;

@@ -24,7 +24,7 @@ use super::tests::{
 };
 use super::*;
 use super::{answer_tests, numeric_tests, polynomial_tests};
-use crate::algebra::Factorization;
+use crate::algebra::{Factorization, MultivariateFactorization};
 use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::NumberField;
 use crate::command::{ComplexBallAnswer, DivremAnswer, GcdexAnswer, QueryAnswer, RealBallAnswer};
@@ -285,6 +285,21 @@ fn a_list_of_complex_roots_needs_exactly_its_resources_and_is_cancelled_at_every
 }
 
 #[test]
+fn a_difference_of_squares_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let [encoding, decoding] = check_entries(&answer_tests::flat_factorization("x^2 - y^2"));
+    assert_eq!(need(&encoding, LimitField::Frames), 0);
+    assert!(need(&decoding, LimitField::Frames) > 0);
+    assert_eq!(need(&decoding, LimitField::Depth), 0);
+}
+
+#[test]
+fn a_difference_of_squares_round_trips_on_a_two_mebibyte_stack() {
+    let check = || check_round_trip(&answer_tests::flat_factorization("x^2 - y^2"));
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    thread.spawn(check).unwrap().join().unwrap();
+}
+
+#[test]
 fn a_sum_of_the_largest_depth_needs_exactly_its_resources() {
     let value = value_of("sum", deep_sum(12));
     for needs in check_entries(&value) {
@@ -526,6 +541,7 @@ fn cost_of_payload(value: &Value) -> Storage {
         of::<FieldElement>(value),
         of::<ComplexRoots>(value),
         of::<Factorization>(value),
+        of::<MultivariateFactorization>(value),
     ];
     costs.into_iter().flatten().next().unwrap()
 }
@@ -827,7 +843,9 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         "polynomial" | "number-field" | "field-element" => {
             polynomial_tests::random_value(name, random)
         }
-        "complex-roots" | "factorization" => answer_tests::random_value(name, random),
+        "complex-roots" | "factorization" | "multivariate-factorization" => {
+            answer_tests::random_value(name, random)
+        }
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
             numeric_tests::random_value(name, random)
         }

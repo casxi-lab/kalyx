@@ -71,6 +71,7 @@ use crate::{Context, Result};
 use terms::MultivariateTerms;
 
 pub use order::MonomialOrder;
+pub(crate) use terms::{ADDITION_COST, EXPONENT_WIDTH, ZERO_COST, power_cost};
 
 /// The ring $K\[x_1, \ldots, x_n\]$ of polynomials in finitely many variables
 /// over the coefficient ring $K$ with a monomial order.

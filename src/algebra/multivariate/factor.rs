@@ -150,6 +150,54 @@ pub struct MultivariateFactorization {
 }
 
 impl MultivariateFactorization {
+    /// The factorization in `ring` with the constant `leading` and `factors`,
+    /// monic polynomials of total degree at least 1, each with one of the
+    /// `multiplicities`, all at least 1, or `None` when there is none: the
+    /// factors are not in strictly ascending canonical order or one of them is
+    /// reducible. A factorization that gives up after `max_primes` primes does
+    /// not show that a factor is irreducible.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`factor_multivariate`].
+    pub(crate) fn from_factors(
+        ring: MultivariateRing<Rationals>,
+        leading: Rational,
+        multiplicities: &[u64],
+        factors: Vec<MultivariatePolynomial<Rationals>>,
+        max_primes: u64,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut entries: Vec<MultivariateFactor> = Vec::with_capacity(factors.len());
+        for (factor, &multiplicity) in factors.into_iter().zip(multiplicities) {
+            if let Some(last) = entries.last()
+                && compare_canonical_multivariate(&ring, &last.factor, &factor, context)?
+                    != Ordering::Less
+            {
+                return Ok(None);
+            }
+            let settled = factor_multivariate_with_limits(&ring, &factor, max_primes, context)?;
+            let is_irreducible = match settled {
+                Settled::Value(only) => {
+                    matches!(only.factors(), [only] if only.multiplicity == 1)
+                }
+                Settled::State(_) => false,
+            };
+            if !is_irreducible {
+                return Ok(None);
+            }
+            entries.push(MultivariateFactor {
+                factor,
+                multiplicity,
+            });
+        }
+        Ok(Some(Self {
+            ring,
+            leading,
+            factors: entries,
+        }))
+    }
+
     /// The multivariate polynomial ring in which this factorization was
     /// computed.
     #[must_use]

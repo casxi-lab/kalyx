@@ -7,15 +7,20 @@
 
 use super::algebra::FactorizationFields;
 use super::answers::read_fields;
+use super::multivariate::FlatFactorFields;
 use super::root_lists::ComplexRootFields;
 use super::term_tests::{check_round_trip, hex, value_of};
 use super::tests::{
     assert_rejected, context_with, decoded, default_context, encoded, exceeded_field, fault,
 };
 use super::*;
-use crate::algebra::{FACTOR_MAX_PRIMES, Factorization, factor_univariate};
+use crate::algebra::{
+    FACTOR_MAX_PRIMES, Factorization, MultivariateFactorization, factor_multivariate,
+    factor_univariate,
+};
 use crate::coefficient::Rationals;
 use crate::context::Storage;
+use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::isolate_complex_roots;
 use crate::test_support::Sequence;
@@ -78,6 +83,30 @@ fn factorization(source: &str) -> Value {
     factorization_of(&expand(source))
 }
 
+/// The ring $\mathbb{Q}[x, y]$ under `order`.
+fn plane(order: MonomialOrder) -> MultivariateRing<Rationals> {
+    let context = &mut default_context();
+    MultivariateRing::new(Rationals, &["x", "y"], order, context).unwrap()
+}
+
+/// The polynomial in `x` and `y` under the lexicographic order that `source`
+/// spells.
+fn flat(source: &str) -> MultivariatePolynomial<Rationals> {
+    let context = &mut default_context();
+    let term = parse(source, context).unwrap();
+    plane(MonomialOrder::Lex).expand(&term, context).unwrap()
+}
+
+fn flat_factorization_of(polynomial: &MultivariatePolynomial<Rationals>) -> Value {
+    let ring = plane(MonomialOrder::Lex);
+    let factors = factor_multivariate(&ring, polynomial, &mut default_context());
+    value_of("multivariate-factorization", factors.unwrap())
+}
+
+pub(super) fn flat_factorization(source: &str) -> Value {
+    flat_factorization_of(&flat(source))
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -91,6 +120,15 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             let factors = ["3", "x - 1", "x - 1", "x^2 + 1"];
             factorization_of(&combined(&factors, true, reversed))
         }
+        "multivariate-factorization" => {
+            let (ring, context) = (plane(MonomialOrder::Lex), &mut default_context());
+            let (left, right) = (flat("2*x*(x + y)"), flat("x + y"));
+            let product = match reversed {
+                false => ring.multiply(&left, &right, context),
+                true => ring.multiply(&right, &left, context),
+            };
+            flat_factorization_of(&product.unwrap())
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -98,7 +136,13 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
 /// Values without the parts that the values of [`built`] have: lists and sets
 /// without an entry, and polynomials that are 0 or constant.
 pub(super) fn edges() -> Vec<Value> {
-    vec![complex_roots("3"), factorization("0"), factorization("3")]
+    vec![
+        complex_roots("3"),
+        factorization("0"),
+        factorization("3"),
+        flat_factorization("0"),
+        flat_factorization("3"),
+    ]
 }
 
 /// A random value of the kind `name`.
@@ -108,6 +152,9 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
     match name {
         "complex-roots" => complex_roots(&format!("(x - {positive})*(x^2 + ({a})*x + 15 + ({c}))")),
         "factorization" => factorization(&format!("{positive}*(x + ({a}))^2*(x^2 + ({c}))")),
+        "multivariate-factorization" => {
+            flat_factorization(&format!("({a})*x*(x + ({c})*y + {positive})"))
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -183,6 +230,44 @@ fn factor_list(tag: u8, leading: i64, factors: &[(u64, &[(u64, i64)])]) -> Vec<u
     message(&[tag], &fields)
 }
 
+/// The ring of these variables under the lexicographic order.
+fn lex(names: &[&str]) -> Vec<u8> {
+    let mut bytes = uint(names.len() as u64);
+    for text in names {
+        bytes.extend(name(text));
+    }
+    bytes.push(0x00);
+    bytes
+}
+
+/// The pairs of the index of a variable and its exponent, and the coefficient of
+/// a term.
+type FlatTerm<'a> = (&'a [(u64, u64)], i64);
+
+/// A polynomial in several variables with these terms.
+fn flat_terms(terms: &[FlatTerm<'_>]) -> Vec<u8> {
+    let mut bytes = uint(terms.len() as u64);
+    for (pairs, coefficient) in terms {
+        bytes.extend(uint(pairs.len() as u64));
+        for (index, exponent) in *pairs {
+            bytes.extend([uint(*index), uint(*exponent)].concat());
+        }
+        bytes.extend(whole(*coefficient));
+    }
+    bytes
+}
+
+/// The factors with these multiplicities and terms of a polynomial in `x` and
+/// `y`.
+fn flat_factor_list(leading: i64, factors: &[(u64, &[FlatTerm<'_>])]) -> Vec<u8> {
+    let count = uint(factors.len() as u64);
+    let mut fields = vec![lex(&["x", "y"]), whole(leading), count];
+    for (multiplicity, terms) in factors {
+        fields.extend([uint(*multiplicity), flat_terms(terms)]);
+    }
+    message(&[0x0E], &fields)
+}
+
 /// Reads the fields of `bytes`, the encoding of one of the kinds of this module,
 /// and does not validate them again.
 fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
@@ -191,6 +276,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
     let payload = reader.take(length)?;
     match bytes[1] {
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
+        0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
     }
@@ -237,6 +323,13 @@ fn examples() -> Vec<Example> {
             "01 07 2C FF 01 FF 78 00 03 FF 01 FF 02 FF 02 FF 02 FF FF 01 01 FF 01 FF 01 FF 00 01 \
              FF 01 FF 01 FF 02 FF FF 00 01 FF 01 FF 01 FF 00 01 FF 01 FF",
             Some((13, 55)),
+        ),
+        (
+            flat_factorization("2*x^2*(x + y)"),
+            "01 0E 37 FF 02 FF 01 FF 78 01 FF 79 00 00 02 FF 01 FF 02 FF 02 FF 01 FF 01 FF FF 01 \
+             FF 00 01 FF 01 FF 01 FF 02 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF 01 FF FF 01 FF 00 01 \
+             FF 01 FF",
+            Some((15, 53)),
         ),
         (
             complex_roots("x^2*(x^2 + 1)"),
@@ -296,6 +389,12 @@ fn rejected_examples() -> Vec<RejectedExample> {
             Some(LimitField::Frames),
         ),
         (
+            "01 0E 1E FF 02 FF 01 FF 78 01 FF 79 00 00 01 FF 01 FF 01 FF 01 FF 01 FF 01 FF FF 02 \
+             FF 00 01 FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
             "01 12 13 FF 01 FF 78 01 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF 01 FF",
             defaults,
             None,
@@ -345,6 +444,16 @@ fn a_reserved_name_is_rejected_before_anything_is_factored() {
                     uint(1),
                     uint(1),
                     terms(&[(0, 1), (2, 1)]),
+                ],
+            ),
+            message(
+                &[0x0E],
+                &[
+                    [uint(1), name.clone(), vec![0x00]].concat(),
+                    whole(1),
+                    uint(1),
+                    uint(1),
+                    flat_terms(&[(&[], 1), (&[(0, 2)], 1)]),
                 ],
             ),
         ]
@@ -520,4 +629,115 @@ fn a_factor_whose_factorization_gives_up_is_not_known_to_be_irreducible() {
     assert!(built(4).is_none());
     assert!(built(FACTOR_MAX_PRIMES).is_some());
     check_round_trip(&factorization("x^5 - 2"));
+}
+
+// ---------------------------------------------------------------------------
+// Factorizations in several variables
+
+/// $x^2 - y^2$ as terms in ascending order.
+const DIFFERENCE_OF_SQUARES: &[FlatTerm<'_>] = &[(&[(1, 2)], -1), (&[(0, 2)], 1)];
+const FLAT_X: &[FlatTerm<'_>] = &[(&[(0, 1)], 1)];
+const FLAT_Y: &[FlatTerm<'_>] = &[(&[(1, 1)], 1)];
+
+#[test]
+fn factors_in_several_variables_that_are_not_canonical_or_not_irreducible_are_rejected() {
+    let list = |factors| flat_factor_list(1, factors);
+    assert_accepted(&list(&[(1, FLAT_Y), (2, FLAT_X)]));
+    for constant in [0, 3] {
+        let bytes = flat_factor_list(constant, &[]);
+        let value = assert_accepted(&bytes);
+        assert_eq!(encoded(&flat_factorization(&constant.to_string())), bytes);
+        // The two names of the ring and the constant.
+        let number = Rational::from(constant).storage();
+        let cost = Storage::new(number.nodes + 2, number.bytes + 2);
+        assert_eq!(value.storage(), cost);
+    }
+    assert_rejected_last(&[
+        (
+            "x^2 - y^2 as one factor",
+            list(&[(1, DIFFERENCE_OF_SQUARES)]),
+        ),
+        ("factors out of order", list(&[(2, FLAT_X), (1, FLAT_Y)])),
+        ("a factor twice", list(&[(1, FLAT_X), (1, FLAT_X)])),
+    ]);
+    assert_rejected_while_reading(&[
+        ("the multiplicity 0", list(&[(0, FLAT_X)])),
+        ("the leading coefficient 2", list(&[(1, &[(&[(0, 1)], 2)])])),
+        ("the factor 1", list(&[(1, &[(&[], 1)])])),
+        ("the factor 0", list(&[(1, &[])])),
+        ("a factor of 0", flat_factor_list(0, &[(1, FLAT_X)])),
+    ]);
+}
+
+#[test]
+fn a_factor_in_several_variables_whose_factorization_gives_up_is_not_known_to_be_irreducible() {
+    let factor = flat("x^5 - 2");
+    let built = |max_primes| {
+        let (ring, context) = (plane(MonomialOrder::Lex), &mut default_context());
+        let (leading, factors) = (Rational::from(1_i64), vec![factor.clone()]);
+        let built = MultivariateFactorization::from_factors(
+            ring,
+            leading,
+            &[1],
+            factors,
+            max_primes,
+            context,
+        );
+        built.unwrap()
+    };
+    assert!(built(4).is_none());
+    assert!(built(FACTOR_MAX_PRIMES).is_some());
+    check_round_trip(&flat_factorization("x^5 - 2"));
+}
+
+#[test]
+fn common_factorizations_in_several_variables_are_decoded_under_the_default_limits() {
+    for source in [
+        "x^2 - y^2",
+        "(x + y + 1)^2*(x - y)",
+        "x^2 + y^2 + 1",
+        "x*y*(x^2 - 2*y^2)",
+        "x^3 + y^3",
+        "(x^2 + x*y + 3)*(y^2 - 5)",
+    ] {
+        check_round_trip(&flat_factorization(source));
+    }
+}
+
+/// The factorization whose only factor is $x_1^2 + x_1 (x_2 + \dots + x_n) + 1$
+/// in the `variables` variables $x_1, \dots, x_n$.
+fn one_factor_of_many_variables(variables: u64) -> Vec<u8> {
+    let names: Vec<String> = (1..=variables).map(|index| format!("x{index}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut polynomial = vec![uint(variables + 1), uint(0), whole(1)];
+    for index in (1..variables).rev() {
+        polynomial.extend([uint(2), uint(0), uint(1), uint(index), uint(1), whole(1)]);
+    }
+    polynomial.extend([uint(1), uint(0), uint(2), whole(1)]);
+    let factor = polynomial.concat();
+    message(&[0x0E], &[lex(&names), whole(1), uint(1), uint(1), factor])
+}
+
+#[test]
+fn a_factorization_opens_all_frames_of_the_default_limits_on_a_two_mebibyte_stack() {
+    // Finding that the factor has no repeated factor opens a frame for each
+    // variable and two others. The Kronecker image that comes next has a degree
+    // above `max_exponent`.
+    let check = || {
+        let ample = Limits::new().with_max_work(u64::MAX);
+        assert_eq!(ample.max_frames, 32);
+        for (variables, frames, exceeded) in [
+            (30, 32, LimitField::Exponent),
+            (30, 31, LimitField::Frames),
+            (31, 32, LimitField::Frames),
+            (31, 33, LimitField::Exponent),
+        ] {
+            let bytes = one_factor_of_many_variables(variables);
+            let context = &mut context_with(ample.with_max_frames(frames));
+            let result = decode_value(&bytes, context);
+            assert_eq!(exceeded_field(result), exceeded, "{variables}, {frames}");
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    thread.spawn(check).unwrap().join().unwrap();
 }

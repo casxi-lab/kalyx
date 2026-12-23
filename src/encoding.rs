@@ -44,6 +44,7 @@ mod answers;
 mod boundary_tests;
 mod codes;
 mod fields;
+mod multivariate;
 #[cfg(test)]
 mod numeric_tests;
 mod numerics;
@@ -219,6 +220,7 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x06 => Ok(CoveredKind::Structured(StructuredKind::FunctionValue)),
         0x07 => Ok(CoveredKind::Answer(AnswerKind::Factorization)),
         0x0A => Ok(CoveredKind::Structured(StructuredKind::Query)),
+        0x0E => Ok(CoveredKind::Answer(AnswerKind::FlatFactorization)),
         0x0F => Ok(CoveredKind::Structured(StructuredKind::Series)),
         0x10 => Ok(CoveredKind::Leaf(LeafKind::RealNumber)),
         0x11 => Ok(CoveredKind::Leaf(LeafKind::ComplexNumber)),
