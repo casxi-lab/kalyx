@@ -659,7 +659,8 @@ the subset's design rules and are left for the upgrade to tier A3: the frame
 table allocates at run time (a `Box<Vec<..>>`), which needs proof models of
 `Vec` and `Box`; every failure allocates, since the errors component builds
 each request failure with an owned message and `check_parameter` copies the
-parameter name into a `String`, which needs a model of `String`; and the
+parameter name into a `String`, through the functions `text` and
+`limit_message` of `src/error.rs`, which the extraction is to cut; and the
 clock and the probe are boxed trait objects, which the `Observer` of
 `src/context/observer.rs` holds behind the handles of `src/context/handle.rs`;
 the extraction is to cut the handles, not the `Observer`. No proof target is

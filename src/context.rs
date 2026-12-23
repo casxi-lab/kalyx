@@ -46,6 +46,7 @@ pub use limits::Limits;
 pub use observer::{CancelProbe, Clock};
 pub use storage::{Storage, StorageCost};
 
+use crate::error::text;
 use crate::{Error, LimitAmount, LimitExceeded, LimitField, LimitId, LimitScope, Result, Span};
 use observer::Observer;
 
@@ -565,7 +566,7 @@ impl Context {
     pub fn check_parameter(&self, name: &str, allowed: u64, value: u64) -> Result<()> {
         if value > allowed {
             let exceeded = LimitExceeded::new(
-                LimitId::Parameter(String::from(name)),
+                LimitId::Parameter(text(name)),
                 None,
                 allowed,
                 LimitAmount::Required(value),
