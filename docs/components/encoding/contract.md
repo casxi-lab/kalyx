@@ -143,6 +143,9 @@ variants follow the assigned ones, and any unassigned code fails with
 | Numerical method (`0x41`, `0x42`), in the declaration order of `NumericMethod` | `0x00 Ball`, `0x01 Interval`, `0x02 Evaluation`, `0x03 IntegerRoot`, `0x04 MachinSeries`, `0x05 ExpSeries`, `0x06 LogSeries`, `0x07 AtanSeries`, `0x08 AsinAtan`, `0x09 AcosAtan`, `0x0A TrigSeries`, `0x0B TanQuotient`, `0x0C ComplexExp`, `0x0D ComplexArg`, `0x0E ComplexLog`, `0x0F ComplexRoot`, `0x10 ComplexTrig`, `0x11 ComplexTan`, `0x12 ComplexPower` |
 | Coefficient ring (`0x4E`) | `0x00 Rationals`, `0x01 PrimeField`, `0x02 NumberField`, `0x03 Integers`, `0x04 ResidueRing` |
 | Embedding of a number field (`0x4E`) | `0x00` for none, `0x01` followed by the root index |
+| Kind of an enumeration (stage `0x04` of `0x49`) | `0x00` product, `0x01` permutation, `0x02` combination |
+| Pending value of a `Zip` (stage `0x03` of `0x49`) | `0x00` for none, `0x01` followed by the value body |
+| `done` of an enumeration (stage `0x04` of `0x49`) | `0x00` false, `0x01` true |
 
 ## Payload rules for key release 0.3 value kinds
 
@@ -169,6 +172,13 @@ read, before the limits that come later: the modulus of a prime field is at leas
 2 and that of a residue ring at least 1, a residue lies strictly between zero and
 its modulus, and a numerical value meets the conditions that are checked while its
 fields are read.
+
+A `text`, `list`, `tuple`, `record` or `map` adds no condition that is checked last;
+the values inside it have theirs. For an iterator, decoding checks the conditions of
+[its stages](#composite-iterators-user-functions-and-programs) and no others. The
+pending value of a `Zip` is any value that can be decoded: that it is the one that
+the left stage gave last is not checked, so an encoding can hold a pending value that
+no iterator of the library has reached.
 
 ### Maps (`0x48`) and typed keys
 
@@ -220,20 +230,41 @@ fields are read.
       subtree precedes the `right` subtree in contiguous post-order
       (`left_idx < right_idx == self_idx - 1`).
     - The derived `forecast` is omitted from the wire payload and recomputed
-      during decoding so a sender cannot forge an inconsistent forecast.
+      during decoding so a sender cannot forge an inconsistent forecast. It is
+      the number of values that the stage still gives: `source_len - index` of a
+      cursor, the integers of a range from `next` to its end, and the position
+      lists of an enumeration from `positions` on, or 0 when it is `done`. A
+      `Count` and a `Repeat` never finish. A `Zip` has the smaller forecast of its
+      two sides, the left one plus 1 when a value is pending.
   - Stage tags:
-    - `0x00 CollectionCursor(canonical source collection, index)` with
-      `index <= source_len`;
-    - `0x01 Range(next, end, step)` with `step != 0`;
+    - `0x00 CollectionCursor(source, index)` with `index <= source_len`. The
+      source is the body of a `list`; any other tag in its place fails with
+      `FaultKind::InvalidEncoding`, apart from the four reserved tags;
+    - `0x01 Range(next, end, step)` with `step != 0`. `next` may be at or beyond
+      `end` from the start: such a range gives nothing, and each spelling is the
+      one of its own state;
     - `0x02 Count(next, step)` with `step != 0` (infinite iterator);
     - `0x03 Zip(left_idx, right_idx, Option<pending_left>)` with
       `left_idx < right_idx == self_idx - 1`;
-    - `0x04 Enumeration(kind, sources, k, positions, done)` with valid
-      enumeration kind, source list, `k`, and position invariants;
+    - `0x04 Enumeration(kind, sources, k, positions, done)`:
+      - every source is the body of a `list`, and their number is written;
+      - a product has `k = 0` and one position for each source; a permutation or a
+        combination has exactly one source, `1 <= k <= source_len`, and `k`
+        positions. The number of positions is not written;
+      - every position is below the length of its source; the positions of a
+        permutation are distinct and those of a combination strictly ascending.
+        An enumeration that gives nothing therefore has no encoding of this stage;
+      - `done` is true only at the last position list, at which a finished
+        enumeration stays;
     - `0x05 Map(src_idx, UserFunction)` with `src_idx == self_idx - 1`
       (reserved for higher-order iteration);
     - `0x06 Filter(src_idx, UserFunction)` with `src_idx == self_idx - 1`
-      (reserved for higher-order iteration).
+      (reserved for higher-order iteration);
+    - `0x07 Repeat(value)`, which gives the value body that it holds forever.
+  - `next`, `index` and `positions` name what the stage gives next. There is no
+    stage for "finished": a finished stage is written in its last state, a range
+    that has stepped to or beyond its end with `next = end`, and a finished `Zip`
+    keeps a pending value.
   - Any unknown stage tag, out-of-bounds or cyclic stage index, non-canonical
     stage ordering, index permutation, shared/aliased stage reference, unpruned
     unreachable stage, out-of-range cursor, zero step, or invalid enumeration
@@ -501,7 +532,11 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     closure capture layers is enforced at the encode/decode boundary against
     `max_depth` (default `128`), failing with
     `ErrorKind::ResourceLimit` naming `LimitField::Depth`. A leaf term (a number,
-    a constant, a symbol or an algebraic constant) has depth 1.
+    a constant, a symbol or an algebraic constant) has depth 1. A container and an
+    iterator stage each count 1 more than the deepest value, source or child stage
+    inside, so a list that holds a number has depth 2 and an empty list depth 1. A
+    `text` has depth 0, and map keys, record keys and the envelope of an iterator
+    count nothing.
   - The bits of a numerical value are compared with `max_integer_bits`, as its
     constructors do, and so are the numerators and denominators of its tolerances,
     endpoints and value.
@@ -519,8 +554,10 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   | Initial guard of a `precision` | `2^32 - 1` | `IntegerBits` |
   | Maximum iterations of a `precision` | `2^64 - 1` | `IntegerBits` |
 
-  Sums of storage costs saturate at `2^64 - 1` in the library; a cost is read as
-  the smaller of the exact sum and that bound.
+  Inside a value of the [first part](#formal-specification-partition), sums of
+  storage costs saturate at `2^64 - 1` in the library; a cost is read as the
+  smaller of the exact sum and that bound. The sums of containers and iterators are
+  exact, and one beyond `2^64 - 1` fails with `ErrorKind::ResourceLimit`.
 - **Validating a value again.** Decoding repeats the checks that made the value: a
   primality test, a factorization that shows a minimal polynomial irreducible, the
   isolation of a root, and the checks of a payload. They are subject to the same
@@ -548,6 +585,19 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     last follow. With `max_integer_bits` of 5, a polynomial modulo 7 with a zero
     coefficient fails with `ResourceLimit`, since validating the modulus comes
     first, and with 6 it fails with `InvalidEncoding`.
+  - **Containers and iterators.** They are charged as they are read, in the order of
+    their constructors. First the depth is checked and `(1, 8)` charged; then the
+    number of entries is read, which is at most the nodes that are left. Each value
+    inside is read and charged before the next one. An entry of a `record` or a `map`
+    checks the order of its key when it is read, then charges the bytes of the key,
+    then reads the value. An iterator stage reads its fields and charges the values
+    inside; then its state and its children are checked, then its depth, and last its
+    own cost is charged. The [conditions checked
+    last](#values-that-the-library-can-hold) of the values inside are checked after
+    every limit of the whole value.
+  - **Tags inside a value.** Where a value stands inside another one, its tag is
+    checked first, as at the top: a reserved tag fails with `Unsupported` and an
+    unassigned one with `InvalidEncoding`, also at a depth beyond `max_depth`.
   - **Two failures in one input.** A spelling that is not canonical and a condition
     that shows in the fields fail with `InvalidEncoding` where they are read, also
     when a later field exceeds a limit: a `real-ball` with the endpoints 1 and 0 and
@@ -740,8 +790,15 @@ deferred to release 0.4):
 | Part | Constructible kinds | Wire tags and scope |
 | --- | --- | --- |
 | Part 1 | 44 | All 37 release 0.1-0.2 kinds (`0x00..=0x24`), 7 release 0.3 kinds (`0x40..=0x43`, `0x4C`, `0x4E`, `0x4F`), the 4 reserved slots (`0xC0..=0xC3` -> `FaultKind::Unsupported`), stored-value classes (`0xD0..=0xD2`), reserved snapshot marker (`0xE0`), escape sentinel (`0xFF`), carrier primitives, five shared enum 16-code tables, parameterized content digests, receiving limits, and context-accounted entry points. |
-| Part 2 | 6 | Collection kinds (`0x44` `text`, `0x45` `list`, `0x46` `tuple`, `0x47` `record`, `0x48` `map` with typed `MapKey`) and base iterator (`0x49`, stage tags `0x00..=0x04`) with boundary `max_depth` enforcement. |
+| Part 2 | 6 | Collection kinds (`0x44` `text`, `0x45` `list`, `0x46` `tuple`, `0x47` `record`, `0x48` `map` with typed `MapKey`) and base iterator (`0x49`, stage tags `0x00..=0x04` and `0x07`) with boundary `max_depth` enforcement. |
 | Part 3 | 3 | Session and procedural kinds (`0x4A` `user-function`, `0x4B` `program`, `0x4D` `random-stream`) and higher-order iterator stages (`0x05 Map`, `0x06 Filter`). |
+
+Each part keeps the definitions and the statements of the ones before it. Part 2 has a
+codec of its own, `DataValue.encode` and `DataValue.decode`, which covers the kinds of
+the first two parts and agrees with the codec of Part 1 on every input whose tag is not
+one of its six. The codec of Part 1 fails on those six with `InvalidEncoding`, and that
+of Part 2 on the three kinds and the two stage tags of Part 3, at the top and inside a
+value, until Part 3 covers them.
 
 ### Parameter for the parts outside the specification
 
@@ -783,6 +840,27 @@ Part 1 registers 15 statements in `verification/statements.json` under the
 13. `Kalyx.Statements.Encoding.ContextAccountedEntryPoints`
 14. `Kalyx.Statements.Encoding.CoreCodecAndErasedPolyCostWitnesses`
 15. `Kalyx.Statements.Encoding.RejectionStoredAndLimitEdgeWitnesses`
+
+### Registered Part 2 statements
+
+Part 2 registers 12 statements in `verification/statements.json` under the same lane.
+All 12 are planned. Like those of Part 1 they hold for every
+[parameter](#parameter-for-the-parts-outside-the-specification) `Reval`:
+
+| Statement of `Kalyx.Statements.Encoding` | Content |
+| --- | --- |
+| `CompositeCanonicalization` | The canonical form, in which atoms are canonical and keys ascend, is idempotent and keeps kind, tag and well-formedness; sameness is an equivalence; costs are positive. |
+| `CompositeRoundTripAndSoundness` | `decode` accepts an input exactly when it is the encoding of a canonical, well-formed value that the library can hold and that fits the limits; the encoding of a value over the limits fails with `ResourceLimit`, and one that only holds an atom outside the library with `InvalidEncoding`. |
+| `CompositeInjectivityAndDigests` | Encodings are equal exactly for the same value, and digests follow. |
+| `CompositeStrictRejection` | Empty, truncated, prolonged and too long input, wrong versions, and reserved and unknown tags at the top and inside a value. |
+| `MapKeyTagAndCanonicalOrder` | The three kinds of map keys and their encodings; the order of keys; entries given in another order encode alike, and unordered or repeated keys fail with `InvalidEncoding`. |
+| `CompositeLimitMonotonicity` | Larger limits change no result other than a `ResourceLimit`. |
+| `CompositeDepthBoundary` | The depth of every kind and stage, and `max_depth` as a sharp boundary of decoding. |
+| `CompositeExtendsPartOne` | On the kinds and tags of Part 1 this codec is the one of Part 1. |
+| `CompositeCostAgreement` | The costs are those of the value model; the costs of iterators; the forecast is the number of values that an iterator still gives. |
+| `IteratorCanonicalStages` | A stage tree has exactly one table and a table at most one tree; every other table, every illegal state and every unknown stage tag fails with `InvalidEncoding`. |
+| `IteratorResumption` | A decoded iterator gives, skips and ends like the one that was encoded, from any state and for any number of steps. |
+| `CompositeWitnesses` | Bytes, costs and depths of a value of each kind, each kind of key and each stage, and one refusal for each main rule. |
 
 ## Extractability
 
