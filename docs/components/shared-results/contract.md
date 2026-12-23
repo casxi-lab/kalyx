@@ -28,9 +28,9 @@ algebraic zero tests, complex equality, root lists, `RealSet` and
 entries return `Guarantee` rather than `Evidence`; the first public producer
 of numerical evidence is planned for release 0.6 (numerical evidence sources),
 and until then `Evidence::NumericEvidence` is constructed only by combining
-existing numerical evidence and in unit tests. `Guarantee` lands in
+existing numerical evidence and in unit tests. `Guarantee` landed in
 `src/shared.rs` at tier A1 ahead of its first production caller (`approx`,
-planned for release 0.3; see [Components](../../architecture.md#components)):
+implemented; see [Components](../../architecture.md#components)):
 approximate entries return `Guarantee` rather than `Evidence`. The unit tests
 of `src/shared.rs` and `src/command/tests.rs` and the tests in
 `tests/shared_results.rs` exercise every variant, ordering, combination and
