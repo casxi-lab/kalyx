@@ -222,24 +222,32 @@ def Env.predictStorage (C : Costing A) (e : Env A) (name : String) (v : Val A) :
 
 /-- Session assignment (`COL-R10`) using the unified `max_nodes` and
 `max_storage_bytes` pool (shared directly with `activeFrames` without a
-separate binding-count field or hidden proportional sub-caps):
+separate binding-count field or hidden proportional sub-caps). The checks of
+the name and then those of the commit, in this order:
 1. name UTF-8 byte length against `maxInputBytes`,
 2. identifier syntax (`invalidBinding`),
-3. unified pool check `activeFrames + predictStorage` against `maxNodes` and
-   `maxStorageBytes`,
-4. version counter bound `version < u64Max`. -/
+3. the reserved names `pi`, `i`, and `undefined` (`unsupported`),
+4. version counter bound `version < u64Max` (`internal`: no field of `Limits`
+   governs the version),
+5. unified pool check `activeFrames + predictStorage` against `maxNodes`, then
+   `maxStorageBytes`.
+
+The order covers these checks only. Evaluating `v`, which a request does before
+the commit, is not modelled here; a limit reached there is reported before
+checks 4 and 5. -/
 def Env.assignChecked (C : Costing A) (lim : Limits) (activeFrames : Storage)
     (e : Env A) (name : String) (v : Val A) : ValueOutcome (Env A) :=
   if lim.maxInputBytes < name.utf8ByteSize then
     .resourceLimit .inputBytes
   else if !isIdentifier name then
     .fault .invalidBinding
+  else if ["pi", "i", "undefined"].contains name then
+    .fault .unsupported
+  else if u64Max <= e.version then
+    .fault .internal
   else
     (checkStorage lim activeFrames (e.predictStorage C name v)).bind fun _ =>
-      if u64Max <= e.version then
-        .resourceLimit .work
-      else
-        .value (Env.mk ((name, v) :: e.without name) (e.version + 1))
+      .value (Env.mk ((name, v) :: e.without name) (e.version + 1))
 
 /-- Atomic session definition (`COL-R10`): succeeds with the updated
 environment or returns the error with the original environment unchanged. -/

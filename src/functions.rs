@@ -60,6 +60,7 @@ mod witness;
 
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
+pub(crate) use substitute::substitute_operand;
 pub use substitute::substitute_term;
 
 #[cfg(test)]
