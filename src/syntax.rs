@@ -1,6 +1,6 @@
 //! The input syntax: the one grammar of the library's input, read into terms
 //! of the term core, assumption scopes, canonical real sets, embedded number
-//! fields, and number-field elements.
+//! fields, number-field elements, and values.
 //!
 //! [`parse`] reads a value expression of numbers, named constants (`pi`, `i`),
 //! identifiers, calls of registered functions, special forms (`piecewise`,
@@ -14,34 +14,38 @@
 //! [`Assumptions`] value, [`parse_real_set`] reads a real interval or finite
 //! union (`reals()`, `union(...)`, `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`,
 //! `Ioi`, `Iio`) into a canonical [`RealSet`], [`parse_number_field`] reads an
-//! embedded number field `field(p, k)` into a [`NumberField`], and
+//! embedded number field `field(p, k)` into a [`NumberField`],
 //! [`parse_field_element`] reads a self-contained number-field element
-//! `field_element(field(p, k), e)` into a [`FieldElement`].
+//! `field_element(field(p, k), e)` into a [`FieldElement`], and
+//! [`parse_literal`] reads a truth value, a string, a list, a tuple, a record,
+//! a map or an expression into a [`Value`].
 //!
 //! Reading and building are two separate stages: the parser first reads the
 //! whole input into a private syntax tree, set tree, field/element tree, or
 //! fact list, with an explicit stack and without evaluating anything, so every
-//! syntax error, unknown call head, arity mismatch, duplicate binding and
-//! parser limit is reported before any term, scope, real set, number field, or
-//! field element is built; the builder then turns the tree into a canonical
-//! term (lazily skipping the unselected branch of a `piecewise` whose condition
-//! reduces to `true` or `false`), builds the assumption scope, evaluates exact
-//! real algebraic endpoints into a canonical real set, or expands and certifies
-//! an embedded number field and reduces its field element. Neither stage
-//! recurses natively, so native stack use does not grow with input nesting.
+//! syntax error, unknown call head, arity mismatch, duplicate binding, repeated
+//! key and parser limit is reported before any term, scope, real set, number
+//! field, field element, or value is built; the builder then turns the tree
+//! into a canonical term (lazily skipping the unselected branch of a
+//! `piecewise` whose condition reduces to `true` or `false`), builds the
+//! assumption scope, evaluates exact real algebraic endpoints into a canonical
+//! real set, expands and certifies an embedded number field and reduces its
+//! field element, or builds the elements of a literal into its value. Neither
+//! stage recurses natively, so native stack use does not grow with input
+//! nesting.
 //!
 //! The grammar, with its precedence and associativity, the lexical rules of
 //! numbers and identifiers, the reserved names and the mapping to the term
-//! core and real sets, is stated in `docs/semantics.md`; the limits, charges,
-//! spans and errors of the parser are stated in the component contract,
-//! `docs/components/syntax/contract.md`.
+//! core, real sets and values, is stated in `docs/semantics.md`; the limits,
+//! charges, spans and errors of the parser are stated in the component
+//! contract, `docs/components/syntax/contract.md`.
 //!
 //! ```
 //! use kalyx::context::CancelFlag;
 //! use kalyx::real_roots::format_number_field;
 //! use kalyx::syntax::{
-//!     parse, parse_binding, parse_condition, parse_field_element, parse_number_field,
-//!     parse_real_set, parse_scope,
+//!     parse, parse_binding, parse_condition, parse_field_element, parse_literal,
+//!     parse_number_field, parse_real_set, parse_scope,
 //! };
 //! use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
 //!
@@ -72,6 +76,11 @@
 //!     elem.format_display(&mut context)?,
 //!     "field_element(field(1 + x^2, 1), -a)"
 //! );
+//! let value = parse_literal(r#"{b: [1 + 1, "two"], a: true}"#, &mut context)?;
+//! assert_eq!(
+//!     value.display(&mut context)?,
+//!     r#"record(a: true, b: list(2, "two"))"#
+//! );
 //!
 //! let error = parse("2^(1/2)", &mut context).unwrap_err();
 //! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::NonIntegerExponent));
@@ -79,11 +88,14 @@
 //! let error = parse("foo(x)", &mut context).unwrap_err();
 //! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
 //! assert_eq!(error.span(), Span::new(0, 3));
+//! let error = parse_literal("[1, 2] + 1", &mut context).unwrap_err();
+//! assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+//! assert_eq!(error.span(), Span::new(0, 6));
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 
 mod build;
-pub(crate) use build::{build_complex_root, build_real_root};
+pub(crate) use build::{SyntaxElement, SyntaxTerms, build_complex_root, build_real_root};
 mod lexer;
 #[cfg(test)]
 mod literal_tests;
@@ -100,6 +112,7 @@ use crate::coefficient::NumberField;
 use crate::real_roots::FieldElement;
 use crate::real_sets::RealSet;
 use crate::term::Term;
+use crate::value::Value;
 use crate::{Context, Result};
 
 /// The canonical value term of the expression `source`.
@@ -184,7 +197,7 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 /// `source` is read in the `scope_input` grammar of `docs/semantics.md`: one
 /// or more comma-separated facts `identifier: property`, where each property
 /// is one of the nine mathematical property names of [`crate::assumptions::Property`].
-/// `:` is accepted only in this entry point.
+/// Only this grammar and that of [`parse_literal`] have `:`.
 ///
 /// # Errors
 ///
@@ -325,6 +338,81 @@ pub fn parse_field_element(source: &str, context: &mut Context) -> Result<FieldE
 fn parse_field_element_inner(source: &str, context: &mut Context) -> Result<FieldElement> {
     let element_tree = parser::read_field_element(source, context)?;
     build::build_field_element(source, element_tree, context)
+}
+
+/// The value of the literal `source`.
+///
+/// `source` is read in the `literal_input` grammar of `docs/semantics.md`: a
+/// list `[a, b]` or `list(a, b)`, a tuple `(a, b)`, `(a,)`, `()` or
+/// `tuple(a, b)`, a record `{name: a}` or `record(name: a)`, a map `{1: a}`,
+/// `{}` or `map(1: a)`, a string `"text"`, a truth value `true` or `false`, or
+/// an expression, and the same inside each container. The two ways of writing
+/// a container give the same value. The first key between braces decides
+/// between a record and a map, and `true` and `false` are keys of a map there:
+/// a record with a field of such a name is written `record(true: a)`, and the
+/// empty record `record()`.
+///
+/// An expression gives a value of the kind `term`, built by the rules of
+/// [`parse`]: `pi` and `i` are constants, and `undefined` fails when it is
+/// evaluated. Apart from these three and from `true` and `false`, every name
+/// in it that is no head of a call is a symbol, whatever is bound to it
+/// elsewhere.
+///
+/// Reading and building remain strictly separated: every syntax error, every
+/// repeated key and every limit of the parser fails during reading, before any
+/// element is built. The elements are then built from left to right, and the
+/// first error is returned. The cost of a container itself is checked when it
+/// opens, before its elements are built.
+///
+/// Every error carries the byte span of the text that caused it, such as the
+/// second of two equal keys, or `[1, 2]` in `[1, 2] + 1`. The section "Spans"
+/// of `docs/components/syntax/contract.md` states the place of each error.
+///
+/// # Errors
+///
+/// - `Fault(Syntax)` for input outside `literal_input`, including unknown call
+///   heads, arity mismatches, duplicate binding variables in `substitute`,
+///   malformed strings, tokens that are no key where a key stands, and
+///   trailing commas other than that of `(a,)`;
+/// - `Fault(InvalidBinding)` for a key that the same record or map has
+///   already;
+/// - `Fault(Unsupported)` when the evaluation of an expression reaches a truth
+///   value, a string or a collection, which is no operand or argument of a
+///   term, and for a reserved name in a symbol-name slot. The conditions
+///   `true` and `false` are no such truth values, and a `piecewise` whose
+///   condition is decided evaluates only its chosen branch;
+/// - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact
+///   argument outside a function's domain, for a `derivative` order that is no
+///   non-negative integer, and for `root` or `croot` when the first argument
+///   is no polynomial of positive degree with rational coefficients or the
+///   index is not that of a root;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of `root` or
+///   `croot` has more than one free symbol, whether it is a polynomial or not;
+/// - `Fault(NonIntegerExponent)` for an exponent that is not an integer
+///   constant, and `Fault(DivisionByZero)` for a division by zero or a
+///   negative power of zero;
+/// - `ResourceLimit` naming `max_input_bytes` for the length of `source`,
+///   `max_depth` for the depth of its syntax, for a term, and for the
+///   containers around a term and the depth of the term together, `max_nodes`
+///   for its syntax nodes, `max_nodes` and `max_storage_bytes` for a term, for
+///   the computation of a `root` or `croot`, and for the cost of the value,
+///   `max_integer_bits` for an integer, `max_exponent` for an exponent, a
+///   degree, an order or an index, `max_frames` for isolating the roots of the
+///   polynomial of `root` or `croot` or factoring it, or `max_work`. The
+///   computation of a `root` or `croot` can exceed a limit that its text and
+///   its value respect;
+/// - `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+pub fn parse_literal(source: &str, context: &mut Context) -> Result<Value> {
+    let mark = context.mark();
+    let result = parse_literal_inner(source, context);
+    context.restore(mark);
+    result
+}
+
+/// Runs Stage 1 reading and Stage 2 building for [`parse_literal`].
+fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
+    let tree = parser::read_literal(source, context)?;
+    Value::from_literal(source, tree, context)
 }
 
 /// Parses `source` under `input` into a postorder syntax tree without building terms.
