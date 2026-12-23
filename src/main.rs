@@ -965,6 +965,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    use kalyx::ErrorKind;
     use kalyx::context::CancelProbe;
 
     use super::*;
@@ -1339,7 +1340,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_holds_up_to_four_fields_and_the_missing_ones_are_empty() {
+    fn a_line_holds_up_to_five_fields_and_the_missing_ones_are_empty() {
         let (request, limits) = request_of_line(b"expand\tx\t(x+1)^2\tmax_work=9").unwrap();
         assert_eq!(request, Request::new("expand", "x", "(x+1)^2"));
         assert_eq!(limits, Limits::new().with_max_work(9));
@@ -1368,6 +1369,281 @@ mod tests {
         assert!(request_of_line(b"eval\tx\t\xff").is_err());
         assert!(request_of_line(b"eval\tx\t1\tmax_wrk=1").is_err());
         assert!(request_of_line(b"eval\tx\t1\twork=1;max_work=1").is_err());
+    }
+
+    /// Lines that are requests, each with the exit status of its request and
+    /// the operands by role that it holds.
+    const READ_LINES: [(&[u8], u8, &[(&str, &str)]); 13] = [
+        (b"gcd\tx\tx^2 - 1\t\tright=x - 1", 0, &[("right", "x - 1")]),
+        (b"gcd\tx\tx^2 - 1\t-\tright=x - 1", 0, &[("right", "x - 1")]),
+        (
+            b"gcd\tx\tx^2 - 1\tmax_work=100000\tright=x - 1",
+            0,
+            &[("right", "x - 1")],
+        ),
+        (b"gcd\tx\tx^2 - 1\t", 1, &[]),
+        (b"gcd\tx\tx^2 - 1\t\t", 1, &[]),
+        (b"eval\t\t1 + 2\t\t", 0, &[]),
+        (
+            b"subs\t\tx - y\t\tbinding=x = y;binding=y = x",
+            0,
+            &[("binding", "x = y"), ("binding", "y = x")],
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x - 1;right=",
+            1,
+            &[("right", "x - 1"), ("right", "")],
+        ),
+        (
+            b"eval\t\t1\t\ta=\\\\\\;\\t\\n\\r=",
+            1,
+            &[("a", "\\;\t\n\r=")],
+        ),
+        (b"gcd\tx\tx^2 - 1\t\t right=x", 1, &[(" right", "x")]),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x - 1\r",
+            0,
+            &[("right", "x - 1")],
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x - 1\r\r",
+            0,
+            &[("right", "x - 1\r")],
+        ),
+        (
+            b"ask\t\tx\t\tproperty=positive;scope=x: positive",
+            0,
+            &[("property", "positive"), ("scope", "x: positive")],
+        ),
+    ];
+
+    /// Lines that are not requests, each with its problem and the place of it.
+    const MALFORMED_LINES: [(&[u8], &str, (usize, usize)); 23] = [
+        (b"gcd\tx\tx^2 - 1\t\t;", "an operand is empty", (15, 15)),
+        (
+            b"gcd\tx\tx^2 - 1\t\t;right=x",
+            "an operand is empty",
+            (15, 15),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x;",
+            "an operand is empty",
+            (23, 23),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x;;right=y",
+            "an operand is empty",
+            (23, 23),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright",
+            "an operand has no `=`",
+            (15, 20),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x;scope",
+            "an operand has no `=`",
+            (23, 28),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\t=x",
+            "an operand has an empty role",
+            (15, 15),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tri\\ght=x",
+            "the role of an operand holds a backslash",
+            (17, 18),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\ta\\;b=x",
+            "the role of an operand holds a backslash",
+            (16, 17),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x\\",
+            "a backslash ends the operands",
+            (22, 23),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x\\\r",
+            "a backslash ends the operands",
+            (22, 23),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=\\x",
+            "an unknown escape",
+            (21, 23),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=\\=",
+            "an unknown escape",
+            (21, 23),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=\\\xc3\xa9",
+            "an unknown escape",
+            (21, 24),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x\\\ty",
+            "the line has more than five fields",
+            (24, 25),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x\t",
+            "the line has more than five fields",
+            (23, 23),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x\ta\tb",
+            "the line has more than five fields",
+            (23, 26),
+        ),
+        (
+            b"eval\tx\t1\tfoo=1",
+            "unknown limit: a limit is a field of Limits, such as max_work",
+            (9, 14),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\tmax_work=1x\tright",
+            "a limit value is not decimal digits",
+            (14, 25),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=\xff",
+            "the line is not UTF-8",
+            (21, 22),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x\xe2\x82",
+            "the line is not UTF-8",
+            (22, 24),
+        ),
+        (b"eval\tx\t\xff\t\ta\tb", "the line is not UTF-8", (7, 8)),
+        (
+            b"gcd\tx\tx^2 - 1\tbogus\tright=x\ty",
+            "the line has more than five fields",
+            (28, 29),
+        ),
+    ];
+
+    /// Lines whose requests end with an error that has a place in the line, each
+    /// with the operand that the error is in, the span of the error in that
+    /// operand and the place in the line.
+    const PLACED_LINES: [(&[u8], u64, (usize, usize), (usize, usize)); 14] = [
+(b"gcd\tx\tx^2 - 1\t\tright=x \\\\ 2",1,(2, 3),(23, 25)),
+(b"gcd\tx\tx^2 - 1\t\tright=x + \xc3\xa9",1,(4, 6),(25, 27)),
+(b"gcd\tx\tx^2 - 1\t\tright=",1,(0, 0),(21, 21)),
+(b"gcd\tx\tx + 1/0\t\tright=x",0,(4, 7),(10, 13)),
+(b"gcd\tx\tx^2 - 1\t\tright=x + (1",1,(6, 6),(27, 27)),
+(b"fexpr\t\tsin(x)\t\tscope=x:\\tfoo",1,(3, 6),(25, 28)),
+(b"subs\t\tx + y\t\tbinding=x = 1;binding=y = 1/0",2,(4, 7),(39, 42)),
+(b"rel-and\tx\tx <= 1/0\t\tright=x > 0",0,(5, 8),(15, 18)),
+(b"rel-and\tx\tx <= 1\t\tright=x > 1/0",1,(4, 7),(28, 31)),
+(b"gcd\tx\tx^2 - 1\tmax_work=20\tright=x - 1",0,(0, 1),(6, 7)),
+(b"gcd\tx\tx^2 - 1\tmax_output_bytes=8\tright=x + (1",1,(6, 6),(45, 45)),
+(b"approx\t\t1\t\tprecision=bits: 53\\; rounding: nearest\\; abs: 1/0\\; rel: 0\\; guards: 8..16\\; iterations: 9;scope=-",1,(34, 37),(57, 60)),
+(b"eval\tx\t1/0\t\t",0,(0, 3),(7, 10)),
+(b"approx\t\t1\t\tprecision=bits: 53\\; rounding: nearest\\; abs: 1\\; rel: 0\\; guards: 8..16\\; iterations: 9;scope=x: foo",2,(3, 6),(109, 112)),
+];
+
+    /// Lines whose requests fail without a place in the line: without a fifth
+    /// field, with an error without a span, and with a value that has no line.
+    const UNPLACED_LINES: [&[u8]; 3] = [
+        b"eval\tx\t1/0",
+        b"gcd\tx\tx\t\tright=x;bogus=1",
+        b"gcd\tx\tx^2 - 1\tmax_output_bytes=8\tright=x - 1",
+    ];
+
+    /// The reply to the request of `line`, a line of line mode, with what it
+    /// wrote and the place of its error, as line mode finds them.
+    fn answer(line: &[u8]) -> (Reply, Recorder, Option<(String, usize, usize)>) {
+        let (request, limits) = request_of_line(line).unwrap();
+        let mut context = context_of(limits, None, Box::new(MonotonicClock::new()));
+        let outcome = execute(&request, &mut context);
+        let mut out = Recorder::default();
+        let reply = write_outcome(&outcome, &mut context, &mut out);
+        let place = outcome.result().as_ref().err().and_then(|error| {
+            let LineProblem {
+                problem,
+                start,
+                end,
+            } = error_place(line, error)?;
+            Some((problem.to_owned(), start, end))
+        });
+        (reply, out, place)
+    }
+
+    #[test]
+    fn the_operands_of_a_line_are_read_from_its_fifth_field() {
+        for (line, status, operands) in READ_LINES {
+            let text = std::str::from_utf8(line).unwrap();
+            let fields: Vec<&str> = text.split('\t').collect();
+            let mut expected = Request::new(fields[0], fields[1], fields[2]);
+            for &(role, operand) in operands {
+                expected = expected.with_operand(role, operand);
+            }
+            let (request, _) = request_of_line(line).unwrap();
+            assert_eq!(request, expected, "{text:?}");
+            let (reply, out, _) = answer(line);
+            assert_eq!(status_of(&reply, None), status, "{text:?}");
+            assert_eq!(out.writes.len(), 1, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_problem_of_a_malformed_line_has_its_place_in_the_line() {
+        for (line, problem, (start, end)) in MALFORMED_LINES {
+            assert_eq!(
+                request_of_line(line).err(),
+                Some(LineProblem::new(problem, start, end)),
+                "{}",
+                line.escape_ascii()
+            );
+        }
+        assert_eq!(
+            LineProblem::new("an operand is empty", 15, 15).diagnostic(7),
+            "line 7: bytes 15..15: an operand is empty"
+        );
+    }
+
+    #[test]
+    fn the_span_of_an_error_becomes_a_place_in_the_line() {
+        for (line, operand, span, place) in PLACED_LINES {
+            let label = line.escape_ascii();
+            let (request, limits) = request_of_line(line).unwrap();
+            let outcome = execute(&request, &mut Context::new(limits, CancelFlag::new()));
+            let error = outcome.result().as_ref().unwrap_err();
+            assert_eq!(error.span(), Span::new(span.0, span.1), "{label}");
+            assert_eq!(error.frames()[0].operand_index(), operand, "{label}");
+            let (reply, out, found) = answer(line);
+            assert_eq!(reply, Reply::Failed, "{label}");
+            // The line of the error is that of the library, with the span in
+            // the operand; the place is only in the diagnostic.
+            assert_eq!(
+                out.writes,
+                [library_line(&request, limits).unwrap()],
+                "{label}"
+            );
+            assert_eq!(
+                found,
+                Some((error.message().to_owned(), place.0, place.1)),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failure_without_a_span_or_a_fifth_field_has_no_place() {
+        for line in UNPLACED_LINES {
+            let (reply, _, place) = answer(line);
+            assert_ne!(reply, Reply::Answered, "{}", line.escape_ascii());
+            assert_eq!(place, None, "{}", line.escape_ascii());
+        }
+        let cases =
+            READ_LINES.len() + MALFORMED_LINES.len() + PLACED_LINES.len() + UNPLACED_LINES.len();
+        assert_eq!(cases, 53);
     }
 
     #[test]
@@ -1864,6 +2140,508 @@ mod tests {
         let argument = OsString::from_vec(vec![b'1', 0xff]);
         let texts = vec![OsString::from("eval"), argument];
         assert!(invocation(texts).is_err());
+    }
+
+    /// Requests that stand for the others at their limits, each as the arguments
+    /// of argument mode and as a line without LIMITS.
+    const LIMITED: [(&[&str], &str); 8] = [
+        (
+            &["--operand", "right=x^2 - 2*x + 1", "gcd", "x", "x^2 - 1"],
+            "gcd\tx\tx^2 - 1\t\tright=x^2 - 2*x + 1",
+        ),
+        (
+            &[
+                "--operand",
+                "binding=x = y",
+                "--operand",
+                "binding=y = x",
+                "subs",
+                "x - y",
+            ],
+            "subs\t\tx - y\t\tbinding=x = y;binding=y = x",
+        ),
+        (
+            &[
+                "--operand",
+                "variables=x, y",
+                "--operand",
+                "monomial_order=lex",
+                "mfactor",
+                "x^2 - y^2",
+            ],
+            "mfactor\t\tx^2 - y^2\t\tvariables=x, y;monomial_order=lex",
+        ),
+        (
+            &[
+                "--operand",
+                "center=1",
+                "--operand",
+                "order=3",
+                "f-series",
+                "x",
+                "log(x)",
+            ],
+            "f-series\tx\tlog(x)\t\tcenter=1;order=3",
+        ),
+        (
+            &["--operand", "field=field(t^2 + 1, 1)", "field-value", "a^2"],
+            "field-value\t\ta^2\t\tfield=field(t^2 + 1, 1)",
+        ),
+        (
+            &["--operand", "right=x <= 2", "rel-and", "x", "1/x > 0"],
+            "rel-and\tx\t1/x > 0\t\tright=x <= 2",
+        ),
+        (
+            &["--operand", "rounding=nearest", "precision", "53"],
+            "precision\t\t53\t\trounding=nearest",
+        ),
+        (
+            &["--operand", "right=Ioo(1, 2)", "set-union", "Icc(-1, 1)"],
+            "set-union\t\tIcc(-1, 1)\t\tright=Ioo(1, 2)",
+        ),
+    ];
+
+    /// `line`, whose field LIMITS is empty, with `limits` in it.
+    fn with_limits(line: &str, limits: &str) -> String {
+        let mut fields: Vec<&str> = line.split('\t').collect();
+        assert_eq!(fields[LIMITS_FIELD], "");
+        fields[LIMITS_FIELD] = limits;
+        fields.join("\t")
+    }
+
+    /// The request that `texts`, arguments, and `line` both give, with its
+    /// limits, after a check that they are the same.
+    fn same_request(texts: &[&str], line: &str) -> (Request, Limits) {
+        let read = request_of_line(line.as_bytes()).unwrap();
+        assert_eq!(
+            invocation(arguments(texts)),
+            single_request(read.0.clone(), read.1, None)
+        );
+        read
+    }
+
+    /// What argument mode writes for `texts` under the limits `limits` and
+    /// line mode for `line`, with the exit status, after a check that both do
+    /// what the library does: its line, or nothing when there is none.
+    fn in_both_modes(texts: &[&str], line: &str, limits: &str) -> (u8, Vec<u8>) {
+        let line = with_limits(line, limits);
+        let texts = [&["--limits", limits], texts].concat();
+        let (request, limits) = same_request(&texts, &line);
+        let Ok(Invocation::Single(single, single_limits, None)) = invocation(arguments(&texts))
+        else {
+            panic!("one request: {texts:?}");
+        };
+        let mut out = Recorder::default();
+        let mut context = context_of(single_limits, None, Box::new(MonotonicClock::new()));
+        let before = context.retained();
+        let reply = respond(&single, &mut context, &mut out);
+        assert_eq!(context.retained(), before);
+        assert_eq!(*single, request, "a request is not changed");
+        let written = out.writes.concat();
+        assert_eq!(
+            written,
+            library_line(&request, limits).unwrap_or_default(),
+            "{line}"
+        );
+        let (line_reply, line_out, _) = answer(line.as_bytes());
+        assert_eq!(line_reply, reply, "{line}");
+        assert_eq!(line_out.writes.concat(), written, "{line}");
+        (status_of(&reply, None), written)
+    }
+
+    /// The limit that `error` exceeded.
+    fn exceeded(error: &Error) -> &str {
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+        error.exceeded().unwrap().id().name()
+    }
+
+    #[test]
+    fn both_modes_keep_the_limits_as_the_library_does() {
+        for (texts, line) in LIMITED {
+            let (request, limits) = same_request(texts, line);
+            let run = |limits: Limits| {
+                let mut context = Context::new(limits, CancelFlag::new());
+                let before = context.retained();
+                let outcome = execute(&request, &mut context);
+                assert_eq!(context.retained(), before, "{line}");
+                (outcome, context)
+            };
+            let (outcome, mut context) = run(limits);
+            let work = context.work_used();
+            let expected = serialize(&outcome, &mut context).unwrap();
+            let line_work = context.work_used();
+            assert!(0 < work && work < line_work, "{line}");
+
+            // The work of the request and its line, and one unit less: the
+            // value is there, but its line is not.
+            let in_modes = |setting: &str| in_both_modes(texts, line, setting);
+            let whole = (SUCCESS, expected);
+            assert_eq!(in_modes(&format!("max_work={line_work}")), whole, "{line}");
+            let short = format!("max_work={}", line_work - 1);
+            assert_eq!(in_modes(&short), (REQUEST_FAILED, Vec::new()), "{line}");
+            let (outcome, mut context) = run(limits.with_max_work(line_work - 1));
+            let error = serialize(&outcome, &mut context).unwrap_err();
+            assert_eq!(exceeded(&error), "max_work", "{line}");
+
+            // The work of the request alone, and one unit less: an error.
+            let (outcome, _) = run(limits.with_max_work(work));
+            assert!(outcome.result().is_ok(), "{line}");
+            let (outcome, _) = run(limits.with_max_work(work - 1));
+            let error = outcome.result().as_ref().unwrap_err();
+            assert_eq!(exceeded(error), "max_work", "{line}");
+            let (status, written) = in_modes(&format!("max_work={}", work - 1));
+            assert_eq!(status, REQUEST_FAILED, "{line}");
+            assert!(is_whole_line(&written), "{line}");
+
+            // The least storage that is enough, and one byte less.
+            let enough = |bytes: u64| {
+                library_line(&request, limits.with_max_storage_bytes(bytes))
+                    .is_some_and(|line| line == whole.1)
+            };
+            let (mut low, mut high) = (0, 1 << 16);
+            assert!(!enough(low) && enough(high), "{line}");
+            while high - low > 1 {
+                let middle = low.midpoint(high);
+                if enough(middle) {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            assert_eq!(in_modes(&format!("max_storage_bytes={high}")), whole);
+            let (outcome, _) = run(limits.with_max_storage_bytes(low));
+            let error = outcome.result().as_ref().unwrap_err();
+            assert_eq!(exceeded(error), "max_storage_bytes", "{line}");
+            let (status, written) = in_modes(&format!("max_storage_bytes={low}"));
+            assert_eq!(status, REQUEST_FAILED, "{line}");
+            assert!(is_whole_line(&written), "{line}");
+        }
+    }
+
+    #[test]
+    fn both_modes_are_cancelled_at_every_charge_point_as_the_library_is() {
+        for (texts, line) in LIMITED {
+            let (request, limits) = same_request(texts, line);
+            assert_eq!(limits, Limits::new());
+            let expected = library_line(&request, limits).unwrap();
+            // The requests of the two modes are this one, so one run stands for
+            // both; the library runs beside it.
+            let (mut errors, mut unwritten) = (0, 0);
+            for at in 0.. {
+                let mut context = cancelled_at(at);
+                let before = context.retained();
+                let outcome = execute(&request, &mut context);
+                assert_eq!(context.retained(), before, "{line} {at}");
+                let written = serialize(&outcome, &mut context);
+                let mut out = Recorder::default();
+                let reply = respond(&request, &mut cancelled_at(at), &mut out);
+                match outcome.result() {
+                    Err(error) => {
+                        assert_eq!(error.kind(), ErrorKind::Cancelled, "{line} {at}");
+                        assert!(written.is_err(), "{line} {at}");
+                        assert_eq!(reply, Reply::Failed, "{line} {at}");
+                        assert_eq!(out.writes, [fallback_line(&outcome).unwrap()]);
+                        assert!(is_whole_line(&out.writes[0]), "{line} {at}");
+                        errors += 1;
+                    }
+                    Ok(_) if written.is_err() => {
+                        assert_eq!(reply, Reply::Unwritten, "{line} {at}");
+                        assert!(out.writes.is_empty(), "{line} {at}");
+                        unwritten += 1;
+                    }
+                    Ok(_) => {
+                        assert_eq!(reply, Reply::Answered, "{line} {at}");
+                        assert_eq!(out.writes, [&expected[..]], "{line} {at}");
+                        break;
+                    }
+                }
+            }
+            assert_eq!(same_request(texts, line).0, request);
+            assert!(errors > 0 && unwritten > 0, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_deep_operand_is_read_on_a_small_stack() {
+        let nested = |levels: usize| format!("{}x{}", "(".repeat(levels), ")".repeat(levels));
+        let thread = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let value = b"value\t0\t0\t0\t1\n".to_vec();
+                for (levels, limits, status) in [
+                    (1_000, "max_depth=1010", SUCCESS),
+                    (127, "-", SUCCESS),
+                    (128, "-", REQUEST_FAILED),
+                ] {
+                    let operand = format!("right={}", nested(levels));
+                    let texts = ["--operand", &operand, "gcd", "x", "x^2 - 1"];
+                    let line = format!("gcd\tx\tx^2 - 1\t\t{operand}");
+                    let (found, written) = in_both_modes(&texts, &line, limits);
+                    assert_eq!(found, status, "{levels}");
+                    if status == SUCCESS {
+                        assert_eq!(written, value, "{levels}");
+                    } else {
+                        let text = String::from_utf8(written).unwrap();
+                        assert!(text.contains("\tField(max_depth)\t"), "{text}");
+                    }
+                }
+            })
+            .unwrap();
+        thread.join().unwrap();
+    }
+
+    /// SplitMix64, a fixed-seed generator written here; the tests use no
+    /// external generator.
+    struct SplitMix64(u64);
+
+    impl SplitMix64 {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, bound: usize) -> usize {
+            (self.next() % bound as u64) as usize
+        }
+
+        fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+            items[self.below(items.len())]
+        }
+    }
+
+    /// Texts of operands: for each way to read a role, one that is read, then
+    /// texts that few or no roles read, some with bytes that a line escapes.
+    const TEXTS: [&str; 26] = [
+        "x^2 - 1",
+        "x + 1",
+        "x: real",
+        "positive",
+        "x, y",
+        "lex",
+        "x = 1/2",
+        "Icc(0, 1)",
+        "x > 0",
+        "field(x^2 + 1, 1)",
+        "2",
+        "nearest",
+        "bits: 30; rounding: nearest; abs: 0; rel: 1/1000; guards: 8..64; iterations: 50",
+        "root(x^2 - 2, 1)",
+        "sin(x) + i",
+        "-",
+        "",
+        " ",
+        "1/0",
+        "x + (1",
+        "x + \u{e9}",
+        "bits: 30; rounding: nearest; abs: 1/0; rel: 0; guards: 8..64; iterations: 50",
+        "x\t+ 1",
+        "x\n+ 1\r",
+        "a\\b; c=d",
+        "\\",
+    ];
+
+    /// A random request, mostly with the roles that its operation reads.
+    fn random_request(random: &mut SplitMix64) -> Request {
+        let operation = random.pick(operations());
+        let name = match random.below(12) {
+            0 => random.pick(&["", "Eval", "solve", "\u{e9}", "--work"]),
+            _ => operation.name(),
+        };
+        let variable = match random.below(6) {
+            0 => random.pick(&["t", "", "1x", "pi"]),
+            _ => "x",
+        };
+        // Mostly a polynomial, a number, a set or a condition, and never a text
+        // with a tab or a line feed, which no field but the fifth can hold.
+        let input = match random.below(4) {
+            0 => random.pick(&TEXTS[..22]),
+            _ => random.pick(&["x^2 - 1", "x^2 - 1", "2", "Icc(0, 1)", "x > 0"]),
+        };
+        let mut request = Request::new(name, variable, input);
+        for role in operation.roles() {
+            if random.below(16) > 0 {
+                let position = match role.start_symbol() {
+                    "input" => random.below(2),
+                    "scope_input" => 2,
+                    "property" => 3,
+                    "symbols" => 4,
+                    "monomial_order" => 5,
+                    "binding" => 6,
+                    "set_input" => 7,
+                    "condition_input" => 8,
+                    "field_input" => 9,
+                    "rounding" => 11,
+                    "precision" => 12,
+                    _ => 10,
+                };
+                let text = match random.below(8) {
+                    0 => random.pick(&TEXTS),
+                    _ => TEXTS[position],
+                };
+                request = request.with_operand(role.name(), text);
+            }
+        }
+        if random.below(8) == 0 {
+            request = request.with_operand(random.pick(&["scope", "Right", " "]), "1");
+        }
+        request
+    }
+
+    /// `request` as a line of line mode with `limits`: each byte of a text that
+    /// a line cannot hold is escaped.
+    fn line_of_request(request: &Request, limits: &str) -> String {
+        let operands: Vec<String> = request
+            .operands
+            .iter()
+            .map(|operand| {
+                let text = operand
+                    .text
+                    .replace('\\', "\\\\")
+                    .replace(';', "\\;")
+                    .replace('\t', "\\t")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r");
+                format!("{}={text}", operand.role)
+            })
+            .collect();
+        let Request {
+            operation,
+            variable,
+            input,
+            ..
+        } = request;
+        format!(
+            "{operation}\t{variable}\t{input}\t{limits}\t{}",
+            operands.join(";")
+        )
+    }
+
+    /// `line` with one to three of its bytes removed, replaced or doubled.
+    fn damaged(mut line: Vec<u8>, random: &mut SplitMix64) -> Vec<u8> {
+        for _ in 0..=random.below(3) {
+            let index = random.below(line.len());
+            match random.below(3) {
+                0 => {
+                    line.remove(index);
+                }
+                1 => line[index] = random.pick(b"\t;=\\\r\xffx"),
+                _ => line.insert(index, random.pick(b"\t;=\\\r\xc3 ")),
+            }
+        }
+        line
+    }
+
+    #[test]
+    fn random_lines_run_as_their_requests_do() {
+        let mut random = SplitMix64(0x5EED_0000_0000_0503);
+        let (mut answered, mut failed, mut placed, mut malformed) = (0, 0, 0, 0);
+        for index in 0..4_000 {
+            let request = random_request(&mut random);
+            let limits = random.pick(&["max_work=20000", "max_work=20000;max_depth=3"]);
+            let line = line_of_request(&request, limits).into_bytes();
+            let line = if index % 4 == 3 {
+                damaged(line, &mut random)
+            } else {
+                let (read, read_limits) = request_of_line(&line).unwrap();
+                assert_eq!(read, request, "{}", line.escape_ascii());
+                assert_eq!(limits_of(limits), Ok((read_limits, true)));
+                line
+            };
+            let label = line.escape_ascii();
+            let (read, limits) = match request_of_line(&line) {
+                Ok(read) => read,
+                Err(LineProblem { start, end, .. }) => {
+                    assert!(start <= end && end <= line.len(), "{label}");
+                    malformed += 1;
+                    continue;
+                }
+            };
+            let (reply, out, place) = answer(&line);
+            let expected: Vec<Vec<u8>> = library_line(&read, limits).into_iter().collect();
+            assert_eq!(out.writes, expected, "{label}");
+            match reply {
+                Reply::Answered => answered += 1,
+                Reply::Failed => failed += 1,
+                Reply::Unwritten => {}
+                Reply::WriteFailed => panic!("the recorder never fails"),
+            }
+            if let Some((_, start, end)) = place {
+                assert_eq!(reply, Reply::Failed, "{label}");
+                assert!(start <= end && end <= line.len(), "{label}");
+                placed += 1;
+            }
+        }
+        assert!(answered > 100 && failed > 100 && placed > 100 && malformed > 100);
+    }
+
+    #[test]
+    fn random_arguments_run_as_their_requests_do() {
+        let mut random = SplitMix64(0x5EED_0000_0000_0504);
+        let (mut answered, mut failed, mut rejected) = (0, 0, 0);
+        for _ in 0..2_000 {
+            let request = random_request(&mut random);
+            let mut texts: Vec<String> = Vec::new();
+            for operand in &request.operands {
+                texts.push("--operand".to_owned());
+                texts.push(format!("{}={}", operand.role, operand.text));
+            }
+            for (option, values) in [
+                (
+                    "--limits",
+                    ["-", "max_work=20000", "max_depth=3", "work=1x"],
+                ),
+                ("--work", ["20000", "9", "", "20000"]),
+                ("--deadline", ["1s", "0ns", "5", "1s"]),
+                ("--var", ["x", "t", "x", ""]),
+                ("--seed", ["1"; 4]),
+            ] {
+                if random.below(12) == 0 {
+                    let at = 2 * random.below(texts.len() / 2 + 1);
+                    let value = random.pick(&values).to_owned();
+                    texts.splice(at..at, [option.to_owned(), value]);
+                }
+            }
+            texts.push(request.operation.clone());
+            if operation(&request.operation).is_none_or(OperationMeta::reads_input) {
+                if random.below(8) > 0 {
+                    texts.push(request.variable.clone());
+                }
+                texts.push(request.input.clone());
+            }
+            if random.below(16) == 0 {
+                texts.remove(random.below(texts.len()));
+            }
+            let arguments: Vec<OsString> = texts.iter().map(OsString::from).collect();
+            let read = invocation(arguments);
+            let (single, limits, timeout) = match read {
+                Ok(Invocation::Single(single, limits, timeout)) => (single, limits, timeout),
+                Ok(_) => continue,
+                Err(problem) => {
+                    assert!(!problem.is_empty(), "{texts:?}");
+                    rejected += 1;
+                    continue;
+                }
+            };
+            let clock = TestClock::new(5_000, 0);
+            let mut out = Recorder::default();
+            let mut context = context_of(limits, timeout, Box::new(clock));
+            let reply = respond(&single, &mut context, &mut out);
+            if timeout != Some(0) {
+                let expected: Vec<Vec<u8>> = library_line(&single, limits).into_iter().collect();
+                assert_eq!(out.writes, expected, "{texts:?}");
+            }
+            assert!(out.writes.iter().all(|line| is_whole_line(line)));
+            match reply {
+                Reply::Answered => answered += 1,
+                Reply::Failed => failed += 1,
+                Reply::Unwritten => {}
+                Reply::WriteFailed => panic!("the recorder never fails"),
+            }
+        }
+        assert!(answered > 100 && failed > 100 && rejected > 100);
     }
 
     #[test]
