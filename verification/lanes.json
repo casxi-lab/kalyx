@@ -70,7 +70,9 @@
     {
       "name": "binary64",
       "components": [
-        "Binary64"
+        "Binary64",
+        "Binary64Eft",
+        "Binary64Normalization"
       ],
       "modules": [],
       "budget": 900

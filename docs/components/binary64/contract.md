@@ -648,12 +648,17 @@ enumeration, at most one `while` loop per function (`normalize_positive`), no
 `cfg` attributes outside `#[cfg(test)]` on modules, no interior mutability, and
 no `static mut`.
 
-`src/binary64/primitive.rs` is intentionally excluded from the module list and
-cut during extraction: Charon and Aeneas do not translate raw `f64` arithmetic,
-so the six hardware primitives enter refinement theorems as external
-declarations over `Binary64` backed by a primitive-agreement hypothesis (never
-a Lean axiom), while all statements quantify over decoded values so NaN bit
-patterns never constrain determinism.
+`src/binary64/primitive.rs` is in the module list below and is cut during
+extraction: Charon and Aeneas do not translate raw `f64` arithmetic. A proof
+target registers each primitive that its code calls as an `opaque` cut and as an
+`unclosed` function in `verification/targets.json`, and the generated code
+declares it over `Binary64` without a body. The behaviour of a primitive enters
+the refinement statements as a hypothesis (never a Lean axiom): it returns for
+all operands, and its result decodes to the datum that a provider meeting
+`Kalyx.Spec.Binary64.Primitives.Refines` gives. For `add`, `sub`, `mul` and
+`fma`, which the error-free transformations call,
+`Kalyx.Statements.Binary64.EftCode` states these hypotheses. They constrain
+decoded values only, never the bit pattern of a NaN result.
 
 ### Formal primitive assumptions and IEEE 754 fault coverage
 
@@ -736,10 +741,12 @@ Statements about sums take the exactness of `two_sum`, the proposition
 part of the specification; it belongs to the refinement of the code.
 
 The module list of the component checked by the `subset` step of
-`cargo xtask check` holds the six extractable modules:
+`cargo xtask check` holds the six extractable modules and the primitive module,
+whose functions a proof target cuts:
 
 ```paths
 src/binary64.rs
+src/binary64/primitive.rs
 src/binary64/error_free.rs
 src/binary64/directed.rs
 src/binary64/normalize.rs
