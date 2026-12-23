@@ -2281,6 +2281,16 @@ const TEST_FILES: [(&str, &str); 5] = [
 /// The cell of a part that a later change of release 0.3 implements.
 const PLANNED: &str = "release 0.3, planned";
 
+/// The kinds, as the table writes them, that the value encoding does not cover.
+const PLANNED_ENCODING_KINDS: [&str; 6] = [
+    "`text`",
+    "`list`",
+    "`tuple`",
+    "`record`",
+    "`map`",
+    "`iterator`",
+];
+
 /// The kinds, as the table writes them, that the input grammar reads before
 /// tests take their display back to the value: only these rows may leave their
 /// round-trip cell planned.
@@ -2835,7 +2845,12 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         };
         assert_eq!(row[1], level, "{row:?}");
         assert_eq!(row[8], reading, "{row:?}");
-        assert_eq!(row[10], PLANNED, "{row:?}");
+        let encoding = if PLANNED_ENCODING_KINDS.contains(&row[0]) {
+            PLANNED
+        } else {
+            "[encoding](components/encoding/contract.md)"
+        };
+        assert_eq!(row[10], encoding, "{row:?}");
         assert_tests_exist(row[7]);
         if PLANNED_ROUND_TRIP_KINDS.contains(&row[0]) {
             assert_eq!(row[9], PLANNED, "{row:?}");
