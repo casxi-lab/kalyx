@@ -494,11 +494,11 @@ of.
 - Session-scoped assumptions and the session operations `assume`,
   `assumptions`, `fn` and `call` have no implementation yet, as the Status says;
   they are planned for release 0.3.
-- The scan for disallowed interfaces and for `std` paths outside the permitted
-  ones, a step of the [repository guard](../../../CONTRIBUTING.md#guard), reads
-  the code of the package only, and the guard checks the dependencies by the
-  names of their packages. Only `sha2` and the packages that it needs were
-  scanned, [by hand](../encoding/contract.md#transitive-closure-verification).
-  The scan of the whole non-test dependency closure, which the
+- The [repository guard](../../../CONTRIBUTING.md#guard) scans the code of the
+  package only for disallowed interfaces and for `std` paths that are not
+  permitted, and checks the dependencies by the names of their packages. Of
+  these, `sha2` and the packages that it needs were scanned
+  [by hand](../encoding/contract.md#transitive-closure-verification). The scan
+  of the whole non-test dependency closure, which the
   [boundary](#unified-storage-pool-and-dependency-closure-boundary) states, is
   planned for release 0.3.
