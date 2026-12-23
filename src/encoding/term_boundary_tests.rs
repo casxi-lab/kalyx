@@ -24,7 +24,9 @@ use super::tests::{
 };
 use super::*;
 use super::{answer_tests, numeric_tests, polynomial_tests};
-use crate::algebra::{Factorization, MultivariateFactorization, SquarefreeDecomposition};
+use crate::algebra::{
+    Factorization, MultivariateFactorization, PartialFractions, SquarefreeDecomposition,
+};
 use crate::assumptions::{Assumptions, Property};
 use crate::coefficient::NumberField;
 use crate::command::{ComplexBallAnswer, DivremAnswer, GcdexAnswer, QueryAnswer, RealBallAnswer};
@@ -543,6 +545,7 @@ fn cost_of_payload(value: &Value) -> Storage {
         of::<Factorization>(value),
         of::<MultivariateFactorization>(value),
         of::<SquarefreeDecomposition>(value),
+        of::<PartialFractions>(value),
     ];
     costs.into_iter().flatten().next().unwrap()
 }
@@ -844,9 +847,11 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         "polynomial" | "number-field" | "field-element" => {
             polynomial_tests::random_value(name, random)
         }
-        "complex-roots" | "factorization" | "multivariate-factorization" | "squarefree" => {
-            answer_tests::random_value(name, random)
-        }
+        "complex-roots"
+        | "factorization"
+        | "multivariate-factorization"
+        | "squarefree"
+        | "partial-fractions" => answer_tests::random_value(name, random),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
             numeric_tests::random_value(name, random)
         }

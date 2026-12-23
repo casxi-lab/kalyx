@@ -28,7 +28,7 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled};
 use super::factorization::{
     FACTOR_MAX_PRIME_MODULUS, FACTOR_MAX_PRIMES, bit_length, check_poly_coeff_bits,
     check_rational_bits, compare_canonical_polynomial, decimal_digits,
-    factor_univariate_with_limits, rational_polys_equal,
+    factor_univariate_with_limits, irreducible_factorization, rational_polys_equal,
 };
 use super::gcd::multimodular_gcd;
 use super::primitive::{check_polynomial, internal};
@@ -431,6 +431,20 @@ pub struct PartialFractionTerm {
 }
 
 impl PartialFractionTerm {
+    /// The fraction with these fields, which
+    /// [`PartialFractions::from_parts`] validates.
+    pub(crate) const fn from_parts(
+        numerator: Polynomial<Rationals>,
+        denominator_base: Polynomial<Rationals>,
+        power: u64,
+    ) -> Self {
+        Self {
+            numerator,
+            denominator_base,
+            power,
+        }
+    }
+
     /// The nonzero proper numerator polynomial ($\deg n \lt \deg b$).
     #[must_use]
     pub const fn numerator(&self) -> &Polynomial<Rationals> {
@@ -469,6 +483,61 @@ pub struct PartialFractions {
 }
 
 impl PartialFractions {
+    /// The decomposition in `ring` with these fields, or `None` when there is
+    /// none: the `terms` are not in canonical order, a base is reducible, the
+    /// `conditions` are not in strictly ascending canonical order, or a base
+    /// divides none of them. Every numerator is not 0 and of a smaller degree
+    /// than its base; every power is at least 1; every base and every condition
+    /// is monic and of degree at least 1.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`factor_univariate`](super::factor_univariate) and of the
+    /// divisions.
+    pub(crate) fn from_parts(
+        ring: &PolynomialRing<Rationals>,
+        polynomial: Polynomial<Rationals>,
+        terms: Vec<PartialFractionTerm>,
+        conditions: Vec<Polynomial<Rationals>>,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut bases: Vec<&Polynomial<Rationals>> = Vec::new();
+        let mut previous_power = 0;
+        for term in &terms {
+            let base = &term.denominator_base;
+            let order = match bases.last() {
+                Some(previous) => compare_canonical_polynomial(previous, base, context)?,
+                None => Ordering::Less,
+            };
+            match order {
+                Ordering::Less => {
+                    if irreducible_factorization(ring, base, FACTOR_MAX_PRIMES, context)?.is_none()
+                    {
+                        return Ok(None);
+                    }
+                    bases.push(base);
+                }
+                Ordering::Equal if term.power > previous_power => {}
+                Ordering::Equal | Ordering::Greater => return Ok(None),
+            }
+            previous_power = term.power;
+        }
+        if !are_ascending(&conditions, context)? {
+            return Ok(None);
+        }
+        for base in bases {
+            if !divides_one(ring, base, &conditions, context)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            polynomial,
+            terms,
+            conditions,
+        }))
+    }
+
     /// The variable name of the polynomial ring over which this decomposition
     /// was computed.
     #[must_use]
@@ -1421,6 +1490,31 @@ fn add_condition(
     }
     conditions.push(monic);
     Ok(())
+}
+
+/// Whether `conditions` are in strictly ascending canonical order.
+fn are_ascending(conditions: &[Polynomial<Rationals>], context: &mut Context) -> Result<bool> {
+    for pair in conditions.windows(2) {
+        if compare_canonical_polynomial(&pair[0], &pair[1], context)? != Ordering::Less {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `base` divides one of `conditions`.
+fn divides_one(
+    ring: &PolynomialRing<Rationals>,
+    base: &Polynomial<Rationals>,
+    conditions: &[Polynomial<Rationals>],
+    context: &mut Context,
+) -> Result<bool> {
+    for condition in conditions {
+        if ring.remainder(condition, base, context)?.is_zero() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Merges two canonically sorted, deduplicated lists of monic positive-degree

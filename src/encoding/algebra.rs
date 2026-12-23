@@ -5,7 +5,8 @@
 //! fields again.
 
 use crate::algebra::{
-    FACTOR_MAX_PRIMES, Factorization, IrreducibleFactor, SquarefreeDecomposition, SquarefreeFactor,
+    FACTOR_MAX_PRIMES, Factorization, IrreducibleFactor, PartialFractionTerm, PartialFractions,
+    SquarefreeDecomposition, SquarefreeFactor,
 };
 use crate::coefficient::Rationals;
 use crate::context::{Storage, StorageCost};
@@ -22,6 +23,10 @@ use super::writer::Writer;
 /// What a place of a payload asks of its polynomial.
 #[derive(Clone, Copy)]
 pub(super) enum PolynomialForm {
+    /// Any polynomial.
+    Any,
+    /// A polynomial other than 0.
+    Nonzero,
     /// A monic polynomial of at least this degree.
     Monic(u64),
 }
@@ -29,12 +34,13 @@ pub(super) enum PolynomialForm {
 impl PolynomialForm {
     /// Whether the polynomial 0 has this form.
     const fn admits_zero(self) -> bool {
-        false
+        matches!(self, Self::Any)
     }
 
     /// Whether a polynomial with this leading term has this form.
     fn admits(self, degree: u64, coefficient: &Rational) -> bool {
         match self {
+            Self::Any | Self::Nonzero => true,
             Self::Monic(least) => degree >= least && *coefficient == Rational::from(1_i64),
         }
     }
@@ -319,4 +325,158 @@ fn read_factor_entries(
         fields.factors.push(factor);
     }
     Ok(fields)
+}
+
+// ---------------------------------------------------------------------------
+// Fractions
+
+/// The fields of a decomposition into partial fractions.
+pub(super) struct FractionFields {
+    variable: String,
+    /// The polynomial part.
+    polynomial: SparseTerms,
+    terms: Vec<FractionTerm>,
+    conditions: Vec<SparseTerms>,
+}
+
+/// One proper fraction of a decomposition.
+struct FractionTerm {
+    power: u64,
+    numerator: SparseTerms,
+    base: SparseTerms,
+}
+
+impl AnswerFields for FractionFields {
+    type Answer = PartialFractions;
+
+    fn write(answer: &PartialFractions, writer: &mut Writer, context: &mut Context) -> Result<()> {
+        writer.identifier(answer.variable(), context)?;
+        write_poly(answer.polynomial(), writer, context)?;
+        write_fraction_terms(answer.terms(), writer, context)?;
+        write_conditions(answer.conditions(), writer, context)
+    }
+
+    /// When all three parts are empty the name of the variable is counted by
+    /// itself.
+    fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self> {
+        let variable = read_name(&mut state.reader, context)?;
+        let length = variable.len() as u64;
+        let polynomial = read_poly(PolynomialForm::Any, length, state, context)?;
+        let count = state.count(context)?;
+        let terms = read_fraction_terms(count, length, state, context)?;
+        let count = state.count(context)?;
+        if polynomial.degrees.is_empty() && terms.is_empty() && count == 0 {
+            state.add(Storage::new(0, length), context)?;
+        }
+        Ok(Self {
+            variable,
+            polynomial,
+            terms,
+            conditions: read_conditions(count, length, state, context)?,
+        })
+    }
+
+    fn join(&self, context: &mut Context) -> Result<Option<PartialFractions>> {
+        let ring = PolynomialRing::new(Rationals, &self.variable, context)?;
+        let polynomial = polynomial_of(&ring, &self.polynomial, context)?;
+        let terms = fraction_terms(&ring, &self.terms, context)?;
+        let conditions = polynomials_of(&ring, &self.conditions, context)?;
+        PartialFractions::from_parts(&ring, polynomial, terms, conditions, context)
+    }
+}
+
+/// Writes the number of `terms` and the power, the numerator and the base of
+/// each.
+fn write_fraction_terms(
+    terms: &[PartialFractionTerm],
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
+    writer.size(terms.len() as u64, context)?;
+    let mut index = 0;
+    while index < terms.len() {
+        writer.size(terms[index].power(), context)?;
+        write_poly(terms[index].numerator(), writer, context)?;
+        write_poly(terms[index].denominator_base(), writer, context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Reads `count` proper fractions.
+fn read_fraction_terms(
+    count: usize,
+    name_length: u64,
+    state: &mut FieldReader<'_>,
+    context: &mut Context,
+) -> Result<Vec<FractionTerm>> {
+    let mut terms = Vec::new();
+    while terms.len() < count {
+        let power = state.power_above(0, context)?;
+        let numerator = read_poly(PolynomialForm::Nonzero, name_length, state, context)?;
+        // The degree was read with the largest `i64` as its limit.
+        let base = PolynomialForm::Monic(degree_of(&numerator) + 1);
+        terms.push(FractionTerm {
+            power,
+            numerator,
+            base: read_poly(base, name_length, state, context)?,
+        });
+    }
+    Ok(terms)
+}
+
+/// The degree of a polynomial, and 0 for the polynomial 0.
+fn degree_of(terms: &SparseTerms) -> u64 {
+    match terms.degrees.last() {
+        Some(degree) => *degree,
+        None => 0,
+    }
+}
+
+/// The fractions with these fields in `ring`, which are not validated yet.
+fn fraction_terms(
+    ring: &PolynomialRing<Rationals>,
+    fields: &[FractionTerm],
+    context: &mut Context,
+) -> Result<Vec<PartialFractionTerm>> {
+    let mut terms = Vec::with_capacity(fields.len());
+    let mut index = 0;
+    while index < fields.len() {
+        let numerator = polynomial_of(ring, &fields[index].numerator, context)?;
+        let base = polynomial_of(ring, &fields[index].base, context)?;
+        let term = PartialFractionTerm::from_parts(numerator, base, fields[index].power);
+        terms.push(term);
+        index += 1;
+    }
+    Ok(terms)
+}
+
+/// Writes the number of `conditions` and each of them.
+fn write_conditions(
+    conditions: &[Polynomial],
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
+    writer.size(conditions.len() as u64, context)?;
+    let mut index = 0;
+    while index < conditions.len() {
+        write_poly(&conditions[index], writer, context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Reads `count` conditions.
+fn read_conditions(
+    count: usize,
+    name_length: u64,
+    state: &mut FieldReader<'_>,
+    context: &mut Context,
+) -> Result<Vec<SparseTerms>> {
+    let form = PolynomialForm::Monic(1);
+    let mut conditions = Vec::new();
+    while conditions.len() < count {
+        conditions.push(read_poly(form, name_length, state, context)?);
+    }
+    Ok(conditions)
 }

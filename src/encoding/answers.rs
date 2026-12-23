@@ -9,7 +9,7 @@
 use crate::value::{KindDescriptor, Value};
 use crate::{Context, LimitField, LimitScope, Result};
 
-use super::algebra::{FactorizationFields, SquarefreeFields};
+use super::algebra::{FactorizationFields, FractionFields, SquarefreeFields};
 use super::fields::{AnswerFields, CostMeter, FieldReader};
 use super::multivariate::FlatFactorFields;
 use super::payload::{LEAST_COST, settled};
@@ -23,6 +23,7 @@ use super::writer::Writer;
 pub(super) enum AnswerKind {
     Squarefree,
     Factorization,
+    PartialFractions,
     FlatFactorization,
     ComplexRoots,
 }
@@ -48,6 +49,7 @@ pub(super) fn write_answer(
     match kind {
         AnswerKind::Squarefree => payload_of::<SquarefreeFields>(value, context),
         AnswerKind::Factorization => payload_of::<FactorizationFields>(value, context),
+        AnswerKind::PartialFractions => payload_of::<FractionFields>(value, context),
         AnswerKind::FlatFactorization => payload_of::<FlatFactorFields>(value, context),
         AnswerKind::ComplexRoots => payload_of::<ComplexRootFields>(value, context),
     }
@@ -91,6 +93,7 @@ pub(super) fn read_answer(
         AnswerKind::Factorization => {
             read_value::<FactorizationFields>(payload, descriptor, context)
         }
+        AnswerKind::PartialFractions => read_value::<FractionFields>(payload, descriptor, context),
         AnswerKind::FlatFactorization => {
             read_value::<FlatFactorFields>(payload, descriptor, context)
         }

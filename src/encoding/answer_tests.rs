@@ -5,7 +5,7 @@
 //! [`term_tests`](super::term_tests) and those of the limits in
 //! [`term_boundary_tests`](super::term_boundary_tests) cover these kinds too.
 
-use super::algebra::{FactorizationFields, SquarefreeFields};
+use super::algebra::{FactorizationFields, FractionFields, SquarefreeFields};
 use super::answers::read_fields;
 use super::multivariate::FlatFactorFields;
 use super::root_lists::ComplexRootFields;
@@ -15,8 +15,8 @@ use super::tests::{
 };
 use super::*;
 use crate::algebra::{
-    FACTOR_MAX_PRIMES, Factorization, MultivariateFactorization, factor_multivariate,
-    factor_univariate, yun_squarefree,
+    FACTOR_MAX_PRIMES, Factorization, MultivariateFactorization, PartialFractions,
+    RationalFunction, factor_multivariate, factor_univariate, partial_fractions, yun_squarefree,
 };
 use crate::coefficient::Rationals;
 use crate::context::Storage;
@@ -112,6 +112,32 @@ fn squarefree_of(polynomial: &Polynomial<Rationals>) -> Value {
     value_of("squarefree", factors.unwrap())
 }
 
+/// The quotient of the polynomials that the first two sources spell, under the
+/// conditions of the others.
+fn quotient_of(
+    numerator: &Polynomial<Rationals>,
+    denominator: &Polynomial<Rationals>,
+    conditions: &[&str],
+) -> RationalFunction {
+    let conditions: Vec<Polynomial<Rationals>> = conditions.iter().map(|c| expand(c)).collect();
+    let context = &mut default_context();
+    RationalFunction::from_polynomials(&line(), numerator, denominator, &conditions, context)
+        .unwrap()
+}
+
+/// The derivative of the function that `source` spells.
+fn derivative_of(source: &str) -> RationalFunction {
+    let context = &mut default_context();
+    let term = parse(source, context).unwrap();
+    let function = RationalFunction::from_term(&line(), &term, context).unwrap();
+    function.derivative(context).unwrap()
+}
+
+fn fractions_of(quotient: &RationalFunction) -> Value {
+    let fractions: PartialFractions = settled(partial_fractions(quotient, &mut default_context()));
+    value_of("partial-fractions", fractions)
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -138,6 +164,10 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             let factors = ["3/2", "x^2 + x", "x - 1", "x - 1"];
             squarefree_of(&combined(&factors, true, reversed))
         }
+        "partial-fractions" => {
+            let denominator = combined(&["x - 1", "x - 1", "x^2 + 1"], true, reversed);
+            fractions_of(&quotient_of(&expand("x^5 + 2"), &denominator, &[]))
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -153,6 +183,8 @@ pub(super) fn edges() -> Vec<Value> {
         flat_factorization("3"),
         squarefree_of(&expand("0")),
         squarefree_of(&expand("3")),
+        fractions_of(&quotient_of(&expand("0"), &expand("1"), &[])),
+        fractions_of(&quotient_of(&expand("3"), &expand("1"), &[])),
     ]
 }
 
@@ -167,6 +199,11 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             flat_factorization(&format!("({a})*x*(x + ({c})*y + {positive})"))
         }
         "squarefree" => squarefree_of(&expand(&format!("({c})*(x + ({a}))*(x^2 + {positive})^2"))),
+        "partial-fractions" => {
+            let numerator = expand(&format!("({c})*x^3 + ({a})"));
+            let denominator = expand(&format!("(x - {positive})^2*(x^2 + 1)"));
+            fractions_of(&quotient_of(&numerator, &denominator, &["x + 7"]))
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -289,6 +326,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
     match bytes[1] {
         0x03 => read_fields::<SquarefreeFields>(payload, context).map(drop),
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
+        0x08 => read_fields::<FractionFields>(payload, context).map(drop),
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
@@ -342,6 +380,13 @@ fn examples() -> Vec<Example> {
             "01 07 2C FF 01 FF 78 00 03 FF 01 FF 02 FF 02 FF 02 FF FF 01 01 FF 01 FF 01 FF 00 01 \
              FF 01 FF 01 FF 02 FF FF 00 01 FF 01 FF 01 FF 00 01 FF 01 FF",
             Some((13, 55)),
+        ),
+        (
+            fractions_of(&derivative_of("x^2/2 - 1/(x - 1)")),
+            "01 08 38 FF 01 FF 78 01 FF 01 FF 00 01 FF 01 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF \
+             02 FF FF 01 01 FF 01 FF 01 FF 00 01 FF 01 FF 01 FF 02 FF FF 01 01 FF 01 FF 01 FF 00 \
+             01 FF 01 FF",
+            Some((15, 60)),
         ),
         (
             flat_factorization("2*x^2*(x + y)"),
@@ -425,6 +470,12 @@ fn rejected_examples() -> Vec<RejectedExample> {
             Some(LimitField::Frames),
         ),
         (
+            "01 08 20 FF 01 FF 78 FF 01 FF 01 FF 01 FF FF 00 01 FF 01 FF 02 FF FF 01 01 FF 01 FF \
+             01 FF 00 01 FF 01 FF FF",
+            defaults,
+            None,
+        ),
+        (
             "01 0E 1E FF 02 FF 01 FF 78 01 FF 79 00 00 01 FF 01 FF 01 FF 01 FF 01 FF 01 FF FF 02 \
              FF 00 01 FF 01 FF",
             defaults,
@@ -500,6 +551,19 @@ fn a_reserved_name_is_rejected_before_anything_is_factored() {
                     uint(1),
                     uint(1),
                     flat_terms(&[(&[], 1), (&[(0, 2)], 1)]),
+                ],
+            ),
+            message(
+                &[0x08],
+                &[
+                    name.clone(),
+                    terms(&[]),
+                    uint(1),
+                    uint(1),
+                    terms(&[(0, 1)]),
+                    terms(&[(0, 1), (2, 1)]),
+                    uint(1),
+                    terms(&[(0, 1), (2, 1)]),
                 ],
             ),
         ]
@@ -805,4 +869,83 @@ fn a_factorization_opens_all_frames_of_the_default_limits_on_a_two_mebibyte_stac
     };
     let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
     thread.spawn(check).unwrap().join().unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Fractions
+
+/// Partial fractions in `x` with the polynomial part 0, these powers, numerators
+/// and bases, and these conditions.
+fn fraction_list(
+    fractions: &[(u64, &[(u64, i64)], &[(u64, i64)])],
+    conditions: &[&[(u64, i64)]],
+) -> Vec<u8> {
+    let mut fields = vec![name("x"), terms(&[]), uint(fractions.len() as u64)];
+    for (power, numerator, base) in fractions {
+        fields.extend([uint(*power), terms(numerator), terms(base)]);
+    }
+    fields.push(uint(conditions.len() as u64));
+    fields.extend(conditions.iter().map(|condition| terms(condition)));
+    message(&[0x08], &fields)
+}
+
+const ONE: &[(u64, i64)] = &[(0, 1)];
+
+#[test]
+fn partial_fractions_that_are_not_canonical_are_rejected() {
+    let both: &[(u64, i64)] = &[(1, 1), (2, 1)];
+    assert_accepted(&fraction_list(
+        &[(1, ONE, X), (3, ONE, X), (1, ONE, X_PLUS_1)],
+        &[both],
+    ));
+    // Without any part only the name is left, which the polynomial part 0 does
+    // not count.
+    let empty = assert_accepted(&fraction_list(&[], &[]));
+    assert_eq!(empty.storage(), Storage::new(1, 5));
+    assert_eq!(
+        encoded(&fractions_of(&quotient_of(&expand("0"), &expand("1"), &[]))),
+        encoded(&empty)
+    );
+
+    let square: &[(u64, i64)] = &[(0, -1), (2, 1)];
+    assert_rejected_last(&[
+        (
+            "bases out of order",
+            fraction_list(&[(1, ONE, X_PLUS_1), (1, ONE, X)], &[both]),
+        ),
+        (
+            "a power twice",
+            fraction_list(&[(2, ONE, X), (2, ONE, X)], &[X]),
+        ),
+        (
+            "powers out of order",
+            fraction_list(&[(2, ONE, X), (1, ONE, X)], &[X]),
+        ),
+        (
+            "the reducible base x^2 - 1",
+            fraction_list(&[(1, ONE, square)], &[square]),
+        ),
+        (
+            "conditions out of order",
+            fraction_list(&[(1, ONE, X)], &[X_PLUS_1, X]),
+        ),
+        ("a condition twice", fraction_list(&[(1, ONE, X)], &[X, X])),
+        (
+            "a base that divides no condition",
+            fraction_list(&[(1, ONE, X)], &[X_PLUS_1]),
+        ),
+    ]);
+    assert_rejected_while_reading(&[
+        ("the power 0", fraction_list(&[(0, ONE, X)], &[X])),
+        ("the numerator 0", fraction_list(&[(1, &[], X)], &[X])),
+        (
+            "a numerator of the degree of its base",
+            fraction_list(&[(1, X_PLUS_1, X)], &[X]),
+        ),
+        ("a constant condition", fraction_list(&[], &[ONE])),
+        (
+            "a condition that is not monic",
+            fraction_list(&[], &[&[(1, 2)]]),
+        ),
+    ]);
 }

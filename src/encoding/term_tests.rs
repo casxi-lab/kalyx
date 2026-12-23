@@ -210,9 +210,11 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
         "evidence" => value_of(name, Evidence::NumericEvidence),
         "term" | "sum" => value_of(name, inner),
         "polynomial" | "number-field" | "field-element" => polynomial_tests::built(name, reversed),
-        "complex-roots" | "factorization" | "multivariate-factorization" | "squarefree" => {
-            answer_tests::built(name, reversed)
-        }
+        "complex-roots"
+        | "factorization"
+        | "multivariate-factorization"
+        | "squarefree"
+        | "partial-fractions" => answer_tests::built(name, reversed),
         _ => numeric_tests::built(name, reversed),
     }
 }
@@ -234,7 +236,7 @@ pub(super) fn check_round_trip(value: &Value) {
 macro_rules! kind_tests {
     ($($module:ident = $name:literal,)*) => {
         /// The kinds of this module.
-        pub(super) const KINDS: [&str; 32] = [$($name),*];
+        pub(super) const KINDS: [&str; 33] = [$($name),*];
 
         $(
         mod $module {
@@ -289,6 +291,7 @@ kind_tests! {
     factorization = "factorization",
     multivariate_factorization = "multivariate-factorization",
     squarefree = "squarefree",
+    partial_fractions = "partial-fractions",
 }
 
 /// A value, its encoding, and its cost in nodes and bytes where it does not
