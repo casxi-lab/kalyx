@@ -173,16 +173,6 @@ impl Integer {
         Ok((Self(quotient), Self(remainder)))
     }
 
-    /// General truncated quotient and remainder by a positive `divisor`,
-    /// without the power-of-two shift fast path, for differential tests.
-    #[cfg(test)]
-    pub(crate) fn div_rem_general(&self, divisor: &Self) -> Result<(Self, Self)> {
-        if divisor.is_zero() {
-            return Err(arithmetic::internal(None, "zero rounding denominator"));
-        }
-        Ok((Self(&self.0 / &divisor.0), Self(&self.0 % &divisor.0)))
-    }
-
     /// The exact value as an `i64`, or `None` when it does not fit in `i64`.
     pub(crate) fn to_i64(&self) -> Option<i64> {
         ToPrimitive::to_i64(&self.0)
@@ -263,6 +253,13 @@ impl Integer {
     pub(crate) fn cmp_scratch(&self, other: &Self, context: &mut Context) -> Result<Ordering> {
         context.charge(OPERATION_CHARGE)?;
         Ok(self.0.cmp(&other.0))
+    }
+
+    /// The bits of the absolute value without the zero bits at its end; none
+    /// for zero.
+    pub(crate) fn significant_bits(&self) -> u64 {
+        self.bits()
+            .saturating_sub(self.0.trailing_zeros().unwrap_or(0))
     }
 
     /// Exact integer `10^exponent` computed by binary exponentiation (squaring
@@ -819,6 +816,27 @@ impl Rational {
     /// The larger bit length of the numerator and denominator.
     pub(crate) fn bit_length(&self) -> u64 {
         self.bits()
+    }
+
+    /// Whether the value is $m \cdot 2^e$ with integers $m$ and $e$ and
+    /// $\lvert m \rvert \lt 2^{\mathtt{bits}}$: a binary floating-point number
+    /// with this precision and any exponent. Reads the bits of the parts and
+    /// computes nothing, so it checks and charges nothing.
+    pub(crate) fn is_dyadic_within(&self, bits: u64) -> bool {
+        self.denominator.significant_bits() == 1 && self.numerator.significant_bits() <= bits
+    }
+
+    /// Whether `self <= other`, from the two products of the parts crosswise.
+    /// Charges them and the comparison without checking `max_integer_bits`,
+    /// which the products can exceed when no part of either value does.
+    ///
+    /// # Errors
+    ///
+    /// The request failures of the charges.
+    pub(crate) fn at_most_scratch(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        let left = self.numerator.mul_scratch(&other.denominator, context)?;
+        let right = other.numerator.mul_scratch(&self.denominator, context)?;
+        Ok(left.cmp_scratch(&right, context)? != Ordering::Greater)
     }
 
     /// The negation `-self`, without checking or charging. Callers validate

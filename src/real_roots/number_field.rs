@@ -347,17 +347,24 @@ pub fn format_number_field(field: &NumberField, context: &mut Context) -> Result
 }
 
 fn format_number_field_inner(field: &NumberField, context: &mut Context) -> Result<String> {
-    const PREFIX: &str = "field(";
-    const SEP: &str = ", ";
-    const SUFFIX: &str = ")";
-
-    let Some(index) = field.embedding() else {
+    if field.embedding().is_none() {
         return Err(Error::new(
             FaultKind::OutsideDomain,
             None,
             "number field display requires a selected complex embedding",
         ));
-    };
+    }
+    stored_field_text(field, context)
+}
+
+/// The display text of any stored field: that of [`format_number_field`], and
+/// `field(<poly>)` for a field without an embedding, which no command makes and
+/// no input syntax reads.
+fn stored_field_text(field: &NumberField, context: &mut Context) -> Result<String> {
+    const PREFIX: &str = "field(";
+    const SEP: &str = ", ";
+    const SUFFIX: &str = ")";
+
     context.check_storage(field.storage(), LimitScope::Value)?;
 
     let ring = PolynomialRing::new(Rationals, "x", context)?;
@@ -368,14 +375,29 @@ fn format_number_field_inner(field: &NumberField, context: &mut Context) -> Resu
     out.push_str(PREFIX);
     let poly_text = poly_term.display(context)?;
     out.push_str(&poly_text);
-    context.charge_output(SEP.len() as u64)?;
-    out.push_str(SEP);
-    let idx_len = decimal_digits(index);
-    context.charge_output(idx_len)?;
-    let _ = write!(out, "{index}");
+    if let Some(index) = field.embedding() {
+        context.charge_output(SEP.len() as u64)?;
+        out.push_str(SEP);
+        let idx_len = decimal_digits(index);
+        context.charge_output(idx_len)?;
+        let _ = write!(out, "{index}");
+    }
     context.charge_output(SUFFIX.len() as u64)?;
     out.push_str(SUFFIX);
     Ok(out)
+}
+
+/// The text of a stored field after which the context retains what it did
+/// before.
+///
+/// # Errors
+///
+/// As [`format_number_field`], without `Fault(OutsideDomain)`.
+pub(crate) fn number_field_text(field: &NumberField, context: &mut Context) -> Result<String> {
+    let mark = context.mark();
+    let result = stored_field_text(field, context);
+    context.restore(mark);
+    result
 }
 
 /// A paired algebraic number-field element carrying both its parent
@@ -685,6 +707,21 @@ impl FieldElement {
         }
     }
 
+    /// Whether `self` and `other` have the same parent and the same remainder,
+    /// charged as [`equals`](Self::equals), but `false` for two parents.
+    ///
+    /// # Errors
+    ///
+    /// The request failures of the charges.
+    pub(crate) fn same_stored(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        Ok(self.field.same_parent(&other.field, context)?
+            && same_polynomial_terms(
+                self.element.as_polynomial(),
+                other.element.as_polynomial(),
+                context,
+            )?)
+    }
+
     /// Negation $-u$ in the parent number field.
     ///
     /// # Errors
@@ -879,11 +916,22 @@ impl FieldElement {
         result
     }
 
-    fn format_display_inner(&self, context: &mut Context) -> Result<String> {
-        const PREFIX: &str = "field_element(";
-        const SEP: &str = ", ";
-        const SUFFIX: &str = ")";
+    /// The display text of any stored element: that of
+    /// [`format_display`](Self::format_display), with the text of
+    /// [`number_field_text`] for the field.
+    ///
+    /// # Errors
+    ///
+    /// As [`format_display`](Self::format_display), without
+    /// `Fault(OutsideDomain)`.
+    pub(crate) fn stored_text(&self, context: &mut Context) -> Result<String> {
+        let mark = context.mark();
+        let result = self.stored_text_inner(context);
+        context.restore(mark);
+        result
+    }
 
+    fn format_display_inner(&self, context: &mut Context) -> Result<String> {
         if self.field.embedding().is_none() {
             return Err(Error::new(
                 FaultKind::OutsideDomain,
@@ -891,6 +939,14 @@ impl FieldElement {
                 "field element display requires a selected complex embedding",
             ));
         }
+        self.stored_text_inner(context)
+    }
+
+    fn stored_text_inner(&self, context: &mut Context) -> Result<String> {
+        const PREFIX: &str = "field_element(";
+        const SEP: &str = ", ";
+        const SUFFIX: &str = ")";
+
         check_field_element_storage(&self.field, &self.element, context)?;
 
         let ring_a = PolynomialRing::new(Rationals, "a", context)?;
@@ -899,7 +955,7 @@ impl FieldElement {
         let mut out = String::new();
         context.charge_output(PREFIX.len() as u64)?;
         out.push_str(PREFIX);
-        let field_text = format_number_field_inner(&self.field, context)?;
+        let field_text = stored_field_text(&self.field, context)?;
         out.push_str(&field_text);
         context.charge_output(SEP.len() as u64)?;
         out.push_str(SEP);

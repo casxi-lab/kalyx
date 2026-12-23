@@ -3,9 +3,13 @@
 //!
 //! Each shared result type has a range of 16 codes of its own, so a code of
 //! one type is never read as a code of another. A code is never renumbered or
-//! reused, and an unassigned code is `Fault(InvalidEncoding)`.
+//! reused, and an unassigned code is `Fault(InvalidEncoding)`. The codes of
+//! the fields of numerical values, which only these fields use, come last.
+
+use std::cmp::Ordering;
 
 use super::invalid;
+use crate::numerical::{NumericMethod, Rounding};
 use crate::{Completeness, Evidence, Guarantee, MathState, Result, Truth};
 
 /// The version byte, the first byte of every encoding.
@@ -146,5 +150,98 @@ pub(super) fn guarantee_from_code(code: u8) -> Result<Guarantee> {
         0x42 => Ok(Guarantee::Estimated),
         0x43 => Ok(Guarantee::Heuristic),
         _ => Err(invalid("unassigned code of a guarantee")),
+    }
+}
+
+/// The code of a rounding mode.
+pub(super) const fn rounding_code(rounding: Rounding) -> u8 {
+    match rounding {
+        Rounding::NearestEven => 0x00,
+        Rounding::Up => 0x01,
+        Rounding::Down => 0x02,
+        Rounding::TowardZero => 0x03,
+        Rounding::AwayFromZero => 0x04,
+    }
+}
+
+/// The rounding mode of `code`.
+pub(super) fn rounding_from_code(code: u8) -> Result<Rounding> {
+    match code {
+        0x00 => Ok(Rounding::NearestEven),
+        0x01 => Ok(Rounding::Up),
+        0x02 => Ok(Rounding::Down),
+        0x03 => Ok(Rounding::TowardZero),
+        0x04 => Ok(Rounding::AwayFromZero),
+        _ => Err(invalid("unassigned code of a rounding mode")),
+    }
+}
+
+/// The code of the relation of a rounded value to its exact value.
+pub(super) const fn ordering_code(relation: Ordering) -> u8 {
+    match relation {
+        Ordering::Less => 0x00,
+        Ordering::Equal => 0x01,
+        Ordering::Greater => 0x02,
+    }
+}
+
+/// The relation of a rounded value to its exact value of `code`.
+pub(super) fn ordering_from_code(code: u8) -> Result<Ordering> {
+    match code {
+        0x00 => Ok(Ordering::Less),
+        0x01 => Ok(Ordering::Equal),
+        0x02 => Ok(Ordering::Greater),
+        _ => Err(invalid("unassigned code of the relation to an exact value")),
+    }
+}
+
+/// The code of a numerical method.
+pub(super) const fn method_code(method: NumericMethod) -> u8 {
+    match method {
+        NumericMethod::Ball => 0x00,
+        NumericMethod::Interval => 0x01,
+        NumericMethod::Evaluation => 0x02,
+        NumericMethod::IntegerRoot => 0x03,
+        NumericMethod::MachinSeries => 0x04,
+        NumericMethod::ExpSeries => 0x05,
+        NumericMethod::LogSeries => 0x06,
+        NumericMethod::AtanSeries => 0x07,
+        NumericMethod::AsinAtan => 0x08,
+        NumericMethod::AcosAtan => 0x09,
+        NumericMethod::TrigSeries => 0x0A,
+        NumericMethod::TanQuotient => 0x0B,
+        NumericMethod::ComplexExp => 0x0C,
+        NumericMethod::ComplexArg => 0x0D,
+        NumericMethod::ComplexLog => 0x0E,
+        NumericMethod::ComplexRoot => 0x0F,
+        NumericMethod::ComplexTrig => 0x10,
+        NumericMethod::ComplexTan => 0x11,
+        NumericMethod::ComplexPower => 0x12,
+    }
+}
+
+/// The numerical method of `code`.
+pub(super) fn method_from_code(code: u8) -> Result<NumericMethod> {
+    match code {
+        0x00 => Ok(NumericMethod::Ball),
+        0x01 => Ok(NumericMethod::Interval),
+        0x02 => Ok(NumericMethod::Evaluation),
+        0x03 => Ok(NumericMethod::IntegerRoot),
+        0x04 => Ok(NumericMethod::MachinSeries),
+        0x05 => Ok(NumericMethod::ExpSeries),
+        0x06 => Ok(NumericMethod::LogSeries),
+        0x07 => Ok(NumericMethod::AtanSeries),
+        0x08 => Ok(NumericMethod::AsinAtan),
+        0x09 => Ok(NumericMethod::AcosAtan),
+        0x0A => Ok(NumericMethod::TrigSeries),
+        0x0B => Ok(NumericMethod::TanQuotient),
+        0x0C => Ok(NumericMethod::ComplexExp),
+        0x0D => Ok(NumericMethod::ComplexArg),
+        0x0E => Ok(NumericMethod::ComplexLog),
+        0x0F => Ok(NumericMethod::ComplexRoot),
+        0x10 => Ok(NumericMethod::ComplexTrig),
+        0x11 => Ok(NumericMethod::ComplexTan),
+        0x12 => Ok(NumericMethod::ComplexPower),
+        _ => Err(invalid("unassigned code of a numerical method")),
     }
 }
