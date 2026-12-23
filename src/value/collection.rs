@@ -16,8 +16,9 @@
 //! [`Value`]s, so an accessor that reads one returns a copy and takes the
 //! context: it checks and charges the cost of the copy first, as a
 //! constructor does. Positions count from zero. The `operation` module has
-//! the operations that take a [`Value`] of any kind, and the `display` module
-//! the canonical text.
+//! the operations that take a [`Value`] of any kind, the `display` module the
+//! canonical text and the `iteration` module the iterators, whose values are
+//! atoms of a tree.
 //!
 //! The cost formulas and the complexity table are stated in the component
 //! contract, `docs/components/value/contract.md#collection-values`.
@@ -45,6 +46,7 @@ use display::{Names, write_container, write_quoted};
 use key::Key;
 use tree::{Atom, CostSum, Tree};
 
+pub use iteration::{IteratorForecast, IteratorValue};
 pub use key::MapKey;
 
 /// What the envelope of a [`Value`] needs of a collection payload: its cost,
