@@ -29,7 +29,7 @@ use crate::{Context, LimitField, Result, Truth};
 /// has exactly one stored form. The type implements `Drop`, `Clone`,
 /// `PartialEq` and `Eq` by hand, since derived implementations recurse; code
 /// therefore never moves children out of it by a pattern but borrows them or
-/// takes them with `std::mem::take`.
+/// takes them with `take_children`.
 pub(super) enum Tree<A> {
     Atom(A),
     Text(String),
@@ -96,10 +96,14 @@ impl<A: PartialEq> PartialEq for Tree<A> {
 impl<A: Eq> Eq for Tree<A> {}
 
 /// Moves the children of a container out, leaving it empty.
+#[expect(
+    clippy::mem_replace_with_default,
+    reason = "the library of the proof tools has a model of `replace` and none of `take`"
+)]
 fn take_children<A>(item: &mut Tree<A>) -> Vec<Tree<A>> {
     match item {
         Tree::List(items) | Tree::Tuple(items) | Tree::Record(_, items) | Tree::Map(_, items) => {
-            std::mem::take(items)
+            std::mem::replace(items, Vec::new())
         }
         Tree::Atom(_) | Tree::Text(_) => Vec::new(),
     }
@@ -108,6 +112,15 @@ fn take_children<A>(item: &mut Tree<A>) -> Vec<Tree<A>> {
 /// The children of a container that the caller owns.
 fn take_children_of<A>(mut item: Tree<A>) -> Vec<Tree<A>> {
     take_children(&mut item)
+}
+
+/// Charges `units` of work, exactly as [`Context::charge`].
+///
+/// The functions that the planned proof target covers charge through this
+/// function, so that the target cuts a function of its own in place of a
+/// method that other targets reach as well.
+pub(super) fn charge(context: &mut Context, units: u64) -> Result<()> {
+    context.charge(units)
 }
 
 const fn smaller(a: u64, b: u64) -> u64 {
@@ -174,7 +187,7 @@ pub(super) fn copy_items<A: Atom>(
     let mut frames: Vec<Copying<'_, A>> = Vec::new();
     frames.push((CopyShape::List, items, 0, Vec::new()));
     while let Some((shape, items, next, mut built)) = frames.pop() {
-        context.charge(1)?;
+        charge(context, 1)?;
         if next < items.len() {
             match &items[next] {
                 Tree::Atom(atom) => {
@@ -311,7 +324,7 @@ fn equal_walk<A: Atom>(
     let mut pairs: Vec<Pair<'_, A>> = Vec::new();
     pairs.push((left, right, 0));
     while let Some((xs, ys, next)) = pairs.pop() {
-        context.charge(1)?;
+        charge(context, 1)?;
         if next < xs.len() {
             pairs.push((xs, ys, next + 1));
             match &xs[next] {
@@ -326,7 +339,7 @@ fn equal_walk<A: Atom>(
                 Tree::Text(a) => match &ys[next] {
                     Tree::Text(b) => {
                         let bytes = smaller(a.len() as u64, b.len() as u64);
-                        context.charge(bytes.saturating_add(1))?;
+                        charge(context, bytes.saturating_add(1))?;
                         if a != b {
                             return Ok(Truth::False);
                         }
@@ -617,7 +630,7 @@ pub(super) fn copy_keys<K: Key>(keys: &[K], context: &mut Context) -> Result<Vec
     let mut copies = Vec::new();
     let mut index = 0;
     while index < keys.len() {
-        context.charge(1)?;
+        charge(context, 1)?;
         copies.push(keys[index].copy());
         index += 1;
     }
@@ -637,7 +650,7 @@ fn clone_keys<K: Key>(keys: &[K]) -> Vec<K> {
 /// Compares keys only after charging an upper bound on the byte comparison.
 pub(super) fn compare_keys<K: Key>(a: &K, b: &K, context: &mut Context) -> Result<Ordering> {
     let work = smaller(a.logical_bytes(), b.logical_bytes());
-    context.charge(work.saturating_add(1))?;
+    charge(context, work.saturating_add(1))?;
     Ok(a.order(b))
 }
 
@@ -651,8 +664,9 @@ pub(super) fn same_keys<K: Key>(a: &[K], b: &[K], context: &mut Context) -> Resu
 fn same_keys_walk<K: Key>(a: &[K], b: &[K], context: &mut Context) -> Result<bool> {
     let mut index = 0;
     while index < a.len() {
-        if compare_keys(&a[index], &b[index], context)? != Ordering::Equal {
-            return Ok(false);
+        match compare_keys(&a[index], &b[index], context)? {
+            Ordering::Equal => {}
+            Ordering::Less | Ordering::Greater => return Ok(false),
         }
         index += 1;
     }
