@@ -175,12 +175,14 @@ pub(super) enum CommandOperation {
     SessionSet,
     /// `session-get`: the value bound to a name of the session.
     SessionGet,
+    /// `session-vars`: the names that the session binds.
+    SessionVars,
     /// `session-clear`: removal of one or every binding of the session.
     SessionClear,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 72] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 73] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -252,6 +254,7 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 72] = [
     ("approx", CommandOperation::Approx),
     ("session-set", CommandOperation::SessionSet),
     ("session-get", CommandOperation::SessionGet),
+    ("session-vars", CommandOperation::SessionVars),
     ("session-clear", CommandOperation::SessionClear),
 ];
 
@@ -511,7 +514,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get and session-clear",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars and session-clear",
     ))
 }
 
@@ -581,6 +584,7 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Approx => APPROX_SIGNATURE,
         CommandOperation::SessionSet => super::session::SET_SIGNATURE,
         CommandOperation::SessionGet => super::session::GET_SIGNATURE,
+        CommandOperation::SessionVars => super::session::VARS_SIGNATURE,
         CommandOperation::SessionClear => super::session::CLEAR_SIGNATURE,
     }
 }
@@ -592,6 +596,7 @@ pub(super) const fn requires_session(operation: CommandOperation) -> bool {
         operation,
         CommandOperation::SessionSet
             | CommandOperation::SessionGet
+            | CommandOperation::SessionVars
             | CommandOperation::SessionClear
     )
 }
@@ -706,6 +711,7 @@ pub(super) fn run_checked(
         CommandOperation::Approx => super::numerical::approx(name, &table, request, context),
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
+        | CommandOperation::SessionVars
         | CommandOperation::SessionClear => Err(session_required()),
     }
 }

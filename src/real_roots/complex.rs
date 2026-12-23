@@ -823,13 +823,26 @@ fn isolate_complex_entries(
         }
     };
 
-    let factor_count = factorization.factors().len();
+    let mut factors = Vec::with_capacity(factorization.factors().len());
+    for entry in factorization.factors() {
+        factors.push((entry.factor(), entry.multiplicity()));
+    }
+    isolate_factor_entries(ring, &factors, separate_cross_factor, context)
+}
+
+/// The entries of [`isolate_complex_entries`] for the product of `factors`, the
+/// different monic irreducible factors of a polynomial in canonical order, each
+/// with its multiplicity.
+pub(super) fn isolate_factor_entries(
+    ring: &PolynomialRing<Rationals>,
+    factors: &[(&Polynomial<Rationals>, u64)],
+    separate_cross_factor: bool,
+    context: &mut Context,
+) -> Result<Vec<(ComplexAlgebraic, u64)>> {
     let mut entries: Vec<(ComplexAlgebraic, u64)> = Vec::new();
 
-    for entry in factorization.factors() {
+    for &(factor, mult) in factors {
         context.charge(1)?;
-        let factor = entry.factor();
-        let mult = entry.multiplicity();
         match factor.degree() {
             Some(1) => {
                 let r = linear_root(factor, context)?;
@@ -849,7 +862,7 @@ fn isolate_complex_entries(
     // Separate cross-factor isolating regions when building ComplexRoots so
     // every returned pair has strictly disjoint rectangles / intervals, while
     // preserving exact conjugate mirroring between upper and lower half-planes.
-    if separate_cross_factor && factor_count > 1 {
+    if separate_cross_factor && factors.len() > 1 {
         separate_cross_factor_entries(&mut entries, context)?;
     }
 
@@ -1038,8 +1051,26 @@ fn sort_complex_values(values: &mut [ComplexAlgebraic], context: &mut Context) -
 /// isolation.
 #[cfg(test)]
 pub(crate) mod test_support {
+    use crate::coefficient::Rationals;
+    use crate::polynomial::Polynomial;
+    use crate::{Context, Result};
+
+    use super::order::delta_re_bit_threshold;
     use super::projection;
-    use super::{ComplexAlgebraic, ComplexAlgebraicRepr};
+    use super::{ComplexAlgebraic, ComplexAlgebraicRepr, to_primitive_integer_poly};
+
+    /// The bits below which the real parts of a root of `left`, which is real or
+    /// not as `left_is_real` says, and of a nonreal root of `right` are equal.
+    pub(crate) fn equal_real_part_bits(
+        left: &Polynomial<Rationals>,
+        right: &Polynomial<Rationals>,
+        left_is_real: bool,
+        context: &mut Context,
+    ) -> Result<u64> {
+        let left = to_primitive_integer_poly(left, context)?;
+        let right = to_primitive_integer_poly(right, context)?;
+        delta_re_bit_threshold(&left, &right, left_is_real, context)
+    }
 
     pub(crate) fn is_nonreal_single_minpoly_repr(value: &ComplexAlgebraic) -> bool {
         matches!(value.repr, ComplexAlgebraicRepr::NonReal { .. })

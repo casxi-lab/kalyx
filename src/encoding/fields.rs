@@ -9,6 +9,7 @@
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, added_cost};
+use crate::value::AtomPayload;
 use crate::{Context, LimitScope, Result};
 
 use super::invalid;
@@ -73,6 +74,89 @@ impl CostMeter {
             Ok(())
         }
     }
+}
+
+/// The bytes of a payload from left to right and the storage cost of what was
+/// read, for the kinds that hold no term.
+pub(super) struct FieldReader<'a> {
+    pub(super) reader: Reader<'a>,
+    pub(super) meter: CostMeter,
+}
+
+impl FieldReader<'_> {
+    /// Adds `cost` and checks the sum, the nodes before the bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`CostMeter::add`].
+    pub(super) fn add(&mut self, cost: Storage, context: &Context) -> Result<()> {
+        self.meter.add(cost, context)
+    }
+
+    /// Reads a count of items that each cost at least one node.
+    ///
+    /// # Errors
+    ///
+    /// As [`Reader::count`].
+    pub(super) fn count(&mut self, context: &Context) -> Result<usize> {
+        self.reader.count(self.meter.used_nodes(), context)
+    }
+
+    /// Reads a multiplicity or a power, which is above `previous`, and adds its
+    /// cost.
+    ///
+    /// # Errors
+    ///
+    /// As [`Reader::degree`] and [`CostMeter::add`], and
+    /// `Fault(InvalidEncoding)` for a number that is not above `previous`.
+    pub(super) fn power_above(&mut self, previous: u64, context: &Context) -> Result<u64> {
+        let power = self.reader.degree(context)?;
+        if power <= previous {
+            return Err(invalid(
+                "a multiplicity or a power is 0 or not above the one before it",
+            ));
+        }
+        self.add(Storage::new(1, bit_length(power) + 4), context)?;
+        Ok(power)
+    }
+}
+
+/// The bits of `value`, 0 for 0.
+pub(super) fn bit_length(value: u64) -> u64 {
+    u64::from(u64::BITS - value.leading_zeros())
+}
+
+/// The fields of a payload that holds no term, for one kind of answers: how they
+/// are written, how they are read and how they give the answer again.
+pub(super) trait AnswerFields: Sized {
+    /// The result of the library that has these fields.
+    type Answer: AtomPayload;
+
+    /// Writes the fields of `answer` in the order of the wire.
+    ///
+    /// # Errors
+    ///
+    /// As [`Writer::natural`], and those of taking `answer` apart.
+    fn write(answer: &Self::Answer, writer: &mut Writer, context: &mut Context) -> Result<()>;
+
+    /// Reads the fields. Each one is checked against its limits and conditions,
+    /// and then adds its cost.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(InvalidEncoding)` for fields that no answer has whatever the limits
+    /// are; `ResourceLimit` for a field or the cost above its limit; and the
+    /// request failures of the charges.
+    fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self>;
+
+    /// The answer with these fields after they have been validated again, or
+    /// `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Those of the constructors of the library. A fault other than `Internal`,
+    /// such as that of a reserved name, also says that there is none.
+    fn join(&self, context: &mut Context) -> Result<Option<Self::Answer>>;
 }
 
 /// The terms of a polynomial with rational coefficients as they are on the

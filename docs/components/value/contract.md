@@ -42,7 +42,10 @@ are implemented at tier A1 (tested with this contract): the five payloads,
 their checked construction, their accessors, equalities, copies and storage
 costs, the seven operations beside equality, and `Value::display` for values of
 every kind. The other 44 active kinds each have a payload type, so an answer of
-every kind can be held in a `Value`, inside a collection too.
+every kind can be held in a `Value`, inside a collection too. The values of
+[literals](../syntax/contract.md#the-values-of-literals)
+(`src/value/collection/literal.rs`), the second stage of
+`kalyx::syntax::parse_literal`, are implemented at tier A1.
 [Iterators](#iterators) (`src/value/collection/iteration.rs` with
 `src/value/collection/iteration/driver.rs`,
 `src/value/collection/iteration/enumeration.rs` and
@@ -50,10 +53,8 @@ every kind can be held in a `Value`, inside a collection too.
 stages without a function with their checked constructors, their forecasts,
 storage costs, equalities, release and [display](#display-of-iterators), and
 the [steps and the list of all elements](#steps-and-materialization). The
-iterators over user functions, the values of collection literals, whose
-[grammar](../syntax/contract.md#collection-and-string-literals) the parser
-has, and the wire encoding of collection values and iterators remain planned
-for release 0.3.
+iterators over user functions and the wire encoding of collection values and
+iterators remain planned for release 0.3.
 Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
 variants) and `Outcome` accessors in the
 [command entry](../command/contract.md) remain unchanged. The requirement IDs
@@ -293,14 +294,21 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
   enforce `Limits::max_depth` (default `128`). Each nested collection
   container, iterator stage, or closure capture layer increments the
   nesting depth by 1; exceeding `max_depth` fails with
-  `ErrorKind::ResourceLimit` naming `LimitField::Depth`. A crate-internal check
-  of a value, `check_depth` in `src/value/collection/iteration/graph.rs`,
-  counts the containers and the iterator stages with an explicit worklist: the
-  sides of a `zip` and the element that waits in it, the sources of an
-  enumeration and the value of any other stage are one level below their stage,
-  and a string or an atom has no level of its own. The check charges one unit
-  for every step and ends at the first level beyond the limit
-  (`a_value_of_exactly_max_depth_levels_is_admitted` and
+  `ErrorKind::ResourceLimit` naming `LimitField::Depth`. A term inside a value
+  adds its own depth: the encoding counts the containers around a term and the
+  depth of the term together, so `parse_literal` checks this sum for every term
+  that it builds, besides the levels of its source, as the
+  [values of literals](../syntax/contract.md#the-values-of-literals) state.
+  The depth of a value that a literal gives is therefore at most the
+  `max_depth` under which it was read.
+- **Check of the levels of a value.** A crate-internal check, `check_depth` in
+  `src/value/collection/iteration/graph.rs`, counts the containers and the
+  iterator stages with an explicit worklist: the sides of a `zip` and the
+  element that waits in it, the sources of an enumeration and the value of any
+  other stage are one level below their stage. It counts no level for a string
+  or an atom, so the depth of a term inside a value is not a part of its count.
+  The check charges one unit for every step and ends at the first level beyond
+  the limit (`a_value_of_exactly_max_depth_levels_is_admitted` and
   `one_level_beyond_max_depth_is_refused` in
   `src/value/collection/iteration/tests.rs`). The encoder does not call it yet.
 - **Runtime exemption bounded by storage and work.** Runtime construction and
@@ -308,9 +316,11 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
   `filter` iterator chains, stepping, materialization, and `Drop`, `Clone`,
   `PartialEq`, `Eq`, `Debug`, and `Display`) do not enforce `max_depth` on the
   values that they build or read. They are bounded instead by `max_nodes`,
-  `max_storage_bytes`, and `max_work`. The constructor of an atom keeps its own
-  check: an integer that a range or a count yields is a term of depth 1, which
-  `Term::number` compares with `max_depth`
+  `max_storage_bytes`, and `max_work`: `Value::from_list` around a value of the
+  depth 128 succeeds under default limits, since a value holds its cost and not
+  its depth, and no traversal of it needs native stack. The constructor of an
+  atom keeps its own check: an integer that a range or a count yields is a term
+  of depth 1, which `Term::number` compares with `max_depth`
   (`one_level_beyond_max_depth_is_refused`).
 - **Constant native stack.** Every runtime traversal and destructor uses an
   explicit heap stack so native call-stack usage is constant with respect to
@@ -360,9 +370,9 @@ implemented.
 | `collection.rs` | 268, 720 | `collection value nodes` | `Nodes` | the admission of a cost (implemented) |
 | `collection.rs` | 271, 721 | `collection value bytes` | `StorageBytes` | the admission of a cost (implemented) |
 | `collection/operation.rs` | 172 | `collection cost` | `Nodes` or `StorageBytes` | the overflow of the cost of a slice or concatenation in `Value::slice` or `Value::concatenate` (implemented) |
-| `collection/literal.rs` | 183 | `collection cost` | `Nodes` or `StorageBytes` | collection literals, 0.3 |
-| `collection/literal.rs` | 485, 622 | `literal nesting` | `Depth` | collection literals, 0.3 |
-| `collection/literal.rs` | 533 | `literal bytes` | `InputBytes` | collection literals, 0.3 |
+| `collection/literal.rs` | 183 | `collection cost` | `Nodes` or `StorageBytes` | the sum of the cost of a literal in `parse_literal` (implemented) |
+| `collection/literal.rs` | 485, 622 | `literal nesting` | `Depth` | the levels of the source, and the containers with the term inside them, in `parse_literal` (implemented) |
+| `collection/literal.rs` | 533 | `literal bytes` | `InputBytes` | the length of the source in `parse_literal` (implemented) |
 | `collection/literal.rs` | 596 | `literal nesting` | `Depth` | array literals, 0.5 |
 | `collection/iteration/mod.rs` | 381, 385 | `iterator cost` | `Nodes` or `StorageBytes` | the iterators over user functions, 0.3 |
 | `collection/iteration/mod.rs` | 922 | `iterator cost` | `Nodes` or `StorageBytes` | the sum of the cost of an iterator in its constructor (implemented) |
@@ -419,11 +429,12 @@ implemented.
   store trees `Tree<Value>`; a record or map stores its keys in a separate
   vector in strictly ascending order. An atom position never holds a
   collection value: a collection that becomes an element is copied into the
-  tree of its container, so every collection value has exactly one stored form
-  and no traversal recurses. `Value::from_atom` refuses the descriptors of the
-  five collection kinds and of `iterator` with `FaultKind::Unsupported`. Atoms
-  are shared by reference counting, which no charge depends on. An
-  [iterator](#iterators) in a collection value is an atom of its tree.
+  tree of its container, or moved into it when a literal is built, so every
+  collection value has exactly one stored form and no traversal recurses.
+  `Value::from_atom` refuses the descriptors of the five collection kinds and of
+  `iterator` with `FaultKind::Unsupported`. Atoms are shared by reference
+  counting, which no charge depends on. An [iterator](#iterators) in a
+  collection value is an atom of its tree.
 - **Construction order.** A constructor checks its keys, computes the cost of
   its result from the cached costs of its parts, checks the cost by the rules of
   `Context::check_storage` at `LimitScope::Value` after every addition,
@@ -460,7 +471,8 @@ implemented.
 #### Constructors and accessors
 
 These are all the public functions that make a collection value or a key and
-all that read one, beside the [operations](#operations) on values. Every
+all that read one, beside the [operations](#operations) on values and
+[`parse_literal`](../syntax/contract.md#the-values-of-literals). Every
 function that takes a context can also fail with
 `ResourceLimit` naming `max_work`, with `Cancelled` and with
 `DeadlineExceeded`, and every one that makes or copies a value with
@@ -1021,8 +1033,9 @@ release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
 `text`, `list`, `tuple`, `record`, `map`, `iterator`, `binary64`, and
 `polynomial`), matching the 49 active built-in entries in `VALUE_KINDS` alongside
 the 4 reserved non-constructible slots in `RESERVED_SLOTS` (53 slots total). The
-input syntax of the five collection kinds in the table below is the plan of
-release 0.3; until it lands, the kinds are built through the library only.
+input syntax of the five collection kinds in the table below is read by
+[`parse_literal`](../syntax/contract.md#collection-and-string-literals); no
+command reads it yet.
 
 ### Existing kinds from releases 0.1 and 0.2 (37 kinds, tags `0x00..=0x24`)
 
@@ -1298,7 +1311,7 @@ lists the line numbers of every group.
 | User functions: the variant `Callable` and the comparison of functions and captures; one of the lines also imports the binding of the environment | 21 | 0 | [user functions and programs](../program/contract.md), 0.3 |
 | Iteration: the variant `Iterator` and the module of iterators | 8 | 0 | the [iterators](#iterators) (implemented) |
 | Collection operations | 3 | 0 | the [operations](#operations) (implemented) |
-| Display and literals: their modules | 2 | 0 | the [display](#display-of-collection-values) (implemented); the literals of collection values, 0.3 |
+| Display and literals: their modules | 2 | 0 | the [display](#display-of-collection-values) and the [literals](../syntax/contract.md#the-values-of-literals) (implemented) |
 
 The submodules
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/operation.rs`
@@ -1317,7 +1330,7 @@ lists the lines.
 | The environment and its bindings | 9 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
 | The cost pair of an operand | 6 | 0 | `Storage` and the cached cost of a value (implemented) |
 | Construction from operands | 29 | 0 | the checked constructors above (implemented) |
-| Reading of literal text | 2 | 0 | the literals of collection values, 0.3 |
+| Reading of literal text | 2 | 0 | the [literals](../syntax/contract.md#the-values-of-literals) of collection values (implemented) |
 | The answer as a Boolean value | 1 | 0 | the `bool` of `Value::contains_key` (implemented) |
 | Debug forms that show every element | 0 | 27 | not taken over; the debug forms stay [shallow](#display-of-collection-values) |
 | Arrays | 26 | 17 | release 0.5 |
@@ -1422,7 +1435,9 @@ The rest of each requirement is as in the reference.
 
 The value-model test suites (`src/value/tests.rs`,
 `src/value/collection/tests.rs`, `src/value/collection/iteration/tests.rs`,
-`src/value/collection/iteration/enumeration.rs`, `tests/value.rs`, and
+`src/value/collection/iteration/enumeration.rs`,
+`src/value/collection/literal/tests.rs`, `tests/value.rs`,
+`tests/literals.rs`, `tests/literal_properties.rs`, and
 `checks/allocation/src/main.rs`) cover:
 
 1. **Extensible kind registration.** Adding a test-only value kind via the
@@ -1507,11 +1522,18 @@ The value-model test suites (`src/value/tests.rs`,
    - Construction, a step, comparison, copies, display and release of iterators
      nested 100,000 deep, through the left sides of `zip` and through lists and
      repeated values in turn, on a 256 KiB stack.
-   - `max_depth` at parse and encode boundaries only: the check of the levels of a
-     value has a test at its limit and one a level beyond it. The constructors of
-     iterators and the steps do not check the depth of an iterator; the values
-     that a step makes are checked by their own constructors, so with a limit of 0
-     the integer of a range or a count is refused and an element of a list is not
+   - The values of [literals](../syntax/contract.md#the-values-of-literals):
+     equal to those of the constructors, with the same cost, exact and
+     exact-minus-1 budgets, cancellation at every charge point, deadlines, and
+     literals nested 100,000 deep on a 2 MiB stack.
+   - `max_depth` at parse and encode boundaries only, with literals of exactly
+     `max_depth` and one more
+     (`the_containers_and_the_term_inside_share_max_depth`); the check of the
+     levels of a value has a test at its limit and one a level beyond it. The
+     constructors of iterators and the steps do not check the depth of an
+     iterator; the values that a step makes are checked by their own
+     constructors, so with a limit of 0 the integer of a range or a count is
+     refused and an element of a list is not
      (`one_level_beyond_max_depth_is_refused`).
 5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
    integer-formatted output for `+0.0`, `-0.0`, normal, and subnormal values,
@@ -1528,7 +1550,7 @@ The implemented value-model core modules follow the
 index loops with at most one loop per helper, no closures or iterator
 combinators, no interior mutability, no `static mut`, and no `cfg` attributes
 outside `#[cfg(test)]` modules, apart from the lint expectations named below)
-and are checked by the `subset` step of `cargo xtask check`. The six files of
+and are checked by the `subset` step of `cargo xtask check`. The seven files of
 the collection values are at tier A1 (tested with this contract) and the others
 at tier A2 (specification checked); none is part of the tier A3 coverage
 ratchet:
@@ -1539,6 +1561,7 @@ src/value/binary64.rs
 src/value/collection.rs
 src/value/collection/display.rs
 src/value/collection/key.rs
+src/value/collection/literal.rs
 src/value/collection/operation.rs
 src/value/collection/text.rs
 src/value/collection/tree.rs

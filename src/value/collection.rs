@@ -26,6 +26,7 @@
 mod display;
 mod iteration;
 mod key;
+mod literal;
 mod operation;
 #[cfg(test)]
 mod tests;

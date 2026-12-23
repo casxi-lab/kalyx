@@ -19,11 +19,8 @@
 //! value takes its fields as they are, without rounding them again, and is kept
 //! only when a constructor could have given it.
 //!
-//! The encoding covers the kinds `number` and `binary64`, the terms and their
-//! shapes, the results made of terms, the algebraic numbers, the number fields
-//! and their elements, the numerical values, `polynomial`, `truth` and
-//! `evidence`; every other registered kind fails with
-//! [`FaultKind::Unsupported`] in both directions.
+//! The encoding covers every kind of value but the collections and the
+//! iterators, which fail with [`FaultKind::Unsupported`] in both directions.
 //! The byte format, the table that maps the formal specification to these
 //! functions, and the error mapping are stated in the component contract,
 //! `docs/components/encoding/contract.md`.
@@ -36,10 +33,15 @@
     )
 )]
 
+mod algebra;
+#[cfg(test)]
+mod answer_tests;
+mod answers;
 #[cfg(test)]
 mod boundary_tests;
 mod codes;
 mod fields;
+mod multivariate;
 #[cfg(test)]
 mod numeric_tests;
 mod numerics;
@@ -49,6 +51,8 @@ mod polynomial_tests;
 mod polynomials;
 mod reader;
 mod results;
+mod root_lists;
+mod sets;
 #[cfg(test)]
 mod term_boundary_tests;
 #[cfg(test)]
@@ -66,8 +70,9 @@ use crate::value::{
     Binary64Value, ErasedPolynomial, KIND_BINARY64, KindDescriptor, Value,
     resolve_constructible_tag,
 };
-use crate::{Context, Error, Evidence, FaultKind, LimitField, LimitScope, Result, Truth};
+use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
+use answers::{AnswerKind, answer_codes, read_answer, write_answer};
 use codes::{
     StoredClass, VERSION, evidence_code, evidence_from_code, stored_class_from_code, truth_code,
     truth_from_code,
@@ -109,8 +114,11 @@ enum CoveredKind {
     Numeric(NumericKind),
     /// The erased polynomials, whose cost is compared while they are read.
     Polynomial,
-    /// The kinds whose payload begins with its length.
+    /// The kinds made of terms and the number fields, whose payload begins with
+    /// its length.
     Structured(StructuredKind),
+    /// The other kinds whose payload begins with its length.
+    Answer(AnswerKind),
 }
 
 /// The content of a value that passed the checks of the encoder.
@@ -121,9 +129,9 @@ enum Payload<'a> {
     Leaf(Vec<u8>),
     /// A polynomial whose fields meet their limits.
     Polynomial(&'a ErasedPolynomial),
-    /// The bytes after the length, and the truth value and the evidence that
-    /// stand before the length of a query.
-    Structured(Option<(Truth, Evidence)>, Vec<u8>),
+    /// The codes before the length, which only some kinds have, and the bytes
+    /// after it.
+    Structured(Vec<u8>, Vec<u8>),
 }
 
 /// The fault of bytes, or of a value, outside the canonical encoding.
@@ -207,11 +215,24 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x00 => Ok(CoveredKind::Structured(StructuredKind::AnyShape)),
         0x01 => Ok(CoveredKind::Structured(StructuredKind::Divrem)),
         0x02 => Ok(CoveredKind::Structured(StructuredKind::Gcdex)),
+        0x03 => Ok(CoveredKind::Answer(AnswerKind::Squarefree)),
+        0x04 => Ok(CoveredKind::Answer(AnswerKind::RealRoots)),
+        0x05 => Ok(CoveredKind::Answer(AnswerKind::RootCount)),
         0x06 => Ok(CoveredKind::Structured(StructuredKind::FunctionValue)),
+        0x07 => Ok(CoveredKind::Answer(AnswerKind::Factorization)),
+        0x08 => Ok(CoveredKind::Answer(AnswerKind::PartialFractions)),
+        0x09 => Ok(CoveredKind::Answer(AnswerKind::RationalFunction)),
         0x0A => Ok(CoveredKind::Structured(StructuredKind::Query)),
+        0x0B => Ok(CoveredKind::Answer(AnswerKind::Ring)),
+        0x0C => Ok(CoveredKind::Answer(AnswerKind::FlatPolynomial)),
+        0x0D => Ok(CoveredKind::Answer(AnswerKind::Division)),
+        0x0E => Ok(CoveredKind::Answer(AnswerKind::FlatFactorization)),
         0x0F => Ok(CoveredKind::Structured(StructuredKind::Series)),
         0x10 => Ok(CoveredKind::Leaf(LeafKind::RealNumber)),
         0x11 => Ok(CoveredKind::Leaf(LeafKind::ComplexNumber)),
+        0x12 => Ok(CoveredKind::Answer(AnswerKind::ComplexRoots)),
+        0x13 => Ok(CoveredKind::Answer(AnswerKind::RealSet)),
+        0x14 => Ok(CoveredKind::Answer(AnswerKind::Relation)),
         0x15 => Ok(CoveredKind::Structured(StructuredKind::NumberField)),
         0x16 => Ok(CoveredKind::Structured(StructuredKind::FieldElement)),
         NUMBER_SHAPE => Ok(CoveredKind::Number),
@@ -241,10 +262,11 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
 /// The content of `value` after the checks that the decoder will make, in the
 /// order in which it makes them, so that what is encoded under some limits is
 /// decoded under them too, as far as `max_input_bytes`, `max_work` and the
-/// limits of validating the value again allow. Charges nothing for a `number`
-/// and a `binary64`, and one unit per term for a `polynomial`; for the other
-/// kinds, the charges of writing the payload and one unit per byte for reading
-/// it once.
+/// limits of validating the value again allow. Charges nothing for a `number`,
+/// a `binary64`, a `truth` and an `evidence`, and one unit per term that is
+/// written for a `polynomial`, also for those of its ring and its coefficients;
+/// for the other kinds, the charges of writing the payload and one unit per byte
+/// for reading it once.
 fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Payload<'a>> {
     let payload = match covered_kind(value.descriptor())? {
         CoveredKind::Number => Payload::Number(admitted_number(value, context)?),
@@ -271,15 +293,21 @@ fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Paylo
             let Some((fields, terms)) = split_structured(kind, value) else {
                 return Err(foreign_payload());
             };
-            let decision = match kind {
-                StructuredKind::Query => Some((fields.truth, fields.evidence)),
-                _ => None,
+            let codes = match kind {
+                StructuredKind::Query => {
+                    vec![truth_code(fields.truth), evidence_code(fields.evidence)]
+                }
+                _ => Vec::new(),
             };
             match write_payload(kind, &fields, terms, context)? {
-                Some(bytes) => Payload::Structured(decision, bytes),
+                Some(bytes) => Payload::Structured(codes, bytes),
                 None => return Err(foreign_payload()),
             }
         }
+        CoveredKind::Answer(kind) => match write_answer(kind, value, context)? {
+            Some(bytes) => Payload::Structured(answer_codes(value), bytes),
+            None => return Err(foreign_payload()),
+        },
     };
     context.check_storage(value.storage(), LimitScope::Value)?;
     Ok(payload)
@@ -315,11 +343,8 @@ fn write_content(payload: &Payload<'_>, writer: &mut Writer, context: &mut Conte
         Payload::Binary64(bits) => writer.u64_big_endian(*bits, context),
         Payload::Leaf(bytes) => writer.append(bytes, context),
         Payload::Polynomial(polynomial) => write_polynomial(polynomial, writer, context),
-        Payload::Structured(decision, bytes) => {
-            if let Some((truth, evidence)) = decision {
-                writer.byte(truth_code(*truth), context)?;
-                writer.byte(evidence_code(*evidence), context)?;
-            }
+        Payload::Structured(codes, bytes) => {
+            writer.append(codes, context)?;
             writer.size(bytes.len() as u64, context)?;
             writer.append(bytes, context)
         }
@@ -441,6 +466,7 @@ fn read_value(mut reader: Reader<'_>, context: &mut Context) -> Result<Value> {
         CoveredKind::Structured(structured) => {
             return read_structured(structured, kind, reader, context);
         }
+        CoveredKind::Answer(answer) => read_answer(answer, kind, &mut reader, context)?,
     };
     reader.finish()?;
     accepted(value)
