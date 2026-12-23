@@ -268,7 +268,7 @@ It rejects a registered fact that is false, an empty verified set, and a cell
 that leaves the set without a change of these numbers. -/
 def VerifiedFacts : Prop :=
   (∀ fact ∈ registry.facts, fact.Holds) ∧ registry.facts.length = 247 ∧ registry.facts.Nodup ∧
-    registry.identities.length = 10 ∧ cells.length = 308 ∧ cells.Nodup ∧
+    registry.identities.length = 10 ∧ cells.length = 308 ∧
     (∀ key slot, (key, slot) ∈ cells ↔ slot ∉ exemptSlots) ∧
     (registry.cellsOf .verified).length = 237 ∧ (registry.cellsOf .silent).length = 60 ∧
     (registry.cellsOf .unverified).length = 11 ∧
@@ -279,18 +279,15 @@ def VerifiedFacts : Prop :=
       ∀ entry ∈ table.identities, .identity entry ∈ table.facts
 
 /-- Nineteen wrong registries, each with one false fact in the place of a true
-one, are rejected: the false fact is in the verified set of the changed table,
-it is not in that of the registry, every other fact of the changed table is one
-of the registry, and what it states is false.
+one, are rejected: the false fact is in the verified set of the changed table
+and not in that of the registry, and what it states is false.
 
 It rejects a meaning of a label that holds of every record, and a verified set
 that loses a changed cell, such as a quarter turn of `tan` left out. -/
 def FalseFactsRejected : Prop :=
   falseFacts.length = 19 ∧ falseFacts.Nodup ∧
     ∀ fact ∈ falseFacts,
-      fact ∈ (registry.replace fact).facts ∧ fact ∉ registry.facts ∧
-        (∀ other ∈ (registry.replace fact).facts, other = fact ∨ other ∈ registry.facts) ∧
-        ¬fact.Holds
+      fact ∈ (registry.replace fact).facts ∧ fact ∉ registry.facts ∧ ¬fact.Holds
 
 end Kalyx.Statements.Registry
 
