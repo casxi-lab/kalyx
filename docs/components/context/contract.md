@@ -679,14 +679,15 @@ src/context.rs
 ## Open obligations
 
 The accounting core of `Context` is planned for tier A3 (implementation
-proved). Thirty-two functions in `src/context.rs` (the 31 accounting-core
-functions and `Context::fmt`) remain open for proof registration in release
-0.3; the 13 frame-table functions are deferred to
+proved). Its 31 accounting-core functions in `src/context.rs` remain open for
+proof registration in release 0.3; the 13 frame-table functions are deferred to
 release 0.4 because library-model differential checking for `Vec::truncate` is
-not yet implemented in the proof gate; and the two constructors `Context::new`
+not yet implemented in the proof gate; the two constructors `Context::new`
 and `Context::with_observers` are deferred to release 0.4 due to the dynamic
 trait object observer adapter boundary (`Box<dyn Clock>` and
-`Box<dyn CancelProbe>`), which the pinned extractor does not support.
+`Box<dyn CancelProbe>`), which the pinned extractor does not support; and
+`Context::fmt` is deferred to release 0.4 because it formats its fields through
+`DebugStruct::field`, which takes a `&dyn Debug`, a trait object as well.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
@@ -721,7 +722,7 @@ trait object observer adapter boundary (`Box<dyn Clock>` and
 | `src/context.rs#fit` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
 | `src/context.rs#retained_exceeded` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
 | `src/context.rs#field_exceeded` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::fmt` | `code` | Neither | Remains open in release 0.3 pending `Context` accounting-core proof target registration and disposition. | `0.3` |
+| `src/context.rs#Context::fmt` | `code` | Neither | Formats through `DebugStruct::field`, which takes a `&dyn Debug`; the pinned Charon/Aeneas extractor does not support trait objects. | `0.4` |
 | `src/context.rs#Context::open_frames` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
 | `src/context.rs#Context::frame_cost` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
 | `src/context.rs#Context::enter_frame` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
