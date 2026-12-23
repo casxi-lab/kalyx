@@ -71,8 +71,10 @@ implemented as well, and has no entry point yet.
     split a request into its operation, variable, input and limits before
     the input reaches the parser, and are not part of the grammar:
     [the command-line program](../../semantics.md#the-command-line-program).
-  - The values that literals stand for, their construction, storage cost and
-    order of keys: the [value model](../value/contract.md#collection-values).
+  - The values that literals stand for, their construction, storage cost, order
+    of keys and [display](../value/contract.md#display-of-collection-values),
+    which is written in the constructor forms of literals: the
+    [value model](../value/contract.md#collection-values).
   - Canonical interval representation, `InvalidInterval` validation, set
     algebra and real-set display: [real sets](../real-sets/contract.md).
   - Later extensions of the grammar, which come with their first user:
@@ -843,7 +845,7 @@ lit_condition   = truth_lit
                 | lit_expr , relation , lit_expr ;
 ```
 
-### Scope, display, and program rules
+### Scope and program rules
 
 - **Extended `scope_input`.** Each `prop_lit` in `prop_conj` is applied left
   to right via `Assumptions::with(name, property, holds, context)` where
@@ -856,12 +858,6 @@ lit_condition   = truth_lit
   32 formatted as `x: !real` and also parsed from `x: complex&!real`),
   eliminating `Fault(Internal)` in `format_scope` and completing canonical text
   round-trip for `assumption-scope`.
-- **Canonical display of collections and strings.** Display is planned with
-  the operations on collection values. It always emits the constructor forms
-  `list(...)`, `tuple(...)`, `record(...)` and `map(...)`, never the brackets,
-  and `"..."` for a string, with the short escapes for `"`, `\`, `\n`, `\r`
-  and `\t` and lowercase `\u{<hex>}` without leading zeros for every other
-  `char::is_control()` scalar.
 - **User functions and programs.**
   - `fn_def` uses `=` for an immediate expression body (`expression`) and `:=`
     for a delayed block body (`block`).
