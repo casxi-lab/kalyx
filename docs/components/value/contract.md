@@ -1182,9 +1182,7 @@ The rest of each requirement is as in the reference.
   larger limit would help
   ([no hidden caps](../../conventions/public-api.md#6-no-hidden-caps)). The
   [session environment](../session/contract.md#execution-versioning-and-atomic-commit)
-  fixes the order of the checks. `Env.assignChecked` in `Cost.lean` still has
-  the order and the `ResourceLimit` of the reference; the session contract
-  governs until the specification is revised.
+  fixes the order of the checks.
 - **`COL-R12`, loops.** A loop charges every step of its iterator and of its
   body against `max_work` before the step is made, and the bindings of its
   frame count toward `max_nodes` and `max_storage_bytes` with everything else
