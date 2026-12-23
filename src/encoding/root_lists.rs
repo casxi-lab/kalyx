@@ -208,20 +208,28 @@ fn real_roots_of(
     let mut roots = Vec::with_capacity(entries.len());
     let mut index = 0;
     while index < entries.len() {
-        let entry = &entries[index];
-        let polynomial = match &entry.polynomial {
-            Some(terms) => Some(polynomial_of(ring, terms, context)?),
-            None => None,
-        };
-        let interval = (entry.lower.clone(), entry.upper.clone());
-        roots.push(RealRoot::from_parts(
-            polynomial,
-            interval,
-            entry.multiplicity,
-        ));
+        roots.push(real_root_of(ring, &entries[index], context)?);
         index += 1;
     }
     Ok(roots)
+}
+
+/// The root with these fields, which are not validated yet.
+fn real_root_of(
+    ring: &PolynomialRing<Rationals>,
+    entry: &RealEntry,
+    context: &mut Context,
+) -> Result<RealRoot> {
+    let polynomial = match &entry.polynomial {
+        Some(terms) => Some(polynomial_of(ring, terms, context)?),
+        None => None,
+    };
+    let interval = (entry.lower.clone(), entry.upper.clone());
+    Ok(RealRoot::from_parts(
+        polynomial,
+        interval,
+        entry.multiplicity,
+    ))
 }
 
 /// The two numbers of a count of real roots.
