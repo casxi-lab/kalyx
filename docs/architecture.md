@@ -127,15 +127,15 @@ exceptions are listed here:
   while its first production caller is ideals and polynomial systems in
   release 0.4; `MonomialOrder` and `Block` are `#[non_exhaustive]` so general
   within-block orders can follow there.
-- **One shared release-0.3 fault kind lands ahead of its first producer.** Four
-  fault kinds and `Guarantee` were delivered together in `src/error.rs` and
-  `src/shared.rs`, ahead of their first producers, so downstream components
-  build against fixed shared fault and guarantee types from the start of
-  release 0.3. No operation produces `FaultKind::StaleEnvironment` yet; its
-  first producer, the session environment receiver re-validation, comes later
-  in the release. The others have producers: controlled iteration, which no
-  public operation calls yet, returns `FaultKind::DimensionMismatch` from the
-  check of the positions of an enumeration; the value model returns
+- **Four release-0.3 fault kinds and `Guarantee` landed ahead of their first
+  producers.** They were delivered together in `src/error.rs` and
+  `src/shared.rs`, so downstream components build against fixed shared fault
+  and guarantee types from the start of release 0.3. All of them have
+  producers now: the session environment returns
+  `FaultKind::StaleEnvironment` for a request, or a call of one of its typed
+  methods, that names another version of the session; controlled iteration,
+  which no public operation calls yet, returns `FaultKind::DimensionMismatch`
+  from the check of the positions of an enumeration; the value model returns
   `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
   for an unassigned wire tag, for an extension kind whose wire tag is outside
   `0x60..=0xBF` and for registering a kind that is not an extension as one,
@@ -192,7 +192,7 @@ when each release is planned, except where the plan already fixes them.
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3, 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, directed/interval, double-double, and positive normalization; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, `digest`, crate-internal; implemented for the kinds `number` and `binary64`, the terms and their shapes, the results made of terms, the algebraic numbers, `truth` and `evidence`, the other kinds planned, [contract](components/encoding/contract.md)) | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
-| Session environment (`session`; planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
+| Session environment (`session`; implemented for bindings that hold an expression, with `session-set`, `session-get` and `session-clear`; the other operations, the bindings of the other value kinds and the session-scoped assumptions planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
 | User functions and programs (`program`; planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
 | Dependency extraction and pure-computation cache keys (`dependencies`, `encoding`; planned, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
 | Standalone interactive REPL (`repl/Cargo.toml`; planned, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
@@ -2185,9 +2185,8 @@ entry adds.
   multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
   `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
   `VerificationFailure` were appended together, ahead of their first producers
-  (see [Components](#components)), which are implemented but for that of
-  `StaleEnvironment`. `InvalidMatrix` and `SingularMatrix` remain planned for
-  0.4.
+  (see [Components](#components)), which are all implemented now.
+  `InvalidMatrix` and `SingularMatrix` remain planned for 0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into
   one of three classes: `Context` for the request failures, `Input` and
   `Internal`.
