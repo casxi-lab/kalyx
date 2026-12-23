@@ -18,7 +18,7 @@ use crate::{Context, Result, Truth};
 
 use super::binary64::Binary64Value;
 use super::collection::{self, Collection};
-use super::polynomial::ErasedPolynomial;
+use super::polynomial::{ErasedPolynomial, push_charged};
 use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
 
 /// Type-erased atom payload stored inside a [`Value`](super::Value).
@@ -52,6 +52,20 @@ pub trait AtomPayload: fmt::Debug + 'static {
     ///
     /// Returns any request failure or limit error observed on `context`.
     fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth>;
+
+    /// Appends the canonical display text of this payload to `out`, charging
+    /// every piece of it with [`Context::charge_output`] before it is written.
+    ///
+    /// The text depends only on the stored form. It is the text of the payload
+    /// alone, also inside a container: an implementation never calls
+    /// [`Value::display`](super::Value::display), whose native stack would grow
+    /// with the nesting. After a failure `out` may hold a part of the text, and
+    /// the caller drops it.
+    ///
+    /// # Errors
+    ///
+    /// Returns any request failure or limit error observed on `context`.
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()>;
 
     /// Upcasts this payload to `&dyn Any` for safe concrete-type downcasting.
     fn as_any(&self) -> &dyn Any;
@@ -95,6 +109,11 @@ impl AtomBox {
         }
         self.inner.value_equal(other.inner.as_ref(), context)
     }
+
+    /// Appends the display text of the boxed atom payload to `out`.
+    pub(crate) fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        self.inner.write_display(out, context)
+    }
 }
 
 impl Clone for AtomBox {
@@ -134,6 +153,15 @@ impl AtomPayload for Truth {
         }
     }
 
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        let keyword = match self {
+            Truth::True => "true",
+            Truth::False => "false",
+            Truth::Unknown => "unknown",
+        };
+        push_charged(out, keyword, context)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -171,6 +199,11 @@ impl AtomPayload for Term {
         }
     }
 
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        out.push_str(&self.display(context)?);
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -199,6 +232,11 @@ impl AtomPayload for ErasedPolynomial {
         }
     }
 
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        out.push_str(&self.display(context)?);
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -225,6 +263,10 @@ impl AtomPayload for Binary64Value {
             Some(rhs) => Ok(truth_from_bool(self.equals(rhs, context)?)),
             None => Ok(Truth::False),
         }
+    }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        Self::write_display(self, out, context)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -278,6 +320,10 @@ impl<C: Collection> AtomPayload for Costed<C> {
             Some(rhs) => self.collection.equal(&rhs.collection, context),
             None => Ok(Truth::False),
         }
+    }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        self.collection.write_display(out, context)
     }
 
     fn as_any(&self) -> &dyn Any {
