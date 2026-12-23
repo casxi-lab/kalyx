@@ -28,6 +28,9 @@ use super::key::{self, Key, MapKey};
 use super::tree::{self, CostSum, Tree};
 use super::{List, Map, Record, Text, Tuple, grow};
 
+#[cfg(test)]
+mod tests;
+
 /// The work units charged for taking a key or an element, besides its cost,
 /// and for closing a container, besides the ordering of its keys.
 const LITERAL_CHARGE: u64 = 1;
