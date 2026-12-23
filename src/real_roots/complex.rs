@@ -1038,8 +1038,26 @@ fn sort_complex_values(values: &mut [ComplexAlgebraic], context: &mut Context) -
 /// isolation.
 #[cfg(test)]
 pub(crate) mod test_support {
+    use crate::coefficient::Rationals;
+    use crate::polynomial::Polynomial;
+    use crate::{Context, Result};
+
+    use super::order::delta_re_bit_threshold;
     use super::projection;
-    use super::{ComplexAlgebraic, ComplexAlgebraicRepr};
+    use super::{ComplexAlgebraic, ComplexAlgebraicRepr, to_primitive_integer_poly};
+
+    /// The bits below which the real parts of a root of `left`, which is real or
+    /// not as `left_is_real` says, and of a nonreal root of `right` are equal.
+    pub(crate) fn equal_real_part_bits(
+        left: &Polynomial<Rationals>,
+        right: &Polynomial<Rationals>,
+        left_is_real: bool,
+        context: &mut Context,
+    ) -> Result<u64> {
+        let left = to_primitive_integer_poly(left, context)?;
+        let right = to_primitive_integer_poly(right, context)?;
+        delta_re_bit_threshold(&left, &right, left_is_real, context)
+    }
 
     pub(crate) fn is_nonreal_single_minpoly_repr(value: &ComplexAlgebraic) -> bool {
         matches!(value.repr, ComplexAlgebraicRepr::NonReal { .. })
