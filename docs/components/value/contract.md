@@ -41,8 +41,9 @@ cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
 are implemented at tier A1 (tested with this contract): the five payloads,
 their checked construction, their accessors, equalities, copies and storage
 costs, the seven operations beside equality, and `Value::display` for values of
-every kind. The first part of controlled iteration
-(`src/value/collection/iteration.rs` with
+every kind. The other 43 active kinds each have a payload type, so an answer of
+every kind can be held in a `Value`, inside a collection too. The first part of
+controlled iteration (`src/value/collection/iteration.rs` with
 `src/value/collection/iteration/enumeration.rs`) is implemented at tier A1 and
 crate-internal: the stages of iterators without a function, the checked
 constructors of all of them but `zip`, and the counts and positions of
@@ -131,7 +132,9 @@ and are never renumbered or reused.
 - **Isolated non-subset atom adapter.** Non-collection atom payloads that
   require type erasure (`Box<dyn AtomPayload>` with `core::any::{Any, TypeId}`
   downcasting) are confined to the single private module `src/value/atom.rs`,
-  which is explicitly excluded from the provable subset module list.
+  which is explicitly excluded from the provable subset module list. The costs
+  and the comparisons of the results that it erases are in `src/value/results.rs`,
+  which is not in the list either.
 - **Reserved future slots.** Four slots are pre-registered in `RESERVED_SLOTS`
   as non-constructible in release 0.3 with no constructor entry point:
   `quantity` (`0xC0`, target release 0.7), `date` (`0xC1`, target release 0.7),
@@ -235,17 +238,9 @@ and are never renumbered or reused.
     following [three-valued equality](../shared-results/contract.md#combinations).
   - Two atoms of one kind other than `truth` with equal stored forms are
     `Truth::True`. With different stored forms they are `Truth::False` only
-    where the canonical stored form decides the value: two terms that are both
-    numbers, two `polynomial` values, each with its ring and variable, two
-    `binary64` values, two `real-algebraic` or two `complex-algebraic` values,
-    whose minimal polynomial and root index name one number, and two
-    `evidence` values. Any other two terms are `Truth::Unknown`: symbols,
-    named and algebraic constants, calls, conditions and compound terms never
-    answer `Truth::False`, also not against a number. Two `divrem`, `gcdex`,
-    `function-value`, `query` or `series` values with different stored forms are
-    `Truth::Unknown` for the same reason, since they hold terms. An extension kind
-    decides by the `AtomPayload::value_equal` of its payload, under the same
-    rule.
+    where the canonical stored form decides the value, as the
+    [table](#equality-of-atoms) says for each kind. An extension kind decides by
+    the `AtomPayload::value_equal` of its payload, under the same rule.
   - Within `Truth`: `equal(Truth::True, Truth::True)` is `Truth::True`,
     `equal(Truth::False, Truth::False)` is `Truth::True`,
     `equal(Truth::True, Truth::False)` and `equal(Truth::False, Truth::True)`
@@ -256,6 +251,36 @@ and are never renumbered or reused.
   `Truth::Unknown` ends the step or materialization as
   `Settled::State(MathState::Undecided)` (never an error variant); any
   non-`Truth` return value fails with `FaultKind::Unsupported`.
+
+#### Equality of atoms
+
+Two atoms of one kind have equal stored forms when the fields of the second column
+are equal. The comparison reads them, charges at least one unit, and never looks at
+the identity of a pointer. The last column is the answer of `Value::equal` for two
+different stored forms.
+
+| Kinds | What is compared | Different forms |
+| --- | --- | --- |
+| `number` | the number | `False` |
+| `term` and the kinds of its shapes | the canonical term | `False` when both terms are numbers, otherwise `Unknown`: symbols, named and algebraic constants, calls, conditions and compound terms may have equal values, also against a number |
+| `polynomial`, `binary64`, `evidence` | the ring with its variable and the terms; the bit pattern; the evidence | `False` |
+| `real-algebraic`, `complex-algebraic` | the number, which its minimal polynomial and its root index name; not the isolating data | `False` |
+| `precision`, `rounded-real` | every field | `False` |
+| `number-field` | the minimal polynomial and the optional embedding | `False` |
+| `field-element` | its field and its remainder | `False`: the field is a part of the value, so an element of another field is another value, also when the embeddings send both to the same number |
+| `squarefree`, `factorization`, `partial-fractions`, `rational-function` | the name of the variable and every number, polynomial, multiplicity, power and condition | `False`: two quotients that differ only in their conditions are two values |
+| `multivariate-ring`, `multivariate-polynomial`, `multivariate-division`, `multivariate-factorization` | the ring, which is the names of its variables in their order and the monomial order, and every number, polynomial and multiplicity | `False` |
+| `root-count` | the two counts | `False` |
+| `complex-roots` | the name of the variable, the completeness, and each root as a `complex-algebraic` with its multiplicity | `False` |
+| `real-set` | the canonical intervals | `False` |
+| `roots` | the name of the variable, the completeness, and for each root its isolating interval, defining polynomial and multiplicity | `Unknown`: the same roots have other intervals after `RealRoots::refine` |
+| `real-ball`, `complex-ball` | the endpoints and bits of the ball, the guarantee, both precisions and the method | `Unknown`: an enclosure does not decide the number that it holds |
+| `divrem`, `gcdex`, `function-value`, `query`, `series`, `relation` | every part, with its scope where there is one | `Unknown`, since they hold terms |
+
+`src/value/tests.rs::algebraic_numbers_and_results_are_equal_by_their_stored_forms`
+tests the rows of the algebraic numbers, `evidence` and the results made of terms,
+and `src/value/payload_tests.rs` has one test for each kind of the other rows and
+`a_comparison_reads_every_part_of_a_result`.
 
 ### Depth enforcement and explicit-stack traversals
 
@@ -514,8 +539,12 @@ its name, so the symbol `true` and the truth value display alike, and so do the
 symbol `unknown`, `Truth::Unknown` and `Evidence::Unknown`; the display of a
 kind of an answer is the text field of its
 [answer line](../../semantics.md#output-lines), so that of a `function-value`,
-`query` or `series` leaves out its condition and its scope; and the display of
-an atom may hold a comma, as that of a polynomial does.
+`query` or `series` leaves out its condition and its scope, and that of a
+`rational-function` or `partial-fractions` its conditions; and the display of
+an atom may hold a comma, as that of a polynomial does. A `number-field` without an
+embedding, which no answer holds, displays as `field(p)` with the minimal polynomial
+`p`, without an index, and so does the field of a `field-element`
+(`payload_tests::a_number_field_without_an_embedding_has_a_text`).
 
 Every step of the walk over the containers charges one unit, and every piece of
 text is charged by `Context::charge_output` before it is written. A failure
@@ -534,7 +563,9 @@ its debug form shows the whole string, without a charge
 
 The tests are
 `src/value/tests.rs::algebraic_numbers_and_results_display_as_in_their_answers`
-for the payloads of algebraic numbers, evidence and results made of terms, and
+for the payloads of algebraic numbers, evidence and results made of terms, one test
+for each of the 19 kinds of `src/value/payload_tests.rs` for the numerical values,
+the number fields and the other results, and
 `values::displays_determine_the_kind`,
 `resources::displays_are_written_within_their_exact_bounds` and
 `operations::deep_values_are_operated_on_without_native_recursion` in
@@ -785,7 +816,7 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
 | `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
 | `KindRegistry` (`new`, `register_extension`, `active_count`, `find_kind`, `find_kind_by_tag`, `classify_tag`, `resolve_constructible_tag`, `resolve_constructible_name`) | `Kinds.lean`: `ValueKind.all`, `classifyTag`, `resolveConstructibleTag` | Local, non-global extension registry layering caller-supplied `0x60..=0xBF` descriptors over `VALUE_KINDS` without mutable globals. |
-| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage, the two equalities and display (`write_display`) to typed payloads. Implemented for the payloads of terms, `truth`, `evidence`, `binary64`, `polynomial`, the collection kinds, the algebraic numbers, and the results made of terms (`divrem`, `gcdex`, `function-value`, `query`, `series`). |
+| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage, the two equalities and display (`write_display`) to typed payloads. Implemented for the payload of every active kind. `src/value/results.rs`, outside the subset too, holds the storage costs and the comparisons of the results of the algebra and root operations. |
 | `BaseScalarRing`, `BaseScalarRing::ALL` (`src/value/polynomial.rs`) | `Kinds.lean`: `BaseScalarRing`, `BaseScalarRing.all` | Closed five base scalar coefficient rings (`Rationals`, `PrimeField`, `NumberField`, `Integers`, `ResidueRing`). |
 | `ErasedPolynomial` (`from_*`, `base_ring`, `variable`, `is_zero`, `degree`, `term_count`, `as_*`, `into_*`, `same_parent`, `check_same_parent`, `equals`, `negate`, `add`, `subtract`, `multiply`, `display`, `StorageCost`) | `Kinds.lean`: `ErasedPoly`, `ErasedPoly.downcast`, `ErasedPoly.checkPair`; `Cost.lean`: `checkStorage` | Closed five-ring dispatch enum rejecting mismatched ring/parent pairs with `FaultKind::VariableMismatch`; zero-polynomial storage `(1, 4 + l)` plus ring header keeps wire length $O(\mathrm{storage})$ while bare `PolynomialRing::storage` stays `(1, 4)`. |
 | `BINARY64_STORAGE`, `BINARY64_DISPLAY_BYTES` (`src/value/binary64.rs`) | `Cost.lean`: `Costing.atomCost` (`Storage.mk 1 8`); `Kinds.lean`: `binary64Display` (28 ASCII bytes) | Fixed `(1, 8)` logical storage and fixed 28-byte display length. |
@@ -1048,7 +1079,11 @@ The value-model test suites (`src/value/tests.rs`,
    verifying all implemented constructible kinds (currently 48 in `VALUE_KINDS`
    and `docs/semantics.md#value-kinds`, growing to 53 as remaining release 0.3
    kinds land) are registered and all 4 reserved slots reject construction and
-   decoding with `FaultKind::Unsupported`.
+   decoding with `FaultKind::Unsupported`. One value of each kind other than the
+   collections is stored, displayed and compared
+   (`src/encoding/tests.rs::every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported`),
+   and the storage costs of the results are summed by hand from their formulas
+   (`src/value/payload_tests.rs`).
 2. **Heterogeneous polynomials.** Storing `ErasedPolynomial` values over all
    five base scalar rings in one collection, exact downcasting, direct
    `Value::equal` / `Value::stored_eq` wrapper checks, canonical display and

@@ -15,6 +15,7 @@ use crate::real_roots::RootIdentity;
 use crate::term::{CondShape, EXPONENT_WIDTH, NamedConstant, Relation, Term, TermPart};
 use crate::{Context, LimitField, Result};
 
+use super::fields::{CostMeter, read_positive_degree, read_terms, write_monic};
 use super::invalid;
 use super::reader::Reader;
 use super::writer::Writer;
@@ -195,16 +196,7 @@ pub(super) fn write_identity(
     writer: &mut Writer,
     context: &mut Context,
 ) -> Result<()> {
-    // The last coefficient is the leading 1, which is not written.
-    let lower = root.degrees.len().saturating_sub(1);
-    writer.size(root.degree(), context)?;
-    writer.size(lower as u64, context)?;
-    let mut position = 0;
-    while position < lower {
-        writer.size(root.degrees[position], context)?;
-        writer.rational(&root.coefficients[position], context)?;
-        position += 1;
-    }
+    write_monic(&root.degrees, &root.coefficients, writer, context)?;
     writer.size(root.index, context)
 }
 
@@ -376,53 +368,23 @@ pub(super) fn read_identity(
     reader: &mut Reader<'_>,
     context: &mut Context,
 ) -> Result<RootIdentity> {
-    let degree = reader.bounded_size(LimitField::Exponent, EXPONENT_WIDTH, context)?;
-    if degree == 0 {
-        return Err(invalid("a minimal polynomial has the degree 0"));
-    }
+    let degree = read_positive_degree(reader, context)?;
     let count = if is_constant {
         reader.size(LimitField::InputBytes, context)?
     } else {
         reader.count(0, context)? as u64
     };
-    let mut root = read_monic(degree, count, reader, context)?;
-    root.index = reader.bounded_size(LimitField::Exponent, EXPONENT_WIDTH, context)?;
-    Ok(root)
-}
-
-/// The monic polynomial of degree `degree` whose `count` lower coefficients
-/// are read, with the index 0.
-fn read_monic(
-    degree: u64,
-    count: u64,
-    reader: &mut Reader<'_>,
-    context: &mut Context,
-) -> Result<RootIdentity> {
-    let mut degrees = Vec::new();
-    let mut coefficients = Vec::new();
-    while (degrees.len() as u64) < count {
-        let lower = reader.bounded_size(LimitField::Exponent, EXPONENT_WIDTH, context)?;
-        check_lower_degree(degrees.last().copied(), lower, degree)?;
-        degrees.push(lower);
-        coefficients.push(reader.coefficient(context)?);
-    }
-    degrees.push(degree);
-    coefficients.push(Rational::from(1_i64));
+    // The cost of a number has other parts, which are added after its root is
+    // isolated, and the cost of a constant is that of one node.
+    let cost = &mut CostMeter::summing();
+    let mut minimal = read_terms(count, degree, true, cost, reader, context)?;
+    minimal.degrees.push(degree);
+    minimal.coefficients.push(Rational::from(1_i64));
     Ok(RootIdentity {
-        degrees,
-        coefficients,
-        index: 0,
+        degrees: minimal.degrees,
+        coefficients: minimal.coefficients,
+        index: reader.degree(context)?,
     })
-}
-
-/// Rejects a degree that is not above the one before it and below the degree of
-/// the polynomial.
-fn check_lower_degree(previous: Option<u64>, lower: u64, degree: u64) -> Result<()> {
-    match previous {
-        Some(previous) if lower <= previous => Err(invalid("degrees are not strictly ascending")),
-        _ if lower >= degree => Err(invalid("a lower degree is not below the degree")),
-        _ => Ok(()),
-    }
 }
 
 // ---------------------------------------------------------------------------
