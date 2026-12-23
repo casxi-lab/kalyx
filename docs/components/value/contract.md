@@ -59,8 +59,7 @@ the earlier `Outcome` accessors in the
 [command entry](../command/contract.md) are unchanged; `Answer::List`, the
 answer of `session-vars`, holds a `Value` of the kind `list`. The requirement
 IDs `COL-R01` through `COL-R20` are carried from the reference collection
-contract
-at
+contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
 
@@ -934,8 +933,8 @@ through the library.
 | No. | Kind name | Component area | Wire tag | Input syntax | Canonical display summary |
 | --- | --- | --- | --- | --- | --- |
 | 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification (`bits=<n>` and rounding/guard parameters) |
-| 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `<mid> +/- <rad>` in field 9 of 9-field `answer` lines |
-| 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` in field 9 of 9-field `answer` lines |
+| 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `<mid> +/- <rad>` in field 9 of 9-field `answer` lines and in field 10 of 10-field `committed` lines |
+| 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` in field 9 of 9-field `answer` lines and in field 10 of 10-field `committed` lines |
 | 41 | `rounded-real` | Numerical evaluation | `0x43` | No (`round` command) | Deterministic ASCII rounded value with explicit rounding mode and precision metadata |
 | 42 | `text` | Collection values | `0x44` | Yes (`"..."`) | Double-quoted UTF-8 string escaping `"`, `\`, and control characters |
 | 43 | `list` | Collection values | `0x45` | Yes | Unambiguous list display traversed with an explicit stack |

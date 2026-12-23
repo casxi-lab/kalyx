@@ -941,23 +941,26 @@ and in fields 5 to 11 of an `error-at` line:
   is the text of the operand that the innermost frame of the location names.
   The errors of the parser, including the errors of the terms that it
   builds, have the spans that its [contract](components/syntax/contract.md#spans)
-  states. An error that has no single range of an operand has the span `-`:
-  settings other than the default, an unknown operation, an operation that
-  needs a session in the stateless entry, a context version that is not that
-  of the session, an operation that `session-set` does not run, an entry of
-  the operand table with an unknown role, a second entry of a role that is
-  not repeatable, a missing required role, a variable that is not a symbol
-  name or is reserved, a name that a session cannot bind or does not bind, an
-  error of replacing the bound names of an operand by their stored terms, a
-  commit that the version or the storage limits do not admit, a byte sum of
-  a nonempty operand table over `max_input_bytes`, the request failures of the
-  charges of the check of the context version, of the entries of the table, of
-  the required roles and of the variable, and every error of
-  the work on a term after it is read, such as `UnknownSymbol`,
-  `NotPolynomial` and the request failures of its charges, since a term has
-  no span. The
-  [order of a request](components/command/contract.md#the-request-and-its-order)
-  states where each of these errors arises.
+  states. An error that has no single range of an operand has the span `-`. The
+  table gives these errors in the
+  [order of a request](components/command/contract.md#the-request-and-its-order):
+
+  | Part of the request | Errors with the span `-` |
+  | --- | --- |
+  | Settings and operation | settings other than the default; an unknown operation; an operation that needs a session, in the stateless entry |
+  | Context version, in a session | a version that is not that of the session |
+  | Operand table | an entry with an unknown role; a second entry of a role that is not repeatable; an operation that `session-set` does not run; a missing required role |
+  | Variable | a variable that is not a symbol name or is reserved, or that `mdiff` does not find in its ring |
+  | Byte sum | with a nonempty operand table, a sum over `max_input_bytes` |
+  | Operands | a name that a session cannot bind, and for `session-get` a name that it does not bind; a set of optional roles that the operation does not take; an error of replacing the bound names of an operand by their stored terms |
+  | Operation | every error of the work on a term or another value after its operand is read, such as `UnknownSymbol`, `NotPolynomial` or a limit that the copy of a stored value or the list of `session-vars` exceeds, since a value has no span |
+  | Commit, in a session | a version that cannot advance; bindings that exceed `max_nodes` or `max_storage_bytes` |
+
+  The request failure of a charge has the span `-` as well, unless the parser
+  charges: that of the context version, of an entry of the table, of a
+  required role, of the variable, of the name of a binding, of an operand that
+  the command entry reads itself, such as `variables`, and of the work on a
+  value. So has an `Internal` error of the command entry.
 - **Limits.** The limit, the scope, the allowed value and the amount are
   those of the `LimitExceeded` record of the error.
 - **Messages.** The message is text for people. Its bytes depend only on the

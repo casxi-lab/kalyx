@@ -86,9 +86,10 @@ and the notation `krepi@` of a source.
   anew from the [session contract](docs/components/session/contract.md). Unlike
   the reference, a read checks no other binding, an overflow of the version is
   `FaultKind::Internal` and comes before the storage, a removal of nothing
-  commits, and the storage of the bindings counts in every request. The rest of
-  both files, the operations and value kinds of the earlier command layer, has
-  its counterpart in the command entry and in the value model.
+  commits, and the storage of the bindings counts in every request, in
+  `session-clear` only that of the bindings that it keeps. The rest of both
+  files, the operations and value kinds of the earlier command layer, has its
+  counterpart in the command entry and in the value model.
 - `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/Casxi/Proofs/Binary64NormalizationWords.lean`
   has a function `pack` on extracted words, which computes what `packMantissa`
   computes on a natural number; the specification of the source,

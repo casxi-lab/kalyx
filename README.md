@@ -243,9 +243,9 @@ numerical evaluation on top of them. Its limits are:
   `Completeness`.
 - **Sessions, REPL and operands in line mode.** The library has a session
   (`kalyx::session::Session`), which binds names to the values that operations
-  return; only a name bound to an expression can stand in an operand. There is
-  no REPL, user-defined function or public value encoding yet, and the
-  command-line program answers each request independently.
+  without a session return; only a name bound to an expression can stand in an
+  operand. There is no REPL, user-defined function or public value encoding
+  yet, and the command-line program answers each request independently.
   A line has no field for operands by role, so an operation that requires one
   runs in argument mode with `--operand`, or in the library with
   `Request::with_operand`.

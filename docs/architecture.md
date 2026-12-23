@@ -1343,9 +1343,12 @@ The operations `alg-at`, `rel-and`, `rel-or`, `rel-not`, `contains` and
 nested categories that the contract lists with
 [the fallback line](components/command/contract.md#the-fallback-line).
 The [input syntax](semantics.md#grammar) states the start symbols of the
-grammar. The command entry itself reads the roles that hold no text of the
-grammar, such as `variables`, `property`, `monomial_order`, the `bits` and
-`rounding` of the numerical operations and the `name` of the session
+grammar, and among its
+[extensions of release 0.3](semantics.md#release-03-grammar-extensions-planned)
+`literal_input`, which reads the literals of the collection values and which no
+operation uses yet. The command entry itself reads the roles that hold no text
+of the grammar, such as `variables`, `property`, `monomial_order`, the `bits`
+and `rounding` of the numerical operations and the `name` of the session
 operations, and it splits a `binding` at its `=`, as its contract and the
 contracts of the components state. The rules below are those that the parser,
 the command entry and the operations of release 0.2 follow; the
@@ -1522,11 +1525,13 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   same canonical form. Input that 0.1 rejects may give a value or another
   error: `sin(x)` fails with `Unsupported` in 0.1, and in 0.2 it is a call
   that holds a free symbol, so `eval` of it fails with `UnknownSymbol`.
-- **Notation kept free.** The grammar takes no brackets, no braces, no
-  quotes and no `:` in a value position, which stay free for the collection
-  values of 0.3 and for the notation of matrices and vectors. It has no
-  `..`, no juxtaposition, no infix keywords and no word for infinity or for
-  the empty set, such as `inf` or `empty`.
+- **Notation kept free.** Under the start symbols of 0.2, the grammar takes
+  no brackets, no braces, no quotes and no `:` in a value position. The
+  [literals](components/syntax/contract.md#collection-and-string-literals) of
+  the collection values use them since 0.3, under a start symbol of their own,
+  and elsewhere they stay free for the notation of matrices and vectors. The
+  grammar has no `..`, no juxtaposition, no infix keywords and no word for
+  infinity or for the empty set, such as `inf` or `empty`.
 - **Rules for later releases.** Five rules keep later releases within the
   same grammar:
   1. a new constant takes only a reserved name or a spelling that is an

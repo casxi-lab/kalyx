@@ -36,10 +36,10 @@ in `src/command/values.rs` and the reading of operands in
 `src/command/operands.rs`. `Session` has all the methods of
 [the interface](#interface); the operations `session-set`, `session-get`,
 `session-vars` and `session-clear`, the `committed` line and the storage pool
-are there, and a binding holds a value of any kind that an operation returns.
-The operations `assume`, `assumptions`, `fn` and `call` and the session-scoped
-assumptions are planned for release 0.3. The code is written anew for kalyx; the
-environment of the earlier implementation served as a
+are there, and a binding holds a value of any kind that an operation without a
+session returns. The operations `assume`, `assumptions`, `fn` and `call` and the
+session-scoped assumptions are planned for release 0.3. The code is written anew
+for kalyx; the environment of the earlier implementation served as a
 [reference](../../../PORTING.md#read-as-a-reference-not-ported). The co-signed
 `Session` execution signatures, step 2b and step 9 rules,
 `Outcome::committed_context_version()`, and `committed` output line are fixed
@@ -47,8 +47,9 @@ in [command entry](../command/contract.md).
 
 ## Scope
 
-- **Included in release 0.3.** The session-scoped assumptions and the operations
-  `assume`, `assumptions`, `fn` and `call` are still planned, as the Status
+- **Included in release 0.3.** The session-scoped assumptions, the operations
+  `assume`, `assumptions`, `fn` and `call`, and the scan of the dependencies of
+  the library are still planned, as [Current deviations](#current-deviations)
   states.
   - Stateful `kalyx::session::Session` storing named `kalyx::value::Value`
     bindings (in deterministic UTF-8 byte order via `BTreeMap`), session-scoped
@@ -493,3 +494,11 @@ of.
 - Session-scoped assumptions and the session operations `assume`,
   `assumptions`, `fn` and `call` have no implementation yet, as the Status says;
   they are planned for release 0.3.
+- The scan for disallowed interfaces and for `std` paths outside the permitted
+  ones, a step of the [repository guard](../../../CONTRIBUTING.md#guard), reads
+  the code of the package only, and the guard checks the dependencies by the
+  names of their packages. Only `sha2` and the packages that it needs were
+  scanned, [by hand](../encoding/contract.md#transitive-closure-verification).
+  The scan of the whole non-test dependency closure, which the
+  [boundary](#unified-storage-pool-and-dependency-closure-boundary) states, is
+  planned for release 0.3.
