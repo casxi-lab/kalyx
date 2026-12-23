@@ -13,6 +13,7 @@
 use crate::assumptions::Property;
 use crate::number::Rational;
 use crate::term::Relation;
+use crate::value::MapKey;
 use crate::{Error, FaultKind, Result, Span};
 
 /// A byte range of the source, from `start` up to, but not including, `end`.
@@ -77,6 +78,46 @@ pub(crate) struct SyntaxBindingNode {
     /// The index of the node of the bound value expression.
     pub(crate) value: usize,
     /// The range of the whole binding `name = value`.
+    pub(crate) range: SyntaxRange,
+}
+
+/// A literal that is no term: a truth value, a string or a collection, which
+/// only `literal_input` has.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the literal entry point of release 0.3 reads it")
+)]
+#[derive(Debug)]
+pub(crate) enum SyntaxLiteral {
+    /// `true` or `false` in value position.
+    Truth(bool),
+    /// A string literal, with its text.
+    Text(String),
+    /// A list, with the indices of its elements in order.
+    List(Vec<usize>),
+    /// A tuple, with the indices of its elements in order.
+    Tuple(Vec<usize>),
+    /// A record, with its entries in the order of the source.
+    Record(Vec<SyntaxEntry>),
+    /// A map, with its entries in the order of the source.
+    Map(Vec<SyntaxEntry>),
+}
+
+/// One entry `key: value` of a record or map literal. The keys of a literal
+/// are distinct.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the literal entry point of release 0.3 reads it")
+)]
+#[derive(Debug)]
+pub(crate) struct SyntaxEntry {
+    /// The key; that of a record is its name as a text key.
+    pub(crate) key: MapKey,
+    /// The range of the key, with the sign of a negative integer.
+    pub(crate) key_range: SyntaxRange,
+    /// The index of the node of the value expression.
+    pub(crate) value: usize,
+    /// The range of the whole entry `key: value`.
     pub(crate) range: SyntaxRange,
 }
 
@@ -158,6 +199,8 @@ pub(crate) enum SyntaxShape {
     And(Vec<usize>),
     /// A condition disjunction `or(operands...)`.
     Or(Vec<usize>),
+    /// A truth value, a string or a collection in value position.
+    Literal(SyntaxLiteral),
 }
 
 /// A node of the syntax tree.
@@ -166,13 +209,15 @@ pub(crate) struct SyntaxNode {
     /// The shape of the node.
     pub(crate) shape: SyntaxShape,
     /// The range of the node, without the parentheses around it: the token of
-    /// a number, constant, `undefined`, truth literal or identifier; from a
-    /// unary minus to the end of its operand; from the start of the base of a
-    /// power to the end of its exponent; from the start of the first operand
-    /// of a chain to the end of its last; for the negation or the reciprocal
-    /// of an operand of a chain, the operation that it completes; from the
-    /// start of a call head to the end of its closing `)`; and from the start
-    /// of the left operand of a comparison to the end of its right operand.
+    /// a number, constant, `undefined`, truth literal, string or identifier;
+    /// from a unary minus to the end of its operand; from the start of the base
+    /// of a power to the end of its exponent; from the start of the first
+    /// operand of a chain to the end of its last; for the negation or the
+    /// reciprocal of an operand of a chain, the operation that it completes;
+    /// from the start of a call head to the end of its closing `)`; from the
+    /// opening bracket or the head of a collection to the end of its closing
+    /// bracket; and from the start of the left operand of a comparison to the
+    /// end of its right operand.
     pub(crate) range: SyntaxRange,
 }
 

@@ -6,19 +6,20 @@
 //!   right-hand side, or duplicate binding name) fail with
 //!   `Fault(InvalidBinding)` carrying the operand's cause frame and exact span.
 //! - Non-empty right-hand expressions are parsed with the caller's value parser
-//!   (`syntax::parse` for `msubs`/`subs`, `FunctionValue::parse` for `f-subs`),
-//!   preserving the value's own `ErrorKind` (such as `DivisionByZero` for
+//!   (`operands::read_term` for `msubs`/`subs`, `operands::read_function` for
+//!   `f-subs`), which replace the names that the session of the request binds;
+//!   the name before `=` is never replaced. They keep
+//!   the value's own `ErrorKind` (such as `DivisionByZero` for
 //!   `x = 1/0` or `Syntax` for `x = 1+`) with its span shifted to the operand
 //!   text and wrapped in the operand's cause frame.
 
 use std::collections::BTreeSet;
 
-use crate::assumptions::Assumptions;
 use crate::functions::FunctionValue;
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, Result, Span};
 
-use super::operands::{self, Entry};
+use super::operands::{self, Entry, Table};
 
 /// A validated `name = rhs` split of one `binding` operand entry.
 pub(super) struct ParsedBinding<'a> {
@@ -182,16 +183,17 @@ pub(super) fn split_binding_entry<'a>(
 }
 
 /// Parses one `binding` operand (`name = expression`) into a `(name, Term)`
-/// pair using `syntax::parse` for the right-hand value, preserving the value's
+/// pair using `operands::read_term` for the right-hand value, preserving the value's
 /// own `ErrorKind` with a shifted span and operand cause frame on failure.
 pub(super) fn parse_term_binding<'a>(
     op_name: &'static str,
+    table: &Table<'_>,
     entry: Entry<'a>,
     seen: &mut BTreeSet<&'a str>,
     context: &mut Context,
 ) -> Result<(String, Term)> {
     let parsed = split_binding_entry(op_name, entry, seen, context)?;
-    let rhs_term = match crate::syntax::parse(parsed.rhs_text, context) {
+    let rhs_term = match operands::read_term(table, parsed.rhs_text, context) {
         Ok(term) => term,
         Err(error) => {
             return Err(operands::at_operand(
@@ -205,17 +207,18 @@ pub(super) fn parse_term_binding<'a>(
 }
 
 /// Parses one `binding` operand (`name = expression`) into a
-/// `(name, FunctionValue)` pair using `FunctionValue::parse` under an empty
+/// `(name, FunctionValue)` pair using `operands::read_function` under an empty
 /// assumption scope, preserving the value's own `ErrorKind` with a shifted
 /// span and operand cause frame on failure.
 pub(super) fn parse_function_binding<'a>(
     op_name: &'static str,
+    table: &Table<'_>,
     entry: Entry<'a>,
     seen: &mut BTreeSet<&'a str>,
     context: &mut Context,
 ) -> Result<(String, FunctionValue)> {
     let parsed = split_binding_entry(op_name, entry, seen, context)?;
-    let rhs_value = match FunctionValue::parse(parsed.rhs_text, Assumptions::new(), context) {
+    let rhs_value = match operands::read_function(table, parsed.rhs_text, context) {
         Ok(value) => value,
         Err(error) => {
             return Err(operands::at_operand(

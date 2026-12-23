@@ -619,6 +619,17 @@ impl ErasedPolynomial {
         }
     }
 
+    /// The degrees of the nonzero terms, in strictly ascending order.
+    pub(crate) fn degrees(&self) -> &[u64] {
+        match self {
+            Self::Rationals(_, poly) => poly.degrees(),
+            Self::PrimeField(_, poly) => poly.degrees(),
+            Self::NumberField(_, poly) => poly.degrees(),
+            Self::Integers(_, poly) => poly.degrees(),
+            Self::ResidueRing(_, poly) => poly.degrees(),
+        }
+    }
+
     /// The number of nonzero terms in the underlying polynomial.
     #[must_use]
     pub fn term_count(&self) -> usize {

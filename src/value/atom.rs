@@ -12,10 +12,24 @@
 use core::any::{Any, TypeId};
 use std::fmt;
 
-use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer, evidence_keyword};
+use crate::algebra::{
+    Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
+    RationalFunction, SquarefreeDecomposition, format_multivariate_ring,
+};
+use crate::coefficient::{CoefficientRing, NumberField, Rationals};
+use crate::command::{
+    ComplexBallAnswer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer, QueryAnswer,
+    RealBallAnswer, evidence_keyword, format_precision, format_rounded_real,
+};
 use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
-use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
+use crate::multivariate::MultivariateRing;
+use crate::numerical::{Precision, RoundedReal};
+use crate::real_roots::{
+    ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
+    number_field_text,
+};
+use crate::real_sets::{RealRelation, RealSet};
 use crate::term::Term;
 use crate::{Context, Evidence, Result, Truth};
 
@@ -280,9 +294,10 @@ impl AtomPayload for Binary64Value {
 /// Implements [`AtomPayload`] for a payload type with a [`StorageCost`].
 /// `$same` compares two stored forms, charged to the context, `$different` is
 /// the truth value that two different stored forms decide, and `$display` gives
-/// the display text, charged as output.
+/// the display text, charged as output. The short form takes `same_parts` and
+/// `format_display` of the type.
 macro_rules! atom_payload {
-    ($payload:ty, $same:path, $different:expr, $display:path) => {
+    ($payload:ty, $same:expr, $different:expr, $display:expr) => {
         impl AtomPayload for $payload {
             fn atom_storage(&self) -> Storage {
                 StorageCost::storage(self)
@@ -322,6 +337,14 @@ macro_rules! atom_payload {
             }
         }
     };
+    ($payload:ty, $different:expr) => {
+        atom_payload!(
+            $payload,
+            <$payload>::same_parts,
+            $different,
+            <$payload>::format_display
+        );
+    };
 }
 
 // A minimal polynomial with an index, and an evidence, each decide the value.
@@ -339,7 +362,71 @@ atom_payload!(
 );
 atom_payload!(Evidence, same_evidence, Truth::False, evidence_text);
 
+// So do the fields of the settings and of a rounded value, and the minimal
+// polynomial and the embedding of a number field, which an element carries as
+// its parent.
+atom_payload!(
+    Precision,
+    Precision::same_fields,
+    Truth::False,
+    format_precision
+);
+atom_payload!(
+    RoundedReal,
+    RoundedReal::same_fields,
+    Truth::False,
+    format_rounded_real
+);
+atom_payload!(
+    NumberField,
+    NumberField::same_parent,
+    Truth::False,
+    number_field_text
+);
+atom_payload!(
+    FieldElement,
+    FieldElement::same_stored,
+    Truth::False,
+    FieldElement::stored_text
+);
+
+// The names of the variables and the canonical polynomials, constants and roots
+// of a result of algebra decide it, and so do the canonical intervals of a set.
+atom_payload!(SquarefreeDecomposition, Truth::False);
+atom_payload!(Factorization, Truth::False);
+atom_payload!(PartialFractions, Truth::False);
+atom_payload!(RationalFunction, Truth::False);
+atom_payload!(MultivariatePolynomialAnswer, Truth::False);
+atom_payload!(MultivariateDivision, Truth::False);
+atom_payload!(MultivariateFactorization, Truth::False);
+atom_payload!(RootCount, Truth::False);
+atom_payload!(ComplexRoots, Truth::False);
+atom_payload!(
+    MultivariateRing<Rationals>,
+    MultivariateRing::same_parent,
+    Truth::False,
+    format_multivariate_ring
+);
+atom_payload!(
+    RealSet,
+    RealSet::equals,
+    Truth::False,
+    RealSet::format_display
+);
+
+// Two enclosures of one number can differ, and so can the isolating intervals
+// of the same real roots.
+atom_payload!(RealRoots, Truth::Unknown);
+atom_payload!(RealBallAnswer, Truth::Unknown);
+atom_payload!(ComplexBallAnswer, Truth::Unknown);
+
 // The others hold terms, and different terms can have equal values.
+atom_payload!(
+    RealRelation,
+    RealRelation::equals,
+    Truth::Unknown,
+    RealRelation::format_display
+);
 atom_payload!(
     FunctionValue,
     FunctionValue::equals,
@@ -352,24 +439,9 @@ atom_payload!(
     Truth::Unknown,
     SeriesExpansion::display
 );
-atom_payload!(
-    DivremAnswer,
-    DivremAnswer::same_parts,
-    Truth::Unknown,
-    DivremAnswer::format_display
-);
-atom_payload!(
-    GcdexAnswer,
-    GcdexAnswer::same_parts,
-    Truth::Unknown,
-    GcdexAnswer::format_display
-);
-atom_payload!(
-    QueryAnswer,
-    QueryAnswer::same_parts,
-    Truth::Unknown,
-    QueryAnswer::format_display
-);
+atom_payload!(DivremAnswer, Truth::Unknown);
+atom_payload!(GcdexAnswer, Truth::Unknown);
+atom_payload!(QueryAnswer, Truth::Unknown);
 
 /// Whether two complex algebraic numbers are equal, which always decides.
 fn same_complex(

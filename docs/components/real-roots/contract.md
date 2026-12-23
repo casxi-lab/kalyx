@@ -102,7 +102,8 @@ syntax, and command-entry integration via `Answer::ComplexAlgebraic`,
 
 The module `kalyx::real_roots` exports:
 
-- `RootCount`, deriving `Clone`, `Copy`, `Debug`, `PartialEq`, and `Eq`, with:
+- `RootCount`, deriving `Clone`, `Copy`, `Debug`, `PartialEq`, and `Eq`, and
+  implementing `StorageCost`, with:
   - `distinct(&self) -> usize`
   - `with_multiplicity(&self) -> usize`
   - `format_display(&self, context: &mut Context) -> Result<String>`
@@ -116,8 +117,8 @@ The module `kalyx::real_roots` exports:
   - `refine(&self, max_width: &Rational, context: &mut Context) -> Result<Self>`
   - `from_rational(value: &Rational, context: &mut Context) -> Result<Self>`
   - `compare(&self, other: &Self, context: &mut Context) -> Result<Ordering>`
-- `RealRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`),
-  with:
+- `RealRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`,
+  implementing `StorageCost`), with:
   - `variable(&self) -> &str`
   - `roots(&self) -> &[RealRoot]`
   - `count(&self) -> RootCount`
@@ -186,8 +187,8 @@ The module `kalyx::real_roots` exports:
   - `value(&self) -> &ComplexAlgebraic`
   - `multiplicity(&self) -> u64`
   - `storage(&self) -> Storage`
-- `ComplexRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`),
-  with:
+- `ComplexRoots`, deriving `Clone` and `Debug` (without `PartialEq` or `Eq`,
+  implementing `StorageCost`), with:
   - `variable(&self) -> &str`
   - `roots(&self) -> &[ComplexRoot]`
   - `count(&self) -> RootCount`
@@ -961,7 +962,7 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   serialization, nested-frame bounds, and bounded fallback lines;
 - `value_kinds_public_enums_root_names_and_completeness_checks_pass`,
   `dispatch_table_value_kinds_and_fallback_bound_stay_consistent`, and
-  `the_dispatch_table_holds_all_sixty_nine_operations` in
+  `the_dispatch_table_holds_all_seventy_two_operations` in
   `src/command/tests.rs`, along with
   `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in

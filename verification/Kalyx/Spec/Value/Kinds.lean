@@ -37,10 +37,11 @@ open Kalyx.Spec.Fields (LimitField Storage)
 
 /-! ## Faults, mathematical states, and outcomes -/
 
-/-- Fault kinds reported by value-model, collection, and tag-resolution
-operations (`docs/components/value/contract.md`). -/
+/-- Fault kinds reported by value-model, collection, tag-resolution, and
+session-assignment operations (`docs/components/value/contract.md`). -/
 inductive ValueFault where
-  /-- Operation, operand kind, or reserved slot is not supported. -/
+  /-- Operation, operand kind, reserved slot, or reserved name in a session
+  assignment is not supported. -/
   | unsupported
   /-- Duplicate key or invalid identifier key in construction or binding. -/
   | invalidBinding
@@ -50,6 +51,9 @@ inductive ValueFault where
   | variableMismatch
   /-- Malformed or unassigned tag, or non-finite binary64 bit pattern. -/
   | invalidEncoding
+  /-- Session assignment at the largest version number, which no limit
+  governs. -/
+  | internal
   deriving DecidableEq, Repr
 
 /-- Mathematical result states shared across the library

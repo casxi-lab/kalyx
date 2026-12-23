@@ -17,11 +17,13 @@ format of the library, the line that the command entry writes for the
 outcome of a request, the section [value kinds](#value-kinds) the table of
 the kinds of values that a line writes, and the last section,
 [the command-line program](#the-command-line-program), the forms of the
-program `kalyx`, its line format and its exit statuses. The planned release 0.3
-additive grammar extensions are stated in
+program `kalyx`, its line format and its exit statuses. The additive grammar
+extensions of release 0.3 are stated in
 [release 0.3 grammar extensions](#release-03-grammar-extensions-planned) and
-detailed with per-production examples in
-[the syntax contract](components/syntax/contract.md#planned-release-03-grammar-extensions).
+detailed with per-production examples in the syntax contract, those of
+[collection and string literals](components/syntax/contract.md#collection-and-string-literals),
+which the parser reads but no entry point uses yet, and
+[the planned ones](components/syntax/contract.md#planned-release-03-grammar-extensions).
 
 **Status.** The grammar of this release reads value expressions (numbers, the
 named constants `pi` and `i`, `undefined`, identifiers, calls of registered
@@ -289,6 +291,9 @@ crate-root re-exports):
 - `parse_call(source, user_calls, context) -> Result<CompiledCall>` (`call_input`)
 - `parse_with_calls(source, user_calls, context) -> Result<CompiledExpr>` (`input` with `UserCallTable`)
 
+Of these extensions, the parser has the grammar of `literal_input`, but not
+yet its entry point `parse_literal`; everything else is planned.
+
 #### Additive ISO EBNF
 
 The productions below extend `scope_input` and `fact`, add `user_call` as an
@@ -516,10 +521,11 @@ ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
   increment syntax depth by 1 on their opening delimiter and reset to
   `container_level + 1` after each `,` or `;`, so a 1,000-element list or
   1,000-statement block has syntax depth 2; every syntax node checks
-  `max_nodes` via `Storage::new(count, 0)` and charges 1 work unit. See
-  [the syntax contract](components/syntax/contract.md#planned-release-03-grammar-extensions)
-  for full spans, error ordering, and per-production positive and negative
-  examples.
+  `max_nodes` via `Storage::new(count, 0)` and charges 1 work unit. The syntax
+  contract states the full spans, the order of errors, and positive and
+  negative examples of every production, for
+  [literals](components/syntax/contract.md#collection-and-string-literals) and
+  for [the planned extensions](components/syntax/contract.md#planned-release-03-grammar-extensions).
 
 ## From syntax to terms
 
@@ -975,7 +981,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round and approx
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get and session-clear
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 

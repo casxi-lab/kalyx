@@ -1625,7 +1625,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 53);
+        assert_eq!(checked, 56);
     }
 
     #[cfg(unix)]
