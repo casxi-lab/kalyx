@@ -250,7 +250,7 @@ fn usage_errors_exit_with_2_and_write_no_line() {
 
 /// The operations that require operands beside the input, each with these
 /// roles, written out apart from the dispatch table.
-const REQUIRED_ROLES: [(&str, &[&str]); 40] = [
+const REQUIRED_ROLES: [(&str, &[&str]); 42] = [
     ("divrem", &["divisor"]),
     ("gcd", &["right"]),
     ("gcdex", &["right"]),
@@ -291,17 +291,23 @@ const REQUIRED_ROLES: [(&str, &[&str]); 40] = [
     ("ball", &["real_lower", "real_upper"]),
     ("round", &["bits", "rounding"]),
     ("approx", &["precision", "scope"]),
+    ("session-set", &["name", "operation"]),
+    ("session-get", &["name"]),
 ];
+
+/// The operations that read no input.
+const WITHOUT_INPUT: [&str; 3] = ["poly-ring", "session-get", "session-clear"];
 
 // Every operation of the dispatch table that requires an operand by its role
 // gives a usage error without it: no request runs, the diagnostic names each
 // missing role, and nothing goes to standard output. The same request in a
-// line of line mode still runs and fails with an error line.
+// line of line mode still runs and fails with an error line, before its roles
+// are read when the operation needs a session, which line mode has not.
 #[test]
 fn a_recognized_operation_without_a_required_operand_is_a_usage_error() {
     let mut lines = String::new();
     for (name, roles) in REQUIRED_ROLES {
-        let arguments: &[&str] = if name == "poly-ring" {
+        let arguments: &[&str] = if WITHOUT_INPUT.contains(&name) {
             &[name]
         } else {
             &[name, "x", "1"]
@@ -325,8 +331,13 @@ fn a_recognized_operation_without_a_required_operand_is_a_usage_error() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text.lines().count(), REQUIRED_ROLES.len());
     for (line, (name, _)) in text.lines().zip(REQUIRED_ROLES) {
+        let kind = if name.starts_with("session-") {
+            "Unsupported"
+        } else {
+            "Syntax"
+        };
         assert!(
-            line.starts_with("error\t0\t0\t0\tSyntax\t-\t"),
+            line.starts_with(&format!("error\t0\t0\t0\t{kind}\t-\t")),
             "{name}: {line}"
         );
     }
@@ -336,7 +347,7 @@ fn a_recognized_operation_without_a_required_operand_is_a_usage_error() {
     let mut without_roles = 0;
     for operation in operations() {
         let name = operation.name();
-        if name != "poly-ring" {
+        if !WITHOUT_INPUT.contains(&name) {
             let output = run(&[name], b"");
             assert_eq!(status(&output), 2, "{name}");
             assert!(output.stdout.is_empty(), "{name}");

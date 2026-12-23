@@ -1,11 +1,10 @@
 # Session environment
 
-This contract specifies the planned stateful session environment component for
+This contract specifies the stateful session environment component for
 release 0.3 of kalyx (`kalyx::session`). It fixes the `Session` public API,
 optimistic version checking, atomic commit and pre-commit check order,
 session-only dispatch-table operations, session-scoped assumptions, unified
-session storage accounting, and the locked library dependency-closure boundary
-ahead of the implementation modules.
+session storage accounting, and the locked library dependency-closure boundary.
 
 The [architecture](../../architecture.md#later-foundations) places the session
 environment among the release 0.3 components at tier A1 (tested with a written
@@ -30,10 +29,22 @@ one-shot CLI option handling to
 [command-line interface](../cli/contract.md), and interactive terminal line
 handling to [standalone interactive REPL](../repl/contract.md).
 
-**Status.** Planned for release 0.3; no Rust implementation module exists in
-this repository yet. The co-signed `Session` execution signatures, step 2b and
-step 9 rules, `Outcome::committed_context_version()`, and `committed` output
-line are already fixed in [command entry](../command/contract.md).
+**Status.** Implemented in part, at tier A1 (tested with a written contract), in
+`src/session.rs` and `src/session/bindings.rs`, with the session operations in
+`src/command/session.rs` and the reading of operands in
+`src/command/operands.rs`. `Session` has all the methods of
+[the interface](#interface); the operations `session-set`, `session-get` and
+`session-clear`, the `committed` line and the storage pool are there, for
+bindings that hold an expression (the value kind `term`). `session-set` of an
+operation whose value is of another kind fails with `FaultKind::Unsupported`.
+The operations `session-vars`, `assume`, `assumptions`, `fn` and `call`, the
+bindings of the other value kinds and the session-scoped assumptions are
+planned for release 0.3. The code is written anew for kalyx; the environment
+of the earlier implementation served as a
+[reference](../../../PORTING.md#read-as-a-reference-not-ported). The co-signed
+`Session` execution signatures, step 2b and step 9 rules,
+`Outcome::committed_context_version()`, and `committed` output line are fixed
+in [command entry](../command/contract.md).
 
 ## Scope
 
@@ -73,10 +84,10 @@ line are already fixed in [command entry](../command/contract.md).
 
 ## Interface
 
-The module `kalyx::session` holds the component. When implemented, `session` is
-added as a public module in `src/lib.rs` and `api/root-names.txt` (keeping the
-crate root minimal per
-[convention 3](../../conventions/public-api.md#3-extensible-enums-and-records)).
+The module `kalyx::session` holds the component. `session` is a public module in
+`src/lib.rs` and `api/root-names.txt` (keeping the crate root minimal per
+[convention 3](../../conventions/public-api.md#3-extensible-enums-and-records)),
+and `Session` is its one public type.
 Stateless `kalyx::execute(&Request, &mut Context) -> Outcome`,
 `kalyx::command::serialize`, `Request`, `Operand`, `Settings`, and the existing
 `Outcome` accessors remain unchanged.
@@ -153,6 +164,11 @@ impl Session {
     version is `u64::MAX`, each fails with `FaultKind::Internal` (without a
     span or cause frame) and leaves the session unchanged; on success, each
     applies its removal atomically and advances `self.version()` by 1.
+
+- **No other thread.** The values of a session are reference-counted, so
+  `Session` is neither `Send` nor `Sync`: it stays on the thread that created
+  it, and a host that computes elsewhere builds its session there. A
+  `compile_fail` documentation test of `Session` shows it.
 
 ## Execution, versioning, and atomic commit
 
@@ -247,6 +263,81 @@ and are never registered in the dispatch table.
   them fails with `FaultKind::ContradictoryAssumptions` without mutating the
   session.
 
+### Roles of the implemented operations
+
+| Operation | Roles | Reads of the request beside its table |
+| --- | --- | --- |
+| `session-set` | `name`, required: the name to bind; `operation`, required: the name of the operation that computes the value; the roles of that operation | the input, and the variable when that operation reads it |
+| `session-get` | `name`, required | none |
+| `session-clear` | `name`, optional: without it every binding is removed | none |
+
+- **What `session-set` runs.** `operation` names an operation of the dispatch
+  table that needs no session. Any other name, a session-only operation
+  included, fails with `FaultKind::Unsupported` at the operand index of the
+  `operation` entry. The operation takes the variable, the input and its own
+  roles from the `session-set` request, and an error in it has the entry frame
+  `session-set`, the operation of the request, with the operand index in that
+  request.
+- **The order of the table.** Step 3 charges one unit for each entry in the
+  order of the table before it compares the role. An entry before
+  `operation` whose role is not `name` or `operation` is kept, and judged when
+  `operation` is read, in the order of the table and before the entries that
+  follow; an error in it names its own operand index. Step 4 requires `name`,
+  then `operation`, then the required roles of the operation, one unit each:
+  without `operation`, that is the error, whatever the kept entries are. So
+  neither the result nor the charge of a request that succeeds depends on where
+  the entries stand, except for the order of the entries of one repeatable role.
+  When a request fails, the operand index in the error is the place of its entry
+  in the table. Where step 3 rejects an entry, the order also decides which of
+  several such entries is reported and how many are charged before that: with
+  `operation` = `at`, the table `name`, `divisor`, `operation` fails at
+  `divisor` after three entries, and `operation`, `divisor`, `name` after two.
+- **Names.** `name` is the text of its entry, white space included. It is
+  checked at the start of step 7, after the variable and the byte sum and before
+  any operand is read: a reserved name fails with `FaultKind::Unsupported` and
+  any other text that is no symbol name with `FaultKind::InvalidBinding`, at the
+  operand index of the entry and without a span. The typed methods apply the
+  same rule after the version, once the length of the name is within
+  `max_input_bytes`. Each check charges the bytes of the name and one unit
+  before it reads them.
+- **An unbound name.** `session-get` fails with `FaultKind::UnknownSymbol` at
+  the operand index of `name`; `Session::get` returns `Ok(None)`.
+  `session-clear` of a name without a binding commits with the count 0, as
+  `Session::remove` commits with `false`.
+
+### Bound names in operands
+
+An operand that is an expression, a condition or a function expression is read
+to its end, and then each free symbol of it that the session binds is replaced by
+its stored term, all at the same time. This happens at step 7, one operand
+after the other, for every operation of the dispatch table, inside `session-set`
+as well.
+
+- A symbol of a stored term is not looked up again: after `a` is bound to
+  `x + 1` and `x` to `2`, `a + x` is `x + 3`.
+- A binding with the name of the variable of the request is replaced too: after
+  `x` is bound to `2`, `diff` of `x^2` in `x` is the derivative of `4`, which
+  is `0`.
+- A text that names a symbol is not replaced: the variable of the request, the
+  left side of a `binding`, the entries of `variables` and the symbols of a
+  `scope`. The generator `a` of a number field in `field-element` and
+  `field-value` and the variable inside `root(...)` and `croot(...)` belong to
+  their operand and are not names of the session. The end points of a real set
+  and the parts of a `field` operand are evaluated while they are read, so a
+  name in them fails as it does outside a session.
+- A function expression is built from its text first, so a part that cancels
+  leaves its domain condition, and the stored terms then enter the term and the
+  condition. The assumptions of a `scope` operand hold for the symbols that
+  remain.
+- An error of the replacement, such as `FaultKind::DivisionByZero`, has the
+  entry frame of its operand and no span. A name bound to a value that is not
+  an expression fails with `FaultKind::Unsupported`.
+
+`src/command/operands.rs` is the one place of the command entry that reads the
+text of an operand, and it takes the bindings from the checked operand table;
+the user functions of a later change join there. Outside a session, and in one
+without bindings, reading charges and returns what the parser does.
+
 ## Unified storage pool and dependency-closure boundary
 
 - **Unified session storage pool.** `Limits` retains its exact nine fields with
@@ -259,6 +350,31 @@ and are never registered in the dispatch table.
   cached `Storage`. Session state counts against every request run through
   `Session::execute`, and step 9 verifies the post-commit total at
   `LimitScope::Value` before committing.
+- **How a request holds the bindings.** After step 2b, `Session::execute`
+  reserves the storage of all bindings in the context of the request
+  (`Context::reserve`), as far as the limits have room, so every check of
+  storage in steps 3 to 8 counts them with the new values. Step 9 gives the
+  reservation back and then checks the total after the commit, in which a
+  replaced or removed binding no longer counts, its name included. A session
+  may hold more than the limits of a later request allow. That request then
+  fails at its first check of storage, and `Session::execute` adds what the
+  reservation left out to the amount of the error, so `Required` is the exact
+  sum of the bindings and the new storage; a sum beyond `u64::MAX` is
+  `Bound(u64::MAX)`. No check is added for it.
+- **Clearing.** `session-clear` reserves only the bindings that it keeps, and
+  nothing when these alone exceed the limits; step 9 then reports that. So a
+  session that exceeds the limits of a request can still be cleared by it.
+  The number of removed bindings, which the request returns, counts with what
+  is reserved: when the bindings that stay fit and that number does not fit
+  beside them, the request fails with `ErrorKind::ResourceLimit` at the operand
+  index 0, and the amount is the exact sum. When nothing is reserved, that
+  check counts the number alone, so under a `max_nodes` of 0 the amount is
+  `Required(1)` and leaves out the bindings that stay. `remove` and `clear`
+  check no storage.
+- **Reading a value back.** `session-get` counts its copy with the bindings of
+  the session, as every value of a request. `Session::get` checks the storage
+  of the copy alone, so it can read a value that `session-get` cannot under the
+  same limits.
 - **Library dependency-closure boundary.** Both standard-library surface audits
   and disallowed-interface scans (OS threads, hash containers, `RandomState`,
   `SystemTime`, `thread_local!`, `catch_unwind`, and host `libm` transcendental
@@ -269,9 +385,35 @@ and are never registered in the dispatch table.
   `#![forbid(unsafe_code)]`, and no signal-handling crate may ever enter the
   `kalyx` library non-test dependency closure.
 
-## Testing obligations (planned)
+### Complexity
 
-When the implementation modules land, their test suites must cover:
+$n$ is the number of bindings, $m$ the bytes of a name and $t$ the size of an
+operand. A comparison of two names reads at most $m + 1$ bytes.
+
+| Step | Work | Depends on $n$ |
+| --- | --- | --- |
+| `new`, `version`, `len`, `is_empty` | constant, uncharged | no |
+| Step 2b, the version of a typed method | one unit | no |
+| Holding the bindings, the checks of step 9 | constant for the total, which is kept with the bindings, and one lookup; uncharged | one lookup |
+| Finding a name (`get`, `session-get`, each distinct free symbol of an operand) | $m + 1$ units | $O(\log n)$ comparisons |
+| Replacing the names of an operand | the walk of its $t$ nodes, then `substitute_term` | only through the lookups |
+| Reading a value back | one unit: the value is shared, and its storage is cached | no |
+| `list_names` | $n$ and the bytes of all names | yes, the size of the result |
+| `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
+| `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
+
+A read looks at no binding that it does not name and checks none of them again:
+a value that was admitted under the limits of one request stays bound under the
+limits of the next. The earlier implementation checked every binding again at
+each read, which made a session quadratic in its size.
+
+## Testing obligations
+
+`src/session/tests.rs` holds the tests of the implemented part, and
+`operands_are_read_in_one_place` and
+`a_second_place_that_reads_operands_is_found` in `src/command/tests.rs` the
+check that every operand is read in one place. The test suites of the component
+must cover, with the operations and value kinds that are still planned:
 
 1. **Versioning and `StaleEnvironment`.** `Session::new()` starts at version
    `0`; every mutating commit advances version by 1 and sets
@@ -304,10 +446,15 @@ When the implementation modules land, their test suites must cover:
 
 ## Extractability
 
-No Rust module of this component is implemented yet, so this contract has no
-`paths` block at this stage. The session environment is planned for tier A1
-(tested with a written contract) with no upgrade to tier A3 planned.
+The component is at tier A1 (tested with a written contract) with no upgrade to
+tier A3 planned, so its files, `src/session.rs`, `src/session/bindings.rs` and
+`src/command/session.rs`, are no proof targets and this contract has no `paths`
+block. The provable subset of Rust is not required of them: the bindings are a
+`BTreeMap`, which a proof target would need a model of.
 
 ## Current deviations
 
-None.
+- Session-scoped assumptions, the session operations other than `session-set`,
+  `session-get` and `session-clear`, and bindings of value kinds other than
+  `term` have no implementation yet, as the Status says; they are planned for
+  release 0.3.
