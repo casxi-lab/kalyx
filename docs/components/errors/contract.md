@@ -16,7 +16,12 @@ every public interface follows; conventions
 concern errors and states and are not restated here.
 
 **Status.** Implemented in `src/error.rs`, at tier A1 (tested with a written
-contract). The request context, the only code that constructs request
+contract). Only the four functions of its result-state core, `settle`,
+`evaluation_stop`, `Cap::message` and `From<Error> for Halt`, are at tier A3
+(implementation proved), under the formal target `result-states` of
+`verification/targets.json`; [Requirements and
+statements](#requirements-and-statements) says what is proved and what is
+trusted. The request context, the only code that constructs request
 failures, returns them from its charge points and checks. The exact numbers
 (`kalyx::number` and `kalyx::coefficient`) are the first entries of the
 library that compute: they return the faults `DivisionByZero`, `Syntax` and
@@ -468,13 +473,21 @@ specification alone, since it concerns no function of the core.
 `verification/statements.json` registers all statements with their theorems,
 which are in
 [`verification/Kalyx/Proofs/ResultStates/`](../../../verification/Kalyx/Proofs/ResultStates),
-and records the state of each: those about the specification are proved, and
-those of the refinement are planned, so the four functions stay
-[open obligations](#open-obligations). The modules of
+and records the state of each: all of them, those about the specification and
+those of the refinement, are proved. The modules of
 [`verification/Kalyx/SpecTests/ResultStates/`](../../../verification/Kalyx/SpecTests/ResultStates)
 hold 26 tests of the specification, check the extracted functions on the 13
 inputs of the witnesses, and compare the constructors of the extracted types
 with those of the specification by name, all when they are built.
+
+None of the four functions decides which stop a computation gives when it
+reaches a cap, so the proofs do not cover that choice. It is made where the cap
+is reached: `sum_series` in `src/numerical/summer.rs` ends with
+`Halt::Stop(MathState::IterationLimit, Cap::ElementarySeries)` when a series
+has not stopped within its bound. Tests check this, among them
+`zero_bound_reaches_the_cap_without_a_charge` and
+`endless_series_runs_exactly_the_bound` in `src/numerical/summer/tests.rs`; it
+is not proved.
 
 ## Kinds of the earlier implementation
 
@@ -580,10 +593,10 @@ subset of Rust that Charon and Aeneas translate into Lean 4. `settle`,
 `evaluation_stop` and `Cap::message` are each one `match` on an argument taken
 by value, and `From<Error> for Halt` is one constructor. None has a loop,
 closure, combinator, function value, borrow or `?`, and the only allocation is
-the owned string of `Cap::message`, built by `String::from`. In a trial run the
-pinned tools translate all four without a change of the source. The proof target
-`result-states` of `verification/targets.json` is registered for them as
-planned, with the statements that
+the owned string of `Cap::message`, built by `String::from`. The proof gate
+translates all four with the pinned tools, without a change of the source. They
+are registered as the formal target `result-states` of
+`verification/targets.json`, with the statements that
 [Requirements and statements](#requirements-and-statements) names.
 
 The cause frames are written for the subset as well, and the qualification
@@ -619,16 +632,10 @@ src/error.rs
 
 ## Open obligations
 
-The four functions of the result-state core are planned for tier A3
-(implementation proved) and are carried open to release 0.3 while the proof
-tools needed for target refinement are not yet in place.
-
-| Obligation | Kind | Verified state | Carrier | Stage |
-| --- | --- | --- | --- | --- |
-| `src/error.rs#Cap::message` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
-| `src/error.rs#Halt::from` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
-| `src/error.rs#evaluation_stop` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
-| `src/error.rs#settle` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
+None. The four functions of the result-state core are proved at tier A3 under
+the formal target `result-states` of `verification/targets.json`; that
+`String::from` returns normally, with the text that it is given, is trusted, not
+proved, as [Requirements and statements](#requirements-and-statements) states.
 
 ## Current deviations
 
