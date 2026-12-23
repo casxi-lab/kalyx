@@ -32,6 +32,7 @@ ExactQuotient src/number/integer.rs
 FaultKind src/error.rs
 Guarantee src/shared.rs
 IntervalOutcome src/binary64/interval.rs
+IteratorForecast src/value/collection/iteration.rs
 KindOrigin src/value/kind.rs
 LimitAmount src/error.rs
 LimitField src/error.rs

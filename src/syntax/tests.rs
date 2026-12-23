@@ -2,25 +2,27 @@
 //! shape of the syntax tree, and the operation spans that the builder puts on
 //! the errors of the term core.
 
-use super::lexer::{SyntaxTokenKind, next_token};
+use super::lexer::{LexMode, SyntaxTokenKind, next_token};
 use super::parser::{read, read_binding, read_condition, read_scope};
-use super::tree::{SyntaxOperator, SyntaxRange, SyntaxShape, SyntaxTree};
+use super::tree::{
+    SyntaxEntry, SyntaxLiteral, SyntaxOperator, SyntaxRange, SyntaxShape, SyntaxTree,
+};
 use crate::assumptions::Property;
 use crate::context::CancelFlag;
 use crate::{Context, ErrorKind, FaultKind, Limits, Span};
 
-fn context() -> Context {
+pub(super) fn context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
 }
 
 /// The kinds and ranges of the tokens of `source`, up to the end, and the
 /// work that reading them charged.
-fn tokens(source: &str, allow_colon: bool) -> (Vec<(SyntaxTokenKind, usize, usize)>, u64) {
+pub(super) fn tokens(source: &str, mode: LexMode) -> (Vec<(SyntaxTokenKind, usize, usize)>, u64) {
     let mut context = context();
     let mut position = 0;
     let mut read = Vec::new();
     loop {
-        let token = next_token(source, &mut position, allow_colon, &mut context).unwrap();
+        let token = next_token(source, &mut position, mode, &mut context).unwrap();
         read.push((token.kind, token.range.start, token.range.end));
         if matches!(token.kind, SyntaxTokenKind::End) {
             return (read, context.work_used());
@@ -36,7 +38,7 @@ fn cond_tree(source: &str) -> SyntaxTree {
     read_condition(source, &mut context()).unwrap()
 }
 
-fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
+pub(super) fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
     let mut held = vec![0_u32; nodes.len()];
     for (index, node) in nodes.iter().enumerate() {
         let operands: Vec<usize> = match &node.shape {
@@ -44,7 +46,8 @@ fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
             | SyntaxShape::Constant
             | SyntaxShape::Undefined
             | SyntaxShape::Symbol
-            | SyntaxShape::Truth(_) => Vec::new(),
+            | SyntaxShape::Truth(_)
+            | SyntaxShape::Literal(SyntaxLiteral::Truth(_) | SyntaxLiteral::Text(_)) => Vec::new(),
             SyntaxShape::Negate(operand)
             | SyntaxShape::Reciprocal(operand)
             | SyntaxShape::Predicate { operand, .. }
@@ -56,7 +59,16 @@ fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
             }
             SyntaxShape::Call { arguments, .. }
             | SyntaxShape::And(arguments)
-            | SyntaxShape::Or(arguments) => arguments.clone(),
+            | SyntaxShape::Or(arguments)
+            | SyntaxShape::Literal(
+                SyntaxLiteral::List(arguments) | SyntaxLiteral::Tuple(arguments),
+            ) => arguments.clone(),
+            SyntaxShape::Literal(SyntaxLiteral::Record(entries) | SyntaxLiteral::Map(entries)) => {
+                entries
+                    .iter()
+                    .map(|entry: &SyntaxEntry| entry.value)
+                    .collect()
+            }
             SyntaxShape::Piecewise {
                 condition,
                 then_branch,
@@ -93,7 +105,7 @@ fn tokens_cover_the_input_and_charge_its_bytes() {
         LessEqual, Minus, NotEqual, Number, Open, Plus, Slash, Star,
     };
     let source = " x_1+(2.5e3)*-y^\t2/ 1.x ";
-    let (read, work) = tokens(source, false);
+    let (read, work) = tokens(source, LexMode::Core);
     assert_eq!(
         read,
         vec![
@@ -113,11 +125,11 @@ fn tokens_cover_the_input_and_charge_its_bytes() {
         ]
     );
     assert_eq!(work, source.len() as u64 + 1);
-    assert_eq!(tokens("", false), (vec![(End, 0, 0)], 1));
+    assert_eq!(tokens("", LexMode::Core), (vec![(End, 0, 0)], 1));
 
     // Extended operators, comma, assignment, comparisons and scope-only colon.
     let extended = ", = == != < <= > >= :";
-    let (read, work) = tokens(extended, true);
+    let (read, work) = tokens(extended, LexMode::Scope);
     assert_eq!(
         read,
         vec![
@@ -139,7 +151,7 @@ fn tokens_cover_the_input_and_charge_its_bytes() {
     for source in ["  :", "  !x"] {
         let mut c = context();
         let mut pos = 0;
-        let error = next_token(source, &mut pos, false, &mut c).unwrap_err();
+        let error = next_token(source, &mut pos, LexMode::Core, &mut c).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
         assert_eq!(error.span(), Span::new(2, 3));
         assert_eq!(c.work_used(), 0);

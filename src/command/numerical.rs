@@ -851,7 +851,7 @@ fn write_rational_charged(out: &mut String, value: &Rational, context: &mut Cont
 /// Formats a [`Precision`] value as printable ASCII
 /// `"bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>"`,
 /// charging every output byte via [`Context::charge_output`].
-pub(super) fn format_precision(precision: &Precision, context: &mut Context) -> Result<String> {
+pub(crate) fn format_precision(precision: &Precision, context: &mut Context) -> Result<String> {
     context.check(
         LimitField::IntegerBits,
         precision.absolute_tolerance().bit_length(),
@@ -868,7 +868,7 @@ pub(super) fn format_precision(precision: &Precision, context: &mut Context) -> 
 /// Formats a [`RoundedReal`] value as printable ASCII
 /// `"<v>; bits: <b>; rounding: <r>; relation: <Less|Equal|Greater>"`,
 /// charging every output byte via [`Context::charge_output`].
-pub(super) fn format_rounded_real(rounded: &RoundedReal, context: &mut Context) -> Result<String> {
+pub(crate) fn format_rounded_real(rounded: &RoundedReal, context: &mut Context) -> Result<String> {
     let mut out = String::new();
     write_rational_charged(&mut out, rounded.value(), context)?;
     write_charged(&mut out, "; bits: ", context)?;

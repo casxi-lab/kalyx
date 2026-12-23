@@ -481,6 +481,14 @@ private theorem polynomial_of_tag {v : Part1Value} (h : v.tag = 0x4E) :
   | structured sk _ => cases sk <;> cases h
   | _ => cases h
 
+private theorem decodeValue_of_tag (M : Reval) (W : WireLimits) (b : Storage) {v : Part1Value}
+    (ht : Ne v.tag 0x4E) (rest : List Byte) :
+    decodeValue M W b (encodeBody v ++ rest) =
+      (readFields W b.nodes v.tag ((encodeBody v).tail ++ rest)).bind fun p =>
+        (admit M W b p.1).map fun b1 => (p.1, b1, p.2) := by
+  change decodeValue M W b (v.tag :: ((encodeBody v).tail ++ rest)) = _
+  simp only [decodeValue, part1Value_tag_not_reserved v, ht, ite_false]
+
 public theorem decodeValue_fitsOrLimit (M : Reval) (W : WireLimits) (b : Storage)
     (v : Part1Value) (hcan : v.Canonical) (rest : List Byte) :
     DecFitsOrLimit (decodeValue M W b (encodeBody v ++ rest))
@@ -490,16 +498,26 @@ public theorem decodeValue_fitsOrLimit (M : Reval) (W : WireLimits) (b : Storage
   · obtain ⟨p, rfl⟩ := polynomial_of_tag ht
     exact decFitsOrLimit_congr (and_congr (polynomial_classFits_iff M W p).symm Iff.rfl)
       (decFitsOrLimit_map _ (decodeErasedPoly_fitsOrLimit M W b p hcan rest))
-  · have heq : decodeValue M W b (encodeBody v ++ rest) =
-        (readFields W b.nodes v.tag ((encodeBody v).tail ++ rest)).bind fun p =>
-          (admit M W b p.1).map fun b1 => (p.1, b1, p.2) := by
-      change decodeValue M W b (v.tag :: ((encodeBody v).tail ++ rest)) = _
-      simp only [decodeValue, part1Value_tag_not_reserved v, ht, ite_false]
-    obtain ⟨P, hr, hP⟩ := readFields_readsBack M W b.nodes v hcan ht rest
-    rw [heq]
+  · obtain ⟨P, hr, hP⟩ := readFields_readsBack M W b.nodes v hcan ht rest
+    rw [decodeValue_of_tag M W b ht rest]
     refine decFitsOrLimit_congr ⟨And.right, fun h => ⟨hP ?_ h.2.2.1, h⟩⟩
       (decFitsOrLimit_bind hr (fun _ => decFitsOrLimit_map _ (admit_fitsOrLimit M W b v)))
     exact ((checkClassFits_eq_none_iff M W v).mp ((classFits_eq_true_iff M W v).mp h.1)).1
+
+/-- A value whose fields and nodes fit but whose depth does not fails with the depth. -/
+public theorem decodeValue_depth (M : Reval) (W : WireLimits) (b : Storage) (v : Part1Value)
+    (hcan : v.Canonical) (rest : List Byte) (hfields : v.checkFields M W = none)
+    (hnodes : (v.cost M).nodes <= b.nodes) (hdepth : W.maxDepth < v.depth M) :
+    decodeValue M W b (encodeBody v ++ rest) = .error (.resourceLimit .depth) := by
+  have ht : Ne v.tag 0x4E := fun h => by
+    obtain ⟨p, rfl⟩ := polynomial_of_tag h
+    exact absurd hdepth (Nat.not_lt_zero _)
+  obtain ⟨P, hr, hP⟩ := readFields_readsBack M W b.nodes v hcan ht rest
+  have hclass : v.checkClassFits M W = some .depth := by
+    simp [Part1Value.checkClassFits, firstExceeded, firstLimitFailure, hfields, exceeds, hdepth]
+  rw [decodeValue_of_tag M W b ht rest, hr.1 (hP hfields hnodes), ok_bind]
+  simp only [admit, hclass]
+  rfl
 
 public theorem decodeValue_sound (M : Reval) (W : WireLimits) (b : Storage) (bs : List Byte)
     (v : Part1Value) (b' : Storage) (rest : List Byte)

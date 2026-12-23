@@ -6,9 +6,11 @@
 //! the number holds. [`RealAlgebraic::from_identity`] and
 //! [`ComplexAlgebraic::from_identity`] build the number again: they factor the
 //! polynomial to see that it is irreducible and isolate the root.
+//! [`decoded_number_field`] does the same for a number field, whose encoding
+//! holds its minimal polynomial and the index of its embedding.
 
-use crate::algebra::factor_univariate;
-use crate::coefficient::Rationals;
+use crate::algebra::{Factorization, factor_univariate};
+use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
@@ -82,22 +84,15 @@ impl RootIdentity {
     }
 
     /// The polynomial, of degree at least 2, in `ring` when it is irreducible.
-    /// A factorization that gives up does not show that it is.
     fn irreducible_polynomial(
         &self,
         ring: &PolynomialRing<Rationals>,
         context: &mut Context,
     ) -> Result<Option<Polynomial<Rationals>>> {
         let polynomial = ring.sparse_polynomial(&self.degrees, &self.coefficients, context)?;
-        let factorization = match factor_univariate(ring, &polynomial, context)? {
-            Settled::Value(factorization) => factorization,
-            Settled::State(_) => return Ok(None),
-        };
-        match factorization.factors() {
-            [only] if only.multiplicity() == 1 && only.factor().degree() == polynomial.degree() => {
-                Ok(Some(polynomial))
-            }
-            _ => Ok(None),
+        match irreducible_factorization(ring, &polynomial, context)? {
+            Some(_) => Ok(Some(polynomial)),
+            None => Ok(None),
         }
     }
 
@@ -234,6 +229,61 @@ impl ComplexAlgebraic {
             Ok(Some(number.clone()))
         })
     }
+}
+
+/// The factorization of the monic `polynomial` when it is irreducible, so that
+/// its only factor is the polynomial itself. A factorization that gives up does
+/// not show that it is.
+fn irreducible_factorization(
+    ring: &PolynomialRing<Rationals>,
+    polynomial: &Polynomial<Rationals>,
+    context: &mut Context,
+) -> Result<Option<Factorization>> {
+    let factorization = match factor_univariate(ring, polynomial, context)? {
+        Settled::Value(factorization) => factorization,
+        Settled::State(_) => return Ok(None),
+    };
+    match factorization.factors() {
+        [only] if only.multiplicity() == 1 && only.factor().degree() == polynomial.degree() => {
+            Ok(Some(factorization))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The number field whose minimal polynomial has these `degrees`, strictly
+/// ascending up to the degree of the field, and `coefficients`, none 0 and the
+/// last one 1, with this `embedding`; `None` when the polynomial is reducible or
+/// the embedding is not below its degree. The polynomial is factored first, so
+/// that a limit which the factorization exceeds is reported in either case.
+///
+/// # Errors
+///
+/// `ResourceLimit` when the factorization or the field exceeds a limit; the
+/// request failures of the charges; and `Fault(Internal)` for a broken
+/// invariant.
+pub(crate) fn decoded_number_field(
+    degrees: &[u64],
+    coefficients: &[Rational],
+    embedding: Option<u64>,
+    context: &mut Context,
+) -> Result<Option<NumberField>> {
+    restoring(context, |context| {
+        let ring = PolynomialRing::new(Rationals, "x", context)?;
+        let polynomial = ring.sparse_polynomial(degrees, coefficients, context)?;
+        let factorization = irreducible_factorization(&ring, &polynomial, context)?;
+        let Some([only]) = factorization.as_ref().map(Factorization::factors) else {
+            return Ok(None);
+        };
+        match embedding {
+            None => Ok(Some(NumberField::new(only.certificate(), context)?)),
+            Some(index) if polynomial.degree().is_some_and(|degree| index < degree) => {
+                let field = NumberField::with_embedding(only.certificate(), index, context)?;
+                Ok(Some(field))
+            }
+            Some(_) => Ok(None),
+        }
+    })
 }
 
 /// The result of `operation`, after which the context retains what it did

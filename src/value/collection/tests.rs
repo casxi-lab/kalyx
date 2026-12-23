@@ -15,7 +15,9 @@ use super::tree::{
     copy_items, copy_range, cost_items, cost_range, eq_items, equal_items, find_key,
     has_repeated_key, slice_bounds, sorted_order, stored_equal_items,
 };
-use super::{Collection, List, Map, MapKey, Record, Text, Tuple, keyed_total, sequence_total};
+use super::{
+    Collection, IteratorValue, List, Map, MapKey, Record, Text, Tuple, keyed_total, sequence_total,
+};
 use crate::coefficient::Rationals;
 use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::number::{Integer, Rational};
@@ -2428,12 +2430,15 @@ mod accessors {
 
     #[test]
     fn a_payload_is_borrowed_by_the_accessor_of_its_kind_only() {
+        let iterator = IteratorValue::repeat(&number(1), &mut wide()).unwrap();
+        let iterator = Value::from_iterator(iterator, &mut wide()).unwrap();
         let kinds = [
             string("a"),
             list(&[]),
             tuple(&[]),
             record(&[]),
             map(&[]),
+            iterator,
             number(1),
         ];
         for (at, value) in kinds.iter().enumerate() {
@@ -2443,6 +2448,7 @@ mod accessors {
                 value.as_tuple().is_some(),
                 value.as_record().is_some(),
                 value.as_map().is_some(),
+                value.as_iterator().is_some(),
             ];
             assert_eq!(found, std::array::from_fn(|kind| kind == at), "{value:?}");
         }
