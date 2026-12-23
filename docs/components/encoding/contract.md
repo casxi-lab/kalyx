@@ -653,11 +653,12 @@ add their cost in step 6 only.
    is rebuilt, and before the next term of the payload begins, the term is compared
    with the fields that were read. A canonical term consists of canonical terms, so
    this one pass over the term finds a difference at any node. The minimal
-   polynomial of an algebraic number is factored, and then the root is isolated.
-   That of a number field is factored in the same way, and no root is isolated: an
-   embedding index only has to be below the degree. A polynomial of degree 1 is
-   irreducible and opens no frame. Validating can need more than the value itself:
-   rebuilding $x + y$ needs a `max_exponent` of at least 1 ([TRM-R02](../terms/contract.md#trm-r02)).
+   polynomial of an algebraic number is factored when its degree is at least 2, and
+   then the root is isolated. That of a number field is factored whatever its degree,
+   and no root is isolated: an embedding index only has to be below the degree. A
+   polynomial of degree 1 is irreducible and opens no frame. Validating can need more
+   than the value itself: rebuilding $x + y$ needs a `max_exponent` of at least 1
+   ([TRM-R02](../terms/contract.md#trm-r02)).
    - The bytes alone decide which nodes are rebuilt and compared and in which
      order, and the first step that fails decides the outcome. So a larger limit
      never turns a rejected input into one that exceeds a limit.
@@ -1260,10 +1261,10 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
     - An algebraic number or constant adds the isolation of the roots, when the
       polynomial is irreducible, and one unit for comparing the endpoints of a real
       root or two for the box of a non-real one.
-    - A polynomial of degree 1 is neither built nor factored, and no root is isolated:
-      its rational charges one unit for the negation of the lower coefficient, none
-      when the number is 0, one for the real number, and one more when the kind is a
-      complex one.
+    - The polynomial of an algebraic number or constant of degree 1 is neither built
+      nor factored, and no root is isolated: its rational charges one unit for the
+      negation of the lower coefficient, none when the number is 0, one for the real
+      number, and one more when the kind is a complex one.
 
   Then bytes after the payload are rejected. The last step compares a given
   digest, for one more unit per byte, or verifies a verifiable result; an error
@@ -1272,11 +1273,15 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   For a kind of the payload layouts and for a numerical value it writes the payload
   into a buffer of its own, which `max_input_bytes` bounds when the payload has a
   length, and reads the fields once as the decoder does, so both sides make the same
-  checks in the same order. Writing charges one unit per node and per entry of a
-  scope, and $W(x)$, stated below, for each integer. Taking the minimal polynomial out
-  of an irrational algebraic number charges one unit per term with the leading one; a
-  rational one charges one unit for a negation, and none when it is 0. Reading charges
-  one unit per byte and what the decoder charges for the fractions and the endpoints.
+  checks in the same order. A `complex-algebraic` is the exception: its fields are
+  written and read twice, with the charges of both passes, and between the two a real
+  irrational one isolates all roots of its polynomial to find the index of the wire,
+  for two units for the ring and the charges of the isolation. Writing charges one
+  unit per node and per entry of a scope, and $W(x)$, stated below, for each integer.
+  Taking the minimal polynomial out of an irrational algebraic number charges one unit
+  per term with the leading one; a rational one charges one unit for a negation, and
+  none when it is 0. Reading charges one unit per byte and what the decoder charges
+  for the fractions and the endpoints.
   A `polynomial` is not written twice: each field is compared with its limit in the
   order of the wire, for one unit per written term, also in a minimal polynomial and
   in a coefficient over a number field. Encoding validates no modulus and no minimal
