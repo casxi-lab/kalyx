@@ -1873,8 +1873,8 @@ mod operations {
         fails(entry.lookup(&key("2"), c), unsupported, missing);
         let not_a_record = "field access: the value is not a record";
         fails(entry.field("a", c), unsupported, not_a_record);
-        let not_a_map = "lookup: the value is not a map";
-        fails(fields.lookup(&key("a"), c), unsupported, not_a_map);
+        let not_a_lookup = "lookup: the value is not a map";
+        fails(fields.lookup(&key("a"), c), unsupported, not_a_lookup);
         let test = |value: &Value, c: &mut Context| {
             let found = value.contains_key(&key("a"), c)?;
             Ok(truth(crate::value::truth_from_bool(found)))
@@ -1885,6 +1885,17 @@ mod operations {
         let length = |value: &Value, c: &mut Context| Ok(number(value.length(c)? as i64));
         let not_a_collection = "length: the value is not a collection value";
         fails(length(&number(1), c), unsupported, not_a_collection);
+        // No operation charges before it has checked the kinds.
+        let c = &mut Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+        fails(length(&number(1), c), unsupported, not_a_collection);
+        fails(fields.element(0, c), unsupported, not_a_sequence);
+        fails(entry.slice(0, 0, c), unsupported, not_sliceable);
+        let pair = tuple(&[number(1)]);
+        fails(witness().concatenate(&pair, c), unsupported, not_joinable);
+        fails(entry.field("a", c), unsupported, not_a_record);
+        fails(fields.lookup(&key("a"), c), unsupported, not_a_lookup);
+        fails(test(&witness(), c), unsupported, not_a_map);
+        assert_eq!(c.work_used(), 0);
     }
 
     #[test]
@@ -2050,6 +2061,11 @@ mod operations {
             let joined = work(&|c| drop(value.concatenate(&value, c).unwrap()));
             let cost = (1 + 2 * n) + (8 + 2 * n);
             assert_eq!(joined, 1 + cost + 2 * (n + 1) + (2 * n + 1) + 1);
+            // A key of one byte is compared once.
+            let key = MapKey::Bool(true);
+            let entry = map(&[(key.clone(), value.clone())]);
+            let found = work(&|c| assert!(entry.contains_key(&key, c).unwrap()));
+            assert_eq!(found, 1 + 2);
             // One step for every element and the end, and the output bytes.
             let mut context = wide();
             value.display(&mut context).unwrap();
@@ -2057,6 +2073,34 @@ mod operations {
             let mut context = wide();
             text.display(&mut context).unwrap();
             assert_eq!(context.work_used(), 2 * n + 2);
+        }
+    }
+
+    // The string holds `n` characters of two bytes. Making a value of the bytes
+    // of a result charges two units, and its cost is its node, 8 bytes and its
+    // text.
+    #[test]
+    fn work_of_strings_follows_the_bytes_that_are_read_or_copied() {
+        let work = |run: &dyn Fn(&mut Context) -> Result<Value>, expected: &str| {
+            let mut context = wide();
+            assert!(same(&run(&mut context).unwrap(), &string(expected)));
+            context.work_used()
+        };
+        for n in [3, 40, 400] {
+            let source = "é".repeat(n as usize);
+            let text = string(&source);
+            // The operation, the count of the characters, two searches for each
+            // end, which read up to the first byte of its character, and the
+            // cost of the result.
+            let element = work(&|c| text.element(1, c), "é");
+            assert_eq!(element, 1 + 2 * n + 2 * (3 + 5) + (1 + 8 + 2) + 2);
+            let slice = work(&|c| text.slice(0, 2, c), "éé");
+            assert_eq!(slice, 1 + 2 * n + 2 * (1 + 5) + (1 + 8 + 4) + 2);
+            // The operation, the cost of the result, and the bytes of the copy.
+            let right = string("aé");
+            let joined = work(&|c| text.concatenate(&right, c), &format!("{source}aé"));
+            let bytes = 2 * n + 3;
+            assert_eq!(joined, 1 + (1 + 8 + bytes) + bytes + 2);
         }
     }
 
@@ -3130,8 +3174,8 @@ mod resources {
         /// The request passes with exactly the work and the storage that it needs
         /// and names the limit when it has one unit less; every interruption ends
         /// it as `Cancelled` or `DeadlineExceeded`. `points` chooses the charges to
-        /// cancel at from their number.
-        fn check(&self, points: fn(u64) -> Vec<u64>) {
+        /// cancel at from their number, which is returned.
+        fn check(&self, points: fn(u64) -> Vec<u64>) -> u64 {
             let label = &self.label;
             let (mut context, readings) = cancelling(roomy(), u64::MAX);
             self.ends_as_expected(&beside(self.run, &mut context));
@@ -3182,6 +3226,7 @@ mod resources {
             for (input, snapshot) in &self.inputs {
                 assert!(stored_equal(input, snapshot), "{label}: an input changed");
             }
+            charges
         }
 
         /// Ends the request at every reading of the clock in turn, each time as
@@ -3214,23 +3259,26 @@ mod resources {
         }
     }
 
+    /// Checks a request whose answer is a value, and returns the number of its
+    /// charges.
     fn check(
         label: impl Into<String>,
         inputs: Vec<(Value, Value)>,
         expected: Expected,
         run: Run<'_>,
-    ) {
-        check_at(interrupted, label, inputs, expected, run);
+    ) -> u64 {
+        check_at(interrupted, label, inputs, expected, run)
     }
 
-    /// Checks a request whose answer is no value, at every one of its charges.
+    /// Checks a request whose answer is no value, at every one of its charges,
+    /// and returns their number.
     fn check_answer(
         bound: Bound,
         label: impl Into<String>,
         inputs: Vec<(Value, Value)>,
         expected: Expected,
         run: Run<'_>,
-    ) {
+    ) -> u64 {
         let request = Request {
             label: label.into(),
             run,
@@ -3238,7 +3286,7 @@ mod resources {
             expected,
             inputs,
         };
-        request.check(every_charge);
+        request.check(every_charge)
     }
 
     fn check_at(
@@ -3247,7 +3295,7 @@ mod resources {
         inputs: Vec<(Value, Value)>,
         expected: Expected,
         run: Run<'_>,
-    ) {
+    ) -> u64 {
         let request = Request {
             label: label.into(),
             run,
@@ -3255,7 +3303,7 @@ mod resources {
             expected,
             inputs,
         };
-        request.check(points);
+        request.check(points)
     }
 
     fn construct_text(source: &str, context: &mut Context) -> Result<Value> {
@@ -3637,30 +3685,41 @@ mod resources {
         list(&[string(MIXED), pair, sample_record(), sample_map()])
     }
 
+    // The representative requests below also have a fixed number of charges, so
+    // that a charge which is left out is found: the bounds that `check` tries
+    // are measured, and would follow it.
     #[test]
     fn lengths_are_counted_within_their_exact_bounds() {
-        for (build, length) in [((|| string(MIXED)) as fn() -> Value, 5), (sample_map, 3)] {
+        for (build, length, charges) in [
+            ((|| string(MIXED)) as fn() -> Value, 5, 11),
+            (sample_map, 3, 1),
+        ] {
             let value = build();
             let inputs = vec![(value.clone(), build())];
             let expected = Ok(number(length));
-            check_answer(Bound::Free, "a length", inputs, expected, &|c| {
+            let found = check_answer(Bound::Free, "a length", inputs, expected, &|c| {
                 Ok(number(value.length(c)? as i64))
             });
+            assert_eq!(found, charges, "the length {length}");
         }
     }
 
     #[test]
     fn elements_of_values_are_read_within_their_exact_bounds() {
-        for (build, expected) in [
-            ((|| string(MIXED)) as fn() -> Value, string("中")),
-            (|| list(&five()), nested_pair()),
-            (|| tuple(&five()), nested_pair()),
+        for (build, expected, charges, refused) in [
+            ((|| string(MIXED)) as fn() -> Value, string("中"), 37, 12),
+            (|| list(&five()), nested_pair(), 14, 1),
+            (|| tuple(&five()), nested_pair(), 14, 1),
         ] {
             let value = build();
-            for (position, expected) in [(2, Ok(expected)), (5, Err(FaultKind::Unsupported))] {
+            for (position, expected, charges) in [
+                (2, Ok(expected), charges),
+                (5, Err(FaultKind::Unsupported), refused),
+            ] {
                 let label = format!("element {position} of {}", value.kind_name());
                 let inputs = vec![(value.clone(), build())];
-                check(label, inputs, expected, &|c| value.element(position, c));
+                let found = check(&label, inputs, expected, &|c| value.element(position, c));
+                assert_eq!(found, charges, "{label}");
             }
         }
     }
@@ -3670,36 +3729,46 @@ mod resources {
         let (value, copy) = (every_kind(), every_kind());
         let inputs = vec![(value.clone(), every_kind()), (copy.clone(), every_kind())];
         let expected = Ok(truth(Truth::True));
-        check_answer(Bound::Free, "an equality", inputs, expected, &|c| {
+        let charges = check_answer(Bound::Free, "an equality", inputs, expected, &|c| {
             Ok(truth(value.equal(&copy, c)?))
         });
+        // One for the lists, 22 steps over the elements and the ends, one for
+        // each of the 6 keys and 3 strings, one for the truth value and three
+        // for each of the 7 numbers: the value, the terms and the numbers.
+        assert_eq!(charges, 54);
     }
 
     #[test]
     fn fields_and_entries_are_found_within_their_exact_bounds() {
         let missing = || Err(FaultKind::Unsupported);
         let (fields, entries) = (sample_record(), sample_map());
-        for (name, expected) in [("c", Ok(nested_pair())), ("d", missing())] {
+        for (name, expected, charges) in [("c", Ok(nested_pair()), 16), ("d", missing(), 3)] {
             let inputs = vec![(fields.clone(), sample_record())];
-            check(format!("field {name}"), inputs, expected, &|c| {
+            let found = check(format!("field {name}"), inputs, expected, &|c| {
                 fields.field(name, c)
             });
+            assert_eq!(found, charges, "field {name}");
         }
         let text = MapKey::Text("c".to_owned());
-        for (key, expected) in [(text, Ok(nested_pair())), (MapKey::Bool(false), missing())] {
+        for (key, expected, charges) in [
+            (text, Ok(nested_pair()), 16),
+            (MapKey::Bool(false), missing(), 3),
+        ] {
             let inputs = vec![(entries.clone(), sample_map())];
-            check(format!("lookup of {key:?}"), inputs, expected, &|c| {
+            let found = check(format!("lookup of {key:?}"), inputs, expected, &|c| {
                 entries.lookup(&key, c)
             });
+            assert_eq!(found, charges, "lookup of {key:?}");
         }
         let three = MapKey::Integer(Integer::from(3_i64));
         for (key, present) in [(MapKey::Bool(true), true), (three, false)] {
             let label = format!("membership of {key:?}");
             let inputs = vec![(entries.clone(), sample_map())];
             let expected = Ok(truth(truth_from_bool(present)));
-            check_answer(Bound::Free, label, inputs, expected, &|c| {
+            let charges = check_answer(Bound::Free, &label, inputs, expected, &|c| {
                 Ok(truth(truth_from_bool(entries.contains_key(&key, c)?)))
             });
+            assert_eq!(charges, 3, "{label}");
         }
     }
 
@@ -3707,46 +3776,49 @@ mod resources {
     #[test]
     fn displays_are_written_within_their_exact_bounds() {
         let escapes = || string("q\"b\\n\nr\rt\tc\u{1}d\u{7f}e\u{85}é😀");
-        for (build, bytes) in [
-            (escapes as fn() -> Value, 43),
-            (|| list(&five()), 31),
-            (|| tuple(&five()), 32),
-            (sample_record, 36),
-            (sample_map, 38),
-            (every_kind, 113),
+        for (build, bytes, charges) in [
+            (escapes as fn() -> Value, 43, 20),
+            (|| list(&five()), 31, 31),
+            (|| tuple(&five()), 32, 31),
+            (sample_record, 36, 29),
+            (sample_map, 38, 31),
+            (every_kind, 113, 86),
         ] {
             let value = build();
             let text = display(&value);
             assert_eq!(text.len(), bytes, "{text}");
             let inputs = vec![(value.clone(), build())];
             let expected = Ok(string(&text));
-            check_answer(Bound::Output, text, inputs, expected, &|c| {
+            let found = check_answer(Bound::Output, &text, inputs, expected, &|c| {
                 Ok(string(&value.display(c)?))
             });
+            assert_eq!(found, charges, "{text}");
         }
     }
 
     #[test]
     fn slices_are_made_within_their_exact_bounds() {
-        for (label, build, expected) in [
+        for (label, build, expected, charges, refused) in [
             (
                 "a string",
                 (&|| string(MIXED)) as &dyn Fn() -> Value,
                 string("é中😀"),
+                41,
+                12,
             ),
-            ("a list", &|| list(&five()), list(&five()[1..4])),
-            ("a tuple", &|| tuple(&five()), tuple(&five()[1..4])),
+            ("a list", &|| list(&five()), list(&five()[1..4]), 28, 1),
+            ("a tuple", &|| tuple(&five()), tuple(&five()[1..4]), 28, 1),
         ] {
             let value = build();
-            for (lo, hi, expected) in [
-                (1, 4, Ok(expected)),
-                (0, 6, Err(FaultKind::Unsupported)),
-                (3, 2, Err(FaultKind::InvalidInterval)),
+            for (lo, hi, expected, charges) in [
+                (1, 4, Ok(expected), charges),
+                (0, 6, Err(FaultKind::Unsupported), refused),
+                (3, 2, Err(FaultKind::InvalidInterval), refused),
             ] {
+                let label = format!("{lo}..{hi} of {label}");
                 let inputs = vec![(value.clone(), build())];
-                check(format!("{lo}..{hi} of {label}"), inputs, expected, &|c| {
-                    value.slice(lo, hi, c)
-                });
+                let found = check(&label, inputs, expected, &|c| value.slice(lo, hi, c));
+                assert_eq!(found, charges, "{label}");
             }
         }
     }
@@ -3757,23 +3829,31 @@ mod resources {
         let right = || [string("é"), list(&[number(4)]), number(5)];
         let both = [left(), right()].concat();
         type Pair<'a> = &'a dyn Fn() -> (Value, Value);
-        for (label, build, expected) in [
+        for (label, build, expected, charges) in [
             (
                 "strings",
                 (&|| (string("aé"), string("中😀"))) as Pair<'_>,
                 string("aé中😀"),
+                5,
             ),
-            ("lists", &|| (list(&left()), list(&right())), list(&both)),
+            (
+                "lists",
+                &|| (list(&left()), list(&right())),
+                list(&both),
+                22,
+            ),
             (
                 "tuples",
                 &|| (tuple(&left()), tuple(&right())),
                 tuple(&both),
+                22,
             ),
         ] {
             let (a, b) = build();
             let (first, second) = build();
             let inputs = vec![(a.clone(), first), (b.clone(), second)];
-            check(label, inputs, Ok(expected), &|c| a.concatenate(&b, c));
+            let found = check(label, inputs, Ok(expected), &|c| a.concatenate(&b, c));
+            assert_eq!(found, charges, "{label}");
         }
     }
 

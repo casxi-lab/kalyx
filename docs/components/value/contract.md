@@ -458,7 +458,8 @@ request: it was admitted when the operand was made, and only the result counts.
 
 The table follows the rules of the tables above. The tests are in
 `src/value/collection/tests.rs`; `operations::errors_name_the_operation_and_keep_their_order`
-covers the faults and their order for every row but equality,
+covers the faults, their order and that a wrong kind is refused before any
+charge, for every row but equality,
 `operations::every_operation_needs_its_exact_work` the work of every row, and
 `resources::random_operations_agree_with_a_plain_model` runs 256 seeded random
 requests over all rows and the display.
@@ -507,9 +508,11 @@ decimal. The walk holds the open containers on one explicit stack, and
 `AtomPayload::write_display`, which writes an atom, never calls
 `Value::display`, so nesting takes no native recursion.
 
-The forms of `fmt::Debug` are shallow: they show the kind, the tag and the cost
-of a value, or the number of elements of a payload, and no element, since a
-debug form has no context to charge a walk over the elements to
+The forms of `fmt::Debug` walk no nesting, since a debug form has no context to
+charge a walk over the elements to. A value shows its kind, tag and cost, and
+`List`, `Tuple`, `Record` and `Map` show the number of their elements or
+entries and none of them. The exception is `Text`, which holds no other value:
+its debug form shows the whole string, without a charge
 (`values::debug_output_names_every_kind`).
 
 The tests are `values::displays_determine_the_kind`,
@@ -563,10 +566,10 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
 | `get` of `List`, `Tuple` | $O(N + b)$ of the element, whatever else the container holds | `accessors::reads_charge_the_values_that_they_copy` |
 | `get` of `Record`, `Map` | at most $\lfloor \log_2 n \rfloor + 1$ comparisons of keys and $O(N + b)$ of the value | `keys::the_search_finds_every_key_in_logarithmic_comparisons`, `accessors::reads_charge_the_values_that_they_copy` |
 | `Value::length` | one unit; for a string, one for every byte | `operations::work_follows_the_parts_that_are_read_or_copied` |
-| `Value::element` | as `get`; for a string, $O(b)$ of the string | `accessors::reads_charge_the_values_that_they_copy`, `operations::every_operation_needs_its_exact_work` |
-| `Value::slice` | $O(N + b)$ of the result, whatever else the value holds; for a string, $O(b)$ of the string | `operations::work_follows_the_parts_that_are_read_or_copied` |
-| `Value::concatenate` | $O(N + b)$ of the result | `operations::work_follows_the_parts_that_are_read_or_copied` |
-| `Value::field`, `Value::lookup`, `Value::contains_key` | as `get`; `contains_key` without the copy of the value | `keys::the_search_finds_every_key_in_logarithmic_comparisons`, `operations::every_operation_needs_its_exact_work` |
+| `Value::element` | as `get`; for a string, $O(b)$ of the string | `accessors::reads_charge_the_values_that_they_copy`, `operations::work_of_strings_follows_the_bytes_that_are_read_or_copied` |
+| `Value::slice` | $O(N + b)$ of the result, whatever else the value holds; for a string, $O(b)$ of the string | `operations::work_follows_the_parts_that_are_read_or_copied`, `operations::work_of_strings_follows_the_bytes_that_are_read_or_copied` |
+| `Value::concatenate` | $O(N + b)$ of the result | `operations::work_follows_the_parts_that_are_read_or_copied`, `operations::work_of_strings_follows_the_bytes_that_are_read_or_copied` |
+| `Value::field`, `Value::lookup`, `Value::contains_key` | as `get`; `contains_key` without the copy of the value | `keys::the_search_finds_every_key_in_logarithmic_comparisons`, `operations::work_follows_the_parts_that_are_read_or_copied`, `resources::fields_and_entries_are_found_within_their_exact_bounds` |
 | `Value::display` of a collection value | one unit for every element, entry and container, the output bytes, and the work of the display of every atom | `operations::work_follows_the_parts_that_are_read_or_copied` |
 | `iter` and `values` | $O(N + b)$ of the container | `accessors::reads_charge_the_values_that_they_copy` |
 | `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | $O(N)$, one traversal | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `costs::agree_with_the_cost_formula` |
