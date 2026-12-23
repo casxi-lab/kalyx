@@ -75,6 +75,12 @@ inductive Cut where
   | noCut | logarithm | root | rootFromDegreeTwo
   deriving DecidableEq, Repr
 
+/-- The cut that a label gives at a degree: `RootFromDegreeTwo` is no cut at
+degree 1 and `Root` from degree 2. -/
+def Cut.atDegree : Cut -> Nat -> Cut
+  | .rootFromDegreeTwo, n => if n < 2 then .noCut else .root
+  | cut, _ => cut
+
 /-- The side from which a record takes its value on its cut
 (`FunctionClosedSide`). -/
 inductive ClosedSide where

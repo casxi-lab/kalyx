@@ -79,21 +79,23 @@ def UndefinedPoints.Holds (key : Key) : UndefinedPoints → Prop
   | .excludedDegrees =>
     ∀ u, (value key [u, 1]).isSome ∧ ∀ d, ExcludedDegree d → value key [u, d] = none
 
-/-- The cut of a root: the nonpositive real axis, with jumps at the negative
-reals, and the function is defined and continuous at the branch point 0. -/
-def IsRootCut (f : ℂ → Option ℂ) : Prop :=
-  jumps f = negativeReals ∧ cutOf f = nonpositiveReals ∧ f 0 = some 0 ∧ TendsWithin f Set.univ 0 0
+/-- What a cut at one degree states of the function there. `NoCut`: no jump.
+`Logarithm`: the nonpositive real axis, with jumps at the negative reals, and
+the branch point 0 is outside the domain. `Root`: the same set and jumps, and
+the function is 0 and continuous at the branch point. `RootFromDegreeTwo` is
+never the cut at one degree. -/
+def Cut.HoldsFor (f : ℂ → Option ℂ) : Cut → Prop
+  | .noCut => jumps f = ∅
+  | .logarithm => jumps f = negativeReals ∧ cutOf f = nonpositiveReals ∧ f 0 = none
+  | .root =>
+    jumps f = negativeReals ∧ cutOf f = nonpositiveReals ∧ f 0 = some 0 ∧
+      TendsWithin f Set.univ 0 0
+  | .rootFromDegreeTwo => False
 
-/-- `NoCut`: no jump. `Logarithm`: the nonpositive real axis, with jumps at the
-negative reals, and the branch point 0 is outside the domain. `Root`: the same
-set and jumps, with the branch point in the domain. `RootFromDegreeTwo`: `Root`
-from degree 2, and no jump at degree 1. -/
-def Cut.Holds (key : Key) : Cut → Prop
-  | .noCut => key.Every fun f => jumps f = ∅
-  | .logarithm => key.Every fun f =>
-    jumps f = negativeReals ∧ cutOf f = nonpositiveReals ∧ f 0 = none
-  | .root => key.Every IsRootCut
-  | .rootFromDegreeTwo => jumps (key.fn 1) = ∅ ∧ ∀ n, 2 ≤ n → IsRootCut (key.fn n)
+/-- At every degree the record has the cut that the label gives there
+(`Cut.atDegree`). -/
+def Cut.Holds (key : Key) (x : Cut) : Prop :=
+  ∀ n, 1 ≤ n → (x.atDegree n).HoldsFor (key.fn n)
 
 /-- The record has a jump at some degree. -/
 def Key.HasJump (key : Key) : Prop := ∃ n, 1 ≤ n ∧ (jumps (key.fn n)).Nonempty
