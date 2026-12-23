@@ -219,19 +219,26 @@ fn every_code_of_a_numerical_field_round_trips() {
 }
 
 #[test]
-fn a_ball_whose_bits_are_the_integer_limit_round_trips_under_it() {
-    // Rounding an endpoint again would need an integer of more than 64 bits.
-    let value = real_value(ball((1, 2), (1, 1), 64), NumericMethod::Ball);
-    for (bits, fits) in [(64, true), (63, false)] {
-        let context = &mut context_with(Limits::new().with_max_integer_bits(bits));
-        let encoding = encode_value(&value, context);
-        let decoding = decode_value(&encoded(&value), context);
-        if fits {
-            assert_eq!(encoding.unwrap(), encoded(&value));
-            assert!(decoding.unwrap().stored_eq(&value, context).unwrap());
-        } else {
-            assert_eq!(exceeded_field(encoding), LimitField::IntegerBits);
-            assert_eq!(exceeded_field(decoding), LimitField::IntegerBits);
+fn values_whose_bits_are_the_integer_limit_round_trip_under_it() {
+    // Rounding an endpoint or the value again would need an integer of more
+    // than 64 bits.
+    let ball = ball((1, 2), (1, 1), 64);
+    for value in [
+        real_value(ball.clone(), NumericMethod::Ball),
+        complex_value(&ball, &ball, NumericMethod::Ball),
+        value_of("rounded-real", rounded((1, 2), 64, Rounding::NearestEven)),
+    ] {
+        for (bits, fits) in [(64, true), (63, false)] {
+            let context = &mut context_with(Limits::new().with_max_integer_bits(bits));
+            let encoding = encode_value(&value, context);
+            let decoding = decode_value(&encoded(&value), context);
+            if fits {
+                assert_eq!(encoding.unwrap(), encoded(&value));
+                assert!(decoding.unwrap().stored_eq(&value, context).unwrap());
+            } else {
+                assert_eq!(exceeded_field(encoding), LimitField::IntegerBits);
+                assert_eq!(exceeded_field(decoding), LimitField::IntegerBits);
+            }
         }
     }
 }
@@ -397,8 +404,8 @@ fn conditions_that_show_in_the_fields_come_before_the_limits_of_later_fields() {
 
 #[test]
 fn all_four_endpoints_are_read_before_their_order_is_checked() {
-    // The real endpoints 1 and 0 are out of order, and the denominator 4 of the
-    // imaginary part has 3 bits.
+    // The real endpoints 1 and 0 are out of order, and the numerator 4 of the
+    // lower imaginary endpoint has 3 bits.
     let bytes = hex("01 42 00 01 FF 01 FF 00 FF 01 FF 00 04 FF 01 FF");
     let context = &mut context_with(Limits::new().with_max_integer_bits(2));
     let result = decode_value(&bytes, context);
