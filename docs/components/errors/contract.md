@@ -252,14 +252,14 @@ requirement.
   end and an iteration in steps of zero, the assumption system added
   `ContradictoryAssumptions`, inconsistent facts or conflicting scopes for a
   symbol, and multivariate polynomial substitution (`msubs`) added
-  `InvalidBinding`, a malformed or duplicate binding in a substitution request. Release 0.3 appended four kinds
-  together, ahead of their first producers: `StaleEnvironment` (a request's
-  context version does not match the current session environment),
-  `DimensionMismatch` (mismatched dimensions, shapes or iteration positions),
-  `InvalidEncoding` (malformed or non-canonical encoded bytes) and
-  `VerificationFailure` (a decoded value failed structural or certificate
-  verification). All but `StaleEnvironment` have producers now: controlled
-  iteration, the value model and the value encoding (see the
+  `InvalidBinding`, a malformed or duplicate binding in a substitution request.
+  Release 0.3 appended four kinds together, ahead of their first producers:
+  `StaleEnvironment` (a request's context version does not match the current
+  session environment), `DimensionMismatch` (mismatched dimensions, shapes or
+  iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
+  bytes) and `VerificationFailure` (a decoded value failed structural or
+  certificate verification). All but `StaleEnvironment` have producers now:
+  controlled iteration, the value model and the value encoding (see the
   [table below](#kinds-of-the-earlier-implementation)). `ErrorKind` and
   `FaultKind` are `#[non_exhaustive]`, so code outside the library matches
   them with a wildcard arm.

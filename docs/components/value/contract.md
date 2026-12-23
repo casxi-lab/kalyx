@@ -678,7 +678,10 @@ are planned for release 0.3, and so are the stages `map` and `filter` over
   a few entries for every level of the nesting, however many elements the
   containers have
   (`iterator_worklists_follow_depth_instead_of_sibling_width`,
-  `iterator_worklists_bound_deep_shared_and_final_owner_paths`).
+  `iterator_worklists_bound_deep_shared_and_final_owner_paths`). An entry of the
+  release, unlike one of the comparison, holds a reference to every iterator in
+  the values that one stage held, so the memory of the release also grows with
+  the number of iterators side by side.
 
 The tables follow the rules of the tables of the
 [collection values](#constructors-and-accessors). Their tests are in
@@ -737,14 +740,16 @@ reached, and computes no element:
   `iterator(enumeration, kind=product, lengths=[2, 3], positions=[0, 0], done=false)`,
   where the kind is `product`, `permutation` or `combination`, the lengths are
   those of its sources, and `done` is `true` once its last choice, whose positions
-  stay, has been yielded. An iterator without sources shows `lengths=[]` and
+  stay, has been yielded. A product without sources shows `lengths=[]` and
   `positions=[]`.
 
 `next` is the integer that the next step yields, and `position` the position of
-the element that it yields. The text of a range or a count shows the whole state.
-The others leave out the values that they hold and the sides of a `zip`, so
-iterators of different stored forms can display alike, and the length of the text
-does not depend on what is nested.
+the element that it yields, if there is one: a range without a further element
+has a `next` at or past its `end`, and a list a `position` equal to its
+`length`. The text of a range or a count shows the whole state. The others leave
+out the values that they hold and the sides of a `zip`, so iterators of
+different stored forms can display alike, and the length of the text does not
+depend on what is nested.
 
 The bits of an integer are checked against `max_integer_bits` before its
 conversion to decimal, and every piece of text is charged by
