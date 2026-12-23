@@ -133,9 +133,9 @@ exceptions are listed here:
   build against fixed shared fault and guarantee types from the start of
   release 0.3. No operation produces `FaultKind::StaleEnvironment` yet; its
   first producer, the session environment receiver re-validation, comes later
-  in the release. The others have producers: controlled iteration, which no
-  public operation calls yet, returns `FaultKind::DimensionMismatch` from the
-  check of the positions of an enumeration; the value model returns
+  in the release. The others have producers: the check of the positions of an
+  enumeration, which no public operation calls yet, returns
+  `FaultKind::DimensionMismatch`; the value model returns
   `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
   for an unassigned wire tag, for an extension kind whose wire tag is outside
   `0x60..=0xBF` and for registering a kind that is not an extension as one,
