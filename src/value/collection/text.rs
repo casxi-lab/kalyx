@@ -16,13 +16,6 @@ fn starts_character(byte: u8) -> bool {
 }
 
 /// The number of characters of `text`, charging one unit for every byte.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the length and slice operations of release 0.3 call it"
-    )
-)]
 pub(super) fn char_count(text: &str, context: &mut Context) -> Result<usize> {
     let bytes = text.as_bytes();
     let mut count = 0;
@@ -61,10 +54,6 @@ pub(super) fn char_offset(text: &str, position: usize, context: &mut Context) ->
 /// `hi`, as a new string; the caller has checked that `lo <= hi` and that
 /// `hi` is at most the number of characters. The copy itself is not charged:
 /// the caller charges its cost first.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the slice operation of release 0.3 calls it")
-)]
 pub(super) fn text_slice(
     text: &str,
     lo: usize,
@@ -79,13 +68,6 @@ pub(super) fn text_slice(
 /// The concatenation of two strings, charged one unit for every byte of the
 /// result before it is built. The sum of the two lengths cannot overflow,
 /// since each is at most `isize::MAX`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the concatenation operation of release 0.3 calls it"
-    )
-)]
 pub(super) fn concat_text(a: &str, b: &str, context: &mut Context) -> Result<String> {
     let length = a.len() + b.len();
     context.charge(length as u64)?;

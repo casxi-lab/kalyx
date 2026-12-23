@@ -15,12 +15,16 @@
 //! A container stores its elements as parts of one tree and not as
 //! [`Value`]s, so an accessor that reads one returns a copy and takes the
 //! context: it checks and charges the cost of the copy first, as a
-//! constructor does. Positions count from zero.
+//! constructor does. Positions count from zero. The `operation` module has
+//! the operations that take a [`Value`] of any kind, and the `display` module
+//! the canonical text.
 //!
 //! The cost formulas and the complexity table are stated in the component
 //! contract, `docs/components/value/contract.md#collection-values`.
 
+mod display;
 mod key;
+mod operation;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -35,13 +39,14 @@ use crate::context::{Storage, StorageCost};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Truth};
 
 use super::Value;
+use display::{Names, write_container, write_quoted};
 use key::Key;
 use tree::{Atom, CostSum, Tree};
 
 pub use key::MapKey;
 
 /// What the envelope of a [`Value`] needs of a collection payload: its cost,
-/// computed once when the value is made, and the two equalities.
+/// computed once when the value is made, the two equalities and the display.
 pub(super) trait Collection: Clone + fmt::Debug + 'static {
     /// The cost computed from the stored form, charging one unit for every
     /// step.
@@ -50,7 +55,13 @@ pub(super) trait Collection: Clone + fmt::Debug + 'static {
     fn equal(&self, other: &Self, context: &mut Context) -> Result<Truth>;
     /// The two-valued equality of the stored forms of two payloads of one kind.
     fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool>;
+    /// Appends the canonical display to `out`, charging every piece of text as
+    /// output before it is written.
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()>;
 }
+
+/// The message for a position that is not below the length.
+const OUT_OF_RANGE: &str = "the position is out of range";
 
 /// A string: Unicode scalar values stored as UTF-8, without normalization.
 ///
@@ -517,11 +528,7 @@ fn from_tree(tree: &Tree<Value>, context: &mut Context) -> Result<Value> {
 fn element(items: &[Tree<Value>], position: usize, context: &mut Context) -> Result<Value> {
     context.charge(1)?;
     if position >= items.len() {
-        return Err(Error::new(
-            FaultKind::Unsupported,
-            None,
-            "the position is out of range",
-        ));
+        return Err(unsupported(OUT_OF_RANGE));
     }
     from_tree(&items[position], context)
 }
@@ -535,12 +542,13 @@ fn value_of<K: Key>(
 ) -> Result<Value> {
     match tree::find_key(keys, key, context)? {
         Some(position) => from_tree(&values[position], context),
-        None => Err(Error::new(
-            FaultKind::Unsupported,
-            None,
-            "no entry has this key",
-        )),
+        None => Err(unsupported("no entry has this key")),
     }
+}
+
+/// The error of an operand that an operation or accessor does not take.
+fn unsupported(message: &'static str) -> Error {
+    Error::new(FaultKind::Unsupported, None, message)
 }
 
 /// Copies of all elements of `items`, after the cost of a list of them is
@@ -642,6 +650,10 @@ impl Collection for Text {
     fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
         Ok(tree::compare_keys(&self.0, &other.0, context)? == Ordering::Equal)
     }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        write_quoted(&self.0, out, context)
+    }
 }
 
 impl Collection for List {
@@ -656,6 +668,10 @@ impl Collection for List {
     fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
         tree::stored_equal_items(&self.0, &other.0, context)
     }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        write_container("list(", Names::Absent, &self.0, out, context)
+    }
 }
 
 impl Collection for Tuple {
@@ -669,6 +685,10 @@ impl Collection for Tuple {
 
     fn stored_equal(&self, other: &Self, context: &mut Context) -> Result<bool> {
         tree::stored_equal_items(&self.0, &other.0, context)
+    }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        write_container("tuple(", Names::Absent, &self.0, out, context)
     }
 }
 
@@ -690,6 +710,16 @@ impl Collection for Record {
         }
         tree::stored_equal_items(&self.values, &other.values, context)
     }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        write_container(
+            "record(",
+            Names::Fields(&self.keys),
+            &self.values,
+            out,
+            context,
+        )
+    }
 }
 
 impl Collection for Map {
@@ -709,6 +739,10 @@ impl Collection for Map {
             return Ok(false);
         }
         tree::stored_equal_items(&self.values, &other.values, context)
+    }
+
+    fn write_display(&self, out: &mut String, context: &mut Context) -> Result<()> {
+        write_container("map(", Names::Keys(&self.keys), &self.values, out, context)
     }
 }
 
