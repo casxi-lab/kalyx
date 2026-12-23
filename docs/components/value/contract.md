@@ -47,8 +47,10 @@ every kind. The first part of controlled iteration
 crate-internal: the stages of iterators without a function, the checked
 constructors of all of them but `zip`, and the counts and positions of
 enumerations. No value holds an iterator yet.
-The literals and the wire encoding of collection values, and the rest of
-controlled iteration remain planned for release 0.3.
+The values of collection literals, whose
+[grammar](../syntax/contract.md#collection-and-string-literals) the parser
+has, the wire encoding of collection values, and the rest of controlled
+iteration remain planned for release 0.3.
 Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
 variants) and `Outcome` accessors in the
 [command entry](../command/contract.md) remain unchanged. The requirement IDs
