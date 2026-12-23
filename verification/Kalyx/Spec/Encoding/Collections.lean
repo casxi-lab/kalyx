@@ -173,8 +173,9 @@ order of names, and the order `false < true <` the integers `<` the texts of map
 def DataValue.keysAscend : DataValue -> Bool :=
   DataValue.everywhere (ascending Ident.ltDec) (ascending MapKey.ltDec) fun _ => true
 
-/-- A value that a constructor or a step of the library makes, up to the order of its
-entries: no record or map repeats a key, and every stage is legal. -/
+/-- The conditions that every value of the library meets, up to the order of its entries: no
+record or map repeats a key, and every stage is legal. Where the pending value of a `zip`
+comes from is not among them. -/
 def DataValue.WellFormed (v : DataValue) : Prop :=
   v.everywhere (fun ks => decide ks.Nodup) (fun ks => decide ks.Nodup) LeafStage.legal = true
 

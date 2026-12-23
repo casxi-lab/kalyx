@@ -269,9 +269,9 @@ def CompositeExtendsPartOne : Prop :=
   which counts atoms as 0, and equal to it when all atoms have depth 0; and the entries
   ascend exactly when the value is well formed there. Every well-formed value of the model
   is one of these;
-* containers cost `(1, 8)`, a text `(1, 8 + b)`, an entry its key and its value, and an
-  iterator one container, each stage with its source, its value or its pending value, and
-  no integer or position twice;
+* containers cost `(1, 8)`, a text `(1, 8 + b)` and an entry its key and its value. An
+  iterator costs one container and, for each stage, `Stage.own` and the values that the
+  stage holds: its sources as lists, its repeated or its pending value;
 * the forecast in the cost of a stage is what the iterator does: `exact n` when it yields
   exactly `n` more values and then is done, and otherwise it yields without end. -/
 def CompositeCostAgreement : Prop :=

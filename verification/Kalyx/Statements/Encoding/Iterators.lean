@@ -30,8 +30,9 @@ open Kalyx.Spec.Encoding
   ascending order, for a product, a permutation and a combination alike;
 * every other table of readable rows fails with `invalid` once the limits are large
   enough: a table without rows, with rows that nothing names, or with a child that is
-  shared, exchanged, missing or behind its parent. Positions of children are free here,
-  and so is the state of every stage;
+  shared, exchanged, missing or behind its parent. The positions of children are free
+  here, and so is the state of every stage but for the number of positions of an
+  enumeration, which is not written;
 * the wire form of a value with an illegal stage anywhere inside fails with `invalid`: a
   cursor behind the end of its list, a step 0, a product with `k`, a permutation or a
   combination of no or several sources or with `k = 0`, positions that the enumeration does
