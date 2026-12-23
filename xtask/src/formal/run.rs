@@ -5232,7 +5232,7 @@ pub(crate) mod tests {
             done.failures()
         );
         let image = done.receipt.image.as_ref().expect("the image is recorded");
-        let digest = "8b5e39cb407d4d8f5cf7fd29d0485e43a439276ea6e3808a60e24f4c196a24e6";
+        let digest = "2899f25e6db7ed595e8a842410cf4a2c5b46ce14b5ac7a7e0b4218f1ab6948e7";
         assert_eq!(image.versions_sha256.as_deref(), Some(digest));
     }
 
