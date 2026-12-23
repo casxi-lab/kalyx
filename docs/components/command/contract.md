@@ -593,21 +593,23 @@ are bounded whatever the length of the name.
   the input, for every operation that reads `input`, whose reader finds the
   end of the input where an operand starts. A failure of an earlier step,
   such as that of a malformed variable, comes first, and so does a failure
-  of an operand that the operation reads before `input` in step 7, such as
-  `variables` of `mpoly`. An operation that does not read `input`, such as
-  `poly-ring`, whose row in the [operation index](#the-dispatch-table) says
-  so, ignores the text of the field, so an empty one is no error; when the
-  operand table is not empty, the byte sum of step 6 still counts the bytes
-  of that text.
+  of what the operation reads or checks before `input` in step 7, such as
+  `variables` of `mpoly` or, for `mdiff`, a variable that is not in its
+  ring. An operation that does not read `input`, such as `poly-ring`, whose
+  row in the [operation index](#the-dispatch-table) says so, ignores the
+  text of the field, so an empty one is no error; when the operand table is
+  not empty, the byte sum of step 6 still counts the bytes of that text.
+  `session-set` reads `input` only when the operation that it runs reads it,
+  and otherwise ignores it too.
 - **A required role.** A required role of the table that the table does not
   hold fails at step 4, with `Fault(Syntax)`, without a span and without a
   location.
-- **Other cases.** An operand that is incomplete, such as `1 +`, `()` or
-  `(1`, fails with `Fault(Syntax)` by the rules of the parser, with the span
-  of the token where an operand is missing or the empty span at the end. An
-  empty operation name is an unknown operation, and an empty variable of
-  `expand` or `diff` fails as a malformed variable; `eval` does not read the
-  variable, so an empty one changes nothing.
+- **Other cases.** An operand that the parser reads and that is incomplete,
+  such as `1 +`, `()` or `(1`, fails with `Fault(Syntax)` by the rules of
+  the parser, with the span of the token where an operand is missing or the
+  empty span at the end. An empty operation name is an unknown operation,
+  and an empty variable of `expand` or `diff` fails as a malformed variable;
+  `eval` does not read the variable, so an empty one changes nothing.
 - **No fallback.** The operation and its operands are separate fields of the
   request, so an operation without an operand never becomes an operand
   itself, a missing operand never falls back to another operation, and an
@@ -639,10 +641,26 @@ request with several errors has. These operations take another order, and
   [real sets](../real-sets/contract.md#command-interface) states. So `mgcd`
   of `sin(x)` with `right` of `(1` fails with `NotPolynomial` at the operand
   0, and `gcd` of the same two operands with `Syntax` at the operand 1.
-- **The value of an operand before the next operand.** `mdiv`, `mp-at`,
-  `msubs`, `f-series`, `precision`, `ball`, `round` and `approx` check the
-  value of an operand, such as that it is a number, before they read the
-  next one, `f-series` and `approx` only that of a role.
+- **A check of an operand before the next operand.** These operations check
+  an operand further as soon as they have read it, as listed here, and check
+  the rest of its value in step 8, with an error at the operand 0:
+  - `mdiv` expands each `divisor` in the ring, `mp-at` checks that each
+    `value` is a number, and `msubs` checks that the name of each `binding`
+    is in the ring and expands its expression there.
+  - `f-series` checks that `center` has no free symbol, and `f-diff` and
+    `f-series` check that `order` is a nonnegative integer within its limit.
+  - `approx` checks the whole of `precision`, its limits included, and that
+    the end points of a ball in a `binding` are numbers, the lower one not
+    above the upper one.
+  - `round` checks that `input` is a number, and `precision` and `ball` that
+    each tolerance and each bound is one. They leave to step 8 whether a
+    number of bits is positive and within `max_integer_bits`, whether a
+    tolerance is negative and whether a lower bound is above its upper one.
+
+  So `precision` of `0` with `rounding` of `bad` fails with `Syntax` at the
+  operand 1, and with `rounding` of `nearest` with `OutsideDomain` at the
+  operand 0, but `approx` of `1` with `precision` of `0` and `scope` of
+  `bad` fails with `OutsideDomain` at the operand 1.
 - **The value of the input after the roles.** `fexpr`, `f-refine`, `f-ask`,
   `f-diff`, `f-series`, `f-subs` and `approx` read `input` in its place only
   as a syntax tree, and build its value in step 8. So an error of that
@@ -751,7 +769,7 @@ message of an unknown operation are those of the table.
 | `ball` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | roles `real_lower` and `real_upper`, required, read with `input`; optional paired roles `imag_lower` and `imag_upper`, read with `input` (arities 3, 5); `input`, required (`bits`) | `Answer::RealBall` or `Answer::ComplexBall` | `v0.3.0` |
 | `round` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `bits`, required; role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); `input`, required, read with `input` (arity 3) | `Answer::RoundedReal` | `v0.3.0` |
 | `approx` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `precision`, required (`bits` or `precision` display grammar); role `scope`, required (`-` or `scope_input`); role `binding`, repeatable (`NAME = EXPR` or ball literal); `input`, required, read with `input` (arity >= 3) | `Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State` | `v0.3.0` |
-| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session; the roles of that operation; `input`, required, read as that operation reads it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
+| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session; the roles of that operation; `input`, required, read as that operation reads it, and ignored when that operation does not read it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
 | `session-get` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; `session only` | `Answer::Term` | `v0.3.0` |
 | `session-clear` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, optional, a symbol name; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
 
@@ -1699,18 +1717,23 @@ their charges, except that a session-only operation fails at step 2.
 **The operand table.** Each entry of the table charges one unit and is
 looked up in the signature: an unknown role fails with `Unsupported` and a
 second entry of a role that is not repeatable with `Syntax`, both at the
-index of the entry; with a nonempty table, the byte sum of the text operands
-is checked against `max_input_bytes` with checked addition.
+index of the entry; the entries of the table of `session-set` are judged as
+step 3 of [the order of a request](#the-request-and-its-order) states; with
+a nonempty table, the byte sum of the text operands is checked against
+`max_input_bytes` with checked addition.
 
 - **Implemented here.** `check_table`, `check_input_bytes` and
-  `check_byte_sum` in `src/command/operands.rs`.
+  `check_byte_sum` in `src/command/operands.rs`, and `check_set_table` in
+  `src/command/session.rs`.
 - **Evidence.** Negative: `an_unknown_role_is_unsupported_at_its_index`,
   for every operation, and in `src/command/tests.rs`
   `a_role_that_cannot_repeat_is_a_syntax_error_at_its_second_index`,
   `the_byte_sum_of_the_operands_is_checked_against_max_input_bytes` and
   `an_overflowing_byte_sum_is_reported_as_the_u64_bound`. Positive: the
   roles of a signature of those tests that the table takes, repeatable ones
-  more than once, and the byte sum at the limit.
+  more than once, and the byte sum at the limit. Both for the table of
+  `session-set`: `session_set_does_not_depend_on_the_order_of_the_table` in
+  `src/session/tests.rs`.
 
 ### CMD-R04
 
