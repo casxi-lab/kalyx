@@ -515,9 +515,10 @@ The other slots of the group:
   eligible record has a derivative formula valid on its whole real domain,
   and the formula names only eligible records of the same operand, the call
   itself, or an integer power of the operand; a power of another call, such
-  as $\cos(u)^{-2}$ for `tan`, does not count. This slot is a pure static
-  fieldless enumeration carrying no Taylor-model algorithm; it has no release
-  0.3 production caller and is listed as a stage-gate exception in
+  as $\cos(u)^{-2}$ for `tan`, does not count. In this table the formula of
+  each eligible record is a constant times one of these. This slot is a pure
+  static fieldless enumeration carrying no Taylor-model algorithm; it has no
+  release 0.3 production caller and is listed as a stage-gate exception in
   [architecture](../../architecture.md#components), with release 0.6
   numerical quadrature (`nquad`) as its first production caller.
 - **binary64 entry (`FunctionBinary64`).** All 11 of 11 records have a

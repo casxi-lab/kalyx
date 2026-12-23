@@ -14,8 +14,8 @@ filled slot belongs to it, except a label that states nothing about the
 function (`Table.silent`) and the slots that no statement verifies yet
 (`unverifiedSlots`). So the same function gives the set of a changed table, and
 a changed cell that states a false fact cannot leave the set. `falseFacts` holds
-the changes that the statements must reject, one for each registered change of
-the code.
+the changes that the statements must reject, one for each registered mutant of
+the code that changes one value of the items or of the identity list.
 -/
 
 @[expose] public section

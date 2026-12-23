@@ -24,9 +24,10 @@ the points outside the domain. Where a label would hold of a record for want of
 an instance, such as a value on a cut where there is no cut, its meaning asks
 for one.
 
-A label that states nothing (`Table.silent`) means `True` here and is in no
-verified set; `Label.empty`, and the methods of the series at a regular point,
-which no statement verifies yet, mean `False`.
+A label that states nothing (`Table.silent`) is in no verified set. It means
+`True` here, except a quarter-turn table whose four entries are all
+`NoQuarterTurns`, which means `False`. `Label.empty`, and the methods of the
+series at a regular point, which no statement verifies yet, mean `False`.
 -/
 
 @[expose] public section
