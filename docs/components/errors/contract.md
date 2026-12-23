@@ -253,10 +253,10 @@ requirement.
   iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
   bytes) and `VerificationFailure` (a decoded value failed structural or
   certificate verification) are appended ahead of their first producers (see
-  the [table below](#kinds-of-the-earlier-implementation)), of which that of
-  `DimensionMismatch`, controlled iteration, is implemented. `ErrorKind` and
-  `FaultKind` are `#[non_exhaustive]`, so code outside the library matches
-  them with a wildcard arm.
+  the [table below](#kinds-of-the-earlier-implementation)), which are
+  implemented but for that of `StaleEnvironment`. `ErrorKind` and `FaultKind`
+  are `#[non_exhaustive]`, so code outside the library matches them with a
+  wildcard arm.
 - `class()` sorts every kind into one of three classes: `Context` for the
   request failures, which a larger limit, a later deadline or no cancellation
   may lift; `Internal` for `FaultKind::Internal`, a defect of the library; and
@@ -445,8 +445,8 @@ column, for their first producer:
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2 |
 | `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`; no producer implemented yet) | session environment receiver re-validation, 0.3 |
 | `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`) | the check of the positions of an enumeration in controlled iteration, 0.3 (implemented; `src/value/collection/iteration/enumeration.rs::tests::malformed_enumeration_states_are_refused`) |
-| — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`) | the value model (binary64 bit patterns and wire tags), 0.3 |
-| — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`) | value encoding decoding, 0.3 |
+| — (new in kalyx) | `FaultKind::InvalidEncoding`, appended for malformed or non-canonical encoded bytes (class `Input`) | the value model (binary64 bit patterns and wire tags), 0.3 (implemented) |
+| — (new in kalyx) | `FaultKind::VerificationFailure`, appended for decoded values failing structural or certificate verification (class `Input`) | value encoding decoding, 0.3 (implemented) |
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
 | `FactorizationFailure`, `RootIsolationFailure` | `FaultKind::Internal` when a self-check fails; `MathState::NotApplicable` when the method legitimately gives up | polynomial factorization and real root isolation, 0.2 |
 | `InfiniteRoots` | `OutsideDomain`; the shared result type `Completeness` has no variant for "everything" | real root isolation, 0.2 |

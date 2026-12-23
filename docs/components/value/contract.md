@@ -1,10 +1,10 @@
 # Value model and collection values
 
-This contract specifies the planned value model, extensible value-kind
+This contract specifies the value model, extensible value-kind
 registry, erased polynomial wrapper, unified truth system, collection values,
 and controlled iteration for release 0.3 of kalyx. It establishes the normative
 interface shapes, resource accounting rules, key ordering, and requirement
-mapping ahead of the formal specification and implementation modules.
+mapping; the status below states which parts are implemented.
 
 The [architecture](../../architecture.md#later-foundations) places the value
 model (tier A2) and collection values and controlled iteration (tier A3 for the
