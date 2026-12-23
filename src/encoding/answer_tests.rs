@@ -9,7 +9,8 @@ use super::algebra::{FactorizationFields, FractionFields, QuotientFields, Square
 use super::answers::read_fields;
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
 use super::root_lists::{ComplexRootFields, RealRootFields};
-use super::term_tests::{check_round_trip, hex, value_of};
+use super::sets::SetFields;
+use super::term_tests::{check_round_trip, hex, real_root, value_of};
 use super::tests::{
     assert_rejected, assert_same, context_with, decoded, default_context, encoded, exceeded_field,
     fault,
@@ -25,7 +26,8 @@ use crate::command::MultivariatePolynomialAnswer;
 use crate::context::Storage;
 use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::real_roots::{isolate_complex_roots, isolate_real_roots};
+use crate::real_roots::{RealAlgebraic, isolate_complex_roots, isolate_real_roots};
+use crate::real_sets::{Endpoint, RealSet};
 use crate::test_support::Sequence;
 use crate::{Limits, Settled, parse};
 
@@ -170,6 +172,26 @@ fn real_roots(source: &str) -> Value {
     value_of("roots", roots.unwrap())
 }
 
+/// An endpoint at the rational that `source` spells and whether the interval
+/// holds it.
+fn at(source: &str, is_closed: bool) -> (Endpoint, bool) {
+    let context = &mut default_context();
+    let term = parse(source, context).unwrap();
+    let number = RealAlgebraic::from_rational(term.as_number().unwrap(), context);
+    (Endpoint::Finite(number.unwrap()), is_closed)
+}
+
+fn interval(lower: (Endpoint, bool), upper: (Endpoint, bool)) -> RealSet {
+    let context = &mut default_context();
+    RealSet::interval(lower.0, upper.0, lower.1, upper.1, context).unwrap()
+}
+
+fn union(first: &RealSet, second: &RealSet) -> RealSet {
+    first.union(second, &mut default_context()).unwrap()
+}
+
+const ABOVE_ALL: (Endpoint, bool) = (Endpoint::PositiveInfinity, false);
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -226,6 +248,16 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             let roots = isolate_real_roots(&line(), &polynomial, &mut default_context());
             value_of(name, roots.unwrap())
         }
+        "real-set" => {
+            let first = interval(at("0", true), at("1", false));
+            let root = Endpoint::Finite(real_root(&[(3, 1), (0, -20)], 0));
+            let second = interval((root, false), ABOVE_ALL);
+            let set = match reversed {
+                false => union(&first, &second),
+                true => union(&second, &first),
+            };
+            value_of(name, set)
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -256,6 +288,7 @@ pub(super) fn edges() -> Vec<Value> {
         division(&flat("0"), &[]),
         division(&flat("3"), &["x"]),
         real_roots("3"),
+        value_of("real-set", RealSet::empty(&mut default_context()).unwrap()),
     ]
 }
 
@@ -296,6 +329,14 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             division(&dividend, &[divisor.as_str(), "y^2 - 1"])
         }
         "roots" => real_roots(&format!("(x - ({a}))^2*(x^2 - {positive})")),
+        "real-set" => {
+            let first = interval(
+                at(&format!("({a})/2"), b > 0),
+                at(&format!("{a} + {positive} + 4"), c > 0),
+            );
+            let root = Endpoint::Finite(real_root(&[(3, 1), (1, 1), (0, c)], 0));
+            value_of(name, union(&first, &interval((root, b > 0), ABOVE_ALL)))
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -425,6 +466,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
         0x0D => read_fields::<DivisionFields>(payload, context).map(drop),
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
+        0x13 => read_fields::<SetFields>(payload, context).map(drop),
         tag => panic!("the tag {tag:02X} is of another module"),
     }
 }
@@ -535,6 +577,18 @@ fn examples() -> Vec<Example> {
             "01 12 26 FF 01 FF 78 03 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF FF 02 FF 01 FF FF FF \
              01 FF 02 FF 01 FF FF 00 01 FF 01 FF 01 FF",
             None,
+        ),
+        (
+            {
+                let first = interval(at("0", true), at("1", false));
+                value_of(
+                    "real-set",
+                    union(&first, &interval(at("2", false), ABOVE_ALL)),
+                )
+            },
+            "01 13 20 FF 02 FF 02 01 FF FF FF 01 01 FF 01 FF FF 01 01 FF 01 FF FF 01 01 FF 01 FF \
+             FF 01 02 FF 01 FF FF 03",
+            Some((13, 55)),
         ),
     ]
 }
@@ -671,6 +725,18 @@ fn rejected_examples() -> Vec<RejectedExample> {
         (
             "01 12 13 FF 01 FF 78 01 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF 01 FF",
             no_frame,
+            None,
+        ),
+        (
+            "01 13 2B FF 02 FF 02 01 FF FF FF 01 01 FF 01 FF FF 01 01 FF 01 FF FF 02 01 FF 01 FF \
+             FF 01 01 FF 01 FF FF 02 01 FF 01 FF FF 01 02 FF 01 FF FF",
+            defaults,
+            None,
+        ),
+        ("01 13 04 FF 01 FF 03 03", defaults, None),
+        (
+            "01 13 06 FF 02 FF 00 03 00 03",
+            defaults.with_max_nodes(3),
             None,
         ),
     ]
@@ -1394,4 +1460,130 @@ fn a_refined_list_of_real_roots_keeps_its_intervals() {
     assert_ne!(encoded(&refined), encoded(&roots));
     assert_same(&decoded(&encoded(&refined)), &refined);
     check_round_trip(&refined);
+}
+
+// ---------------------------------------------------------------------------
+// Sets and relations
+
+/// A set of these endpoints: a code and, when it is finite, a number.
+fn set_fields(endpoints: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    let mut bytes = uint(endpoints.len() as u64 / 2);
+    for (code, number) in endpoints {
+        bytes.push(*code);
+        bytes.extend(number);
+    }
+    bytes
+}
+
+fn set(endpoints: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    message(&[0x13], &[set_fields(endpoints)])
+}
+
+/// The integer `value` as the number of an endpoint.
+fn integer(value: i64) -> Vec<u8> {
+    match value {
+        0 => number(1, &[], 0),
+        _ => number(1, &[(0, -value)], 0),
+    }
+}
+
+const BELOW: u8 = 0x00;
+const OPEN: u8 = 0x01;
+const CLOSED: u8 = 0x02;
+const ABOVE: u8 = 0x03;
+
+#[test]
+fn sets_at_the_edge_of_their_kind_round_trip() {
+    let context = &mut default_context();
+    let point = |source| interval(at(source, true), at(source, true));
+    let root = real_root(&[(2, 1), (0, -2)], 1);
+    let sets = [
+        (RealSet::empty(context).unwrap(), set(&[])),
+        (
+            RealSet::reals(context).unwrap(),
+            set(&[(BELOW, vec![]), (ABOVE, vec![])]),
+        ),
+        (
+            point("3"),
+            set(&[(CLOSED, integer(3)), (CLOSED, integer(3))]),
+        ),
+        (
+            // Two intervals that leave out only the number 1.
+            union(
+                &interval(at("0", true), at("1", false)),
+                &interval(at("1", false), at("2", true)),
+            ),
+            set(&[
+                (CLOSED, integer(0)),
+                (OPEN, integer(1)),
+                (OPEN, integer(1)),
+                (CLOSED, integer(2)),
+            ]),
+        ),
+        (
+            RealSet::point(root, context).unwrap(),
+            set(&[
+                (CLOSED, number(2, &[(0, -2)], 1)),
+                (CLOSED, number(2, &[(0, -2)], 1)),
+            ]),
+        ),
+    ];
+    for (value, bytes) in sets {
+        let value = value_of("real-set", value);
+        assert_eq!(encoded(&value), bytes);
+        check_round_trip(&value);
+    }
+}
+
+#[test]
+fn intervals_that_are_empty_or_not_separate_are_rejected() {
+    let two = |second, third| set(&[(CLOSED, integer(0)), second, third, (CLOSED, integer(5))]);
+    assert_rejected_last(&[
+        (
+            "an open point",
+            set(&[(OPEN, integer(1)), (OPEN, integer(1))]),
+        ),
+        (
+            "a half-open point",
+            set(&[(CLOSED, integer(1)), (OPEN, integer(1))]),
+        ),
+        (
+            "an interval that ends before it begins",
+            set(&[(CLOSED, integer(2)), (CLOSED, integer(1))]),
+        ),
+        (
+            "two intervals with a common endpoint",
+            two((CLOSED, integer(1)), (CLOSED, integer(1))),
+        ),
+        (
+            "two intervals that touch",
+            two((OPEN, integer(1)), (CLOSED, integer(1))),
+        ),
+        (
+            "two intervals that overlap",
+            two((OPEN, integer(3)), (OPEN, integer(2))),
+        ),
+        (
+            "a root of the reducible polynomial x^2 - 1",
+            set(&[(CLOSED, number(2, &[(0, -1)], 1)), (ABOVE, vec![])]),
+        ),
+        (
+            "the third real root of x^2 - 2",
+            set(&[(CLOSED, number(2, &[(0, -2)], 2)), (ABOVE, vec![])]),
+        ),
+    ]);
+    assert_rejected_while_reading(&[
+        (
+            "an unassigned code",
+            set(&[(0x04, vec![]), (ABOVE, vec![])]),
+        ),
+        (
+            "minus infinity as an upper endpoint",
+            set(&[(BELOW, vec![]), (BELOW, vec![])]),
+        ),
+        (
+            "minus infinity in the second interval",
+            two((OPEN, integer(1)), (BELOW, vec![])),
+        ),
+    ]);
 }

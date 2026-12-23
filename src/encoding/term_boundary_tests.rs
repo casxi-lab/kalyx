@@ -38,6 +38,7 @@ use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::numerical::{Precision, RoundedReal};
 use crate::real_roots::{ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots};
+use crate::real_sets::RealSet;
 use crate::term::{Relation, TermPart};
 use crate::test_support::{Sequence, case};
 use crate::value::{AtomPayload, BaseScalarRing, find_kind};
@@ -554,6 +555,7 @@ fn cost_of_payload(value: &Value) -> Storage {
         of::<MultivariatePolynomialAnswer>(value),
         of::<MultivariateDivision>(value),
         of::<RealRoots>(value),
+        of::<RealSet>(value),
     ];
     costs.into_iter().flatten().next().unwrap()
 }
@@ -863,7 +865,8 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         | "rational-function"
         | "multivariate-polynomial"
         | "multivariate-division"
-        | "roots" => answer_tests::random_value(name, random),
+        | "roots"
+        | "real-set" => answer_tests::random_value(name, random),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
             numeric_tests::random_value(name, random)
         }

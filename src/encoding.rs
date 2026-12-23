@@ -55,6 +55,7 @@ mod polynomials;
 mod reader;
 mod results;
 mod root_lists;
+mod sets;
 #[cfg(test)]
 mod term_boundary_tests;
 #[cfg(test)]
@@ -231,6 +232,7 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x10 => Ok(CoveredKind::Leaf(LeafKind::RealNumber)),
         0x11 => Ok(CoveredKind::Leaf(LeafKind::ComplexNumber)),
         0x12 => Ok(CoveredKind::Answer(AnswerKind::ComplexRoots)),
+        0x13 => Ok(CoveredKind::Answer(AnswerKind::RealSet)),
         0x15 => Ok(CoveredKind::Structured(StructuredKind::NumberField)),
         0x16 => Ok(CoveredKind::Structured(StructuredKind::FieldElement)),
         NUMBER_SHAPE => Ok(CoveredKind::Number),

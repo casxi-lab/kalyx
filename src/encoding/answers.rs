@@ -15,6 +15,7 @@ use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields
 use super::payload::{LEAST_COST, settled};
 use super::reader::Reader;
 use super::root_lists::{ComplexRootFields, RealRootFields};
+use super::sets::SetFields;
 use super::writer::Writer;
 
 /// One of the results of the algebra, the lists of roots, the sets and the
@@ -30,6 +31,7 @@ pub(super) enum AnswerKind {
     Division,
     FlatFactorization,
     ComplexRoots,
+    RealSet,
 }
 
 // ---------------------------------------------------------------------------
@@ -60,6 +62,7 @@ pub(super) fn write_answer(
         AnswerKind::Division => payload_of::<DivisionFields>(value, context),
         AnswerKind::FlatFactorization => payload_of::<FlatFactorFields>(value, context),
         AnswerKind::ComplexRoots => payload_of::<ComplexRootFields>(value, context),
+        AnswerKind::RealSet => payload_of::<SetFields>(value, context),
     }
 }
 
@@ -112,6 +115,7 @@ pub(super) fn read_answer(
             read_value::<FlatFactorFields>(payload, descriptor, context)
         }
         AnswerKind::ComplexRoots => read_value::<ComplexRootFields>(payload, descriptor, context),
+        AnswerKind::RealSet => read_value::<SetFields>(payload, descriptor, context),
     }
 }
 
