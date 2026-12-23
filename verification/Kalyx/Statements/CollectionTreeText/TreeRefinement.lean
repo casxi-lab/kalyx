@@ -10,21 +10,27 @@ each, as extracted into `KalyxGen.CollectionTreeText`, returns normally with the
 whole result of the function of the same name in `Kalyx.Spec.Value.TreeText`, the
 error and the context after a failed charge included.
 
-## A failed charge stops the function
+## No work before its charge
 
 The premises on comparing and copying say that they always return, so the result
 alone does not show whether a function charges before it compares or copies. Other
-clauses show it: if a charge fails, the function returns that error and the context
-after it. They take no premise on comparing or copying, so they say it whatever that
-work does, and a function that does the work first does not meet them. They speak of
-each function from its start, and of its loop from every state, so of every step and
-not only of the first. The definitions `CopyKeysStops`, `CopyItemsLoopStops` and
-`EqualWalkLoopStops` hold the clauses about loops and are parts of the registered
-statements.
+clauses show it. They take no premise on comparing or copying, so they hold whatever
+that work does, and a function that does the work first does not meet them:
 
-These clauses fix what a step does up to a charge that fails. What it does once its
-last charge has succeeded is fixed by the result alone: a step that then also read
-the entry after it, whose charge is still to come, would meet every statement.
+- If a charge fails, the function returns that error and the context after it. This
+  is said of each function that charges from its start, and of its loop from every
+  state, so of every step and not only of the first. The definitions
+  `CopyKeysStops`, `CopyItemsLoopStops` and `EqualWalkLoopStops` hold clauses of this
+  kind and are parts of the registered statements.
+- Where a function charges nothing itself, all that it does is said: `same_keys` on
+  lists of different lengths returns `false`, and `equal_items` only compares the
+  numbers of entries and calls `equal_walk`.
+
+What follows the last charge that a step makes itself, once it has succeeded, until
+the next step begins or the function returns, is fixed by the result alone. A string
+or a key that is read or copied there without a charge does not show, whether it
+belongs to the next step, to a pair that need not be compared, or to the entries of
+the step itself, a second time.
 -/
 
 @[expose] public section
@@ -118,18 +124,20 @@ def CompareKeysRefines : Prop :=
       KeyImplements alloc.string.String.Insts.KalyxValueCollectionKeyKey
         stringKeyLen compareString keys)
 
-/-- `same_keys` in three clauses.
+/-- `same_keys` in four clauses.
 1. On two lists of the same length, if `compare_keys` fails on the first pair of keys,
    it returns that error and the context after it. This takes no premise, and by the
    first clause of `CompareKeysRefines` a failed charge ends `compare_keys` before
    `order` is called. So one that compares two keys before it charges for them is
    rejected, whatever `order` does.
 2. The same holds of its loop at every position, so of every pair of keys.
-3. It returns normally with the whole result of `sameKeys`, a failed charge included;
-   key lists of different lengths differ without a charge. When keys compare equal
-   exactly if they have the same image under `of`, the answer `true` means that the
-   two lists have the same images, entry by entry. This rejects a comparison that
-   stops at the first pair of equal keys and answers `true`. -/
+3. On two lists of different lengths it returns `false` and the context as it was.
+   This takes no premise either, so one that compares two keys there, where nothing
+   is charged, is rejected.
+4. It returns normally with the whole result of `sameKeys`, a failed charge included.
+   When keys compare equal exactly if they have the same image under `of`, the answer
+   `true` means that the two lists have the same images, entry by entry. This rejects
+   a comparison that stops at the first pair of equal keys and answers `true`. -/
 def SameKeysRefines : Prop :=
   (forall (K : Type) (inst : CodeKey K) (a b : Slice K) (x y : K) (xs ys : List K)
       (c c1 : Ctx) (e : Err),
@@ -141,6 +149,9 @@ def SameKeysRefines : Prop :=
     a.val[index.val]? = some x -> b.val[index.val]? = some y ->
     value.collection.tree.compare_keys inst x y c = ok (.Err e, c1) ->
       value.collection.tree.same_keys_walk_loop inst a b c index = ok (.Err e, c1)) /\
+  (forall (K : Type) (inst : CodeKey K) (a b : Slice K) (c : Ctx),
+    Not (a.val.length = b.val.length) ->
+      value.collection.tree.same_keys inst a b c = ok (.Ok false, c)) /\
   (forall (S E : Type) (M : ChargeModel S E) (R : Reading S E), ChargeRefines chargeFn M R ->
     forall (K : Type) (inst : CodeKey K) (keyLen : K -> Nat) (keyCmp : K -> K -> Ordering)
       (a b : Slice K), KeyImplements inst keyLen keyCmp (a.val ++ b.val) ->
@@ -208,8 +219,11 @@ when `dup` changes nothing, needs a third fact: that `copyItems` of the
 specification returns its input. `TreeTraversalAndKeyCompare` says so for
 `workChargeModel` only, and no registered statement says it for every `M`.
 
-No clause says that the keys of a container are copied before its entries: every
-charge is of one unit and the copies are the same, so the result does not show it. -/
+One that copied the entries of a container before it called `copy_keys` would not meet
+the third clause. Other orders of copying do not show, since every charge is of one
+unit and the copies are the same: charging for all keys, then copying the entries and
+then the keys, or copying a container of atoms and strings from its end and reversing
+the copies. -/
 def CopyItemsRefines : Prop :=
   CopyKeysStops /\
   (PopsLast popFn ->
@@ -308,13 +322,22 @@ def EqualWalkRefines : Prop :=
                 Gives R truthOf (value.collection.tree.equal_walk inst left right c)
                   (equalWalk M same mapKeyLen (treesOf z left.val) (treesOf z right.val) .true s))
 
-/-- `equal_items` returns normally with the whole result of `equalItems`, a failed
-charge or a failed comparison of two atoms included, also on slices with different
-numbers of entries, which differ without a charge. It rejects one that charges before
-it compares the numbers of entries. Then it calls `equal_walk`, whose statement says
-that a failed charge stops the walk. -/
+/-- `equal_items` in two clauses.
+1. Without any premise, it is `equal_walk` on two slices with the same number of
+   entries, and on others it returns `False` and the context as it was. So what the
+   first three clauses of `EqualWalkRefines` say of a charge that fails holds of it as
+   well, and one that compares two strings before it calls `equal_walk`, or where the
+   numbers of entries differ, is rejected.
+2. It returns normally with the whole result of `equalItems`, a failed charge or a
+   failed comparison of two atoms included. It rejects one that charges before it
+   compares the numbers of entries. -/
 def EqualItemsRefines : Prop :=
-  PopsLast popFn -> StringLen lenFn -> StringEq eqFn -> StringCmp cmpFn ->
+  (forall (A : Type) (inst : CodeAtom A) (left right : Slice (CodeTree A)) (c : Ctx),
+    value.collection.tree.equal_items inst left right c =
+      if left.val.length = right.val.length
+      then value.collection.tree.equal_walk inst left right c
+      else ok (.Ok .False, c)) /\
+  (PopsLast popFn -> StringLen lenFn -> StringEq eqFn -> StringCmp cmpFn ->
     forall (S E : Type) (M : ChargeModel S E) (R : Reading S E), ChargeRefines chargeFn M R ->
       forall (z : number.Integer -> Int) (mapKeyLen : MapKey -> Nat),
         MapKeyCompares keyBytesFn keyOrderFn z mapKeyLen ->
@@ -325,7 +348,7 @@ def EqualItemsRefines : Prop :=
             StringsFit (treesOf z left.val) -> StringsFit (treesOf z right.val) ->
             forall (c : Ctx) (s : S), R.sees c s ->
               Gives R truthOf (value.collection.tree.equal_items inst left right c)
-                (equalItems M same mapKeyLen (treesOf z left.val) (treesOf z right.val) s)
+                (equalItems M same mapKeyLen (treesOf z left.val) (treesOf z right.val) s))
 
 end Kalyx.Statements.CollectionTreeText
 
