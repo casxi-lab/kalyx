@@ -67,10 +67,12 @@ def ExcludedDegree (d : ℂ) : Prop :=
     ∃ id, (Constant.complex id).Valid ∧ (Constant.complex id).hasClosedForm = false ∧
       id.NamesComplex d
 
-/-- The listed exact arguments are outside the domain; for `NoPoints` every
-operand is inside it. `ExcludedDegrees` speaks of the second argument. -/
+/-- The listed exact arguments are outside the domain; for `NoPoints` the
+record has a value at all arguments of the right number, so `rootn`, which has
+none at the degree 0, is not one of them. `ExcludedDegrees` speaks of the
+second argument. -/
 def UndefinedPoints.Holds (key : Key) : UndefinedPoints → Prop
-  | .noPoints => key.Every fun f => ∀ u, (f u).isSome
+  | .noPoints => ∀ args, args.length = (record key).arity → (value key args).isSome
   | .oddHalfPiMultiples => key.Every fun f => ∀ m : ℤ, f ((2 * m + 1) * (Real.pi / 2)) = none
   | .beyondOneOrImaginary => key.Every fun f =>
     (∀ q : ℚ, 1 < |q| → f q = none) ∧ ∀ c : ℚ, c ≠ 0 → f (c * I) = none
@@ -122,7 +124,8 @@ def CutValue.Holds (key : Key) (x : CutValue) : Prop :=
   if x = .noCut then key.Every fun f => jumps f = ∅
   else
     key.HasJump ∧ ∀ n, 1 ≤ n → ∀ u ∈ jumps (key.fn n), ∃ v,
-      x.formula (key.degree n) u = some v ∧ key.fn n u = some v ∧ TendsWithin (key.fn n) upperSide u v
+      x.formula (key.degree n) u = some v ∧ key.fn n u = some v ∧
+        TendsWithin (key.fn n) upperSide u v
 
 /-- The values of the principal branch, for a root of the degree `d`. The set
 of `SingleValued` is not read. -/
