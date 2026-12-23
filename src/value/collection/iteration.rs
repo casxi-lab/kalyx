@@ -9,7 +9,8 @@
 //!
 //! Every constructor computes the cost of its result first, checks it against
 //! the limits of the context, charges it, and only then allocates the result.
-//! It computes no element.
+//! It computes no element. The elements come from the steps in `driver`, and the
+//! positions of an enumeration from `enumeration`.
 //!
 //! An iterator can hold iterators, in its stages and in the values that these
 //! retain, so its equality and its release walk what it holds with one explicit
@@ -64,19 +65,23 @@ pub enum IteratorForecast {
 /// An iterator is immutable. It is made by one of its checked constructors and
 /// becomes a value by [`Value::from_iterator`]. Its storage cost counts
 /// everything that it retains, such as the whole list that it goes through, and
-/// a copy takes constant time and shares it. The operations that yield the
-/// elements are not implemented yet.
+/// a copy takes constant time and shares it. [`step`](Self::step) yields one
+/// element after another, and [`materialize`](Self::materialize) all of them.
 ///
 /// ```
 /// use kalyx::context::CancelFlag;
 /// use kalyx::number::Integer;
 /// use kalyx::value::{IteratorForecast, IteratorValue, Value};
-/// use kalyx::{Context, Limits};
+/// use kalyx::{Context, Limits, Settled};
 ///
 /// let mut context = Context::new(Limits::new(), CancelFlag::new());
 /// let integer = |n: i64| Integer::from(n);
 /// let range = IteratorValue::range(integer(0), integer(5), integer(2), &mut context)?;
 /// assert_eq!(range.forecast(), &IteratorForecast::Exact(integer(3)));
+/// let Settled::Value(list) = range.materialize(&mut context)? else {
+///     return Ok(());
+/// };
+/// assert_eq!(list.display(&mut context)?, "list(0, 2, 4)");
 /// let value = Value::from_iterator(range, &mut context)?;
 /// assert_eq!(
 ///     value.display(&mut context)?,

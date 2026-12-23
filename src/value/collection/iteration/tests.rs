@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::driver::{Calls, Cursor, Poll, with_calls};
-use super::enumeration::EnumerationKind;
+use super::enumeration::{EnumerationKind, advance};
 use super::graph::{check_depth, with_work_peak};
 use super::{
     IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue, Node, Stage, admit_stage, grow,
@@ -1595,6 +1595,34 @@ fn doubling_the_steps_multiplies_the_cost_calls_by_at_most_two_and_a_half() {
         step(&elements(&truths(length)), &mut context).unwrap();
         let work = 1 + 2 + (1 + 2 + (1 + 1)) + 1 + (1 + 16 + 2);
         assert_eq!(context.work_used(), work, "{length}");
+    }
+}
+
+/// The charges of the worst move of `k` positions below `n`: all but the first
+/// have no next value, so each place is searched, and then the first one moves
+/// and all others are chosen again.
+fn worst_move(n: usize, k: usize) -> u64 {
+    let readings = Arc::new(AtomicU64::new(0));
+    let probe = Box::new(CancelAt {
+        readings: Arc::clone(&readings),
+        at: u64::MAX,
+    });
+    let mut context = Context::with_observers(roomy(), Box::new(Ticks(0)), probe);
+    let mut positions: Vec<usize> = (n - k + 1..n).chain([0]).rev().collect();
+    let kind = EnumerationKind::Permutation;
+    assert!(advance(kind, &[n], k, &mut positions, &mut context).unwrap());
+    assert_eq!(positions[0], 1);
+    readings.load(Ordering::Relaxed)
+}
+
+/// The numbers come from a separate model of the algorithm.
+#[test]
+fn the_work_of_a_permutation_step_is_cubic_in_its_positions_only() {
+    let whole = [16, 32, 64].map(|n| worst_move(n, n));
+    assert_eq!(whole, [1_923, 13_059, 95_747]);
+    assert!(whole[1] <= 8 * whole[0] && whole[2] <= 8 * whole[1]);
+    for n in [256, 512, 1_024] {
+        assert_eq!(worst_move(n, 8), 323, "{n}");
     }
 }
 
