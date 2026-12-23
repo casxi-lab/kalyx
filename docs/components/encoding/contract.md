@@ -1538,17 +1538,37 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   - **Results of the algebra, roots, sets and relations.** Reading them charges, next
     to the reduction of each fraction, one unit per variable of the ring for each term
     of a polynomial in several variables, and the comparisons of the endpoints of
-    `roots`. Validating builds the ring and then each polynomial, with the charges of
-    their constructors and one unit per term, and computes the
+    `roots`. Validating builds the ring, except for `root-count`, `real-set` and
+    `relation`, and then, except for `complex-roots`, each polynomial, with the charges
+    of their constructors: a polynomial in one variable takes one unit per term and one
+    for the result, and one in several variables is sorted again. It then computes the
     [conditions](#conditions-of-the-algebra-roots-and-sets) in their order, with the
-    charges of the products, common factors, factorizations, Sturm sequences,
-    isolations and comparisons of the library. Added to these are, for a
-    `rational-function`, one unit for each common factor of the denominator and a
-    condition that is looked for; for `roots`, one unit for each entry from the first
-    one of a polynomial on, for each different polynomial; and for `complex-roots` one
-    unit for each comparison of two polynomials of the list and one for each pair of
-    terms that it compares. The endpoints of a set and the residual of a `relation`
-    charge as an algebraic number and as a term do.
+    charges of the operations of the library: the products, divisions, remainders and
+    derivatives of polynomials, their common factors, factorizations and comparisons,
+    and the Sturm sequences and the evaluations at a rational. These kinds add to them:
+    - A `rational-function` adds one unit for each common factor of the denominator and
+      a condition that is looked for.
+    - `roots` adds one unit for each entry from the first one of a polynomial on, for
+      each different polynomial, and one for each pair of terms when it compares their
+      polynomials. For each rational root $r$ that the least common multiple does not
+      have yet, it adds the negation of $r$, unless it is 0, and the construction of
+      $x - r$.
+    - `complex-roots` first compares the polynomials of the entries, for one unit for
+      each comparison of two and one for each pair of terms that it compares. When the
+      number of entries is not the sum of the degrees, it ends there and builds no
+      polynomial. Otherwise it builds the different polynomials one after the other; it
+      factors each of degree at least 2, and compares each with those already built to
+      sort it among them. The roots are then isolated, separated, sorted and checked
+      with the charges that `isolate_complex_roots` makes after its factorization.
+    - Last, `complex-roots` compares the list with the fields that were read. Taking the
+      polynomial out of each root charges one unit per term for an irrational root and
+      one for the negation of a rational one, and none for 0. The index of a real
+      irrational root is counted by comparing its polynomial with those of all entries
+      before it. Then the polynomial of each entry, up to the first one that differs, is
+      compared with the one that was read. These comparisons charge as the first ones.
+    - The endpoints of a set charge as an algebraic number does, and their comparisons
+      are added. A `relation` charges for its two sets, for its residual as a term does,
+      and for the difference of the solutions and the domain.
   - **Minimal polynomials.** The minimal polynomial of a number field, and that of an
     algebraic number or constant when its degree is at least 2, is built before it is
     factored: two units for its ring, one per term with the leading one, and one for

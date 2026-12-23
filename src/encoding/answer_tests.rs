@@ -961,6 +961,101 @@ fn a_reserved_name_is_rejected_before_anything_is_factored() {
     }
 }
 
+/// Each field breaks its condition and, with its cost, exceeds a limit. The
+/// limit is the cost of the fields before it, or the little more that their
+/// counts need. The second input of a row meets the condition, so it exceeds the
+/// limit there.
+#[test]
+fn a_condition_is_checked_before_the_cost_of_its_field() {
+    let nodes = |limit| (Limits::new().with_max_nodes(limit), LimitField::Nodes);
+    let bytes = |limit| {
+        let limits = Limits::new().with_max_storage_bytes(limit);
+        (limits, LimitField::StorageBytes)
+    };
+    let squarefree = |power| factor_list(0x03, 1, &[(1, X), (power, X_PLUS_1)]);
+    let factor = |pairs| factor_list(0x07, 1, &[(1, pairs)]);
+    let fractions = |power| fraction_list(&[(1, ONE, X), (power, ONE, X)], &[]);
+    let after_zero = |lower| real_list(&[(1, "0", "0", &[]), (1, lower, "2", X2_MINUS_2)]);
+    let root = |upper, polynomial| real_list(&[(1, "1", upper, polynomial)]);
+    let count = |distinct, total| message(&[0x05], &[uint(distinct), uint(total)]);
+    let plane = |terms| flat_message(&["x", "y"], terms);
+    let flat_factor = |terms| flat_factor_list(1, &[(1, terms)]);
+    let inputs = [
+        (
+            "a multiplicity that does not ascend",
+            nodes(5),
+            squarefree(1),
+            squarefree(2),
+        ),
+        ("the power 0", nodes(6), fractions(0), fractions(2)),
+        (
+            "a root that is not above the one before",
+            nodes(5),
+            after_zero("0"),
+            after_zero("1"),
+        ),
+        (
+            "an upper endpoint below the lower one",
+            nodes(3),
+            root("0", X2_MINUS_2),
+            root("2", X2_MINUS_2),
+        ),
+        (
+            "a defining polynomial of degree 1",
+            nodes(6),
+            root("2", &[(0, -2), (1, 1)]),
+            root("2", X2_MINUS_2),
+        ),
+        (
+            "a defining polynomial that is not monic",
+            nodes(6),
+            root("2", &[(0, -2), (2, 2)]),
+            root("2", X2_MINUS_2),
+        ),
+        ("the factor 0", nodes(2), factor(&[]), factor(X)),
+        (
+            "more roots than multiplicities",
+            bytes(8),
+            count(2, 1),
+            count(1, 1),
+        ),
+        (
+            "monomials that do not ascend",
+            nodes(6),
+            plane(&[(&[(0, 1)], 1), (&[(1, 1)], 1)]),
+            plane(&[(&[(1, 1)], 1), (&[(0, 1)], 1)]),
+        ),
+        (
+            "a factor in several variables that is not monic",
+            nodes(6),
+            flat_factor(&[(&[(0, 1)], 2)]),
+            flat_factor(FLAT_X),
+        ),
+        (
+            "the factor 1 in several variables",
+            bytes(12),
+            flat_factor(&[(&[], 1)]),
+            flat_factor(FLAT_X),
+        ),
+        (
+            "the factor 0 in several variables",
+            nodes(4),
+            flat_factor(&[]),
+            flat_factor(FLAT_X),
+        ),
+    ];
+    for (reason, (limits, field), rejected, admitted) in inputs {
+        let result = decode_value(&rejected, &mut context_with(limits));
+        assert_eq!(fault(result), FaultKind::InvalidEncoding, "{reason}");
+        let result = read_only(&admitted, &mut context_with(limits));
+        assert_eq!(exceeded_field(result), field, "{reason}");
+        assert!(
+            read_only(&admitted, &mut default_context()).is_ok(),
+            "{reason}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Lists of complex roots
 
@@ -1048,7 +1143,7 @@ fn a_list_with_real_and_other_roots_of_several_polynomials_round_trips() {
 }
 
 #[test]
-fn a_list_of_equal_real_parts_costs_the_same_on_both_sides_of_the_integer_limit() {
+fn comparing_real_parts_costs_the_same_on_both_sides_of_the_integer_limit() {
     let bytes = encoded(&complex_roots("(x^2 - 1000)*(x^2 + 1000)"));
     let outcomes = [95, 96, 4096].map(|bits| {
         let context = &mut context_with(Limits::new().with_max_integer_bits(bits));
@@ -1536,6 +1631,7 @@ fn real_list(entries: &[(u64, &str, &str, Pairs<'_>)]) -> Vec<u8> {
     message(&[0x04], &fields)
 }
 
+const X2_MINUS_1: &[(u64, i64)] = &[(0, -1), (2, 1)];
 const X2_MINUS_2: &[(u64, i64)] = &[(0, -2), (2, 1)];
 const X2_MINUS_3: &[(u64, i64)] = &[(0, -3), (2, 1)];
 
@@ -1544,6 +1640,8 @@ fn intervals_that_are_not_those_of_a_complete_list_are_rejected() {
     let both =
         |lower, upper| real_list(&[(1, "-3", "-1", X2_MINUS_2), (1, lower, upper, X2_MINUS_2)]);
     assert_accepted(&both("1", "3"));
+    let within = [(1, "-2", "-1/2", X2_MINUS_1), (1, "1/2", "2", X2_MINUS_1)];
+    assert_accepted(&real_list(&within));
     assert_rejected_last(&[
         ("an interval without a root", both("2", "3")),
         (
@@ -1551,8 +1649,12 @@ fn intervals_that_are_not_those_of_a_complete_list_are_rejected() {
             real_list(&[(1, "-2", "2", X2_MINUS_2)]),
         ),
         (
-            "an endpoint that is a root",
-            real_list(&[(1, "0", "1", &[(0, -1), (2, 1)])]),
+            "an upper endpoint that is a root",
+            real_list(&[(1, "-2", "-1/2", X2_MINUS_1), (1, "1/2", "1", X2_MINUS_1)]),
+        ),
+        (
+            "a lower endpoint that is a root",
+            real_list(&[(1, "-1", "0", X2_MINUS_1), (1, "1/2", "2", X2_MINUS_1)]),
         ),
         ("a repeated factor", real_list(&[(1, "-1", "1", &[(2, 1)])])),
         ("a root missing", real_list(&[(1, "-3", "-1", X2_MINUS_2)])),
@@ -1713,8 +1815,12 @@ fn intervals_that_are_empty_or_not_separate_are_rejected() {
             set(&[(OPEN, integer(1)), (OPEN, integer(1))]),
         ),
         (
-            "a half-open point",
+            "a point that is only the lower endpoint",
             set(&[(CLOSED, integer(1)), (OPEN, integer(1))]),
+        ),
+        (
+            "a point that is only the upper endpoint",
+            set(&[(OPEN, integer(1)), (CLOSED, integer(1))]),
         ),
         (
             "an interval that ends before it begins",
@@ -1725,7 +1831,11 @@ fn intervals_that_are_empty_or_not_separate_are_rejected() {
             two((CLOSED, integer(1)), (CLOSED, integer(1))),
         ),
         (
-            "two intervals that touch",
+            "an interval that touches a closed one from above",
+            two((CLOSED, integer(1)), (OPEN, integer(1))),
+        ),
+        (
+            "a closed interval that touches the one before",
             two((OPEN, integer(1)), (CLOSED, integer(1))),
         ),
         (
@@ -1761,6 +1871,9 @@ fn intervals_that_are_empty_or_not_separate_are_rejected() {
 const RESIDUAL: &str = "22 02 04 1C 03 FF 73 69 6E 01 FF 1B 01 FF 78 17 00 FF 01 FF";
 const DOUBLE_NEGATION: &str =
     "22 05 22 05 22 02 04 1C 03 FF 73 69 6E 01 FF 1B 01 FF 78 17 00 FF 01 FF";
+/// The condition `x + y > 0`, whose validation needs the exponent 1.
+const LINEAR_RESIDUAL: &str = "22 02 04 21 00 FF 01 FF 02 FF 00 01 FF 01 FF 00 01 FF 01 FF \
+     1B 01 FF 78 1B 01 FF 79 17 00 FF 01 FF";
 
 /// A relation in `x` over all reals with this completeness, these solutions and
 /// the nodes of this residual.
@@ -1814,6 +1927,13 @@ fn the_completeness_of_a_relation_agrees_with_its_fields() {
         ),
     ]);
     assert_rejected(&relation(0x33, &positive, None), FaultKind::InvalidEncoding);
+    // The completeness is judged last, after every limit of validating the rest.
+    assert_accepted(&relation(partial, &[], Some(LINEAR_RESIDUAL)));
+    let solved = relation(complete, &[], Some(LINEAR_RESIDUAL));
+    assert_rejected_last(&[("a complete solution with a residual", solved.clone())]);
+    let no_exponent = Limits::new().with_max_exponent(0);
+    let result = decode_value(&solved, &mut context_with(no_exponent));
+    assert_eq!(exceeded_field(result), LimitField::Exponent);
 }
 
 #[test]
