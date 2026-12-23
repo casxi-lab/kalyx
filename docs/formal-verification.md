@@ -878,9 +878,9 @@ states. Two of the design rules are met as follows:
   states, and a proof of it will need models of `Vec` and `Box`.
 - **Rule 8, no interior mutability.** The `AtomicBool` of the cancellation
   flag `CancelFlag` is the only atomic or cell type in the non-test code of
-  the library. It lies in the observer adapter `src/context/observer.rs`,
-  which is not in the module list and which the extraction is to cut; the
-  `subset` step checks that the files of the module list use none.
+  the library. It lies in `src/context/defaults.rs`, which holds the default
+  clock and probe, is not in the module list, and is reached by no proof
+  target; the `subset` step checks that the files of the module list use none.
 
 ## Limitations
 

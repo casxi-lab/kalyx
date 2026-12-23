@@ -2035,10 +2035,12 @@ states.
   `CancelProbe::is_cancelled()` is polled first at every charge. Both traits
   keep a `fork()` method for later sub-budgets. The defaults are
   `MonotonicClock`, based on `std::time::Instant`, and `CancelFlag`, based on
-  `Arc<AtomicBool>`, held in an opaque `Observer` adapter. Tests use only a
-  fake clock and a fake probe; there are no test hooks inside charging. If the
-  proof tools cannot translate the boxed adapter, the context becomes generic
-  over its observer, and these rules stay the same.
+  `Arc<AtomicBool>`. The context holds the clock and the probe in an opaque
+  `Observer` adapter, each behind a handle that wraps the boxed trait object,
+  so that a proof target can cut the handles alone. Tests use only a fake clock
+  and a fake probe; there are no test hooks inside charging. If the proof tools
+  cannot translate the adapter with its handles cut, the context becomes
+  generic over its observer, and these rules stay the same.
 - **Bounded output.** `charge_output(bytes)` first checks the request's
   cumulative `max_output_bytes`, then charges one work unit per byte. A
   caller writes bytes only after all their charges succeed, so there is no

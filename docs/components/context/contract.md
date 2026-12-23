@@ -10,10 +10,11 @@ the request, the `Context` that every stage of the request charges, how a
 charge observes cancellation and the deadline, how output is bounded, and
 how the costs of open frames and reserved temporaries are kept within the
 limits. It applies to the module `src/context.rs` with its submodules
-`src/context/limits.rs`, `src/context/storage.rs` and
-`src/context/observer.rs`, and to every function of the library that takes a
-context. The [architecture](../../architecture.md#context-api) places the
-component among the foundations, and the
+`src/context/limits.rs`, `src/context/storage.rs`, `src/context/observer.rs`,
+`src/context/handle.rs` and `src/context/defaults.rs`, and to every function
+of the library that takes a context. The
+[architecture](../../architecture.md#context-api) places the component among
+the foundations, and the
 [public API conventions](../../conventions/public-api.md) state the rules that
 every public interface follows; conventions
 [1](../../conventions/public-api.md#1-request-context-last),
@@ -85,8 +86,9 @@ the smaller of the field and the width, and an excess names the field with
 that effective value as `allowed`, as the
 [errors](../errors/contract.md#bounds-set-by-a-machine-width) state, while
 `Nodes` and `StorageBytes` keep the exact retained totals of
-`check_bound_at`; and the `Observer` adapter that holds the clock and the
-probe.
+`check_bound_at`; and the `Observer` adapter, which holds the clock and the
+probe behind the handles `ClockHandle` and `ProbeHandle`, each of which wraps
+one boxed trait object and forwards one call.
 
 Every charge point and check returns `Result<_>` with the library's `Error`.
 A request failure is built only here, through the crate-internal constructors
@@ -434,8 +436,9 @@ of the error does not name it.
   release never calls, for the sub-budgets of a later release.
 - The defaults are `MonotonicClock`, based on `std::time::Instant` and
   measured from its creation, and `CancelFlag`, a shared `Arc<AtomicBool>`.
-  The context holds the clock and the probe in an opaque adapter, the only
-  place with shared state.
+  The context holds the clock and the probe in an opaque adapter, each behind
+  a handle of `src/context/handle.rs`; the only shared state of the component
+  is that flag, in `src/context/defaults.rs`.
 - `with_deadline(at)` takes a reading of the context's own clock;
   `with_timeout(nanos)` reads the clock once and sets the deadline `nanos`
   later, stopping at `u64::MAX`. `with_deadline` and `Clock::now` do not
@@ -651,20 +654,22 @@ The core uses `match` instead of combinators with closures and instead of
 `if let`, no iterators and no closures, each index loop in a helper of its
 own, checks before the first write, no mutable borrow of the frame table
 across a write to another field, and no interior mutability, which only the
-observer adapter in `src/context/observer.rs` has. Three parts do not follow
+default flag in `src/context/defaults.rs` has. Three parts do not follow
 the subset's design rules and are left for the upgrade to tier A3: the frame
 table allocates at run time (a `Box<Vec<..>>`), which needs proof models of
 `Vec` and `Box`; every failure allocates, since the errors component builds
 each request failure with an owned message and `check_parameter` copies the
 parameter name into a `String`, which needs a model of `String`; and the
-clock and the probe are boxed trait objects in the adapter, which the
-extraction is to cut. None of this code has been extracted: no proof target
-is registered for it yet.
+clock and the probe are boxed trait objects, which the `Observer` of
+`src/context/observer.rs` holds behind the handles of `src/context/handle.rs`;
+the extraction is to cut the handles, not the `Observer`. No proof target is
+registered for this code yet.
 
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
 `cargo xtask formal check` inventories, holds the accounting core; the limits,
-the storage and the observer adapter below `src/context/` are not listed:
+the storage, the observer adapter, the handles and the default clock and flag
+below `src/context/` are not listed:
 
 ```paths
 src/context.rs

@@ -31,6 +31,8 @@
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 
+mod defaults;
+mod handle;
 mod limits;
 mod observer;
 mod storage;
@@ -39,8 +41,9 @@ mod tests;
 
 use std::fmt;
 
+pub use defaults::{CancelFlag, MonotonicClock};
 pub use limits::Limits;
-pub use observer::{CancelFlag, CancelProbe, Clock, MonotonicClock};
+pub use observer::{CancelProbe, Clock};
 pub use storage::{Storage, StorageCost};
 
 use crate::{Error, LimitAmount, LimitExceeded, LimitField, LimitId, LimitScope, Result, Span};
