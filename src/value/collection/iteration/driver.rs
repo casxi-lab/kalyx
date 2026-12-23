@@ -214,7 +214,7 @@ impl Hold {
 
 impl Cursor {
     /// The cursor at the root of `iterator`, which it shares.
-    fn new(iterator: &IteratorValue) -> Self {
+    pub(super) fn new(iterator: &IteratorValue) -> Self {
         Self {
             flow: Flow::Down(Rc::clone(&iterator.root)),
             path: Vec::new(),
@@ -229,7 +229,7 @@ impl Cursor {
     }
 
     /// The iterator after the last complete step.
-    fn finish(self) -> IteratorValue {
+    pub(super) fn finish(self) -> IteratorValue {
         match self.flow {
             Flow::Down(root) | Flow::Up(root, _) => IteratorValue { root },
         }
@@ -237,7 +237,7 @@ impl Cursor {
 
     /// Makes the next step. It reserves the iterator itself and gives that up
     /// before it returns; after an error the caller returns to its own mark.
-    fn poll(mut self, context: &mut Context) -> Result<(Self, Poll)> {
+    pub(super) fn poll(mut self, context: &mut Context) -> Result<(Self, Poll)> {
         let mut hold = Hold::new(self.total, context)?;
         loop {
             context.charge(1)?;
