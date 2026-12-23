@@ -48,6 +48,44 @@ public theorem rd_zero (F : Format) :
   simp only [Format.round, ite_true, Fp.toEReal, Option.some.injEq, EReal.coe_zero] at h
   exact And.intro h.1.symm h.2.symm
 
+public theorem rd_mono (F : Format) : Monotone (XInterval.rd F F.directed) := by
+  intro u v h
+  by_cases h1 : v = Top.top
+  . rw [h1, (rd_special F F.directed).1]
+    exact le_top
+  induction u using EReal.rec with
+  | bot => rw [(rd_special F F.directed).2.1]; exact bot_le
+  | top => exact absurd (top_le_iff.1 h) h1
+  | coe x =>
+    induction v using EReal.rec with
+    | bot => simp at h
+    | top => exact absurd rfl h1
+    | coe y =>
+      by_cases h2 : x < -F.maxFinite
+      . simp [XInterval.rd, h2]
+      . have h3 := EReal.coe_le_coe_iff.1 h
+        rw [rd_coe (not_lt.1 h2), rd_coe ((not_lt.1 h2).trans h3)]
+        exact EReal.coe_le_coe_iff.2 (down_mono F (not_lt.1 h2) h3)
+
+public theorem ru_mono (F : Format) : Monotone (XInterval.ru F F.directed) := by
+  intro u v h
+  by_cases h1 : u = Bot.bot
+  . rw [h1, (rd_special F F.directed).2.2.2]
+    exact bot_le
+  induction v using EReal.rec with
+  | top => rw [(rd_special F F.directed).2.2.1]; exact le_top
+  | bot => exact absurd (le_bot_iff.1 h) h1
+  | coe y =>
+    induction u using EReal.rec with
+    | top => simp at h
+    | bot => exact absurd rfl h1
+    | coe x =>
+      by_cases h2 : F.maxFinite < y
+      . simp [XInterval.ru, h2]
+      . have h3 := EReal.coe_le_coe_iff.1 h
+        rw [ru_coe (h3.trans (not_lt.1 h2)), ru_coe (not_lt.1 h2)]
+        exact EReal.coe_le_coe_iff.2 (up_mono F (not_lt.1 h2) h3)
+
 /-- An exact result in the extended reals, delivered with a directed rounding,
 reads as its outward rounding. -/
 private def Delivers (F : Format) (op : Mode -> Fp F) (u : EReal) : Prop :=
