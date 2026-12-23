@@ -1164,7 +1164,7 @@
       "name": "Kalyx.Statements.Value.UnifiedLimitsAdmission",
       "theorem": "Kalyx.Proofs.Value.Cost.unifiedLimitsAdmission",
       "module": "Kalyx.Proofs.Value.Cost",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Value.TextScanAndSliceBounds",
