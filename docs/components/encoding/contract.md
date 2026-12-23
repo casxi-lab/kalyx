@@ -1524,7 +1524,8 @@ Part 1 registers 15 statements in `verification/statements.json` under the
 ### Registered Part 2 statements
 
 Part 2 registers 12 statements in `verification/statements.json` under the same lane.
-All 12 are planned. Like those of Part 1 they hold for every
+Nine are proved; `CompositeCostAgreement`, `IteratorCanonicalStages` and
+`IteratorResumption` are planned. Like those of Part 1 they hold for every
 [parameter](#parameter-for-the-parts-outside-the-specification) `Reval`:
 
 | Statement of `Kalyx.Statements.Encoding` | Content |
