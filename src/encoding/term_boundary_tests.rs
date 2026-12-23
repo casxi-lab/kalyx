@@ -29,13 +29,14 @@ use crate::algebra::{
     RationalFunction, SquarefreeDecomposition,
 };
 use crate::assumptions::{Assumptions, Property};
-use crate::coefficient::NumberField;
+use crate::coefficient::{NumberField, Rationals};
 use crate::command::{
     ComplexBallAnswer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer, QueryAnswer,
     RealBallAnswer,
 };
 use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
+use crate::multivariate::MultivariateRing;
 use crate::numerical::{Precision, RoundedReal};
 use crate::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
@@ -568,6 +569,7 @@ fn cost_of_payload(value: &Value) -> Storage {
         of::<RealSet>(value),
         of::<RealRelation>(value),
         of::<RootCount>(value),
+        of::<MultivariateRing<Rationals>>(value),
     ];
     costs.into_iter().flatten().next().unwrap()
 }
@@ -880,7 +882,8 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         | "roots"
         | "real-set"
         | "relation"
-        | "root-count" => answer_tests::random_value(name, random),
+        | "root-count"
+        | "multivariate-ring" => answer_tests::random_value(name, random),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
             numeric_tests::random_value(name, random)
         }

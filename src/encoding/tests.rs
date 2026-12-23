@@ -11,7 +11,6 @@ use crate::context::{CancelFlag, Storage};
 use crate::digest::call_counter::sha256_calls;
 use crate::number::Integer;
 use crate::numerical::Rounding;
-use crate::value::payload_tests::examples;
 use crate::value::{IteratorValue, List, RESERVED_SLOTS, Text, VALUE_KINDS, find_kind_by_tag};
 use crate::{
     Completeness, ErrorKind, Evidence, Guarantee, LimitId, Limits, MathState, Truth, parse,
@@ -450,26 +449,14 @@ fn decoded_values_cost_what_constructed_ones_do() {
 fn is_covered(tag: u8) -> bool {
     matches!(
         tag,
-        0x00..=0x02 | 0x06 | 0x0A | 0x0F..=0x11 | 0x15..=0x24 | 0x40..=0x43 | 0x4C | 0x4E
-        | 0x12
-        | 0x07
-        | 0x0E
-        | 0x03
-        | 0x08
-        | 0x09
-        | 0x0C
-        | 0x0D
-        | 0x04
-        | 0x13
-        | 0x14
-        | 0x05
+        0x00..=0x24 | 0x40..=0x43 | 0x4C | 0x4E
     )
 }
 
 #[test]
 fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
     let covered = VALUE_KINDS.iter().filter(|kind| is_covered(kind.tag()));
-    assert_eq!(covered.count(), 42);
+    assert_eq!(covered.count(), 43);
     for kind in VALUE_KINDS {
         if !is_covered(kind.tag()) {
             assert_header_rejected(&[0x01, kind.tag()], FaultKind::Unsupported);
@@ -490,7 +477,7 @@ fn kinds_without_an_encoding_are_unsupported_in_both_directions() {
 }
 
 /// The 44 kinds of one value, which are all but the five collections: each has
-/// a payload that a [`Value`] holds and displays; 42 of them have an encoding.
+/// a payload that a [`Value`] holds and displays; 43 of them have an encoding.
 #[test]
 fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut values = vec![
@@ -499,8 +486,6 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     ];
     values.extend(KINDS.map(|name| (name, built(name, false))));
     let encoded_kinds: Vec<_> = values.iter().map(|(name, _)| *name).collect();
-    let others = examples().into_iter();
-    values.extend(others.filter(|(name, _)| !encoded_kinds.contains(name)));
     let context = &mut default_context();
     let [start, end, step] = [0_i64, 5, 1].map(Integer::from);
     let range = IteratorValue::range(start, end, step, context).unwrap();
@@ -513,7 +498,7 @@ fn every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported() {
     let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert_eq!((values.len(), encoded_kinds.len()), (44, 42));
+    assert_eq!((values.len(), encoded_kinds.len()), (44, 43));
 
     for (name, value) in values {
         assert_eq!(value.descriptor().name(), name);

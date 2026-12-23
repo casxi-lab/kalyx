@@ -7,7 +7,7 @@
 
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
 use super::answers::{read_fields, started};
-use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
+use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields, RingFields};
 use super::root_lists::{ComplexRootFields, CountFields, RealRootFields};
 use super::sets::{SetFields, read_relation};
 use super::term_tests::{check_round_trip, hex, ordered, real_root, value_of};
@@ -292,6 +292,7 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             };
             value_of(name, count.unwrap())
         }
+        "multivariate-ring" => value_of(name, plane(MonomialOrder::block(1))),
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -381,6 +382,15 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             let polynomial = expand(&format!("(x - ({a}))^{positive}*(x^2 + ({c}))"));
             let count = count_real_roots(&polynomial, None, None, &mut default_context());
             value_of(name, count.unwrap())
+        }
+        "multivariate-ring" => {
+            let names = &["x", "y_1", "alpha", "b", "K9"][..positive as usize - 1];
+            let order = match random.next_in(0, 1) {
+                0 => MonomialOrder::GradedReverseLex,
+                _ => MonomialOrder::block(random.index(names.len() + 1)),
+            };
+            let ring = MultivariateRing::new(Rationals, names, order, &mut default_context());
+            value_of(name, ring.unwrap())
         }
         _ => panic!("no value of the kind {name}"),
     }
@@ -511,6 +521,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
         0x08 => read_fields::<FractionFields>(payload, context).map(drop),
         0x09 => read_fields::<QuotientFields>(payload, context).map(drop),
+        0x0B => read_fields::<RingFields>(payload, context).map(drop),
         0x0C => read_fields::<FlatPolynomialFields>(payload, context).map(drop),
         0x0D => read_fields::<DivisionFields>(payload, context).map(drop),
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
@@ -608,6 +619,20 @@ fn examples() -> Vec<Example> {
             ),
             "01 09 0D FF 01 FF 78 FF 01 FF FF 00 01 FF 01 FF FF",
             Some((2, 10)),
+        ),
+        (
+            value_of("multivariate-ring", plane(MonomialOrder::block(1))),
+            "01 0B 0B FF 02 FF 01 FF 78 01 FF 79 03 01 FF",
+            Some((3, 3)),
+        ),
+        (
+            {
+                let context = &mut default_context();
+                let ring = MultivariateRing::new(Rationals, &[], MonomialOrder::Lex, context);
+                value_of("multivariate-ring", ring.unwrap())
+            },
+            "01 0B 02 FF FF 00",
+            Some((1, 1)),
         ),
         (
             {
@@ -747,6 +772,12 @@ fn rejected_examples() -> Vec<RejectedExample> {
             two_bits,
             None,
         ),
+        (
+            "01 0B 0B FF 02 FF 01 FF 78 01 FF 79 03 03 FF",
+            defaults,
+            None,
+        ),
+        ("01 0B 09 FF 02 FF 01 FF 78 01 FF 78 00", defaults, None),
         (
             "01 0C 1F FF 02 FF 01 FF 78 01 FF 79 02 02 FF 02 FF FF 01 FF 01 FF 02 FF 00 01 FF 01 \
              FF FF 00 02 FF 01 FF",
@@ -1441,6 +1472,41 @@ fn a_division_without_divisors_or_with_a_quotient_of_zero_round_trips() {
     // The divisors are no fields, so a remainder that one of them would divide is
     // not rejected.
     assert_accepted(&bytes(&[&[]], FLAT_X));
+}
+
+#[test]
+fn rings_with_different_orders_have_different_encodings() {
+    let orders = [
+        (MonomialOrder::Lex, "00"),
+        (MonomialOrder::GradedLex, "01"),
+        (MonomialOrder::GradedReverseLex, "02"),
+        (MonomialOrder::block(0), "03 FF"),
+        (MonomialOrder::block(2), "03 02 FF"),
+    ];
+    for (order, code) in orders {
+        let value = value_of("multivariate-ring", plane(order));
+        let fields = [uint(2), name("x"), name("y"), hex(code)];
+        assert_eq!(encoded(&value), message(&[0x0B], &fields));
+        check_round_trip(&value);
+    }
+    let ring = |names: &[&str], code: &str| {
+        let mut fields = vec![uint(names.len() as u64)];
+        fields.extend(names.iter().map(|text| name(text)));
+        fields.push(hex(code));
+        message(&[0x0B], &fields)
+    };
+    assert_rejected_last(&[
+        ("a reserved name", ring(&["x", "pi"], "00")),
+        ("a name twice", ring(&["x", "y", "x"], "03 01 FF")),
+    ]);
+    assert_rejected_while_reading(&[
+        ("an unassigned order", ring(&["x"], "04")),
+        (
+            "a first block of one of no variables",
+            ring(&[], "03 01 FF"),
+        ),
+        ("a name that starts with a digit", ring(&["1x"], "00")),
+    ]);
 }
 
 // ---------------------------------------------------------------------------
