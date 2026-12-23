@@ -10,7 +10,7 @@ this contract for:
 - release 0.3 on 2026-12-18 (the `answer` lines of the value kinds
   `real-ball` and `complex-ball`: field 6 with its guarantee, bits,
   working_bits and method suffix, and the trailing decimal approximation in
-  field 9; and the rules below that they change); and
+  field 9; and the rules below that they change);
 - release 0.3 on 2026-12-19 (stateful session execution through
   `kalyx::session::Session` and `Session::execute`, step 2b verification
   of `context_version` with `FaultKind::StaleEnvironment`, step 9 commit
@@ -23,7 +23,22 @@ this contract for:
   unified exit code table of argument mode, line mode and the REPL,
   session-only and mutating operations, and clarifications to Table 2, the
   buffer estimate, nested frames for user functions, and
-  `real-ball`/`complex-ball` wording; and the rules below that they change).
+  `real-ball`/`complex-ball` wording; and the rules below that they change);
+  and
+- release 0.3 on 2026-12-23 (corrections of the text that change no
+  behavior: the operations that read `variable`; steps 3 to 8 of the order
+  of a request, the order of reading and the rule for a missing operand, by
+  which an empty input fails for every operation that reads `input` and is
+  no error for one that does not; the text that a caller can get beside
+  `serialize`, and the errors without a frame; the charge of the variable
+  and the fields that the estimate of a line leaves out; which messages the
+  tests of the command entry compare; the messages, the reading of
+  conditions and the categories of `session-set` in the fallback line; the
+  requests that fail before their first charge point; the limits that no
+  larger value lifts, in Table 1; in Table 2 the rows `max_input_bytes`,
+  `max_nodes`, `max_storage_bytes`, `max_frames`, with the frames that
+  operations open, and the request fields, and the paragraph after the
+  table; and the rules below that repeat them).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -313,7 +328,7 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations (`at` included), `mdiff`, `f-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, `rel-not`, and `number-field`; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element`, `field-value`, `precision`, `ball`, `round`, and `approx` do not read it |
+  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations (`at` included), `mdiff`, `f-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, `rel-not`, and `number-field`, and of `session-set` when the operation that it runs reads it; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element`, `field-value`, `precision`, `ball`, `round`, `approx`, `session-get`, and `session-clear` do not read it |
   | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
@@ -482,18 +497,30 @@ first failure, which the outcome holds:
    signature. A role that the signature does not read fails with
    `Fault(Unsupported)`, and a second entry of a role that is not
    repeatable with `Fault(Syntax)`; both have no span, and their location
-   is the index of the entry, written in an `error-at` line.
+   is the index of the entry, written in an `error-at` line. The table of
+   `session-set` also holds the roles of the operation that its entry
+   `operation` names. That name is looked up when its entry is reached: a
+   name that `session-set` does not run fails with `Fault(Unsupported)` at
+   the index of the entry, and an entry before it with a role other than
+   `name` and `operation` is charged in its place and judged only then, as
+   [its contract](../session/contract.md#roles-of-the-implemented-operations)
+   states.
 4. **The required roles** of the table in the signature, not `input`, one
    by one in the order of the signature: each first charges one work unit,
    then the table must hold it. A required role that the table does not
    hold fails with `Fault(Syntax)`, without a span and without a location,
-   and its message names the role of the signature. The three operations of
-   this release have no role of the table, so this step charges nothing for
-   them. An empty `input` is not checked here: the parser reports it in
+   and its message names the role of the signature. An operation without a
+   required role, such as `eval`, charges nothing in this step. For
+   `session-set` the order is `name`, `operation`, then the required roles
+   of the operation that it runs, so without `operation` that missing role is
+   the error, whatever the entries are that step 3 left unjudged. An empty
+   `input` is not checked here: an operation that reads `input` reports it in
    step 7, as in release 0.1, with the empty span at the end of the input.
 5. **The variable**, for an operation that reads it, as in release 0.1:
    first checked by the rule of symbol names, which charges nothing, then
-   charged by the ring.
+   charged one unit and one for each of its bytes, by the ring or, in an
+   operation that builds no ring in the variable, such as `f-diff`, by the
+   operation.
 6. **The byte sum.** When the operand table is not empty, the entry checks
    the byte sum of every text operand, `input` and each entry of the table,
    against `max_input_bytes`. The check is not a charge point. A sum beyond
@@ -507,10 +534,15 @@ first failure, which the outcome holds:
    it, as in release 0.1, with an error that is field for field that of
    release 0.1, the span of the whole source and `Required(length)`, at the
    same time, so `expand` and `diff` charge their ring before the bytes of
-   the input are checked.
-7. **The operands** are read in the order of the signature, and an error
-   carries the index of its operand.
-8. **The operation itself.**
+   the input are checked. With an empty table, nothing checks the length of
+   the input of an operation that does not read it, such as `session-clear`
+   without `name`.
+7. **The operands** are read, `input` first and then the roles in the order
+   of the signature, unless the operation takes another order, as
+   [the order of reading](#the-order-of-reading) states; an error carries
+   the index of its operand.
+8. **The operation itself.** Some operations take a part of this step before
+   they have read every operand, as that section states.
 9. **Commit (`Session::execute`, mutating operations only).** After step 8
    ends in `Ok(Settled::Value(_))` (an `Err(_)` or `Ok(Settled::State(_))`
    from step 8 returns directly without entering step 9 and leaves the
@@ -552,9 +584,15 @@ are bounded whatever the length of the name.
 
 - **Empty input.** An input that is empty or holds only whitespace has no
   operand. It fails with `Fault(Syntax)` and the empty span at the end of
-  the input, for every operation: `parse` finds the end of the input where
-  an operand starts. For `expand` and `diff`, a variable that fails comes
-  first.
+  the input, for every operation that reads `input`, whose reader finds the
+  end of the input where an operand starts. A failure of an earlier step,
+  such as that of a malformed variable, comes first, and so does a failure
+  of an operand that the operation reads before `input` in step 7, such as
+  `variables` of `mpoly`. An operation that does not read `input`, such as
+  `poly-ring`, whose row in the [operation index](#the-dispatch-table) says
+  so, ignores the text of the field, so an empty one is no error; when the
+  operand table is not empty, the byte sum of step 6 still counts the bytes
+  of that text.
 - **A required role.** A required role of the table that the table does not
   hold fails at step 4, with `Fault(Syntax)`, without a span and without a
   location.
@@ -570,6 +608,47 @@ are bounded whatever the length of the name.
   unknown operation never falls back to another operation. This corrects a
   [defect](#defects-of-the-earlier-implementation) of the earlier
   implementation.
+
+### The order of reading
+
+Step 7 reads `input`, the operand 0, and then the roles of the table in the
+order of the signature, and step 8 follows. The order decides which error a
+request with several errors has. These operations take another order, and
+`session-set` takes steps 5 to 8 in the order of the operation that it runs:
+
+- **The name of a binding.** `session-set`, `session-get` and
+  `session-clear` check the text of `name` at the start of step 7, before
+  any operand is read, as
+  [their contract](../session/contract.md#roles-of-the-implemented-operations)
+  states.
+- **The ring before the input.** `mpoly`, `mdiv`, `mgcd`, `mfactor`,
+  `mp-at`, `msubs` and `mdiff` read `variables` and `monomial_order` and
+  build the ring before they read `input`, and `mdiff` then looks for its
+  variable in the ring, also before `input`, as
+  [their contract](../algebra/contract.md#command-entry-operations) states.
+- **A part of step 8 before the next operand.** `mdiv`, `mgcd`, `mp-at` and
+  `msubs` expand `input` in the ring before they read the operands after it,
+  as that contract states, and `rel-and` and `rel-or` solve the condition of
+  `input` before they read `right`, as the contract of
+  [real sets](../real-sets/contract.md#command-interface) states. So `mgcd`
+  of `sin(x)` with `right` of `(1` fails with `NotPolynomial` at the operand
+  0, and `gcd` of the same two operands with `Syntax` at the operand 1.
+- **The value of an operand before the next operand.** `mdiv`, `mp-at`,
+  `msubs`, `f-series`, `precision`, `ball`, `round` and `approx` check the
+  value of an operand, such as that it is a number, before they read the
+  next one.
+- **The optional roles together.** `precision` and `ball` check, after they
+  read `input` and before they read a role, that the optional roles of the
+  request are one of the sets that
+  [their contract](../numerical/contract.md#command-interface) allows.
+  Another set fails with `Fault(Syntax)`, without a span and without a
+  location, as a missing role does.
+- **Conditions of a nested category.** `rel-and`, `rel-or` and `rel-not`
+  read each condition inside `ineq`, so an error of the reading has the
+  frame of that category, as [the fallback line](#the-fallback-line) states.
+
+When an operation that a later release adds takes another order, the
+contract of its component states it.
 
 ### The dispatch table
 
@@ -738,8 +817,12 @@ states, and neither the outcome nor its line names the convention.
   `Ok(Settled::State(state))`, or the `Error` that ended the request, with
   its kind, its span into an operand, its cause frames and, for
   `ResourceLimit`, its `LimitExceeded`. It holds no process exit code and no
-  text: a program chooses its exit code from the outcome, and text comes
-  only from `serialize`.
+  line: a program chooses its exit code from the outcome, and its line comes
+  only from `serialize`. The types of the answers also have public methods
+  that return the text of one value and charge the context that they take,
+  such as `Term::display` and `QueryAnswer::format_display`, and the
+  `Display` of `Precision` and of `RoundedReal` gives the text of their
+  value without a context.
 - `ErrorKind` is that of release 0.1: `ResourceLimit`, `Cancelled`,
   `DeadlineExceeded` and `Fault(FaultKind)`. A fault kind that release 0.2
   adds, such as `OutsideDomain`, is a new variant of `FaultKind`, within
@@ -759,13 +842,14 @@ states, and neither the outcome nor its line names the convention.
     at a charge has the frame of the step that charged, and none at steps
     2b, 4 and 5. An error that concerns no operand, of the settings, the
     operation name, the context version (including step 2b charges and
-    `StaleEnvironment`), version overflow before commit, a missing role,
-    the byte sum or the variable, has no frame, and neither has an error of
-    a library function that is called directly.
+    `StaleEnvironment`), version overflow before commit, a missing role, a
+    set of optional roles that the operation does not take, the byte sum or
+    the variable, has no frame, and neither has an error of a library
+    function that is called directly.
   - The frames after it are nested frames, whose names and number
-    [the fallback line](#the-fallback-line) bounds. Among the operations of
-    this release, `alg-at` attaches the nested `algebraic-evaluation` frame
-    when rational-function evaluation fails.
+    [the fallback line](#the-fallback-line) bounds. For example, `alg-at`
+    attaches the nested `algebraic-evaluation` frame when rational-function
+    evaluation fails.
   - Frames are records on the error only: adding one does not go through
     `enter_frame`, charges nothing and does not count against `max_frames`,
     so the work and the line bytes of the requests of release 0.1 are
@@ -859,17 +943,20 @@ and its grammar, and the base of the span are stated with the bytes of
 every field in [the output lines](../../semantics.md#output-lines).
 `serialize` is the only output format of the library
 ([convention 10](../../conventions/public-api.md#10-bounded-output)): the
-command-line program writes its results only through it, and results reach
-callers as text only through it, never through `Display`.
+command-line program writes its results only through it. The text of one
+value that a method of its type returns, as [the outcome](#the-outcome)
+states, is no line, and `Display` is never the way in which results reach
+callers.
 
 ### Charging and bounded output
 
 - **`execute` and `Session::execute`** charge the context as their steps
   charge it: one unit at step 2b for `Session::execute` before comparing
   `context_version`, one unit for each entry of the operand table and one
-  for each required role of the signature, the ring one unit and one per
-  byte of the variable, the parser, the term core and the polynomials as
-  their contracts state. Neither charges output.
+  for each required role of the signature, one unit and one per byte of the
+  variable for an operation that reads it, and the charges of the parser,
+  the term core, the polynomials and the other components as their contracts
+  state. Neither charges output.
 - **`serialize`** charges every byte that it writes with `charge_output`,
   which first checks the request's cumulative `max_output_bytes`, then
   charges one work unit per byte. It writes the line field by field: each
@@ -884,7 +971,8 @@ callers as text only through it, never through `Display`.
   and every field is a charge point.
 - **The estimate.** Before it writes a line, `serialize` estimates its size
   from the fields that it knows, every field but the display text of a
-  value and the trailing decimal approximation of a `real-ball` or
+  value, the condition and the assumptions of a kind of value that can have
+  them, and the trailing decimal approximation of a `real-ball` or
   `complex-ball` line (field 9 on `answer` lines, field 10 on `committed`
   lines, which is computed step by step), and reserves that much of its
   buffer, at most the output that the request has left. The estimate only
@@ -928,8 +1016,9 @@ The promise of this release for these 58 lines is that their results, the
 kinds of their lines, their numbers of fields and every field but the
 message are those that `v0.1.0` writes. The messages are not in it: their
 wording is not part of the interface, as
-[the output lines](../../semantics.md#output-lines) state, and no test
-asserts the wording of a message of the library. The evidence is
+[the output lines](../../semantics.md#output-lines) state, and no test of
+the command entry compares a message with a fixed text, as the ninth
+[testing obligation](#testing-obligations) states. The evidence is
 [the replay of the answer vectors](#cmd-r14), which compares canonical
 forms, error kinds and limit fields. Display text and spans are not
 compared byte for byte across releases: the display rules of the term core
@@ -969,11 +1058,14 @@ sets:
    or the text of an operand. Text is pointed at only by the span and the
    location; an unknown role whose message named the role would make the
    line as long as the role. The messages of the library are fixed texts,
-   to which `ResourceLimit` adds only the name of a limit and a missing role
-   the name of the role in the signature. A parameter name can come from a
-   caller, since `Context::check_parameter(name, allowed, value)` is public,
-   and inside the library a parameter limit can also be built directly with
-   the crate-internal `LimitExceeded::new` and `Error::resource_limit`. So
+   to which `ResourceLimit` adds only the name of a limit, a missing role
+   the name of the role in the signature, and three messages of `Internal`
+   in `src/command/numerical.rs` the name of the operation. The last three
+   report a table that does not match its signature, which no request
+   reaches. A parameter name can come from a caller, since
+   `Context::check_parameter(name, allowed, value)` is public, and inside
+   the library a parameter limit can also be built directly with the
+   crate-internal `LimitExceeded::new` and `Error::resource_limit`. So
    every place of the library that builds a `LimitId::Parameter`, through
    `check_parameter` or directly, takes its name from one fixed list of
    parameter names of the form `[a-z][a-z0-9_]*`, which this section keeps
@@ -1020,12 +1112,15 @@ sets:
 
    The operations of all four categories (`alg-at`,
    `rel-and`/`rel-or`/`rel-not`, `contains`, and `field-value`) belong to
-   release 0.2 and are registered in the dispatch table of this release. An
-   error in the reading of an
-   operand and an error in the value of a binding are not categories: the
-   entry frame names their operand by its index, and the span points into
-   it, so a category for them would name the same operand twice. With these
-   four categories, none of which enters another, $d = 1$.
+   release 0.2 and are registered in the dispatch table of this release.
+   `session-set` enters the category of the operation that it runs, with its
+   own name in the entry frame. An error in the reading of an operand and an
+   error in the value of a binding are not categories: the entry frame names
+   their operand by its index, and the span points into it, so a category
+   for them would name the same operand twice. The conditions of `rel-and`,
+   `rel-or` and `rel-not` are read as a part of `ineq`, so an error of that
+   reading has the frame of this category, as in the location `0>ineq#0`.
+   With these four categories, none of which enters another, $d = 1$.
 4. **The bound of a line.** An `error-at` line has at most
    $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$ bytes, and an `error` line
    fewer. 181 is the first field `error-at`, 8 bytes; the three versions, of
@@ -1133,12 +1228,17 @@ clock.
   between two requests itself. Which requests those are depends on the
   request:
 
-  The first three rows below apply to stateless `execute`, and the fourth
-  row applies to `Session::execute`:
+  The first four rows below apply to stateless `execute`, and the fifth row
+  applies to `Session::execute`. The first two rows are those of an empty
+  operand table and a signature without a required role of the table, such
+  as every case of `vectors/r02.tsv` and every request of the three
+  operations of release 0.1, whose first charge point and the failures
+  before it are those of release 0.1:
 
   | Request | First charge point | Fails before it with its own error |
   | --- | --- | --- |
-  | An empty operand table and a signature without a required role of the table: every case of `vectors/r02.tsv`, every request of the three operations of release 0.1, and an operation that reads `input` and optional roles only | as in release 0.1 | as in release 0.1: settings other than the default, an unknown operation, a malformed or reserved variable, read once by the rule of symbol names before its charge, and an input over `max_input_bytes`, which the parser checks before it reads the input and which is not a charge point; an empty input fails, as in release 0.1, after the parser charges the end of the input, so cancellation comes first |
+  | An empty operand table, a signature without a required role of the table, and an operation that reads the variable, such as `expand` and `diff` | the charge of the variable in step 5 | settings other than the default, an unknown operation, and a malformed or reserved variable, read once by the rule of symbol names before its charge; every failure of the parser, that of an input over `max_input_bytes` and that of an empty input included, comes after this charge, so cancellation comes first |
+  | An empty operand table, a signature without a required role of the table, and an operation that does not read the variable, such as `eval` | the first token of the input, or its end when it is empty, which the parser reads and then charges | settings other than the default, an unknown operation, an input over `max_input_bytes` and a `max_depth` of 0, also for an empty input, both of which the parser checks before it reads the input and neither of which is a charge point, and an input whose first character after the whitespace starts no token, such as `@`; otherwise an empty input fails after the parser charges its end, so cancellation comes first |
   | A nonempty operand table | its first entry | only settings other than the default and an unknown operation |
   | An empty operand table and a signature with a required role of the table | the first charge of step 4 | only settings other than the default and an unknown operation |
   | Every request through `Session::execute` | the charge of step 2b | only settings other than the default and an unknown operation |
@@ -1283,7 +1383,7 @@ line fails under the context of the request; the job then publishes the
 | `Ok(Settled::Value(answer))`, of any variant of `Answer` | `committed` when `committed_context_version().is_some()`; otherwise `value` for a term, `answer` for every other kind of value | `completed`, with the line |
 | `Ok(Settled::State(state))`, such as `IterationLimit` | `state` | `completed`, with the state attached: the line names it |
 | `Err` of kind `Fault(_)`, of any fault kind, those that later releases add included (including `FaultKind::StaleEnvironment`, whose `class()` is `Input`): invalid or unsupported input, a domain error or an internal defect | `error` or `error-at`; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line |
-| `Err` of kind `ResourceLimit` | `error` or `error-at`, with the limit; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line: the limit is a limit of the request, which a larger value of the named field or parameter lifts, not the resource scope of the job, and it never stops the job |
+| `Err` of kind `ResourceLimit` | `error` or `error-at`, with the limit; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line: the limit is a limit of the request, not the resource scope of the job, and it never stops the job; a larger value of the named field or parameter lifts it, unless it is a fixed bound of the library, as the first item of the list below states, or the amount does not fit in a `u64` |
 | `Err` of kind `Cancelled` | none under the request's context | `cancelled`, after `cancel_requested`: the request stopped at the charge point where the probe of its context reported the cancellation |
 | `Err` of kind `DeadlineExceeded` | none under the request's context | `resource_exhausted`, as for a job whose time is exhausted; `cancelled` for a job that has entered `cancel_requested`, as [cancellation first](#cancellation-first) states |
 | `serialize` fails under the request's context | the fallback line for an `Err`; none for a value or a state (for a committed request, the commit inside `Session::execute` is not undone) | the error of `serialize` is an error of the request, as [a job of several requests](#a-job-of-several-requests) states |
@@ -1309,6 +1409,20 @@ when one of these holds:
 So an exhaustion meant to end a job `resource_exhausted`, such as an
 exhaustion of memory, cannot be added as a `FaultKind`.
 
+- **Fixed bounds.** Some fixed bounds of the library are reported as a
+  `ResourceLimit` that names a field, and no value of the field lifts them:
+  the allowed value of such an error is the bound and not the value of the
+  field. An exponent, a degree and the index of a root have the bound of a
+  machine width beside `max_exponent`, and the order of
+  [`f-series`](../functions/contract.md#f-series) a smaller one. The caps on
+  the primes of [`gcd`](../algebra/contract.md#alg-r02),
+  [`factor`](../algebra/contract.md#alg-r08) and
+  [`mgcd`](../algebra/contract.md#alg-r12) name `max_work`. The bits of a
+  precision and its maximum of guard bits are together at most $2^{32} - 1$
+  in `precision` and `approx`, and the bit widths and shifts of the
+  [numerical kernel](../numerical/contract.md#core-rules), which `ball`,
+  `round` and `approx` use, have bounds of a machine width; both name
+  `max_integer_bits`.
 - **No other states.** A request never ends in `queued`, `running` or
   `cancel_requested`, which belong to the job service, and kalyx itself
   never reports `resource_exhausted` except for a passed deadline: that
@@ -1393,26 +1507,27 @@ which is co-signed.
 | Limit | Enforced by | Checkpoints in this release |
 | --- | --- | --- |
 | `max_work` | kalyx | every charge: session context-version verification (step 2b, one unit), each entry of the operand table and each required role of a signature, the steps of the parser, the term core, the polynomials and the display of a term, every integer operation (such as `floor_log10`, powers of 10, midpoint scaling and `ties-to-even` rounding, and radius scaling and upward rounding, real part before imaginary part) computing the trailing decimal approximation of a `real-ball` or `complex-ball` line (field 9 on `answer` lines, field 10 on `committed` lines), and every output byte |
-| `max_input_bytes` | kalyx | with an empty operand table, the parser, before it reads the input; with a nonempty table, the byte sum of every text operand, the input and each entry, which the entry checks before it reads the first operand and which is not a charge point |
+| `max_input_bytes` | kalyx | with an empty operand table, the parser, before it reads the input; with a nonempty table, the byte sum of every text operand, the input and each entry, which the entry checks before it reads the first operand and which is not a charge point; with an empty table, nothing checks the input of an operation that does not read it, such as `session-clear` without `name` |
 | `max_output_bytes` | kalyx | `charge_output`: every field of a line and every piece of display text |
 | `max_depth` | kalyx | every level of nesting: the parser at every level of the input, the term core at every node, the expansion at its entry |
-| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
-| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
+| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only the bindings that it keeps count, and before step 9 not even these when they alone exceed the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
+| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only the bindings that it keeps count, and before step 9 not even these when they alone exceed the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
 | `max_integer_bits` | kalyx | every number that a literal, an operation of the exact numbers or the display of a number gives or reads (the endpoints and `bits` of a `real-ball` or `complex-ball` are checked on construction; the scratch integers of the trailing decimal approximation (field 9 on `answer` lines, field 10 on `committed` lines) are not checked against `max_integer_bits`; each integer operation of that trailing field charges `max_work` as the exact numbers charge it, and its bytes are charged with `charge_output`) |
 | `max_exponent` | kalyx | every exponent, degree and order: the exponents of the input and of the term core, and the degree of every polynomial |
-| `max_frames` | kalyx | `enter_frame`; operations of releases 0.1 and 0.2 open no frame, user-function calls of release 0.3 open frames bounded by `max_frames` without adding a nested error-frame category, and the cause frames of an error are records that do not count |
+| `max_frames` | kalyx | `enter_frame`; an operation may open frames, in its own steps or in the reading of its operands, such as for a modular greatest common divisor of polynomials, on which factoring, the isolation of roots, algebraic numbers and the literals `root(p, k)`, `croot(p, k)` and `field(p, k)` rest, or for the recursion of the multivariate algorithms, as the contract of the component that opens a frame states; a step that would open one more frame while `max_frames` frames are open fails the request with `ResourceLimit` naming that field, unless cancellation, the deadline or `max_work` fails that step first; user-function calls of release 0.3 open frames bounded by `max_frames` without adding a nested error-frame category, and the cause frames of an error are records that do not count |
 | Real memory: the heap and the stack of the worker | krepi's resource scope | the allocations of the job; the logical sizes of kalyx bound what a request retains, not the bytes it allocates; a session that the host keeps between requests is memory of the host |
 | CPU time | krepi's resource scope | the budget of the job: this CPU budget is the total budget of the job, and its exhaustion ends the job `resource_exhausted`. A host that derives `max_work` from it still gets `failed` for the `ResourceLimit` of a request, by Table 1 |
 | The deadline | both: kalyx observes it at its charge points, within the overrun bound; krepi sets the deadline of the job, which the host converts to the clock of the context of every request, checks it between two requests and stops a job by force after its grace period (as `resource_exhausted`, or `cancelled` after a cancel request) | every charge point of the request |
 | Cancellation | both: kalyx observes it at the next charge point; krepi checks it between two requests and stops a job by force after its grace period | every charge point of the request |
-| The request fields `operation` and `variable` and the operand table | kalyx and the host: kalyx compares the operation on at most the bytes of its longest name, charges one unit for each entry of the table before it compares its role on at most the bytes of the longest role of the signature, charges one unit for each required role of the signature before it looks for it, and reads the variable once by the rule of symbol names before charging one unit per byte; the host bounds the size of a request that it accepts | the charge of each entry and of each required role, and the charge of the variable, after it is read |
+| The request fields `operation` and `variable` and the operand table | kalyx and the host: kalyx compares the operation on at most the bytes of its longest name, charges one unit for each entry of the table before it compares its role on at most the bytes of the longest role of the signature, charges one unit for each required role of the signature before it looks for it, and reads the variable once by the rule of symbol names before charging one unit and one per byte; the host bounds the size of a request that it accepts | the charge of each entry and of each required role, and the charge of the variable, after it is read |
 
-The bounds that the operations of release 0.2 bring (planned) fall into
-these fields: the order of a derivative or of a series, the degree of
-`rootn` and the index of a root into `max_exponent`; the number of operands
-and the check of required roles into `max_work`; scopes into
-`max_storage_bytes`; and nested operations into `max_frames`, while the
-cause frames of an error are records and do not count against it.
+The bounds that the operations of release 0.2 bring fall into these fields:
+the order of a derivative or of a series, the degree of `rootn` and the
+index of a root into `max_exponent`; the number of operands and the check of
+required roles into `max_work`; scopes into `max_storage_bytes`; and the
+frames that the operations open into `max_frames`, while the cause frames of
+an error, those of a nested operation included, are records and do not count
+against it.
 
 ### Unified exit codes
 
@@ -1539,7 +1654,8 @@ error, never an exit code.
 [the order of a request](#the-request-and-its-order): the settings, the
 operation, step 2b context-version verification (`Session::execute` only),
 the entries of the operand table, the required roles, the variable, the
-byte sum, the operands and the operation itself, and the first failure ends
+byte sum, and the operands and the operation itself in
+[the order of reading](#the-order-of-reading), and the first failure ends
 it. A request run through `execute` with an empty table and a signature
 without a required role of the table takes the steps of release 0.1 with
 their charges, except that a session-only operation fails at step 2.
@@ -1624,10 +1740,10 @@ default is accepted with every settings version.
 ### CMD-R06
 
 **A missing operand.** An input that is empty or holds only whitespace fails
-with `Syntax` and the empty span at its end, for every operation; a required
-role that the table does not hold fails with `Syntax` without a location;
-and no operation without an operand gives a value or falls back to another
-operation.
+with `Syntax` and the empty span at its end, for every operation that reads
+`input`; a required role that the table does not hold fails with `Syntax`
+without a location; and no operation gives a value without an operand that
+it requires or falls back to another operation.
 
 - **Implemented here.** The operations in `src/command/dispatch.rs`, which
   give every input to `parse`, and step 4 in `check_table` in
@@ -1974,15 +2090,20 @@ baseline.
    fixtures planned for krepi's worker, and 10,000 random requests from a
    fixed seed in four categories of fixed counts, each error with its
    fallback line.
-9. **No message text.** No test asserts the wording of a message of an
-   error of the library. Three tests check what a rule asks of a message:
-   that the message of a missing role ends with the name of the role; that
-   the message of an unknown operation lists the operations of the dispatch
-   table; and that the message of an unknown operation, the
-   longest message of the library, has the $M$ bytes that
-   [the fallback line](#the-fallback-line) states. A test that reads the
-   message field of a line compares it with the escaped message of the
-   error.
+9. **No message text.** No test of the command entry, `Session::execute`
+   included, compares a message of an error of the library with a fixed
+   text. These tests check a part of a message or its length: that the
+   message of a missing role ends with the name of the role; that the
+   message of an unknown operation lists the operations of the dispatch
+   table; that the message of an unknown operation, the longest message of
+   the library, has the $M$ bytes that
+   [the fallback line](#the-fallback-line) states; that the message of a
+   session-only operation through `execute` does not hold its name; that the
+   message of `StaleEnvironment` holds no digit, and so no version number;
+   and that the message of a reserved name as the variable does not hold the
+   words "of a later release". A test that reads the message field of a line
+   compares it with the escaped message of the error. This obligation is
+   about the tests of the command entry only.
 
 ## Extractability
 
