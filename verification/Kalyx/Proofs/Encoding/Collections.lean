@@ -7,14 +7,15 @@ import Kalyx.Proofs.Encoding.Truncation
 import Kalyx.Proofs.Encoding.MapKeys
 import Kalyx.Proofs.Encoding.CompositeMonotonicity
 import Kalyx.Proofs.Encoding.CompositePartOne
+import Kalyx.Proofs.Encoding.CompositeCosts
+import Kalyx.Proofs.Encoding.Stepping
 import Mathlib.Util.CountHeartbeats
 
 /-!
 # Stable value encoding: proofs for collection values
 
 One theorem for each registered statement of `Kalyx.Statements.Encoding.Collections`, put
-together from the modules that prove it. `CompositeCostAgreement` is planned until an
-independent proof pull request proves it.
+together from the modules that prove it.
 -/
 
 namespace Kalyx.Proofs.Encoding.Collections
@@ -61,7 +62,9 @@ public theorem compositeExtendsPartOne : CompositeExtendsPartOne :=
   CompositePartOne.compositeExtendsPartOne
 
 /-- Proves `CompositeCostAgreement`. -/
-public theorem compositeCostAgreement : CompositeCostAgreement := by
-  sorry
+public theorem compositeCostAgreement : CompositeCostAgreement :=
+  ⟨CompositeCosts.toVal_agrees, CompositeCosts.exists_costing, CompositeCosts.exists_toVal,
+    CompositeCosts.cost_kinds, fun _ n => Stepping.forecast_eq_exact_iff n,
+    fun _ n => Stepping.yields_of_never n⟩
 
 end Kalyx.Proofs.Encoding.Collections

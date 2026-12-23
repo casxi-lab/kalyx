@@ -1644,19 +1644,19 @@
       "name": "Kalyx.Statements.Encoding.CompositeCostAgreement",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeCostAgreement",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.IteratorCanonicalStages",
       "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorCanonicalStages",
       "module": "Kalyx.Proofs.Encoding.Iterators",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.IteratorResumption",
       "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorResumption",
       "module": "Kalyx.Proofs.Encoding.Iterators",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeWitnesses",
