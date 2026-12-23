@@ -249,10 +249,10 @@ requirement.
   parent structure and belong to different ones, real root isolation added
   `InvalidInterval`, an interval with reversed endpoints or a non-positive
   refinement width, and since release 0.3 also a slice whose start lies after its
-  end and an iteration in steps of zero, the assumption system added `ContradictoryAssumptions`,
-  inconsistent facts or conflicting scopes for a symbol, and multivariate
-  polynomial substitution (`msubs`) added `InvalidBinding`, a malformed or
-  duplicate binding in a substitution request. Release 0.3 appended four kinds
+  end and an iteration in steps of zero, the assumption system added
+  `ContradictoryAssumptions`, inconsistent facts or conflicting scopes for a
+  symbol, and multivariate polynomial substitution (`msubs`) added
+  `InvalidBinding`, a malformed or duplicate binding in a substitution request. Release 0.3 appended four kinds
   together, ahead of their first producers: `StaleEnvironment` (a request's
   context version does not match the current session environment),
   `DimensionMismatch` (mismatched dimensions, shapes or iteration positions),

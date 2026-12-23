@@ -414,7 +414,9 @@ fn all_four_reserved_slots_are_unconstructible_with_unsupported() {
     }
 
     // Unassigned tags in every non-active partition fail with InvalidEncoding.
-    for unassigned in [0x25, 0x3F, 0x50, 0x60, 0xBF, 0xC4, 0xCF, 0xD0, 0xE0, 0xFF] {
+    for unassigned in [
+        0x25, 0x3F, 0x4A, 0x50, 0x60, 0xBF, 0xC4, 0xCF, 0xD0, 0xE0, 0xFF,
+    ] {
         assert_eq!(classify_tag(unassigned), TagClass::Unassigned);
         assert_eq!(
             resolve_constructible_tag(unassigned).unwrap_err().kind(),
