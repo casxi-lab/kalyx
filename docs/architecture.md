@@ -127,16 +127,20 @@ exceptions are listed here:
   while its first production caller is ideals and polynomial systems in
   release 0.4; `MonomialOrder` and `Block` are `#[non_exhaustive]` so general
   within-block orders can follow there.
-- **Shared release-0.3 fault kinds and `Guarantee` land ahead of their first
-  producers.** `FaultKind::StaleEnvironment`, `FaultKind::DimensionMismatch`,
-  `FaultKind::InvalidEncoding`, `FaultKind::VerificationFailure` and
-  `Guarantee` are delivered together in `src/error.rs` and `src/shared.rs`
-  ahead of their first producers in release 0.3 (`StaleEnvironment`: session
-  environment receiver re-validation; `DimensionMismatch`: iteration
-  enumeration position check; `InvalidEncoding` and `VerificationFailure`:
-  value encoding decoding; `Guarantee`: `approx`), so downstream components
-  build against fixed shared fault and guarantee types from the start of the
-  release.
+- **Two shared release-0.3 fault kinds land ahead of their first producers.**
+  Four fault kinds and `Guarantee` were delivered together in `src/error.rs`
+  and `src/shared.rs`, so downstream components build against fixed shared
+  fault and guarantee types from the start of release 0.3. No operation
+  produces `FaultKind::StaleEnvironment` or `FaultKind::DimensionMismatch`
+  yet; their first producers come later in the release (session environment
+  receiver re-validation and the iteration enumeration position check). The
+  others have producers: the value model returns `FaultKind::InvalidEncoding`
+  for a binary64 bit pattern that is not finite and for an unassigned wire
+  tag, and the value encoding, which no public operation calls yet, for bytes
+  that are not canonical; the value encoding returns
+  `FaultKind::VerificationFailure` for a decoded value that fails a check of
+  its receiver; and the results of the numerical kernel and the answers of
+  `ball` and `approx` carry a `Guarantee`.
 - **The Taylor-model eligibility slot lands with the release-0.3 numerical
   registry slots.** `FunctionTaylorModel` (`Eligible` for `sin`, `cos`, `exp`
   and `log`, `NotEligible` for the remaining seven records) is filled in
