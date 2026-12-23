@@ -5,7 +5,7 @@
 //! [`term_tests`](super::term_tests) and those of the limits in
 //! [`term_boundary_tests`](super::term_boundary_tests) cover these kinds too.
 
-use super::algebra::FactorizationFields;
+use super::algebra::{FactorizationFields, SquarefreeFields};
 use super::answers::read_fields;
 use super::multivariate::FlatFactorFields;
 use super::root_lists::ComplexRootFields;
@@ -16,7 +16,7 @@ use super::tests::{
 use super::*;
 use crate::algebra::{
     FACTOR_MAX_PRIMES, Factorization, MultivariateFactorization, factor_multivariate,
-    factor_univariate,
+    factor_univariate, yun_squarefree,
 };
 use crate::coefficient::Rationals;
 use crate::context::Storage;
@@ -107,6 +107,11 @@ pub(super) fn flat_factorization(source: &str) -> Value {
     flat_factorization_of(&flat(source))
 }
 
+fn squarefree_of(polynomial: &Polynomial<Rationals>) -> Value {
+    let factors = yun_squarefree(&line(), polynomial, &mut default_context());
+    value_of("squarefree", factors.unwrap())
+}
+
 /// A value of the kind `name` that is built in one of two orders. The value is
 /// the same for both.
 pub(super) fn built(name: &str, reversed: bool) -> Value {
@@ -129,6 +134,10 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             };
             flat_factorization_of(&product.unwrap())
         }
+        "squarefree" => {
+            let factors = ["3/2", "x^2 + x", "x - 1", "x - 1"];
+            squarefree_of(&combined(&factors, true, reversed))
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -142,6 +151,8 @@ pub(super) fn edges() -> Vec<Value> {
         factorization("3"),
         flat_factorization("0"),
         flat_factorization("3"),
+        squarefree_of(&expand("0")),
+        squarefree_of(&expand("3")),
     ]
 }
 
@@ -155,6 +166,7 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
         "multivariate-factorization" => {
             flat_factorization(&format!("({a})*x*(x + ({c})*y + {positive})"))
         }
+        "squarefree" => squarefree_of(&expand(&format!("({c})*(x + ({a}))*(x^2 + {positive})^2"))),
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -275,6 +287,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
     let length = reader.size(LimitField::InputBytes, context)?;
     let payload = reader.take(length)?;
     match bytes[1] {
+        0x03 => read_fields::<SquarefreeFields>(payload, context).map(drop),
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
@@ -318,6 +331,12 @@ type Example = (Value, &'static str, Option<(u64, u64)>);
 
 fn examples() -> Vec<Example> {
     vec![
+        (
+            squarefree_of(&expand("2*(x + 1)*x^2")),
+            "01 03 26 FF 01 FF 78 00 02 FF 01 FF 02 FF 01 FF 02 FF FF 00 01 FF 01 FF 01 FF 00 01 \
+             FF 01 FF 02 FF 01 FF 01 FF 00 01 FF 01 FF",
+            Some((11, 46)),
+        ),
         (
             factorization("3*(x - 1)^2*(x + 1)"),
             "01 07 2C FF 01 FF 78 00 03 FF 01 FF 02 FF 02 FF 02 FF FF 01 01 FF 01 FF 01 FF 00 01 \
@@ -374,8 +393,25 @@ type RejectedExample = (&'static str, Limits, Option<LimitField>);
 
 fn rejected_examples() -> Vec<RejectedExample> {
     let defaults = Limits::new();
+    let one_node = defaults.with_max_nodes(1);
     let no_frame = defaults.with_max_frames(0);
     vec![
+        (
+            "01 03 20 FF 01 FF 78 00 01 FF 01 FF 02 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF 02 FF 01 \
+             FF 01 FF 00 01 FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
+            "01 03 14 FF 01 FF 78 00 FF 01 FF 01 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF",
+            defaults,
+            None,
+        ),
+        (
+            "01 03 14 FF 01 FF 78 00 FF 01 FF 01 FF 01 FF 01 FF 01 FF 00 01 FF 01 FF",
+            one_node,
+            Some(LimitField::Nodes),
+        ),
         (
             "01 07 1B FF 01 FF 78 00 01 FF 01 FF 01 FF 01 FF 02 FF FF 01 01 FF 01 FF 02 FF 00 01 \
              FF 01 FF",
@@ -438,6 +474,16 @@ fn a_reserved_name_is_rejected_before_anything_is_factored() {
             ),
             message(
                 &[0x07],
+                &[
+                    name.clone(),
+                    whole(1),
+                    uint(1),
+                    uint(1),
+                    terms(&[(0, 1), (2, 1)]),
+                ],
+            ),
+            message(
+                &[0x03],
                 &[
                     name.clone(),
                     whole(1),
@@ -576,7 +622,10 @@ const X_PLUS_1: &[(u64, i64)] = &[(0, 1), (1, 1)];
 #[test]
 fn a_factorization_without_a_factor_counts_the_name_of_its_variable() {
     for (source, leading) in [("0", 0), ("3", 3)] {
-        for (tag, value) in [(0x07, factorization(source))] {
+        for (tag, value) in [
+            (0x07, factorization(source)),
+            (0x03, squarefree_of(&expand(source))),
+        ] {
             assert_eq!(encoded(&value), factor_list(tag, leading, &[]));
             let number = Rational::from(leading).storage();
             let cost = Storage::new(number.nodes, number.bytes + 1);
@@ -604,7 +653,7 @@ fn factors_that_are_not_canonical_or_not_irreducible_are_rejected() {
 
 #[test]
 fn a_factor_that_is_not_monic_or_constant_is_rejected_where_it_is_read() {
-    for tag in [0x07] {
+    for tag in [0x07, 0x03] {
         let list = |factors| factor_list(tag, 1, factors);
         assert_rejected_while_reading(&[
             ("the multiplicity 0", list(&[(0, X)])),
@@ -629,6 +678,22 @@ fn a_factor_whose_factorization_gives_up_is_not_known_to_be_irreducible() {
     assert!(built(4).is_none());
     assert!(built(FACTOR_MAX_PRIMES).is_some());
     check_round_trip(&factorization("x^5 - 2"));
+}
+
+#[test]
+fn factors_of_no_square_free_decomposition_are_rejected() {
+    let list = |factors: &[(u64, &[(u64, i64)])]| factor_list(0x03, 1, factors);
+    // The factors need not be irreducible.
+    let two: &[(u64, i64)] = &[(1, 1), (2, 1)];
+    assert_accepted(&list(&[(1, two), (3, &[(0, 1), (2, 1)])]));
+    assert_rejected_last(&[
+        ("a common factor", list(&[(1, two), (2, X_PLUS_1)])),
+        ("a square", list(&[(1, &[(2, 1)])])),
+    ]);
+    assert_rejected_while_reading(&[
+        ("descending multiplicities", list(&[(2, X), (1, X_PLUS_1)])),
+        ("a multiplicity twice", list(&[(2, X), (2, X_PLUS_1)])),
+    ]);
 }
 
 // ---------------------------------------------------------------------------

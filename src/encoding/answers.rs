@@ -9,7 +9,7 @@
 use crate::value::{KindDescriptor, Value};
 use crate::{Context, LimitField, LimitScope, Result};
 
-use super::algebra::FactorizationFields;
+use super::algebra::{FactorizationFields, SquarefreeFields};
 use super::fields::{AnswerFields, CostMeter, FieldReader};
 use super::multivariate::FlatFactorFields;
 use super::payload::{LEAST_COST, settled};
@@ -21,6 +21,7 @@ use super::writer::Writer;
 /// relations.
 #[derive(Clone, Copy)]
 pub(super) enum AnswerKind {
+    Squarefree,
     Factorization,
     FlatFactorization,
     ComplexRoots,
@@ -45,6 +46,7 @@ pub(super) fn write_answer(
     context: &mut Context,
 ) -> Result<Option<Vec<u8>>> {
     match kind {
+        AnswerKind::Squarefree => payload_of::<SquarefreeFields>(value, context),
         AnswerKind::Factorization => payload_of::<FactorizationFields>(value, context),
         AnswerKind::FlatFactorization => payload_of::<FlatFactorFields>(value, context),
         AnswerKind::ComplexRoots => payload_of::<ComplexRootFields>(value, context),
@@ -85,6 +87,7 @@ pub(super) fn read_answer(
     let length = reader.size(LimitField::InputBytes, context)?;
     let payload = reader.take(length)?;
     match kind {
+        AnswerKind::Squarefree => read_value::<SquarefreeFields>(payload, descriptor, context),
         AnswerKind::Factorization => {
             read_value::<FactorizationFields>(payload, descriptor, context)
         }

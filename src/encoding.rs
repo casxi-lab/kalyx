@@ -217,6 +217,7 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x00 => Ok(CoveredKind::Structured(StructuredKind::AnyShape)),
         0x01 => Ok(CoveredKind::Structured(StructuredKind::Divrem)),
         0x02 => Ok(CoveredKind::Structured(StructuredKind::Gcdex)),
+        0x03 => Ok(CoveredKind::Answer(AnswerKind::Squarefree)),
         0x06 => Ok(CoveredKind::Structured(StructuredKind::FunctionValue)),
         0x07 => Ok(CoveredKind::Answer(AnswerKind::Factorization)),
         0x0A => Ok(CoveredKind::Structured(StructuredKind::Query)),

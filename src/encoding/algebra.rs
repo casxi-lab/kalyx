@@ -4,7 +4,9 @@
 //! place asks of its polynomial. The constructors of the library validate the
 //! fields again.
 
-use crate::algebra::{FACTOR_MAX_PRIMES, Factorization, IrreducibleFactor};
+use crate::algebra::{
+    FACTOR_MAX_PRIMES, Factorization, IrreducibleFactor, SquarefreeDecomposition, SquarefreeFactor,
+};
 use crate::coefficient::Rationals;
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
@@ -156,6 +158,57 @@ fn polynomial_of(
 // ---------------------------------------------------------------------------
 // Factors
 
+/// The fields of a square-free decomposition.
+pub(super) struct SquarefreeFields(FactorFields);
+
+impl AnswerFields for SquarefreeFields {
+    type Answer = SquarefreeDecomposition;
+
+    fn write(
+        answer: &SquarefreeDecomposition,
+        writer: &mut Writer,
+        context: &mut Context,
+    ) -> Result<()> {
+        writer.identifier(answer.variable(), context)?;
+        writer.rational(answer.leading(), context)?;
+        write_squarefree_factors(answer.factors(), writer, context)
+    }
+
+    fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self> {
+        Ok(Self(read_factors(true, state, context)?))
+    }
+
+    fn join(&self, context: &mut Context) -> Result<Option<SquarefreeDecomposition>> {
+        let ring = PolynomialRing::new(Rationals, &self.0.variable, context)?;
+        let factors = polynomials_of(&ring, &self.0.factors, context)?;
+        let leading = self.0.leading.clone();
+        SquarefreeDecomposition::from_factors(
+            &ring,
+            leading,
+            &self.0.multiplicities,
+            factors,
+            context,
+        )
+    }
+}
+
+/// Writes the number of `factors` and the multiplicity and the polynomial of
+/// each.
+fn write_squarefree_factors(
+    factors: &[SquarefreeFactor],
+    writer: &mut Writer,
+    context: &mut Context,
+) -> Result<()> {
+    writer.size(factors.len() as u64, context)?;
+    let mut index = 0;
+    while index < factors.len() {
+        writer.size(factors[index].multiplicity(), context)?;
+        write_poly(factors[index].factor(), writer, context)?;
+        index += 1;
+    }
+    Ok(())
+}
+
 /// The fields of a factorization.
 pub(super) struct FactorizationFields(FactorFields);
 
@@ -169,7 +222,7 @@ impl AnswerFields for FactorizationFields {
     }
 
     fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self> {
-        Ok(Self(read_factors(state, context)?))
+        Ok(Self(read_factors(false, state, context)?))
     }
 
     fn join(&self, context: &mut Context) -> Result<Option<Factorization>> {
@@ -204,9 +257,14 @@ fn write_irreducible_factors(
     Ok(())
 }
 
-/// Reads the fields of a factorization. The polynomials count the name of the
-/// variable; without a factor it is counted by itself.
-fn read_factors(state: &mut FieldReader<'_>, context: &mut Context) -> Result<FactorFields> {
+/// Reads the fields of a factorization, or, when the multiplicities are
+/// `ascending`, those of a square-free decomposition. The polynomials count the
+/// name of the variable; without a factor it is counted by itself.
+fn read_factors(
+    ascending: bool,
+    state: &mut FieldReader<'_>,
+    context: &mut Context,
+) -> Result<FactorFields> {
     let variable = read_name(&mut state.reader, context)?;
     let leading = read_leading(state, context)?;
     let count = state.count(context)?;
@@ -221,7 +279,7 @@ fn read_factors(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Fa
         multiplicities: Vec::new(),
         factors: Vec::new(),
     };
-    read_factor_entries(count, length, fields, state, context)
+    read_factor_entries(count, ascending, length, fields, state, context)
 }
 
 /// Reads the constant of a factorization and adds its cost.
@@ -243,6 +301,7 @@ pub(super) fn check_factor_count(count: usize, leading: &Rational) -> Result<()>
 /// Reads the multiplicity and the polynomial of `count` factors into `fields`.
 fn read_factor_entries(
     count: usize,
+    ascending: bool,
     name_length: u64,
     mut fields: FactorFields,
     state: &mut FieldReader<'_>,
@@ -250,7 +309,11 @@ fn read_factor_entries(
 ) -> Result<FactorFields> {
     let form = PolynomialForm::Monic(1);
     while fields.factors.len() < count {
-        let multiplicity = state.power_above(0, context)?;
+        let previous = match fields.multiplicities.last() {
+            Some(multiplicity) if ascending => *multiplicity,
+            Some(_) | None => 0,
+        };
+        let multiplicity = state.power_above(previous, context)?;
         let factor = read_poly(form, name_length, state, context)?;
         fields.multiplicities.push(multiplicity);
         fields.factors.push(factor);

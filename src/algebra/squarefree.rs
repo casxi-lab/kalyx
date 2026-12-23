@@ -84,6 +84,46 @@ pub struct SquarefreeDecomposition {
 }
 
 impl SquarefreeDecomposition {
+    /// The decomposition in `ring` with the constant `leading` and `factors`,
+    /// monic polynomials of degree at least 1, each with one of the strictly
+    /// ascending `multiplicities`, or `None` when there is none: a factor is not
+    /// square-free or two have a common factor, which one test of their product
+    /// shows.
+    ///
+    /// # Errors
+    ///
+    /// Those of the products and of [`multimodular_gcd`].
+    pub(crate) fn from_factors(
+        ring: &PolynomialRing<Rationals>,
+        leading: Rational,
+        multiplicities: &[u64],
+        factors: Vec<Polynomial<Rationals>>,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        let mut product = ring.one(context)?;
+        for factor in &factors {
+            product = ring.multiply(&product, factor, context)?;
+        }
+        if !factors.is_empty() {
+            let derivative = ring.derivative(&product, context)?;
+            if multimodular_gcd(ring, &product, &derivative, context)?.degree() != Some(0) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self {
+            variable: Box::from(ring.variable()),
+            leading,
+            factors: factors
+                .into_iter()
+                .zip(multiplicities)
+                .map(|(factor, &multiplicity)| SquarefreeFactor {
+                    factor,
+                    multiplicity,
+                })
+                .collect(),
+        }))
+    }
+
     /// The variable name of the polynomial ring in which this decomposition
     /// was computed.
     #[must_use]
