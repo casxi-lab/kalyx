@@ -500,6 +500,10 @@ fn literals_are_bounded_by_the_parser_limits() {
 // ---------------------------------------------------------------------------
 // The cost
 
+/// The steps of building a literal: the amount of bytes or of work when each
+/// step is done, and the place of the step in the source.
+type Steps = &'static [(u64, usize, usize)];
+
 #[test]
 fn every_growth_step_is_admitted_against_the_value_budget() {
     let source = r#"list(5, 7, "a")"#;
@@ -516,7 +520,7 @@ fn every_growth_step_is_admitted_against_the_value_budget() {
     // The bytes that the value has when each part is added, and the place of
     // the part: a value of any kind at its entry, a key at itself, and an
     // element of a list at itself.
-    let literals: [(&str, &[(u64, usize, usize)]); 2] = [
+    let literals: [(&str, Steps); 2] = [
         (
             r#"record(ab: "cd", e: [true])"#,
             &[
@@ -835,7 +839,7 @@ fn a_deadline_ends_the_reading_and_the_building() {
 // starts where the reading ends, and the last ends with the request.
 #[test]
 fn a_failed_charge_of_the_building_names_the_place_of_its_step() {
-    let literals: [(&str, u64, &[(u64, usize, usize)]); 2] = [
+    let literals: [(&str, u64, Steps); 2] = [
         (
             r#"{ab: [1, "c"], d: x/y, e: true}"#,
             54,
