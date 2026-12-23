@@ -1751,8 +1751,7 @@
           ]
         }
       ],
-      "expect": "ill-typed",
-      "type_errors_in": "Check.lean",
+      "expect": "translated",
       "diagnostics": [],
       "external_functions": [],
       "external_types": []
@@ -2253,6 +2252,115 @@
       "module": "Qual.AlignAttribute",
       "start_from": [
         "crate::align_attribute"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "saved-context-frame",
+      "module": "Qual.SavedContextFrame",
+      "start_from": [
+        "crate::saved_context_frame::new",
+        "crate::saved_context_frame::vector_and_stack",
+        "crate::saved_context_frame::set_results"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "try-then-indexed-writes",
+      "module": "Qual.TryThenIndexedWrites",
+      "start_from": [
+        "crate::try_then_indexed_writes"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "u128-scaled-conversion",
+      "module": "Qual.U128ScaledConversion",
+      "start_from": [
+        "crate::u128_scaled_conversion"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "link-walk-through-tables",
+      "module": "Qual.LinkWalkThroughTables",
+      "start_from": [
+        "crate::link_walk_through_tables"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "link_walk_through_tables.live_loop src/lib.rs",
+        "link_walk_through_tables.marked_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "shared-table-loop",
+      "module": "Qual.SharedTableLoop",
+      "start_from": [
+        "crate::shared_table_loop"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Joining region abstractions containing shared loans whose shared value contains borrows is not supported yet",
+        "[Warn ] Could not translate the body of function 'formal_qualification::shared_table_loop::marked because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "staged-plan-results",
+      "module": "Qual.StagedPlanResults",
+      "start_from": [
+        "crate::staged_plan_results"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "staged_plan_results.all_staged_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "record-in-words",
+      "module": "Qual.RecordInWords",
+      "start_from": [
+        "crate::record_in_words"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "record_in_words.encode_loop src/lib.rs",
+        "record_in_words.links_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "chained-plan-steps",
+      "module": "Qual.ChainedPlanSteps",
+      "start_from": [
+        "crate::chained_plan_steps"
       ],
       "expect": "translated",
       "diagnostics": [],

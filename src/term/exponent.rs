@@ -15,7 +15,7 @@ use super::node::internal;
 
 /// The largest magnitude of an exponent that a term holds: the largest
 /// `i64`. It is the machine width that bounds `max_exponent` for terms.
-pub(super) const EXPONENT_WIDTH: u64 = i64::MAX as u64;
+pub(crate) const EXPONENT_WIDTH: u64 = i64::MAX as u64;
 
 /// The magnitude $\lvert k \rvert$ of the exponent `exponent`.
 pub(super) const fn magnitude(exponent: i64) -> u64 {

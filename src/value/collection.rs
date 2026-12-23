@@ -23,6 +23,7 @@
 //! contract, `docs/components/value/contract.md#collection-values`.
 
 mod display;
+mod iteration;
 mod key;
 mod operation;
 #[cfg(test)]

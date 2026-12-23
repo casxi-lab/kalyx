@@ -578,7 +578,7 @@ component, its signature, which gives its roles and so its number of
 operands, the variant of `Answer` that it returns and the version in which
 it first appears. What the operation reads, its steps, its result and the
 order of its errors are stated in the contract that the row links, and the
-test `the_dispatch_table_holds_all_sixty_nine_operations` in
+test `the_dispatch_table_holds_all_seventy_two_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -653,6 +653,9 @@ message of an unknown operation are those of the table.
 | `ball` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | roles `real_lower` and `real_upper`, required, read with `input`; optional paired roles `imag_lower` and `imag_upper`, read with `input` (arities 3, 5); `input`, required (`bits`) | `Answer::RealBall` or `Answer::ComplexBall` | `v0.3.0` |
 | `round` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `bits`, required; role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); `input`, required, read with `input` (arity 3) | `Answer::RoundedReal` | `v0.3.0` |
 | `approx` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `precision`, required (`bits` or `precision` display grammar); role `scope`, required (`-` or `scope_input`); role `binding`, repeatable (`NAME = EXPR` or ball literal); `input`, required, read with `input` (arity >= 3) | `Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State` | `v0.3.0` |
+| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session; the roles of that operation; `input`, required, read as that operation reads it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
+| `session-get` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; `session only` | `Answer::Term` | `v0.3.0` |
+| `session-clear` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, optional, a symbol name; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -1033,9 +1036,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 716$, the message of an unknown operation; $d = 1$;
+   $M = 757$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1007$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1048$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1056,14 +1059,14 @@ sets:
    line under `Context::new(Limits::new(), CancelFlag::new())` and at most
    $d$ nested frames; and every place of the library that builds a
    `LimitId::Parameter` takes its name from the list, which review checks.
-   The operations of the nested categories come with later changes. The
-   change that delivers the operation of a category adds the examples of
-   that category and adds the operation to the generator of the random
-   requests, which would otherwise check nothing for it; until then
-   [Current deviations](#current-deviations) lists the missing examples and
-   the operations that the generator lacks. These deviations are cleared
-   before the tag `v0.3.0` is made, and those that are left then are named
-   in the notice of that tag to krepi.
+   The operations of the four nested categories are registered, with the
+   examples of each category, and the generator of the random requests covers
+   them. A change that adds an operation entering a listed category adds its
+   examples and adds the operation to the generator, which would otherwise
+   check nothing for it; until then [Current deviations](#current-deviations)
+   lists what is missing. These deviations are cleared before the tag `v0.3.0`
+   is made, and those that are left then are named in the notice of that tag
+   to krepi.
 
 ### Determinism
 
@@ -1585,7 +1588,7 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_sixty_nine_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_seventy_two_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
   operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and

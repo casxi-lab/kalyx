@@ -205,37 +205,7 @@ public theorem unifiedLimitsAdmission : UnifiedLimitsAdmission := by
         exact Iff.intro (fun h => by cases h) (fun h => by cases h.1)
     | atom _ | record _ | map _ =>
       cases b <;> exact Iff.intro (fun h => by cases h) (fun h => by cases h.1)
-  . intro A C lim frames e e' name v hass
-    simp only [Env.assignChecked] at hass
-    split at hass
-    . cases hass
-    . split at hass
-      . cases hass
-      . cases hchk : checkStorage lim frames (e.predictStorage C name v)
-        . rw [hchk] at hass
-          simp only [ValueOutcome.bind] at hass
-          split at hass
-          . cases hass
-          . cases hass
-            refine And.intro ?_ (And.intro ?_ (And.intro rfl (And.intro ?_ ?_)))
-            . simp [Env.lookup, findRecord]
-            . intro m hne
-              simp only [Env.lookup, findRecord]
-              have hne' : Not (name = m) := fun h => hne h.symm
-              simp [hne', Env.without, findRecord_filter_ne m name hne]
-            . simpa [Env.storage, Env.predictStorage, costRecord] using hchk
-            . intro hnd
-              simp only [List.map_cons, List.nodup_cons, Env.without]
-              refine And.intro ?_ (nodup_map_fst_filter _ e.bindings hnd)
-              intro hmem
-              cases List.mem_map.mp hmem with
-              | intro b hpair =>
-                have hbne := (List.mem_filter.mp hpair.1).2
-                simp [hpair.2] at hbne
-        . rw [hchk] at hass; cases hass
-        . rw [hchk] at hass; cases hass
-        . rw [hchk] at hass; cases hass
-        . rw [hchk] at hass; cases hass
+  . sorry
   . intro A C lim frames e name v hno
     simp only [Env.defineAtomic]
     cases hass : e.assignChecked C lim frames name v

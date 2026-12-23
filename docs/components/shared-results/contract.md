@@ -28,13 +28,13 @@ algebraic zero tests, complex equality, root lists, `RealSet` and
 entries return `Guarantee` rather than `Evidence`; the first public producer
 of numerical evidence is planned for release 0.6 (numerical evidence sources),
 and until then `Evidence::NumericEvidence` is constructed only by combining
-existing numerical evidence and in unit tests. `Guarantee` lands in
-`src/shared.rs` at tier A1 ahead of its first production caller (`approx`,
-planned for release 0.3; see [Components](../../architecture.md#components)):
-approximate entries return `Guarantee` rather than `Evidence`. The unit tests
-of `src/shared.rs` and `src/command/tests.rs` and the tests in
-`tests/shared_results.rs` exercise every variant, ordering, combination and
-display keyword.
+existing numerical evidence and in unit tests. `Guarantee`, at tier A1 as well,
+landed ahead of its first production callers (see
+[Components](../../architecture.md#components)), which are implemented: the
+results of the [numerical kernel](../numerical/contract.md) and the answers of
+`ball` and `approx` carry it. The unit tests of `src/shared.rs` and
+`src/command/tests.rs` and the tests in `tests/shared_results.rs` exercise
+every variant, ordering, combination and display keyword.
 
 ## Interface
 
@@ -97,8 +97,8 @@ that take their operands by value and return the result itself, not a
   decide is answered with `Unknown`; a request that has no answer fails with
   an `Error`, as every request does.
 - **Storage cost of evidence.** An `Evidence` stored as a value (`evidence`, wire
-  tag `0x24`) costs $(1, 1)$, as a `Truth` does. The formula is fixed ahead of the
-  encoding of values; `Evidence` has no `StorageCost` yet.
+  tag `0x24`) costs $(1, 1)$, as a `Truth` does; `Evidence` implements
+  `StorageCost` with this formula.
 - **One definition.** No component defines a synonym of any of the four
   types: a component that needs evidence, a three-valued truth value, the
   completeness of a result or the guarantee level of a result uses these
@@ -193,8 +193,9 @@ the reason `std::convert::Infallible`.
 `std::fmt::Display`. When formatted in command output lines through
 `kalyx::command` (`QueryAnswer::format_display` for `Truth` and `Evidence`,
 `RealRelation::format_display` for `Completeness`, and the crate-internal
-`guarantee_keyword` mapping in `src/command.rs` for `Guarantee`), each variant
-maps to a fixed lowercase ASCII keyword:
+`guarantee_keyword` mapping in `src/command.rs` for `Guarantee`), or through
+`kalyx::value` (`Value::display` for a `Truth` or an `Evidence` stored as a
+value), each variant maps to a fixed lowercase ASCII keyword:
 
 - `Truth`: `true` (`Truth::True`), `false` (`Truth::False`), and `unknown`
   (`Truth::Unknown`).
@@ -212,10 +213,11 @@ maps to a fixed lowercase ASCII keyword:
 `QueryAnswer::format_display` formats a query pair as
 `<truth>; evidence: <evidence>` and charges every output byte through
 `Context::charge_output` before allocating. Approximate entries that emit
-`Guarantee` in output lines will format the keyword through
-`guarantee_keyword` and charge every output byte before allocating. None of
-these sub-values has an independent input syntax in this release; stable
-value encoding is planned for release 0.3.
+`Guarantee` in output lines format the keyword through `guarantee_keyword` and
+charge every output byte before writing it. None of these sub-values has an
+independent input syntax in this release. Their fixed codes in the
+[stable value encoding](../encoding/contract.md#shared-result-enum-code-ranges)
+are implemented inside the crate; no public operation calls the encoding yet.
 
 ## Requirements
 

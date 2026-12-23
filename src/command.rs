@@ -173,7 +173,17 @@
 //! - `approx` evaluates `input` to a certified enclosure under required
 //!   `precision`, required `scope`, and repeatable `binding` operands
 //!   (arity >= 3), returning [`Answer::RealBall`], [`Answer::ComplexBall`], or
-//!   [`Settled::State`].
+//!   [`Settled::State`];
+//! - `session-set` runs the operation that the required role `operation` names,
+//!   with that operation's own roles, and binds its value to the required
+//!   `name` of the session, returning that value;
+//! - `session-get` returns the value bound to the required `name`;
+//! - `session-clear` removes the binding of the optional `name`, or every
+//!   binding, and returns the number removed as [`Answer::Term`].
+//!
+//! The last three need a session and run only through
+//! [`Session::execute`](crate::session::Session::execute), which also reads
+//! the operands of the other operations with the names that its session binds.
 //!
 //! [`operations`] lists these operations with what each reads of a request,
 //! and [`operation`] finds one by its name.
@@ -215,11 +225,13 @@ mod metadata;
 mod multivariate;
 mod numerical;
 mod operands;
+mod session;
 #[cfg(test)]
 mod tests;
 
 pub use line::serialize;
 pub use metadata::{OperationMeta, RoleMeta, RolePresence, operation, operations};
+pub(crate) use session::run as run_in_session;
 
 use crate::algebra::{
     Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
@@ -227,6 +239,7 @@ use crate::algebra::{
 };
 use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
+use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::numerical::{ComplexBall, NumericMethod, Precision, RealBall, RoundedReal};
@@ -351,8 +364,9 @@ pub struct Request {
     /// cell; echoed by the outcome.
     pub input_version: u64,
     /// The version of the computation context that the input refers to, such
-    /// as a document or a session; echoed by the outcome. This release has
-    /// no session and does not check it.
+    /// as a document or a session; echoed by the outcome. [`execute`] does not
+    /// check it, and [`Session::execute`](crate::session::Session::execute)
+    /// requires the version of its session.
     pub context_version: u64,
     /// The settings of the request.
     pub settings: Settings,
@@ -485,6 +499,22 @@ pub struct DivremAnswer {
 }
 
 impl DivremAnswer {
+    /// The result with these parts, which the caller checked: canonical terms
+    /// that are numbers or expanded polynomials in one variable.
+    pub(crate) const fn from_parts(quotient: Term, remainder: Term) -> Self {
+        Self {
+            quotient,
+            remainder,
+        }
+    }
+
+    /// Whether `self` and `other` hold equal parts, charged as
+    /// [`Term::equals`](crate::term::Term::equals).
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        Ok(self.quotient.equals(&other.quotient, context)?
+            && self.remainder.equals(&other.remainder, context)?)
+    }
+
     /// The quotient of the polynomial division.
     #[must_use]
     pub const fn quotient(&self) -> &Term {
@@ -523,6 +553,15 @@ impl DivremAnswer {
     }
 }
 
+impl StorageCost for DivremAnswer {
+    /// The costs of the quotient and the remainder.
+    fn storage(&self) -> Storage {
+        self.quotient
+            .storage()
+            .saturating_add(self.remainder.storage())
+    }
+}
+
 /// The Bézout cofactors and greatest common divisor returned by `gcdex`.
 ///
 /// The three terms satisfy `left * input + right * other = gcd`, with `gcd`
@@ -535,6 +574,21 @@ pub struct GcdexAnswer {
 }
 
 impl GcdexAnswer {
+    /// The result with these parts, which the caller checked: canonical terms
+    /// that are numbers or expanded polynomials in one variable, with a gcd
+    /// that is monic or 0.
+    pub(crate) const fn from_parts(left: Term, right: Term, gcd: Term) -> Self {
+        Self { left, right, gcd }
+    }
+
+    /// Whether `self` and `other` hold equal parts, charged as
+    /// [`Term::equals`](crate::term::Term::equals).
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        Ok(self.left.equals(&other.left, context)?
+            && self.right.equals(&other.right, context)?
+            && self.gcd.equals(&other.gcd, context)?)
+    }
+
     /// The Bézout cofactor multiplying the left (`input`) polynomial.
     #[must_use]
     pub const fn left(&self) -> &Term {
@@ -582,6 +636,16 @@ impl GcdexAnswer {
         out.push_str(GCD);
         out.push_str(&gcd);
         Ok(out)
+    }
+}
+
+impl StorageCost for GcdexAnswer {
+    /// The costs of the two cofactors and the gcd.
+    fn storage(&self) -> Storage {
+        self.left
+            .storage()
+            .saturating_add(self.right.storage())
+            .saturating_add(self.gcd.storage())
     }
 }
 
@@ -641,7 +705,7 @@ pub struct QueryAnswer {
 impl QueryAnswer {
     /// Builds a validated [`QueryAnswer`], rejecting any `(truth, evidence)`
     /// pair that violates `evidence.truth() == truth` with `Fault(Internal)`.
-    pub(super) fn new(
+    pub(crate) fn new(
         truth: Truth,
         evidence: Evidence,
         condition: Option<Term>,
@@ -660,6 +724,22 @@ impl QueryAnswer {
             condition,
             scope,
         })
+    }
+
+    /// Whether `self` and `other` hold equal parts: one unit for the truth
+    /// value and the evidence and one per entry of the scope, and the comparison
+    /// of the conditions.
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge((self.scope.len() as u64).saturating_add(1))?;
+        if (self.truth, self.evidence) != (other.truth, other.evidence) || self.scope != other.scope
+        {
+            return Ok(false);
+        }
+        match (&self.condition, &other.condition) {
+            (Some(left), Some(right)) => left.equals(right, context),
+            (None, None) => Ok(true),
+            (Some(_), None) | (None, Some(_)) => Ok(false),
+        }
     }
 
     /// The three-valued truth value decided by the query.
@@ -720,6 +800,18 @@ impl QueryAnswer {
     }
 }
 
+impl StorageCost for QueryAnswer {
+    /// One node and one byte for the truth value and the evidence, and the
+    /// costs of the condition, when there is one, and of the scope.
+    fn storage(&self) -> Storage {
+        let own = Storage::new(1, 1).saturating_add(self.scope.storage());
+        match &self.condition {
+            Some(condition) => own.saturating_add(condition.storage()),
+            None => own,
+        }
+    }
+}
+
 /// The lowercase ASCII keyword of `truth`.
 const fn truth_keyword(truth: Truth) -> &'static str {
     match truth {
@@ -730,7 +822,7 @@ const fn truth_keyword(truth: Truth) -> &'static str {
 }
 
 /// The lowercase ASCII keyword of `evidence`.
-const fn evidence_keyword(evidence: Evidence) -> &'static str {
+pub(crate) const fn evidence_keyword(evidence: Evidence) -> &'static str {
     match evidence {
         Evidence::Proved => "proved",
         Evidence::Refuted => "refuted",
@@ -1187,17 +1279,35 @@ pub enum Answer {
 /// it. Operations that may abandon a bounded verification method (`factor`
 /// and `apart`) can return [`Settled::State`] with
 /// [`MathState::NotApplicable`](crate::MathState::NotApplicable). Only
-/// [`execute`] builds an outcome, and [`serialize`] writes it as a line.
+/// [`execute`] and [`Session::execute`](crate::session::Session::execute)
+/// build an outcome, and [`serialize`] writes it as a line.
 #[derive(Clone, Debug)]
 #[must_use = "an outcome holds the result or the error of its request"]
 pub struct Outcome {
     input_version: u64,
     context_version: u64,
     settings_version: u64,
+    committed_context_version: Option<u64>,
     result: Result<Settled<Answer>>,
 }
 
 impl Outcome {
+    /// The outcome of `request`: its result with the version of the session that
+    /// it committed, if it did.
+    pub(crate) fn of(request: &Request, result: Result<(Settled<Answer>, Option<u64>)>) -> Self {
+        let (result, committed_context_version) = match result {
+            Ok((settled, committed)) => (Ok(settled), committed),
+            Err(error) => (Err(error), None),
+        };
+        Self {
+            input_version: request.input_version,
+            context_version: request.context_version,
+            settings_version: request.settings_version,
+            committed_context_version,
+            result,
+        }
+    }
+
     /// The input version of the request.
     #[must_use]
     pub const fn input_version(&self) -> u64 {
@@ -1214,6 +1324,16 @@ impl Outcome {
     #[must_use]
     pub const fn settings_version(&self) -> u64 {
         self.settings_version
+    }
+
+    /// The version of the session after the commit of this request, one more
+    /// than its [context version](Outcome::context_version), or `None` when
+    /// the request committed nothing: every request of the stateless
+    /// [`execute`], and in a session every request that only reads, fails or
+    /// ends in a state.
+    #[must_use]
+    pub const fn committed_context_version(&self) -> Option<u64> {
+        self.committed_context_version
     }
 
     /// The result: an answer or a state, or the error that ended the
@@ -1377,7 +1497,8 @@ impl Outcome {
 /// The outcome holds the error that ended the request:
 ///
 /// - `Fault(Unsupported)`, without a span and without a frame, for settings
-///   other than the default and for an unknown operation;
+///   other than the default, for an unknown operation and for an operation
+///   that needs a session;
 /// - `Fault(Unsupported)`, without a span, for an entry of the operand table
 ///   whose role the operation does not read, with the frame of the operation
 ///   at the index of the entry;
@@ -1406,20 +1527,42 @@ impl Outcome {
 /// operation at the index 0, the input, and the request failures of a charge
 /// have the frame of the step that charged, if that step has one.
 pub fn execute(request: &Request, context: &mut Context) -> Outcome {
-    Outcome {
-        input_version: request.input_version,
-        context_version: request.context_version,
-        settings_version: request.settings_version,
-        result: result_of(request, context),
+    Outcome::of(request, result_of(request, context))
+}
+
+/// The result of `request` outside a session, which commits nothing: steps 1
+/// and 2 of its order, then the steps of the operation. An operation that
+/// needs a session fails at step 2, before any charge.
+fn result_of(request: &Request, context: &mut Context) -> Result<(Settled<Answer>, Option<u64>)> {
+    let Found { name, operation } = find(request)?;
+    if dispatch::requires_session(operation) {
+        return Err(dispatch::session_required());
+    }
+    let settled = dispatch::run(name, operation, request, None, context)?;
+    Ok((settled, None))
+}
+
+/// The operation of a request, as the dispatch table holds it.
+#[derive(Clone, Copy)]
+pub(crate) struct Found {
+    name: &'static str,
+    operation: dispatch::CommandOperation,
+}
+
+impl Found {
+    /// Whether the operation is `session-clear`, the one operation that
+    /// removes bindings.
+    pub(crate) const fn is_clear(self) -> bool {
+        matches!(self.operation, dispatch::CommandOperation::SessionClear)
     }
 }
 
-/// The result of `request`: steps 1 and 2 of its order, the settings and
-/// the operation, then the steps of the operation.
-fn result_of(request: &Request, context: &mut Context) -> Result<Settled<Answer>> {
+/// Steps 1 and 2 of the order of `request`: checks its settings, then finds
+/// its operation in the dispatch table; charges nothing.
+pub(crate) fn find(request: &Request) -> Result<Found> {
     check_default(&request.settings)?;
     let (name, operation) = dispatch::lookup(&request.operation)?;
-    dispatch::run(name, operation, request, context)
+    Ok(Found { name, operation })
 }
 
 /// Checks that `settings` is the default, the only settings that this

@@ -10,6 +10,8 @@
 
 use std::cmp::Ordering;
 
+use crate::context::{Storage, StorageCost};
+
 /// The evidence of a decision: whether a proposition is proved or refuted,
 /// holds numerically without a proof, or is undecided.
 ///
@@ -86,6 +88,13 @@ impl Evidence {
             Self::Refuted => Truth::False,
             Self::NumericEvidence | Self::Unknown => Truth::Unknown,
         }
+    }
+}
+
+impl StorageCost for Evidence {
+    /// One node and one byte, as a [`Truth`] stored as a value.
+    fn storage(&self) -> Storage {
+        Storage::new(1, 1)
     }
 }
 

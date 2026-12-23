@@ -51,6 +51,8 @@
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line
 //! bytes that are the only output format of the library.
+//! The [`session`] module holds the session environment: named values that
+//! requests bind and read under a version that every change advances.
 //!
 //! The public names of this crate root are listed in `api/root-names.txt`,
 //! and a test fails when the two differ.
@@ -79,6 +81,7 @@ pub mod polynomial;
 pub mod real_roots;
 pub mod real_sets;
 mod registry;
+pub mod session;
 mod shared;
 pub mod syntax;
 pub mod term;

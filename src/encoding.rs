@@ -13,8 +13,14 @@
 //! buffer by the output that is left, and charges the whole encoding as output
 //! before it returns it: a failure returns no bytes and charges no output.
 //!
-//! The encoding covers the kinds `number` and `binary64`; every other
-//! registered kind fails with [`FaultKind::Unsupported`] in both directions.
+//! A decoded term is one that the constructors of the terms return, and a
+//! decoded algebraic number one whose polynomial was found irreducible and
+//! whose root was isolated: the decoder never trusts what it reads.
+//!
+//! The encoding covers the kinds `number` and `binary64`, the terms and their
+//! shapes, the results made of terms, the algebraic numbers, `truth` and
+//! `evidence`; every other registered kind fails with
+//! [`FaultKind::Unsupported`] in both directions.
 //! The byte format, the table that maps the formal specification to these
 //! functions, and the error mapping are stated in the component contract,
 //! `docs/components/encoding/contract.md`.
@@ -30,7 +36,14 @@
 #[cfg(test)]
 mod boundary_tests;
 mod codes;
+mod payload;
 mod reader;
+mod results;
+#[cfg(test)]
+mod term_boundary_tests;
+#[cfg(test)]
+mod term_tests;
+mod terms;
 #[cfg(test)]
 mod tests;
 mod writer;
@@ -42,14 +55,20 @@ use crate::term::Term;
 use crate::value::{
     Binary64Value, KIND_BINARY64, KindDescriptor, Value, resolve_constructible_tag,
 };
-use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
+use crate::{Context, Error, Evidence, FaultKind, LimitField, LimitScope, Result, Truth};
 
-use codes::{StoredClass, VERSION, stored_class_from_code};
+use codes::{
+    StoredClass, VERSION, evidence_code, evidence_from_code, stored_class_from_code, truth_code,
+    truth_from_code,
+};
+use payload::{StructuredKind, read_payload, rebuild, write_payload};
 use reader::Reader;
+use results::{LeafKind, join_structured, read_leaf_value, split_structured, write_leaf};
+use terms::{
+    CALL_SHAPE, COMPLEX_ROOT_SHAPE, CONDITION_SHAPE, FORMAL_SHAPE, NAMED_SHAPE, NUMBER_SHAPE,
+    PIECEWISE_SHAPE, POWER_SHAPE, PRODUCT_SHAPE, REAL_ROOT_SHAPE, SUM_SHAPE, SYMBOL_SHAPE,
+};
 use writer::Writer;
-
-/// The wire tag of the kind `number`.
-const NUMBER_TAG: u8 = 0x17;
 
 /// The wire tag of the kind `binary64`.
 const BINARY64_TAG: u8 = KIND_BINARY64.tag();
@@ -71,12 +90,21 @@ pub(crate) trait ResultVerifier {
 enum CoveredKind {
     Number,
     Binary64,
+    /// The other kinds whose payload has no length.
+    Leaf(LeafKind),
+    /// The kinds whose payload begins with its length.
+    Structured(StructuredKind),
 }
 
 /// The content of a value that passed the checks of the encoder.
 enum Payload<'a> {
     Number(&'a Rational),
     Binary64(u64),
+    /// The bytes after the tag of a kind without a length.
+    Leaf(Vec<u8>),
+    /// The bytes after the length, and the truth value and the evidence that
+    /// stand before the length of a query.
+    Structured(Option<(Truth, Evidence)>, Vec<u8>),
 }
 
 /// The fault of bytes, or of a value, outside the canonical encoding.
@@ -142,20 +170,39 @@ fn write_encoding(
     value: &Value,
     context: &mut Context,
 ) -> Result<Writer> {
+    let tag = value.descriptor().tag();
     let payload = admitted_payload(value, context)?;
     let mut writer = Writer::new();
     writer.byte(VERSION, context)?;
     if let Some(class) = class {
         writer.byte(class.code(), context)?;
     }
-    write_payload(&payload, &mut writer, context)?;
+    writer.byte(tag, context)?;
+    write_content(&payload, &mut writer, context)?;
     Ok(writer)
 }
 
 /// The kind that the encoding covers under the tag of `kind`.
 fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
     match kind.tag() {
-        NUMBER_TAG => Ok(CoveredKind::Number),
+        0x00 => Ok(CoveredKind::Structured(StructuredKind::AnyShape)),
+        0x01 => Ok(CoveredKind::Structured(StructuredKind::Divrem)),
+        0x02 => Ok(CoveredKind::Structured(StructuredKind::Gcdex)),
+        0x06 => Ok(CoveredKind::Structured(StructuredKind::FunctionValue)),
+        0x0A => Ok(CoveredKind::Structured(StructuredKind::Query)),
+        0x0F => Ok(CoveredKind::Structured(StructuredKind::Series)),
+        0x10 => Ok(CoveredKind::Leaf(LeafKind::RealNumber)),
+        0x11 => Ok(CoveredKind::Leaf(LeafKind::ComplexNumber)),
+        NUMBER_SHAPE => Ok(CoveredKind::Number),
+        shape @ (NAMED_SHAPE | REAL_ROOT_SHAPE | COMPLEX_ROOT_SHAPE | SYMBOL_SHAPE) => {
+            Ok(CoveredKind::Leaf(LeafKind::LeafShape(shape)))
+        }
+        shape @ (CALL_SHAPE | PIECEWISE_SHAPE | FORMAL_SHAPE | POWER_SHAPE | PRODUCT_SHAPE
+        | SUM_SHAPE | CONDITION_SHAPE) => {
+            Ok(CoveredKind::Structured(StructuredKind::OneShape(shape)))
+        }
+        0x23 => Ok(CoveredKind::Leaf(LeafKind::TruthCode)),
+        0x24 => Ok(CoveredKind::Leaf(LeafKind::EvidenceCode)),
         BINARY64_TAG => Ok(CoveredKind::Binary64),
         _ => Err(Error::new(
             FaultKind::Unsupported,
@@ -167,15 +214,34 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
 
 /// The content of `value` after the checks that the decoder will make, in the
 /// order in which it makes them, so that what is encoded under some limits is
-/// decoded under them too, as far as `max_input_bytes` and `max_work` allow.
-/// Charges nothing.
-fn admitted_payload<'a>(value: &'a Value, context: &Context) -> Result<Payload<'a>> {
+/// decoded under them too, as far as `max_input_bytes`, `max_work` and the
+/// limits of validating the value again allow. Charges nothing for a `number`
+/// and a `binary64`; for the other kinds, the charges of writing the payload
+/// and one unit per byte for reading it once.
+fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Payload<'a>> {
     let payload = match covered_kind(value.descriptor())? {
         CoveredKind::Number => Payload::Number(admitted_number(value, context)?),
         CoveredKind::Binary64 => match value.as_binary64() {
             Some(scalar) => Payload::Binary64(scalar.to_bits()),
             None => return Err(foreign_payload()),
         },
+        CoveredKind::Leaf(kind) => match write_leaf(kind, value, context)? {
+            Some(bytes) => Payload::Leaf(bytes),
+            None => return Err(foreign_payload()),
+        },
+        CoveredKind::Structured(kind) => {
+            let Some((fields, terms)) = split_structured(kind, value) else {
+                return Err(foreign_payload());
+            };
+            let decision = match kind {
+                StructuredKind::Query => Some((fields.truth, fields.evidence)),
+                _ => None,
+            };
+            match write_payload(kind, &fields, terms, context)? {
+                Some(bytes) => Payload::Structured(decision, bytes),
+                None => return Err(foreign_payload()),
+            }
+        }
     };
     context.check_storage(value.storage(), LimitScope::Value)?;
     Ok(payload)
@@ -204,16 +270,19 @@ fn foreign_payload() -> Error {
     invalid("the payload of the value is not of its kind")
 }
 
-/// Writes the tag and the payload.
-fn write_payload(payload: &Payload<'_>, writer: &mut Writer, context: &mut Context) -> Result<()> {
+/// Writes what follows the tag.
+fn write_content(payload: &Payload<'_>, writer: &mut Writer, context: &mut Context) -> Result<()> {
     match payload {
-        Payload::Number(number) => {
-            writer.byte(NUMBER_TAG, context)?;
-            writer.rational(number, context)
-        }
-        Payload::Binary64(bits) => {
-            writer.byte(BINARY64_TAG, context)?;
-            writer.u64_big_endian(*bits, context)
+        Payload::Number(number) => writer.rational(number, context),
+        Payload::Binary64(bits) => writer.u64_big_endian(*bits, context),
+        Payload::Leaf(bytes) => writer.append(bytes, context),
+        Payload::Structured(decision, bytes) => {
+            if let Some((truth, evidence)) = decision {
+                writer.byte(truth_code(*truth), context)?;
+                writer.byte(evidence_code(*evidence), context)?;
+            }
+            writer.size(bytes.len() as u64, context)?;
+            writer.append(bytes, context)
         }
     }
 }
@@ -315,16 +384,63 @@ fn read_value(mut reader: Reader<'_>, context: &mut Context) -> Result<Value> {
         CoveredKind::Number => {
             let number = reader.rational(context)?;
             let term = Term::number(number, context)?;
-            Value::from_atom(kind, term, context)?
+            Some(Value::from_atom(kind, term, context)?)
         }
         CoveredKind::Binary64 => {
             let bits = reader.u64_big_endian()?;
             let scalar = Binary64Value::from_bits(bits, context)?;
-            Value::from_binary64(scalar, context)?
+            Some(Value::from_binary64(scalar, context)?)
+        }
+        CoveredKind::Leaf(leaf) => read_leaf_value(leaf, kind, &mut reader, context)?,
+        CoveredKind::Structured(structured) => {
+            return read_structured(structured, kind, reader, context);
         }
     };
     reader.finish()?;
-    Ok(value)
+    accepted(value)
+}
+
+/// Reads a payload that begins with its length, which ends the input of
+/// `reader`: the fields and their limits, the validation of the terms, the
+/// bytes after the payload, and last the conditions on the value.
+fn read_structured(
+    structured: StructuredKind,
+    kind: KindDescriptor,
+    mut reader: Reader<'_>,
+    context: &mut Context,
+) -> Result<Value> {
+    let decision = match structured {
+        StructuredKind::Query => Some((
+            truth_from_code(reader.byte()?)?,
+            evidence_from_code(reader.byte()?)?,
+        )),
+        _ => None,
+    };
+    let length = reader.size(LimitField::InputBytes, context)?;
+    let payload = reader.take(length)?;
+    let read = read_payload(structured, payload, context)?;
+    let terms = rebuild(&read.nodes, payload, context)?;
+    reader.finish()?;
+    let mut fields = read.fields;
+    if let Some((truth, evidence)) = decision {
+        fields.truth = truth;
+        fields.evidence = evidence;
+    }
+    accepted(match terms {
+        Some(terms) => join_structured(structured, kind, fields, &terms, context)?,
+        None => None,
+    })
+}
+
+/// The value that was read, or the fault of fields that can be read and that no
+/// value of the library has.
+fn accepted(value: Option<Value>) -> Result<Value> {
+    match value {
+        Some(value) => Ok(value),
+        None => Err(invalid(
+            "the payload is not the canonical payload of a value of its kind",
+        )),
+    }
 }
 
 /// The fault of canonical bytes that fail a check of the receiver.

@@ -1,3 +1,4 @@
-# The Aeneas patch keeps the blank context lines of the diff format, which
-# end in a space.
+# The Aeneas patch, in force or of a candidate, keeps the blank context lines
+# of the diff format, which end in a space.
 /verification/tooling/*.patch -whitespace
+/verification/image/candidate/tooling/*.patch -whitespace
