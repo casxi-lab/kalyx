@@ -132,11 +132,11 @@ exceptions are listed here:
   `FaultKind::InvalidEncoding`, `FaultKind::VerificationFailure` and
   `Guarantee` are delivered together in `src/error.rs` and `src/shared.rs`
   ahead of their first producers in release 0.3 (`StaleEnvironment`: session
-  environment receiver re-validation; `DimensionMismatch`: iteration
-  enumeration position check; `InvalidEncoding` and `VerificationFailure`:
-  value encoding decoding; `Guarantee`: `approx`), so downstream components
-  build against fixed shared fault and guarantee types from the start of the
-  release.
+  environment receiver re-validation; `DimensionMismatch`: the check of the
+  positions of an enumeration in controlled iteration, which is implemented;
+  `InvalidEncoding` and `VerificationFailure`: value encoding decoding;
+  `Guarantee`: `approx`), so downstream components build against fixed shared
+  fault and guarantee types from the start of the release.
 - **The Taylor-model eligibility slot lands with the release-0.3 numerical
   registry slots.** `FunctionTaylorModel` (`Eligible` for `sin`, `cos`, `exp`
   and `log`, `NotEligible` for the remaining seven records) is filled in
@@ -2178,7 +2178,8 @@ entry adds.
   multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
   `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
   `VerificationFailure` are appended ahead of their first producers (see
-  [Components](#components)); `InvalidMatrix` and `SingularMatrix` remain
+  [Components](#components)), of which that of `DimensionMismatch`, controlled
+  iteration, is implemented; `InvalidMatrix` and `SingularMatrix` remain
   planned for 0.4.
 - Both enums are `#[non_exhaustive]`, and `class()` sorts every kind into
   one of three classes: `Context` for the request failures, `Input` and
