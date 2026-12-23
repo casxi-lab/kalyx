@@ -653,11 +653,12 @@ add their cost in step 6 only.
    is rebuilt, and before the next term of the payload begins, the term is compared
    with the fields that were read. A canonical term consists of canonical terms, so
    this one pass over the term finds a difference at any node. The minimal
-   polynomial of an algebraic number is factored, and then the root is isolated.
-   That of a number field is factored in the same way, and no root is isolated: an
-   embedding index only has to be below the degree. A polynomial of degree 1 is
-   irreducible and opens no frame. Validating can need more than the value itself:
-   rebuilding $x + y$ needs a `max_exponent` of at least 1 ([TRM-R02](../terms/contract.md#trm-r02)).
+   polynomial of an algebraic number is factored when its degree is at least 2, and
+   then the root is isolated. That of a number field is factored whatever its degree,
+   and no root is isolated: an embedding index only has to be below the degree. A
+   polynomial of degree 1 is irreducible and opens no frame. Validating can need more
+   than the value itself: rebuilding $x + y$ needs a `max_exponent` of at least 1
+   ([TRM-R02](../terms/contract.md#trm-r02)).
    - The bytes alone decide which nodes are rebuilt and compared and in which
      order, and the first step that fails decides the outcome. So a larger limit
      never turns a rejected input into one that exceeds a limit.
@@ -1241,18 +1242,29 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   - A `polynomial` reads its fields in the
     [order stated above](#receiving-checks-limits-and-error-mapping), for one unit
     for the reduction of each fraction, the primality test of a prime modulus and the
-    factorization of a minimal polynomial. After the last byte the constructors of the
-    coefficients, of the ring and of the polynomial build the value, with their own
-    charges.
+    validation of a number field, whose charges are listed below. After the last byte
+    the constructors of the coefficients, of the ring and of the polynomial build the
+    value, with their own charges.
   - A kind of the [payload layouts](#checks-of-these-payloads) follows the steps
     listed there. Reading its fields charges one unit for the
     reduction of each fraction. Validating charges one unit per node, the charges of
     the constructor of the node, and, for comparing each term with the bytes when it
-    is complete, those of writing it. A scope charges one unit per entry. An
-    algebraic number or constant charges the factorization of its polynomial and the
-    isolation of its root. A number field charges the factorization of its minimal
-    polynomial and its constructor. A `field-element` adds one unit per term of its
-    remainder and one for each of its two constructors.
+    is complete, those of writing it. A scope charges one unit per entry. A
+    `field-element` adds one unit per term of its remainder and one for each of its
+    two constructors.
+  - **Minimal polynomials.** The minimal polynomial of a number field, and that of an
+    algebraic number or constant when its degree is at least 2, is built before it is
+    factored: two units for its ring, one per term with the leading one, and one for
+    the polynomial. Then its factorization charges.
+    - A number field that exists adds the same amount again for its constructor: two
+      units for the ring of the generator, one per term and one for the field.
+    - An algebraic number or constant adds the isolation of the roots, when the
+      polynomial is irreducible, and one unit for comparing the endpoints of a real
+      root or two for the box of a non-real one.
+    - The polynomial of an algebraic number or constant of degree 1 is neither built
+      nor factored, and no root is isolated: its rational charges one unit for the
+      negation of the lower coefficient, none when the number is 0, one for the real
+      number, and one more when the kind is a complex one.
 
   Then bytes after the payload are rejected. The last step compares a given
   digest, for one more unit per byte, or verifies a verifiable result; an error
@@ -1261,13 +1273,19 @@ the [order for every kind](#receiving-checks-limits-and-error-mapping):
   For a kind of the payload layouts and for a numerical value it writes the payload
   into a buffer of its own, which `max_input_bytes` bounds when the payload has a
   length, and reads the fields once as the decoder does, so both sides make the same
-  checks in the same order. Writing charges one unit per node, per entry of a scope
-  and per term of the minimal polynomial of an algebraic number, and $W(x)$, stated
-  below, for each integer; reading charges one unit per byte and what the decoder
-  charges for the fractions and the endpoints. A `polynomial` is not written twice:
-  each field is compared with its limit in the order of the wire, for one unit per
-  written term, also in a minimal polynomial and in a coefficient over a number
-  field. Encoding validates no modulus and no minimal polynomial again.
+  checks in the same order. A `complex-algebraic` is the exception: its fields are
+  written and read twice, with the charges of both passes, and between the two a real
+  irrational one isolates all roots of its polynomial to find the index of the wire,
+  for two units for the ring and the charges of the isolation. Writing charges one
+  unit per node and per entry of a scope, and $W(x)$, stated below, for each integer.
+  Taking the minimal polynomial out of an irrational algebraic number charges one unit
+  per term with the leading one; a rational one charges one unit for a negation, and
+  none when it is 0. Reading charges one unit per byte and what the decoder charges
+  for the fractions and the endpoints.
+  A `polynomial` is not written twice: each field is compared with its limit in the
+  order of the wire, for one unit per written term, also in a minimal polynomial and
+  in a coefficient over a number field. Encoding validates no modulus and no minimal
+  polynomial again.
 
   Encoding then writes into a buffer that never grows beyond the output that is
   left. Before it converts an integer $x$, it checks that the
