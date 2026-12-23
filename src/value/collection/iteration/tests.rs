@@ -4,6 +4,7 @@
 //! enumerations is tested in `enumeration`.
 
 use std::rc::Rc;
+use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -649,7 +650,7 @@ fn formula(node: &Node) -> Storage {
 fn iterator_costs_follow_the_formula_and_each_limit_is_exact() {
     let yes = truth(true);
     let (one, two, three) = (
-        list_of(&[yes.clone()]),
+        list_of(slice::from_ref(&yes)),
         list_of(&[yes.clone(), yes.clone()]),
         list_of(&[yes.clone(), yes.clone(), yes.clone()]),
     );
@@ -969,7 +970,7 @@ fn equal_iterators_compare_by_their_stored_forms() {
             assert_eq!(a.equal(b, context).unwrap(), expected, "{i}, {j}");
         }
         // The answer is the same inside a container, beside equal elements.
-        let (own, other) = (list_of(&[a.clone()]), list_of(&[right[i].clone()]));
+        let (own, other) = (list_of(slice::from_ref(a)), list_of(&[right[i].clone()]));
         assert_eq!(own.equal(&other, context).unwrap(), Truth::True, "{i}");
         let other = list_of(&[right[(i + 1) % right.len()].clone()]);
         assert_eq!(own.equal(&other, context).unwrap(), Truth::Unknown, "{i}");
@@ -1068,7 +1069,7 @@ fn iterators_are_compared_within_their_exact_bounds() {
 /// An iterator that reaches `value` only through a list, a further iterator
 /// and a list in it.
 fn capture_in_repeated_list(value: &Value) -> IteratorValue {
-    let inner = valued(repeat(&list_of(std::slice::from_ref(value))));
+    let inner = valued(repeat(&list_of(slice::from_ref(value))));
     repeat(&list_of(&[inner]))
 }
 
@@ -1168,7 +1169,7 @@ type Wrap = fn(&Value) -> Value;
 /// that a stage holds directly, in the elements of a container, in the
 /// sources of an enumeration and on either side of a zip.
 const CHAINS: [(&str, Wrap); 10] = [
-    ("a list", |v| valued(repeat(&list_of(&[v.clone()])))),
+    ("a list", |v| valued(repeat(&list_of(slice::from_ref(v))))),
     ("the value repeated", |v| valued(repeat(v))),
     ("the left side of a zip", |v| {
         valued(zip(v.as_iterator().unwrap(), &counter(0, 1)))
@@ -1180,10 +1181,12 @@ const CHAINS: [(&str, Wrap); 10] = [
         valued(waiting(&range(0, 0, 1), &counter(0, 1), v))
     }),
     ("a list cursor", |v| {
-        valued(elements(&list_of(&[v.clone()])))
+        valued(elements(&list_of(slice::from_ref(v))))
     }),
-    ("a source", |v| valued(product(&[list_of(&[v.clone()])]))),
-    ("a tuple", |v| valued(repeat(&tuple_of(&[v.clone()])))),
+    ("a source", |v| {
+        valued(product(&[list_of(slice::from_ref(v))]))
+    }),
+    ("a tuple", |v| valued(repeat(&tuple_of(slice::from_ref(v))))),
     ("a record", |v| valued(repeat(&record_of("a", v)))),
     ("a map", |v| valued(repeat(&map_of(1, v)))),
 ];
@@ -1255,13 +1258,13 @@ fn parts_held_twice_are_released_with_their_last_holder() {
         valued(zip(twice, twice)),
         valued(repeat(&list_of(&[inner.clone(), inner.clone()]))),
         valued(product(&[
-            list_of(&[inner.clone()]),
-            list_of(&[inner.clone()]),
+            list_of(slice::from_ref(&inner)),
+            list_of(slice::from_ref(&inner)),
         ])),
         valued(waiting(twice, twice, &inner)),
     ];
     // A list with another holder is not searched for the iterators in it.
-    let list = list_of(&[inner.clone()]);
+    let list = list_of(slice::from_ref(&inner));
     assert_eq!(dropped(valued(elements(&list))), 0);
     drop(list);
 
