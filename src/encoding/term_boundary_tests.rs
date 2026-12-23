@@ -1,16 +1,18 @@
 //! Resource boundaries, cancellation at every charge point, the state left by
-//! a failure and fixed-seed random inputs for the encodings of terms, algebraic
-//! numbers and term results; and the laws that the formal specification asks
-//! of what its parameter stands for.
+//! a failure and fixed-seed random inputs for the encodings of every kind but
+//! `number` and `binary64`; and the laws that the formal specification asks of
+//! what its parameter stands for.
 //!
 //! The representative values are a term with a layer of every compound shape, a
 //! sum of the largest depth, the real root of $x^3 - 2$ as a real and as a
-//! complex number, and the expansion of $\exp(x)$ at 0 to order 8.
+//! complex number, the expansion of $\exp(x)$ at 0 to order 8, and a complex
+//! enclosure.
 
 use super::boundary_tests::{
     HELD, check_boundaries, check_decoding, mutated, random_limits, run, with_limit,
 };
 use super::codes::StoredClass;
+use super::numeric_tests;
 use super::term_tests::{
     KINDS, built, check_round_trip, hex, real_root, root, series_value, sized, structured_payload,
     term, value_of,
@@ -218,6 +220,14 @@ fn a_series_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
         assert_eq!(need(&needs, LimitField::Depth), 2);
         assert_eq!(need(&needs, LimitField::Frames), 0);
     }
+}
+
+#[test]
+fn an_enclosure_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let [encoding, decoding] = check_entries(&built("complex-ball", false));
+    assert_eq!(need(&encoding, LimitField::Frames), 0);
+    assert_eq!(need(&decoding, LimitField::Frames), 0);
+    assert_eq!(need(&decoding, LimitField::Depth), 0);
 }
 
 #[test]
@@ -660,6 +670,9 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         "complex-algebraic" => {
             let polynomial = [(3, 1), (1, 1), (0, constant.abs() + 1)];
             value_of(name, root(&polynomial, random.next_in(0, 2) as u64))
+        }
+        "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
+            numeric_tests::random_value(name, random)
         }
         _ => {
             let wanted = find_kind(name).unwrap().tag();

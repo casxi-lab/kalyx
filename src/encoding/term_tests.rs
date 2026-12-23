@@ -1,9 +1,11 @@
 //! Unit tests of the encodings of terms, algebraic numbers and term results:
 //! for each kind, one encoding whatever the order of construction and a round
 //! trip; the byte examples of the component contract; and the rejection of the
-//! payloads that no value has. The limits are tested in
-//! [`term_boundary_tests`](super::term_boundary_tests).
+//! payloads that no value has. The tests for each kind cover the numerical
+//! values too, whose other tests are in [`numeric_tests`](super::numeric_tests).
+//! The limits are tested in [`term_boundary_tests`](super::term_boundary_tests).
 
+use super::numeric_tests;
 use super::payload::read_leaf;
 use super::terms::read_identity;
 use super::tests::{
@@ -125,7 +127,7 @@ fn query(truth: Truth, evidence: Evidence, condition: Option<Term>, scope: Assum
 // One encoding for each value
 
 /// `items`, the last one first when `reversed` says so.
-fn ordered<T: Clone>(items: &[T], reversed: bool) -> Vec<T> {
+pub(super) fn ordered<T: Clone>(items: &[T], reversed: bool) -> Vec<T> {
     let mut items = items.to_vec();
     if reversed {
         items.reverse();
@@ -203,7 +205,7 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
         "truth" => Value::from_truth(truth_from_bool(true), context).unwrap(),
         "evidence" => value_of(name, Evidence::NumericEvidence),
         "term" | "sum" => value_of(name, inner),
-        _ => panic!("no value of the kind {name}"),
+        _ => numeric_tests::built(name, reversed),
     }
 }
 
@@ -224,7 +226,7 @@ pub(super) fn check_round_trip(value: &Value) {
 macro_rules! kind_tests {
     ($($module:ident = $name:literal,)*) => {
         /// The kinds of this module.
-        pub(super) const KINDS: [&str; 21] = [$($name),*];
+        pub(super) const KINDS: [&str; 25] = [$($name),*];
 
         $(
         mod $module {
@@ -268,6 +270,10 @@ kind_tests! {
     condition = "condition",
     truth = "truth",
     evidence = "evidence",
+    precision = "precision",
+    real_ball = "real-ball",
+    complex_ball = "complex-ball",
+    rounded_real = "rounded-real",
 }
 
 /// A value, its encoding, and its cost in nodes and bytes where it does not

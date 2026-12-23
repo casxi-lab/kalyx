@@ -70,6 +70,25 @@ impl std::str::FromStr for Rounding {
     }
 }
 
+impl Rounding {
+    /// Whether rounding by this mode can give `value` when it stands in
+    /// `relation` to the exact value. The exponent has no lower bound, so only
+    /// an exact zero rounds to zero.
+    fn allows(self, value: &Rational, relation: Ordering) -> bool {
+        if value.is_zero() || matches!(relation, Ordering::Equal) {
+            return matches!(relation, Ordering::Equal);
+        }
+        let grows = matches!(relation, Ordering::Greater);
+        match self {
+            Self::NearestEven => true,
+            Self::Up => grows,
+            Self::Down => !grows,
+            Self::TowardZero => grows == value.is_negative(),
+            Self::AwayFromZero => grows != value.is_negative(),
+        }
+    }
+}
+
 impl fmt::Display for Rounding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -93,6 +112,30 @@ pub struct RoundedReal {
 }
 
 impl RoundedReal {
+    /// The rounded value with these fields, which were decoded and are taken as
+    /// they are. The caller checked them against its limits and keeps the value
+    /// only when [`is_attainable`](Self::is_attainable) holds.
+    pub(crate) const fn from_fields(
+        value: Rational,
+        bits: u32,
+        rounding: Rounding,
+        relation: Ordering,
+    ) -> Self {
+        Self {
+            value,
+            bits,
+            rounding,
+            relation,
+        }
+    }
+
+    /// Whether [`round_rational`] can give this value: it is representable in
+    /// its bits, and its rounding mode allows its relation to the exact value.
+    pub(crate) fn is_attainable(&self) -> bool {
+        self.value.is_dyadic_within(u64::from(self.bits))
+            && self.rounding.allows(&self.value, self.relation)
+    }
+
     /// Whether `self` and `other` hold the same fields, for one unit and one for
     /// the value.
     pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {
@@ -178,6 +221,40 @@ pub struct Precision {
 }
 
 impl Precision {
+    /// The settings with these fields, which were decoded and are taken as they
+    /// are; `guards` holds the initial and the maximum guard bits. The caller
+    /// checked the fields against its limits and keeps the settings only when
+    /// [`is_admissible`](Self::is_admissible) holds.
+    pub(crate) const fn from_fields(
+        bits: u32,
+        rounding: Rounding,
+        absolute_tolerance: Rational,
+        relative_tolerance: Rational,
+        guards: (u32, u32),
+        max_iterations: usize,
+    ) -> Self {
+        Self {
+            bits,
+            rounding,
+            absolute_tolerance,
+            relative_tolerance,
+            initial_guard_bits: guards.0,
+            max_guard_bits: guards.1,
+            max_iterations,
+        }
+    }
+
+    /// Whether the tolerances are nonnegative and not both zero, and the
+    /// initial guard is at most the maximum: the conditions of
+    /// [`with_tolerances`](Self::with_tolerances) and
+    /// [`with_guard_bits`](Self::with_guard_bits).
+    pub(crate) fn is_admissible(&self) -> bool {
+        !self.absolute_tolerance.is_negative()
+            && !self.relative_tolerance.is_negative()
+            && !(self.absolute_tolerance.is_zero() && self.relative_tolerance.is_zero())
+            && self.initial_guard_bits <= self.max_guard_bits
+    }
+
     /// Whether `self` and `other` hold the same fields, for one unit and one per
     /// tolerance.
     pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {

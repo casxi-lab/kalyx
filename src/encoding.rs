@@ -15,11 +15,13 @@
 //!
 //! A decoded term is one that the constructors of the terms return, and a
 //! decoded algebraic number one whose polynomial was found irreducible and
-//! whose root was isolated: the decoder never trusts what it reads.
+//! whose root was isolated: the decoder never trusts what it reads. A numerical
+//! value takes its fields as they are, without rounding them again, and is kept
+//! only when a constructor could have given it.
 //!
 //! The encoding covers the kinds `number` and `binary64`, the terms and their
-//! shapes, the results made of terms, the algebraic numbers, `truth` and
-//! `evidence`; every other registered kind fails with
+//! shapes, the results made of terms, the algebraic numbers, the numerical
+//! values, `truth` and `evidence`; every other registered kind fails with
 //! [`FaultKind::Unsupported`] in both directions.
 //! The byte format, the table that maps the formal specification to these
 //! functions, and the error mapping are stated in the component contract,
@@ -36,6 +38,9 @@
 #[cfg(test)]
 mod boundary_tests;
 mod codes;
+#[cfg(test)]
+mod numeric_tests;
+mod numerics;
 mod payload;
 mod reader;
 mod results;
@@ -61,6 +66,7 @@ use codes::{
     StoredClass, VERSION, evidence_code, evidence_from_code, stored_class_from_code, truth_code,
     truth_from_code,
 };
+use numerics::{NumericKind, read_numeric, write_numeric};
 use payload::{StructuredKind, read_payload, rebuild, write_payload};
 use reader::Reader;
 use results::{LeafKind, join_structured, read_leaf_value, split_structured, write_leaf};
@@ -92,6 +98,8 @@ enum CoveredKind {
     Binary64,
     /// The other kinds whose payload has no length.
     Leaf(LeafKind),
+    /// The numerical values, whose payload has no length either.
+    Numeric(NumericKind),
     /// The kinds whose payload begins with its length.
     Structured(StructuredKind),
 }
@@ -203,6 +211,10 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         }
         0x23 => Ok(CoveredKind::Leaf(LeafKind::TruthCode)),
         0x24 => Ok(CoveredKind::Leaf(LeafKind::EvidenceCode)),
+        0x40 => Ok(CoveredKind::Numeric(NumericKind::Precision)),
+        0x41 => Ok(CoveredKind::Numeric(NumericKind::RealBall)),
+        0x42 => Ok(CoveredKind::Numeric(NumericKind::ComplexBall)),
+        0x43 => Ok(CoveredKind::Numeric(NumericKind::RoundedReal)),
         BINARY64_TAG => Ok(CoveredKind::Binary64),
         _ => Err(Error::new(
             FaultKind::Unsupported,
@@ -226,6 +238,10 @@ fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Paylo
             None => return Err(foreign_payload()),
         },
         CoveredKind::Leaf(kind) => match write_leaf(kind, value, context)? {
+            Some(bytes) => Payload::Leaf(bytes),
+            None => return Err(foreign_payload()),
+        },
+        CoveredKind::Numeric(kind) => match write_numeric(kind, value, context)? {
             Some(bytes) => Payload::Leaf(bytes),
             None => return Err(foreign_payload()),
         },
@@ -392,6 +408,7 @@ fn read_value(mut reader: Reader<'_>, context: &mut Context) -> Result<Value> {
             Some(Value::from_binary64(scalar, context)?)
         }
         CoveredKind::Leaf(leaf) => read_leaf_value(leaf, kind, &mut reader, context)?,
+        CoveredKind::Numeric(numeric) => read_numeric(numeric, kind, &mut reader, context)?,
         CoveredKind::Structured(structured) => {
             return read_structured(structured, kind, reader, context);
         }

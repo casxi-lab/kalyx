@@ -168,7 +168,11 @@ impl<'a> Reader<'a> {
 
     /// An amount of at most `limit`. A larger one, with the `used` that comes
     /// on top of it, exceeds the smaller of `field` and `width`.
-    fn amount(
+    ///
+    /// # Errors
+    ///
+    /// As [`size`](Reader::size), for a number above `limit`.
+    pub(super) fn amount(
         &mut self,
         limit: u64,
         used: u64,

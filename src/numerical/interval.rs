@@ -22,6 +22,21 @@ pub struct RealBall {
 }
 
 impl RealBall {
+    /// The enclosure with these fields, which were decoded and are taken as they
+    /// are, unlike [`from_bounds`](Self::from_bounds), which rounds. The caller
+    /// checked them against its limits, found `lower` at most `upper`, and keeps
+    /// the enclosure only when [`is_rounded`](Self::is_rounded) holds.
+    pub(crate) const fn from_fields(lower: Rational, upper: Rational, bits: u32) -> Self {
+        Self { lower, upper, bits }
+    }
+
+    /// Whether the endpoints are representable in the bits of the ball, which
+    /// are positive.
+    pub(crate) fn is_rounded(&self) -> bool {
+        let bits = u64::from(self.bits);
+        bits > 0 && self.lower.is_dyadic_within(bits) && self.upper.is_dyadic_within(bits)
+    }
+
     /// Whether `self` and `other` have the same endpoints and bits, for one unit
     /// per endpoint.
     pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {
@@ -341,6 +356,12 @@ pub struct ComplexBall {
 }
 
 impl ComplexBall {
+    /// The enclosure with these parts, which were decoded and are taken as they
+    /// are; see [`RealBall::from_fields`].
+    pub(crate) const fn from_fields(real: RealBall, imaginary: RealBall) -> Self {
+        Self { real, imaginary }
+    }
+
     /// Whether `self` and `other` have the same parts, for one unit per
     /// endpoint that is compared.
     pub(crate) fn same_fields(&self, other: &Self, context: &mut Context) -> Result<bool> {
