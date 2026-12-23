@@ -121,8 +121,8 @@ Each `Property` variant denotes an exact union of these six witness classes:
     `u64::MAX`)
 - **Storage formula of a query answer.** The answer of a query stored as a value
   (`query`, `0x0A`) costs $(1, 1)$, which covers its truth value and evidence, plus
-  the cost of its condition when it has one, plus that of its scope. The formula is
-  fixed ahead of the encoding of values; `QueryAnswer` has no `StorageCost` yet.
+  the cost of its condition when it has one, plus that of its scope; `QueryAnswer`
+  implements `StorageCost` with this formula.
 - **Work and storage checks.**
   - `Assumptions::with` charges `1 + name.len()` work units before name
     validation, checks consistency, and validates the candidate `Storage`
