@@ -1647,12 +1647,12 @@ baseline after every run.
   and publishes an `error-at` line. It also builds cases of the number fields,
   the numerical operations, the numerical kernel and the value model, and three
   sequences of requests, each run in a new session with a context for every
-  request: one that assigns, replaces, reads and lists values, exceeds a limit
-  and clears them, one whose `committed` line does not fit its limits, and one
-  whose first commit does not. It then tests its own measurement and allocates
-  the room in which it records the runs, and the live bytes after that are the
-  baseline. Each case then runs 100 times. A run of a case with one request
-  creates a context with the limits of the case, executes the request,
+  request: one that assigns, replaces and reads values, lists their names,
+  exceeds a limit and clears them, one whose `committed` line does not fit its
+  limits, and one whose first commit does not. It then tests its own measurement
+  and allocates the room in which it records the runs, and the live bytes after
+  that are the baseline. Each case then runs 100 times. A run of a case with one
+  request creates a context with the limits of the case, executes the request,
   publishes the line of its outcome as a host does, by the
   [fallback step](#the-fallback-line) for an error whose line does not fit the
   context of its request, and drops them. A run of any other case takes steps
