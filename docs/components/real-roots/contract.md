@@ -415,6 +415,14 @@ do not follow
 their canonical `(minpoly, index)` identity in `(Re, Im)` order and fixed `"x"`
 display variable convention.
 
+The [encoding of values](../encoding/contract.md#erased-polynomials-0x4e-and-algebraic-numbers)
+writes the identity without the isolating data. The crate-internal `RootIdentity`
+holds it: the nonzero coefficients of $m$ and an index. The two `from_identity`
+functions build the number again; they return no number for a reducible polynomial
+or an index without a root. `ComplexAlgebraic::index_among_all_roots` gives the index
+among all roots of $m$ also for a real value, whose own index counts the real roots;
+for an irrational one it isolates all roots of $m$.
+
 ### RLR-R12
 
 **Complex root isolation (`isolate_complex_roots`, `ComplexRoot`, `ComplexRoots`).**
