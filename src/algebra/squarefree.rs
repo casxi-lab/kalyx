@@ -199,7 +199,7 @@ pub fn yun_squarefree(
         let leading = Rational::from(0_i64);
         context.check(LimitField::IntegerBits, 1)?;
         context.charge(1)?;
-        context.check_storage(leading.storage(), LimitScope::Value)?;
+        check_decomposition_storage(ring, &leading, &[], context)?;
         return Ok(SquarefreeDecomposition {
             variable,
             leading,
@@ -215,7 +215,7 @@ pub fn yun_squarefree(
         let bits = leading.numerator().bits().max(leading.denominator().bits());
         context.check(LimitField::IntegerBits, bits)?;
         context.charge(1)?;
-        context.check_storage(leading.storage(), LimitScope::Value)?;
+        check_decomposition_storage(ring, &leading, &[], context)?;
         return Ok(SquarefreeDecomposition {
             variable,
             leading,
@@ -306,7 +306,7 @@ fn divide_exact(
 }
 
 /// Checks the aggregate storage cost of a [`SquarefreeDecomposition`] at scope
-/// `Value`.
+/// `Value`. Without a factor, the name of the variable is counted by itself.
 fn check_decomposition_storage(
     ring: &PolynomialRing<Rationals>,
     leading: &Rational,
@@ -316,6 +316,9 @@ fn check_decomposition_storage(
     let lead_storage = leading.storage();
     let mut nodes = Some(lead_storage.nodes);
     let mut bytes = Some(lead_storage.bytes);
+    if factors.is_empty() {
+        bytes = bytes.and_then(|b| b.checked_add(ring.variable().len() as u64));
+    }
 
     for entry in factors {
         let factor_storage = ring.storage(entry.factor());

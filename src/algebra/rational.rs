@@ -1550,6 +1550,7 @@ fn check_rational_function_storage(
 }
 
 /// Checks aggregate storage of a [`PartialFractions`] at `LimitScope::Value`.
+/// When every part is empty, the name of the variable is counted by itself.
 fn check_partial_fractions_storage(
     ring: &PolynomialRing<Rationals>,
     polynomial: &Polynomial<Rationals>,
@@ -1560,6 +1561,9 @@ fn check_partial_fractions_storage(
     let poly_s = ring.storage(polynomial);
     let mut nodes = Some(poly_s.nodes);
     let mut bytes = Some(poly_s.bytes);
+    if polynomial.is_zero() && terms.is_empty() && conditions.is_empty() {
+        bytes = bytes.and_then(|b| b.checked_add(ring.variable().len() as u64));
+    }
 
     for entry in terms {
         let num_s = ring.storage(&entry.numerator);
@@ -1604,7 +1608,7 @@ fn check_aggregate_storage(
 #[cfg(test)]
 mod tests {
     use crate::coefficient::Rationals;
-    use crate::context::CancelFlag;
+    use crate::context::{CancelFlag, StorageCost};
     use crate::number::Rational;
     use crate::polynomial::PolynomialRing;
     use crate::term::Term;
@@ -1613,12 +1617,34 @@ mod tests {
     };
 
     use super::{
-        FACTOR_MAX_PRIME_MODULUS, PartialFractions, RationalFunction, partial_fractions,
-        partial_fractions_with_limits, rational_polys_equal,
+        FACTOR_MAX_PRIME_MODULUS, PartialFractions, RationalFunction,
+        check_partial_fractions_storage, partial_fractions, partial_fractions_with_limits,
+        rational_polys_equal,
     };
 
     fn default_ctx() -> Context {
         Context::new(Limits::new(), CancelFlag::new())
+    }
+
+    #[test]
+    fn partial_fractions_without_any_part_count_the_name() {
+        let mut ctx = default_ctx();
+        let ring = PolynomialRing::new(Rationals, "abc", &mut ctx).unwrap();
+        let zero = ring.zero(&mut ctx).unwrap();
+        let rational =
+            RationalFunction::from_term(&ring, &parse("0", &mut ctx).unwrap(), &mut ctx).unwrap();
+        let fractions = partial_fractions(&rational, &mut ctx)
+            .unwrap()
+            .into_value()
+            .unwrap();
+        let cost = StorageCost::storage(&fractions);
+        assert_eq!((cost.nodes, cost.bytes), (1, 4 + 3));
+        for (bytes, accepted) in [(cost.bytes, true), (cost.bytes - 1, false)] {
+            let limits = Limits::new().with_max_storage_bytes(bytes);
+            let context = Context::new(limits, CancelFlag::new());
+            let checked = check_partial_fractions_storage(&ring, &zero, &[], &[], &context);
+            assert_eq!(checked.is_ok(), accepted, "{bytes}");
+        }
     }
 
     fn expand_poly(

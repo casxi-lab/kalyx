@@ -433,7 +433,7 @@ pub(crate) fn factor_univariate_with_limits(
         let leading = Rational::from(0_i64);
         context.check(LimitField::IntegerBits, 1)?;
         context.charge(1)?;
-        context.check_storage(leading.storage(), LimitScope::Value)?;
+        check_factorization_storage(ring, &leading, &[], context)?;
         return Ok(Settled::Value(Factorization {
             variable,
             leading,
@@ -451,7 +451,7 @@ pub(crate) fn factor_univariate_with_limits(
         };
         check_rational_bits(&leading, context)?;
         context.charge(1)?;
-        context.check_storage(leading.storage(), LimitScope::Value)?;
+        check_factorization_storage(ring, &leading, &[], context)?;
         return Ok(Settled::Value(Factorization {
             variable,
             leading,
@@ -880,6 +880,7 @@ pub(super) fn check_poly_coeff_bits(
 }
 
 /// Checks the aggregate storage cost of a [`Factorization`] at `LimitScope::Value`.
+/// Without a factor, the name of the variable is counted by itself.
 fn check_factorization_storage(
     ring: &PolynomialRing<Rationals>,
     leading: &Rational,
@@ -889,6 +890,9 @@ fn check_factorization_storage(
     let lead_storage = leading.storage();
     let mut nodes = Some(lead_storage.nodes);
     let mut bytes = Some(lead_storage.bytes);
+    if factors.is_empty() {
+        bytes = bytes.and_then(|b| b.checked_add(ring.variable().len() as u64));
+    }
 
     for entry in factors {
         let factor_storage = ring.storage(entry.factor());
