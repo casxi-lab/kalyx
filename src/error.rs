@@ -814,8 +814,8 @@ pub(crate) type Run<T> = std::result::Result<T, Halt>;
 pub(crate) fn settle<T>(run: Run<T>) -> Result<Settled<T>> {
     match run {
         Ok(value) => Ok(Settled::Value(value)),
-        Err(Halt::Stop(_, cap)) => Err(Error::new(FaultKind::Internal, None, cap.message())),
-        Err(Halt::Error(error)) => Err(Error { span: None, ..error }),
+        Err(Halt::Stop(state, _)) => Ok(Settled::State(state)),
+        Err(Halt::Error(error)) => Err(error),
     }
 }
 
@@ -833,8 +833,8 @@ pub(crate) fn settle<T>(run: Run<T>) -> Result<Settled<T>> {
 pub(crate) fn evaluation_stop<S>(run: Run<S>, capped: S) -> Result<S> {
     match run {
         Ok(stop) => Ok(stop),
-        Err(Halt::Stop(_, cap)) => Err(Error::new(FaultKind::Internal, None, cap.message())),
-        Err(Halt::Error(error)) => Err(Error { span: None, ..error }),
+        Err(Halt::Stop(_, _)) => Ok(capped),
+        Err(Halt::Error(error)) => Err(error),
     }
 }
 
