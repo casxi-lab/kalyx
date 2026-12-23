@@ -70,13 +70,12 @@ the command-line program `kalyx`:
   `answer`, `state`, `error` or `error-at`), specified byte for byte in
   [output lines](docs/semantics.md#output-lines).
 
-The command-line program `kalyx` constructs requests from an operation name, an
-optional variable and one input expression (without an operand-table syntax),
-so it reaches the operations of the dispatch table that require no additional
-operand-table entries; operations that take additional operands (such as
-scopes, properties, bindings, second polynomials, multivariate ring
-specifications, root indices or interval bounds) are reached through the
-library's `kalyx::execute` with `Request::with_operands`.
+The command-line program `kalyx` reaches every operation of the dispatch
+table. An operation name, an optional variable and one input expression make a
+request; operations that take additional operands (such as scopes, properties,
+bindings, second polynomials, multivariate ring specifications, root indices
+or interval bounds) take each by its role with the option `--operand`, as the
+library does with `Request::with_operand`.
 
 The repository holds the Rust package `kalyx` (library and `kalyx` binary);
 the repository checks run by CI on every pull request to `main` and every push
@@ -109,7 +108,8 @@ cargo run --quiet -- eval '1/3 + 1/6'
 
 The program is built as `target/debug/kalyx`; `cargo build --locked
 --release` builds `target/release/kalyx`. `kalyx --version` prints the name
-and the version of the package, and `kalyx --help` the usage.
+and the version of the package, and `kalyx --help` the usage and the list of
+the operations with their operands.
 
 ## The command-line program
 
@@ -144,25 +144,36 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥0..3⇥-⇥-⇥-⇥-⇥division by zero
 ```
 
 The forms are `kalyx OPERATION INPUT` and `kalyx OPERATION VARIABLE INPUT`.
-Quote the input for the shell. Because argument mode and line mode populate
-only `operation`, `variable` and `input`, the command-line program reaches the
-subset of the 65 dispatch-table operations that have no required operand-table
-entries (`eval`, `expand`, `diff`, `discriminant`, `squarefree`, `factor`,
-`apart`, `rat-diff`, `roots`, `count-roots`, `fexpr`, `simplify`, `f-refine`,
-`f-diff`, `f-subs`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
-`norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
-`interval`, `set`, `set-complement` and `rel-not`; operations with optional
-operands run with their defaults). Multi-operand operations—such as `divrem`,
-`gcd`, `gcdex`, `resultant`, `compose`, `refine`, `ask`, `f-ask`, `f-series`,
-`subs`, `at`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`,
-`msubs`, `mdiff`, `alg-root`, `radical`, `alg-compare`, `alg-at`,
-`complex-root`, `principal-root`, `complex-at`, `complex-equal`, `set-union`,
-`set-intersect`, `set-difference`, `contains`, `rel-and`, `rel-or`,
-`number-field`, `field-element` and `field-value`—are invoked through
-`kalyx::execute` with `Request::with_operands`
-([dispatch table](docs/components/command/contract.md#the-dispatch-table)).
-The option `--limits`, given before the operation, changes the limits of the
-request:
+Quote the input for the shell. An operation that takes more operands, such as
+the divisor of `divrem`, takes each as `--operand ROLE=TEXT` before the
+operation; `kalyx --help` lists the roles of every operation, and the
+[dispatch table](docs/components/command/contract.md#the-dispatch-table) links
+the contract of each. An operation without an operand that it requires is a
+usage error. Only `poly-ring`, which reads no input, takes no `INPUT`.
+
+```sh
+kalyx --operand divisor='x - 1' divrem x 'x^2 + 1'
+kalyx --operand binding='x=2' --operand binding='y=3' subs 'x*y + 1'
+```
+
+```text
+answer⇥0⇥0⇥0⇥divrem⇥quotient: 1 + x; remainder: 2⇥-⇥-
+value⇥0⇥0⇥0⇥7
+```
+
+All options come before the operation; every argument after it is an operand,
+so `kalyx eval -2` evaluates $-2$. The options and their rules are in the
+[command-line forms](docs/semantics.md#the-command-line-program):
+
+| Option | Meaning |
+| --- | --- |
+| `--limits LIMITS` | The limits of the request, as `field=value` settings separated by `;`. |
+| `--work N` | The limit `max_work=N`, beside the other limits. |
+| `--deadline DURATION` | The time that the request may take, with its unit: `ns`, `us`, `ms` or `s`, such as `500ms`. |
+| `--var NAME` | The variable, in place of `VARIABLE`. |
+| `--operand ROLE=TEXT` | An operand by its role; may be repeated. |
+
+A request that exceeds a limit has an error line that names the limit:
 
 ```sh
 kalyx --limits max_exponent=256 expand x 'x^257'
@@ -190,7 +201,8 @@ error⇥0⇥0⇥0⇥ResourceLimit⇥8..11⇥Field(max_exponent)⇥-⇥256⇥Requ
 ```
 
 Limits are `-` for the defaults or `field=value` settings separated by `;`,
-such as `max_work=1000000;max_depth=32`, with the field names of `Limits`.
+such as `max_work=1000000;max_depth=32`, with the field names of `Limits` and
+`work` as another name of `max_work`.
 The [command-line forms](docs/semantics.md#the-command-line-program) state
 the forms, the line format and the rules for invalid lines.
 
@@ -199,8 +211,8 @@ the forms, the line format and the rules for invalid lines.
 | Status | Meaning |
 | --- | --- |
 | 0 | Every request gave a value, or `--version` or `--help` was written. |
-| 1 | Some request ended with an error, written as its error line, or its value did not fit the limits of the request and has no line. |
-| 2 | A usage error: arguments that the program does not accept, or a line of line mode that is not a request. Nothing is written for it on standard output. |
+| 1 | Some request ended with an error, written as its error line, also when its deadline passed; or its value has no line, since writing it did not fit the limits or the deadline of the request. |
+| 2 | A usage error: arguments that the program does not accept, an operation without an operand that it requires, or a line of line mode that is not a request. Nothing is written for it on standard output. |
 | 3 | Reading standard input or writing standard output failed, for example because the reader of a pipe closed it. The program stops at once. |
 
 In line mode the status is the highest status of its lines. Diagnostics
@@ -208,13 +220,13 @@ go to standard error, prefixed with `kalyx:`.
 
 ## Limitations
 
-This release builds the exact symbolic and algebraic foundations; it does not
-yet include:
+This release builds the exact symbolic and algebraic foundations and a first
+numerical evaluation on top of them. Its limits are:
 
-- **Numerical evaluation and floating point.** Every value is exact; there is
-  no `approx`, ball/interval numerical evaluator, or machine floating-point
-  path yet (the `Guarantee` type is defined at the crate root ahead of
-  `approx`, planned for release 0.3).
+- **Numerical evaluation.** `approx` encloses the value of one function
+  expression, `precision` and `ball` build values for it, and `round` rounds a
+  rational number. There is no numerical solution of equations, integration or
+  linear algebra yet.
 - **General symbolic powers and general simplification.** Exponents in `^` must
   be integer constants (use `sqrt(u)` or `rootn(u, n)` for rational roots;
   `x^y` and `2^(1/2)` fail with `NonIntegerExponent`), and `simplify` performs
@@ -226,11 +238,12 @@ yet include:
 - **Inequality scope.** `ineq` solves univariate rational inequalities;
   transcendental atoms return `PartialWithResidual` or `Unsolved`
   `Completeness`.
-- **Sessions, REPL and CLI operand tables.** There is no REPL, persistent
-  session, value encoding, or user-defined function mechanism; line mode
-  answers each request independently. The `kalyx` CLI passes only `operation`,
-  `variable` and `input`; multi-operand operations require calling
-  `kalyx::execute` with `Request::with_operands`.
+- **Sessions, REPL and operands in line mode.** There is no REPL, session,
+  user-defined function or public value encoding yet, and line mode answers
+  each request independently.
+  A line has no field for operands by role, so an operation that requires one
+  runs in argument mode with `--operand`, or in the library with
+  `Request::with_operand`.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.
