@@ -97,8 +97,8 @@ that take their operands by value and return the result itself, not a
   decide is answered with `Unknown`; a request that has no answer fails with
   an `Error`, as every request does.
 - **Storage cost of evidence.** An `Evidence` stored as a value (`evidence`, wire
-  tag `0x24`) costs $(1, 1)$, as a `Truth` does. The formula is fixed ahead of the
-  encoding of values; `Evidence` has no `StorageCost` yet.
+  tag `0x24`) costs $(1, 1)$, as a `Truth` does; `Evidence` implements
+  `StorageCost` with this formula.
 - **One definition.** No component defines a synonym of any of the four
   types: a component that needs evidence, a three-valued truth value, the
   completeness of a result or the guarantee level of a result uses these

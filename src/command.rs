@@ -222,6 +222,7 @@ use crate::algebra::{
 };
 use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
+use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::numerical::{ComplexBall, NumericMethod, Precision, RealBall, RoundedReal};
@@ -480,6 +481,22 @@ pub struct DivremAnswer {
 }
 
 impl DivremAnswer {
+    /// The result with these parts, which the caller checked: canonical terms
+    /// that are numbers or expanded polynomials in one variable.
+    pub(crate) const fn from_parts(quotient: Term, remainder: Term) -> Self {
+        Self {
+            quotient,
+            remainder,
+        }
+    }
+
+    /// Whether `self` and `other` hold equal parts, charged as
+    /// [`Term::equals`](crate::term::Term::equals).
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        Ok(self.quotient.equals(&other.quotient, context)?
+            && self.remainder.equals(&other.remainder, context)?)
+    }
+
     /// The quotient of the polynomial division.
     #[must_use]
     pub const fn quotient(&self) -> &Term {
@@ -518,6 +535,15 @@ impl DivremAnswer {
     }
 }
 
+impl StorageCost for DivremAnswer {
+    /// The costs of the quotient and the remainder.
+    fn storage(&self) -> Storage {
+        self.quotient
+            .storage()
+            .saturating_add(self.remainder.storage())
+    }
+}
+
 /// The Bézout cofactors and greatest common divisor returned by `gcdex`.
 ///
 /// The three terms satisfy `left * input + right * other = gcd`, with `gcd`
@@ -530,6 +556,21 @@ pub struct GcdexAnswer {
 }
 
 impl GcdexAnswer {
+    /// The result with these parts, which the caller checked: canonical terms
+    /// that are numbers or expanded polynomials in one variable, with a gcd
+    /// that is monic or 0.
+    pub(crate) const fn from_parts(left: Term, right: Term, gcd: Term) -> Self {
+        Self { left, right, gcd }
+    }
+
+    /// Whether `self` and `other` hold equal parts, charged as
+    /// [`Term::equals`](crate::term::Term::equals).
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        Ok(self.left.equals(&other.left, context)?
+            && self.right.equals(&other.right, context)?
+            && self.gcd.equals(&other.gcd, context)?)
+    }
+
     /// The Bézout cofactor multiplying the left (`input`) polynomial.
     #[must_use]
     pub const fn left(&self) -> &Term {
@@ -577,6 +618,16 @@ impl GcdexAnswer {
         out.push_str(GCD);
         out.push_str(&gcd);
         Ok(out)
+    }
+}
+
+impl StorageCost for GcdexAnswer {
+    /// The costs of the two cofactors and the gcd.
+    fn storage(&self) -> Storage {
+        self.left
+            .storage()
+            .saturating_add(self.right.storage())
+            .saturating_add(self.gcd.storage())
     }
 }
 
@@ -636,7 +687,7 @@ pub struct QueryAnswer {
 impl QueryAnswer {
     /// Builds a validated [`QueryAnswer`], rejecting any `(truth, evidence)`
     /// pair that violates `evidence.truth() == truth` with `Fault(Internal)`.
-    pub(super) fn new(
+    pub(crate) fn new(
         truth: Truth,
         evidence: Evidence,
         condition: Option<Term>,
@@ -655,6 +706,22 @@ impl QueryAnswer {
             condition,
             scope,
         })
+    }
+
+    /// Whether `self` and `other` hold equal parts: one unit for the truth
+    /// value and the evidence and one per entry of the scope, and the comparison
+    /// of the conditions.
+    pub(crate) fn same_parts(&self, other: &Self, context: &mut Context) -> Result<bool> {
+        context.charge((self.scope.len() as u64).saturating_add(1))?;
+        if (self.truth, self.evidence) != (other.truth, other.evidence) || self.scope != other.scope
+        {
+            return Ok(false);
+        }
+        match (&self.condition, &other.condition) {
+            (Some(left), Some(right)) => left.equals(right, context),
+            (None, None) => Ok(true),
+            (Some(_), None) | (None, Some(_)) => Ok(false),
+        }
     }
 
     /// The three-valued truth value decided by the query.
@@ -712,6 +779,18 @@ impl QueryAnswer {
         out.push_str(SEPARATOR);
         out.push_str(evidence);
         Ok(out)
+    }
+}
+
+impl StorageCost for QueryAnswer {
+    /// One node and one byte for the truth value and the evidence, and the
+    /// costs of the condition, when there is one, and of the scope.
+    fn storage(&self) -> Storage {
+        let own = Storage::new(1, 1).saturating_add(self.scope.storage());
+        match &self.condition {
+            Some(condition) => own.saturating_add(condition.storage()),
+            None => own,
+        }
     }
 }
 

@@ -3,15 +3,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::algebra::factor_univariate;
+use crate::assumptions::{Assumptions, Property};
 use crate::binary64::Binary64;
 use crate::coefficient::{
     CoefficientRing, Integers, NumberField, PrimeField, Rationals, ResidueRing,
 };
+use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
 use crate::context::{CancelFlag, Storage, StorageCost};
+use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
 use crate::polynomial::PolynomialRing;
-use crate::term::Term;
-use crate::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse};
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
+use crate::term::{Relation, Term};
+use crate::{
+    Context, ErrorKind, Evidence, FaultKind, LimitField, LimitId, Limits, Settled, Truth, parse,
+};
 
 use super::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, BaseScalarRing, Binary64Value,
@@ -846,6 +852,160 @@ fn unified_truth_equality_negative_and_full_table() {
     assert_eq!(one.descriptor(), KIND_TERM);
     assert_eq!(v_true.equal(&one, &mut ctx).unwrap(), Truth::False);
     assert!(!v_true.stored_eq(&one, &mut ctx).unwrap());
+}
+
+/// The term of the expression `source`.
+fn term_of(source: &str) -> Term {
+    let ctx = &mut make_context(Limits::new());
+    parse(source, ctx).unwrap()
+}
+
+/// The value of the kind `name` with the payload `payload`.
+fn atom_of<P: AtomPayload>(name: &str, payload: P) -> Value {
+    let kind = find_kind(name).unwrap();
+    Value::from_atom(kind, payload, &mut make_context(Limits::new())).unwrap()
+}
+
+/// The condition `name != 0`.
+fn nonzero(name: &str) -> Term {
+    let ctx = &mut make_context(Limits::new());
+    Term::comparison(Relation::Ne, &term_of(name), &term_of("0"), ctx).unwrap()
+}
+
+/// The scope that assumes `property` of every one of `names`.
+fn scope_of(names: &[&str], property: Property) -> Assumptions {
+    let ctx = &mut make_context(Limits::new());
+    names.iter().fold(Assumptions::new(), |scope, name| {
+        scope.with(name, property, true, ctx).unwrap()
+    })
+}
+
+// The formulas are those of the contracts of the algebra, of the assumptions
+// and of the shared results, summed by hand: a symbol costs its name, the
+// number 0 four bytes, a relation one node with the bytes of its operator, and
+// a scope one node and eight bytes with one node and the name and a byte per
+// entry.
+#[test]
+fn results_made_of_terms_cost_the_sum_of_their_parts() {
+    let sum = |parts: &[Storage]| {
+        parts.iter().fold(Storage::ZERO, |sum, part| {
+            Storage::new(sum.nodes + part.nodes, sum.bytes + part.bytes)
+        })
+    };
+    let (left, right, gcd) = (term_of("x^2 - 1/2"), term_of("3"), term_of("x + 1"));
+    let divrem = DivremAnswer::from_parts(left.clone(), right.clone());
+    assert_eq!(divrem.storage(), sum(&[left.storage(), right.storage()]));
+    let symbols = DivremAnswer::from_parts(term_of("alpha"), term_of("alpha"));
+    assert_eq!(symbols.storage(), Storage::new(2, 10));
+
+    let gcdex = GcdexAnswer::from_parts(left.clone(), right.clone(), gcd.clone());
+    let parts = [left.storage(), right.storage(), gcd.storage()];
+    assert_eq!(gcdex.storage(), sum(&parts));
+    let symbols = GcdexAnswer::from_parts(term_of("x"), term_of("x"), term_of("x"));
+    assert_eq!(symbols.storage(), Storage::new(3, 3));
+
+    let scope = scope_of(&["alpha", "x"], Property::Real);
+    let entries = Storage::new(3, 8 + (5 + 1) + (1 + 1));
+    let query = |condition, scope| {
+        QueryAnswer::new(Truth::True, Evidence::Proved, condition, scope).unwrap()
+    };
+    let own = Storage::new(1, 1);
+    assert_eq!(
+        query(None, Assumptions::new()).storage(),
+        Storage::new(2, 9)
+    );
+    assert_eq!(query(None, scope.clone()).storage(), sum(&[own, entries]));
+    let condition = nonzero("x");
+    let parts = [own, entries, condition.storage()];
+    assert_eq!(query(Some(condition), scope).storage(), sum(&parts));
+
+    for evidence in [
+        Evidence::Proved,
+        Evidence::Refuted,
+        Evidence::NumericEvidence,
+        Evidence::Unknown,
+    ] {
+        assert_eq!(evidence.storage(), own);
+        assert_eq!(atom_of("evidence", evidence).storage(), own);
+    }
+}
+
+// A minimal polynomial with an index decides a number, and an evidence is what
+// it is, so two different ones are not equal. A result that holds terms is
+// equal when its parts are; different parts decide nothing, as for terms.
+#[test]
+fn algebraic_numbers_and_results_are_equal_by_their_stored_forms() {
+    let ctx = &mut make_context(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "x", ctx).unwrap();
+    let square = ring.power(&ring.generator(ctx).unwrap(), 2, ctx).unwrap();
+    let two = ring.constant(&Rational::from(2_i64), ctx).unwrap();
+    let polynomial = ring.subtract(&square, &two, ctx).unwrap();
+    let mut real = |index| RealAlgebraic::from_root(&polynomial, index, ctx).unwrap();
+    let reals = [real(0), real(0), real(1)];
+    let mut complex = |index| ComplexAlgebraic::from_root(&polynomial, index, ctx).unwrap();
+    let complexes = [complex(0), complex(0), complex(1)];
+
+    let mut function =
+        |source: &str| FunctionValue::from_term(&term_of(source), Assumptions::new(), ctx).unwrap();
+    let functions = [function("log(x)"), function("log(x)"), function("log(y)")];
+    let mut series = |order| functions[0].series("x", &term_of("1"), order, ctx).unwrap();
+    let expansions = [series(2), series(2), series(3)];
+    let divrem = |left: &str| DivremAnswer::from_parts(term_of(left), term_of("1"));
+    let gcdex = |gcd: &str| GcdexAnswer::from_parts(term_of("0"), term_of("1"), term_of(gcd));
+    let query = |condition, property| {
+        let scope = scope_of(&["x"], property);
+        QueryAnswer::new(Truth::True, Evidence::Proved, condition, scope).unwrap()
+    };
+
+    let [first, copy, other] = reals.map(|number| atom_of("real-algebraic", number));
+    check_equality(&first, &copy, &other, Truth::False);
+    let [first, copy, other] = complexes.map(|number| atom_of("complex-algebraic", number));
+    check_equality(&first, &copy, &other, Truth::False);
+    let [first, copy, other] = [Evidence::Proved, Evidence::Proved, Evidence::Unknown]
+        .map(|evidence| atom_of("evidence", evidence));
+    check_equality(&first, &copy, &other, Truth::False);
+    let [first, copy, other] = functions.map(|function| atom_of("function-value", function));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+    let [first, copy, other] = expansions.map(|expansion| atom_of("series", expansion));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+    let [first, copy, other] = ["x", "x", "x^2"].map(|left| atom_of("divrem", divrem(left)));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+    let [first, copy, other] = ["x", "x", "x^2"].map(|gcd| atom_of("gcdex", gcdex(gcd)));
+    check_equality(&first, &copy, &other, Truth::Unknown);
+
+    let real = Property::Real;
+    let [first, copy, other] = ["x", "x", "y"].map(|name| query(Some(nonzero(name)), real));
+    let answer = |answer| atom_of("query", answer);
+    check_equality(
+        &answer(first.clone()),
+        &answer(copy),
+        &answer(other),
+        Truth::Unknown,
+    );
+    for other in [
+        query(None, real),
+        query(Some(nonzero("x")), Property::Integer),
+    ] {
+        check_equality(
+            &answer(first.clone()),
+            &answer(first.clone()),
+            &answer(other),
+            Truth::Unknown,
+        );
+    }
+}
+
+/// Checks that `copy` is equal to `first` and that `other`, of the same kind,
+/// is another stored form, for which the equality of values is `different`.
+fn check_equality(first: &Value, copy: &Value, other: &Value, different: Truth) {
+    let ctx = &mut make_context(Limits::new());
+    let work = ctx.work_used();
+    assert!(first.stored_eq(copy, ctx).unwrap());
+    assert_eq!(first.equal(copy, ctx).unwrap(), Truth::True);
+    assert!(!first.stored_eq(other, ctx).unwrap());
+    assert_eq!(first.equal(other, ctx).unwrap(), different);
+    assert_eq!(other.equal(first, ctx).unwrap(), different);
+    assert!(ctx.work_used() > work, "a comparison is charged");
 }
 
 #[test]

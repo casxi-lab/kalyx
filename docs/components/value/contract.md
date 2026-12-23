@@ -221,10 +221,14 @@ and are never renumbered or reused.
   - Two atoms of one kind other than `truth` with equal stored forms are
     `Truth::True`. With different stored forms they are `Truth::False` only
     where the canonical stored form decides the value: two terms that are both
-    numbers, two `polynomial` values, each with its ring and variable, and two
-    `binary64` values. Any other two terms are `Truth::Unknown`: symbols,
+    numbers, two `polynomial` values, each with its ring and variable, two
+    `binary64` values, two `real-algebraic` or two `complex-algebraic` values,
+    whose minimal polynomial and root index name one number, and two
+    `evidence` values. Any other two terms are `Truth::Unknown`: symbols,
     named and algebraic constants, calls, conditions and compound terms never
-    answer `Truth::False`, also not against a number. An extension kind
+    answer `Truth::False`, also not against a number. Two `divrem`, `gcdex`,
+    `function-value`, `query` or `series` values with different stored forms are
+    `Truth::Unknown` for the same reason, since they hold terms. An extension kind
     decides by the `AtomPayload::value_equal` of its payload, under the same
     rule.
   - Within `Truth`: `equal(Truth::True, Truth::True)` is `Truth::True`,
@@ -645,7 +649,7 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
 | `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
 | `KindRegistry` (`new`, `register_extension`, `active_count`, `find_kind`, `find_kind_by_tag`, `classify_tag`, `resolve_constructible_tag`, `resolve_constructible_name`) | `Kinds.lean`: `ValueKind.all`, `classifyTag`, `resolveConstructibleTag` | Local, non-global extension registry layering caller-supplied `0x60..=0xBF` descriptors over `VALUE_KINDS` without mutable globals. |
-| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage and equality to typed payloads. |
+| `AtomPayload` (`src/value/atom.rs`) | Runtime type-erasure boundary (intentionally outside `verification/Kalyx/Spec/Value/`) | Isolated `Box<dyn AtomPayload>` / `TypeId` adapter excluded from the provable subset; delegates storage and equality to typed payloads. Implemented for the payloads of terms, `truth`, `evidence`, `binary64`, `polynomial`, the algebraic numbers, and the results made of terms (`divrem`, `gcdex`, `function-value`, `query`, `series`). |
 | `BaseScalarRing`, `BaseScalarRing::ALL` (`src/value/polynomial.rs`) | `Kinds.lean`: `BaseScalarRing`, `BaseScalarRing.all` | Closed five base scalar coefficient rings (`Rationals`, `PrimeField`, `NumberField`, `Integers`, `ResidueRing`). |
 | `ErasedPolynomial` (`from_*`, `base_ring`, `variable`, `is_zero`, `degree`, `term_count`, `as_*`, `into_*`, `same_parent`, `check_same_parent`, `equals`, `negate`, `add`, `subtract`, `multiply`, `display`, `StorageCost`) | `Kinds.lean`: `ErasedPoly`, `ErasedPoly.downcast`, `ErasedPoly.checkPair`; `Cost.lean`: `checkStorage` | Closed five-ring dispatch enum rejecting mismatched ring/parent pairs with `FaultKind::VariableMismatch`; zero-polynomial storage `(1, 4 + l)` plus ring header keeps wire length $O(\mathrm{storage})$ while bare `PolynomialRing::storage` stays `(1, 4)`. |
 | `BINARY64_STORAGE`, `BINARY64_DISPLAY_BYTES` (`src/value/binary64.rs`) | `Cost.lean`: `Costing.atomCost` (`Storage.mk 1 8`); `Kinds.lean`: `binary64Display` (28 ASCII bytes) | Fixed `(1, 8)` logical storage and fixed 28-byte display length. |

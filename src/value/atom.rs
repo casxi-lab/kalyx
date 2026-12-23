@@ -12,9 +12,12 @@
 use core::any::{Any, TypeId};
 use std::fmt;
 
+use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
 use crate::context::{Storage, StorageCost};
+use crate::functions::{FunctionValue, SeriesExpansion};
+use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
 use crate::term::Term;
-use crate::{Context, Result, Truth};
+use crate::{Context, Evidence, Result, Truth};
 
 use super::binary64::Binary64Value;
 use super::collection::{self, Collection};
@@ -230,6 +233,74 @@ impl AtomPayload for Binary64Value {
     fn as_any(&self) -> &dyn Any {
         self
     }
+}
+
+/// Implements [`AtomPayload`] for a payload type with a [`StorageCost`].
+/// `$same` compares two stored forms, charged to the context, and `$different`
+/// is the truth value that two different stored forms decide.
+macro_rules! atom_payload {
+    ($payload:ty, $same:path, $different:expr) => {
+        impl AtomPayload for $payload {
+            fn atom_storage(&self) -> Storage {
+                StorageCost::storage(self)
+            }
+
+            fn clone_box(&self) -> Box<dyn AtomPayload> {
+                Box::new(self.clone())
+            }
+
+            fn stored_eq(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<bool> {
+                match other.as_any().downcast_ref::<Self>() {
+                    Some(rhs) => $same(self, rhs, context),
+                    None => Ok(false),
+                }
+            }
+
+            fn value_equal(&self, other: &dyn AtomPayload, context: &mut Context) -> Result<Truth> {
+                match other.as_any().downcast_ref::<Self>() {
+                    Some(rhs) => {
+                        if $same(self, rhs, context)? {
+                            Ok(Truth::True)
+                        } else {
+                            Ok($different)
+                        }
+                    }
+                    None => Ok(Truth::False),
+                }
+            }
+
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+    };
+}
+
+// A minimal polynomial with an index, and an evidence, each decide the value.
+atom_payload!(RealAlgebraic, RealAlgebraic::equals, Truth::False);
+atom_payload!(ComplexAlgebraic, same_complex, Truth::False);
+atom_payload!(Evidence, same_evidence, Truth::False);
+
+// The others hold terms, and different terms can have equal values.
+atom_payload!(FunctionValue, FunctionValue::equals, Truth::Unknown);
+atom_payload!(SeriesExpansion, SeriesExpansion::equals, Truth::Unknown);
+atom_payload!(DivremAnswer, DivremAnswer::same_parts, Truth::Unknown);
+atom_payload!(GcdexAnswer, GcdexAnswer::same_parts, Truth::Unknown);
+atom_payload!(QueryAnswer, QueryAnswer::same_parts, Truth::Unknown);
+
+/// Whether two complex algebraic numbers are equal, which always decides.
+fn same_complex(
+    left: &ComplexAlgebraic,
+    right: &ComplexAlgebraic,
+    context: &mut Context,
+) -> Result<bool> {
+    Ok(left.equals(right, context)? == Evidence::Proved)
+}
+
+/// Whether two evidence values are the same; charges one unit.
+fn same_evidence(left: &Evidence, right: &Evidence, context: &mut Context) -> Result<bool> {
+    context.charge(1)?;
+    Ok(left == right)
 }
 
 /// A collection payload with the storage cost computed from its stored form
