@@ -25,11 +25,11 @@ states what several proof targets may have in common:
   `<enumeration>.instDiscriminant`, inside the generated namespace of its
   target.
 - **External items.** Two targets may not both reach one external item, that
-  is, a function or a type that the generated Lean of a target declares
-  without a definition: an item of the standard library that the Aeneas
-  library does not model, a function of a dependency, a type of a dependency
-  with private fields, such as `num_bigint::BigInt`, or an item of kalyx that
-  the target cuts. Each target declares it at the root, under a name that
+  is, an item that the generated Lean of a target declares without a
+  definition: an item of kalyx that the target cuts, or, unless the Aeneas
+  library models it, a function, a constant, a static or a type with private
+  fields of the standard library or of a dependency, such as
+  `num_bigint::BigInt`. Each target declares it at the root, under a name that
   does not depend on the target, so a Lean module that imports both
   declarations fails, and the merge of the gate reports the two declarations
   even when no proof imports both.
