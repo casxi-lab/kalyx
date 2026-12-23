@@ -14,6 +14,7 @@ use super::tree::{
     SyntaxEntry, SyntaxLiteral, SyntaxNode, SyntaxOperator, SyntaxShape, SyntaxTree, text_at,
 };
 use crate::context::{CancelFlag, CancelProbe, MonotonicClock};
+use crate::test_support::Sequence;
 use crate::value::MapKey;
 use crate::{Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Span};
 
@@ -716,8 +717,9 @@ fn special_forms_read_their_arguments_in_their_roles() {
     assert_eq!(failure("substitute(x, y = 1, y = 2)"), syntax(21, 22));
 }
 
-// Text that has neither a truth value nor a token of the literals reads as in
-// `input`, with the same tree or error and the same work.
+// An input that `input` accepts has the same tree and the same work, unless an
+// operand of it is named `true` or `false`. An error that is one in both
+// grammars has the same place and work.
 #[test]
 fn an_expression_reads_as_in_input() {
     for source in [
@@ -1175,4 +1177,108 @@ fn a_node_is_taken_out_of_the_tree_once() {
         let error = terms.term(source, index, &mut context()).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Internal));
     }
+}
+
+/// The error of a reading or a building, after the check that its span is a
+/// range of whole characters of `source`.
+fn fault(source: &str, error: &Error) -> FaultKind {
+    let (kind, start, end) = place(error);
+    assert!(
+        source.get(start..end).is_some(),
+        "{source:?}: {start}..{end}"
+    );
+    match kind {
+        ErrorKind::Fault(kind) => kind,
+        other => panic!("{source:?}: {other:?}"),
+    }
+}
+
+// Inputs put together from pieces of literals, and examples of the contract
+// with one piece put in the place of a character, read as a tree or fail, and
+// their terms are built or fail, each with an error of the contract.
+#[test]
+fn seeded_20000_random_literals_never_panic() {
+    const PIECES: [&str; 40] = [
+        "[",
+        "]",
+        "(",
+        ")",
+        "{",
+        "}",
+        ",",
+        ",",
+        ":",
+        ":",
+        ":=",
+        ";",
+        "=",
+        "==",
+        "<",
+        "+",
+        "-",
+        "*",
+        "/",
+        "^",
+        " ",
+        "\"",
+        "\"a\"",
+        "\"\\u{61}\"",
+        "\\",
+        "\\n",
+        "\\u{",
+        "é",
+        "\u{1}",
+        "1",
+        "0",
+        "1.5",
+        "a",
+        "true",
+        "list(",
+        "record(",
+        "map(",
+        "sin(",
+        "piecewise(",
+        "undefined",
+    ];
+    let mut random = Sequence::new(0x4c17_e4a1);
+    let mut outcomes = [0_u32; 3];
+    for round in 0..20_000 {
+        let mut source = String::new();
+        if round % 2 == 0 {
+            for _ in 0..random.next_in(1, 12) {
+                source.push_str(random.pick(&PIECES));
+            }
+        } else {
+            let characters: Vec<char> = random.pick(&TREES).1.chars().collect();
+            let place = random.index(characters.len());
+            source.extend(&characters[..place]);
+            source.push_str(random.pick(&PIECES));
+            source.extend(&characters[place + 1..]);
+        }
+        let tree = match read_literal(&source, &mut context()) {
+            Ok(tree) => tree,
+            Err(error) => {
+                let kind = fault(&source, &error);
+                assert!(
+                    matches!(
+                        kind,
+                        FaultKind::Syntax | FaultKind::InvalidBinding | FaultKind::Unsupported
+                    ),
+                    "{source:?}: {kind:?}"
+                );
+                outcomes[0] += 1;
+                continue;
+            }
+        };
+        check_postorder(&source, &tree.nodes);
+        let root = tree.nodes.len() - 1;
+        match SyntaxTerms::new(tree).term(&source, root, &mut context()) {
+            Ok(_) => outcomes[1] += 1,
+            Err(error) => {
+                assert_ne!(fault(&source, &error), FaultKind::Internal, "{source:?}");
+                outcomes[2] += 1;
+            }
+        }
+    }
+    assert!(outcomes.iter().all(|count| *count >= 500), "{outcomes:?}");
 }

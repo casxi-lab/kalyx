@@ -12,15 +12,18 @@
 //! constructs. The arithmetic precedence, from the tightest: `^`, which is
 //! right-associative, then a unary minus, then `*` and `/`, then `+` and `-`,
 //! both left-associative; comparisons sit below `+` and `-` and do not chain.
+//! The [`collection`] module reads the collections of `literal_input`, whose
+//! frames are on the same stack.
 //!
 //! Every operand is read at a level: the whole input at level 1, and one
 //! level deeper the contents of parentheses, the operand of a unary minus,
 //! the exponent of a power, every operand of a chain after its first, every
-//! argument of a call, the right-hand side of a binding `=`, and the
-//! right-hand side of a comparison. The level of an operand is compared with
-//! `max_depth` before the parser reads it. Each syntax node is checked with
-//! `check_storage` at scope `Value` as the count of syntax nodes so far, with
-//! no bytes, and charged one unit when it is complete.
+//! argument of a call, every element and value of a collection, the right-hand
+//! side of a binding `=`, and the right-hand side of a comparison. The level of
+//! an operand is compared with `max_depth` before the parser reads it. Each
+//! syntax node is checked with `check_storage` at scope `Value` as the count of
+//! syntax nodes so far, with no bytes, and charged one unit when it is
+//! complete.
 
 use std::collections::BTreeSet;
 

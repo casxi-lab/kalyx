@@ -335,7 +335,7 @@ span does not name its unit.
 | A literal beyond `max_integer_bits` | the whole literal |
 | A string literal without its closing quote | from the opening quote to the end of the source |
 | A control character in a string literal | the character |
-| A malformed escape in a string literal | from its `\` to the end of the first character that it does not admit, as `\q`; only `\u` when no `{` follows it; `\u{}` whole; up to the seventh digit when there are more than six; and whole when its digits name no Unicode scalar value |
+| A malformed escape in a string literal | from its `\` to the end of the first character that it does not admit, as `\q`; only `\u` when no `{` follows it; `\u{}` whole; up to the seventh digit when there are more than six; whole when its digits name no Unicode scalar value; and to the end of the source when the source ends after `\u{` and its digits |
 | A missing operand, condition, binding or scope fact | the token found instead, or the empty span at the end of the input |
 | An operand after an operand, without an operator | the first token of the second operand |
 | A `)` without its `(` | the `)` |
@@ -542,10 +542,10 @@ map_key         = truth_lit | [ "-" ] , integer_lit | string_lit ;
 ```
 
 - **As in `input`.** Operators, their precedence and associativity, numbers,
-  names and constants are read as in `input`. An input without `true`,
-  `false` and the tokens that `Extended` adds gives the same tree or error,
-  with the same charges, as `input` gives it. `unknown` has no literal and is
-  a symbol.
+  names and constants are read as in `input`. An input that `input` accepts
+  gives the same tree with the same charges, unless an operand of it is named
+  `true` or `false`: such an operand is a truth value here and a symbol there.
+  `unknown` has no literal and is a symbol.
 - **Calls.** A name before `(` is, in this order, a registered function, a
   special form, `root` or `croot`, and one of the constructors `list`,
   `tuple`, `record` and `map`; any other fails with `Syntax` at the name. A
@@ -600,8 +600,9 @@ themselves, without normalization, except these:
   to six hexadecimal digits, in either case, of a Unicode scalar value. Any
   other escape fails with `Syntax`, among them `\0`, `\x41`, `\u41`, `\u{}`,
   `\u{d800}` and `\u{110000}`.
-- A string without its closing quote fails with `Syntax`; a malformed
-  character or escape before the end of the source is reported first.
+- A string without its closing quote fails with `Syntax`, and so does one
+  that ends after a `\`; a malformed character or escape in it is reported
+  first.
 
 The lexer checks the whole token before it charges its bytes, quotes and
 escapes included, so a malformed string charges nothing.
@@ -1221,7 +1222,8 @@ list, and never a panic.
   `full_inputs_give_only_the_listed_errors_with_spans_in_the_input`,
   `seeded_10000_random_syntax_inputs_never_panic`,
   `seeded_2000_random_real_set_inputs_never_panic` and
-  `seeded_2000_random_number_field_inputs_never_panic`.
+  `seeded_2000_random_number_field_inputs_never_panic`; for literals,
+  `seeded_20000_random_literals_never_panic` in `src/syntax/literal_tests.rs`.
 
 ## Testing obligations
 
@@ -1285,8 +1287,9 @@ list, and never a panic.
     [productions of literals](#examples-of-the-productions-of-literals) gives
     its nodes and ranges, or its error kind and span; strings, keys, repeated
     keys, limits, charges at every charge point, and the terms of elements
-    have cases of their own; and an expression reads in `literal_input` as in
-    `input`.
+    have cases of their own; an expression reads in `literal_input` as in
+    `input`; and none of 20,000 inputs from a fixed seed, put together from
+    pieces of literals or made from the examples, panics.
 11. **Unchanged input.** An extension of the grammar changes no outcome and no
     work of the 28,971 operands of `tests/syntax_corpus.rs`; the pinned
     constants of that file never change.
