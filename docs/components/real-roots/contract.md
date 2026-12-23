@@ -460,7 +460,8 @@ refinement until real-part intervals separate or the sum of their widths falls
 below the exact separation bound
 $\delta_{\mathrm{Re}} = \frac{1}{2\ell_1\ell_2}(2\ell_1\ell_2(B_1+B_2))^{-(d_1^2 d_2^2 - 1)}$,
 reporting `ResourceLimit` rather than an approximate answer when limits are too
-tight. Neither representation, isolation, equality, nor ordering calls any
+tight. The number of bits at which the refinement stops follows from the two
+polynomials alone and does not depend on `max_integer_bits`. Neither representation, isolation, equality, nor ordering calls any
 $d^2$-degree projection; a `#[cfg(test)]` thread-local call counter verifies
 that `projection_call_count()` remains `0` across those paths and increments
 only inside `real_part`, `imag_part`, and `norm2`.
@@ -878,6 +879,9 @@ The crate-internal unit tests in `src/real_roots/tests.rs` exercise:
 - `isolating_rectangles_and_their_cost_do_not_depend_on_the_integer_limit`: under
   every `max_integer_bits` the separation band and the rectangles are the same, or
   the isolation fails with `ResourceLimit`.
+- `the_separation_of_equal_real_parts_does_not_depend_on_the_integer_limit`: on both
+  sides of 8 times the bits of the base of $\delta_{\mathrm{Re}}$ the threshold,
+  the regions, the storage and the work are the same.
 - `infinity_signs_and_homogeneous_horner_match_exact_values` and
   `integer_power_prechecks_max_integer_bits_before_growth`: sign evaluation at
   $\pm\infty$, zero, fractional points, and bit-limit pre-checks.
@@ -962,7 +966,7 @@ tests in `tests/command.rs`, `tests/slices.rs`, `tests/random_requests.rs`,
   serialization, nested-frame bounds, and bounded fallback lines;
 - `value_kinds_public_enums_root_names_and_completeness_checks_pass`,
   `dispatch_table_value_kinds_and_fallback_bound_stay_consistent`, and
-  `the_dispatch_table_holds_all_seventy_two_operations` in
+  `the_dispatch_table_holds_all_seventy_three_operations` in
   `src/command/tests.rs`, along with
   `the_crate_root_has_exactly_the_listed_public_names` and
   `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` in

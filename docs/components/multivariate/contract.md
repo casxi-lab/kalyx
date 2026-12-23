@@ -670,11 +670,11 @@ under `src/multivariate/` have no proof target registered yet.
   (R5), and public and private types carry unique names across kalyx (R6).
 - **Loop shapes.** Each function has at most one loop at the top level of
   its body, and no function with a loop returns early via `?` before its
-  loop. Ring validation splits duplicate detection into `has_duplicate`,
-  `same_name` and `lookup_variable`; `from_terms` splits input validation
-  (`prepare_terms`), merge sort (`sorted_order`, `merge_pass`, `merge_runs`),
-  and sorted term coalescing (`merge_sorted_terms`, `step_merge`,
-  `flush_pending`); arithmetic, calculus, evaluation, substitution, expansion,
+  loop. Ring validation finds a repeated name with a sorted set of the names
+  before it, and `lookup_variable` compares names with `same_name`;
+  `from_terms` splits input validation (`prepare_terms`), merge sort
+  (`sorted_order`, `merge_pass`, `merge_runs`), and sorted term coalescing
+  (`merge_sorted_terms`, `step_merge`, `flush_pending`); arithmetic, calculus, evaluation, substitution, expansion,
   conversion and `same_parent` each isolate loops into single-loop helpers
   without `?` before the loop (`copy_terms`, `negated_terms`, `append`,
   `merge`, `product_rows`, `scaled_terms`, `sum_exponent_entries`, `raise`,
@@ -689,10 +689,11 @@ under `src/multivariate/` have no proof target registered yet.
   in `u64` before narrowing via `as u32`; `partial_degree` sums `u32`
   exponents in `u64`. Storage additions use `checked_add` and `saturating_add`.
 - **Design rules.** Domain and syntax checks precede charges where
-  specified; `validate_variables` charges per variable in ring construction,
+  specified; `validate_variables` charges per variable in ring construction
+  and compares a name with logarithmically many of the names before it,
   `lookup_variable` and `compare_variable_lists` charge per comparison, and
   arithmetic, calculus, evaluation, substitution, expansion and conversion
-  charge per step, while `has_duplicate`, `same_name`, `copy_variables`,
+  charge per step, while `same_name`, `copy_variables`,
   `prepare_terms`, `identity`, `term_cost`, `variable_bytes`, `bit_length`
   (at most 64 steps) and the monomial comparison helpers run without context
   charges (bounded by `max_nodes`, `max_input_bytes` or 64 bits); fields of
