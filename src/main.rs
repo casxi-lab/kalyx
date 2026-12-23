@@ -836,13 +836,17 @@ fn error_place<'a>(line: &[u8], error: &'a Error) -> Option<LineProblem<'a>> {
 }
 
 /// The bytes of `field`, the fifth field of a line, that write the bytes
-/// `span` of the text of its entry `operand`, counted from 1.
+/// `span` of the text of its entry `operand`, counted from 1; `None` when it
+/// has no such entry.
 fn operand_place(field: &str, operand: u64, span: Span) -> Option<(usize, usize)> {
     let (_, mut text) = entry_role(field, 0).ok()?;
     for _ in 1..operand {
         // The end of the text is the `;` before the next entry.
-        let end = text_place(field, text, usize::MAX)?;
-        (_, text) = entry_role(field, end.saturating_add(1)).ok()?;
+        let next = text_place(field, text, usize::MAX)?.saturating_add(1);
+        if next > field.len() {
+            return None;
+        }
+        (_, text) = entry_role(field, next).ok()?;
     }
     Some((
         text_place(field, text, span.start())?,
@@ -1538,21 +1542,64 @@ mod tests {
     /// with the operand that the error is in, the span of the error in that
     /// operand and the place in the line.
     const PLACED_LINES: [(&[u8], u64, Place, Place); 14] = [
-(b"gcd\tx\tx^2 - 1\t\tright=x \\\\ 2",1,(2, 3),(23, 25)),
-(b"gcd\tx\tx^2 - 1\t\tright=x + \xc3\xa9",1,(4, 6),(25, 27)),
-(b"gcd\tx\tx^2 - 1\t\tright=",1,(0, 0),(21, 21)),
-(b"gcd\tx\tx + 1/0\t\tright=x",0,(4, 7),(10, 13)),
-(b"gcd\tx\tx^2 - 1\t\tright=x + (1",1,(6, 6),(27, 27)),
-(b"fexpr\t\tsin(x)\t\tscope=x:\\tfoo",1,(3, 6),(25, 28)),
-(b"subs\t\tx + y\t\tbinding=x = 1;binding=y = 1/0",2,(4, 7),(39, 42)),
-(b"rel-and\tx\tx <= 1/0\t\tright=x > 0",0,(5, 8),(15, 18)),
-(b"rel-and\tx\tx <= 1\t\tright=x > 1/0",1,(4, 7),(28, 31)),
-(b"gcd\tx\tx^2 - 1\tmax_work=20\tright=x - 1",0,(0, 1),(6, 7)),
-(b"gcd\tx\tx^2 - 1\tmax_output_bytes=8\tright=x + (1",1,(6, 6),(45, 45)),
-(b"approx\t\t1\t\tprecision=bits: 53\\; rounding: nearest\\; abs: 1/0\\; rel: 0\\; guards: 8..16\\; iterations: 9;scope=-",1,(34, 37),(57, 60)),
-(b"eval\tx\t1/0\t\t",0,(0, 3),(7, 10)),
-(b"approx\t\t1\t\tprecision=bits: 53\\; rounding: nearest\\; abs: 1\\; rel: 0\\; guards: 8..16\\; iterations: 9;scope=x: foo",2,(3, 6),(109, 112)),
-];
+        (b"gcd\tx\tx^2 - 1\t\tright=x \\\\ 2", 1, (2, 3), (23, 25)),
+        (
+            b"gcd\tx\tx^2 - 1\t\tright=x + \xc3\xa9",
+            1,
+            (4, 6),
+            (25, 27),
+        ),
+        (b"gcd\tx\tx^2 - 1\t\tright=", 1, (0, 0), (21, 21)),
+        (b"gcd\tx\tx + 1/0\t\tright=x", 0, (4, 7), (10, 13)),
+        (b"gcd\tx\tx^2 - 1\t\tright=x + (1", 1, (6, 6), (27, 27)),
+        (b"fexpr\t\tsin(x)\t\tscope=x:\\tfoo", 1, (3, 6), (25, 28)),
+        (
+            b"subs\t\tx + y\t\tbinding=x = 1;binding=y = 1/0",
+            2,
+            (4, 7),
+            (39, 42),
+        ),
+        (b"rel-and\tx\tx <= 1/0\t\tright=x > 0", 0, (5, 8), (15, 18)),
+        (b"rel-and\tx\tx <= 1\t\tright=x > 1/0", 1, (4, 7), (28, 31)),
+        (
+            b"gcd\tx\tx^2 - 1\tmax_work=20\tright=x - 1",
+            0,
+            (0, 1),
+            (6, 7),
+        ),
+        (
+            b"gcd\tx\tx^2 - 1\tmax_output_bytes=8\tright=x + (1",
+            1,
+            (6, 6),
+            (45, 45),
+        ),
+        (
+            b"approx\t\t1\t\tprecision=bits: 53\\; rounding: nearest\\; \
+              abs: 1/0\\; rel: 0\\; guards: 8..16\\; iterations: 9;scope=-",
+            1,
+            (34, 37),
+            (57, 60),
+        ),
+        (b"eval\tx\t1/0\t\t", 0, (0, 3), (7, 10)),
+        (
+            b"approx\t\t1\t\tprecision=bits: 53\\; rounding: nearest\\; \
+              abs: 1\\; rel: 0\\; guards: 8..16\\; iterations: 9;scope=x: foo",
+            2,
+            (3, 6),
+            (109, 112),
+        ),
+    ];
+
+    /// A line as those of `PLACED_LINES`, whose error comes after a character
+    /// of three bytes, U+3000, in the same operand: the span and the place
+    /// count bytes, not characters.
+    const WIDE_LINE: (&[u8], u64, Place, Place) = (
+        b"approx\t\t1\t\tprecision=bits: 53\\; rounding: nearest\\; \
+          abs:\xe3\x80\x801/0\\; rel: 0\\; guards: 8..16\\; iterations: 9;scope=-",
+        1,
+        (36, 39),
+        (59, 62),
+    );
 
     /// Lines whose requests fail without a place in the line: without a fifth
     /// field, with an error without a span, and with a value that has no line.
@@ -1616,7 +1663,7 @@ mod tests {
 
     #[test]
     fn the_span_of_an_error_becomes_a_place_in_the_line() {
-        for (line, operand, span, place) in PLACED_LINES {
+        for (line, operand, span, place) in PLACED_LINES.into_iter().chain([WIDE_LINE]) {
             let label = line.escape_ascii();
             let (request, limits) = request_of_line(line).unwrap();
             let outcome = execute(&request, &mut Context::new(limits, CancelFlag::new()));
@@ -1638,6 +1685,14 @@ mod tests {
                 "{label}"
             );
         }
+    }
+
+    #[test]
+    fn an_operand_after_the_last_entry_has_no_place() {
+        let span = Span::new(0, 1).unwrap();
+        assert_eq!(operand_place("a=x;b=y", 2, span), Some((6, 7)));
+        assert_eq!(operand_place("a=x;b=y", 3, span), None);
+        assert_eq!(operand_place("a=x;b=y", u64::MAX, span), None);
     }
 
     #[test]

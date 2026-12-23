@@ -2841,8 +2841,11 @@ const FRAMES: [(&str, &str, &str, Operands, u64); 11] = [
 
 // The frames that an operation opens in its own steps and in the reading of
 // its operands count against `max_frames`: with as many as it needs a request
-// passes, and with one less it fails naming that limit. Entering a nested
-// category opens no frame, so such a request passes under a limit of 0.
+// passes, and with one less it fails naming that limit. The `root` that
+// `alg-at` reads as its operand 1 opens its frame in that reading, so the
+// error is in that operand; the other frames are of the steps of the
+// operations, whose errors have the index 0. Entering a nested category opens
+// no frame, so such a request passes under a limit of 0.
 #[test]
 fn max_frames_bounds_the_frames_that_an_operation_opens_itself() {
     let mut nested = 0;
@@ -2861,6 +2864,12 @@ fn max_frames_bounds_the_frames_that_an_operation_opens_itself() {
         }
         let (outcome, c) = run(&request, Limits::new().with_max_frames(needed - 1));
         assert_limit(error(&outcome), LimitField::Frames);
+        let operand = u64::from(operation == "alg-at");
+        assert_eq!(
+            frames(error(&outcome)),
+            [(operation, operand)],
+            "{request:?}"
+        );
         assert_eq!(c.retained(), Storage::ZERO, "{request:?}");
     }
     assert_eq!((FRAMES.len(), nested), (11, 4));
@@ -16270,6 +16279,13 @@ fn approx_precision_text_errors_have_spans_in_the_operand() {
         (text(" 0", " 1/0"), Limits::new(), division, Some((42, 45))),
         (text(" @", " 0"), Limits::new(), syntax, Some((34, 35))),
         (text(" 0", " @"), Limits::new(), syntax, Some((42, 43))),
+        // The white space before the number is one character of three bytes.
+        (
+            text("\u{3000}1/0", " 0"),
+            Limits::new(),
+            division,
+            Some((36, 39)),
+        ),
         (text(" ", " 0"), Limits::new(), syntax, Some((33, 33))),
         (text(" 0", " "), Limits::new(), syntax, Some((41, 41))),
         (spaced.to_owned(), Limits::new(), syntax, Some((43, 43))),

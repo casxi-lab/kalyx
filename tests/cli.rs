@@ -4,11 +4,11 @@
 //! every operation, the help, a closed standard output, a standard input that
 //! cannot be read, `--version`, the replay of every case of
 //! `vectors/r02.tsv` through line mode, and one request of every operation and
-//! further ones, with operands by role in the fifth field of a line, in argument
-//! mode, in line mode and in the library, all compared byte for byte with the
-//! lines of the command entry; and the diagnostics of line mode with their
-//! places in the whole line, which change no result line. The forms, the line format and the exit statuses are
-//! those of `docs/semantics.md`.
+//! further ones, with operands by role in the fifth field of a line, in
+//! argument mode, in line mode and in the library, all compared byte for byte
+//! with the lines of the command entry; and the diagnostics of line mode with
+//! their places in the whole line, which change no result line. The forms, the
+//! line format and the exit statuses are those of `docs/semantics.md`.
 
 #![allow(
     clippy::expect_used,

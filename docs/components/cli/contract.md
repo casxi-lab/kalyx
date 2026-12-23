@@ -28,14 +28,14 @@ limits, deadlines, and cancellation to [context](../context/contract.md).
 [places in the whole line](#places-in-the-whole-line) of its diagnostics. One
 function, `invocation`, reads `--limits` with the alias `work`, `--work`,
 `--var`, `--deadline` and repeatable `--operand`, with their conflicts and
-errors, and the deadline runs on an injected clock. The unit tests of `src/main.rs` and
-`tests/cli.rs` cover them, and `one_function_of_the_program_reads_the_options`
-in `tests/root_names.rs` checks that this function holds exactly the option
-names that the test lists and that no other item under `src/` holds a string
-literal that is `-h`, starts with `-h=`, or, without white space, is exactly
-`--` or starts with `--` and a letter or `{`, whether or not it names an option
-of the program; the head of that file states which parsers the check does not
-see. A second test there,
+errors, and the deadline runs on an injected clock. The unit tests of
+`src/main.rs` and `tests/cli.rs` cover them, and
+`one_function_of_the_program_reads_the_options` in `tests/root_names.rs` checks
+that this function holds exactly the option names that the test lists and that
+no other item under `src/` holds a string literal that is `-h`, starts with
+`-h=`, or, without white space, is exactly `--` or starts with `--` and a
+letter or `{`, whether or not it names an option of the program; the head of
+that file states which parsers the check does not see. A second test there,
 `main_alone_reads_the_arguments_of_the_process`, checks that only `main` reads
 the arguments of the process. The
 [metadata API](#read-only-dispatch-table-metadata-api) is implemented in
@@ -198,7 +198,7 @@ diagnostic, also one of four fields or fewer. Its span is:
 
 | Problem | Span |
 | --- | --- |
-| The line is not UTF-8 | the first invalid bytes: the bytes that cannot start or go on with a character, or, for a character that the end of the line cuts off, up to the end |
+| The line is not UTF-8 | the first bytes that are not part of a character, or, for a character that the end of the line cuts off, up to the end |
 | More than five fields | from the start of the sixth field to the end of the line |
 | Invalid `LIMITS` | the whole field |
 | An empty entry | the empty span where the entry would be |
