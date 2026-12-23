@@ -8,11 +8,11 @@ use crate::coefficient::Rationals;
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::polynomial::PolynomialRing;
-use crate::real_roots::{ComplexRoots, RealRoot, RealRoots, RootIdentity};
+use crate::real_roots::{ComplexRoots, RealRoot, RealRoots, RootCount, RootIdentity};
 use crate::{Context, Result};
 
 use super::algebra::{PolynomialForm, polynomial_of, read_poly, write_poly};
-use super::fields::{AnswerFields, FieldReader, SparseTerms};
+use super::fields::{AnswerFields, FieldReader, SparseTerms, bit_length};
 use super::invalid;
 use super::terms::{read_identity, read_name, write_identity};
 use super::writer::Writer;
@@ -222,4 +222,40 @@ fn real_roots_of(
         index += 1;
     }
     Ok(roots)
+}
+
+/// The two numbers of a count of real roots.
+pub(super) struct CountFields {
+    distinct: u64,
+    with_multiplicity: u64,
+}
+
+impl AnswerFields for CountFields {
+    type Answer = RootCount;
+
+    fn write(answer: &RootCount, writer: &mut Writer, context: &mut Context) -> Result<()> {
+        writer.size(answer.distinct() as u64, context)?;
+        writer.size(answer.with_multiplicity() as u64, context)
+    }
+
+    fn read(state: &mut FieldReader<'_>, context: &mut Context) -> Result<Self> {
+        let distinct = state.reader.degree(context)?;
+        let with_multiplicity = state.reader.degree(context)?;
+        if with_multiplicity < distinct || (distinct == 0 && with_multiplicity > 0) {
+            return Err(invalid("a count of roots does not count one polynomial"));
+        }
+        let bits = bit_length(distinct) + bit_length(with_multiplicity);
+        state.add(Storage::new(1, bits + 8), context)?;
+        Ok(Self {
+            distinct,
+            with_multiplicity,
+        })
+    }
+
+    fn join(&self, _context: &mut Context) -> Result<Option<RootCount>> {
+        Ok(Some(RootCount::from_counts(
+            self.distinct as usize,
+            self.with_multiplicity as usize,
+        )))
+    }
 }

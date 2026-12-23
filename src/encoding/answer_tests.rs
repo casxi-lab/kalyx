@@ -8,7 +8,7 @@
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
 use super::answers::{read_fields, started};
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
-use super::root_lists::{ComplexRootFields, RealRootFields};
+use super::root_lists::{ComplexRootFields, CountFields, RealRootFields};
 use super::sets::{SetFields, read_relation};
 use super::term_tests::{check_round_trip, hex, ordered, real_root, value_of};
 use super::tests::{
@@ -26,7 +26,9 @@ use crate::command::MultivariatePolynomialAnswer;
 use crate::context::Storage;
 use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::real_roots::{RealAlgebraic, isolate_complex_roots, isolate_real_roots};
+use crate::real_roots::{
+    RealAlgebraic, count_real_roots, isolate_complex_roots, isolate_real_roots,
+};
 use crate::real_sets::{Endpoint, RealSet, solve_condition};
 use crate::term::Relation;
 use crate::test_support::Sequence;
@@ -282,6 +284,14 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
             let comparisons = [("x - 1", Relation::Gt), ("sin(x)", Relation::Gt)];
             solved(&comparisons, reversed)
         }
+        "root-count" => {
+            let (polynomial, context) = (expand("(x - 1)^2*(x^2 - 2)"), &mut default_context());
+            let count = match reversed {
+                false => count_real_roots(&polynomial, None, None, context),
+                true => isolate_real_roots(&line(), &polynomial, context).map(|r| r.count()),
+            };
+            value_of(name, count.unwrap())
+        }
         _ => panic!("no value of the kind {name}"),
     }
 }
@@ -366,6 +376,11 @@ pub(super) fn random_value(name: &str, random: &mut Sequence) -> Value {
             let first = format!("(x - ({a}))*(x - {positive} - 5)");
             let second = format!("sin(x) + ({c})");
             solved(&[(&first, Relation::Lt), (&second, Relation::Gt)], false)
+        }
+        "root-count" => {
+            let polynomial = expand(&format!("(x - ({a}))^{positive}*(x^2 + ({c}))"));
+            let count = count_real_roots(&polynomial, None, None, &mut default_context());
+            value_of(name, count.unwrap())
         }
         _ => panic!("no value of the kind {name}"),
     }
@@ -492,6 +507,7 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
     match bytes[1] {
         0x03 => read_fields::<SquarefreeFields>(payload, context).map(drop),
         0x04 => read_fields::<RealRootFields>(payload, context).map(drop),
+        0x05 => read_fields::<CountFields>(payload, context).map(drop),
         0x07 => read_fields::<FactorizationFields>(payload, context).map(drop),
         0x08 => read_fields::<FractionFields>(payload, context).map(drop),
         0x09 => read_fields::<QuotientFields>(payload, context).map(drop),
@@ -553,6 +569,15 @@ fn examples() -> Vec<Example> {
              FF 02 FF 00 01 FF 01 FF 02 FF 00 FF 01 FF 00 FF 01 FF 01 FF 00 01 FF 01 FF 00 02 FF \
              01 FF 02 FF FF 01 02 FF 01 FF 02 FF 00 01 FF 01 FF",
             Some((24, 105)),
+        ),
+        (
+            {
+                let count =
+                    count_real_roots(&expand("x^2*(x - 1)"), None, None, &mut default_context());
+                value_of("root-count", count.unwrap())
+            },
+            "01 05 04 FF 02 FF 03 FF",
+            Some((1, 12)),
         ),
         (
             factorization("3*(x - 1)^2*(x + 1)"),
@@ -756,6 +781,12 @@ fn rejected_examples() -> Vec<RejectedExample> {
              FF 00 01 FF 01 FF",
             defaults,
             None,
+        ),
+        ("01 05 04 FF 03 FF 02 FF", defaults, None),
+        (
+            "01 05 06 FF 9B 13 FF 9B 13 FF",
+            defaults,
+            Some(LimitField::Exponent),
         ),
         (
             "01 12 13 FF 01 FF 78 01 FF 01 FF 02 FF 01 FF FF 00 01 FF 01 FF 01 FF",
@@ -1518,6 +1549,17 @@ fn a_refined_list_of_real_roots_keeps_its_intervals() {
     assert_ne!(encoded(&refined), encoded(&roots));
     assert_same(&decoded(&encoded(&refined)), &refined);
     check_round_trip(&refined);
+}
+
+#[test]
+fn a_count_of_no_root_has_no_multiplicity() {
+    let count = |distinct, total| message(&[0x05], &[uint(distinct), uint(total)]);
+    assert_accepted(&count(0, 0));
+    assert_accepted(&count(4096, 4096));
+    assert_rejected_while_reading(&[
+        ("a multiplicity without a root", count(0, 1)),
+        ("a root without a multiplicity", count(1, 0)),
+    ]);
 }
 
 // ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@ use super::fields::{AnswerFields, CostMeter, FieldReader};
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields};
 use super::payload::{LEAST_COST, settled};
 use super::reader::Reader;
-use super::root_lists::{ComplexRootFields, RealRootFields};
+use super::root_lists::{ComplexRootFields, CountFields, RealRootFields};
 use super::sets::{SetFields, join_relation, read_relation, write_relation};
 use super::writer::Writer;
 
@@ -29,6 +29,7 @@ use super::writer::Writer;
 pub(super) enum AnswerKind {
     Squarefree,
     RealRoots,
+    RootCount,
     Factorization,
     PartialFractions,
     RationalFunction,
@@ -61,6 +62,7 @@ pub(super) fn write_answer(
     match kind {
         AnswerKind::Squarefree => payload_of::<SquarefreeFields>(value, context),
         AnswerKind::RealRoots => payload_of::<RealRootFields>(value, context),
+        AnswerKind::RootCount => payload_of::<CountFields>(value, context),
         AnswerKind::Factorization => payload_of::<FactorizationFields>(value, context),
         AnswerKind::PartialFractions => payload_of::<FractionFields>(value, context),
         AnswerKind::RationalFunction => payload_of::<QuotientFields>(value, context),
@@ -135,6 +137,7 @@ pub(super) fn read_answer(
     match kind {
         AnswerKind::Squarefree => read_value::<SquarefreeFields>(payload, descriptor, context),
         AnswerKind::RealRoots => read_value::<RealRootFields>(payload, descriptor, context),
+        AnswerKind::RootCount => read_value::<CountFields>(payload, descriptor, context),
         AnswerKind::Factorization => {
             read_value::<FactorizationFields>(payload, descriptor, context)
         }

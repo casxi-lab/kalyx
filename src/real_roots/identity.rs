@@ -25,6 +25,7 @@ use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::{Completeness, Context, Result};
 
+use super::RootCount;
 use super::algebraic::{RealAlgebraic, RealAlgebraicRepr};
 use super::comparison::same_polynomial_terms;
 use super::complex::{
@@ -273,6 +274,17 @@ impl ComplexAlgebraic {
             number.check(context)?;
             Ok(Some(number.clone()))
         })
+    }
+}
+
+impl RootCount {
+    /// The count of `distinct` roots that are `with_multiplicity` roots with
+    /// their multiplicities, at least as many and none for none.
+    pub(crate) const fn from_counts(distinct: usize, with_multiplicity: usize) -> Self {
+        Self {
+            distinct,
+            with_multiplicity,
+        }
     }
 }
 
