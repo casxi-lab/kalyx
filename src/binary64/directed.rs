@@ -3,11 +3,47 @@
 //! intervals: neither is NaN, multiplication excludes zero times infinity,
 //! division excludes a zero divisor and two infinities, and square root takes
 //! a nonnegative operand whose zero is positive.
+//!
+//! The helpers reach the operations of the primitive module and `two_sum` only
+//! through the six private functions at the top of this file. Each of these is
+//! one call with the same operands in the same order, and holds no other code,
+//! so that a proof target can cut its boundary at this file.
 
 use super::{
     Binary64, error_free::two_sum, is_finite, is_infinite, is_zero, negate, next_down, next_up,
     primitive, sign_bit,
 };
+
+/// Calls `primitive::add`: the rounding to nearest of `a + b`.
+fn nearest_add(a: Binary64, b: Binary64) -> Binary64 {
+    primitive::add(a, b)
+}
+
+/// Calls `primitive::mul`: the rounding to nearest of `a * b`.
+fn nearest_mul(a: Binary64, b: Binary64) -> Binary64 {
+    primitive::mul(a, b)
+}
+
+/// Calls `primitive::div`: the rounding to nearest of `a / b`.
+fn nearest_div(a: Binary64, b: Binary64) -> Binary64 {
+    primitive::div(a, b)
+}
+
+/// Calls `primitive::sqrt`: the rounding to nearest of the square root of `a`.
+fn nearest_sqrt(a: Binary64) -> Binary64 {
+    primitive::sqrt(a)
+}
+
+/// Calls `primitive::fma`: the rounding to nearest of `a * b + c`, with one
+/// rounding.
+fn nearest_fma(a: Binary64, b: Binary64, c: Binary64) -> Binary64 {
+    primitive::fma(a, b, c)
+}
+
+/// Calls `two_sum`: the rounding to nearest of `a + b` and its error.
+fn sum_and_error(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
+    two_sum(a, b)
+}
 
 /// The two directed roundings when finite operands overflow the nearest
 /// rounding. Exactly one endpoint is infinite.
@@ -36,10 +72,10 @@ fn residuals(value: Binary64, down: Binary64, up: Binary64) -> (Binary64, Binary
 /// by one neighbour; every other finite sum gives the exact directed pair.
 pub fn add(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     if !is_finite(a) || !is_finite(b) {
-        let value = primitive::add(a, b);
+        let value = nearest_add(a, b);
         return (value, value);
     }
-    let (value, error) = two_sum(a, b);
+    let (value, error) = sum_and_error(a, b);
     if is_infinite(value) {
         return overflow(value);
     }
@@ -68,7 +104,7 @@ pub fn sub(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
 /// Directed product. The two fused residuals are oppositely oriented; an
 /// exact zero residual has positive sign, even for a negative zero product.
 pub fn mul(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
-    let value = primitive::mul(a, b);
+    let value = nearest_mul(a, b);
     if !is_finite(a) || !is_finite(b) {
         return (value, value);
     }
@@ -77,8 +113,8 @@ pub fn mul(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     }
     residuals(
         value,
-        primitive::fma(a, b, negate(value)),
-        primitive::fma(negate(a), b, value),
+        nearest_fma(a, b, negate(value)),
+        nearest_fma(negate(a), b, value),
     )
 }
 
@@ -90,7 +126,7 @@ pub fn div(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     } else {
         (a, b)
     };
-    let value = primitive::div(a, b);
+    let value = nearest_div(a, b);
     if !is_finite(a) || !is_finite(b) {
         return (value, value);
     }
@@ -99,22 +135,22 @@ pub fn div(a: Binary64, b: Binary64) -> (Binary64, Binary64) {
     }
     residuals(
         value,
-        primitive::fma(negate(value), b, a),
-        primitive::fma(value, b, negate(a)),
+        nearest_fma(negate(value), b, a),
+        nearest_fma(value, b, negate(a)),
     )
 }
 
 /// Directed square root. Interval endpoints normalize a zero operand to +0,
 /// which makes an exact zero residual have positive sign in both orientations.
 pub fn sqrt(a: Binary64) -> (Binary64, Binary64) {
-    let value = primitive::sqrt(a);
+    let value = nearest_sqrt(a);
     if !is_finite(a) {
         return (value, value);
     }
     residuals(
         value,
-        primitive::fma(negate(value), value, a),
-        primitive::fma(value, value, negate(a)),
+        nearest_fma(negate(value), value, a),
+        nearest_fma(value, value, negate(a)),
     )
 }
 
