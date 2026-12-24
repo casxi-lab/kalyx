@@ -496,6 +496,13 @@ fn a_variable_hides_symbols_and_no_functions() {
             "root(substitute(x(a), a = f(b) + c) + derivative(a, a, d), 0)",
             "f x",
         ),
+        // Conditions and collections are parts of the polynomial like any other.
+        (
+            Expression,
+            "root(piecewise(and(a < 1, not(defined(a))), -a, substitute(a, b = 1)), 0)",
+            "",
+        ),
+        (Program, "{ root([a, {k: a}, {1: a}], 0) }", ""),
         (Expression, "derivative(f(a), f, 1)", "a f"),
         // A local name stays hidden after a variable of the same name.
         (Function, "fn h(a) = substitute(a, a = b) + a", "b"),
