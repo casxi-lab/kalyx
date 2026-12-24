@@ -46,6 +46,10 @@ assumption scopes.
 The operations `msubs`, `subs`, `f-subs` and `approx` of the command entry
 return `InvalidBinding` for a binding that is malformed, binds a reserved name
 or binds a name a second time, and `approx` also for a malformed ball literal.
+The [parser](../syntax/contract.md#errors) (`kalyx::syntax`) returns it for a
+key that a record or map literal repeats, for a function that is defined under a
+built-in name, and for a parameter with the name of its function or of an
+earlier parameter.
 The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
 pattern that is not finite, for an unassigned wire tag that it resolves, for
 an extension kind whose wire tag is outside `0x60..=0xBF` and for registering
@@ -275,7 +279,9 @@ requirement.
   `subs` and `f-subs`) added `InvalidBinding`, a malformed or duplicate
   binding, and since release 0.3 also such a binding of `approx`, an invalid
   name to bind in the session, an invalid or duplicate name or key in the value
-  model, and a repeated key in a collection literal.
+  model, and in the parser a repeated key in a collection literal and a built-in
+  or repeated name in the
+  [definition of a function](../syntax/contract.md#names-of-functions-and-parameters).
   Release 0.3 appended four kinds together, ahead of their first producers:
   `StaleEnvironment` (the context version of a request, or the
   `expected_version` of a typed method of `Session`, is not the current version
