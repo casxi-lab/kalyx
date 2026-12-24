@@ -40,7 +40,7 @@ fn failure(source: &str) -> (ErrorKind, usize, usize) {
     }
 }
 
-fn place(error: &Error) -> (ErrorKind, usize, usize) {
+pub(super) fn place(error: &Error) -> (ErrorKind, usize, usize) {
     let span = error.span().unwrap();
     (error.kind(), span.start(), span.end())
 }
@@ -77,7 +77,7 @@ fn shown(source: &str, tree: &SyntaxTree) -> String {
     node_text(source, &tree.nodes, tree.nodes.len() - 1)
 }
 
-fn node_text(source: &str, nodes: &[SyntaxNode], index: usize) -> String {
+pub(super) fn node_text(source: &str, nodes: &[SyntaxNode], index: usize) -> String {
     let node = &nodes[index];
     let range = format!("{}..{}", node.range.start, node.range.end);
     let list = |indices: &[usize]| {
@@ -1037,7 +1037,7 @@ fn a_repeated_key_fails_at_its_second_place() {
 // The limits and the charges
 
 /// A context whose request is cancelled at the charge after `charges` ones.
-fn cancelled_after(charges: u64) -> (Context, Arc<AtomicU64>) {
+pub(super) fn cancelled_after(charges: u64) -> (Context, Arc<AtomicU64>) {
     #[derive(Clone)]
     struct Probe {
         polls: Arc<AtomicU64>,

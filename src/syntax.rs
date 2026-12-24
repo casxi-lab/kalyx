@@ -110,6 +110,8 @@ mod lexer;
 #[cfg(test)]
 mod literal_tests;
 mod parser;
+#[cfg(test)]
+mod program_tests;
 mod string;
 #[cfg(test)]
 mod tests;
