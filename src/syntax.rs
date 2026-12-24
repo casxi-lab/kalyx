@@ -444,10 +444,10 @@ fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
 
 /// The expression `source`, which may call the functions of `user_calls`.
 ///
-/// `source` is read in the `input` grammar of `docs/semantics.md`, in which a
-/// name of the table before a `(` is the head of a call as well, with as many
-/// arguments as the table says. With an empty table, the reading is that of
-/// [`parse`], with the same errors and the same charges.
+/// `source` is read in the `input` grammar of `docs/semantics.md`, with the
+/// calls `f(a, b)` of user functions that [`UserCallTable`] describes. With an
+/// empty table, the reading is that of [`parse`], with the same errors and the
+/// same charges.
 ///
 /// The expression is compiled, not evaluated, so `1/0` is one. Compiling checks
 /// the depth of the expression against `max_depth` and the count of its nodes
@@ -481,8 +481,9 @@ fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
 /// of the reading comes before one of the compiling.
 ///
 /// - `Fault(Syntax)` for input outside the grammar, including a call of a name
-///   that is no built-in head and not in the table, wrong numbers of
-///   arguments, and duplicate binding variables in `substitute`;
+///   that is neither a built-in head nor a user function that the input may
+///   call, wrong numbers of arguments, and duplicate binding variables in
+///   `substitute`;
 /// - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
 ///   symbol-name slot;
 /// - `ResourceLimit` naming `max_input_bytes` for the length of `source`,
@@ -509,8 +510,12 @@ pub fn parse_with_calls(
 ///
 /// `source` is read in the `fn_input` grammar of
 /// `docs/components/syntax/contract.md`: `fn name(a, b) = expression`, whose
-/// body is an expression as [`parse_with_calls`] reads it, or
-/// `fn name(a, b) := { ... }`, whose body is a block as in [`parse_program`].
+/// body is an expression of the `input` grammar, or `fn name(a, b) := { ... }`,
+/// whose body is a block of the grammar of programs. The calls of user
+/// functions in a body are those that [`UserCallTable`] describes, so a
+/// parameter hides the function of the table with its name: with `g` in the
+/// table, `fn h(g) = g(1)` fails with `Syntax` at the second `g`.
+///
 /// The definition is compiled, not run, with the limits and the charges of
 /// [`parse_with_calls`]; the function and each parameter are one node each.
 ///
@@ -565,9 +570,10 @@ pub fn parse_user_function(
 /// block of one or more statements with a `;` between two of them. A statement
 /// is a value, `let name = value`, a local function,
 /// `for name in value do { ... }`, or, as the last one of its block,
-/// `return value` or `if condition then { ... } else { ... }`. A value is an
-/// expression or a literal as [`parse_literal`] reads it, a call form
-/// `call name(...)` or a command `run name(...)`.
+/// `return value` or `if condition then { ... } else { ... }`. A value is a
+/// call form `call name(...)`, a command `run name(...)`, or an expression or a
+/// literal of the `literal_input` grammar of [`parse_literal`], with the calls
+/// `f(a, b)` of user functions that [`UserCallTable`] describes.
 ///
 /// The program is compiled, not run, with the limits and the charges of
 /// [`parse_with_calls`]. The program, each block and each statement are one
