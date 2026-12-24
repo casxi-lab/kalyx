@@ -149,8 +149,9 @@ def ZerosAndPoles : Prop :=
   real-only records and for `abs`, and it is the whole plane for `rootn` of
   degree 1. The record has a derivative along the real line at every point of
   the real region, and at no real point outside both regions;
-* a region off the cut is that of a record with a cut, and one that also leaves
-  out 0 on real paths is that of a record with a value and no derivative at 0.
+* a region off the cut is that of a record that has a cut at some degree, and
+  one that also leaves out 0 on real paths is that of a record that has, at some
+  degree, a value and no derivative at 0.
 
 So the formula is the derivative on both regions, and outside them the record has
 none.
