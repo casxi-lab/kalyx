@@ -244,7 +244,7 @@ capture-by-freeze calls, local functions, and commands:
 | No. | Scenario | Compiled input | Bound names `S` | `FreeReads(unit, empty, empty)` | `SessionDeps = FreeReads intersect S` | Rule applied |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Simple session reads | `Expr`: `a*x + b` | `{"a", "b", "c"}` | `{"a", "b", "x"}` | `["a", "b"]` | `a` and `b` are in `S`; `x` is a free symbol; unread `c` is excluded |
-| 2 | Pure literals and built-in constants | `Program`: `{ [1 + 2, "hi", true, pi] }` | `{"a", "b", "pi"}` | `empty` | `[]` (wire `01 45 ff`) | Literals yield no reads, and `pi` is a constant, not a symbol |
+| 2 | Pure literals and built-in constants | `Program`: `{ [1 + 2, "hi", true, pi] }` | `{"a", "b", "pi"}` | `empty` | `[]` (wire `01 45 ff`) | Numbers, strings and truth literals yield no reads, and `pi` is a constant, not a symbol |
 | 3 | Shadowing `let` RHS reads outer name | `Program`: `program { let a = a + 1; a * b }` | `{"a", "b"}` | `{"a", "b"}` | `["a", "b"]` | RHS `a + 1` is analyzed before `a` enters `L_c`, reading outer `a`; next statement reads local `a` and outer `b` |
 | 4 | Pure local bind before read | `Program`: `program { let a = 10; a + 5 }` | `{"a", "b"}` | `empty` | `[]` (wire `01 45 ff`) | RHS `10` has no reads; `a` enters `L_c`; `a + 5` reads only local `a` |
 | 5 | Unused local `let` whose RHS reads session | `Program`: `program { let unused = k + 1; 42 }` | `{"k", "m"}` | `{"k"}` | `["k"]` | RHS `k + 1` is still evaluated and reads `k`; local `unused` is excluded |
