@@ -187,8 +187,10 @@ answers of those readings are its hypotheses, so it says nothing of a context wh
 handles answer otherwise. A vector that charges fixes the whole state after the call, the
 frame table and the number of readings.
 
-The results are written in the types of the specification and not computed by it, so the
-statement also fixes which constructor each one of the code stands for, on these inputs.
+The results are written in the types of the specification, some of them with its
+`CoreState.initial`, `fieldExceeded` and `retainedExceeded`, and not computed by its
+operations, so the statement also fixes which constructor each one of the code stands for,
+on these inputs.
 It rejects a cancellation that is reported after the deadline, and a reading equal to the
 deadline that does not count as reached. It says nothing of the name in the limit of a
 parameter but that `text` returned it. -/

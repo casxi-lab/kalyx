@@ -41,8 +41,12 @@ cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
 are implemented at tier A1 (tested with this contract): the five payloads,
 their checked construction, their accessors, equalities, copies and storage
 costs, the seven operations beside equality, and `Value::display` for values of
-every kind. The other 44 active kinds each have a payload type, so an answer of
-every kind can be held in a `Value`, inside a collection too. The values of
+every kind. Only ten functions of `src/value/collection/tree.rs` and
+`src/value/collection/text.rs` are at tier A3 (implementation proved), under the
+formal target `collection-tree-text`; what is proved of six of them rests on
+[assumptions](#proof-target-of-the-tree-and-text-core) that are not proved. The
+other 44 active kinds each have a payload type, so an answer of every kind can be
+held in a `Value`, inside a collection too. The values of
 [literals](../syntax/contract.md#the-values-of-literals)
 (`src/value/collection/literal.rs`), the second stage of
 `kalyx::syntax::parse_literal`, are implemented at tier A1.
@@ -1397,7 +1401,7 @@ is accounted for below without renumbering or reuse.
 | `COL-R08` | Exact logical storage costs | Active (adapted) | Exact `(nodes, bytes)` `Storage` cached in $O(1)$ per `Value`. Array and typed-table cost formulas deferred to 0.5 and 0.6. |
 | `COL-R09` | Check before allocating | Active (adapted) | Checks precomputed result `Storage` via `Context::check_storage` against the unified 9-field `Limits` (`max_nodes`, `max_storage_bytes`) including open frames and reserved temporaries. |
 | `COL-R10` | Atomic assignment | Active | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. Implemented by the [session environment](../session/contract.md#execution-versioning-and-atomic-commit). |
-| `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The planned proof of the tree and text core covers the charges of the copy and equality traversals, for `COL-R01` and for this requirement. |
+| `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The [proof target of the tree and text core](#proof-target-of-the-tree-and-text-core) covers the charges of the copy and equality traversals, under its assumptions, for `COL-R01` and for this requirement. |
 | `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
 | `COL-R13` | Iterators and generators | Active (adapted; `Map` and `Filter` planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; all but `Map` and `Filter` are [implemented](#iterators) with their [steps](#steps-and-materialization). Clears the earlier deviation: iterators have a canonical wire encoding. |
 | `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. The [check](#iterators) and the [materialization](#steps-and-materialization) that calls it are implemented. Forecast is derived and recomputed on wire decode. |
@@ -1572,11 +1576,12 @@ index loops with at most one loop per helper, no closures or iterator
 combinators, no interior mutability, no `static mut`, and no `cfg` attributes
 outside `#[cfg(test)]` modules, apart from the lint expectations named below)
 and are checked by the `subset` step of `cargo xtask check`. The seven files of
-the collection values are at tier A1 (tested with this contract) and the others
-at tier A2 (specification checked). Of the functions in these files, only those
-that the [planned proof target of the tree and text
-core](#planned-proof-target-of-the-tree-and-text-core) proves or reaches are
-part of the tier A3 coverage ratchet:
+the collection values are at tier A1 (tested with this contract), but for ten
+functions of `src/value/collection/tree.rs` and `src/value/collection/text.rs` at
+tier A3 (implementation proved), and the others are at tier A2 (specification
+checked). Of the functions in these files, only those that the [proof target of
+the tree and text core](#proof-target-of-the-tree-and-text-core) proves or
+reaches are part of the tier A3 coverage ratchet:
 
 ```paths
 src/value.rs
@@ -1601,15 +1606,14 @@ src/value/polynomial.rs
   `src/value/collection/iteration/enumeration.rs` and
   `src/value/collection/iteration/graph.rs` are not in the block either:
   controlled iteration is at tier A1, and no proof target is planned for it.
-- The `dyn`-free collection tree and text core
-  (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
-  planned for tier A3 (implementation proved): `verification/targets.json`
-  registers the target `collection-tree-text` for ten of its functions as
-  planned. Its functions reach atoms and keys only through two crate-internal
-  traits, so they contain neither type erasure nor integer arithmetic of keys.
-  The functions that the planned target reaches charge through the function
-  `charge` of `tree.rs`, which only calls `Context::charge`: two targets may not
-  both reach one external item
+- Ten functions of the `dyn`-free collection tree and text core
+  (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) are at tier
+  A3 (implementation proved), under the formal target `collection-tree-text` of
+  `verification/targets.json`. The functions of the core reach atoms and keys
+  only through two crate-internal traits, so they contain neither type erasure
+  nor integer arithmetic of keys. The functions that the target reaches charge
+  through the function `charge` of `tree.rs`, which only calls
+  `Context::charge`: two targets may not both reach one external item
   ([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)),
   so the target cuts this function in place of the method. The function
   `take_children` uses `std::mem::replace`, of which the library of the proof
@@ -1621,26 +1625,30 @@ src/value/polynomial.rs
   reason, which changes a lint and not the code: the function is the same in
   every build.
 
-The target `collection-tree-text` is planned: its statements and source mutants
-are registered, and no function of the collection values is proved yet. Which
-functions a target proves or leaves open is read from
-`verification/targets.json` and `verification/open.json`, and this contract
-keeps no list of them; the next section says what the statements of the target
-assume.
+The target `collection-tree-text` is formal: the proof gate extracts its
+functions, audits the theorems of its 14 statements and checks that each of its
+source mutants is rejected. Its ten functions are the only ones of the collection
+values at tier A3. `same_keys` has a statement of its own and `copy_keys` has
+clauses in that of `copy_items`, which are proved too, but the target lists both
+functions as `unclosed`, so they do not count at tier A3. Which functions a target
+proves or leaves open is read from `verification/targets.json` and
+`verification/open.json`, and this contract keeps no list of them; the next
+section says what the statements of the target assume.
 
-### Planned proof target of the tree and text core
+### Proof target of the tree and text core
 
-The target `collection-tree-text` states that ten functions of
+The target `collection-tree-text` proves that ten functions of
 `src/value/collection/tree.rs` and `src/value/collection/text.rs`, as Charon and
 Aeneas translate them, compute the functions of `Kalyx.Spec.Value.TreeText`, for
 every implementation of the crate-internal traits `Atom` and `Key` that meets
 the conditions below. The statements are in
-`verification/Kalyx/Statements/CollectionTreeText/`; they are planned and have
-no proof yet. Every statement about a function says that the function returns
-normally, so it neither panics nor runs forever, and that it returns the whole
-result of the specification: the value and the context after it, or the error of
-a failed charge, or of a failed comparison of two atoms, and the context after
-that.
+`verification/Kalyx/Statements/CollectionTreeText/` and their proofs in
+`verification/Kalyx/Proofs/CollectionTreeText/`. What a statement assumes of a
+function that the extraction leaves without a body is a premise and is not
+proved. Every statement about a function says that the function returns normally,
+so it neither panics nor runs forever, and that it returns the whole result of
+the specification: the value and the context after it, or the error of a failed
+charge, or of a failed comparison of two atoms, and the context after that.
 
 | Statement | What it says |
 | --- | --- |
@@ -1712,7 +1720,7 @@ take for granted that the allocation succeeds.
 | --- | --- | --- | --- |
 | `Vec::pop` | `PopsLast`: it returns; it takes the last element off a vector that has one and leaves the others in their order; on an empty vector it returns `None` and leaves the vector empty | `copy_items`, `equal_walk`; also the `drop` of a tree, which no statement covers | The documentation of the standard library |
 | `String::len` | `StringLen`: for a string of at most `isize::MAX` bytes it returns the number of its UTF-8 bytes | `equal_walk` for texts, `logical_bytes` of `Key` for `String` for record keys | A `String` is a `Vec<u8>`, and no allocation of Rust has more than `isize::MAX` bytes |
-| `PartialEq::eq` of `String` | `StringEq`: it returns `true` exactly for equal strings, without normalization | `equal_walk` for texts, whose `a != b` is the negation of `eq` | It compares the bytes, and two strings are equal exactly when their UTF-8 bytes are |
+| `PartialEq::eq` of `String` | `StringEq`: it returns `true` exactly for equal strings, without normalization | `equal_walk` for texts, whose `a != b` is the negation of `eq`; also the derived equality of `CauseFrame`, which no statement covers | It compares the bytes, and two strings are equal exactly when their UTF-8 bytes are |
 | `Ord::cmp` of `String` | `StringCmp`: it returns `compareString` of the specification | `order` of `Key` for `String`, for record keys | The documentation of the standard library: strings are ordered by their bytes. `compareString` compares characters; that it gives the order of the UTF-8 bytes is a part of the planned statement `Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder`, and `Kalyx.Proofs.Encoding.KeyOrder.compareString_lt_iff` proves this part |
 | `Clone::clone` of `String` | `StringClone`: it returns the same string | `copy_items` for texts, `copy` of `Key` for `String` for record keys | The documentation of the standard library |
 | `str::as_bytes` | `BytesOf`: it returns some list of bytes, of which the statement then speaks | `char_count`, `char_offset` | The documentation of the standard library. That the list is the UTF-8 encoding of the text is trusted and not stated |
@@ -1723,6 +1731,15 @@ take for granted that the allocation succeeds.
 
 `MapKeyImplements` is `MapKeyCompares` together with `MapKeyCopies`; a statement
 takes only the one that its function needs.
+
+The extraction also starts from the equality that Rust derives for `CauseFrame` in
+`src/error.rs`, which is not a function that the target proves: the target lists
+it under `derived`, and no statement mentions it. The generated code declares a
+function without a body only where an extracted function calls it, and of the
+others only `equal_walk` calls `PartialEq::eq` of `String`, by `a != b`. The
+equality of `CauseFrame` calls it too, so the declaration that the statements name
+stays when an edit of the source removes this comparison: the statements still
+compile, and the gate can judge the edit.
 
 Two types are left without content. `Observer`, the clock and the cancellation
 probe that a `Context` holds, enters only as a field of `Context`, and no

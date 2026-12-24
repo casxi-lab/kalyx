@@ -3,7 +3,9 @@
 The paragraph "Co-signed" at the start of the
 [contract of the command entry](../command/contract.md#command-entry) states
 which parts of this contract krepi has co-signed and when a change to them
-needs krepi's co-signature again.
+needs krepi's co-signature again. The paragraph "Changes without co-signature"
+there states when a correction of a charge or of a check against a limit is
+co-signed.
 
 This contract states how a kalyx request is accounted for: the `Limits` of
 the request, the `Context` that every stage of the request charges, how a
@@ -27,11 +29,16 @@ and are not restated here. The errors that the context reports are those of
 the [errors and result states](../errors/contract.md).
 
 **Status.** Implemented in `src/context.rs`, at tier A1 (tested with a written
-contract). Its first caller in the library is the exact numbers
-(`kalyx::number` and `kalyx::coefficient`), which check `max_integer_bits`
-and `max_exponent` and charge work; the integer kernel of `kalyx::number`
-also checks the cost of every value that it returns with `check_storage` at
-scope `Value`. The term core (`kalyx::term`) checks
+contract). Only the 31 functions of its accounting core and seven small
+functions in `src/context/` that they reach are at tier A3 (implementation
+proved), under the formal target `context-budget-core` of
+`verification/targets.json`;
+[Refinement of the accounting core](#refinement-of-the-accounting-core) says
+what is proved and what is assumed. Its first caller in the library is the
+exact numbers (`kalyx::number` and `kalyx::coefficient`), which check
+`max_integer_bits` and `max_exponent` and charge work; the integer kernel of
+`kalyx::number` also checks the cost of every value that it returns with
+`check_storage` at scope `Value`. The term core (`kalyx::term`) checks
 `max_depth`, `max_integer_bits` and `max_exponent`, checks the cost of every
 new term with `check_storage` at scope `Value`, and charges work and output.
 The parser (`kalyx::syntax`) checks `max_input_bytes` and `max_depth`, checks
@@ -689,7 +696,7 @@ text, and `check_parameter` copies the name of the parameter, through the
 functions `text` and `limit_message` of `src/error.rs`, which need a model of
 `String`. The clock and the probe are boxed trait objects, which the pinned
 tools do not translate; the `Observer` of `src/context/observer.rs` holds them
-behind the handles of `src/context/handle.rs`. The planned proof target of the
+behind the handles of `src/context/handle.rs`. The proof target of the
 accounting core cuts the two functions and the two handles, not the `Observer`;
 [its section](#refinement-of-the-accounting-core) states what it assumes of
 them.
@@ -699,7 +706,7 @@ The module list of the component, the files that the `subset` step of
 `cargo xtask formal check` inventories, holds the accounting core, the limits,
 the storage costs, the observer adapter and the handles of the clock and the
 probe. Of the functions in the four files below `src/context/`, only those that
-the planned proof target proves or cuts are part of the tier A3 coverage
+the proof target proves or cuts are part of the tier A3 coverage
 ratchet. `src/context/defaults.rs`, with the default clock and the atomic flag,
 is not listed, and no proof target reaches it:
 
@@ -714,12 +721,16 @@ src/context/storage.rs
 ### Refinement of the accounting core
 
 The target `context-budget-core` of `verification/targets.json` is about the
-accounting core as Charon and Aeneas translate it. It is planned: its statements
-and source mutants are registered, and no function of it is proved yet. The
-statements are in `verification/Kalyx/Statements/ContextBudgetCore/`. They
-compare the code with the specification
+accounting core as Charon and Aeneas translate it. It is formal: the proof gate
+extracts its functions, audits the theorems of its 19 statements and checks
+that each of its source mutants is rejected. The statements are in
+`verification/Kalyx/Statements/ContextBudgetCore/` and their proofs in
+`verification/Kalyx/Proofs/ContextBudgetCore/`. The statements compare the code
+with the specification
 [`verification/Kalyx/Spec/Context/Core.lean`](../../../verification/Kalyx/Spec/Context/Core.lean),
-which is written from the rules of this contract.
+which is written from the rules of this contract. What they assume of the
+functions that the extraction leaves without a body is a premise and is not
+proved.
 
 **What it covers.** The 31 functions of `src/context.rs` that charge, poll, set
 a deadline, check a limit or a storage cost, reserve and release temporaries,
@@ -727,7 +738,9 @@ read the accounting or give the overrun bound, and the 12 functions that they
 reach: `cancelled`, `reached` and `now` of `Observer`, `Limits::get`,
 `Storage::new`, `saturating_add` and `saturating_sub`, and in `src/error.rs`
 `Error::resource_limit`, `Error::cancelled`, `Error::deadline_exceeded`,
-`LimitExceeded::new` and `LimitExceeded::id`. The statements say of each
+`LimitExceeded::new` and `LimitExceeded::id`. The derived equality of `Storage`,
+which `reserve` uses, is not counted among them; a statement covers it as well.
+The statements say of each
 function that, under the assumptions that they take, it returns normally, so it
 neither panics nor runs forever, and that its result and the context after it
 are those of the specification. For `with_timeout`, `charge_output` and the
@@ -757,6 +770,20 @@ makes and which handles it leaves.
 | `ChargeLawsHold` | `charge_at`, with every span, satisfies the laws of a charge that the specification states for other components |
 | `CoreInvariantHolds` | Every call of `charge_at`, `charge_output`, `reserve`, `release`, `with_deadline` and `with_timeout` that returns keeps the work, the output and the retained totals within the limits and the polling credit below its window |
 | `ContextVectorWitnesses` | The written-out results of 44 fixed inputs, for every context in the state that the input names; where such a call reads the clock or the probe, the answers of those readings are supposed. Lean cannot show that such a context exists, since the handles are declared types without content |
+
+**Where the extraction starts.** It starts from the 31 functions of
+`src/context.rs` and from three more: `Observer::cancelled`,
+`Storage::saturating_add` and the derived equality of `Storage`. They are not
+further functions to be proved: the 31 reach them, so the target covers them
+already, and naming them adds no assumption. The extracted code calls each of
+the three in one place only, though, and the statements name all three. An edit
+of the source that removes such a call would also remove the function from the
+extraction, so that the statements would not compile and the gate could not
+judge the edit. As a start point the function stays. The extracted
+code also calls `Observer::now`, `Error::cancelled` and `LimitExceeded::id` in
+one place only, and the statements name them. They are not start points, since
+none of the edits that `cargo xtask formal mutants` generates from the present
+code removes one of these calls.
 
 **What it assumes.** The extraction leaves four functions without a body: one
 reading of the clock, one reading of the probe, the copy of a text into a
@@ -821,10 +848,12 @@ and nothing about what it returns.
   allocation of a text succeeds.
 - **Not covered.** The functions of the frame table, among them `enter_frame`,
   `set_frame_cost`, `mark` and `restore`, and so that `frames_total` is the sum
-  of the costs in the table; `Context::new` and `Context::with_observers`, and
-  so that a new context satisfies the invariant that `CoreInvariantHolds` says
-  is kept; `Context::fmt`; the default values and the `with_max_*` functions of
-  `Limits`; `MonotonicClock` and `CancelFlag` in `src/context/defaults.rs`; and
+  of the costs in the table; `Context::new` and `Context::with_observers`, with
+  the constructors `new` of `Observer`, `ClockHandle` and `ProbeHandle` that they
+  reach, and so that a new context satisfies the invariant that
+  `CoreInvariantHolds` says is kept; `Context::fmt`; the default values and the
+  `with_max_*` functions of `Limits`; `MonotonicClock` and `CancelFlag` in
+  `src/context/defaults.rs`; and
   the public functions that read an error, `kind`, `span`, `frames`, `message`
   and `exceeded` of `Error` and `scope`, `allowed` and `amount` of
   `LimitExceeded`, since the statements look at the fields themselves. These
@@ -835,54 +864,22 @@ and nothing about what it returns.
 
 ## Open obligations
 
-The accounting core of `Context` is planned for tier A3 (implementation
-proved). The 31 accounting-core functions in `src/context.rs` belong to the
-target `context-budget-core`, which is registered as planned
-([refinement](#refinement-of-the-accounting-core)); they remain open in release
-0.3 until their proofs are complete and the target is formal. The four functions
-that it cuts are assumptions of its statements and have no entry here. The 13
-frame-table functions are deferred to release 0.4 because library-model
-differential checking for `Vec::truncate` is not yet implemented in the proof
-gate; the two constructors `Context::new`
-and `Context::with_observers` are deferred to release 0.4 due to the dynamic
-trait object observer adapter boundary (`Box<dyn Clock>` and
-`Box<dyn CancelProbe>`), which the pinned extractor does not support; and
-`Context::fmt` is deferred to release 0.4 because it formats its fields through
-`DebugStruct::field`, which takes a `&dyn Debug`, a trait object as well.
+The 31 accounting-core functions in `src/context.rs` have no entry here: they
+are proved at tier A3 (implementation proved) under the formal target
+`context-budget-core` ([refinement](#refinement-of-the-accounting-core)). Its
+statements assume, and do not prove, that the four functions that it cuts
+return normally; these functions have no entry either. The 13 frame-table
+functions are deferred to release 0.4 because library-model differential
+checking for `Vec::truncate` is not yet implemented in the proof gate; the two
+constructors `Context::new` and `Context::with_observers` are deferred to
+release 0.4 due to the dynamic trait object observer adapter boundary
+(`Box<dyn Clock>` and `Box<dyn CancelProbe>`), which the pinned extractor does
+not support; and `Context::fmt` is deferred to release 0.4 because it formats
+its fields through `DebugStruct::field`, which takes a `&dyn Debug`, a trait
+object as well.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
-| `src/context.rs#overrun_bound` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Reserved::cost` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::with_deadline` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::with_timeout` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::limits` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::work_used` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::output_used` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::retained` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::charge` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::charge_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::charge_output` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::observe` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::poll_deadline` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::admit_work` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::exhausted` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::deadline_reached` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::admit_output` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::check` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::check_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::check_bound_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::check_width_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::check_parameter` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::check_storage` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::check_storage_at` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::admit` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::reserve` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#Context::release` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#lower` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#fit` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#retained_exceeded` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
-| `src/context.rs#field_exceeded` | `code` | Neither | Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3. | `0.3` |
 | `src/context.rs#Context::fmt` | `code` | Neither | Formats through `DebugStruct::field`, which takes a `&dyn Debug`; the pinned Charon/Aeneas extractor does not support trait objects. | `0.4` |
 | `src/context.rs#Context::open_frames` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |
 | `src/context.rs#Context::frame_cost` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Vec::truncate`. | `0.4` |

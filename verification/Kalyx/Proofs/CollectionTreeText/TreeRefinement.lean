@@ -1375,7 +1375,7 @@ private theorem textUnits_val {a b : String} {la lb : Std.Usize} (ha : la.val = 
   have cb := cast_len hb fb
   rw [textUnits, units_val ca.2 cb.2, ca.1, cb.1]
 
-private theorem ne_ok (heq : StringEq eqFn) (a b : String) :
+public theorem ne_ok (heq : StringEq eqFn) (a b : String) :
     core.cmp.impls.PartialEqShared.ne alloc.string.String.Insts.CoreCmpPartialEqString a b =
       ok (!(a == b)) := by
   show core.cmp.PartialEq.ne.default eqFn a b = _

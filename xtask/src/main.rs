@@ -28,7 +28,7 @@ pub struct Command {
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "check",
-        about: "Run the repository checks: format and Clippy of xtask and kalyx, then at once the debug lane (tests, symbol check, allocation check, documentation, commits, workflows, Lean source, provable subset and guard) and the formal step (cargo xtask formal check and the fixture replay in the pinned image, which --skip-formal records as not run); the first failure or a stop signal cancels the other steps, and a summary gives the seconds of each step; --help lists the options",
+        about: "Run the repository checks: format and Clippy of xtask and kalyx, then at once the debug lane (tests of xtask, allocation check, documentation, commits, workflows, Lean source, provable subset and guard), the package lane (tests of kalyx and symbol check) and the formal step (cargo xtask formal check and the fixture replay in the pinned image, which --skip-formal records as not run); the first failure or a stop signal cancels the other steps, and a summary gives the seconds of each step; --help lists the options",
         subcommands: &[],
     },
     Command {

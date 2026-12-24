@@ -15,11 +15,12 @@
 //!   exact numbers. Only the forms `1` and `1.5` are valid in this release,
 //!   and every other run, such as `.5`, `1.`, `1e3` or `2x`, is a syntax error
 //!   inside one literal, never two operands;
-//! - two-byte operators (`==`, `!=`, `<=`, `>=`) are scanned greedily; a bare
-//!   `!` not followed by `=` starts no token.
+//! - two-byte operators (`==`, `!=`, `<=`, `>=`) are scanned greedily, so a
+//!   `!` is a token of its own only where no `=` follows it.
 //!
 //! Which characters start a token depends on the [`LexMode`] of the start
-//! symbol: the colon is a token of assumption scopes and of literals, and the
+//! symbol: the colon is a token of assumption scopes and of literals, `&` and
+//! a `!` that no `=` follows are tokens of assumption scopes alone, and the
 //! brackets `[ ] { }`, `:=`, `;` and the string literals of the [`string`]
 //! module are tokens of literals, user functions and programs alone.
 //!
@@ -48,7 +49,8 @@ pub(super) enum LexMode {
     /// The tokens of expressions, conditions, bindings, real sets, number
     /// fields and field elements.
     Core,
-    /// The tokens of `Core` and `:`, for assumption scopes.
+    /// The tokens of `Core`, `:`, `&` and a `!` that no `=` follows, for
+    /// assumption scopes.
     Scope,
     /// The tokens of `Core`, `[`, `]`, `{`, `}`, `:`, `:=`, `;` and string
     /// literals, for collection and string literals, user functions, programs
@@ -95,6 +97,10 @@ pub(super) enum SyntaxTokenKind {
     GreaterEqual,
     /// `:` (not in [`LexMode::Core`]).
     Colon,
+    /// `&` (only in [`LexMode::Scope`], like the token below).
+    Ampersand,
+    /// `!` that no `=` follows.
+    Bang,
     /// `:=` (only in [`LexMode::Extended`], like the tokens below).
     Define,
     /// `;`.
@@ -257,9 +263,16 @@ fn token_at(source: &str, start: usize, mode: LexMode) -> Result<SyntaxToken> {
             if next_is_equal(bytes, start) {
                 Ok(double(SyntaxTokenKind::NotEqual, start))
             } else {
-                Err(unknown_character(start, byte))
+                match mode {
+                    LexMode::Scope => Ok(single(SyntaxTokenKind::Bang, start)),
+                    LexMode::Core | LexMode::Extended => Err(unknown_character(start, byte)),
+                }
             }
         }
+        b'&' => match mode {
+            LexMode::Scope => Ok(single(SyntaxTokenKind::Ampersand, start)),
+            LexMode::Core | LexMode::Extended => Err(unknown_character(start, byte)),
+        },
         b'<' => {
             if next_is_equal(bytes, start) {
                 Ok(double(SyntaxTokenKind::LessEqual, start))

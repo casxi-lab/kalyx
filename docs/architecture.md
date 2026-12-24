@@ -32,7 +32,8 @@ system, function values (including local normalization, substitution,
 differentiation and Taylor/Laurent series), real root isolation and algebraic
 numbers, real sets and univariate rational inequalities, the command entry
 with its [output lines](semantics.md#output-lines), the session environment in
-part, the command-line program `kalyx`, the repository checks, and the
+part, the compiled units of user functions and programs, the command-line
+program `kalyx`, the repository checks, and the
 [formal verification](formal-verification.md)
 tooling with four A2 (specification-checked) specifications (coefficient fields,
 term core, univariate polynomials, and multivariate polynomials and monomial
@@ -55,11 +56,12 @@ skeleton](components/elimination/contract.md),
 [real sets](components/real-sets/contract.md),
 [binary64 scalars](components/binary64/contract.md), [value
 model](components/value/contract.md), [session
-environment](components/session/contract.md), [command
-entry](components/command/contract.md), co-signed with krepi). No code of
-kalyx is proved at tier A3 yet: all five A3 targets of release 0.2 are carried
-open to release 0.3 while the proof tools are not yet in place
-([formal verification](formal-verification.md#release-02-declaration)). For
+environment](components/session/contract.md), [user functions and
+programs](components/program/contract.md), [command
+entry](components/command/contract.md), co-signed with krepi). The code of
+kalyx that is proved at tier A3 is that of the formal targets of
+`verification/targets.json`
+([formal verification](formal-verification.md#release-03-statement)). For
 later releases, the tables below are the plan and the design rules are the
 rules that their code follows when it lands. Where a rule is already enforced
 by `cargo xtask check`, the text says so.
@@ -162,11 +164,11 @@ exceptions are listed here:
 | --- | --- | --- | --- |
 | Repository checks and guard (available today) | A0 | none | not applicable: they check the repository |
 | Answer vectors taken from the earlier implementation | A0 | none | not applicable: test infrastructure |
-| Errors and result states (`Error`, `Settled<T>`; implemented, [contract](components/errors/contract.md)) | A1 | 0.3, for the result-state core only (proved, under the formal target `result-states`) | the context, in 0.1 |
-| Context and limits (`Context`, `Limits`; implemented, [contract](components/context/contract.md)) | A1 | 0.3 (OPEN: registered as planned, under the target `context-budget-core`), for the accounting core; the functions of the frame table, deferred to 0.4, also need proof models of `Vec` and `Box` | exact numbers and the coefficient-field trait over $\mathbb{Q}$, then the term core, the parser and the command entry, in 0.1 |
+| Errors and result states (`Error`, `Settled<T>`; implemented, [contract](components/errors/contract.md)) | A1 | 0.3, only for the result-state core (proved, under the formal target `result-states`) and for the five functions that build and read the errors of the context (proved, under `context-budget-core`, with the normal return of the two functions that build the texts as a premise) | the context, in 0.1 |
+| Context and limits (`Context`, `Limits`; implemented, [contract](components/context/contract.md)) | A1 | 0.3, for the accounting core (proved, under the formal target `context-budget-core`, with the normal return of the four functions that the extraction cuts as a premise); the functions of the frame table, deferred to 0.4, also need proof models of `Vec` and `Box` | exact numbers and the coefficient-field trait over $\mathbb{Q}$, then the term core, the parser and the command entry, in 0.1 |
 | Exact numbers and the coefficient-field trait over $\mathbb{Q}$ (`number`, `coefficient`; implemented, [contract](components/numbers/contract.md)) | A2 (specification checked) for the coefficient-field interface; A0 for the exact numbers | none | the term core and the polynomials over $\mathbb{Q}$, in 0.1 |
 | Term core and canonical forms (`term`; implemented, [contract](components/terms/contract.md)) | A2 (specification checked) for canonical forms; A1 for the rest | none | the parser and the command entry, in 0.1 |
-| Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md); [programs and user functions](components/syntax/contract.md#programs-and-user-functions) up to the syntax tree and inside the crate, with their public entry points planned for 0.3) | A1 | none | the command entry, in 0.1 |
+| Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md), with the entry points of [programs and user functions](components/syntax/contract.md#programs-and-user-functions)) | A1 | none | the command entry, in 0.1 |
 | Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
 | Command-line program (`src/main.rs`; implemented, but for `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
@@ -181,21 +183,21 @@ when each release is planned, except where the plan already fixes them.
 | Formal verification tooling: `cargo xtask formal` commands, `lean` and `subset` checks, the `verification/` Lean project and the hosted formal workflow (implemented, [formal verification](formal-verification.md)) | 0.2 | A0 (tool); no A3 upgrade | the four A2 specifications (coefficient fields, term core, univariate polynomials, and multivariate polynomials and monomial orders), 0.2 |
 | Term core extension: constants (the named constants $\pi$ and $i$: implemented, [contract](components/terms/contract.md#trm-r13)), function-call nodes and the call constructor (registered and formal calls: implemented, [contract](components/terms/contract.md#trm-r14)), assumptions (implemented, [contract](components/assumptions/contract.md)) and conditions (implemented, [contract](components/terms/contract.md#trm-r15)) | 0.2 | A2 (specification checked) for canonical forms; A1 for the rest; no A3 upgrade | the function-expression baseline (elementary functions, $\pi$, $i$, conditions and `piecewise`, implemented in `functions` and `fexpr`/`simplify`), 0.2 |
 | Integer kernel: the arithmetic of `Integer`, GCD, LCM, extended GCD, modular inverse, modular power and Chinese remaindering (`number`; implemented, [contract](components/numbers/contract.md#the-integer-kernel)) | 0.2 | A1; Chinese remaindering is planned for A2 in 0.4, with the fast arithmetic; no A3 upgrade | the multimodular GCD of univariate polynomials over $\mathbb{Q}$ in `algebra` (which calls `Integers` exact division and Chinese remaindering) and the factorization of polynomials over $\mathbb{Q}$, 0.2 |
-| Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ (`NumberField` and `RationalEmbedding` in `coefficient`; implemented, [number fields](components/numbers/contract.md#number-fields), [maps](components/numbers/contract.md#maps)) | 0.2 | A2 (specification checked) for the interface and fields; A3 upgrade for prime fields: 0.3 (OPEN: proof tools not yet in place) | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization of univariate polynomials over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting of univariate polynomial factorization over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; the interface and the maps of the integers: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2; $\mathbb{Q}(a)$: number-field elements (implemented in `real_roots` and `number-field`/`field-element`/`field-value`), 0.2 |
+| Coefficient-field interface and fields beyond $\mathbb{Q}[x]$: $\mathbb F_p$ (`PrimeField` in `coefficient`; implemented, [contract](components/numbers/contract.md#prime-fields)), $\mathbb{Z}$ and $\mathbb{Z}/n$ (`Integers`, `ResidueRing`; implemented, [integers](components/numbers/contract.md#integers), [residue rings](components/numbers/contract.md#residue-rings)), homomorphisms (`CoefficientMap`; the maps of the integers and the rationals implemented, [maps](components/numbers/contract.md#maps)), $\mathbb{Q}(a)$ (`NumberField` and `RationalEmbedding` in `coefficient`; implemented, [number fields](components/numbers/contract.md#number-fields), [maps](components/numbers/contract.md#maps)) | 0.2 | A2 (specification checked) for the interface and fields; A3 upgrade in 0.3 for the `u32` core of the prime fields, proved for 6 functions under the formal target `prime-field` | $\mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented) and the Berlekamp factorization of univariate polynomials over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; $\mathbb{Z}$: the primitive part and trial division of the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; the reduction $\mathbb{Q} \to \mathbb F_p$: the multimodular GCD of polynomials over $\mathbb{Q}$ in `algebra` (implemented), 0.2; $\mathbb{Z}/n$: the Hensel lifting of univariate polynomial factorization over $\mathbb{Q}$ in `algebra` / `factor` (implemented), 0.2; the interface and the maps of the integers: real root isolation and algebraic numbers, and basic polynomial algorithms over $\mathbb{Q}$, 0.2; $\mathbb{Q}(a)$: number-field elements (implemented in `real_roots` and `number-field`/`field-element`/`field-value`), 0.2 |
 | Univariate polynomials over a coefficient ring: the shared algorithms, each implemented once (division with remainder, the remainder alone, the monic form, the monic GCD, the extended GCD and modular powers over a coefficient field; evaluation over a coefficient ring), the polynomial ring as a coefficient ring, and the maps of polynomials coefficient by coefficient, which restore a [mark of the context](components/context/contract.md#frames-and-temporaries) when they stop (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | 0.2 | A2 (specification checked) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest; no A3 upgrade | the multimodular GCD, the resultant, the square-free factorization, the polynomial composition and the Berlekamp factorization (`power_mod` in univariate polynomial factorization over $\mathbb{Q}$, implemented in `algebra` / `factor`), 0.2 |
-| Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 (specification checked); A3 upgrade for monomial orders: 0.3 (OPEN: proof tools not yet in place) | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ (implemented in `algebra` and `mgcd`/`mfactor`) in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
+| Multivariate polynomials and monomial orders: multivariate rings over a coefficient ring, the monomial orders `lex`, `grlex`, `grevlex` and the block elimination orders, the ring operations, partial derivatives, evaluation, substitution, `CoefficientRing` for multivariate rings, and the expansion of terms and the conversion back to terms over $\mathbb{Q}$ (`multivariate`; implemented, [contract](components/multivariate/contract.md)) | 0.2 | A2 (specification checked); A3 upgrade in 0.3 for the comparison core of the monomial orders, proved for 13 functions under the formal target `monomial-orders` | for `lex`, `grlex`, `grevlex` and multivariate rings: multivariate GCD and factorization over $\mathbb{Q}$ (implemented in `algebra` and `mgcd`/`mfactor`) in 0.2 (the second [exception](#components) covers block elimination orders, whose first production caller is ideals and polynomial systems in 0.4) |
 | Elimination skeleton: Gauss–Jordan elimination over a coefficient field (`elimination`, crate-internal; implemented, [contract](components/elimination/contract.md)) | 0.2 | A1; no A3 upgrade | the null space computation of the Berlekamp factorization over $\mathbb F_p$ in univariate polynomial factorization over $\mathbb{Q}$ (implemented in `algebra` / `factor`), 0.2 |
 | Function registry: the records of the eleven functions of function expressions and the identity list (`registry`, crate-internal; implemented, [contract](components/registry/contract.md)) | 0.2 | A1; A3 upgrade: 0.3 (OPEN: proof tools not yet in place) | the function-expression baseline, derivatives and Taylor/Laurent series (implemented in `functions` and `fexpr`/`simplify`/`f-refine`/`ask`/`f-ask`/`f-diff`/`f-series`), 0.2; the call constructor of the term core reads the records in the same release and is not counted as the first caller |
 | Shared result types: `Evidence`, `Truth`, `Completeness` and `Guarantee` (implemented, [contract](components/shared-results/contract.md)) | 0.2; `Guarantee` in 0.3 | A1; no A3 upgrade (including `Guarantee`) | the assumption queries of function expressions (`Evidence`, `Truth`, implemented in `functions` and `ask`/`f-ask`/`f-refine`; the assumption system of the same release answers them through these types and is not counted), root lists in `real_roots` (implemented) and `RealSet` / `RealRelation` (`Completeness`, implemented in `real_sets` and `ineq`/`rel-and`/`rel-or`/`rel-not`), zero tests of algebraic numbers (`Evidence`) and complex equality (`complex-equal`, implemented in `real_roots` and `command`), 0.2; `approx` (`Guarantee`), 0.3 |
 | Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities (implemented in `real_sets` and the command entry, [contract](components/real-sets/contract.md)), 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
-| Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, evaluation target trait, numeric result types, and one precision driver (`numerical`; implemented, [contract](components/numerical/contract.md)) | 0.3 | A2 for inclusion (kernel); A1 for the evaluation framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
+| Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, evaluation target trait, numeric result types, and one precision driver (`numerical`; implemented, [contract](components/numerical/contract.md)) | 0.3 | A2 for inclusion (kernel); A1 for the evaluation framework; A3 upgrade in 0.3 for the series summer and the series kernels `exp`, `log`, `atan` and `pi`, proved under the formal targets `series-summer` and `series-kernels`, with the behaviour of the functions that the extraction cuts as a premise for the kernels | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
 | Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and controlled iteration without a function (ranges, counts, repeated values, lists, zips and enumerations as values, with their checked construction, equality, display, steps and materialization) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented); the iterators over user functions (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the list of names that `session-vars` returns (implemented in the command entry); the collection commands, 0.3 |
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT and positive normalization, proved for 10 functions under the formal targets `binary64-eft` and `binary64-positive-normalization`, with the behaviour of the primitives as a premise for the EFT functions; directed/interval and double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, `digest`, crate-internal; implemented for every value kind of the library but the collections and `iterator`, which are planned, [contract](components/encoding/contract.md)) | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
-| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation without a session returns, with `session-set`, `session-get`, `session-vars` and `session-clear`; the session-scoped assumptions with `assume` and `assumptions`, and `fn` and `call`, planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
-| User functions and programs (`program`; planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
+| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation without a session returns, with `session-set`, `session-get`, `session-vars` and `session-clear`; the session-scoped assumptions with `assume` and `assumptions`, and `fn`, `call` and `series-coeff`, planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
+| User functions and programs (`program`; implemented for the compiled units, which the parser returns, and, crate-internal, for their free names; their evaluation, captures, display and encoding planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
 | Dependency extraction and pure-computation cache keys (`dependencies`, `encoding`; planned, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
 | Standalone interactive REPL (`repl/Cargo.toml`; planned, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
 | Coefficient-field extensions: $K(t)$, arbitrary-precision prime and extension fields, matrices over $\mathbb{Z}$ and $K[x]$, differential towers | 0.4 | set when planned | the algebra and number theory features, 0.4 |
@@ -663,11 +665,13 @@ true, false or undefined. Its shapes are the truth values `true` and
   2. An identifier followed by `(` is looked up among the condition heads:
      `not`, `and` and `or` are connectives, and `defined` and the names
      that start with `is_` are predicates; `is_` followed by a name outside
-     the list of properties fails with `Syntax`, with the span of the name.
-     A head of a value position starts a comparison, as in `sin(x) > 0`,
-     and any other head is unknown and fails with `Syntax`, as in a value
-     position. The condition heads and the heads of value positions are
-     disjoint.
+     the list of properties fails with `Syntax`, with the span of the name,
+     unless it is a
+     [user function](components/syntax/contract.md#calls-of-user-functions)
+     that the input may call. A head of a value position starts a comparison,
+     as in `sin(x) > 0`, and so does such a function; any other head is unknown
+     and fails with `Syntax`, as in a value position. The condition heads and
+     the heads of value positions are disjoint.
   3. Any other token starts a comparison. An identifier that `(` does not
      follow is a symbol, `not`, `defined` and `is_foo` included, so
      `is_foo == 1` compares the symbol `is_foo`.
@@ -717,8 +721,8 @@ special form. By position, the words read as follows:
 | `undefined` | only a whole branch of `piecewise`; elsewhere `OutsideDomain` | `Syntax` | — | as for `pi` and `i` |
 | the names of the eleven registered functions, such as `sin` and `rootn`; `piecewise`, `derivative` and `substitute`; `root` and `croot` | a symbol | a call, a special form or a literal | as in a value position | an ordinary name |
 | `true`, `false` | a symbol | `Syntax` | at the start of a condition, the truth value, which takes precedence over a symbol as a reserved keyword; in an operand of a comparison, a symbol | an ordinary name |
-| `and`, `or`, `not`, `defined`, `is_<name>` | a symbol | in a value position, `Syntax`, as an unknown head | followed by `(`, a connective or a predicate, where `is_` followed by a name outside the list of properties fails with `Syntax`; otherwise a symbol | an ordinary name |
-| `field`, `field_element`, the interval heads, `union`, `reals` | a symbol | a head only under its own start symbol | — | an ordinary name |
+| `and`, `or`, `not`, `defined`, `is_<name>` | a symbol | in a value position, `Syntax`, as an unknown head, unless `is_<name>` names no property and is a [user function](components/syntax/contract.md#calls-of-user-functions) that the input may call | followed by `(`, a connective or a predicate, where `is_` followed by a name outside the list of properties fails with `Syntax`, unless it is such a function; otherwise a symbol | an ordinary name |
+| `field`, `field_element`, the interval heads, `union`, `reals` | a symbol | a head only under its own start symbol, unless it is a [user function](components/syntax/contract.md#calls-of-user-functions) that the input may call | — | an ordinary name |
 | `a` | a symbol | — | — | an ordinary name |
 | `e`, `E`, `I`, `Pi`, `inf`, `empty` | a symbol, and never a constant in a later release | — | — | an ordinary name |
 
@@ -1486,7 +1490,8 @@ writes keep their fields.
 The new productions, in the notation of [the grammar](semantics.md#grammar);
 `expression`, `term`, `unary`, `power`, `number`, `identifier` and the
 lexical rules are those of 0.1, and the new tokens are `,`, `=`, `==`,
-`!=`, `<`, `<=`, `>` and `>=`, with `:` a token only under `scope_input`:
+`!=`, `<`, `<=`, `>` and `>=`, with `:` a token only under `scope_input`,
+which since release 0.3 also has `&` and a `!` that no `=` follows:
 
 ```text
 input           = expression ;
@@ -1512,7 +1517,9 @@ connective = "not" , "(" , condition , ")"
            | ( "and" | "or" ) , "(" , condition , "," , condition ,
              { "," , condition } , ")" ;
 binding    = identifier , "=" , expression ;
-fact       = identifier , ":" , identifier ;
+fact       = identifier , ":" , prop_conj ;
+prop_conj  = prop_lit , { "&" , prop_lit } ;
+prop_lit   = [ "!" ] , identifier ;
 field      = "field" , "(" , expression , "," , expression , ")" ;
 element    = "field_element" , "(" , field , "," , expression , ")" ;
 set        = interval | "reals" , "(" , ")"
@@ -1584,9 +1591,11 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   A scope is written `x: positive, y: real`: each name follows the rule
   of [symbol names](components/terms/contract.md#symbol-names) and is not a
   reserved name, and each property is a name of the list of the assumption
-  system. An unknown property fails with `Syntax`, and properties of one
-  name whose intersection is empty fail with `ContradictoryAssumptions`,
-  each with its span.
+  system. Since release 0.3, a `!` before a property states that it does not
+  hold, and `&` joins properties of one name, as in `x: real&!integer`. An
+  unknown property fails with `Syntax`, and properties of one name whose
+  intersection is empty fail with `ContradictoryAssumptions`, each with its
+  span.
 - **Rings.** A multivariate ring takes two required roles: `variables`, a
   list of names that may be empty, where the empty text is the ring without
   variables and a repeated name fails with `Syntax`; and `monomial_order`,
@@ -1721,8 +1730,11 @@ change: one line of UTF-8 text per request, fields separated by one tab and
 the line ended by one line feed, versions in decimal, the same escaping,
 every byte charged as output with the output of a line exactly its length,
 no partial line, and the same bytes for the same outcome under every
-context. For every line written by a released request, the number of fields,
-field order and bytes of each released kind do not change; new information
+context. For every line written by a released request, apart from the lines of
+the requests that a
+[correction of a charge or a check](components/command/contract.md#command-entry)
+makes run out of a limit earlier or later, the number of fields, field order and
+bytes of each released kind do not change; new information
 comes as a new kind of line or as a trailing field added to a value kind that
 no tagged release has written yet, and that value kind always carries the
 trailing field thereafter. An `answer` line's number of fields is fixed
@@ -1833,8 +1845,8 @@ it; the name differs from that of `kalyx::context::Frame`, the token that
   in `ineq` has the location `0>ineq#0`.
 - **Records only.** Frames are records on the error. They are not opened
   with `enter_frame`, are not charged and do not count against
-  `max_frames`, so the work and the line bytes of the requests of 0.1 do not
-  change.
+  `max_frames`, so frames change neither the work nor the line bytes of a
+  request of 0.1.
 - **The span.** `span()` keeps its signature and counts bytes of the text of
   the operand that the innermost frame names; with no frame, or with only
   the entry frame of the index 0, that text is the input, as in 0.1. Result
@@ -2103,7 +2115,7 @@ states.
   `Arc<AtomicBool>`. The context holds the clock and the probe in an opaque
   `Observer` adapter, each behind a handle that wraps the boxed trait object,
   so that a proof target can cut the handles alone. Tests use only a fake clock
-  and a fake probe; there are no test hooks inside charging. The planned proof
+  and a fake probe; there are no test hooks inside charging. The proof
   target of the accounting core cuts the two handles, so the context stays a
   type without a parameter for its observer.
 - **Bounded output.** `charge_output(bytes)` polls cancellation, then the
@@ -2352,13 +2364,13 @@ commits in a session, and otherwise a `value` line for a term and an
 has an `error` or `error-at` line; these lines are implemented across the value
 kinds of [the table of value kinds](semantics.md#value-kinds). The classes take in what later releases add: a new
 variant of `Answer` or of `MathState`, and a new `FaultKind` of the class
-`Input` or `Internal`, fall into an existing class and leave Table 1 as it is;
-Table 1 changes only for a new request failure (a new kind of the class
-`Context`), a new variant of `Settled`, a new fault kind of another class or a
-new terminal state for an existing class. An answer whose completeness is
-partial or unsolved, such as a list of roots with a residual, is a value, and
-its job completes: the terminal state says whether the request finished, not
-whether its answer is complete.
+`Input` or `Internal`, fall into an existing class and leave the mapping of
+Table 1 as it is; the mapping changes only for a new request failure (a new
+kind of the class `Context`), a new variant of `Settled`, a new fault kind of
+another class or a new terminal state for an existing class. An answer whose
+completeness is partial or unsolved, such as a list of roots with a residual, is
+a value, and its job completes: the terminal state says whether the request
+finished, not whether its answer is complete.
 
 In 0.1, function-call syntax, the reserved names `pi`, `i` and `undefined`,
 an unknown operation and a non-default setting fail with `Unsupported`, and

@@ -5,11 +5,14 @@ This contract states the parser of kalyx: how `parse`, `parse_condition`,
 `parse_field_element`, and `parse_literal` read text in the one input
 grammar of the library into canonical terms of the term core, assumption
 scopes, canonical real sets, embedded number fields, field elements, or
-values; how it reads user functions, programs and calls of user functions,
-which have no entry point yet; the three limits of the parser with their
-measures; its charges; the spans of its errors; and its tests. It applies to
-the module `src/syntax.rs` with its submodules in `src/syntax/`, and to
-`src/value/collection/literal.rs`, which builds the values of literals. The grammar
+values; how `parse_with_calls`, `parse_user_function`, `parse_program` and
+`parse_call` read an expression that may call user functions, a user function,
+a program and a call into compiled units; the three limits of the parser with
+their measures; its charges; the spans of its errors; and its tests. It applies
+to the module `src/syntax.rs` with its submodules in `src/syntax/`, to
+`src/value/collection/literal.rs`, which builds the values of literals, and,
+for the order, the limits, the charges and the spans of compiling, to
+`src/program/compile.rs`. The grammar
 itself, with its precedence and associativity, its lexical rules, its calls,
 conditions, bindings, assumption scopes, real sets, number fields, field elements, reserved names and the
 mapping to terms, scopes, real sets, and number fields, is stated in
@@ -25,8 +28,9 @@ every public interface follows. The limits and the charges belong to the
 [function registry](../registry/contract.md), the assumption scopes to the
 [assumption system](../assumptions/contract.md), exact real algebraic endpoint
 evaluation to [real root isolation and real algebraic numbers](../real-roots/contract.md),
-canonical interval sets to [real sets](../real-sets/contract.md), and the values
-of literals to the [value model](../value/contract.md).
+canonical interval sets to [real sets](../real-sets/contract.md), the values
+of literals to the [value model](../value/contract.md), and the compiled units
+to [user functions and programs](../program/contract.md).
 
 **Status.** Implemented in `src/syntax.rs` and `src/syntax/`, at tier A1
 (tested with a written contract). The parser is written anew for kalyx; from
@@ -36,19 +40,21 @@ characters and the escapes of string literals are taken over, in
 `src/syntax/literal_tests.rs` are adapted from its tests, as
 [PORTING](../../../PORTING.md) records. The first caller of the parser in the
 library is the [command entry](../command/contract.md), which gives it the
-input of every request. The entry point of
+texts of a request that the grammar reads. The entry point of
 [collection and string literals](#collection-and-string-literals),
-`parse_literal`, is implemented as well; no command uses it yet. The grammar of
-[programs and user functions](#programs-and-user-functions) is implemented up
-to the syntax tree, inside the crate: its public entry points are
-[planned](#planned-release-03-grammar-extensions).
+`parse_literal`, is implemented as well, and so are the four entry points of
+[programs and user functions](#programs-and-user-functions), which compile what
+they read; no command uses these five yet, and nothing runs a compiled unit.
+`parse_scope` reads `&` and unary `!` in
+[assumption scopes](#assumption-scopes) since release 0.3.
 
 ## Scope
 
 - **Included.** The lexer, the parser and the private syntax tree, and the
   builder that turns the tree, set tree, field/element tree or fact list into a canonical term,
-  `Assumptions` scope, `RealSet`, embedded `NumberField`, `FieldElement`, or the `Value` of a literal; all eight entry points (`parse`,
-  `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`, `parse_field_element`, `parse_literal`); the
+  `Assumptions` scope, `RealSet`, embedded `NumberField`, `FieldElement`, or the `Value` of a literal; all twelve entry points (`parse`,
+  `parse_condition`, `parse_binding`, `parse_scope`, `parse_real_set`, `parse_number_field`, `parse_field_element`, `parse_literal`,
+  `parse_with_calls`, `parse_user_function`, `parse_program`, `parse_call`); the
   three limits of the parser (input bytes, syntax depth and syntax nodes); the
   charges of reading and building; the spans of every error; the faults of
   syntax, unknown call or set heads, arity mismatches, duplicate bindings,
@@ -60,11 +66,12 @@ to the syntax tree, inside the crate: its public entry points are
   the grammar and the syntax tree of
   [programs and user functions](#programs-and-user-functions), with the table
   of the user functions that an input may call and the list of the commands
-  that a program may run; exact algebraic endpoint evaluation and canonical
-  interval assembly for `parse_real_set`; univariate polynomial expansion,
-  irreducibility certification, and generator-`a` reduction for
-  `parse_number_field` and `parse_field_element`; and the reading of exponents as
-  integers.
+  that a program may run; the [compiling](#compiling) of that tree; the grammar
+  of [assumption scopes](#assumption-scopes); exact algebraic endpoint
+  evaluation and canonical interval assembly for `parse_real_set`; univariate
+  polynomial expansion, irreducibility certification, and generator-`a`
+  reduction for `parse_number_field` and `parse_field_element`; and the reading
+  of exponents as integers.
 - **Excluded, with their owners.**
   - The canonical forms of terms, their display text and the checks of every
     node of a term: the [term core](../terms/contract.md).
@@ -90,21 +97,21 @@ to the syntax tree, inside the crate: its public entry points are
     [value model](../value/contract.md#collection-values).
   - Canonical interval representation, `InvalidInterval` validation, set
     algebra and real-set display: [real sets](../real-sets/contract.md).
-  - What a user function or a program does when it runs, and the values that it
-    captures: [user functions and programs](../program/contract.md), planned.
-    The operations that its commands run: the
+  - The types of the compiled units and what makes two of them equal, and what a
+    user function or a program does when it runs and the values that it
+    captures, which are planned:
+    [user functions and programs](../program/contract.md). The operations that
+    its commands run: the
     [command entry](../command/contract.md#the-dispatch-table).
-  - Later extensions of the grammar, which come with their first user:
-    extended assumption scopes (`&` and unary `!`), planned for release 0.3
-    with the public entry points of user functions and programs (specified in
-    [planned release 0.3 grammar extensions](#planned-release-03-grammar-extensions);
-    dot field access `r.field` is explicitly excluded in release 0.3); linear
-    matrix and vector syntax, deferred to release 0.4; and the number literals
-    `.5`, `1.` and scientific notation, release 0.7.
+  - Later extensions of the grammar, which come with their first user: dot
+    field access `r.field`, which release 0.3 explicitly
+    [excludes](#explicit-non-acceptance-of-rfield-and-dot-disambiguation);
+    linear matrix and vector syntax, deferred to release 0.4; and the number
+    literals `.5`, `1.` and scientific notation, release 0.7.
 
 ## Interface
 
-The module `kalyx::syntax` holds eight functions and one type:
+The module `kalyx::syntax` holds twelve functions and one type:
 
 ```rust
 pub fn parse(source: &str, context: &mut Context) -> Result<Term>
@@ -115,6 +122,11 @@ pub fn parse_real_set(source: &str, context: &mut Context) -> Result<RealSet>
 pub fn parse_number_field(source: &str, context: &mut Context) -> Result<NumberField>
 pub fn parse_field_element(source: &str, context: &mut Context) -> Result<FieldElement>
 pub fn parse_literal(source: &str, context: &mut Context) -> Result<Value>
+
+pub fn parse_with_calls(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledExpr>
+pub fn parse_user_function(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledFunction>
+pub fn parse_program(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledProgram>
+pub fn parse_call(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledCall>
 
 pub struct UserCallTable { /* private fields */ }
 
@@ -143,27 +155,26 @@ held and counted, and changes nothing that the parser reads. The methods take
 no context, so they charge nothing and check no limit, and a caller bounds the
 table that it makes. The type implements `Clone`, `Debug`, `Default`,
 `PartialEq` and `Eq`: two tables are equal when they hold the same names with
-the same numbers. No public function reads an input with a table yet.
+the same numbers. Four functions take a table, by a shared reference:
+`parse_with_calls`, `parse_user_function`, `parse_program` and `parse_call`.
+They return the
+[compiled units](../program/contract.md#span-free-compiled-ast) of
+`kalyx::program`, and the crate root does not re-export them.
 
 Nothing else of the component is public: the tokens, the syntax trees, the list
 of the commands and the stages are private or crate-internal, so internal
-representations can change without changing the interface. Release 0.3 plans
-four additional `kalyx::syntax` entry points (`parse_user_function`,
-`parse_program`, `parse_call`, and `parse_with_calls`), which take a
-`UserCallTable`, keeping all eight signatures above unchanged and adding no
-crate-root re-exports; see
-[planned release 0.3 grammar extensions](#planned-release-03-grammar-extensions).
+representations can change without changing the interface.
 
-Until then, four crate-internal functions read their inputs. Each takes the
-source, a `UserCallTable` and the context, and returns a syntax tree; nothing
-outside the tests of the component calls them yet:
+Four crate-internal functions read the inputs of the entry points that take a
+table. Each takes the source, a `UserCallTable` and the context, and returns a
+syntax tree, which its entry point then [compiles](#compiling):
 
-| Function | Start symbol | Tree |
-| --- | --- | --- |
-| `read_tree_with_calls` | `input`, with [calls of user functions](#calls-of-user-functions) | `SyntaxTree` |
-| `read_user_function_tree` | `fn_input` | `SyntaxProgramTree` |
-| `read_program_tree` | `program_input` | `SyntaxProgramTree` |
-| `read_call_tree` | `call_input` | `SyntaxProgramTree` |
+| Function | Start symbol | Tree | Entry point |
+| --- | --- | --- | --- |
+| `read_tree_with_calls` | `input`, with [calls of user functions](#calls-of-user-functions) | `SyntaxTree` | `parse_with_calls` |
+| `read_user_function_tree` | `fn_input` | `SyntaxProgramTree` | `parse_user_function` |
+| `read_program_tree` | `program_input` | `SyntaxProgramTree` | `parse_program` |
+| `read_call_tree` | `call_input` | `SyntaxProgramTree` | `parse_call` |
 
 Crate-internal as well are the types of `SyntaxProgramTree`, in
 `src/syntax/tree/program.rs`, and the
@@ -188,7 +199,11 @@ collection values that [extractability](#extractability) lists. Of the parser,
 it uses these crate-internal items: `SyntaxTree`, the tree that it is given;
 `SyntaxTerms` and `SyntaxElement`, which give it each element as a term or as a
 literal; and `SyntaxLiteral`, `SyntaxEntry` and `SyntaxRange`, the literals of
-the tree, their entries and their places. Public items used include the
+the tree, their entries and their places. A unit is compiled by the
+crate-internal function `from_tree` of its type, in `src/program/compile.rs`.
+Of the parser, that module uses `SyntaxTree` and `SyntaxProgramTree` with the
+types of their nodes, `SyntaxRange` and `text_at`, and of the context
+`check_at`, `check_storage_at` and `charge_at`. Public items used include the
 constructors and `CondShape`/`Relation` types of `kalyx::term`, `MapKey` of
 `kalyx::value` for the keys of map and record literals,
 `Assumptions`/`Property` of `kalyx::assumptions`, `NumberField`/`Rationals` of
@@ -201,18 +216,22 @@ of `kalyx::real_sets`.
 
 ### Reading, then building
 
-Every entry point works in two stages:
+Every entry point works in two stages. The first reads the whole input, and the
+second builds a term or another value of the library or, for the four entry
+points that take a table, compiles a unit:
 
 1. **Reading.** The parser checks the length of the source and depth 1, then
    reads tokens one at a time, as it needs them, into a private postorder
-   syntax tree (for `parse`, `parse_condition` and `parse_binding`), a real-set
+   syntax tree (for `parse`, `parse_condition`, `parse_binding` and
+   `parse_with_calls`), a real-set
    tree with a shared postorder endpoint syntax tree (for `parse_real_set`), a
    number-field or field-element tree with a shared postorder syntax tree (for
    `parse_number_field` and `parse_field_element`), or
-   a fact list (for `parse_scope`). The tree of `parse_literal` is a syntax
-   tree with the nodes of literals. The four crate-internal functions of
-   [programs and user functions](#programs-and-user-functions) take this stage
-   alone. In a syntax tree, every node comes after the nodes of its operands,
+   a fact list with one entry for each property (for `parse_scope`). The tree
+   of `parse_literal` is a syntax tree with the nodes of literals, and
+   `parse_user_function`, `parse_program` and `parse_call` read into the
+   [tree of a program](#the-trees-of-programs).
+   In a syntax tree, every node comes after the nodes of its operands,
    which it names by their indices, and the root is the last node. Parentheses
    add no node and only widen the outer range of the operand they enclose, so
    `(undefined)` still points directly to `SyntaxShape::Undefined`. Registered
@@ -237,7 +256,7 @@ Every entry point works in two stages:
    call or set head, arity mismatch, duplicate binding, reserved symbol-slot
    name, repeated key, refused name of a function, a parameter or a command,
    and parser limit is reported before any term, scope, real set, number field,
-   field element or value is built.
+   field element or value is built and before any node is compiled.
 2. **Building.** For `parse`, `parse_condition` and `parse_binding`, the
    builder walks the postorder tree from the root using an explicit heap
    stack without native recursion and builds canonical terms through the
@@ -254,8 +273,9 @@ Every entry point works in two stages:
    and `else` are built left to right and `Term::piecewise` is called. For
    `parse_binding`, the builder builds the value tree and charges the binding
    node before returning `(String, Term)`. For `parse_scope`, the builder
-   starts with `Assumptions::new()` and applies each fact left to right via
-   `Assumptions::with(name, property, true, context)`. For `parse_real_set`,
+   starts with `Assumptions::new()` and applies each property of each fact, from
+   left to right, via `Assumptions::with(name, property, holds, context)`, where
+   `holds` is `false` after a `!` and `true` otherwise. For `parse_real_set`,
    the builder guards its work with `Context::mark`/`restore`, evaluates each
    interval left to right (building each endpoint term with the explicit-stack
    builder, evaluating it to a `RealAlgebraic` via `evaluate_algebraic_term`,
@@ -271,7 +291,41 @@ Every entry point works in two stages:
    the `field_element` node, and calls `FieldElement::from_term`. For
    `parse_literal`, the builder guards its work with `Context::mark`/`restore`
    and builds the elements as
-   [the values of literals](#the-values-of-literals) state.
+   [the values of literals](#the-values-of-literals) state. The entry points
+   that take a table guard both stages in the same way, and their second stage
+   is the [compiling](#compiling) of the tree, which evaluates nothing.
+
+### Terms in the place of syntax nodes
+
+A caller inside the crate can read an input, and then have a term of its own
+used where the input has a name or another part. `read_tree` and
+`read_condition_tree`, crate-internal, read an `input` and a `condition_input`
+into their syntax tree and build nothing. `SyntaxTerms`, which holds such a tree
+and builds the term of a node by its index, has two methods for this:
+
+- `place(index, term)` puts `term` in the place of the node, which may be of any
+  kind. When the building reaches the node, it charges the one unit of a node at
+  its range and takes `term`; the nodes below it are neither built nor charged.
+  What it cost to make `term` is up to the caller. An operation that fails on
+  `term` has the span of its node in the input, as every operation has. The
+  method fails with `Fault(Internal)`, without a span, when the tree has no such
+  node, or when the node is built or has a term in its place already.
+- `is_built(index)` tells whether the node has left the tree, whatever fails
+  afterwards. A leaf and a node with a term in its place leave it when their
+  turn comes, before their charge, a `piecewise` before its condition is built,
+  every other node once all its operands are built, and an
+  [element](#terms-in-literals) that is a literal when it is given out. The
+  nodes that the building does not come to stay: those of a branch that
+  `piecewise` does not select, those below a node with a term in its place, and
+  those after a failure. A truth value, a string, a collection and a call of a
+  user function stay as well when a term comes to them, which then fails there.
+  A node that stays, and has no term in its place yet, can still take one. So
+  `f(x) + 1` fails at the call of the user function `f` with no node built, and
+  `piecewise(1/0 > 0, x, y)` at the division with the `piecewise` built, but not
+  the comparison.
+
+Nothing outside the tests calls `read_condition_tree`, `place` and `is_built`
+yet.
 
 ### Lexical modes
 
@@ -279,16 +333,19 @@ The start symbol chooses one of three modes of the lexer, `LexMode`:
 
 | Mode | Tokens | Read by |
 | --- | --- | --- |
-| `Core` | identifiers, number literals, `+`, `-`, `*`, `/`, `^`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `=`, `,`, `(` and `)` | `parse`, `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field` and `parse_field_element`, and `read_tree_with_calls` |
-| `Scope` | those of `Core`, and `:` | `parse_scope` |
-| `Extended` | those of `Core`, and `:`, `:=`, `;`, `[`, `]`, `{`, `}` and [string literals](#string-literals) | `parse_literal`, whose start symbol is the `literal_input` of [collection and string literals](#collection-and-string-literals), and the readers of `fn_input`, `program_input` and `call_input`, the start symbols of [programs and user functions](#programs-and-user-functions) |
+| `Core` | identifiers, number literals, `+`, `-`, `*`, `/`, `^`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `=`, `,`, `(` and `)` | `parse`, `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field`, `parse_field_element` and `parse_with_calls` |
+| `Scope` | those of `Core`, and `:`, `&` and a `!` that no `=` follows | `parse_scope` |
+| `Extended` | those of `Core`, and `:`, `:=`, `;`, `[`, `]`, `{`, `}` and [string literals](#string-literals) | `parse_literal`, whose start symbol is the `literal_input` of [collection and string literals](#collection-and-string-literals), and `parse_user_function`, `parse_program` and `parse_call`, whose start symbols are the `fn_input`, `program_input` and `call_input` of [programs and user functions](#programs-and-user-functions) |
 
 A character that starts no token of the mode fails with `Syntax`, so the
-tokens of `Extended` change nothing that the other seven entry points read. In
-`Extended`, `:=` is one token and `: =` are two; `Scope` reads both as two.
-`:=` and `;` are tokens of `Extended` that no production of a literal uses: in
-a literal, each fails with `Syntax` at its own range. They belong to programs
-and user functions. `|`, `&` and a bare `!` start no token in any mode.
+tokens of `Extended` change nothing that the entry points of the other two
+modes read, and `&` and `!` nothing that those of `Core` and `Extended` read. In
+`Extended`, `:=` is one token and `: =` are two; `Scope` reads both as two. In
+every mode `!=` is one token, also where a property should stand, as in
+`x: !=real`; `! =` are two in `Scope`, and in the others the `!` fails. `:=` and
+`;` are tokens of `Extended` that no production of a literal uses: in a literal,
+each fails with `Syntax` at its own range. They belong to programs and user
+functions. `|` starts no token in any mode.
 
 One token has no place in the table, since it is read at one place only: the
 name of a command, right after the word `run` that
@@ -296,8 +353,8 @@ name of a command, right after the word `run` that
 that a letter, a digit or `_` follows, with the letters, digits and `_` after
 it, so `iter-range` is one token there. Before anything else, a `-` ends the
 name, as in `iter- range`, and so does whitespace, as in `iter -range`.
-Everywhere else, `-` is the operator, and the eight entry points read every
-input as they did before there were programs.
+Everywhere else, `-` is the operator, and the eight entry points that take no
+table read every input as they did before there were programs.
 
 A `;`, `do` or `then` that ends an operand of a program is no token of its own:
 the lexer reads a `;` or an identifier, and the parser takes it as the end of
@@ -308,7 +365,7 @@ one.
 
 The parser checks three limits, each through a field of `Limits` and the
 checks of the [context](../context/contract.md), with no constant in their
-place.
+place. Compiling checks two of them again, with measures of its own.
 
 - **Input bytes.** Before any byte is read and before any charge, the length
   of the source in bytes is checked with `check(InputBytes, length)`. An
@@ -332,7 +389,9 @@ place.
   depth 2; a tower `2^3^4` has depth 3; `sin(cos(x))` has depth 3;
   `and(x > 0, y > 0, z > 0)` has depth 3; in `set_input`, every `(` opens one
   level deeper, so `reals()`, `union()` and `Icc(0, 1)` have depth 2 while
-  `union(Icc(0, 1))` has depth 3; similarly `field(x, 0)` has depth 2 and
+  `union(Icc(0, 1))` has depth 3; in `scope_input`, no token opens a level, so
+  a scope has depth 1, whatever the number of its facts and of the properties
+  that `&` joins; `field(x, 0)` has depth 2 and
   `field_element(field(x, 0), a)` has depth 3; in `literal_input`, the opening
   bracket of a collection opens one level, that of its elements and values,
   whatever their number, and a key opens none, so `[]`, `[1, 2, 3]` and
@@ -365,8 +424,10 @@ place.
   binary arithmetic operators `+`, `-`, `*` and `/`, calls (registered
   functions, special forms, predicates and connectives), variable slots of
   `derivative`, binding identifiers and `=` signs (in `binding_input` and
-  `substitute`), comparisons, scope facts (one per `name: property` fact
-  in `scope_input`), set and interval constructors (`reals()`, `union(...)`,
+  `substitute`), comparisons, the properties of scope facts (one node for each
+  property in `scope_input`, with its name and its `!`, so that
+  `x: real&!integer, y: zero` has three), set and interval constructors
+  (`reals()`, `union(...)`,
   and each interval call in `set_input`), and `field(...)` and
   `field_element(...)` constructors in `field_input` and `element_input`, and,
   in `literal_input`, truth values, strings, collections, the keys of records
@@ -392,6 +453,44 @@ place.
   check; the terms and scopes that the builder makes are checked by the term
   core and assumption system, node by node, and the value of a literal by the
   builder, element by element.
+- **Depth of a compiled unit.** In [compiling](#compiling), the depth of a node
+  is the number of expressions, literals, conditions, call forms, commands,
+  blocks and functions around it, itself included. A program, a statement, a
+  parameter and the word of a command add nothing: they are at the depth of what
+  holds them, and a program around its block at depth 0. Every operation, every
+  call and every collection is a level above its operands, arguments and
+  elements, a chain one level whatever its length, and parentheses are none. So
+  `1+2+...+2048` has depth 2, `{ 1 }` depth 2, `fn f(x) = x + 1` depth 3,
+  `{ run col-len(run iter-collect(s)) }` depth 4, and 127 blocks, each but the
+  innermost with a `for` over the next, around a number depth 128. The depth of
+  a node is checked with `check(Depth, depth)`. An excess fails with
+  `LimitId::Field(Depth)`, the amount `Required(depth)`, no scope and the span
+  of the node, which is the first one in the order of compiling that is too
+  deep: `{ x^2*3 + 1 }` fails under `max_depth` 4 at `x`, whose depth is 5.
+- **Nodes of a compiled unit.** One node each are: a number, a named constant,
+  `undefined`, a symbol, a truth value, a string, a collection, a unary minus, a
+  power, a chain of `+` and `-` or of `*` and `/`, a call of any function or
+  special form, a connective, a predicate, a comparison, a call form, a command,
+  a statement, a block, a function, a parameter, the word of a command, and a
+  program, besides its block. A function in a block is one node, and no
+  statement besides. The operators of a chain, the keys of records and maps, and
+  the names of variables, bindings, functions and commands add none. So
+  `1+1+1+1` has five nodes, `fn f(x, y) = x + y` six,
+  `{ let x = 1; return x + 2 }` eight, `{ run col-field(r, then) }` six and
+  `{ fn g(x) = x^2; call g(3) }` ten. At each node, the count of nodes so far,
+  this one included, is checked as that of the syntax nodes is, with
+  `check_storage(Storage::new(count, 0), LimitScope::Value)`, and an excess
+  fails with `LimitId::Field(Nodes)`, the scope `Value` and the span of the
+  node. The syntax nodes do not count in it: `max_nodes` bounds each of the two
+  counts alone.
+
+The depth and the nodes of a unit are not those of its syntax, and either can be
+the greater. `1^2*3 + 1` has the syntax depth 2 and as a unit the depth 4, while
+`((x))` has the syntax depth 3 and the depth 1; `{ 1 }` has two syntax nodes and
+four nodes, while `1+1+1+1` has seven and five. An input that the reading admits
+can therefore fail in compiling, under the default limits as well: `parse`
+evaluates 64 nestings of `(`...`*2 + 1)` around `1`, whose syntax depth is 66,
+and `parse_with_calls` rejects them at the innermost `1`, whose depth is 129.
 
 The term core, assumption system, `evaluate_algebraic_term`, `RealSet`,
 `PolynomialRing::expand`, `number_field_from_polynomial`, and
@@ -407,10 +506,11 @@ depth 3 and needs a `max_depth` of 4. Depth tests therefore set `max_depth` to
 at least the depth that they test, as
 [convention 15](../../conventions/public-api.md#15-depth) asks. A term can have
 more nodes than its syntax too: `[x/y]` has four syntax nodes, and its value
-needs a `max_nodes` of 5. The syntax depth and the syntax nodes do not follow
+needs a `max_nodes` of 5. The syntax depth, the syntax nodes, and the depth and
+the nodes of a compiled unit do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
 the parser states how it counts levels and nodes only in its documentation,
-and the amount of its error names neither measure.
+and the amount of its error names no measure.
 
 ### Charges
 
@@ -427,21 +527,22 @@ same work under every limits that admit it.
 | Checking `substitute` binding uniqueness | 1 per binding when `)` closes `substitute`, at the binding variable's span |
 | Looking at the bytes after `call` and `run`, looking up a name in the table of user functions or in the list of commands, hiding a function behind a local name, and comparing the names of parameters | none: the bytes of a name are charged with its token |
 | Comparing a key of a record or map literal with the keys before it | 1, and 1 per byte of a name or of the text that a string stands for, after the node of the key and at its span, before the key is compared; the key meets a number of keys that grows with the logarithm of their count, and these comparisons are not charged one by one |
-| Building a syntax node | 1, before the term core, assumption system, real-set, or number-field constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, non-empty `union(...)` after folding its intervals, `field(p, k)` before `number_field_from_polynomial`, and `field_element(field(p, k), e)` before `FieldElement::from_term`; and a truth value, a string, a collection or a call of a user function that a term reaches before it fails, as `undefined` |
+| Building a syntax node | 1, before the term core, assumption system, real-set, or number-field constructor is called for it: a `-` or a `/` when its operand is negated or inverted, a `+` or a `*` when the chain takes its operand, a leaf or composite node when evaluated (unselected branches of a reduced `piecewise` are skipped without charge), a top-level binding after its value is built, each property of a scope fact before `Assumptions::with`, `reals()` or empty `union()` before `RealSet::reals`/`RealSet::empty`, each interval constructor before `RealSet::interval`, non-empty `union(...)` after folding its intervals, `field(p, k)` before `number_field_from_polynomial`, and `field_element(field(p, k), e)` before `FieldElement::from_term`; and a truth value, a string, a collection or a call of a user function that a term reaches before it fails, as `undefined` |
 | Taking a key of a record or map into the value of a literal | 1, and 1 per logical byte of the key, after the check of the bytes |
 | Taking an element into the value of a literal | 1, and 1 per node and per logical byte of its part of the [storage cost](../value/contract.md#storage-cost-formulas), after the check of both: the whole cost of a term, a truth value or a string, and the one node and 8 bytes of a container without its keys and elements. A term has the charges of building it before, and a term and a truth value those of `Value::from_term` and `Value::from_truth` after |
 | Closing a container of a literal | 1; and for a record or a map of $n$ entries the charges of ordering its keys as its checked constructor has them, the comparison of each key with the next one, and $n$ for moving the entries into their order |
 | Finishing the value of a literal | the charges of the checked constructor of its kind, which walks the whole value once; none for a term and a truth value |
+| A node of a compiled unit | 1, after its depth and the count of nodes are checked; a name or a string that it takes over is charged as a token alone |
 | The terms, scopes, real sets, number fields, and values | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, `FieldElement::from_term`, and `Value` |
 
-All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
-6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its 7
-bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
+The extensions of the grammar change no charge of a release 0.1 expression: `x`
+charges 6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its
+7 bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
 their sum). A node that its node check rejects is not charged, so `x` under
 `max_nodes` 0 charges 2, for its token and the end of the input; neither is a
-character that starts no token (including bare `!` in every mode and `:` in
-`LexMode::Core`), nor a malformed string literal, nor the whitespace before
-either. Every other token is charged
+character that starts no token (including `&` and a bare `!` in every mode but
+`LexMode::Scope`, and `:` in `LexMode::Core`), nor a malformed string literal,
+nor the whitespace before either. Every other token is charged
 when it is read, before it is used, even when a check then rejects it: the
 token that opens a level beyond `max_depth`, an unknown call head and its
 `(`, a literal that its form or `max_integer_bits` rejects, and a number with
@@ -455,9 +556,17 @@ fails before the token after it is read.
 With `f` of two parameters and `c` of none in the table, reading
 `f(x, 1) + c()` charges 20: 14 for its 13 bytes and its end, 1 for its digit
 and 5 for its syntax nodes. Reading `fn f(x, y) := { let z = x + y; return z }`
-charges 51: 42 for its 41 bytes and its end, and 9 for its nodes. A look-up in
-the table compares the name with a number of names that grows with the
+charges 51: 42 for its 41 bytes and its end, and 9 for its nodes. Compiling
+charges one unit for each node of the unit, 5 for the first input and 10 for the
+second, so `parse_with_calls` charges 25 and `parse_user_function` 61. A look-up
+in the table compares the name with a number of names that grows with the
 logarithm of their count.
+
+`parse_scope` charges 25 for `x: real&!integer`: 17 for its 16 bytes and its
+end, 2 for its two nodes, and for each of its two properties 1 for building it
+and 2 in `Assumptions::with`, whose charge has the name in it. In
+`LexMode::Scope`, a `!` or an `&` out of place is charged as every token is,
+before it fails: an input of two spaces and a `!` charges 3.
 
 ### Spans
 
@@ -471,13 +580,14 @@ span does not name its unit.
 | Error | Span |
 | --- | --- |
 | The input is longer than `max_input_bytes` | the whole source |
-| A character that starts no token (incl. bare `!`, or `:` in `LexMode::Core`) | the whole character |
+| A character that starts no token (incl. `&` and a bare `!` in every mode but `LexMode::Scope`, or `:` in `LexMode::Core`) | the whole character |
 | A malformed number literal | its first character outside the form `1` or `1.5`, or an empty span at its end when a digit is missing after the point |
 | A literal, or an integer key, beyond `max_integer_bits` | the whole literal, or the digits of the key without its `-` |
 | A string literal without its closing quote | from the opening quote to the end of the source |
 | A control character in a string literal | the character |
 | A malformed escape in a string literal | from its `\` to the end of the first character that it does not admit, as `\q`; only `\u` when no `{` follows it; `\u{}` whole; up to the seventh digit when there are more than six; whole when its digits name no Unicode scalar value; and to the end of the source when the source ends after `\u{` and its digits |
-| A missing operand, condition, binding, scope fact or statement | the token found instead, or the empty span at the end of the input |
+| A missing operand, condition, binding, scope fact, property of a scope fact or statement | the token found instead, as the second `!` in `x: !!real` and the second `&` in `x: real&&positive`, or the empty span at the end of the input, as in `x: real&` |
+| In a scope, a token other than `:` after the name of a symbol, or other than `&` and `,` after a property | that token, as the second `:` in `x: real: positive`, or, for a missing `:`, the empty span at the end of the input |
 | In a program, a user function or a call form, another token in the place of a word (`fn`, `call`, `in`, `do`, `then`, `else`), of the `{` of a block, of the `(` after a name, of the `=` of a `let`, of the `=` or `:=` of a definition, or of a name | that token, as the `:=` in `{ let a := 1 }`, or the empty span at the end of the input |
 | In a program, a user function or a call form, a token that neither continues nor ends a complete statement, value, parameter, argument or operand, or that follows the complete input | that token, as the `,` in `{ 1, 2 }` and the `2` after the `}` in `{ 1 } 2`, or the empty span at the end of the input, as in `{ 1` |
 | An operand after an operand, without an operator | the first token of the second operand |
@@ -498,11 +608,12 @@ span does not name its unit.
 | A reserved name (`pi`, `i`, `undefined`) in a symbol-name slot (`derivative` variable, binding name, scope symbol; the name of a function, a parameter, a `let`, a `for` or a call form) | the name |
 | Another built-in name as that of a function that is defined or that `call` names | the name |
 | A parameter with the name of its function or of an earlier parameter | the parameter |
-| An unknown property name in `scope_input` | the property identifier |
+| An unknown property name in `scope_input` | the property identifier, without a `!` before it |
 | A second comparison operator (`0 < x < 1`) or unexpected token after a condition | the unexpected token |
 | A level beyond `max_depth` | the token that opens the level, or the whole source for level 1 |
 | A syntax node beyond `max_nodes` | the node |
-| A request failure of a charge | the token or the node that charged |
+| A node of a compiled unit that is deeper than `max_depth` or beyond `max_nodes` | the node, and for a program its block |
+| A request failure of a charge | the token or the node that charged, and for a compiled program its block |
 | An evaluated `undefined` | `undefined` (without enclosing parentheses) |
 | A truth value, string, collection or call of a user function that a term reaches, and a failure of its charge | the literal or the call (without enclosing parentheses) |
 | A term in a literal that, with the containers around it, is deeper than `max_depth` | the term (without enclosing parentheses) |
@@ -519,7 +630,8 @@ span does not name its unit.
 | An embedding-index validation error in `parse_number_field` / `parse_field_element` | the index expression, with its parentheses |
 | An irreducibility or embedding-range error from `number_field_from_polynomial` | the `field(...)` constructor call |
 | A reduction or symbol error from `FieldElement::from_term` in `parse_field_element` | the element expression, with its parentheses |
-| Any other error of the term core, assumption system, real sets, or number fields | the syntax node, scope fact, interval call, set call, `field` call, or `field_element` call whose construction failed |
+| Properties of a symbol in `scope_input` that contradict each other | from the start of the name in the fact to the end of the first property that leaves nothing: `x: real&!real` in `x: real&!real&positive`, `x: !real` in `x: real, x: !real`, and the whole of `x: !complex` |
+| Any other error of the term core, assumption system, real sets, or number fields | the syntax node, scope fact up to its property, interval call, set call, `field` call, or `field_element` call whose construction failed |
 
 The span of a node does not include the parentheses around it: a number,
 constant, `undefined`, truth literal or identifier is its token, a unary
@@ -531,38 +643,42 @@ right operand, a binding from the start of its name to the end of its value,
 a truth value or a string is its token, with the quotes, a collection runs
 from its opening bracket or the start of its head to the end of its closing
 bracket, an entry from the start of its key to the end of its value,
-and a scope fact from the start of its symbol to the end of its property. A
-statement, a function definition, a call form and a command run from the start
+and a property of a scope fact from the start of the symbol of the fact to the
+end of the property, with the properties before it in the fact. A statement, a
+function definition, a call form and a command run from the start
 of their first token, the word `call` or `run` of a form, to the end of their
 last one, a parameter and the word of a command are their token, and a block
 runs from its `{` to the end of its `}`. An operand in parentheses includes
 them in its enclosing operation's span, so the division in `0*(1/0)` is at
 bytes 3 to 6, and the one in `(1)/0` at bytes 0 to 5; and so does a statement
 with the parentheses around its value, so the one in `{ return (x) }` is at
-bytes 2 to 12. Errors of the term core, assumption system,
+bytes 2 to 12. A node of a compiled unit has the span of its syntax node, but
+for a program: it has that of its block, without the word `program`. Errors of
+the term core, assumption system,
 `evaluate_algebraic_term`, `RealSet`, `PolynomialRing::expand`,
 `number_field_from_polynomial`, and `FieldElement::from_term` and of the
 constructors of `Value` carry no span; the builder gives each of them the
-span of its node, fact, endpoint expression, interval call, set call,
+span of its node, property, endpoint expression, interval call, set call,
 polynomial or index expression, `field` call, element expression,
 `field_element` call, or element, entry, container or source of a literal
 through `Error::with_default_span`, which keeps any span already set.
 
 ### Errors
 
-The parser returns a value or one of these errors, and no other kind. The
-list holds for the eight entry points and for the crate-internal readers of
-[programs and user functions](#programs-and-user-functions), which build
-nothing: they return `Syntax`, `Unsupported` and `InvalidBinding` faults, the
-`ResourceLimit` of `max_input_bytes`, `max_depth`, `max_nodes`,
-`max_integer_bits` and `max_work`, the request failures and `Fault(Internal)`,
-and no other error.
+The parser returns a value or a compiled unit, or one of these errors, and no
+other kind. The entry points that take a table build no term and no value, so
+they return fewer of them: `Syntax`, `Unsupported` and `InvalidBinding` faults,
+the `ResourceLimit` of `max_input_bytes`, `max_depth`, `max_nodes`,
+`max_integer_bits` and `max_work`, the request failures and `Fault(Internal)`.
+Of these four, `parse_with_calls` returns no `InvalidBinding`, and `parse_call`
+only that of a repeated key.
 
 - `Fault(Syntax)` for input outside the grammar, including unknown call heads,
   empty argument lists where a call needs an argument, arity mismatches,
   trailing commas other than that of the tuple `(e,)`, duplicate bindings in
-  `substitute`, invalid `is_*` predicates, unknown scope properties,
-  parenthesized conditions and chained comparisons, and, in programs, user
+  `substitute`, invalid `is_*` predicates, missing and unknown properties and a
+  second `!` in a scope, parenthesized conditions and chained comparisons, and,
+  in programs, user
   functions and call forms, a token, a word or a statement out of place, a
   statement after a `return` or an `if`, a call `f(a, b)` of a user function
   that the table does not hold or a local name hides, a wrong number of
@@ -573,8 +689,8 @@ and no other error.
   programs, user functions and call forms the name of a function, a parameter,
   a `let`, a `for` or a call form), for a command that a program may not run,
   and when a term reaches a truth value, a string or a collection, in
-  `parse_literal`, or a call of a user function, which no entry point reads
-  yet: none of them is an operand or an argument of a term;
+  `parse_literal`, or a call of a user function, which no entry point that
+  builds terms reads: none of them is an operand or an argument of a term;
 - `Fault(InvalidBinding)` for a key that the same record or map literal has
   already, for the definition of a function under a built-in name that is not
   reserved, and for a parameter with the name of its function or of an earlier
@@ -592,8 +708,8 @@ and no other error.
   negative, non-integer, non-numeric or `>= deg(p)`, or the canonical term of
   `e` contains a constant, condition or call;
 - `Fault(NotPolynomial)` in `parse_number_field` and `parse_field_element` when
-  the defining expression `p` is not a univariate rational polynomial (the
-  other six entry points never return `Fault(NotPolynomial)`);
+  the defining expression `p` is not a univariate rational polynomial (no other
+  entry point returns `Fault(NotPolynomial)`);
 - `Fault(UnknownSymbol)` for a `root(p, k)` or `croot(p, k)` literal when the
   canonical term of its first argument has more than one free symbol, whether
   it is a polynomial or not, in `parse_real_set` when the canonical term of an
@@ -601,8 +717,9 @@ and no other error.
   the canonical term of `e` contains any free symbol other than `a`;
 - `Fault(InvalidInterval)` in `parse_real_set` when a finite interval has
   `lower > upper`;
-- `Fault(ContradictoryAssumptions)` in `parse_scope` when two facts for the
-  same symbol contradict each other;
+- `Fault(ContradictoryAssumptions)` in `parse_scope` when no number has all the
+  properties that the scope gives a symbol, in one fact or in several, as in
+  `x: real&!real`, `x: positive, x: negative` and `x: !complex`;
 - `Fault(NonIntegerExponent)` for a power exponent that is not an integer
   constant;
 - `Fault(DivisionByZero)` for a division by zero and a negative power of zero
@@ -641,15 +758,19 @@ reports the first failure in reading order. It checks the input bytes, then
 level 1, then reads tokens one at a time, each only when it needs it, and
 checks a level or a syntax node at the step that opens the level or completes
 the node, as [limits and their measures](#limits-and-their-measures) state;
-every failure of reading comes before any term, scope or value is built.
-[Building a literal](#the-values-of-literals) has an order of its own, stated
-there. Where two rules apply to the same text, reading order decides:
+every failure of reading comes before any term, scope or value is built and
+before any node is compiled. So `parse_with_calls` fails on `1^2*3 + 1 $` under
+`max_depth` 3 with `Syntax` at `$`, and not for the depth of the first `1` in
+the unit. [Building a literal](#the-values-of-literals) and
+[compiling](#compiling) have orders of their own, stated there. Where two rules
+apply to the same text, reading order decides:
 
 - Every syntax error, unknown call head, arity mismatch, duplicate binding,
   reserved symbol-slot name and parser limit fails during reading before any
   building-stage domain, division-by-zero, exponent or contradiction error:
   `rootn(x, 0) + foo(y)` fails with `Syntax` at `foo`, and
-  `x: positive, x: negative, y: invalid` fails with `Syntax` at `invalid`.
+  `x: positive, x: negative, y: invalid` fails with `Syntax` at `invalid`, and
+  `x: real&!real, bad!` with `Syntax` at the last `!`.
   Like argument counts, duplicate binding names in `substitute` are checked
   when `)` closes the call, so reading errors inside earlier tokens of the
   call are reported before duplicate-binding detection.
@@ -707,22 +828,24 @@ there. Where two rules apply to the same text, reading order decides:
   literals, and the blocks, statements, function definitions, call forms and
   commands of programs) on an explicit stack on the heap whose frames hold
   copied scalars and owned data, and borrow nothing from the input; scope
-  reading is one loop over facts; the builder is one loop over an explicit heap
-  stack of build steps (with postorder child-index validation
-  `child < parent`); and the builder of the values of literals is one loop over
-  a heap stack of the open containers. No function of the component calls
-  itself, directly or through another.
+  reading is one loop over facts, with one over the properties of a fact in it;
+  the builder is one loop over an explicit heap stack of build steps (with
+  postorder child-index validation `child < parent`); the builder of the values
+  of literals is one loop over a heap stack of the open containers; and the
+  compiler is one loop over a heap stack of its steps. No function of the component calls itself, directly or
+  through another.
 - **Drop.** The syntax tree is a flat vector with indices, the tree of a
-  program two of them, and the scope fact list a flat vector, so dropping them
-  does not recurse, terms are dropped by the iterative drop of the term core,
-  and a value that is built in part by the iterative drop of the collection
-  values.
+  program two of them, and the scope fact list and a compiled unit a flat
+  vector, so dropping them does not recurse, terms are dropped by the iterative
+  drop of the term core, and a value that is built in part by the iterative
+  drop of the collection values.
 - **Depth.** The native stack use of the parser therefore does not grow with
   the nesting of the input: 20,000 nested parentheses parse on a stack of
   2 MiB, and so do an input that builds a term of depth 20,001, a list nested
-  100,000 deep, and 20,000 nested blocks or call forms. The parser frame stack,
-  the builder step stack and the stack of open containers live on the heap and
-  grow at most linearly with the size of the input.
+  100,000 deep, and 20,000 nested blocks or call forms, which are compiled there
+  as well. The parser frame stack, the builder step stack, the stack of open
+  containers and the stack of the compiler live on the heap and grow at most
+  linearly with the size of the input.
 
 ## Collection and string literals
 
@@ -844,8 +967,9 @@ charges of building and the same errors at their places in the source, unless
 an operand in it is named `true` or `false`: `parse` reads such an operand as
 a symbol, so `true + 1` has a term there, while here it is a truth value. A
 truth value, a string or a collection that is itself an element is given out
-as it was read, without a charge. Each node is given out or built at most
-once.
+as it was read, without a charge, unless a term stands
+[in its place](#terms-in-the-place-of-syntax-nodes). Each node is given out or
+built at most once.
 
 A truth value, a string and a collection are no terms, so none of them is an
 operand of an expression, an argument of a call, a side of a comparison or
@@ -856,7 +980,10 @@ and `2^true`. When that charge fails, its failure is the error. The builder
 reaches the operands from left to right, and the literal itself before any of
 its elements, so `[1/0] + 1` fails at `[1/0]` with `Unsupported`, and
 `1/0 + "a"` with `DivisionByZero`. A literal in a branch that `piecewise`
-does not select is not reached.
+does not select is not reached. The builder of
+[function values](../functions/contract.md) charges and fails in the same way at
+a literal or at a [call of a user function](#calls-of-user-functions), but no
+operation gives it a tree with one.
 
 ### The values of literals
 
@@ -934,23 +1061,43 @@ examples, 44 and 42 together, and each negative example names its error kind:
 | `map_entry` | (1) `"k": 1`; (2) `-1: true` | (1) `{"k" => 1}` (`Syntax`: `=>` not in grammar); (2) `{"k":}` (`Syntax`: missing entry value) |
 | `map_key` | (1) `true`; (2) `-7`; (3) `"key"` | (1) `map(unknown: 1)` (`Syntax`: `unknown` rejected); (2) `map(1.5: 1)` (`Syntax`: non-integer numeric key); (3) `map(x: 1)` (`Syntax`: bare symbol key) |
 
-The second positive example of `lit_call` needs a table of user functions,
-which only [programs](#calls-of-user-functions) are read with: `{ f(1, 2) }` is
-one with a call of `f`. `parse_literal` takes no table, so `f` is an unknown
-head there, and `f(1, 2)` fails with `Syntax` at `f`. The positive examples of
-entries and keys are the contents of a constructor, `record(...)` or
-`map(...)`, and those of keys have a value after them there.
+The second positive example of `lit_call` needs a table of user functions, as
+the [entry points with a table](#entry-points-with-a-table) take one:
+`{ f(1, 2) }` is a program with a call of `f`. `parse_literal` takes no table,
+so `f` is an unknown head there, and `f(1, 2)` fails with `Syntax` at `f`. The
+positive examples of entries and keys are the contents of a constructor,
+`record(...)` or `map(...)`, and those of keys have a value after them there.
 
 ## Programs and user functions
 
 The start symbols `fn_input`, `program_input` and `call_input` read the
 definition of a user function, a program and a call of a user function, and
 `input` takes calls of user functions as well when its reader has a table of
-them. The parser reads each into a [syntax tree](#the-trees-of-programs). The
-readers are [crate-internal](#interface), and nothing builds or runs what they
-read yet: the public entry points are
-[planned](#planned-release-03-grammar-extensions), and so is the
-[component](../program/contract.md) that runs functions and programs.
+them. The parser reads each into a [syntax tree](#the-trees-of-programs), and
+[compiling](#compiling) turns the tree into a unit of
+[user functions and programs](../program/contract.md). Nothing runs a unit yet:
+the evaluation of functions and programs is planned there.
+
+### Entry points with a table
+
+`parse_with_calls`, `parse_user_function`, `parse_program` and `parse_call` take
+a `UserCallTable` between the source and the context, and return the compiled
+unit of an expression, a user function, a program and a call. They only read the
+table, which their caller, such as a session, makes: `parse_user_function` does
+not add the function that it returns. Each of them reads the whole input with
+the [reader](#interface) of its start symbol and then compiles the tree, so
+every failure of the reading comes before those of the compiling. Neither stage
+evaluates anything.
+
+`parse` takes no table. With an empty one, `parse_with_calls` reads an input as
+`parse` does, with the same syntax tree, the same charges and the same errors.
+What follows is different: `parse` builds a term, while `parse_with_calls`
+compiles the tree, and checks and charges the nodes of the unit apart from
+those of the syntax. So either can reject an input that the other admits.
+`parse` fails on `1/0` with `DivisionByZero`, and `parse_with_calls` compiles
+it. Under a `max_depth` of 3, `parse` evaluates `1^2*3 + 1`, whose syntax depth
+is 2, to 4, and `parse_with_calls` fails with `ResourceLimit` at the first `1`,
+which has the depth 4 in the unit.
 
 ### Grammar of programs
 
@@ -966,7 +1113,7 @@ program_input   = [ "program" ] , block ;
 call_input      = call_form ;
 
 (* A further call of input, read with a table of user functions *)
-user_call       = ? the name of a function of the table ?
+user_call       = ? a name of the table that is neither built in nor hidden ?
                 , "(" , [ expression , { "," , expression } ] , ")" ;
 
 (* User functions and programs *)
@@ -1067,7 +1214,9 @@ first operand; nothing is read twice.
 - `true`, `false`, and `not`, `and`, `or`, `defined` or a property predicate
   before a `(` start a condition, as in `condition_input`. So `true == x` fails
   with `Syntax` at `==`, while `(true) == x` and `x == true` compare truth
-  values.
+  values. And `{ if true then { 1 } else { 2 } }` decides on a condition, but
+  `{ if (true) then { 1 } else { 2 } }` on a value, so the two compile to
+  different units.
 - Anything else is an operand. When `then` follows it, the `if` decides on that
   value, which must be a truth value when the program runs. Otherwise it is the
   left side of a comparison, and fails with `Syntax` where that fails in
@@ -1088,9 +1237,11 @@ tokens are those of `LexMode::Extended`. It has no strings and no collections,
 its parentheses only group, `true` and `false` are symbols in value position,
 and it has no call forms and no commands: `fn f(x) = [x]` fails with `Syntax`
 at the `[`, `fn f(x) = "a"` at the string, `fn f(x) = (x, 1)` at the `,`, and
-`fn f(x) = list(x)` at `list`. It may call the functions of the table. The
-statements after the definition read literals again, so `{ fn g(x) = x; [1] }`
-ends with a list.
+`fn f(x) = list(x)` at `list`. It may call the functions of the table whose
+names are neither built in nor hidden by a
+[local name](#calls-of-user-functions): `fn f(g) = g(1)` fails with
+`Syntax` at the second `g`, whatever the table holds. The statements after the
+definition read literals again, so `{ fn g(x) = x; [1] }` ends with a list.
 
 ### Names of functions and parameters
 
@@ -1137,9 +1288,8 @@ with how many arguments. The parser resolves the name of a call by these rules:
   [built-in name](#names-of-functions-and-parameters) changes nothing, at every
   place: `sin(1)` is the registered function, `if is_real(x)` the predicate,
   and `is_real(1)` in value position an unknown head, whatever the table holds.
-- **An empty table.** `read_tree_with_calls` with an empty table reads an
-  expression as the reading stage of `parse` does, with the same tree, charges
-  and errors.
+- **An empty table.** It holds no function, so `parse_with_calls` reads an input
+  [as `parse` does](#entry-points-with-a-table).
 - **Local names.** A local name hides the function of the table that has the
   same name: a call `f(2)` of it fails with `Syntax` at `f`, as an unknown head
   does. The name of a `let` hides it from after its value to the end of the
@@ -1168,7 +1318,9 @@ A user function never enters the [function registry](../registry/contract.md),
 which stays static. A call `f(a, b)` is a node of the syntax tree,
 `SyntaxShape::UserCall`, and has no term: a term that reaches it charges one
 unit and then fails there with `Fault(Unsupported)`, before any of its
-arguments is built, as at a [literal](#terms-in-literals).
+arguments is built, as at a [literal](#terms-in-literals). In a compiled unit it
+is a node like the call of a registered function, and its name tells the two
+apart.
 
 ### Commands that a program may run
 
@@ -1226,6 +1378,67 @@ counts as no [syntax node](#limits-and-their-measures). Parameters and words,
 which do count, are kept as ranges of the source, like names, and are no nodes
 of the tree.
 
+### Compiling
+
+The second stage of the entry points that take a table turns the syntax tree
+into a unit without source text, white space or ranges. It walks the tree from
+its root and writes the nodes of the unit into one vector, in which a node comes
+after the nodes in it.
+
+- **Order.** The nodes in a node are completed before it, in the order of the
+  source, except the parameters of a function and the words of a command: they
+  follow the other nodes in it, right before the function or the command. The
+  program is the last node, after its block. So the nodes of
+  `fn h(x, y) = 2/z` are completed in the order `2`, `z`, `2/z`, `x`, `y`, and
+  the function.
+- **One node.** When a node is complete, its
+  [depth](#limits-and-their-measures) is checked first, then the count of nodes,
+  and then one unit is [charged](#charges), all with the [span](#spans) of that
+  node. The first node in the order above that fails one of the three ends the
+  request, and a node that fails more than one reports the first of them.
+- **Nodes outside the vector.** Parameters, words and the program are checked
+  and charged like every node, but have no place in the vector. Neither has a
+  function or a call form that is the whole input: the unit holds it itself,
+  with the places of the nodes in it. So the vector of `fn h(x, y) = 2/z` has
+  the nodes `2`, `z` and `2/z`. Everywhere else a function or a call form is a
+  node of the vector.
+- **Chains.** A chain holds each operand with the operator in front of it. The
+  two nodes that the parser adds, the negation of an operand after `-` and the
+  reciprocal of one after `/`, are left out: `a - b` has three nodes, and
+  `a + -b`, whose `-` is in the source, four.
+- **Values.** Nothing is evaluated or reduced: `1/0`, `2 + 3` and both branches
+  of `piecewise(true, 1, 2)` are compiled as they are. A number is the exact
+  number that its text writes, and a string the text that it stands for. The
+  entries of a record and of a map stay in the order of the source.
+
+The units have this skeleton, which they share with
+[stable value encoding and digests](../encoding/contract.md); the
+[program contract](../program/contract.md#span-free-compiled-ast) lists the
+kinds of `SyntaxExpr`, `LiteralExpr` and `LitCondition`:
+
+```text
+CompiledExpr     := { root: SyntaxExpr }
+CompiledProgram  := { body: ProgramBody }
+CompiledFunction := { name: Ident, params: Vec<Ident>, body: FnBody }
+CompiledCall     := { name: Ident, args: Vec<ProgExpr> }
+FnBody           := Immediate(SyntaxExpr) | Delayed(ProgramBody)
+ProgramBody      := { statements: Vec<Stmt> }         // non-empty
+Stmt             := Expr(ProgExpr)
+                  | Let { name: Ident, value: ProgExpr }
+                  | LocalFn(CompiledFunction)
+                  | For { var: Ident, source: ProgExpr, body: ProgramBody }
+                  | Return(ProgExpr)                  // tail-only in statements
+                  | If { cond: ProgCond, then_body: ProgramBody, else_body: ProgramBody } // tail-only
+ProgExpr         := Lit(LiteralExpr)
+                  | Call { name: Ident, args: Vec<ProgExpr> }
+                  | CommandCall { command: CommandName, operands: Vec<CommandOperand> }
+CommandOperand   := Value(ProgExpr) | Word(Ident)
+ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
+```
+
+A `CommandName` is the name of a command, which the production `command_name`
+reads. It can have a `-` in it, as `iter-range` does, so it is no `Ident`.
+
 ### Examples of the productions of programs
 
 Every production of programs has at least two positive and two negative
@@ -1256,67 +1469,84 @@ statement or a value of a block, or the condition of an `if`.
 | `command_operand` | (1) `run iter-map(s, inc)`; (2) `run approx(sin(t), call f(8))` | (1) `run col-len({ 1 })` (`Syntax`: block as an operand); (2) `run col-len(let x = 1)` (`Syntax`: statement as an operand) |
 | `operand_word` | (1) `run col-field(r, then)`; (2) `run precision(8, down)` | (1) `run col-field(r, "x")` (`Syntax`: string in the place of a word); (2) `run precision(8, closest)` (`Syntax`: no rounding mode); (3) `run col-field(r, run col-len(s))` (`Syntax`: command in the place of a word) |
 
-## Planned release 0.3 grammar extensions
+## Assumption scopes
 
-This section specifies the additive release 0.3 extensions of the grammar that
-are not implemented in `src/syntax/` yet: the public entry points of
-[programs and user functions](#programs-and-user-functions), whose grammar is
-implemented up to the syntax tree, and the assumption scopes with `&` and unary
-`!`. None of the release 0.1 or 0.2 productions, entry-point signatures, or
-canonical forms are changed; the six non-scope entry points (`parse`,
-`parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field`, and
-`parse_field_element`) preserve their exact release 0.1 and 0.2 results, error
-spans, and work charges byte for byte.
+The start symbol `scope_input` reads facts about symbols: the properties that a
+symbol has and, after a `!`, those that it does not have. `parse_scope` returns
+them as a scope of the [assumption system](../assumptions/contract.md), which
+states the numbers that each property stands for.
 
-### Planned entry points
+### Grammar of scopes
 
-Alongside the eight existing entry points (all signatures unchanged), release
-0.3 adds four strongly typed public functions in `kalyx::syntax`, each
-following [convention 5](../../conventions/public-api.md#5-uniform-parse-signature)
-(`source` first, `context` last) and adding no new crate-root re-export:
-
-```rust
-pub fn parse_user_function(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledFunction>
-pub fn parse_program(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledProgram>
-pub fn parse_call(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledCall>
-pub fn parse_with_calls(source: &str, user_calls: &UserCallTable, context: &mut Context) -> Result<CompiledExpr>
-```
-
-Each reads its input as the [crate-internal reader](#interface) of the same
-start symbol does, with its limits, charges, spans, errors and
-[order of failures](#errors), and compiles the syntax tree without native
-recursion into a form that is dropped without one. It only reads the table,
-which its caller, such as a session, makes. `parse` keeps its signature
-unchanged and takes no table.
-
-The compiled forms share this skeleton with
-[stable value encoding and digests](../encoding/contract.md); they carry no
-source text, whitespace, or byte spans:
+Of the four productions of scopes, release 0.3 extends the first two, which had
+one `property_name` for each fact before, and adds the last two:
 
 ```text
-CompiledProgram  := { body: ProgramBody }
-CompiledFunction := { name: Ident, params: Vec<Ident>, body: FnBody }
-FnBody           := Immediate(SyntaxExpr) | Delayed(ProgramBody)
-ProgramBody      := { statements: Vec<Stmt> }         // non-empty
-Stmt             := Expr(ProgExpr)
-                  | Let { name: Ident, value: ProgExpr }
-                  | LocalFn(CompiledFunction)
-                  | For { var: Ident, source: ProgExpr, body: ProgramBody }
-                  | Return(ProgExpr)                  // tail-only in statements
-                  | If { cond: ProgCond, then_body: ProgramBody, else_body: ProgramBody } // tail-only
-ProgExpr         := Lit(LiteralExpr) | Call { name: Ident, args: Vec<ProgExpr> }
-                  // extensible with a span-free CommandCall variant if session commands require it
-ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
+scope_input     = fact , { "," , fact } ;
+fact            = identifier , ":" , prop_conj ;
+prop_conj       = prop_lit , { "&" , prop_lit } ;
+prop_lit        = [ "!" ] , property_name ;
 ```
 
-### Lexical modes and token domains
+`identifier` and `property_name`, one of nine names, are those of
+[the input syntax](../../semantics.md#grammar).
 
-The planned entry points of programs and user functions add no token to the
-implemented [lexical modes](#lexical-modes). `LexMode::Scope` of `parse_scope`
-gains `&` and unary `!`, for property-mask conjunction and negation, and does
-not enable `:=`, `[`, `]`, `{`, `}`, `"`, `;`, or `|`.
+- **Meaning.** Each `prop_lit` is applied left to right via
+  `Assumptions::with(name, property, holds, context)`, where `holds` is `true`
+  for a positive name and `false` for `!property`. Each narrows what those
+  before it leave for the symbol, whether `&` joins them in one fact or they
+  stand in facts of their own: `x: real&!integer`, `x: !integer&real` and
+  `x: real, x: !integer` are equal scopes.
+- **Signs.** A `!` belongs to the one property after it. Double negation
+  (`!!real`) fails during reading with `Fault(Syntax)`, and so do parentheses
+  and braces, which are not part of the grammar. Whitespace may stand before and
+  after both signs.
+- **Contradictions.** Contradictory conjunctions (`x: real&!real`) fail during
+  building with `Fault(ContradictoryAssumptions)`, as contradictory facts do. So
+  does `x: !complex` by itself, since every number is complex.
+- **Every scope with facts has a text.** `&` and unary `!` cover all 26
+  constructible non-trivial six-class masks in `Assumptions::mask_basis`: 14
+  positive-intersection masks plus 12 negated-literal masks. The
+  [text of a scope](../assumptions/contract.md#text-of-a-scope), which an
+  [output line](../../semantics.md#output-lines) has in its assumptions column,
+  is therefore written for each of them, and reads back as the same scope. It
+  has a fact for each literal and never a `&`: mask 32 is written `x: !real`,
+  also when it was read from `x: complex&!real`.
+- **Earlier scopes.** An input with neither `&` nor `!` reads as in release 0.2,
+  with the same scope or error, the same spans and the same work.
 
-The allocation of tokens and the places of the words are also listed in
+### Examples of the productions of scopes
+
+Every production of scopes has at least two positive and two negative examples,
+8 and 9 together, and each negative example names its error kind. The examples
+of `prop_conj` and `prop_lit` are what follows the `:` of a fact.
+
+| Production | Status | Positive examples | Negative examples |
+| --- | --- | --- | --- |
+| `scope_input` | extended | (1) `x: complex&!real`; (2) `x: real, y: !integer` | (1) `x: real,` (`Syntax`: trailing comma); (2) `x: real; y: positive` (`Syntax`: semicolon invalid in scope) |
+| `fact` | extended | (1) `x: positive&!integer`; (2) `z: !real` | (1) `pi: real` (`Unsupported`: reserved symbol name); (2) `x: real: positive` (`Syntax`: second colon in fact) |
+| `prop_conj` | new | (1) `complex&!real`; (2) `integer&positive` | (1) `real&` (`Syntax`: trailing ampersand); (2) `&real` (`Syntax`: leading ampersand) |
+| `prop_lit` | new | (1) `!real`; (2) `nonnegative` | (1) `!!real` (`Syntax`: double negation rejected); (2) `!` (`Syntax`: missing property name); (3) `!prime` (`Syntax`: unknown property name) |
+
+With the 20 [productions of programs](#examples-of-the-productions-of-programs),
+and beside the 18 of [literals](#examples-of-the-productions-of-literals), these
+are 24 new and extended productions of release 0.3 (2 extended, 22 new) with 56
+positive and 66 negative examples, at least 2 of each for every production. The
+alternative that `value_call` gains is `user_call`, which counts as a new one.
+
+## Compatibility and reserved notation
+
+Of the release 0.1 and 0.2 productions, release 0.3 extends only `scope_input`
+and `fact`, and `value_call` for the readers that take a `UserCallTable`. The
+other productions, the entry-point signatures and the canonical forms are
+unchanged; the extensions change neither the results nor the error spans nor the
+work charges of the six non-scope entry points (`parse`, `parse_condition`,
+`parse_binding`, `parse_real_set`, `parse_number_field`, and
+`parse_field_element`).
+
+The [lexical modes](#lexical-modes) keep new tokens from the entry points that
+do not read them. The allocation of tokens and the places of the words are also
+listed in
 [lexical domains and reserved tokens](../../semantics.md#lexical-domains-and-reserved-tokens)
 and [positional keyword rules](../../semantics.md#positional-keyword-rules). In
 every release 0.3 mode:
@@ -1335,8 +1565,11 @@ every release 0.3 mode:
   they are names: the field in `record(true: 1)`, and a symbol in `input` and
   in the body of an immediate function. `unknown` has no input literal and is
   always an ordinary symbol.
+- `&` and unary `!` stand only between and before the properties of a scope, in
+  `LexMode::Scope`. They are no operators of conditions, whose connectives are
+  `and`, `or` and `not`.
 
-#### Explicit non-acceptance of `r.field` and dot disambiguation
+### Explicit non-acceptance of `r.field` and dot disambiguation
 
 Release 0.3 explicitly does **not** accept dot field-access syntax (`r.field`).
 Record field projection uses the collection command `col-field`, neither
@@ -1366,10 +1599,10 @@ disjoint lexical rules partition every `.` occurrence without ambiguity:
    a `.` not followed by an ASCII digit (as in `r.field` or `({a: 1}).a`)
    cleanly separates from a preceding identifier and would emit a `Dot` token
    only in an extended mode, while standalone `.` or `1 + .` still fails with
-   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, preserving
-   every release 0.1 and 0.2 span and charge byte for byte.
+   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, so L3
+   changes no span and no charge of an input that they read.
 
-#### Explicit non-acceptance of matrix and vector linear syntax (release 0.4 reservation)
+### Explicit non-acceptance of matrix and vector linear syntax (release 0.4 reservation)
 
 Release 0.3 does **not** add linear syntax for matrices or vectors. In
 extended literal and program positions, `[1, 2, 3]` denotes `list(1, 2, 3)`
@@ -1386,58 +1619,16 @@ conflict-free additive paths remain open for release 0.4:
 3. Row-semicolon brackets `[a, b; c, d]` (since `;` is rejected inside `[...]`
    in release 0.3).
 
-### Extended scope productions (ISO EBNF)
-
-The 4 productions below, 2 extended and 2 new, extend the release 0.1 and 0.2
-grammar additively:
-
-```text
-scope_input     = fact , { "," , fact } ;
-fact            = identifier , ":" , prop_conj ;
-prop_conj       = prop_lit , { "&" , prop_lit } ;
-prop_lit        = [ "!" ] , property_name ;
-```
-
-Each `prop_lit` in `prop_conj` is applied left to right via
-`Assumptions::with(name, property, holds, context)` where `holds` is `true` for
-a positive name and `false` for `!property`. Double negation (`!!real`) fails
-during reading with `Fault(Syntax)`. Contradictory conjunctions
-(`x: real&!real`) fail during building with `Fault(ContradictoryAssumptions)`.
-Supporting `&` and unary `!` covers all 26 constructible non-trivial six-class
-masks in `Assumptions::mask_basis` (14 positive-intersection masks plus 12
-negated-literal masks, such as mask 32 formatted as `x: !real` and also parsed
-from `x: complex&!real`), eliminating `Fault(Internal)` in `format_scope` and
-completing canonical text round-trip for `assumption-scope`.
-
-### Examples of the planned productions
-
-Every planned release 0.3 production is paired below with at least
-one positive example and at least one negative example (with its expected
-rejection kind). Downstream implementation tasks freeze their parser test
-denominators from this table.
-
-| Production | Status | Positive examples | Negative examples |
-| --- | --- | --- | --- |
-| `scope_input` | extended | (1) `x: complex&!real`; (2) `x: real, y: !integer` | (1) `x: real,` (`Syntax`: trailing comma); (2) `x: real; y: positive` (`Syntax`: semicolon invalid in scope) |
-| `fact` | extended | (1) `x: positive&!integer`; (2) `z: !real` | (1) `pi: real` (`Unsupported`: reserved symbol name); (2) `x: real: positive` (`Syntax`: second colon in fact) |
-| `prop_conj` | new | (1) `complex&!real`; (2) `integer&positive` | (1) `real&` (`Syntax`: trailing ampersand); (2) `&real` (`Syntax`: leading ampersand) |
-| `prop_lit` | new | (1) `!real`; (2) `nonnegative` | (1) `!!real` (`Syntax`: double negation rejected); (2) `!` (`Syntax`: missing property name); (3) `!prime` (`Syntax`: unknown property name) |
-
-These are 8 positive and 9 negative examples. With the
-[productions of programs](#examples-of-the-productions-of-programs) and beside
-those of [literals](#examples-of-the-productions-of-literals), release 0.3 has
-24 new and extended productions (2 extended, 22 new), 56 positive examples, and
-66 negative examples, with every production carrying at least 2 of each.
-
 ## Requirements
 
 The earlier implementation has no requirement identifiers for its parser, so
 the requirements of this component are named after what they state. Tests
 are in `tests/syntax.rs` unless the entry names `src/syntax/tests.rs`,
 `src/syntax/literal_tests.rs`, `src/syntax/program_tests.rs`,
-`src/syntax/keyword_tests.rs`, `src/error.rs`, `src/term/exponent.rs`,
-`src/value/collection/literal/tests.rs`, `tests/literals.rs`,
-`tests/literal_properties.rs`, `tests/syntax_corpus.rs` or
+`src/syntax/keyword_tests.rs`, `src/program/tests.rs`,
+`src/assumptions/tests.rs`, `src/error.rs`, `src/term/exponent.rs`,
+`src/value/collection/literal/tests.rs`, `tests/cli.rs`, `tests/command.rs`,
+`tests/literals.rs`, `tests/literal_properties.rs`, `tests/syntax_corpus.rs` or
 `tests/syntax_properties.rs`.
 
 ### The single grammar
@@ -1558,12 +1749,15 @@ and the returned term does not name the grammar.
 
 ### Programs, user functions and calls
 
-The crate-internal readers of [the interface](#interface) read exactly the
-grammar of [programs and user functions](#programs-and-user-functions), with
-the user functions of a `UserCallTable` and the commands of the list, into the
-[trees of programs](#the-trees-of-programs).
+`parse_with_calls`, `parse_user_function`, `parse_program` and `parse_call` read
+exactly the grammar of
+[programs and user functions](#programs-and-user-functions), with the user
+functions of a `UserCallTable` and the commands of the list, into the
+[trees of programs](#the-trees-of-programs), and compile the trees as
+[compiling](#compiling) states.
 
-- **Implemented here.** `src/syntax/parser/program.rs`; `value_head`,
+- **Implemented here.** The four functions in `src/syntax.rs`;
+  `src/program/compile.rs`; `src/syntax/parser/program.rs`; `value_head`,
   `is_built_in` and `condition_call_kind` in `src/syntax/parser.rs`;
   `command_name` and `call_follows` in `src/syntax/lexer.rs`;
   `src/syntax/calls.rs`, `src/syntax/commands.rs`,
@@ -1615,7 +1809,88 @@ the user functions of a `UserCallTable` and the commands of the list, into the
   `looking_past_a_word_charges_nothing`; and the stack and arbitrary input in
   `deep_programs_are_read_on_a_2_mib_stack` and
   `seeded_20000_random_programs_never_panic`. The documentation test of
-  `UserCallTable` shows its use.
+  `UserCallTable` shows its use. In `src/program/tests.rs`, the node that each
+  construct compiles to in `every_construct_compiles_to_its_node`,
+  `every_property_relation_function_command_and_word_is_kept_in_its_node`,
+  `a_chain_holds_its_operands_with_the_operators_in_front_of_them`,
+  `a_truth_value_is_a_condition_or_a_value_by_its_place`,
+  `an_if_decides_on_a_literal_a_negation_and_a_power` and
+  `a_function_may_have_the_name_of_a_real_set_or_a_number_field`; the nodes, the
+  depth and the order of the checks in `the_nodes_of_a_unit_are_counted`,
+  `the_examples_of_the_contract_have_their_nodes_depth_and_charges`,
+  `the_depth_is_checked_at_the_first_node_that_exceeds_it`,
+  `an_expression_can_be_too_deep_where_its_term_is_not`,
+  `the_number_of_statements_adds_no_depth`,
+  `the_default_depth_admits_127_blocks_and_126_commands`,
+  `a_node_is_checked_and_charged_at_its_own_range` and
+  `a_node_is_checked_for_its_depth_then_counted_then_charged`; the charges of
+  both stages in `the_entry_points_charge_the_reading_and_then_every_node`; the
+  empty table in
+  `an_empty_table_reads_every_operand_of_the_earlier_releases_as_without_one`;
+  and the builder of function values in
+  `a_literal_or_a_user_call_in_a_function_value_is_unsupported`.
+
+### Signs in assumption scopes
+
+`parse_scope` reads the [grammar of scopes](#grammar-of-scopes): it applies the
+properties of a symbol in their order, with their signs, and reports every error
+at its place. Every operation of the command entry that has a `scope` operand
+reads it so.
+
+- **Implemented here.** `token_at` in `src/syntax/lexer.rs`,
+  `read_scope_facts`, `read_one_fact` and `read_property` in
+  `src/syntax/parser.rs`, and `build_scope` in `src/syntax/build.rs`.
+- **Evidence.** The grammar in
+  `the_examples_of_the_scope_productions_read_as_the_contract_states`,
+  `whitespace_separates_the_signs_of_a_scope` and
+  `misplaced_signs_of_a_scope_are_syntax_errors`, and, in
+  `src/syntax/tests.rs`,
+  `an_ampersand_and_a_bare_bang_are_tokens_of_a_scope_alone` and
+  `a_scope_has_one_entry_for_each_property`; the meaning, in
+  `src/assumptions/tests.rs`, in
+  `signed_properties_narrow_the_mask_of_a_symbol` and
+  `every_pair_of_signed_properties_reads_as_its_intersection`; the spans in
+  `a_contradiction_spans_its_fact_up_to_the_property_that_makes_it` and
+  `a_request_failure_at_a_sign_comes_before_the_syntax_error`; the limits, the
+  charges and the depth in
+  `extended_entry_points_enforce_exact_resource_bounds`,
+  `cancellation_at_every_charge_point_across_entry_points` and
+  `a_long_conjunction_has_depth_one_and_needs_a_small_stack`, and, in
+  `src/syntax/tests.rs`, in `a_scope_with_negations_needs_exactly_its_limits`
+  and `the_nodes_of_a_scope_are_counted_over_all_its_facts`; the operations, in
+  `tests/command.rs`, in
+  `negated_scopes_reach_every_operation_with_a_scope`; the line of a scope
+  without signs that does not read, in `tests/cli.rs`, in
+  `a_broken_scope_without_signs_keeps_its_line`; and, in
+  `tests/syntax_properties.rs`, the scopes without signs in
+  `scopes_without_conjunction_and_negation_are_unchanged`, and those with signs
+  in `scope_examples_have_their_masks_spans_and_work`,
+  `scopes_of_up_to_three_facts_read_as_their_facts_and_read_back` and
+  `seeded_10000_random_syntax_inputs_never_panic`, the last two against the model
+  that `the_scope_model_reads_the_examples` checks.
+
+### Terms in the place of nodes
+
+A term that a caller makes stands in the place of a node as
+[terms in the place of syntax nodes](#terms-in-the-place-of-syntax-nodes) states:
+where a name has it, the result is that of the input with the term written in
+the place of the name.
+
+- **Implemented here.** `read_condition_tree` in `src/syntax.rs`, and
+  `SyntaxTerms::place`, `SyntaxTerms::is_built` and `eval_node` in
+  `src/syntax/build.rs`.
+- **Evidence.** In `src/syntax/tests.rs`,
+  `a_condition_builds_from_its_tree_as_it_parses`,
+  `a_symbol_in_its_own_place_changes_nothing`,
+  `a_term_in_the_place_of_a_name_acts_as_if_it_were_written_there`,
+  `the_term_of_any_node_can_stand_in_its_place`,
+  `a_special_form_is_built_from_its_operands_and_put_back`,
+  `is_built_tells_the_nodes_that_were_reached`,
+  `a_term_has_no_place_at_a_missing_a_built_or_a_replaced_node`,
+  `a_term_in_the_place_of_a_node_charges_that_node`,
+  `a_term_can_stand_in_the_place_of_an_element`,
+  `a_term_can_stand_in_the_place_of_a_user_call` and
+  `ten_thousand_levels_with_a_term_in_place_need_a_small_stack`.
 
 ### Number literals
 
@@ -1632,11 +1907,13 @@ function of the exact numbers; only the forms `1` and `1.5` are valid, so
 ### Limits of the parser
 
 The input bytes, the syntax depth and the syntax nodes are checked as
-[limits and their measures](#limits-and-their-measures) state, each failing
-with `ResourceLimit`, its own field and a span.
+[limits and their measures](#limits-and-their-measures) state, and so are the
+depth and the nodes of a compiled unit, each failing with `ResourceLimit`, its
+own field and a span.
 
 - **Implemented here.** `check_entry`, `deeper`, `SyntaxParser::complete` and
-  `read_one_fact` in `src/syntax/parser.rs`.
+  `read_property` in `src/syntax/parser.rs`, and `Compiler::complete` in
+  `src/program/compile.rs`.
 - **Evidence.** `input_bytes_are_checked_before_any_byte_is_read`,
   `syntax_nodes_are_checked_against_max_nodes`,
   `the_syntax_depth_is_checked_against_max_depth`,
@@ -1646,15 +1923,17 @@ with `ResourceLimit`, its own field and a span.
   `parse_number_field_and_parse_field_element_accept_valid_inputs` and
   `parse_number_field_and_parse_field_element_reject_invalid_inputs`, and the
   tests of the limits under
-  [programs, user functions and calls](#programs-user-functions-and-calls).
+  [programs, user functions and calls](#programs-user-functions-and-calls) and
+  [signs in assumption scopes](#signs-in-assumption-scopes).
 
 ### Deep input on a small stack
 
-Input of any nesting that the limits admit is read and built with a native
-stack that does not grow with its nesting.
+Input of any nesting that the limits admit is read, and built or compiled, with
+a native stack that does not grow with its nesting.
 
 - **Implemented here.** The explicit-stack loops of `src/syntax/parser.rs`,
-  `src/syntax/build.rs` and `src/value/collection/literal.rs`.
+  `src/syntax/build.rs`, `src/value/collection/literal.rs` and
+  `src/program/compile.rs`.
 - **Evidence.** `twenty_thousand_nested_parentheses_on_a_2_mib_stack`, with
   `max_depth` raised above the tested depth for the result and the default
   limits for the failure, unary minus signs nested as deeply, and
@@ -1671,7 +1950,11 @@ stack that does not grow with its nesting.
   deep; and, in `src/syntax/program_tests.rs`,
   `deep_programs_are_read_on_a_2_mib_stack` for loops, branches and functions
   in 20,000 nested blocks and for 20,000 nested call forms and commands, each
-  read to its end and, one byte shorter, to its error.
+  read to its end and, one byte shorter, to its error;
+  `a_long_conjunction_has_depth_one_and_needs_a_small_stack` for 10,000
+  properties in one fact; and, in `src/program/tests.rs`,
+  `deep_units_are_compiled_compared_cloned_and_dropped_on_a_2_mib_stack` for the
+  same nestings and for expressions as deep.
 
 ### Calls, reserved names and command words
 
@@ -1745,8 +2028,9 @@ Every error carries the span that [spans](#spans) states.
   `src/syntax/tests.rs`, `chains_keep_the_ranges_of_their_operations`,
   `powers_and_negations_keep_their_ranges`,
   `real_set_stage_one_tree_tracks_shapes_and_ranges` and
-  `number_field_and_element_stage_one_trees_track_ranges`; and, in `src/error.rs`,
-  `a_default_span_fills_only_a_missing_span`.
+  `number_field_and_element_stage_one_trees_track_ranges`; in
+  `src/program/tests.rs`, `a_node_is_checked_and_charged_at_its_own_range`; and,
+  in `src/error.rs`, `a_default_span_fills_only_a_missing_span`.
 
 ### Order of failures
 
@@ -1773,16 +2057,23 @@ every canonical `RealSet` parses back through `parse_real_set` into the same
 real set, and the display text of every embedded `NumberField` and
 `FieldElement` parses back through `parse_number_field` and
 `parse_field_element` into the same field or element, under limits that admit
-the text.
+the text. So does the
+[text of an assumption scope](../assumptions/contract.md#text-of-a-scope) that
+has facts through `parse_scope`, into the same scope.
 
 - **Implemented here.** The extended grammar covering named constants, real and
   complex algebraic constants (`root(p, k)` and `croot(p, k)`), registered
   calls, formal calls (`piecewise`, `derivative`, `substitute`), rank-7
   conditions, canonical real sets (`reals()`, `union(...)`, and the eight
-  interval constructors), embedded number fields (`field(p, k)`), and
-  self-contained field elements (`field_element(field(p, k), e)`).
-- **Evidence.** `the_display_of_a_term_reads_back`, and, in
+  interval constructors), embedded number fields (`field(p, k)`),
+  self-contained field elements (`field_element(field(p, k), e)`), and the signs
+  of [assumption scopes](#assumption-scopes).
+- **Evidence.** `the_display_of_a_term_reads_back`; in
+  `src/assumptions/tests.rs`,
+  `mask_basis_covers_every_constructible_six_class_mask_exactly` for a scope
+  with each of the 26 masks, and `format_scope_orders_names_and_signs`; and, in
   `tests/syntax_properties.rs`,
+  `scopes_of_up_to_three_facts_read_as_their_facts_and_read_back`,
   `display_text_reads_back_as_the_same_term`,
   `seeded_1000_displayed_terms_and_conditions_parse_back_equal`,
   `seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip`,
@@ -1796,25 +2087,28 @@ Every step is charged as [charges](#charges) state, and the charges do not
 depend on the limits.
 
 - **Implemented here.** `next_token` and `command_name` in
-  `src/syntax/lexer.rs`, `SyntaxParser::complete`, `read_one_fact` and
+  `src/syntax/lexer.rs`, `SyntaxParser::complete`, `read_property` and
   `insert_unique_binding` in `src/syntax/parser.rs`, `entry_key` in
-  `src/syntax/parser/collection.rs`, and the charges of `src/syntax/build.rs`
-  and `src/value/collection/literal.rs`.
+  `src/syntax/parser/collection.rs`, the charges of `src/syntax/build.rs`
+  and `src/value/collection/literal.rs`, and `Compiler::complete` in
+  `src/program/compile.rs`.
 - **Evidence.** `charges_follow_the_charge_table`, the charge of a rejected
   node in `syntax_nodes_are_checked_against_max_nodes`,
   `extended_entry_points_enforce_exact_resource_bounds`,
   `cancellation_at_every_charge_point_across_entry_points`,
   `real_set_parser_enforces_limits_cancellation_and_2mib_stack`,
   `parse_number_field_and_parse_field_element_accept_valid_inputs`,
-  `tokens_cover_the_input_and_charge_its_bytes` in `src/syntax/tests.rs`, and
+  `tokens_cover_the_input_and_charge_its_bytes` in `src/syntax/tests.rs`,
   `representative_literals_have_their_costs_and_charges` and
   `a_failed_charge_of_the_building_names_the_place_of_its_step` in
-  `tests/literals.rs`.
+  `tests/literals.rs`, and
+  `the_entry_points_charge_the_reading_and_then_every_node` in
+  `src/program/tests.rs`.
 
 ### Arbitrary input
 
-Every input gives a value or an error of the kinds that [errors](#errors)
-list, and never a panic.
+Every input gives a value, a compiled unit or an error of the kinds that
+[errors](#errors) list, and never a panic.
 
 - **Implemented here.** The whole component.
 - **Evidence.** In `tests/syntax_properties.rs`,
@@ -1829,7 +2123,10 @@ list, and never a panic.
   `random_texts_give_a_value_or_an_error_in_the_text` and
   `random_literals_are_read_and_their_edits_never_panic`; and for programs and
   user functions, in `src/syntax/program_tests.rs`,
-  `seeded_20000_random_programs_never_panic`.
+  `seeded_20000_random_programs_never_panic`, and, through the four entry points
+  that take a table, in `src/program/tests.rs`,
+  `seeded_10000_random_texts_are_read_or_fail_at_whole_characters` and
+  `seeded_2000_written_programs_use_every_production_and_command`.
 
 ## Testing obligations
 
@@ -1872,9 +2169,11 @@ list, and never a panic.
      syntax, among them characters outside ASCII; each gives a term, a
      `Syntax` error or a `ResourceLimit`, and none panics;
    - 10,000 inputs over the full alphabet of the grammar (including calls,
-     comparisons, commas, `=`, `:`, `!`) with the same extra characters; none
-     panics, and each gives a value or an error of a kind that
-     [errors](#errors) list;
+     comparisons, commas, `=`, `:`, `&`, `!`) with the same extra characters;
+     none panics, and each gives a value or an error of a kind that
+     [errors](#errors) list; the inputs of `parse_scope` have `&` and `!` in and
+     out of place, and each has the result, the span and the work of a model of
+     the grammar of scopes;
    - 1,000 round trips: random canonical value terms (including constants,
      registered calls and formal calls) and condition terms displayed and
      parsed back through `parse` / `parse_condition` equal the original term
@@ -1944,13 +2243,67 @@ list, and never a panic.
     comes first is pinned. Blocks, call forms and commands nested 20,000 deep
     are read on a stack of 2 MiB, and none of 20,000 inputs from a fixed seed,
     put together from pieces of programs or made from the examples, panics.
+13. **Compiled units.** Every construct has a case that pins the node that it
+    compiles to, a truth value in both of its places among them, and so has each
+    property, relation, registered function and command. For each of the four
+    entry points that take a table, the nodes, the depth and the charges of
+    representative inputs are pinned: they succeed with exactly the work, the
+    nodes and the depth that they need, fail with every smaller amount of work
+    or nodes and with one level less, and are cancelled at every charge, and
+    what the request retains is the same afterwards. The span of every node of
+    representative inputs and the order of the three checks of a node are
+    pinned. With an empty table, the 21,337 operands of `input` among those of
+    `tests/syntax_corpus.rs` are read to the same tree or the same error as
+    without one, with the same work. Loops, branches, local functions, call
+    forms, commands and expressions nested 20,000 deep are compiled, compared,
+    cloned and dropped on a stack of 2 MiB. Through each of the four entry
+    points, 10,000 texts from a fixed seed, put together from tokens, words and
+    pieces of the grammars, give a unit or an error. From another seed, 500
+    inputs for each entry point, which together use every production of programs
+    at least 100 times and every command at least 20 times, give a unit, and
+    with one change each a unit or an error. Each of these errors is a `Syntax`,
+    `InvalidBinding` or `Unsupported` fault or a `ResourceLimit`, with a span
+    between characters of the text.
+14. **Assumption scopes.** Every example of the
+    [productions of scopes](#examples-of-the-productions-of-scopes) gives its
+    scope, or its error kind and span. `&` and a bare `!` are tokens of
+    `LexMode::Scope` and start none in the other modes, and `!=` stays one token
+    in all three. Each of the 324 ordered pairs of a property or its negation,
+    joined with `&` and as two facts, gives the intersection of the two, 225
+    pairs, or a contradiction at the first property that leaves nothing, 99
+    pairs. The text of a scope with each of the 26 masks reads back as the same
+    scope. Whitespace around the signs changes the work alone. Signs out of place
+    fail at the token found, a syntax error comes before a contradiction, and a
+    failure of the charge of a sign before the syntax error at it. A scope with
+    negations is read, built and written with exactly the work, the nodes, the
+    storage bytes and the output bytes that it needs, fails with one less of
+    each, and is cancelled at every charge. A fact with 10,000 properties is read
+    on a small stack with a `max_depth` of 1. Every operation with a `scope`
+    operand takes a scope with negations, and a scope without signs that does not
+    read has the error line that it had before there were signs. Of all 597,871
+    texts of up to six of nine pieces, none with `&` or `!`, digests taken before
+    there were signs pin the scope, or the span of the error, and the work. Every
+    list of one to three facts over two symbols, with and without `!` and up to
+    an exchange of the symbols, is read as its facts, and each different scope is
+    written and read back. The nodes are counted over all the facts of a scope.
+15. **Terms in the place of nodes.** A symbol in its own place changes neither
+    the result nor the work, but for the charge of making the symbol. A term in
+    the place of a name gives the result of the input with the term written there
+    in parentheses, in expressions and in conditions, and the term of any node
+    can stand in its place, also that of the call of a user function, which has
+    no term of its own. The nodes that count as built, after a failure too, the
+    places that the others still have for a term, the three refusals of a
+    place, and the span of the charge are pinned, and a tree of 10,000 levels
+    with a term at its bottom is built on a small stack.
 
 ## Extractability
 
 The parser is at tier A1, and no proof is planned for it. It is written in
 the style of the provable subset of Rust that the term core follows, the krepi
 convention on the provable subset, so that it can join a proof target without
-a rewrite; none of its code has been extracted.
+a rewrite; none of its code has been extracted. The compiler,
+`src/program/compile.rs`, is not a part of what this section lists: the
+[program contract](../program/contract.md#extractability) states its tier.
 
 - **Constructs.** No function item is passed as a value (R1), no
   `Iterator::any` (R2) or `Iterator::flatten` (R3) is called, and no closure
@@ -1976,11 +2329,11 @@ a rewrite; none of its code has been extracted.
   the order of the keys of a literal are walked by index loops, the characters
   of a string by `while let` over a step function, the builder slots and the
   names of a record by `while let` over `Vec::pop`, the builder steps by
-  `while let` over `stack.pop()`, scope facts and the parameters of a function
-  by `while more`, the local names of a scope that ends by a `while` over the
-  length of their list, and the parser steps and the steps of the value of a
-  literal by `while let` over a step function called with `?`; no loop
-  condition is a macro.
+  `while let` over `stack.pop()`, scope facts, the properties of a fact and the
+  parameters of a function by `while more`, the local names of a scope that ends
+  by a `while` over the length of their list, and the parser steps and the steps
+  of the value of a literal by `while let` over a step function called with `?`;
+  no loop condition is a macro.
 - **Frames and state.** The frames of the parser, the steps of the builder and
   the open containers of a literal hold copied scalars and owned data: vectors,
   the keys of a collection and the built elements of a literal. A step of the
@@ -2015,10 +2368,11 @@ a rewrite; none of its code has been extracted.
   elements taken so far are explicit fields (5). The one public type,
   `UserCallTable`, has a private field and no invariant, since every map from
   names to numbers is a table, so no compile-time guard is needed (6). There is
-  no `Cell`, no `RefCell` and no `cfg` other than the test modules and the
-  `cfg_attr` that expects the crate-internal readers and their tree to be
-  unused outside tests until their entry points come (7, 8), and the library
-  forbids `unsafe` code (9).
+  no `cfg` other than the test modules and the
+  `#[cfg_attr(not(test), expect(dead_code, ..))]` of `read_condition_tree`,
+  `SyntaxTerms::place` and `SyntaxTerms::is_built`, which changes a lint and not
+  the code (7). There is no `Cell` and no `RefCell` (8), and the library forbids
+  `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
   the records that the [term core](../terms/contract.md#extractability) cites.
   Recorded as external: `Vec::pop`, `Vec::is_empty`, `str::len`, `String::len`,
@@ -2067,7 +2421,9 @@ a rewrite; none of its code has been extracted.
   values: the stored form `Tree` with its `Drop`; the fields of `Text`, `List`,
   `Tuple`, `Record` and `Map`, which `literal.rs` builds directly; and
   `CostSum`, `container`, `text_cost`, `grow`, `sorted_order`,
-  `has_repeated_key`, `Key::logical_bytes` and `is_identifier`.
+  `has_repeated_key`, `Key::logical_bytes` and `is_identifier`. Of the
+  [compiled units](../program/contract.md#extractability) it needs `from_tree`
+  of each.
 
 ## Current deviations
 

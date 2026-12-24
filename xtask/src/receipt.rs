@@ -328,6 +328,7 @@ mod tests {
             layout: vec![
                 lane(Lane::Lint, vec!["fmt", "clippy"]),
                 lane(Lane::Debug, vec!["test", "docs"]),
+                lane(Lane::Package, vec!["kalyx-test"]),
                 lane(Lane::Formal, vec![]),
             ],
             selected: Lane::ALL.to_vec(),
@@ -403,6 +404,13 @@ mod tests {
       ]
     },
     {
+      "name": "package",
+      "segment": 2,
+      "steps": [
+        "kalyx-test"
+      ]
+    },
+    {
       "name": "formal",
       "segment": 2,
       "steps": []
@@ -411,6 +419,7 @@ mod tests {
   "selected_lanes": [
     "lint",
     "debug",
+    "package",
     "formal"
   ],
   "steps": [
@@ -509,7 +518,7 @@ mod tests {
         assert_eq!(empty["steps"], json!([]));
         assert_eq!(empty["result"], "passed");
         assert_eq!(
-            empty["lanes"][2],
+            empty["lanes"][3],
             json!({"name": "formal", "segment": 2, "steps": []})
         );
     }

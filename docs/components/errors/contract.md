@@ -16,15 +16,19 @@ every public interface follows; conventions
 concern errors and states and are not restated here.
 
 **Status.** Implemented in `src/error.rs`, at tier A1 (tested with a written
-contract). Only the four functions of its result-state core, `settle`,
-`evaluation_stop`, `Cap::message` and `From<Error> for Halt`, are at tier A3
-(implementation proved), under the formal target `result-states` of
-`verification/targets.json`; [Requirements and
+contract). Only nine of its functions are at tier A3 (implementation proved),
+under two formal targets of `verification/targets.json`. `result-states` covers
+the four of the result-state core, `settle`, `evaluation_stop`, `Cap::message`
+and `From<Error> for Halt`; [Requirements and
 statements](#requirements-and-statements) says what is proved and what is
-trusted. Only code of the library constructs request failures. The request
-context returns them from its charge points and checks, and `Cancelled` and
-`DeadlineExceeded` come only from it; the algebra modules and the session
-construct `ResourceLimit` as well. The exact numbers
+trusted. `context-budget-core` covers five that build and read the errors of
+the request context, `Error::resource_limit`, `Error::cancelled`,
+`Error::deadline_exceeded`, `LimitExceeded::new` and `LimitExceeded::id`; the
+[context contract](../context/contract.md#refinement-of-the-accounting-core)
+says what is proved and what is assumed. Only code of the library constructs
+request failures. The request context returns them from its charge points and
+checks, and `Cancelled` and `DeadlineExceeded` come only from it; the algebra
+modules and the session construct `ResourceLimit` as well. The exact numbers
 (`kalyx::number` and `kalyx::coefficient`) are the first entries of the
 library that compute: they return the faults `DivisionByZero`, `Syntax` and
 `Internal` and the request failures of the context, and the integer kernel,
@@ -46,6 +50,10 @@ assumption scopes.
 The operations `msubs`, `subs`, `f-subs` and `approx` of the command entry
 return `InvalidBinding` for a binding that is malformed, binds a reserved name
 or binds a name a second time, and `approx` also for a malformed ball literal.
+The [parser](../syntax/contract.md#errors) (`kalyx::syntax`) returns it for a
+key that a record or map literal repeats, for a function that is defined under a
+built-in name that is not reserved, and for a parameter with the name of its
+function or of an earlier parameter.
 The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
 pattern that is not finite, for an unassigned wire tag that it resolves, for
 an extension kind whose wire tag is outside `0x60..=0xBF` and for registering
@@ -275,7 +283,11 @@ requirement.
   `subs` and `f-subs`) added `InvalidBinding`, a malformed or duplicate
   binding, and since release 0.3 also such a binding of `approx`, an invalid
   name to bind in the session, an invalid or duplicate name or key in the value
-  model, and a repeated key in a collection literal.
+  model, and in the parser a repeated key in a collection literal, the
+  definition of a function under a
+  [built-in name](../syntax/contract.md#names-of-functions-and-parameters) that
+  is not reserved, and a parameter with the name of its function or of an
+  earlier parameter.
   Release 0.3 appended four kinds together, ahead of their first producers:
   `StaleEnvironment` (the context version of a request, or the
   `expected_version` of a typed method of `Session`, is not the current version
@@ -654,8 +666,8 @@ are registered as the formal target `result-states` of
 
 The request context reaches other functions of this module: the constructors
 `Error::resource_limit`, `Error::cancelled`, `Error::deadline_exceeded` and
-`LimitExceeded::new`, and `LimitExceeded::id`. They belong to the target
-`context-budget-core`, which is registered as planned; the
+`LimitExceeded::new`, and `LimitExceeded::id`. They are proved under the formal
+target `context-budget-core`; the
 [context contract](../context/contract.md#refinement-of-the-accounting-core)
 states what its statements say and assume. Two small functions build the texts:
 `text` copies the fixed message of a cancelled request or of a passed deadline,
@@ -704,6 +716,11 @@ None. The four functions of the result-state core are proved at tier A3 under
 the formal target `result-states` of `verification/targets.json`; that
 `String::from` returns normally, with the text that it is given, is trusted, not
 proved, as [Requirements and statements](#requirements-and-statements) states.
+The five functions that build and read the errors of the request context are
+proved at tier A3 under the formal target `context-budget-core`; that `text`
+and `limit_message` return normally is assumed there, not proved, as the
+[context contract](../context/contract.md#refinement-of-the-accounting-core)
+states.
 
 ## Current deviations
 

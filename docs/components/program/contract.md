@@ -1,23 +1,25 @@
 # User functions and programs
 
-This contract specifies the planned compiled expression, user-defined function
-(`user-function`, wire tag `0x4A`), and statement-block program (`program`,
-wire tag `0x4B`) execution component for release 0.3 of kalyx. It fixes
+This contract specifies the compiled units of expressions, user functions,
+programs and calls, which are implemented, and the planned execution component
+of release 0.3 of kalyx for user-defined functions (`user-function`, wire tag
+`0x4A`) and statement-block programs (`program`, wire tag `0x4B`). It fixes
 capture-by-freeze closure semantics, program control-flow statements (`let`,
 local `fn`, `for`, `if`, `return`), call-frame bounding against `max_frames`
 without adding a nested error-frame category, canonical display and binary wire
-encoding, and explicit deferrals out of release 0.3 ahead of the implementation
-modules.
+encoding, and explicit deferrals out of release 0.3 ahead of the modules that
+implement them.
 
 The [architecture](../../architecture.md#later-foundations) places user
 functions and programs among the release 0.3 session-layer components at tier
 A1 (tested with a written contract), and the
 [public API conventions](../../conventions/public-api.md) govern every public
-interface. Grammar productions, `UserCallTable`, built-in shadowing rules, and
-the commands that a program may run belong to
-[syntax](../syntax/contract.md#programs-and-user-functions), and so does the
-span-free compiled AST skeleton, which is
-[planned](../syntax/contract.md#planned-entry-points). Session
+interface. Grammar productions, `UserCallTable`, built-in shadowing rules, the
+commands that a program may run and the four entry points that return the
+compiled units belong to
+[syntax](../syntax/contract.md#programs-and-user-functions), and so do the
+[compiling](../syntax/contract.md#compiling), with its order, limits, charges
+and spans, and the skeleton of the units. Session
 binding storage and atomic commits belong to
 [session environment](../session/contract.md), value representation and
 collection/iterator semantics to
@@ -31,19 +33,20 @@ result states to [errors and result states](../errors/contract.md), and request
 dispatch and fallback error-frame bounds to
 [command entry](../command/contract.md).
 
-**Status.** Planned for release 0.3; no Rust implementation module of this
-component exists in this repository yet. The parser reads user functions,
-programs and calls into syntax trees inside the crate, as the
-[syntax contract](../syntax/contract.md#programs-and-user-functions) states;
-nothing compiles or runs them yet.
+**Status.** The compiled units are implemented in `src/program.rs`,
+`src/program/compile.rs` and `src/program/free.rs`, at tier A1 (tested with a
+written contract): their types, their equality, the compiling of the syntax
+trees into them and, crate-internal, their free names. The rest is planned for
+release 0.3: nothing captures a value, evaluates, displays or encodes a unit
+yet, and no command and no method of the session takes one.
 
 ## Scope
 
-- **Included in release 0.3 (planned).**
+- **Included in release 0.3 (planned, but for the first item).**
   - Span-free compiled AST units (`CompiledExpr`, `CompiledFunction`,
-    `CompiledProgram`, `CompiledCall`, `ProgramBody`, `Stmt`, `ProgExpr`,
-    `ProgCond`) shared between parsing, evaluation, dependency extraction, and
-    canonical wire encoding.
+    `CompiledProgram`, `CompiledCall`, and the types of their nodes), which
+    parsing returns, and which evaluation, dependency extraction and canonical
+    wire encoding are to share.
   - User-defined functions (`fn` command and local `fn` statements; value kind
     `user-function`, wire tag `0x4A`) in immediate (`=`) and delayed (`:=`)
     modes with capture-by-freeze closures.
@@ -74,23 +77,71 @@ nothing compiles or runs them yet.
 
 ### Span-free compiled AST
 
-Parsing through `kalyx::syntax::{parse_with_calls, parse_user_function, parse_program, parse_call}`
-produces canonical span-free compiled units carrying no raw source text,
-whitespace, or byte offsets:
+`kalyx::syntax::{parse_with_calls, parse_user_function, parse_program, parse_call}`
+return the four public types of `kalyx::program`. Their values carry no source
+text, no white space and no byte offsets:
 
-- `CompiledExpr`: canonical expression tree with resolved built-in and
-  `UserCallTable` call nodes.
-- `CompiledFunction`: `(name, params, body)` where `body` is either
-  `FnBody::Immediate(SyntaxExpr)` (`=`) or `FnBody::Delayed(ProgramBody)`
-  (`:=`).
-- `CompiledProgram`: `{ body: ProgramBody }`, where `ProgramBody` holds a
-  non-empty `Vec<Stmt>`.
-- `CompiledCall`: `{ name, args: Vec<ProgExpr> }` for explicit `call f(...)`
-  invocation.
+| Type | What it holds | Public methods |
+| --- | --- | --- |
+| `CompiledExpr` | an expression, whose calls name registered functions and functions of the `UserCallTable` | none |
+| `CompiledFunction` | the name, the parameters and the body of a definition | `name() -> &str`, `params() -> &[String]` |
+| `CompiledProgram` | the block of a program | none |
+| `CompiledCall` | the name and the arguments of a call form | `name() -> &str` |
 
-Because compiled units omit formatting and spans, two definitions or programs
-with identical compiled ASTs compare equal and produce byte-identical canonical
-wire encodings.
+Each implements `Clone`, `Debug`, `PartialEq` and `Eq`. The fields are private,
+so outside the crate only the entry points make a unit.
+
+**Nodes.** The nodes of a unit are one vector of `CompiledNode` in postorder: a
+node names the nodes in it by their indices, which are smaller than its own, and
+every node is held once, by another node or by the unit. A definition or a call
+form that is the whole input is no element of the vector: a `CompiledFunction`
+holds its `FunctionDefinition` itself, and a `CompiledCall` its name and the
+indices of its arguments. A local function is a node of the vector. So
+comparing, cloning and dropping a unit do not recurse. The types of the nodes
+are crate-internal, in `src/program.rs`:
+
+| Type | Variants or fields |
+| --- | --- |
+| `CompiledNode` | `Value` (a `ProgExpr`), `Condition` (a `LitCondition`), `Statement` (a `Stmt`) and `Block` (a `ProgramBody`) |
+| `FunctionDefinition` | `name`, `params` and `body`, an `FnBody`; that of a `CompiledFunction` and of a local function |
+| `FnBody` | `Immediate`, the expression after `=`, and `Delayed`, the block after `:=` |
+| `ProgramBody` | `statements`, at least one |
+| `Stmt` | `Expr`, `Let`, `LocalFn`, `For`, `Return` and `If` |
+| `ProgCond` | what an `if` decides on: `Cond`, a condition, and `Expr`, a value, which must be a truth value when the program runs |
+| `ProgExpr` | a value: `Lit`, a `LiteralExpr`; `Call`, a call form with its name and arguments; and `CommandCall`, a command with its name and operands |
+| `CommandOperand` | `Value`, and `Word`, an identifier that stands for itself |
+| `LiteralExpr` | `Expr`, a `SyntaxExpr`; and the literals `Truth`, `Text`, `List`, `Tuple`, `Record` and `Map` |
+| `SyntaxExpr` | `Number`, `Constant` (`pi` or `i`), `Undefined`, `Symbol`, `Negate`, `Power`, `Sum`, `Product`, `Call`, `Piecewise`, `Derivative`, `Substitute`, `RealRoot` and `ComplexRoot` |
+| `ChainOperand` | an operand of a `Sum` or a `Product`: its node, and the `operator` in front of it |
+| `LitCondition` | `Truth`, `Not`, `And`, `Or`, `Defined`, `Predicate` and `Comparison` |
+
+- **Two calls.** `SyntaxExpr::Call` is a call `f(a, b)`, of a registered
+  function or of a user function, which its name tells apart, as no user
+  function has a built-in name. `ProgExpr::Call` is a call form `call f(a, b)`.
+- **Two truth values.** `true` and `false` are `LitCondition::Truth` in the
+  place of a condition and, where the grammar reads literals,
+  `LiteralExpr::Truth` in that of a value.
+- **Expressions without literals.** A `CompiledExpr` and the body of an
+  immediate function hold no `LiteralExpr` but `Expr`, since their
+  [grammar](../syntax/contract.md#the-body-of-an-immediate-function) has no
+  literals. In them, `true` in the place of a value is a `Symbol`.
+
+**Equality.** Two units of one type are equal when their names, their parameters
+and their nodes are, one by one. Texts that differ in spelling alone give equal
+units: with or without the word `program` or white space between tokens, with
+`1.50` or `1.5`, `[1]` or `list(1)`, a character of a string or its escape, and
+with parentheses that change nothing in the reading, `(x + 1)` or `x + 1`. What
+the grammar keeps apart is not equal, even where it means the same:
+
+- the chain `a + b + c` and the sum `(a + b) + c`; `a - b` and `a + -b`; `a/b`
+  and `a*b^-1`; and `x + 1` and `1 + x`;
+- the call `f(2)` and the call form `call f(2)`;
+- `{ if true then { 1 } else { 2 } }`, which decides on a condition, and
+  `{ if (true) then { 1 } else { 2 } }`, which decides on a value;
+- records and maps with the same entries in another order; and
+- functions with other names of their parameters.
+
+The planned canonical wire encodings of equal units are byte-identical.
 
 ### Definition rules and built-in shadowing prohibitions
 
@@ -117,13 +168,34 @@ When defining a user function `fn NAME(p1, ..., pk)`:
 
 ### Capture-by-freeze closure semantics
 
+Nothing captures a value yet, so this section is a plan. The library already
+finds the free names of a function that `parse_user_function` returns, but those
+of a local function only as far as they are free in the whole unit that holds it.
+
 - **Frozen value captures.** When a `user-function` value is created (whether
-  at session level via `fn` or inside a program block via `Stmt::LocalFn`),
-  every free name referenced by its body that is bound in the enclosing lexical
-  or session scope -- excluding its parameters, body-local bindings, built-ins,
-  and, for delayed functions, its own name for self-recursion -- is captured by
-  value as an immutable snapshot stored in strictly ascending UTF-8 key order
-  (`BTreeMap<String, Value>`).
+  at session level via `fn` or inside a program block via `Stmt::LocalFn`), the
+  free names of its definition that are bound in the enclosing lexical or
+  session scope are captured by value as an immutable snapshot stored in
+  strictly ascending UTF-8 key order (`BTreeMap<String, Value>`).
+- **Which names are free.** The
+  [rules of direct extraction](../dependencies/contract.md#formal-direct-extraction-rules)
+  say it, and the crate-internal `CompiledFunction::free_names` of
+  `src/program/free.rs` follows them.
+  - Inside their scopes, the parameters, the local names of the body and, for a
+    delayed function, its own name are not free. Outside its scope such a name
+    can be: `fn f() := { let a = a + 1; a }` has `a` free, read before the `let`
+    binds it.
+  - A symbol with the spelling of a built-in head, such as `sin` or `list`
+    without parentheses, is free like any other. The head of a built-in call, the
+    name of a command, the word `run` before it, a field name, a rounding mode
+    and the key of a record are not.
+  - The variables that a `substitute` binds and those of the polynomial of a
+    `root` or a `croot` are no local names of the body, and they hide symbols
+    alone. In the target and in the polynomial, a symbol of that name is not
+    free, but a user function of that name that is called there is. So
+    `fn g(u) = substitute(x(u) + x, x = 2)`, read with a table that holds a
+    function `x` of one parameter, has `x` free, and that function is captured
+    when it is bound.
 - **Immutability across later rebindings.** Rebinding or removing a captured
   name in `Session` after the function is defined never changes the captured
   value, evaluation result, display text, or canonical binary encoding of the
@@ -151,6 +223,9 @@ When defining a user function `fn NAME(p1, ..., pk)`:
   and the other statements are none. The limit is enforced at the wire
   encoding/decoding boundary, whose contract has the
   [rule in full](../encoding/contract.md#receiving-checks-limits-and-error-mapping).
+  The depth and the nodes of the definition alone, without its captures, are checked
+  before, when it is compiled, as
+  [syntax](../syntax/contract.md#limits-and-their-measures) states.
 
 ## Program blocks and control flow
 
@@ -248,14 +323,28 @@ stack (zero native recursion):
   against a read-only snapshot of `Session` bindings and assumptions; mutating
   `Session` requires an explicit `session-set` / `Session::define` wrapper.
 
-## Testing obligations (planned)
+## Testing obligations
 
-When the implementation modules land, their test suites must cover:
+The compiled units are tested in `src/program/tests.rs`: their equality in
+`units_are_equal_when_they_differ_in_spelling_alone` and
+`a_call_form_is_not_equal_to_a_call`; that comparing, cloning and dropping them
+does not recurse in
+`deep_units_are_compiled_compared_cloned_and_dropped_on_a_2_mib_stack`; and their
+nodes and the compiling in the tests that the
+[syntax contract](../syntax/contract.md#programs-user-functions-and-calls)
+lists. `member_and_promote_are_no_operations` confirms that the two deferred
+operations fail with `FaultKind::Unsupported`. The free names of the units are
+tested in `src/program/free_tests.rs`, whose tests the
+[dependencies contract](../dependencies/contract.md#testing-obligations) lists.
+
+When the modules of the planned parts land, their test suites must cover:
 
 1. **Capture-by-freeze isolation.** Defining `fn f(x) = a*x + 1` with `a = 3`,
    rebinding `a = 99` or removing `a` in `Session`, and asserting `call f(2)`
    still evaluates to `7` and `f`'s canonical wire encoding and digest remain
-   unchanged.
+   unchanged. Capturing those free names of a definition that are bound, and no
+   others; among them a function that is called in the target of a `substitute`
+   that binds its name.
 2. **Immediate vs delayed recursion and `max_frames`.** Delayed self-recursive
    functions succeeding at exact `max_frames` and failing at `max_frames - 1`
    with `ResourceLimit(LimitField::Frames)`; verifying `Error::frames()` adds
@@ -276,12 +365,16 @@ When the implementation modules land, their test suites must cover:
 
 ## Extractability
 
-No Rust module of this component is implemented yet, so this contract has no
-`paths` block at this stage. Program and user-function evaluation is planned
-for tier A1 (tested with a written contract; no A3 upgrade), while the
-canonical binary encodings of `user-function` (`0x4A`) and `program` (`0x4B`)
-are planned to be specified at tier A2 alongside
-[stable value encoding and digests](../encoding/contract.md#extractability).
+The compiled units are at tier A1 (tested with a written contract) with no
+upgrade to tier A3 planned, so their files, `src/program.rs`,
+`src/program/compile.rs` and `src/program/free.rs`, are no proof targets and
+this contract has no `paths` block. The provable subset of Rust is not required
+of them: the compiler and the walk for the free names pass closures to the
+adapters of iterators. Program and user-function evaluation is
+planned for the same tier, while the canonical binary encodings of
+`user-function` (`0x4A`) and `program` (`0x4B`) are planned to be specified at
+tier A2 alongside [stable value encoding and
+digests](../encoding/contract.md#extractability).
 
 ## Current deviations
 
