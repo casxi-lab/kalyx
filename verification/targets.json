@@ -1136,7 +1136,8 @@
         "crate::numerical::interval::RealBall::exp_run",
         "crate::numerical::interval::RealBall::log_run",
         "crate::numerical::interval::RealBall::atan_run",
-        "crate::numerical::interval::RealBall::pi_run"
+        "crate::numerical::interval::RealBall::pi_run",
+        "crate::number::Integer::is_zero"
       ],
       "opaque": [
         {
