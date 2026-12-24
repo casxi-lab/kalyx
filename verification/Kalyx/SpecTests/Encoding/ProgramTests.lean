@@ -433,18 +433,18 @@ meta def inStage (f : String) : String := "01 49 02 ff 02 00 ff 00 01 ff 05 ff "
 -- part, which is reported when the bytes next to it are there, and with one byte less the cost: a
 -- number of parts, a value, an entry, a stage, a node, a statement, a body, or a byte too many.
 #guard
-  let functions := [("01 ff 66 00 ff 23", 9), ("01 ff 66 00 ff 02 00 ff", 18),
+  let fns : List (Prod String Nat) := [("01 ff 66 00 ff 23", 9), ("01 ff 66 00 ff 02 00 ff", 18),
     ("01 ff 66 00 ff 02 01 ff 01 ff 61 c4", 19), ("01 ff 66 00 ff 02 02 ff 01 ff 61 44 ff ff", 27)]
-  let others := [("01 45 00 ff", 8), ("01 46 00 ff", 8), ("01 47 00 ff", 8), ("01 48 00 ff", 8),
-    ("01 49 00 ff", 8), ("01 4b 00 ff", 8), ("01 45 02 ff 44 ff c4", 16),
+  let rest : List (Prod String Nat) := [("01 45 00 ff", 8), ("01 46 00 ff", 8), ("01 47 00 ff", 8),
+    ("01 48 00 ff", 8), ("01 49 00 ff", 8), ("01 4b 00 ff", 8), ("01 45 02 ff 44 ff c4", 16),
     ("01 46 02 ff 44 ff c4", 16), ("01 47 02 ff 01 ff 61 44 ff ff", 17),
     ("01 48 02 ff 00 00 44 ff 03", 17), ("01 49 01 ff 04 00 02 ff 45 ff 46", 16),
     ("01 49 02 ff 07 44 ff 08", 32), ("01 4b 01 ff 1b 10 02 ff 02 23", 25),
     ("01 4b 02 ff 1b 02 23", 17), ("01 47 01 ff 01 ff 61 c4", 9), ("01 48 01 ff 00 00 c4", 9),
     ("01 4b 01 ff 1d 01 ff 66 00 ff 23", 17), ("01 44 ff 00", 8), ("01 4b 01 ff 1b 02 00", 17),
     ("01 49 01 ff 02 00 ff 00 01 ff 00", 33), ("01 4a 01 ff 66 00 ff 02 ff 00", 18)]
-  (others ++ functions.map (fun f => ("01 4a " ++ f.1, f.2)) ++
-      functions.map (fun f => (inStage f.1, f.2 + 33))).all fun (input, bytes) =>
+  (rest ++ fns.map (fun f : Prod String Nat => ("01 4a " ++ f.1, f.2)) ++
+      fns.map (fun f : Prod String Nat => (inStage f.1, f.2 + 33))).all fun (input, bytes) =>
     under { big with maxStorageBytes := bytes - 1 } input == some (.resourceLimit .storageBytes) &&
       under { big with maxStorageBytes := bytes } input == some .invalid
 -- It is also charged before the depth of the part is compared, and a value of the first part
@@ -753,9 +753,9 @@ meta def out {A : Type} (work : Nat) : EncOutcome A :=
 -- Encoding compares the integers, the depth and the cost before the length of the output.
 #guard
   let v := DataValue.list [num 5]
-  let encode (bits depth nodes bytes output : Nat) :=
-    rejection (v.encodeChecked strict (v.cost strict) { big with maxIntegerBits := bits,
-      maxDepth := depth, maxNodes := nodes, maxStorageBytes := bytes, maxOutputBytes := output })
+  let encode (bits depth nodes bytes output : Nat) := rejection (v.encodeChecked strict
+    (v.cost strict) { big with maxIntegerBits := bits, maxDepth := depth, maxNodes := nodes,
+                               maxStorageBytes := bytes, maxOutputBytes := output })
   let fields : List LimitField := [.integerBits, .depth, .nodes, .storageBytes, .outputBytes]
   encode 3 2 2 15 10 == none && [encode 2 2 2 15 9, encode 3 1 2 15 9, encode 3 2 1 15 9,
     encode 3 2 2 14 9, encode 3 2 2 15 9] == fields.map fun f => some (Rejection.resourceLimit f)
