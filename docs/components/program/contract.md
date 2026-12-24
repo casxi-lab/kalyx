@@ -92,9 +92,12 @@ so outside the crate only the entry points make a unit.
 
 **Nodes.** The nodes of a unit are one vector of `CompiledNode` in postorder: a
 node names the nodes in it by their indices, which are smaller than its own, and
-every node is held once, by another node or by the unit. A local function is a
-node of the same vector. So comparing, cloning and dropping a unit do not
-recurse. The types of the nodes are crate-internal, in `src/program.rs`:
+every node is held once, by another node or by the unit. A definition or a call
+form that is the whole input is no element of the vector: a `CompiledFunction`
+holds its `FunctionDefinition` itself, and a `CompiledCall` its name and the
+indices of its arguments. A local function is a node of the vector. So
+comparing, cloning and dropping a unit do not recurse. The types of the nodes
+are crate-internal, in `src/program.rs`:
 
 | Type | Variants or fields |
 | --- | --- |
