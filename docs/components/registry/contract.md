@@ -1071,9 +1071,8 @@ loop shapes.
   `FunctionRole`, the slot enumerations from `FunctionDomain` to
   `FunctionInference`, `FunctionIdentityId`, `FunctionIdentityClass` and
   `FunctionIdentityCondition` (R6). R7 concerns the enumerations of
-  hand-written Lean that generated code uses: the specification and the proofs
-  of the component import no generated code, and the enumerations of the
-  specification are public.
+  hand-written Lean that generated code uses: no generated code uses those of
+  the specification, which are public, and the proofs declare none.
 - **Loop shapes.** `named` and `lookup` have one loop each, an index loop
   whose condition is a comparison and from which they return; neither uses
   `?`. Every other function is loopless.
