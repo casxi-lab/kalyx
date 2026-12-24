@@ -108,6 +108,15 @@
       ],
       "modules": [],
       "budget": 600
+    },
+    {
+      "name": "series",
+      "components": [
+        "SeriesSummer",
+        "SeriesKernels"
+      ],
+      "modules": [],
+      "budget": 900
     }
   ]
 }
