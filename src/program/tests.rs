@@ -24,8 +24,8 @@ use crate::syntax::{
 use crate::test_support::Sequence;
 use crate::value::MapKey;
 use crate::{
-    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Request,
-    Result, execute,
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
+    Request, Result, execute,
 };
 
 use Entry::{Call, Expression, Function, Program};
@@ -117,14 +117,18 @@ fn place(error: &Error) -> (ErrorKind, usize, usize) {
 }
 
 /// The limit that `source` exceeds under `limits`, the amount that it needs and
-/// the span of the error.
+/// the span of the error. The nodes are counted as those of one value.
 fn exceeded(entry: Entry, source: &str, limits: Limits) -> (LimitField, LimitAmount, usize, usize) {
     let error = parse(entry, source, &mut under(limits)).unwrap_err();
     let (kind, from, to) = place(&error);
     assert_eq!(kind, ErrorKind::ResourceLimit, "{source}");
     let exceeded = error.exceeded().unwrap();
     match exceeded.id() {
-        LimitId::Field(field) => (*field, exceeded.amount(), from, to),
+        LimitId::Field(field) => {
+            let scope = (*field == LimitField::Nodes).then_some(LimitScope::Value);
+            assert_eq!(exceeded.scope(), scope, "{source}");
+            (*field, exceeded.amount(), from, to)
+        }
         other => panic!("{source}: {other:?}"),
     }
 }
