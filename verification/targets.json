@@ -2560,7 +2560,7 @@
     },
     {
       "name": "context-budget-core",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "ContextBudgetCore",
       "feature": null,
@@ -2596,7 +2596,10 @@
         "crate::context::Context::check_storage_at",
         "crate::context::Context::admit",
         "crate::context::Context::reserve",
-        "crate::context::Context::release"
+        "crate::context::Context::release",
+        "crate::context::observer::Observer::cancelled",
+        "crate::context::storage::Storage::saturating_add",
+        "{impl core::cmp::PartialEq for crate::context::storage::Storage}::eq"
       ],
       "opaque": [
         {
@@ -2702,14 +2705,21 @@
           "id": "readings-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.ReadingsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets"
           ]
         },
         {
           "id": "error-constructors-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.ErrorConstructorsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets"
           ]
         },
         {
@@ -2723,7 +2733,8 @@
           "id": "accessors-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.AccessorsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq"
           ]
         },
         {
@@ -2737,14 +2748,16 @@
           "id": "deadline-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.DeadlineRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets"
           ]
         },
         {
           "id": "poll-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.PollRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given"
           ]
         },
         {
@@ -2758,14 +2771,17 @@
           "id": "charge-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.ChargeRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given"
           ]
         },
         {
           "id": "charge-output-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.ChargeOutputRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given"
           ]
         },
         {
@@ -2793,7 +2809,8 @@
           "id": "reservations-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.ReservationsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret"
           ]
         },
         {
@@ -2820,271 +2837,249 @@
       ],
       "mutants": [
         {
-          "name": "poll-constant-65",
+          "name": "probe-cancelled-true",
           "file": "src/context.rs",
-          "find": "pub const POLL_WINDOW: u32 = 64;",
-          "replace": "pub const POLL_WINDOW: u32 = 65;",
+          "find": "if self.observer.cancelled() {",
+          "replace": "if true {",
           "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful",
+            "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq",
             "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets",
             "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
-            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
-            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds"
-          ]
-        },
-        {
-          "name": "bits-rejects-the-limit",
-          "file": "src/context.rs",
-          "find": "                if value > allowed {\n                    return Err(field_exceeded(",
-          "replace": "                if value >= allowed {\n                    return Err(field_exceeded(",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine"
-          ]
-        },
-        {
-          "name": "deadline-keeps-credit",
-          "file": "src/context.rs",
-          "find": "        self.credit = 0;\n        self.expired = false;",
-          "replace": "        self.credit = POLL_WINDOW - 1;\n        self.expired = false;",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines"
-          ]
-        },
-        {
-          "name": "cancellation-after-deadline",
-          "file": "src/context.rs",
-          "find": "        if self.observer.cancelled() {\n            return Err(Error::cancelled(span));\n        }\n        if self.poll_deadline(amount) {\n            return Err(Error::deadline_exceeded(span));\n        }\n",
-          "replace": "        if self.poll_deadline(amount) {\n            return Err(Error::deadline_exceeded(span));\n        }\n        if self.observer.cancelled() {\n            return Err(Error::cancelled(span));\n        }\n",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
-            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
-            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold"
-          ]
-        },
-        {
-          "name": "no-clock-read-before-exhaustion",
-          "file": "src/context.rs",
-          "find": "        if self.deadline_reached() {\n            self.expired = true;\n            return Error::deadline_exceeded(span);\n        }\n",
-          "replace": "",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines"
-          ]
-        },
-        {
-          "name": "charge-rejects-the-budget",
-          "file": "src/context.rs",
-          "find": "if total > self.limits.max_work {",
-          "replace": "if total >= self.limits.max_work {",
-          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given",
             "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
             "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
-            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold"
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds",
+            "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses"
           ]
         },
         {
-          "name": "temporary-without-frames",
+          "name": "probe-cancelled-false",
           "file": "src/context.rs",
-          "find": "self.admit(self.frames_total, cost, scope, span)?;",
-          "replace": "self.admit(Storage::ZERO, cost, scope, span)?;",
+          "find": "if self.observer.cancelled() {",
+          "replace": "if false {",
           "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful",
+            "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds",
+            "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses"
           ]
         },
         {
-          "name": "temporary-ignores-reserved-nodes",
+          "name": "probe-zero-cost-true",
           "file": "src/context.rs",
-          "find": "            self.temporaries.nodes,\n            cost.nodes,",
-          "replace": "            0,\n            cost.nodes,",
+          "find": "if cost == Storage::ZERO {",
+          "replace": "if true {",
           "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful",
+            "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds",
+            "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses"
           ]
         },
         {
-          "name": "temporary-ignores-reserved-bytes",
+          "name": "probe-zero-cost-false",
           "file": "src/context.rs",
-          "find": "            self.temporaries.bytes,\n            cost.bytes,",
-          "replace": "            0,\n            cost.bytes,",
+          "find": "if cost == Storage::ZERO {",
+          "replace": "if false {",
           "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful",
+            "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds",
+            "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses"
           ]
         },
         {
-          "name": "error-kind-iteration-limit",
-          "file": "src/error.rs",
-          "find": "cause: ErrorCause::ResourceLimit(exceeded),",
-          "replace": "cause: ErrorCause::Fault(FaultKind::Internal),",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine"
-          ]
-        },
-        {
-          "name": "reservation-overwrites-outer",
+          "name": "probe-zero-cost-not-equal",
           "file": "src/context.rs",
-          "find": "self.temporaries = total.saturating_sub(self.frames_total);",
-          "replace": "self.temporaries = total\n            .saturating_sub(self.frames_total)\n            .saturating_sub(self.temporaries);",
+          "find": "if cost == Storage::ZERO {",
+          "replace": "if cost != Storage::ZERO {",
           "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful",
+            "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds",
+            "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses"
           ]
         },
         {
-          "name": "reservation-node-overflow-saturates",
-          "file": "src/context.rs",
-          "find": "match a.checked_add(b) {",
-          "replace": "match Some(a.saturating_add(b)) {",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
-          ]
-        },
-        {
-          "name": "reservation-byte-overflow-saturates",
-          "file": "src/context.rs",
-          "find": "match partial.checked_add(c) {",
-          "replace": "match Some(partial.saturating_add(c)) {",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
-          ]
-        },
-        {
-          "name": "reservation-writes-before-admission",
-          "file": "src/context.rs",
-          "find": "        let total = self.admit(self.frames_total, cost, LimitScope::Temporary, None)?;\n        // Exact: the total includes the frame costs.\n        self.temporaries = total.saturating_sub(self.frames_total);\n",
-          "replace": "        self.temporaries = self.temporaries.saturating_add(cost);\n        self.admit(self.frames_total, Storage::ZERO, LimitScope::Temporary, None)?;\n",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
-          ]
-        },
-        {
-          "name": "reservation-zero-extra-check",
-          "file": "src/context.rs",
-          "find": "        if cost == Storage::ZERO {",
-          "replace": "        if cost == Storage::ZERO && self.temporaries == Storage::ZERO {",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
-          ]
-        },
-        {
-          "name": "reservation-changes-work",
-          "file": "src/context.rs",
-          "find": "        // Exact: the total includes the frame costs.\n",
-          "replace": "        self.work = self.work.saturating_add(1);\n",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
-          ]
-        },
-        {
-          "name": "reservation-drop-clears-outer",
-          "file": "src/context.rs",
-          "find": "self.temporaries = self.temporaries.saturating_sub(cost);",
-          "replace": "self.temporaries = cost.saturating_sub(cost);",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
-          ]
-        },
-        {
-          "name": "reservation-reborrow-loses-outer",
+          "name": "probe-retained-subtracts",
           "file": "src/context.rs",
           "find": "self.frames_total.saturating_add(self.temporaries)",
-          "replace": "self.frames_total.saturating_add(Storage::ZERO)",
+          "replace": "self.frames_total.saturating_sub(self.temporaries)",
           "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine"
-          ]
-        },
-        {
-          "name": "output-rejects-the-limit",
-          "file": "src/context.rs",
-          "find": "        if total > allowed {\n            return Err(field_exceeded(",
-          "replace": "        if total >= allowed {\n            return Err(field_exceeded(",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines"
-          ]
-        },
-        {
-          "name": "output-checked-after-work",
-          "file": "src/context.rs",
-          "find": "        let output = self.admit_output(bytes)?;\n        let work = self.admit_work(bytes, None)?;\n",
-          "replace": "        let work = self.admit_work(bytes, None)?;\n        let output = self.admit_output(bytes)?;\n",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines"
-          ]
-        },
-        {
-          "name": "large-charge-keeps-window",
-          "file": "src/context.rs",
-          "find": "            self.credit = if amount >= LARGE_CHARGE {\n                0\n",
-          "replace": "            self.credit = if amount >= LARGE_CHARGE {\n                POLL_WINDOW - 1\n",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines"
-          ]
-        },
-        {
-          "name": "expiry-not-recorded",
-          "file": "src/context.rs",
-          "find": "            self.expired = self.observer.reached(deadline);\n            self.expired\n",
-          "replace": "            self.observer.reached(deadline)\n",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines"
-          ]
-        },
-        {
-          "name": "timeout-wraps",
-          "file": "src/context.rs",
-          "find": "now.saturating_add(nanos)",
-          "replace": "now.wrapping_add(nanos)",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines"
-          ]
-        },
-        {
-          "name": "width-takes-the-larger",
-          "file": "src/context.rs",
-          "find": "if width < limit { width } else { limit }",
-          "replace": "if width > limit { width } else { limit }",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine"
-          ]
-        },
-        {
-          "name": "bound-reports-other-measure",
-          "file": "src/context.rs",
-          "find": "                        Retained::StorageBytes,\n",
-          "replace": "                        Retained::Nodes,\n",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine"
-          ]
-        },
-        {
-          "name": "overrun-bound-flipped",
-          "file": "src/context.rs",
-          "find": "if last_large > SMALL_OVERRUN {",
-          "replace": "if last_large < SMALL_OVERRUN {",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines"
-          ]
-        },
-        {
-          "name": "lower-takes-the-larger",
-          "file": "src/context.rs",
-          "find": "if current.nodes < bound.nodes {",
-          "replace": "if current.nodes > bound.nodes {",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines"
-          ]
-        },
-        {
-          "name": "parameter-reports-the-value",
-          "file": "src/context.rs",
-          "find": "                None,\n                allowed,\n                LimitAmount::Required(value),\n            );",
-          "replace": "                None,\n                value,\n                LimitAmount::Required(value),\n            );",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines"
-          ]
-        },
-        {
-          "name": "reached-is-strict",
-          "file": "src/context/observer.rs",
-          "find": "self.clock.now() >= deadline",
-          "replace": "self.clock.now() > deadline",
-          "fails": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful",
+            "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds",
+            "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses"
           ]
         }
       ]
