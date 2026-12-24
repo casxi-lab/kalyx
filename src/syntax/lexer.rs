@@ -21,9 +21,15 @@
 //! Which characters start a token depends on the [`LexMode`] of the start
 //! symbol: the colon is a token of assumption scopes and of literals, and the
 //! brackets `[ ] { }`, `:=`, `;` and the string literals of the [`string`]
-//! module are tokens of literals alone.
+//! module are tokens of literals, user functions and programs alone.
 //!
 //! [`string`]: super::string
+//!
+//! After the word `run` that starts a command, [`command_name`] reads the name
+//! of the command, such as `iter-range`, as one token. Nowhere else is a `-`
+//! part of a name. Whether a call form or a command starts at a word is
+//! decided by [`call_follows`], which looks at the bytes after the word, reads
+//! no token and charges nothing.
 //!
 //! Every other character starts no token and is a syntax error with the span
 //! of the whole character. Each token charges one work unit per byte that it
@@ -45,7 +51,8 @@ pub(super) enum LexMode {
     /// The tokens of `Core` and `:`, for assumption scopes.
     Scope,
     /// The tokens of `Core`, `[`, `]`, `{`, `}`, `:`, `:=`, `;` and string
-    /// literals, for collection and string literals.
+    /// literals, for collection and string literals, user functions, programs
+    /// and calls.
     Extended,
 }
 
@@ -104,6 +111,10 @@ pub(super) enum SyntaxTokenKind {
     Text,
     /// The end of the input, with an empty range at its end.
     End,
+    /// A `;`, `do` or `then` that ends the operand before it. The lexer reads
+    /// a [`SyntaxTokenKind::Semicolon`] or an identifier; the parser gives the
+    /// token this kind where the construct that holds the operand awaits it.
+    Stop,
 }
 
 /// A token: its kind and its range in the source.
@@ -144,6 +155,52 @@ pub(super) fn next_token(
     context.charge_at(charge, token.range.span())?;
     *position = token.range.end;
     Ok(token)
+}
+
+/// Reads the name of a command that follows byte `*position` of `source`, and
+/// moves `*position` to its end: a name, and after it every `-` that a letter,
+/// a digit or `_` follows, with those characters. The caller has asked
+/// [`call_follows`], so a name follows.
+///
+/// Charges one unit per byte from `*position` to the end of the name, as
+/// [`next_token`] does.
+///
+/// # Errors
+///
+/// The request failures of the charge, with the span of the name.
+pub(super) fn command_name(
+    source: &str,
+    position: &mut usize,
+    context: &mut Context,
+) -> Result<SyntaxToken> {
+    let bytes = source.as_bytes();
+    let start = skip_whitespace(bytes, *position);
+    let name = token(
+        SyntaxTokenKind::Identifier,
+        start,
+        command_name_end(bytes, start),
+    );
+    let read = name.range.end.saturating_sub(*position) as u64;
+    context.charge_at(read, name.range.span())?;
+    *position = name.range.end;
+    Ok(name)
+}
+
+/// Whether a name and a `(` after it follow byte `position` of `source`, with
+/// any whitespace before each, where the name is that of a function or, when
+/// `command` is set, that of a command. No function or command of that name
+/// need exist.
+pub(super) fn call_follows(source: &str, position: usize, command: bool) -> bool {
+    let bytes = source.as_bytes();
+    let start = skip_whitespace(bytes, position);
+    let end = if command {
+        command_name_end(bytes, start)
+    } else {
+        name_end(bytes, start)
+    };
+    end > start
+        && starts_name(bytes[start])
+        && matches!(bytes.get(skip_whitespace(bytes, end)), Some(b'('))
 }
 
 /// Whether `kind` is the end of the input.
@@ -298,6 +355,23 @@ fn name_end(bytes: &[u8], start: usize) -> usize {
         index += 1;
     }
     index
+}
+
+/// The end of the name of a command that starts at `start`.
+fn command_name_end(bytes: &[u8], start: usize) -> usize {
+    let mut index = start;
+    while index < bytes.len() && (continues_name(bytes[index]) || joins_names(bytes, index)) {
+        index += 1;
+    }
+    index
+}
+
+/// Whether the byte at `index` is a `-` that a letter, a digit or `_` follows.
+fn joins_names(bytes: &[u8], index: usize) -> bool {
+    match bytes.get(index.saturating_add(1)) {
+        Some(next) => bytes[index] == b'-' && continues_name(*next),
+        None => false,
+    }
 }
 
 /// Whether `byte` continues the run of a number literal: an ASCII letter,

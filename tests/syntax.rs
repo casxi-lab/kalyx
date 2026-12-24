@@ -1300,6 +1300,8 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         5,
     );
     assert_eq!(c.work_used(), 1);
+    // The `:` of `:=` starts no token here either, so it fails alone.
+    assert_fault(&condition_failure("x := 1"), FaultKind::Syntax, 2, 3);
 
     // `parse_binding`: positives and negatives.
     for (source, expected_name, expected_value) in [
