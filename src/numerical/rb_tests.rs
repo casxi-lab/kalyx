@@ -108,6 +108,20 @@ fn assert_structured_field(
 /// (c) cancelling at every charge point `1..=K` returns `Cancelled`;
 /// (d) `context.retained()` is unchanged after every failure and cancellation.
 fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
+    let budget = check_budget(label, &op);
+    check_cancellation(label, &op, &budget, 1..=budget.charges);
+}
+
+/// The budget that an operation needs, as [`check_budget`] measures it.
+struct Budget {
+    /// The number of charge points, `K`.
+    charges: u64,
+    /// The exact work, nodes and storage bytes.
+    limits: Limits,
+}
+
+/// Parts (a) and (b) of [`check_rb`], with (d) for their runs.
+fn check_budget(label: &str, op: &impl Fn(&mut Context) -> Result<()>) -> Budget {
     // 1. Measure work W and total charge points K under ample limits.
     let probe = CountingProbe::never();
     let mut measure = observed_ctx(Limits::new().with_max_work(50_000_000), &probe);
@@ -253,10 +267,24 @@ fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
         ctx.release(held);
     }
 
-    // (c) & (d) Cancel at every single charge step 1..=K.
-    for step in 1..=charges {
+    Budget {
+        charges,
+        limits: exact_limits,
+    }
+}
+
+/// Parts (c) and (d) of [`check_rb`]: cancels once at each charge point of
+/// `steps`.
+fn check_cancellation(
+    label: &str,
+    op: &impl Fn(&mut Context) -> Result<()>,
+    budget: &Budget,
+    steps: impl Iterator<Item = u64>,
+) {
+    let charges = budget.charges;
+    for step in steps {
         let probe = CountingProbe::after(step - 1);
-        let mut ctx = observed_ctx(exact_limits, &probe);
+        let mut ctx = observed_ctx(budget.limits, &probe);
         let held = ctx.reserve(CALLER_RESERVED).unwrap();
         let err = op(&mut ctx).unwrap_err();
         assert_eq!(
@@ -337,17 +365,53 @@ fn rb_07_real_ball_enclose_sin() {
     });
 }
 
-#[test]
-fn rb_08_complex_ball_power() {
+/// Splits the cancellation of `ComplexBall::power` at every charge point,
+/// which takes far longer than the other tests here, into tests that can run
+/// at once: `$part` is the index of a test among them.
+macro_rules! power_tests {
+    ($($name:ident = $part:literal,)*) => {
+        /// The index of every part.
+        const POWER_PARTS: &[usize] = &[$($part),*];
+
+        $(
+        #[test]
+        fn $name() {
+            check_power($part);
+        }
+        )*
+    };
+}
+
+power_tests! {
+    rb_08_complex_ball_power_1 = 0,
+    rb_08_complex_ball_power_2 = 1,
+    rb_08_complex_ball_power_3 = 2,
+    rb_08_complex_ball_power_4 = 3,
+}
+
+/// The charge points of `1..=charges` at which `part` cancels. The parts take
+/// turns, since a run that is cancelled later takes longer.
+fn power_steps(part: usize, charges: u64) -> impl Iterator<Item = u64> {
+    (1..=charges).skip(part).step_by(POWER_PARTS.len())
+}
+
+/// [`check_rb`] on `ComplexBall::power`, cancelling at the charge points of
+/// `part`.
+fn check_power(part: usize) {
     let base = complex_ball((q(2, 1), q(2, 1)), (q(1, 1), q(1, 1)), 32);
     let exp = complex_ball((q(1, 2), q(1, 2)), (q(1, 3), q(1, 3)), 32);
-    check_rb(
-        "ComplexBall::power([2]+[1]i, [1/2]+[1/3]i, 32, 64)",
-        |ctx| {
-            assert!(base.power(&exp, 32, 64, ctx)?.is_value());
-            Ok(())
-        },
-    );
+    let label = "ComplexBall::power([2]+[1]i, [1/2]+[1/3]i, 32, 64)";
+    let op = |ctx: &mut Context| -> Result<()> {
+        assert!(base.power(&exp, 32, 64, ctx)?.is_value());
+        Ok(())
+    };
+    let budget = check_budget(label, &op);
+    // Together the parts cancel exactly once at each charge point `1..=K`.
+    let steps = |&part: &usize| power_steps(part, budget.charges);
+    let mut every = Vec::from_iter(POWER_PARTS.iter().flat_map(steps));
+    every.sort_unstable();
+    assert_eq!(every, Vec::from_iter(1..=budget.charges), "{label}");
+    check_cancellation(label, &op, &budget, power_steps(part, budget.charges));
 }
 
 /// The work of two kernels, not taken from a run: it is computed from the
