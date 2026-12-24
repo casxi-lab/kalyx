@@ -59,7 +59,7 @@ def Ball.enclose (s : Ball) (t : Rat) (ht : 0 <= t) (r : Remainder) : Ball :=
 
 /-- Stop threshold `2 ^ (-(bits) - 4)` of a series at working precision `bits`. -/
 def threshold (bits : Nat) : Rat :=
-  (2 : Rat) ^ (-(bits : Int) - 4)
+  (2 : Rat) ^ (-(bits : Int) - 3)
 
 /-- Stop rule (`small` in `src/numerical/summer.rs`): holds when the tail
 bound `q` is at most `threshold bits` (inclusive `<=`, not strict `<`). -/
