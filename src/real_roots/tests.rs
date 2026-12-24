@@ -506,6 +506,20 @@ fn isolating_rectangles_and_their_cost_do_not_depend_on_the_integer_limit() {
 }
 
 #[test]
+fn the_squarings_of_a_base_over_512_bits_are_not_charged() {
+    use super::complex::test_support::eighth_power_work;
+
+    for (shift, work) in [(1, 3), (15, 3), (16, 3), (511, 3), (512, 0), (4095, 0)] {
+        let base = Integer::from(1_i64).shl_bits(shift);
+        for limit in [base.bits(), 4096] {
+            let context = &mut ctx(Limits::new().with_max_integer_bits(limit));
+            let charged = eighth_power_work(&base, context).unwrap();
+            assert_eq!(charged, work, "2^{shift}, limit {limit}");
+        }
+    }
+}
+
+#[test]
 fn the_separation_of_equal_real_parts_does_not_depend_on_the_integer_limit() {
     use super::complex::isolate_complex_roots;
     use super::complex::test_support::equal_real_part_bits;

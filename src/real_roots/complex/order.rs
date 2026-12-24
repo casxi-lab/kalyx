@@ -462,6 +462,12 @@ pub(super) fn delta_re_bit_threshold(
         .ok_or_else(|| internal("equal-real-part separation bit threshold overflow"))
 }
 
+/// The bits of the longest base for which [`eighth_power_bits`] charges its
+/// squarings. Release 0.2 built $S^8$ when it had at most `max_integer_bits`
+/// bits, 4,096 by default, and charged nothing for a longer base. A charge for
+/// it would take away results that release 0.2 gives under the default limits.
+const CHARGED_BASE_BITS: u64 = 512;
+
 /// An upper bound on the bits of $S^8$ for a positive `s`, which gives
 /// $\log_2 S$ to an eighth of a bit without building the power, so it depends on
 /// `s` alone and on no limit. It comes from the 16 leading bits of `s`, rounded
@@ -469,16 +475,19 @@ pub(super) fn delta_re_bit_threshold(
 /// times the bits of `s`.
 ///
 /// Splitting `s` is linear in its bits, which the products that gave it were
-/// charged for.
-fn eighth_power_bits(s: &Integer, context: &mut Context) -> Result<u64> {
+/// charged for. The three squarings are charged up to [`CHARGED_BASE_BITS`].
+pub(super) fn eighth_power_bits(s: &Integer, context: &mut Context) -> Result<u64> {
     let overflow = || internal("equal-real-part separation bit threshold overflow");
     let shift = s.bits().saturating_sub(16);
     let unit = Integer::from(1_i64).shl_bits(usize::try_from(shift).map_err(|_| overflow())?);
     let (head, rest) = s.div_rem_rounded(&unit)?;
     let inexact = u128::from(!rest.is_zero());
     let mut power = u128::from(head.magnitude_u64().ok_or_else(overflow)?) + inexact;
+    let charged = s.bits() <= CHARGED_BASE_BITS;
     for _ in 0..3 {
-        context.charge(1)?;
+        if charged {
+            context.charge(1)?;
+        }
         // At most $2^{128}$, and that only when `s` is not exact.
         power = power.saturating_mul(power);
     }

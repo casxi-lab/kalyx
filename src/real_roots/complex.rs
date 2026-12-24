@@ -1052,10 +1052,11 @@ fn sort_complex_values(values: &mut [ComplexAlgebraic], context: &mut Context) -
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::coefficient::Rationals;
+    use crate::number::Integer;
     use crate::polynomial::Polynomial;
     use crate::{Context, Result};
 
-    use super::order::delta_re_bit_threshold;
+    use super::order::{delta_re_bit_threshold, eighth_power_bits};
     use super::projection;
     use super::{ComplexAlgebraic, ComplexAlgebraicRepr, to_primitive_integer_poly};
 
@@ -1070,6 +1071,13 @@ pub(crate) mod test_support {
         let left = to_primitive_integer_poly(left, context)?;
         let right = to_primitive_integer_poly(right, context)?;
         delta_re_bit_threshold(&left, &right, left_is_real, context)
+    }
+
+    /// The work that the bound on the eighth power of `base` charges.
+    pub(crate) fn eighth_power_work(base: &Integer, context: &mut Context) -> Result<u64> {
+        let before = context.work_used();
+        eighth_power_bits(base, context)?;
+        Ok(context.work_used() - before)
     }
 
     pub(crate) fn is_nonreal_single_minpoly_repr(value: &ComplexAlgebraic) -> bool {

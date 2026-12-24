@@ -15987,3 +15987,35 @@ fn approx_six_representative_resource_boundary_inputs() {
         .join()
         .expect("approx RB 2 MiB stack thread panicked");
 }
+
+#[test]
+fn results_of_release_0_2_at_the_edge_of_the_default_limits_stay() {
+    // The remainder has 8,161 nodes, and the ring 51 variables.
+    let names: Vec<String> = (0..51).map(|index| format!("x{index}")).collect();
+    let square = Request::new("mdiv", "", &format!("({} + 1)^2", names.join("+")))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    // The quotients have 67 times the bytes of 1,000 names, as constants do.
+    let names: Vec<String> = (0..1000).map(|index| format!("x{index}")).collect();
+    let mut powers: Vec<String> = (1..67).rev().map(|power| format!("x0^{power}")).collect();
+    powers.push("1".to_owned());
+    let constants = Request::new("mdiv", "", &powers.join("+"))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    let constants = powers.iter().fold(constants, |request, power| {
+        request.with_operand("divisor", power)
+    });
+    let mut requests = vec![square, constants];
+    // The base of the separation of equal real parts has over 512 bits.
+    for input in [
+        "(x^2-2)^2*((2^510+12)*x^2+1)",
+        "(x^2-3)^2*((2^511+25)*x^2+1)",
+    ] {
+        requests.push(Request::new("complex-roots", "x", input));
+    }
+    for (index, request) in requests.iter().enumerate() {
+        let (outcome, mut c) = run(request, Limits::new());
+        assert!(outcome.result().is_ok(), "{index}: {:?}", outcome.result());
+        assert!(serialize(&outcome, &mut c).is_ok(), "{index}");
+    }
+}
