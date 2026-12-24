@@ -139,11 +139,22 @@ def treesOf {A : Type} (integerOf : number.Integer -> Int) (trees : List (CodeTr
 /-! ## Calls -/
 
 /-- Which contexts and errors of a specification with contexts `S` and errors `E`
+the contexts `C` and errors `X` stand for. `seen e c x` says it of an error `e`
+together with the context `c` after the failure.
+
+In every use `C` and `X` are the types `Ctx` and `Err` of the code, which `Reading`
+puts in. They are parameters here because Lean adds theorems of its own to a
+structure, for instance that equal values have equal fields, and a theorem outside
+the proofs may rest on the three standard axioms alone. With `Ctx` in the fields,
+these theorems would rest on the declared type `Observer` inside `Ctx` as well. -/
+structure ReadingOf (C X S E : Type) where
+  sees : C -> S -> Prop
+  seen : X -> C -> E -> Prop
+
+/-- Which contexts and errors of a specification with contexts `S` and errors `E`
 the ones of the code stand for. `seen e c x` says it of an error `e` together with
 the context `c` after the failure. -/
-structure Reading (S E : Type) where
-  sees : Ctx -> S -> Prop
-  seen : Err -> Ctx -> E -> Prop
+abbrev Reading (S E : Type) := ReadingOf Ctx Err S E
 
 /-- The strongest reading: the context itself, and as the error of the
 specification the error of the code together with the context after it. -/
