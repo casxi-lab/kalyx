@@ -143,7 +143,7 @@ held and counted, and changes nothing that the parser reads. The methods take
 no context, so they charge nothing and check no limit, and a caller bounds the
 table that it makes. The type implements `Clone`, `Debug`, `Default`,
 `PartialEq` and `Eq`: two tables are equal when they hold the same names with
-the same numbers. No public function takes a table yet.
+the same numbers. No public function reads an input with a table yet.
 
 Nothing else of the component is public: the tokens, the syntax trees, the list
 of the commands and the stages are private or crate-internal, so internal
@@ -342,9 +342,10 @@ place.
 
   In [programs and user functions](#programs-and-user-functions), these tokens
   open a level as well: the `{` of a block, the `(` of a call form or a
-  command, and the `=` of a `let` or of an immediate function, as every binding
-  `=` does. So one level deeper than what holds them are the statements of a
-  block, the arguments of a call form, the operands of a command, the value of
+  command, that of a call `f(a, b)` of a user function, as of every call, and
+  the `=` of a `let` or of an immediate function, as every binding `=` does. So
+  one level deeper than what holds them are the statements of a block, the
+  arguments of a call form or a call, the operands of a command, the value of
   a `let` and the expression of an immediate function. Each `;` resets the
   level to that of the statements, and each `,` to that of the arguments.
   Nothing else that programs add opens a level: a statement, the value of a
@@ -661,14 +662,15 @@ there. Where two rules apply to the same text, reading order decides:
   fails with `Unsupported` at `eval` and `{ call sin(1) }` with `Syntax` at
   `sin`, not at their `(`.
 - An identifier in value position first reads the token after it to detect a
-  call, and only then checks its call head or completes its leaf node: `x(`
-  fails with `Syntax` at `x` even under `max_nodes` 0, `pi(x)` fails with
-  `Syntax` at `pi`, `x$` under `max_nodes` 0 fails with `Syntax` at `$`,
-  while `1$` under `max_nodes` 0 fails with `max_nodes` at `1`.
+  call, and only then checks its call head or completes its leaf node: `x(`,
+  where `x` is no user function, fails with `Syntax` at `x` even under
+  `max_nodes` 0, `pi(x)` fails with `Syntax` at `pi`, `x$` under `max_nodes` 0
+  fails with `Syntax` at `$`, while `1$` under `max_nodes` 0 fails with
+  `max_nodes` at `1`.
 - In condition position, two-token lookahead decides before building:
   `true == x` parses `true` as a truth literal and fails with `Syntax` at
-  `==`; `is_foo(x)` fails with `Syntax` at `is_foo`; `not == 1` parses `not`
-  as a symbol on the left of a comparison.
+  `==`; `is_foo(x)` fails with `Syntax` at `is_foo`, unless that is a user
+  function; `not == 1` parses `not` as a symbol on the left of a comparison.
 - A token that starts an operand right after a complete operand fails at
   once with `Syntax` and the span of that token: `1 pi`, `1 f(x)` and `1 2x`
   fail at `pi`, `f` and `2x`. So do `=`, `:`, `:=` and `;`, which neither
@@ -1377,7 +1379,8 @@ Because canonical text display always formats lists using the constructor form
 conflict-free additive paths remain open for release 0.4:
 
 1. Explicit constructor heads `matrix(...)`, `vector(...)`, and `zeros(...)`
-   (all rejected as unknown call heads in release 0.3).
+   (all rejected as unknown call heads in release 0.3, unless user functions
+   have these names).
 2. Dedicated start symbols `matrix_input` and `vector_input` (following
    `set_input`, `field_input`, and `element_input`).
 3. Row-semicolon brackets `[a, b; c, d]` (since `;` is rejected inside `[...]`
@@ -1674,10 +1677,10 @@ stack that does not grow with its nesting.
 
 Registered functions (queried from the function registry), the special forms
 `piecewise`, `derivative` and `substitute`, and the algebraic literals
-`root(p, k)` and `croot(p, k)` parse in value position (and on the left of a
-comparison in condition position), while bare `root` and `croot` remain
-ordinary symbols; condition
-connectives and predicates parse in condition position; unknown call heads fail
+`root(p, k)` and `croot(p, k)` parse in value position (and in condition
+position, on the left of a comparison or, after `if`, as a value), while bare
+`root` and `croot` remain ordinary symbols; condition connectives and
+predicates parse in condition position; unknown call heads fail
 with `Syntax` at the head name alone; `pi` and `i` parse as named constants,
 `undefined` fails with `OutsideDomain` if evaluated, and using any of the three
 in a symbol-name slot fails with `Unsupported`; command words are ordinary

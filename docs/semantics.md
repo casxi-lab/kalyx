@@ -179,7 +179,10 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   bare identifier such as `not == 1` or `defined + 1 >= 0` starting the
   left-hand side of a comparison. In a literal and in a value of a program,
   `true` and `false` are truth values, so after `if`, `(true) == x` compares a
-  truth value with `x`.
+  truth value with `x`. After `if`, a value may also stand in place of a
+  condition: a call form, a command, or, when `then` follows it, what would be
+  the left-hand side of a comparison, as in `if sin(x) then`. The `if` decides
+  on that value.
 
 ### Lexical rules
 
@@ -245,10 +248,11 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   accepted condition heads are `not` (arity 1), `and` and `or` (arity at least
   2), `defined` (arity 1), and `is_<property>` (arity 1, where `<property>` is
   one of the nine lowercase property names of `kalyx::assumptions::Property`),
-  while a value call head begins the left-hand side of a comparison. Two more
-  sorts of names are accepted heads: in `literal_input` and in the values and
-  conditions of programs, the constructors `list`, `tuple`, `record` and `map`;
-  and a user function, where the reader takes a `UserCallTable`, as those of
+  while a value call head begins the left-hand side of a comparison or, after
+  `if`, a value on which the `if` decides. Two more sorts of names are accepted
+  heads: in `literal_input` and in the values and conditions of programs, the
+  constructors `list`, `tuple`, `record` and `map`; and a user function, where
+  the reader takes a `UserCallTable`, as those of
   [user functions, programs and calls](#extended-scope-masks-literals-strings-and-programs)
   do, the table holds the name, the name is not built in, and no local name
   hides it. Any other call head fails with `Syntax` and the span of the head
@@ -262,9 +266,9 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   eight interval constructors `Icc`, `Ico`, `Ioc`, `Ioo` (arity 2) and `Ici`,
   `Iic`, `Ioi`, `Iio` (arity 1), whose arguments are `expression`s evaluated
   to exact real algebraic numbers. In value position (`input` and embedded
-  expressions), all ten names — along with `inf` and `empty` — remain
-  ordinary symbols, and calling any of them in value position fails with
-  `Syntax` at the head name alone.
+  expressions), all ten names — along with `inf` and `empty` — remain ordinary
+  symbols, and calling any of them in value position fails with `Syntax` at the
+  head name alone, unless it is a user function that **Calls** accepts.
 - **Number fields and field elements.** In `field_input`, the sole top-level
   head is `field` (arity 2: a univariate irreducible rational polynomial
   expression `p` in one local variable and a 0-based canonical complex
@@ -273,7 +277,8 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   `expression` in the local generator `a`; any free symbol other than `a` in
   the canonical term of `e` fails with `UnknownSymbol`). In value position (`input` and embedded expressions), both
   `field` and `field_element` remain ordinary symbols, and calling either of
-  them in value position fails with `Syntax` at the head name alone.
+  them in value position fails with `Syntax` at the head name alone, unless it
+  is a user function that **Calls** accepts.
 
 ### What the grammar does not contain
 
@@ -294,15 +299,16 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   operation that a request gives apart from its input, before it gives the
   input to `parse`. Inside an expression, a word such as `eval`, `expand` or
   `diff` is an ordinary symbol, and `diff(x)` fails as an unknown call head
-  with `Syntax` at `diff`. At the start of a value of a program, the word `run`
-  starts a command, which names one of the
+  with `Syntax` at `diff`, unless `diff` is a user function that the input may
+  call. At the start of a value of a program, `run` is a word when the name of
+  a command and a `(` follow it, and starts a command, which names one of the
   [commands that a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
 - **Other notation.** Unary plus, `**`, parenthesized conditions such as
   `(x > 0)`, chained comparisons such as `0 < x < 1`, bare `!`, `:` outside
-  `scope_input`, `literal_input` and programs, brackets outside `literal_input`
-  and programs, bracket interval notation such as `[0, 1)`, bare `inf` or
-  `empty` in `set_input`, and operators outside ASCII are not part of the
-  grammar and are syntax errors.
+  `scope_input`, `literal_input`, programs, user functions and call forms,
+  brackets outside the last four of these, bracket interval notation such as
+  `[0, 1)`, bare `inf` or `empty` in `set_input`, and operators outside ASCII
+  are not part of the grammar and are syntax errors.
 
 ### Release 0.3 grammar extensions
 
@@ -454,7 +460,7 @@ symbol; none is reserved globally in `input`:
 | `call`, `run` | Ordinary symbol | Same as above | Same as `input` | Keyword only at the start of a value of a program, when a name (after `run`, the name of a command) and a `(` follow, and `call` at the start of `call_input`; ordinary symbol in `literal_input` | Ordinary name |
 | `let`, `for`, `return`, `if` | Ordinary symbol | Same as above | Same as `input` | Keyword only at the start of a statement, whatever follows | Ordinary name |
 | `in`, `do`, `then`, `else` | Ordinary symbol | Same as above | Same as `input` | Keyword only where a `for` awaits its `in` or `do`, or an `if` its `then` or `else` | Ordinary name |
-| `reals`, `union`, `Icc`..`Iio`, `field`, `field_element` | Ordinary symbol | Valid only in their own start symbols | Same as `input` | Ordinary symbol (zero conflict with `union`) | Ordinary name |
+| `reals`, `union`, `Icc`..`Iio`, `field`, `field_element` | Ordinary symbol | Valid only in their own start symbols (unless in `UserCallTable`) | Same as `input` | Ordinary symbol (zero conflict with `union`) | Ordinary name |
 
 The body of an immediate function, after its `=`, is an `expression` of
 `input`, so the column of the value position of `input` holds there. After
@@ -605,17 +611,18 @@ ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
     symbols (`matrix_input`, `vector_input`), and row-semicolon brackets
     (`[a, b; c, d]`, since `;` is rejected inside `[...]` in release 0.3).
 - **Flat depth and node charging.** Containers (`[...]`, `(...)`, `{...}`,
-  `list(...)`, `tuple(...)`, `record(...)`, `map(...)`), blocks (`{...}`), call
-  forms and commands increment syntax depth by 1 on their opening delimiter and
-  reset to `container_level + 1` after each `,` or `;`, so a list of 1,000
-  numbers and a block of 1,000 statements `1` have syntax depth 2. As in a
-  binding, the `=` of a `let` and of an immediate function increments it as
-  well, so a block of 1,000 statements `let x = 1` has syntax depth 3. Every
-  syntax node checks `max_nodes` via `Storage::new(count, 0)` and charges 1
-  work unit; statements, function definitions, call forms, commands, calls of
-  user functions, parameters and the words of commands are nodes, and blocks
-  are none. The syntax contract states the full spans, the order of errors, and
-  positive and negative examples of every production, for
+  `list(...)`, `tuple(...)`, `record(...)`, `map(...)`), blocks (`{...}`),
+  calls of user functions, call forms and commands increment syntax depth by 1
+  on their opening delimiter and reset to `container_level + 1` after each `,`
+  or `;`, so a list of 1,000 numbers and a block of 1,000 statements `1` have
+  syntax depth 2. As in a binding, the `=` of a `let` and of an immediate
+  function increments it as well, so a block of 1,000 statements `let x = 1`
+  has syntax depth 3. Every syntax node checks `max_nodes` via
+  `Storage::new(count, 0)` and charges 1 work unit; statements, function
+  definitions, call forms, commands, calls of user functions, parameters and
+  the words of commands are nodes, and blocks are none. The syntax contract
+  states the full spans, the order of errors, and positive and negative
+  examples of every production, for
   [literals](components/syntax/contract.md#collection-and-string-literals), for
   [programs and user functions](components/syntax/contract.md#programs-and-user-functions)
   and for
