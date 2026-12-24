@@ -714,10 +714,10 @@ are planned for release 0.3, and so are the stages `map` and `filter` over
   sides, where `Never` is larger than every number; an element of the left side
   that waits for its partner still counts to the left side. When one side is
   `Unknown`, so is the forecast of the `zip`, unless the other side has no element
-  left. A `map` has the forecast of its source, and so has a `filter` whose source has
-  no element left or never ends; any other `filter` is `Unknown`. Apart from it no
-  stage is `Unknown` by itself. A forecast follows from the state of the stage and is
-  not a part of the stored form.
+  left. The planned `map` has the forecast of its source, and so has the planned
+  `filter` when its source has no element left or never ends; any other `filter` is
+  `Unknown`. Apart from it no stage is `Unknown` by itself. A forecast follows from the
+  state of the stage and is not a part of the stored form.
 - **Check of a forecast.** The elements can be collected in a list only when the
   list fits the limits beside what the request retains. It costs at least one node
   and eight bytes and one node for every element of an exact forecast. A
