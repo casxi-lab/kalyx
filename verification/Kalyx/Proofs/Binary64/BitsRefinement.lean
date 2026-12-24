@@ -16,6 +16,10 @@ code are the magnitude, the sign and the bounds of the specification. The tests
 `is_nan`, `is_infinite`, `is_finite`, `is_zero` and `sign_bit` return those of the
 specification, which the comparisons and the neighbours then use. Each theorem
 unfolds the functions it is about and follows their branches one at a time.
+
+Seven further theorems are public, each about one function of the code, so that each
+can be registered for its function: `sign_bit_eq`, `is_nan_eq`, `is_infinite_eq`,
+`is_finite_eq`, `is_zero_eq`, `negate_spec` and `less_spec`.
 -/
 
 namespace Kalyx.Proofs.Binary64.BitsRefinement
@@ -51,35 +55,41 @@ private theorem magnitude_val (a : Datum) :
 
 /-! ## Tests and the negation -/
 
-private theorem sign_bit_eq (a : Datum) :
+/-- `binary64.sign_bit` returns the sign bit of the pattern. -/
+public theorem sign_bit_eq (a : Datum) :
     binary64.sign_bit a = ok (signBit (bitsOf a)) := by
   unfold binary64.sign_bit
   simp only [lift, bind_ok]
   rw [and_top_ne_zero a.bits binary64.SIGN (by unfold binary64.SIGN; rfl)]
   rfl
 
-private theorem is_nan_eq (a : Datum) :
+/-- `binary64.is_nan` returns the test of the pattern for NaN. -/
+public theorem is_nan_eq (a : Datum) :
     binary64.is_nan a = ok (isNanBits (bitsOf a)) := by
   unfold binary64.is_nan isNanBits
   simp only [lift, bind_ok, gt_iff_lt, UScalar.lt_equiv, magnitude_val, infinity_val]
 
-private theorem is_infinite_eq (a : Datum) :
+/-- `binary64.is_infinite` returns the test of the pattern for an infinity. -/
+public theorem is_infinite_eq (a : Datum) :
     binary64.is_infinite a = ok (isInfiniteBits (bitsOf a)) := by
   unfold binary64.is_infinite isInfiniteBits
   simp only [lift, bind_ok, decide_eq_val, magnitude_val, infinity_val]
 
-private theorem is_finite_eq (a : Datum) :
+/-- `binary64.is_finite` returns the test of the pattern for a finite datum. -/
+public theorem is_finite_eq (a : Datum) :
     binary64.is_finite a = ok (isFiniteBits (bitsOf a)) := by
   unfold binary64.is_finite isFiniteBits
   simp only [lift, bind_ok, UScalar.lt_equiv, magnitude_val, infinity_val]
 
-private theorem is_zero_eq (a : Datum) :
+/-- `binary64.is_zero` returns the test of the pattern for a zero of either sign. -/
+public theorem is_zero_eq (a : Datum) :
     binary64.is_zero a = ok (isZeroBits (bitsOf a)) := by
   unfold binary64.is_zero isZeroBits
   simp only [lift, bind_ok, decide_eq_val, magnitude_val]
   rfl
 
-private theorem negate_spec (a : Datum) :
+/-- `binary64.negate` returns the pattern with its sign bit flipped. -/
+public theorem negate_spec (a : Datum) :
     spec (binary64.negate a) fun r => bitsOf r = negateBits (bitsOf a) := by
   unfold binary64.negate negateBits
   simp only [lift, bind_ok, spec_ok, bitsOf, UScalar.bv_xor]
@@ -152,7 +162,8 @@ public theorem bitOperationsRefine : BitOperationsRefine := by
 
 /-! ## Comparisons -/
 
-private theorem less_spec (a b : Datum) :
+/-- `binary64.less` returns the comparison of the two patterns. -/
+public theorem less_spec (a b : Datum) :
     spec (binary64.less a b) fun r => r = lessBits (bitsOf a) (bitsOf b) := by
   unfold binary64.less lessBits
   simp only [is_nan_eq, sign_bit_eq, lift, bind_ok]
