@@ -4,7 +4,7 @@
 //! built-in names, the names that hide functions of the table, the commands
 //! that a program may run, and the levels, the nodes and the charges.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
 use super::literal_tests::{cancelled_after, node_text, place};
@@ -1311,6 +1311,137 @@ fn a_word_out_of_place_fails_at_the_token_that_does_not_fit() {
     check_refused(&OUT_OF_PLACE);
 }
 
+// The literals that an immediate body does not read are read again after it.
+#[test]
+fn a_statement_after_an_immediate_function_reads_literals() {
+    check_read(&[
+        (
+            Program,
+            NONE,
+            "{ fn g(x) = x; [1] }",
+            "block 0..20 [fn g(x) 2..13 = [symbol x 12..13], value 15..18 [list 15..18 [number 1 16..17]]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ fn g(x) = x; true }",
+            "block 0..21 [fn g(x) 2..13 = [symbol x 12..13], value 15..19 [truth true 15..19]]",
+        ),
+    ]);
+}
+
+// A call form and a command are values of a program wherever one is read.
+#[test]
+fn a_let_and_a_loop_take_a_call_form_or_a_command() {
+    check_read(&[
+        (
+            Program,
+            NONE,
+            "{ let a = call f(1); a }",
+            "block 0..24 [let a 2..19 [call form f 10..19 [number 1 17..18]], value 21..22 [symbol a 21..22]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ let n = run col-len(s); n }",
+            "block 0..29 [let n 2..24 [run col-len 10..24 [symbol s 22..23]], value 26..27 [symbol n 26..27]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ for x in run iter-range(0, 3) do { x } }",
+            "block 0..42 [for x 2..40 [run iter-range 11..31 [number 0 26..27, number 3 29..30], block 35..40 [value 37..38 [symbol x 37..38]]]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ for x in call f(1) do { x } }",
+            "block 0..31 [for x 2..29 [call form f 11..20 [number 1 18..19], block 24..29 [value 26..27 [symbol x 26..27]]]]",
+        ),
+    ]);
+}
+
+// Only the name of a function has to differ from the built-in names. A truth
+// value stays one whatever a `let` binds to its name, and `call` a word.
+#[test]
+fn a_let_and_a_loop_bind_built_in_names_and_words() {
+    check_read(&[
+        (
+            Program,
+            NONE,
+            "{ let sin = 1; sin }",
+            "block 0..20 [let sin 2..13 [number 1 12..13], value 15..18 [symbol sin 15..18]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ for list in [1] do { list } }",
+            "block 0..31 [for list 2..29 [list 14..17 [number 1 15..16], block 21..29 [value 23..27 [symbol list 23..27]]]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ let true = 1; true }",
+            "block 0..22 [let true 2..14 [number 1 13..14], value 16..20 [truth true 16..20]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ let call = 1; call f(2) }",
+            "block 0..27 [let call 2..14 [number 1 13..14], value 16..25 [call form f 16..25 [number 2 23..24]]]",
+        ),
+    ]);
+}
+
+// The range of a statement holds the parentheses around its value, which are
+// no node.
+#[test]
+fn a_statement_holds_the_parentheses_of_its_value() {
+    check_read(&[
+        (
+            Program,
+            NONE,
+            "{ return (x) }",
+            "block 0..14 [return 2..12 [symbol x 10..11]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ (x); 1 }",
+            "block 0..10 [value 2..5 [symbol x 3..4], value 7..8 [number 1 7..8]]",
+        ),
+    ]);
+}
+
+#[test]
+fn the_right_side_of_a_comparison_may_be_a_truth_value() {
+    check_read(&[(
+        Program,
+        NONE,
+        "{ if x == true then { 1 } else { 2 } }",
+        "block 0..38 [if cond 2..36 [comparison 5..14 [symbol x 5..6, truth true 10..14], block 20..25 [value 22..23 [number 1 22..23]], block 31..36 [value 33..34 [number 2 33..34]]]]",
+    )]);
+}
+
+// A `do` or a `then` ends a value only where a `for` or an `if` awaits it.
+#[test]
+fn a_word_that_nothing_awaits_ends_no_statement() {
+    check_refused(&[
+        (Program, NONE, "{ 1 do 2 }", Syntax, 4, 6),
+        (Program, NONE, "{ let a = 1 then a }", Syntax, 12, 16),
+    ]);
+}
+
+// A `-` is part of the name of a command only before a letter, a digit or `_`.
+// Otherwise the name ends before it, no `(` follows, and `run` is a name.
+#[test]
+fn a_hyphen_joins_a_letter_or_a_digit_to_the_name_of_a_command() {
+    check_refused(&[
+        (Program, NONE, "{ run iter-(0) }", Syntax, 6, 10),
+        (Program, NONE, "{ run iter-2(0) }", Unsupported, 6, 12),
+    ]);
+}
+
 // A start symbol begins with its word, or its block, and ends with the input.
 // Every token that stands for an operand in a program stands for none in an
 // immediate body, where a bracket out of place is a syntax error as well.
@@ -1466,6 +1597,37 @@ fn every_other_name_may_be_that_of_a_function() {
     }
 }
 
+// After `call`, a reserved name is refused as in every place of a name, and any
+// other built-in name as that of no user function.
+#[test]
+fn a_call_form_takes_no_built_in_name() {
+    let mut refused = 0;
+    for (name, kind) in BUILT_IN {
+        let source = format!("{{ call {name}(1) }}");
+        let kind = match kind {
+            Unsupported => Unsupported,
+            _ => Syntax,
+        };
+        let expected = (ErrorKind::Fault(kind), 7, 7 + name.len());
+        let read = outcome(Program, &table(NONE), &source);
+        assert_eq!(read, Err(expected), "{source}");
+        refused += 1;
+    }
+    assert_eq!(refused, 38);
+}
+
+// A parameter differs from the function and from every parameter before it,
+// not only from its neighbour, and is no reserved name.
+#[test]
+fn a_parameter_has_a_name_of_its_own() {
+    check_refused(&[
+        (Function, NONE, "fn f(x, y, x) = 1", InvalidBinding, 11, 12),
+        (Function, NONE, "fn f(x, f) = 1", InvalidBinding, 8, 9),
+        (Function, NONE, "fn f(i) = 1", Unsupported, 5, 6),
+        (Function, NONE, "fn f(undefined) = 1", Unsupported, 5, 14),
+    ]);
+}
+
 // ---------------------------------------------------------------------------
 // The table of user functions
 
@@ -1576,6 +1738,14 @@ fn a_call_with_another_name_or_arity_is_refused() {
 }
 
 #[test]
+fn a_call_without_arguments_needs_a_function_without_parameters() {
+    check_refused(&[
+        (Expression, &[("f", 1)], "f()", Syntax, 0, 3),
+        (Program, &[("f", 1)], "{ call f() }", Syntax, 7, 10),
+    ]);
+}
+
+#[test]
 fn a_table_holds_the_last_arity_of_each_name() {
     let mut calls = UserCallTable::new();
     assert!(calls.is_empty());
@@ -1667,7 +1837,7 @@ fn a_local_name_hides_a_function_up_to_the_end_of_its_scope() {
 }
 
 // With an empty table, an expression is read as `input` reads it, with the
-// same charges.
+// same charges and the same messages, whatever they say.
 #[test]
 fn an_empty_table_reads_an_expression_as_without_one() {
     for source in [
@@ -2113,16 +2283,17 @@ fn a_command_that_a_program_may_not_run_is_unsupported() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), 84);
+    let mut messages = BTreeSet::new();
     for name in NOT_OPEN {
         let source = format!("{{ run {name}(x) }}");
         let error = read_program_tree(&source, &table(NONE), &mut context()).unwrap_err();
         let expected = (ErrorKind::Fault(Unsupported), 6, 6 + name.len());
         assert_eq!(place(&error), expected, "{source}");
-        assert_eq!(
-            error.message(),
-            "a program cannot run a command of this name"
-        );
+        assert!(!error.message().is_empty(), "{source}");
+        assert!(!error.message().contains(name), "{}", error.message());
+        messages.insert(String::from(error.message()));
     }
+    assert_eq!(messages.len(), 1, "one message for every command");
 }
 
 // ---------------------------------------------------------------------------
@@ -2202,6 +2373,42 @@ fn a_statement_that_ends_with_a_block_is_complete_at_its_brace() {
     }
 }
 
+// What a reading reports first where a limit and an error of the grammar, or
+// two of the latter, are both due: a form and a word are complete at their last
+// token, before the next one is read; a statement that ends with a value, and
+// an immediate function, only at the token after it, once it fits there; and
+// the name of a command or after `call` is checked before its `(`.
+#[test]
+fn a_node_a_level_or_a_name_is_checked_at_its_token() {
+    let nodes = |allowed| Limits::new().with_max_nodes(allowed);
+    for (start, source, allowed, from, to) in [
+        (Program, "{ call f(1) $", 1, 2, 11),
+        (Call, "call f(1) $", 1, 0, 9),
+        (Program, "{ run col-len(x) $", 1, 2, 16),
+        (Program, "{ run col-field(r, x $", 1, 19, 20),
+    ] {
+        let expected = LimitAmount::Required(allowed + 1);
+        assert_eq!(
+            exceeded(start, source, nodes(allowed)),
+            (LimitField::Nodes, expected, from, to),
+            "{source}"
+        );
+    }
+    let depth = Limits::new().with_max_depth(2);
+    for (start, source, limits, kind, from, to) in [
+        (Program, "{ let x = 1, 2 }", nodes(1), Syntax, 11, 12),
+        (Function, "fn f(x) = -x;", nodes(2), Syntax, 12, 13),
+        (Function, "fn f() = 1)", nodes(1), Syntax, 10, 11),
+        (Program, "{ run eval(x) }", depth, Unsupported, 6, 10),
+        (Program, "{ call sin(1) }", depth, Syntax, 7, 10),
+    ] {
+        let context = &mut Context::new(limits, CancelFlag::new());
+        let error = read_with(start, &table(NONE), source, context).unwrap_err();
+        let expected = (ErrorKind::Fault(kind), from, to);
+        assert_eq!(place(&error), expected, "{source}");
+    }
+}
+
 // Each source is read under the depth, and under one level less it fails at
 // the token that opens the last level.
 #[test]
@@ -2210,11 +2417,14 @@ fn blocks_forms_and_binding_signs_open_a_level() {
         (Program, "{ 1 }", 2, 0, 1),
         (Program, "program { 1 }", 2, 8, 9),
         (Program, "{ return x }", 2, 0, 1),
+        (Program, "{ return -1 }", 3, 9, 10),
         (Program, "{ let x = 1 }", 3, 8, 9),
         (Program, "{ let x = -1 }", 4, 10, 11),
         (Program, "{ for x in l do { 1 } }", 3, 16, 17),
+        (Program, "{ for x in -y do { 1 } }", 3, 11, 12),
         (Program, "{ if x then { 1 } else { 2 } }", 3, 12, 13),
         (Program, "{ if x == 1 then { 1 } else { 2 } }", 3, 7, 9),
+        (Program, "{ if call f(x) then { 1 } else { 2 } }", 3, 11, 12),
         (Program, "{ if x then { 1 } else { -2 } }", 4, 25, 26),
         (Program, "{ fn f(x) = 1 }", 3, 10, 11),
         (Program, "{ fn f(x) := { 1 } }", 3, 13, 14),
@@ -2222,6 +2432,7 @@ fn blocks_forms_and_binding_signs_open_a_level() {
         (Program, "{ run col-len(run iter-collect(s)) }", 4, 30, 31),
         (Program, "{ run col-field(r, then) }", 3, 15, 16),
         (Function, "fn f(x) = 1", 2, 8, 9),
+        (Function, "fn f(x) = -x", 3, 10, 11),
         (Function, "fn f(x) := { 1 }", 2, 11, 12),
         (Call, "call f()", 2, 6, 7),
         (Call, "call f(call g(1))", 3, 13, 14),
