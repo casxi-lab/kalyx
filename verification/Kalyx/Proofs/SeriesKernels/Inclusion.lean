@@ -14,10 +14,10 @@ import Mathlib.Util.CountHeartbeats
 The theorem of the registered statement of
 `Kalyx.Statements.SeriesKernels.Inclusion`, whose type is exactly that statement.
 
-The statement speaks only of a call that returned a result, and it has no premise on
-the functions of the request context or on `fault`. So each proof starts from the
-result and goes through the function call by call: as the result is not an error,
-every `?` took the branch of its value, and the premises say what that value
+The statement speaks only of a call that returned a result, and it has no premise
+that the functions of the request context or `fault` return. So each proof starts
+from the result and goes through the function call by call: as the result is not an
+error, every `?` took the branch of its value, and the premises say what that value
 encloses. Each function that is followed here has a public theorem, and the parts
 are:
 
