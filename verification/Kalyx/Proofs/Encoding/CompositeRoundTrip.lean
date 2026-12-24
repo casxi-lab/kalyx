@@ -16,9 +16,8 @@ import Mathlib.Util.CountHeartbeats
 * When keys go on in strictly ascending order behind the one before them (`goesOn`).
 * The positions of an enumeration read back, and a source does when the reader of values reads
   its list back.
-* `Spells`: what a reader reads is the encoding of what it gives. The readers of values in a
-  row, of entries and of sources have this property when the reader of values does, and
-  positions have a single spelling too.
+* `Spells`: what a reader reads is the encoding of what it gives. The reader of values in a
+  row has this property when the reader of one does, and positions have a single spelling too.
 
 What the planned proofs still need belongs here.
 -/
@@ -201,45 +200,6 @@ private theorem readMany_spells {A : Type} {read : Reader A} {good : A -> Prop}
 section Spelling
 
 variable {read : Reader DataValue}
-
-private theorem readEntries_spells {K : Type} {readKey : List Byte -> Dec (Prod K (List Byte))}
-    {encKey : K -> List Byte} {lt : K -> K -> Bool} {bytes : K -> Nat}
-    (hkey : forall {bs k rest}, readKey bs = .ok (k, rest) -> bs = encKey k ++ rest)
-    (h : Spells read Plain DataValue.encodeBody) (n : Nat) (before : Option K) :
-    Spells (readEntries readKey lt bytes read before n)
-      (fun es => es.length = n /\ forall e, e ∈ es -> Plain e.2)
-      (List.flatMap fun e => encKey e.1 ++ e.2.encodeBody) := by
-  induction n generalizing before with
-  | zero => intro b bs es b' rest hr; cases hr; exact ⟨⟨rfl, fun _ h => by cases h⟩, rfl⟩
-  | succ n ih =>
-    intro b bs es b' rest hr
-    obtain ⟨⟨k, bs1⟩, hk, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
-    obtain ⟨_, _, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
-    obtain ⟨b1, _, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
-    obtain ⟨⟨v, b2, bs2⟩, hv, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
-    obtain ⟨⟨fs, b3, bs3⟩, hf, he⟩ := (map_eq_ok_iff _ _ _).mp hr
-    cases he
-    obtain rfl := hkey hk
-    obtain ⟨hp, rfl⟩ := h hv
-    obtain ⟨⟨hl, hps⟩, rfl⟩ := ih _ hf
-    exact ⟨⟨congrArg Nat.succ hl, List.forall_mem_cons.mpr ⟨hp, hps⟩⟩,
-      by simp only [List.flatMap_cons, List.append_assoc]⟩
-
-private theorem readSource_spells (h : Spells read Plain DataValue.encodeBody) :
-    Spells (readSource read) (fun xs => Plain (.list xs))
-      fun xs => (DataValue.list xs).encodeBody := by
-  intro b bs xs b' rest hr
-  cases bs with
-  | nil => cases hr
-  | cons tag bs =>
-    simp only [readSource] at hr
-    split at hr
-    · cases hr
-    · obtain ⟨_, _, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
-      obtain ⟨⟨v, b1, bs1⟩, hv, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
-      cases v with
-      | list vs => cases hr; exact h hv
-      | _ => cases hr
 
 private theorem readPositions_spells (lengths : List Nat) {bs rest : List Byte} {ps : List Nat}
     (h : readPositions lengths bs = .ok (ps, rest)) :
