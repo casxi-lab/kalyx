@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "f572f61c2611898e4e385df9910f7715d69b7e78",
+  "hash": "3bfcdb47337bca46c6c9a226b6dd6f4a07ffa9a3",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1596,73 +1596,121 @@
       "name": "Kalyx.Statements.Encoding.CompositeCanonicalization",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeCanonicalization",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeRoundTripAndSoundness",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeRoundTripAndSoundness",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeInjectivityAndDigests",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeInjectivityAndDigests",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeStrictRejection",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeStrictRejection",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder",
       "theorem": "Kalyx.Proofs.Encoding.Collections.mapKeyTagAndCanonicalOrder",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeLimitMonotonicity",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeLimitMonotonicity",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeDepthBoundary",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeDepthBoundary",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeExtendsPartOne",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeExtendsPartOne",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeCostAgreement",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeCostAgreement",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.IteratorCanonicalStages",
       "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorCanonicalStages",
       "module": "Kalyx.Proofs.Encoding.Iterators",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.IteratorResumption",
       "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorResumption",
       "module": "Kalyx.Proofs.Encoding.Iterators",
-      "state": "proved"
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeWitnesses",
       "theorem": "Kalyx.Proofs.Encoding.CollectionWitnesses.compositeWitnesses",
       "module": "Kalyx.Proofs.Encoding.CollectionWitnesses",
-      "state": "proved"
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.ProgramShapeTable",
+      "theorem": "Kalyx.Proofs.Encoding.Programs.programShapeTable",
+      "module": "Kalyx.Proofs.Encoding.Programs",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.ProgramSyntaxCodec",
+      "theorem": "Kalyx.Proofs.Encoding.Programs.programSyntaxCodec",
+      "module": "Kalyx.Proofs.Encoding.Programs",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.UserFunctionEncoding",
+      "theorem": "Kalyx.Proofs.Encoding.Programs.userFunctionEncoding",
+      "module": "Kalyx.Proofs.Encoding.Programs",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.RandomStreamEncoding",
+      "theorem": "Kalyx.Proofs.Encoding.Programs.randomStreamEncoding",
+      "module": "Kalyx.Proofs.Encoding.Programs",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.HigherOrderStages",
+      "theorem": "Kalyx.Proofs.Encoding.Programs.higherOrderStages",
+      "module": "Kalyx.Proofs.Encoding.Programs",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.StoredCompositeValues",
+      "theorem": "Kalyx.Proofs.Encoding.CompositeEntryPoints.storedCompositeValues",
+      "module": "Kalyx.Proofs.Encoding.CompositeEntryPoints",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.CompositeContextEntryPoints",
+      "theorem": "Kalyx.Proofs.Encoding.CompositeEntryPoints.compositeContextEntryPoints",
+      "module": "Kalyx.Proofs.Encoding.CompositeEntryPoints",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Encoding.SessionKindWitnesses",
+      "theorem": "Kalyx.Proofs.Encoding.SessionWitnesses.sessionKindWitnesses",
+      "module": "Kalyx.Proofs.Encoding.SessionWitnesses",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Enclosures.RealEnclosuresAndRounding",
