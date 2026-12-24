@@ -7,8 +7,10 @@ public import Kalyx.Spec.Context.Core
 
 A2 specification of the frame-table half (`context-budget-frames`) of kalyx's
 request context, anchored to `docs/components/context/contract.md` (generic
-frame accounting replacing CTX-R05 and the generic part of CTX-R06, plus
-CTX-R08 and the contract's four frame invariants and `mark`/`restore` rules).
+frame accounting, which is the generic part of CTX-R06, plus CTX-R08 and the
+contract's four frame invariants and `mark`/`restore` rules). Entering a nested
+operation is no step of this model, since it opens no frame; the frames that
+the nested steps open themselves count like any other.
 
 ## Two-target boundary (`context-budget-frames`)
 
@@ -30,9 +32,8 @@ Frozen mutant split for `context-budget-frames` (13 mutants, <= 30):
 * frame table (6): `end-frame-clears-all`, `frame-cost-without-outer-frames`,
   `frame-cost-written-before-check`, `frame-cost-written-first`,
   `frame-cap-without-min`, `frame-pushed-with-cost`;
-* generic frame accounting and constructors replacing former command depth and
-  default construction (7): `leave-underflows`, `default-starts-with-work`,
-  `command-cap-without-min`, `command-cap-admits-the-cap`,
+* generic frame accounting and constructors (7): `leave-underflows`,
+  `default-starts-with-work`, `command-cap-without-min`, `command-cap-admits-the-cap`,
   `command-depth-checked-before-charge`, `execute-leaves-only-on-success`,
   `execute-runs-rejected-command`.
 -/
