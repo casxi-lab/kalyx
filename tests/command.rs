@@ -1976,8 +1976,9 @@ fn cancelled_and_expired_outcomes_have_no_line_under_their_own_context() {
     assert_eq!(c.output_used(), 0);
 }
 
-// Any other outcome has no line under the request's own context when the
-// work or the output that the request has left is less than its line needs.
+// One case in which another outcome has no line under the request's own
+// context: the work or the output that the request has left is less than its
+// line needs.
 // The outcomes of `expand` of `(x+1)^5` that exhaust `max_work` below 400
 // have too little work left; so has the fault of `eval` of `0*(1/0)` under
 // `max_work = 24`, which charged all 24 units before its division by zero.

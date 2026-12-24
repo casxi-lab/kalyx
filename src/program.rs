@@ -14,9 +14,10 @@
 //! Compiling evaluates nothing, and nothing in the library runs a unit yet.
 //!
 //! The nodes of a unit are one vector in postorder: a node comes after the
-//! nodes that it holds, which it names by their indices. A local function is a
-//! node like the others, so comparing, cloning and dropping a unit do not
-//! recurse, however deeply its blocks are nested.
+//! nodes that it holds, which it names by their indices. When the whole text is
+//! a definition or a call form, the unit holds that one itself, outside the
+//! vector. A local function is a node like the others, so comparing, cloning
+//! and dropping a unit do not recurse, however deeply its blocks are nested.
 //!
 //! ```
 //! use kalyx::context::CancelFlag;

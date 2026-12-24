@@ -40,7 +40,7 @@ characters and the escapes of string literals are taken over, in
 `src/syntax/literal_tests.rs` are adapted from its tests, as
 [PORTING](../../../PORTING.md) records. The first caller of the parser in the
 library is the [command entry](../command/contract.md), which gives it the
-input of every request. The entry point of
+texts of a request that the grammar reads. The entry point of
 [collection and string literals](#collection-and-string-literals),
 `parse_literal`, is implemented as well, and so are the four entry points of
 [programs and user functions](#programs-and-user-functions), which compile what
@@ -525,9 +525,9 @@ same work under every limits that admit it.
 | A node of a compiled unit | 1, after its depth and the count of nodes are checked; a name or a string that it takes over is charged as a token alone |
 | The terms, scopes, real sets, number fields, and values | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, `FieldElement::from_term`, and `Value` |
 
-All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
-6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its 7
-bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
+The extensions of the grammar change no charge of a release 0.1 expression: `x`
+charges 6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its
+7 bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
 their sum). A node that its node check rejects is not charged, so `x` under
 `max_nodes` 0 charges 2, for its token and the end of the input; neither is a
 character that starts no token (including `&` and a bare `!` in every mode but
@@ -1050,12 +1050,12 @@ examples, 44 and 42 together, and each negative example names its error kind:
 | `map_entry` | (1) `"k": 1`; (2) `-1: true` | (1) `{"k" => 1}` (`Syntax`: `=>` not in grammar); (2) `{"k":}` (`Syntax`: missing entry value) |
 | `map_key` | (1) `true`; (2) `-7`; (3) `"key"` | (1) `map(unknown: 1)` (`Syntax`: `unknown` rejected); (2) `map(1.5: 1)` (`Syntax`: non-integer numeric key); (3) `map(x: 1)` (`Syntax`: bare symbol key) |
 
-The second positive example of `lit_call` needs a table of user functions,
-which only [programs](#calls-of-user-functions) are read with: `{ f(1, 2) }` is
-one with a call of `f`. `parse_literal` takes no table, so `f` is an unknown
-head there, and `f(1, 2)` fails with `Syntax` at `f`. The positive examples of
-entries and keys are the contents of a constructor, `record(...)` or
-`map(...)`, and those of keys have a value after them there.
+The second positive example of `lit_call` needs a table of user functions, as
+the [entry points with a table](#entry-points-with-a-table) take one:
+`{ f(1, 2) }` is a program with a call of `f`. `parse_literal` takes no table,
+so `f` is an unknown head there, and `f(1, 2)` fails with `Syntax` at `f`. The
+positive examples of entries and keys are the contents of a constructor,
+`record(...)` or `map(...)`, and those of keys have a value after them there.
 
 ## Programs and user functions
 
@@ -1102,7 +1102,7 @@ program_input   = [ "program" ] , block ;
 call_input      = call_form ;
 
 (* A further call of input, read with a table of user functions *)
-user_call       = ? the name of a function of the table ?
+user_call       = ? a name of the table that is neither built in nor hidden ?
                 , "(" , [ expression , { "," , expression } ] , ")" ;
 
 (* User functions and programs *)
@@ -1226,9 +1226,10 @@ tokens are those of `LexMode::Extended`. It has no strings and no collections,
 its parentheses only group, `true` and `false` are symbols in value position,
 and it has no call forms and no commands: `fn f(x) = [x]` fails with `Syntax`
 at the `[`, `fn f(x) = "a"` at the string, `fn f(x) = (x, 1)` at the `,`, and
-`fn f(x) = list(x)` at `list`. It may call the functions of the table. The
-statements after the definition read literals again, so `{ fn g(x) = x; [1] }`
-ends with a list.
+`fn f(x) = list(x)` at `list`. It may call the functions of the table that no
+[local name](#calls-of-user-functions) hides: `fn f(g) = g(1)` fails with
+`Syntax` at the second `g`, whatever the table holds. The statements after the
+definition read literals again, so `{ fn g(x) = x; [1] }` ends with a list.
 
 ### Names of functions and parameters
 
@@ -1275,8 +1276,8 @@ with how many arguments. The parser resolves the name of a call by these rules:
   [built-in name](#names-of-functions-and-parameters) changes nothing, at every
   place: `sin(1)` is the registered function, `if is_real(x)` the predicate,
   and `is_real(1)` in value position an unknown head, whatever the table holds.
-- **An empty table.** It holds no function, so an expression is read
-  [as `parse` reads it](#entry-points-with-a-table).
+- **An empty table.** It holds no function, so `parse_with_calls` reads an input
+  [as `parse` does](#entry-points-with-a-table).
 - **Local names.** A local name hides the function of the table that has the
   same name: a call `f(2)` of it fails with `Syntax` at `f`, as an unknown head
   does. The name of a `let` hides it from after its value to the end of the
@@ -1375,15 +1376,20 @@ after the nodes in it.
 - **Order.** The nodes in a node are completed before it, in the order of the
   source, except the parameters of a function and the words of a command: they
   follow the other nodes in it, right before the function or the command. The
-  program is the last node, after its block. Parameters, words and the program
-  are checked and charged like every node, but have no place in the vector. So
-  the nodes of `fn h(x, y) = 2/z` are completed in the order `2`, `z`, `2/z`,
-  `x`, `y`, and the function.
+  program is the last node, after its block. So the nodes of
+  `fn h(x, y) = 2/z` are completed in the order `2`, `z`, `2/z`, `x`, `y`, and
+  the function.
 - **One node.** When a node is complete, its
   [depth](#limits-and-their-measures) is checked first, then the count of nodes,
   and then one unit is [charged](#charges), all with the [span](#spans) of that
   node. The first node in the order above that fails one of the three ends the
   request, and a node that fails more than one reports the first of them.
+- **Nodes outside the vector.** Parameters, words and the program are checked
+  and charged like every node, but have no place in the vector. Neither has a
+  function or a call form that is the whole input: the unit holds it itself,
+  with the places of the nodes in it. So the vector of `fn h(x, y) = 2/z` has
+  the nodes `2`, `z` and `2/z`. Everywhere else a function or a call form is a
+  node of the vector.
 - **Chains.** A chain holds each operand with the operator in front of it. The
   two nodes that the parser adds, the negation of an operand after `-` and the
   reciprocal of one after `/`, are left out: `a - b` has three nodes, and
@@ -1515,10 +1521,10 @@ positive and 66 negative examples, at least 2 of each for every production.
 ## Compatibility and reserved notation
 
 None of the release 0.1 or 0.2 productions, entry-point signatures, or
-canonical forms are changed; the six non-scope entry points (`parse`,
+canonical forms are changed; the extensions change neither the results nor the
+error spans nor the work charges of the six non-scope entry points (`parse`,
 `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field`, and
-`parse_field_element`) preserve their exact release 0.1 and 0.2 results, error
-spans, and work charges byte for byte.
+`parse_field_element`).
 
 The [lexical modes](#lexical-modes) keep new tokens from the entry points that
 do not read them. The allocation of tokens and the places of the words are also
@@ -1575,8 +1581,8 @@ disjoint lexical rules partition every `.` occurrence without ambiguity:
    a `.` not followed by an ASCII digit (as in `r.field` or `({a: 1}).a`)
    cleanly separates from a preceding identifier and would emit a `Dot` token
    only in an extended mode, while standalone `.` or `1 + .` still fails with
-   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, preserving
-   every release 0.1 and 0.2 span and charge byte for byte.
+   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, so L3
+   changes no span and no charge of an input that they read.
 
 ### Explicit non-acceptance of matrix and vector linear syntax (release 0.4 reservation)
 
@@ -1787,6 +1793,7 @@ functions of a `UserCallTable` and the commands of the list, into the
   `seeded_20000_random_programs_never_panic`. The documentation test of
   `UserCallTable` shows its use. In `src/program/tests.rs`, the node that each
   construct compiles to in `every_construct_compiles_to_its_node`,
+  `every_property_relation_function_command_and_word_is_kept_in_its_node`,
   `a_chain_holds_its_operands_with_the_operators_in_front_of_them`,
   `a_truth_value_is_a_condition_or_a_value_by_its_place`,
   `an_if_decides_on_a_literal_a_negation_and_a_power` and
@@ -2206,8 +2213,9 @@ Every input gives a value, a compiled unit or an error of the kinds that
     are read on a stack of 2 MiB, and none of 20,000 inputs from a fixed seed,
     put together from pieces of programs or made from the examples, panics.
 13. **Compiled units.** Every construct has a case that pins the node that it
-    compiles to, a truth value in both of its places among them. For each of the
-    four entry points that take a table, the nodes, the depth and the charges of
+    compiles to, a truth value in both of its places among them, and so has each
+    property, relation, registered function and command. For each of the four
+    entry points that take a table, the nodes, the depth and the charges of
     representative inputs are pinned: they succeed with exactly the work, the
     nodes and the depth that they need, fail with every smaller amount of work
     or nodes and with one level less, and are cancelled at every charge, and

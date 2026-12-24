@@ -196,7 +196,7 @@ when each release is planned, except where the plan already fixes them.
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT and positive normalization, proved for 10 functions under the formal targets `binary64-eft` and `binary64-positive-normalization`, with the behaviour of the primitives as a premise for the EFT functions; directed/interval and double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, `digest`, crate-internal; implemented for every value kind of the library but the collections and `iterator`, which are planned, [contract](components/encoding/contract.md)) | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
-| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation without a session returns, with `session-set`, `session-get`, `session-vars` and `session-clear`; the session-scoped assumptions with `assume` and `assumptions`, and `fn` and `call`, planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
+| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation without a session returns, with `session-set`, `session-get`, `session-vars` and `session-clear`; the session-scoped assumptions with `assume` and `assumptions`, and `fn`, `call` and `series-coeff`, planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
 | User functions and programs (`program`; implemented for the compiled units, which the parser returns; their evaluation, captures, display and encoding planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
 | Dependency extraction and pure-computation cache keys (`dependencies`, `encoding`; planned, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
 | Standalone interactive REPL (`repl/Cargo.toml`; planned, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
@@ -1730,8 +1730,11 @@ change: one line of UTF-8 text per request, fields separated by one tab and
 the line ended by one line feed, versions in decimal, the same escaping,
 every byte charged as output with the output of a line exactly its length,
 no partial line, and the same bytes for the same outcome under every
-context. For every line written by a released request, the number of fields,
-field order and bytes of each released kind do not change; new information
+context. For every line written by a released request, apart from the lines of
+the requests that a
+[correction of a charge or a check](components/command/contract.md#command-entry)
+makes run out of a limit earlier or later, the number of fields, field order and
+bytes of each released kind do not change; new information
 comes as a new kind of line or as a trailing field added to a value kind that
 no tagged release has written yet, and that value kind always carries the
 trailing field thereafter. An `answer` line's number of fields is fixed
@@ -1842,8 +1845,8 @@ it; the name differs from that of `kalyx::context::Frame`, the token that
   in `ineq` has the location `0>ineq#0`.
 - **Records only.** Frames are records on the error. They are not opened
   with `enter_frame`, are not charged and do not count against
-  `max_frames`, so the work and the line bytes of the requests of 0.1 do not
-  change.
+  `max_frames`, so frames change neither the work nor the line bytes of a
+  request of 0.1.
 - **The span.** `span()` keeps its signature and counts bytes of the text of
   the operand that the innermost frame names; with no frame, or with only
   the entry frame of the index 0, that text is the input, as in 0.1. Result
@@ -2361,13 +2364,13 @@ commits in a session, and otherwise a `value` line for a term and an
 has an `error` or `error-at` line; these lines are implemented across the value
 kinds of [the table of value kinds](semantics.md#value-kinds). The classes take in what later releases add: a new
 variant of `Answer` or of `MathState`, and a new `FaultKind` of the class
-`Input` or `Internal`, fall into an existing class and leave Table 1 as it is;
-Table 1 changes only for a new request failure (a new kind of the class
-`Context`), a new variant of `Settled`, a new fault kind of another class or a
-new terminal state for an existing class. An answer whose completeness is
-partial or unsolved, such as a list of roots with a residual, is a value, and
-its job completes: the terminal state says whether the request finished, not
-whether its answer is complete.
+`Input` or `Internal`, fall into an existing class and leave the mapping of
+Table 1 as it is; the mapping changes only for a new request failure (a new
+kind of the class `Context`), a new variant of `Settled`, a new fault kind of
+another class or a new terminal state for an existing class. An answer whose
+completeness is partial or unsolved, such as a list of roots with a residual, is
+a value, and its job completes: the terminal state says whether the request
+finished, not whether its answer is complete.
 
 In 0.1, function-call syntax, the reserved names `pi`, `i` and `undefined`,
 an unknown operation and a non-default setting fail with `Unsupported`, and
