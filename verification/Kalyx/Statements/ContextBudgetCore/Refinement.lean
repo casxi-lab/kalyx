@@ -223,7 +223,7 @@ Under the premises all three return normally; `deadline_reached` builds no text 
 only the first.
 
 The reading does not depend on an expiry observed before. A charge never gets here with
-one, since its polling step ends it.
+a deadline and an observed expiry, since its polling step ends it.
 
 It rejects one that refuses a sum equal to the limit, a sum that wraps, and exhausted
 work that is reported without the reading. -/
@@ -356,7 +356,8 @@ that the charge gets.
   `clockReadings`.
 
 It rejects a charge that changes the limits, the frame table, the deadline or the
-retained totals, and one whose success depends on how much of the limit is left. -/
+retained totals, and one that refuses an amount that fits because little of the limit
+would be left after it. -/
 def ChargeLawsHold : Prop :=
   forall span : Option error.Span,
   (Observable -> Reportable -> forall (c : Ctx) (units : U64), exists r c',
