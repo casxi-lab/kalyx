@@ -67,11 +67,14 @@ the command-line program `kalyx`:
   and frames, with cooperative deadlines and cancellation; exceeding a limit
   returns `ResourceLimit` naming the limit. Results serialize through
   `kalyx::command::serialize` as one tab-separated line per request (`value`,
-  `answer`, `state`, `error` or `error-at`), specified byte for byte in
+  `answer`, `state`, `error`, `error-at` or, for a request that commits in a
+  session, `committed`), specified byte for byte in
   [output lines](docs/semantics.md#output-lines).
 
-The command-line program `kalyx` reaches every operation of the dispatch
-table. An operation name, an optional variable and one input expression make a
+The command-line program `kalyx` runs every operation of the dispatch table
+except the four that need a session, `session-set`, `session-get`,
+`session-vars` and `session-clear`, which fail with `Unsupported` there. An
+operation name, an optional variable and one input expression make a
 request; operations that take additional operands (such as scopes, properties,
 bindings, second polynomials, multivariate ring specifications, root indices
 or interval bounds) take each by its role, with the option `--operand` or in
@@ -251,9 +254,9 @@ numerical evaluation on top of them. Its limits are:
   `Completeness`.
 - **Sessions and REPL.** The library has a session
   (`kalyx::session::Session`), which binds names to the values that operations
-  return; only a name bound to an expression can stand in an operand. There is
-  no REPL, user-defined function or public value encoding yet, and the
-  command-line program answers each request independently.
+  without a session return; only a name bound to an expression can stand in an
+  operand. There is no REPL, user-defined function or public value encoding
+  yet, and the command-line program answers each request independently.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.

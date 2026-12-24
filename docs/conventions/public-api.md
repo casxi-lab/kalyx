@@ -72,9 +72,10 @@ caller of `execute`, such as the command-line program, creates one context
 per request, and library code charges the context that it is given.
 Library interfaces return library types: parsing command-line options and
 choosing process exit codes belong to the program. The command entry is the
-one exception to the return type: `execute` returns an `Outcome`, which
-holds the `Result<Settled<T>>` of the request together with its versions, so
-that the versions come back with every error as well.
+one exception to the return type: `execute`, and in a session
+`Session::execute` and `Session::define`, return an `Outcome`, which holds the
+`Result<Settled<T>>` of the request together with its versions, so that the
+versions come back with every error as well.
 
 **Counterexample in the earlier implementation.**
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/command.rs:555` and
@@ -554,10 +555,11 @@ does not name it, and the contract of its component says so at its rule:
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;
 - in the [command entry](../components/command/contract.md#the-dispatch-table),
-  `execute`, for powers with the exponent 0, `serialize`, for the fixed
-  decimal display rounding rules (`ties-to-even` midpoint and ceiling-to-2-digits
-  radius, independent of `Precision::rounding`) of field 9 on `real-ball` and
-  `complex-ball` `answer` lines, and, as the
+  `execute` and `Session::execute`, for powers with the exponent 0,
+  `serialize`, for the fixed decimal display rounding rules (`ties-to-even`
+  midpoint and ceiling-to-2-digits radius, independent of
+  `Precision::rounding`) of field 9 on `real-ball` and `complex-ball` `answer`
+  lines and of field 10 on their `committed` lines, and, as the
   [context](../components/context/contract.md#limits) states, for the bytes
   that `max_input_bytes` bounds when a request has a nonempty operand
   table.
