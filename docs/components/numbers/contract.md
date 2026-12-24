@@ -100,15 +100,17 @@ release 0.4, and the kernel has no A3 upgrade.
     algorithms exist once for every coefficient field. The Berlekamp
     factorization: the [univariate algebra](../algebra/contract.md) component.
     Prime fields of larger primes and extension fields: release 0.4.
-  - The layers that store a parent together with an element and call the
-    pair check: `FieldElement` in
+  - The layers that store a parent together with an element: `FieldElement` in
     [real root isolation and algebraic numbers](../real-roots/contract.md)
     pairs `NumberField` with `NumberFieldElement` and calls
-    `require_same_parent` on every cross-element operation; neither the
-    [polynomials](../polynomials/contract.md#the-two-types-and-the-receiver-rule)
-    nor the command entry stores such a pair for other rings in this release,
-    as [parents and elements](../polynomials/contract.md#parents-and-elements)
-    in the contract of the polynomials states.
+    `require_same_parent` on every cross-element operation. `ErasedPolynomial`
+    of the [value model](../value/contract.md) pairs a polynomial ring with
+    its polynomial and compares the two rings in a check of its own, as
+    [the receiver rule](../polynomials/contract.md#the-two-types-and-the-receiver-rule)
+    of the polynomials states. The answers of the operations on
+    [multivariate polynomials](../multivariate/contract.md) store their ring
+    as well; no operation combines two of them, and the value model finds two
+    of them with different rings unequal.
   - `PolynomialRing` and `Polynomial`: the
     [polynomials](../polynomials/contract.md).
   - Expressions and symbols: the [term core](../terms/contract.md). Spans
@@ -673,9 +675,10 @@ in which nothing else is retained.
 - **Receiver rule.** The methods assume that their elements belong to
   `self`; `same_parent` is checked only where a parent and an element are
   stored together.
-- **Pair check.** A layer that stores a parent together with an element
-  calls the crate-internal `require_same_parent(left, right, context)`
-  before it combines the elements of two such pairs. It returns `Ok(())`
+- **Pair check.** The crate-internal
+  `require_same_parent(left, right, context)` is the check that
+  `FieldElement` calls before it combines the elements of two such pairs. It
+  returns `Ok(())`
   when `left.same_parent(right, context)` is `true` and fails with
   `Fault(VariableMismatch)`, without a span, when it is `false`; its checks
   and charges are those of `same_parent`, which charges nothing for
@@ -689,8 +692,8 @@ in which nothing else is retained.
   `src/coefficient/tests.rs`), and for `NumberField` distinct minimal
   polynomials fail with `VariableMismatch` before any zero-divisor check
   (`elements_of_different_number_fields_fail_with_variable_mismatch` in
-  `src/coefficient/tests.rs`). No layer stores such a pair in this release,
-  so the check has no caller outside its unit tests.
+  `src/coefficient/tests.rs`). The comparison and the arithmetic of
+  `FieldElement` call the check, as the [scope](#scope) states.
 - **Charging.** Each element operation checks the sizes of its result before
   it works and charges for itself, with an amount that depends only on its
   operands.
@@ -1982,9 +1985,7 @@ and does not undo that charge.
 The pair check `require_same_parent` in `src/coefficient.rs` follows the
 same subset: it is one `if` on the result of `same_parent`, called directly
 through the bound of its type parameter, with one `?` and no loop, closure
-or combinator, and it builds nothing but its error. It has no caller outside its unit tests, so it carries `#[cfg_attr(not(test), expect(dead_code, ..))]`
-with its reason, which changes a lint and not the code: the function is the
-same in every build.
+or combinator, and it builds nothing but its error.
 
 The certificate module `src/coefficient/certificate.rs` follows the same
 provable subset: `IrreducibleCertificate::new_checked` (crate-internal) and

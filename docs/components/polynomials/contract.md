@@ -81,7 +81,7 @@ Berlekamp factorization of polynomials over $\mathbb{Q}$, in release 0.2.
     coefficient fields of release 0.2.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
-    with the first value that stores such a pair.
+    `ErasedPolynomial` of the [value model](../value/contract.md).
   - The multimodular GCD over $\mathbb{Q}$, subresultants and resultants,
     factorization and the operations of the command entry that call the
     shared algorithms: the basic polynomial algorithms over $\mathbb{Q}$,
@@ -197,12 +197,14 @@ coefficient traits is private to the coefficient fields, so
   and never call `same_parent`, which only the implementation of the trait
   offers, to a caller that compares two rings; the map takes the coefficient
   ring of its receiver to be the target of its map of coefficients and does
-  not compare them either. In this release no value stores a parent
+  not compare them either. No value of this component stores a parent
   together with an element: the conversions take the ring as their receiver
-  and a term or a polynomial as their argument, and the command entry
-  converts every polynomial back to a term with the ring that built it.
-  A later layer that stores such a pair checks it there, and a mismatch
-  fails with `VariableMismatch`, the fault of the pair check of the
+  and a term or a polynomial as their argument, and `expand` and `diff`
+  convert their polynomial back to a term with the ring that built it.
+  [`ErasedPolynomial`](../value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial)
+  of the value model stores a ring together with a polynomial. It compares
+  the two rings before it combines two such pairs, and a mismatch fails with
+  `VariableMismatch`, the fault of the pair check of the
   [coefficient fields](../numbers/contract.md#the-coefficient-field-trait).
 - **One public type.** `Polynomial<K>` is the type of the polynomials of
   every coefficient ring: the polynomials of $\mathbb{Q}[x]$ are
@@ -859,12 +861,10 @@ a state.
 `expand` and `diff` build their ring from the variable of the request and
 convert the polynomial that the ring returns back to a term with that same
 ring, before the operation returns; no polynomial outlives its operation,
-and an outcome holds terms only. So the command entry stores no parent
-together with an element, and no check of parents applies in this release.
-A later release that stores such a pair, such as a polynomial in a session,
-checks it there with the pair check of the
-[coefficient fields](../numbers/contract.md#the-coefficient-field-trait),
-which fails with `VariableMismatch` when the parents differ.
+and the outcome of either holds terms only. So neither stores a parent
+together with an element, and no check of parents applies to them. The value
+model has a value that stores such a pair, `ErasedPolynomial`, and checks it
+as [the receiver rule](#the-two-types-and-the-receiver-rule) states.
 
 ## Requirements
 
@@ -884,7 +884,7 @@ every requirement, as
 for the polynomial rings, but no value of the component stores a parent
 together with an element, as
 [the two types](#the-two-types-and-the-receiver-rule) state, so no pair
-check applies to the polynomials in this release. Tests are in
+check applies inside the component. Tests are in
 `tests/polynomials.rs` unless the entry names `src/polynomial/tests.rs`,
 `tests/polynomial_properties.rs`, `tests/polynomial_algorithms.rs`,
 `tests/coefficient.rs`,
@@ -1364,9 +1364,9 @@ the `same_parent` of the coefficient ring, and their variables have the same
 name. The pair check of the coefficient fields then fails with
 `VariableMismatch` for the sum, the difference and the product of two
 polynomials of different rings, whatever the polynomials, and only for those.
-No value of the component stores a parent together with an element in this
-release ([parents and elements](#parents-and-elements)), so the pair check
-does not apply to the polynomials yet. How the implementation compares the
+No value of the component stores a parent together with an element
+([parents and elements](#parents-and-elements)), so the pair check does not
+apply inside the component. How the implementation compares the
 names of the variables, and what `same_parent` charges, which [the
 polynomial ring as a coefficient
 ring](#the-polynomial-ring-as-a-coefficient-ring) and [charges](#charges)

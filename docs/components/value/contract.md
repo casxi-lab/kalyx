@@ -167,10 +167,10 @@ and are never renumbered or reused.
 - **Container mixing and parent checking.** Collections such as `list`,
   `tuple`, `record`, and `map` may hold `ErasedPolynomial` values over
   different base rings side by side and downcast them accurately to their
-  concrete `(PolynomialRing<K>, Polynomial<K>)`. Binary polynomial operations
-  on two `ErasedPolynomial` values from different variants or with unequal
-  parent rings (`same_parent == false`) fail with
-  `FaultKind::VariableMismatch`.
+  concrete `(PolynomialRing<K>, Polynomial<K>)`. For two `ErasedPolynomial`
+  values from different variants or with unequal parent rings
+  (`same_parent == false`), `add`, `subtract` and `multiply` fail with
+  `FaultKind::VariableMismatch`, and `equals` returns `false`.
 - **Storage cost of `ErasedPolynomial` (`0x4E`) versus bare
   `PolynomialRing::storage`.** An `ErasedPolynomial` value carries its parent
   ring and variable name on the wire (`0x4E`), so `ErasedPolynomial::storage`
@@ -1084,7 +1084,7 @@ command reads it yet.
 
 | No. | Kind name | Component area | Wire tag | Input syntax | Canonical display summary |
 | --- | --- | --- | --- | --- | --- |
-| 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification (`bits=<n>` and rounding/guard parameters) |
+| 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification `bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>` |
 | 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `<mid> +/- <rad>` in field 9 of 9-field `answer` lines |
 | 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` in field 9 of 9-field `answer` lines |
 | 41 | `rounded-real` | Numerical evaluation | `0x43` | No (`round` command) | Deterministic ASCII rounded value with explicit rounding mode and precision metadata |
