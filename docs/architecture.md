@@ -164,8 +164,8 @@ exceptions are listed here:
 | --- | --- | --- | --- |
 | Repository checks and guard (available today) | A0 | none | not applicable: they check the repository |
 | Answer vectors taken from the earlier implementation | A0 | none | not applicable: test infrastructure |
-| Errors and result states (`Error`, `Settled<T>`; implemented, [contract](components/errors/contract.md)) | A1 | 0.3, for the result-state core only (proved, under the formal target `result-states`) | the context, in 0.1 |
-| Context and limits (`Context`, `Limits`; implemented, [contract](components/context/contract.md)) | A1 | 0.3 (OPEN: registered as planned, under the target `context-budget-core`), for the accounting core; the functions of the frame table, deferred to 0.4, also need proof models of `Vec` and `Box` | exact numbers and the coefficient-field trait over $\mathbb{Q}$, then the term core, the parser and the command entry, in 0.1 |
+| Errors and result states (`Error`, `Settled<T>`; implemented, [contract](components/errors/contract.md)) | A1 | 0.3, only for the result-state core (proved, under the formal target `result-states`) and for the five functions that build and read the errors of the context (proved, under `context-budget-core`, with the normal return of the two functions that build the texts as a premise) | the context, in 0.1 |
+| Context and limits (`Context`, `Limits`; implemented, [contract](components/context/contract.md)) | A1 | 0.3, for the accounting core (proved, under the formal target `context-budget-core`, with the normal return of the four functions that the extraction cuts as a premise); the functions of the frame table, deferred to 0.4, also need proof models of `Vec` and `Box` | exact numbers and the coefficient-field trait over $\mathbb{Q}$, then the term core, the parser and the command entry, in 0.1 |
 | Exact numbers and the coefficient-field trait over $\mathbb{Q}$ (`number`, `coefficient`; implemented, [contract](components/numbers/contract.md)) | A2 (specification checked) for the coefficient-field interface; A0 for the exact numbers | none | the term core and the polynomials over $\mathbb{Q}$, in 0.1 |
 | Term core and canonical forms (`term`; implemented, [contract](components/terms/contract.md)) | A2 (specification checked) for canonical forms; A1 for the rest | none | the parser and the command entry, in 0.1 |
 | Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md), with the entry points of [programs and user functions](components/syntax/contract.md#programs-and-user-functions)) | A1 | none | the command entry, in 0.1 |
@@ -2110,7 +2110,7 @@ states.
   `Arc<AtomicBool>`. The context holds the clock and the probe in an opaque
   `Observer` adapter, each behind a handle that wraps the boxed trait object,
   so that a proof target can cut the handles alone. Tests use only a fake clock
-  and a fake probe; there are no test hooks inside charging. The planned proof
+  and a fake probe; there are no test hooks inside charging. The proof
   target of the accounting core cuts the two handles, so the context stays a
   type without a parameter for its observer.
 - **Bounded output.** `charge_output(bytes)` polls cancellation, then the
