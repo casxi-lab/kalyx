@@ -1,14 +1,14 @@
 # The repository checks on the exact candidate commit: the head of a pull
 # request to main, or the commit pushed to main. Beside each other, the job
 # `cargo xtask check` runs the lint and debug lanes, the job `package checks`
-# the package lane, which tests the kalyx package, and the job `formal step`
-# pulls the pinned proof-tool image and runs the formal lane, each under a
-# deadline. `check summary` succeeds only when every other job did. A newer
-# push to a pull request cancels the run of its older head; runs on main are
-# never cancelled. Each job has a limit. The script that sets the deadline
-# also passes a stop signal of the runner on to the command and waits for it,
-# so that a cancelled check still writes its receipt. Actions are pinned to
-# full commit SHAs; the comment names the release.
+# the package lane, which tests the kalyx package and checks its symbols, and
+# the job `formal step` pulls the pinned proof-tool image and runs the formal
+# lane, each under a deadline. `check summary` succeeds only when every other
+# job did. A newer push to a pull request cancels the run of its older head;
+# runs on main are never cancelled. Each job has a limit. The script that
+# sets the deadline also passes a stop signal of the runner on to the command
+# and waits for it, so that a cancelled check still writes its receipt.
+# Actions are pinned to full commit SHAs; the comment names the release.
 name: check
 
 on:

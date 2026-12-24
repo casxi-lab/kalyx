@@ -1192,20 +1192,19 @@ mod tests {
             .expect("the workflow defines jobs");
         let lanes = |job: &Yaml| {
             let mut lanes = Vec::new();
-            for run in (job["steps"].as_vec().into_iter().flatten())
+            for line in (job["steps"].as_vec().into_iter().flatten())
                 .filter_map(|step| step["run"].as_str())
+                .flat_map(str::lines)
+                .filter(|line| line.contains("cargo xtask check"))
             {
-                let mut tokens = run.split_whitespace();
-                while let Some(token) = tokens.next() {
-                    let list = if token == "--lanes" {
-                        tokens.next().expect("--lanes takes a lane list")
-                    } else if let Some(list) = token.strip_prefix("--lanes=") {
-                        list
-                    } else {
-                        continue;
-                    };
-                    lanes.extend(Lane::list(list).expect("valid --lanes list"));
-                }
+                let Some((_, rest)) = line.split_once("--lanes") else {
+                    // Without the option the command runs every lane.
+                    lanes.extend(Lane::ALL);
+                    continue;
+                };
+                let list = rest.trim_start_matches('=').split_whitespace().next();
+                let list = list.expect("--lanes takes a lane list");
+                lanes.extend(Lane::list(list).expect("valid --lanes list"));
             }
             lanes
         };
@@ -1217,9 +1216,14 @@ mod tests {
         jobs.iter().map(named).collect()
     }
 
+    /// The last command of the job `summary`: every job in `needs` succeeded,
+    /// and so none failed, was cancelled or was skipped.
+    const SUMMARY_TEST: &str = r#"jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
+
     /// The problems of the check workflow `text`: each lane is run by exactly
-    /// one job, once, and the job `summary`, which runs whatever the others
-    /// did, needs exactly the other jobs, whatever they are.
+    /// one job, once; no job or step hides its failure; and the job `summary`,
+    /// which runs whatever the others did, needs exactly the other jobs,
+    /// whatever they are, and ends with the test that each has succeeded.
     fn check_workflow_problems(text: &str) -> Vec<String> {
         let jobs = jobs_and_lanes(text);
         let mut problems = Vec::new();
@@ -1232,9 +1236,24 @@ mod tests {
             }
         }
         let documents = YamlLoader::load_from_str(text).expect("valid YAML");
+        for (id, job) in documents[0]["jobs"].as_hash().expect("jobs") {
+            let steps = job["steps"].as_vec().into_iter().flatten();
+            if (steps.chain([job])).any(|part| !part["continue-on-error"].is_badvalue()) {
+                problems.push(format!("{} hides a failure", id.as_str().expect("an id")));
+            }
+        }
         let summary = &documents[0]["jobs"]["summary"];
         if summary["if"].as_str() != Some("always()") {
             problems.push("summary does not always run".to_string());
+        }
+        let step = &summary["steps"][0];
+        let last = step["run"].as_str().and_then(|run| run.lines().next_back());
+        if summary["steps"].as_vec().map(Vec::len) != Some(1)
+            || !step["if"].is_badvalue()
+            || step["env"]["NEEDS"].as_str() != Some("${{ toJSON(needs) }}")
+            || last != Some(SUMMARY_TEST)
+        {
+            problems.push("summary does not end with its test of the results".to_string());
         }
         let mut needs = Vec::from_iter(
             (summary["needs"].as_vec().into_iter().flatten())
@@ -1292,6 +1311,26 @@ mod tests {
                 "the lane package is run by []",
                 r#"the lane formal is run by ["package", "formal"]"#
             ]
+        );
+        // A job that names no lane runs all of them.
+        assert_eq!(
+            changed(" --lanes package", ""),
+            [
+                r#"the lane lint is run by ["check", "package"]"#,
+                r#"the lane debug is run by ["check", "package"]"#,
+                r#"the lane formal is run by ["package", "formal"]"#
+            ]
+        );
+        // A job that succeeds although its tests failed, and a summary that
+        // counts a cancelled or skipped job as a success.
+        let name = "    name: package checks\n";
+        assert_eq!(
+            changed(name, &format!("{name}    continue-on-error: true\n")),
+            ["package hides a failure"]
+        );
+        assert_eq!(
+            changed(r#".result == "success""#, r#".result != "failure""#),
+            ["summary does not end with its test of the results"]
         );
     }
 
