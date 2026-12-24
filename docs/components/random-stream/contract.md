@@ -265,8 +265,9 @@ No Rust module of this component is implemented yet, so this contract has no
 `paths` block at this stage. The in-crate ChaCha20 generator, forking, and
 sampling routines are planned for tier A1 (tested with a written contract and
 the nine official RFC 8439 KATs); the canonical wire encoding of
-`random-stream` (`0x4D`) is planned to be specified at tier A2 alongside
-[stable value encoding and digests](../encoding/contract.md#extractability).
+`random-stream` (`0x4D`) is part of the tier A2 specification of [stable value
+encoding and digests](../encoding/contract.md#extractability), and no code
+writes or reads it yet.
 
 ## Current deviations
 

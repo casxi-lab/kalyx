@@ -370,11 +370,11 @@ upgrade to tier A3 planned, so their files, `src/program.rs`,
 `src/program/compile.rs` and `src/program/free.rs`, are no proof targets and
 this contract has no `paths` block. The provable subset of Rust is not required
 of them: the compiler and the walk for the free names pass closures to the
-adapters of iterators. Program and user-function evaluation is
-planned for the same tier, while the canonical binary encodings of
-`user-function` (`0x4A`) and `program` (`0x4B`) are planned to be specified at
-tier A2 alongside [stable value encoding and
-digests](../encoding/contract.md#extractability).
+adapters of iterators. Program and user-function evaluation is planned for the
+same tier, while the canonical binary encodings of `user-function` (`0x4A`) and
+`program` (`0x4B`) are part of the tier A2 specification of [stable value
+encoding and digests](../encoding/contract.md#extractability), and no code
+writes or reads them yet.
 
 ## Current deviations
 
