@@ -17,11 +17,11 @@ The theorem for the registered statement of
 `Kalyx.Statements.Binary64Interval.Premises`, whose type is exactly that statement.
 
 The witness returns, for every operand, the results of a provider that meets
-`Primitives.Refines`. Each wrong function is refuted at one pair of operands: the
-ends of the directed result there, which come from the theorems about the
-specification, are not those of the wrong function. No function of the code is
-named here. Mathlib is imported so that the gate counts the heartbeats of each
-theorem.
+`Primitives.Refines`. Each wrong directed function is refuted at one choice of operands:
+the ends of the directed result there, which come from the theorems about the
+specification, are not those of the wrong function. A `text` that panics does not
+return, so it does not meet its premise. No function of the code is named here. Mathlib
+is imported so that the gate counts the heartbeats of each theorem.
 -/
 
 namespace Kalyx.Proofs.Binary64Interval.Premises

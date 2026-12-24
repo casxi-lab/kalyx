@@ -11,10 +11,10 @@ import Mathlib.Util.CountHeartbeats
 One theorem for each registered statement of
 `Kalyx.Statements.Binary64Directed.BitFunctions`, whose type is exactly that statement.
 
-Each theorem unfolds the function it is about and takes the functions which that
-one calls by their theorems here, so an edit of the source fails in the theorem of
-the edited function. A masked word and a named constant are read off where they are
-used. Mathlib is imported so that the gate counts the heartbeats of each theorem.
+Each theorem unfolds the function it is about and takes the functions which that one calls
+by their theorems here, so an edit that changes what a translated function returns fails
+in the theorem of that function. A masked word and a named constant are read off where
+they are used. Mathlib is imported so that the gate counts the heartbeats of each theorem.
 -/
 
 namespace Kalyx.Proofs.Binary64Directed.BitFunctions

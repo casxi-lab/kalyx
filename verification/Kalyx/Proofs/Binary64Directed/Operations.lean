@@ -354,7 +354,7 @@ public theorem divRefines : DivRefines := by
       exact (spec_ok _).2 ⟨hn, hd⟩
     | false => exact (spec_ok _).2 ⟨rfl, rfl⟩
   rintro ⟨n, d⟩ ⟨hn, hd⟩
-  rw [uncurry_apply_pair]
+  simp only [uncurry_apply_pair]
   dsimp only at hn hd
   simp only [<- hn, <- hd]
   clear hn hd

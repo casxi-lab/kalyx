@@ -188,7 +188,7 @@ public theorem intervalMultiplyRefines : IntervalMultiplyRefines := by
         . exact spec_outer (product I.upper J.lower) (product I.lower J.upper)
       . exact spec_outer (product I.lower J.lower) (product I.upper J.upper)
   . rintro ⟨l, u⟩ h
-    rw [uncurry_apply_pair]
+    simp only [uncurry_apply_pair]
     refine spec_mono (endpointsRefines l u) fun K hK => ?_
     change SameData K (P.intervalMul (IntervalBits.mk (bitsOf I.lower) (bitsOf I.upper))
       (IntervalBits.mk (bitsOf J.lower) (bitsOf J.upper)))
