@@ -163,13 +163,14 @@ syntax](#syntax-of-functions-and-programs).
 
 Decoding returns only values that meet every condition which their types state of
 their own fields. An input with a canonical spelling that breaks one of these
-conditions fails with `FaultKind::InvalidEncoding`. Three things are not such
+conditions fails with `FaultKind::InvalidEncoding`. Some things are not such
 conditions, and decoding does not check them:
 
 - whether a result follows from the operands that it was computed from, where the
   [common rules](#common-rules-of-the-payloads) say what is left to the receiver;
 - whether an iterator reaches the pending value of a `Zip`, as described at the end
   of this section;
+- whether the key of a `random-stream` [belongs to its path](#random-streams-0x4d);
 - which names a user function captures, whether a user function takes the number of
   arguments that a call or a stage gives it, and whether any text compiles to the
   [syntax of a function or a program](#syntax-of-functions-and-programs).
@@ -205,7 +206,8 @@ A `text`, `list`, `tuple`, `record`, `map` or `random-stream` adds no condition 
 checked last; the values inside a container and the captured values of a function have
 theirs. For an iterator, decoding checks the conditions of
 [its stages](#composite-iterators-user-functions-and-programs) where it reads them, and
-last those of the values and of the user functions inside them, and no others. The
+then those of the values and of the user functions inside them that are checked last,
+and no others. The
 pending value of a `Zip` is any value that can be decoded: that it is the one that
 the left stage gave last is not checked, so an encoding can hold a pending value that
 no iterator of the library has reached.
@@ -261,8 +263,8 @@ no iterator of the library has reached.
       (`left_idx < right_idx == self_idx - 1`).
     - The derived `forecast` is omitted from the wire payload and recomputed
       during decoding so a sender cannot forge an inconsistent forecast. It is a
-      number of values, or that the stage never finishes, or that its state does not
-      tell; what each of them says about the values that the stage still gives is
+      number of values, or says that the stage never finishes or that its state does
+      not tell; what each of them says about the values that the stage still gives is
       stated with the [iterators](../value/contract.md#iterators). The number is
       `source_len - index` for a cursor, the integers of a range from `next` to its
       end, and the position lists of an enumeration from `positions` on, or 0 when it
@@ -327,11 +329,13 @@ no iterator of the library has reached.
     the parameters meet the conditions of a local function (`0x1D`) below, those on
     built-in and reserved names last.
   - **The captures are not compared with the body.** A captured value is accepted
-    although the body does not read it, also when its key is the name of a parameter,
-    of a delayed function itself, or a reserved name, and a free name of the body
-    needs no captured value. This leaves no doubt about what the body means: by the
+    although the body does not read it, also when its key is the name of a parameter
+    or of a delayed function itself or a [built-in
+    name](../program/contract.md#definition-rules-and-built-in-shadowing-prohibitions),
+    and a free name of the body needs no captured value. This leaves no doubt about
+    what the body means: by the
     [program contract](../program/contract.md#capture-by-freeze-closure-semantics)
-    these three names never stand for a captured value.
+    none of these names ever stands for a captured value.
 - **Program (`0x4B`).** Encoded as the compiled canonical statement-block AST
   without raw source text, spans, or whitespace: a block of the same syntax.
 
@@ -424,27 +428,27 @@ map](../value/contract.md#storage-cost-formulas).
   operands stand in the order of the source. A value is a child node, and a word is an
   identifier in the own data, which no condition compares with the built-in or the
   reserved names. Which commands a program may run, with how many operands and with
-  which words at which position, is an open table that belongs to the
-  [syntax](../syntax/contract.md). A further command changes no bytes.
+  which words at which position, is an open table that the
+  [syntax](../syntax/contract.md) contract is to state (planned). A further command
+  changes no bytes.
 - **The built-in names are a part of this format.** They are the 38 names of the [five
   categories](../program/contract.md#definition-rules-and-built-in-shadowing-prohibitions)
   that a user function cannot have, and the reserved ones among them are `pi`, `i` and
   `undefined`. A release that adds a built-in name would turn valid encodings into
-  invalid ones. Such a change needs another version byte or a reader for the older
-  form.
+  invalid ones, so it changes this format.
 - **Every tree that meets these conditions is accepted.** Decoding does not ask whether
   some text compiles to it. The word `true` as the condition of an `if` is both a
   condition and an expression in the grammar, so `0x14` and `0x0E` are both accepted
   there, as two values with two encodings; and a block may hold a symbol named `true`,
-  although the word is a literal in the text of a program. Neither is the number of
-  arguments of a user function checked, in a call as little as in a stage.
+  although the word is a literal in the text of a program. The number of arguments of a
+  user function is not checked either, in a call or in a stage.
 
 ### Random streams (`0x4D`)
 
 The fields of a `random-stream` and their limits are stated in [its
 contract](../random-stream/contract.md#canonical-display-and-wire-encoding). The code
-of the algorithm is written although this release has one algorithm only, since further
-ones are planned for. Decoding does not check that the key belongs to the path: the
+of the algorithm is written although this release has one algorithm only, since the byte
+keeps room for others. Decoding does not check that the key belongs to the path: the
 seed is not a part of the value.
 
 ### Numerical values (`0x40` to `0x43`)
@@ -559,7 +563,8 @@ the number fields and their elements (`0x15`, `0x16`), and `truth` and `evidence
 (`0x23`, `0x24`). The [common rules](#common-rules-of-the-payloads) do not bind the
 containers and iterators of [part 2](#formal-specification-partition) and the kinds of
 part 3: a value inside one of these is written with its tag and, when its kind has one,
-its length, but without the version byte. The [syntax of functions and
+its length, but without the version byte; the function of a `Map` or a `Filter` has no
+tag either. The [syntax of functions and
 programs](#syntax-of-functions-and-programs) follows rules 2 to 5 and 7.
 
 Below, `uint` is an unsigned integer, `int` a signed one, `frac` a signed
@@ -646,9 +651,10 @@ fields of `real-set`. `real` and `complex` are the fields of `real-algebraic` an
      it in front of the length;
    - the number of arguments of a `call`, which the registry fixes for every
      function. So a payload can be read without the registry;
-   - the number and the kinds of the operands of a command in the
-     [syntax](#syntax-of-functions-and-programs) of a program, which the table of the
-     commands fixes. So a payload can be read without this table;
+   - the kinds of the operands of a command in the
+     [syntax](#syntax-of-functions-and-programs) of a program, and for many commands
+     also their number, which the table of the commands fixes. So a payload can be read
+     without this table;
    - the option byte of the residual of a `relation`, which its completeness fixes.
      So a payload can be read without the codes in front of its length;
    - in `complex-roots` the index of every root and, for every root whose polynomial
@@ -1524,14 +1530,15 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     inside, so a list that holds a number has depth 2 and an empty list depth 1. A
     `text` has depth 0, and map keys, record keys and the envelope of an iterator
     count nothing.
-  - In the syntax of a function or a program every expression, condition and block, and
-    every local function, counts 1 more than its deepest child node, and 1 when it has
-    none. The other statements count nothing of their own, and neither do the words of
-    a command. A user function counts 1 more than the deepest of its body and its
-    captured values, also when it captures nothing, and a `Map` or a `Filter` 1 more
-    than the deeper of its source and its function. A program has the depth of its
-    block: `{ x^2*3 + 1 }` has depth 5. A `random-stream` has depth 0; the number of
-    labels in its path is compared with `max_depth` by itself.
+  - In the syntax of a function or a program every expression (`call f(...)` and a
+    command among them), condition and block, and every local function, counts 1 more
+    than its deepest child node, and 1 when it has none. The other statements count
+    nothing of their own, and neither do the words of a command. A user function counts
+    1 more than the deepest of its body and its captured values, also when it captures
+    nothing, and a `Map` or a `Filter` 1 more than the deeper of its source and its
+    function. A program has the depth of its block: `{ x^2*3 + 1 }` has depth 5. A
+    `random-stream` has depth 0; the number of labels in its path is compared with
+    `max_depth` by itself.
   - The bits of a numerical value are compared with `max_integer_bits`, as its
     constructors do, and so are the numerators and denominators of its tolerances,
     endpoints and value.
@@ -1635,10 +1642,12 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     no code and begins with its depth. A statement stands at the level of its block, and
     the level that a local function adds is checked when its body begins, before the
     code of the body. The own data of the node are read next, in the order of the wire:
-    an integer is compared with `max_integer_bits`, the length of a name or a text with
-    `max_input_bytes`, and a number of parts with the nodes that are left, before
-    anything is allocated for them. A name or a key that repeats an earlier one fails
-    where it is read, and the other [conditions that are checked while
+    an integer is compared with `max_integer_bits`, also one that stands as an exponent,
+    an order or an index, since nothing in the syntax is compared with `max_exponent`;
+    the length of a name or a text is compared with `max_input_bytes`, and a number of
+    parts with the nodes that are left, before anything is allocated for them. A
+    spelling or a code that is not valid, and a name or a key that repeats an earlier
+    one, fail where they are read, and the other [conditions that are checked while
     reading](#syntax-of-functions-and-programs) are checked when all own data have been
     read. Then the cost of the node is charged in one step, and its child nodes are read
     one after the other. The conditions of the last column of the table come after every
@@ -1702,8 +1711,8 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
 The implemented entries check and charge in a fixed order, so the same input
 under the same limits gives the same outcome. Within one value, decoding follows
 the [order for every kind](#receiving-checks-limits-and-error-mapping), which also
-states the order for functions, programs and streams. Their charges of work are added
-here with their code. For the kinds that the code covers:
+states the order for functions, programs and streams. Their charges of work will be
+added here with their code. For the kinds that the code covers:
 
 - **Decoding** reads the version byte, the class byte of a stored value, and
   the tag; a fault there does not depend on any limit and charges nothing. It
@@ -1825,9 +1834,9 @@ here with their code. For the kinds that the code covers:
   `Value::from_atom` does not rule out, is not encoded:
   `FaultKind::InvalidEncoding`.
 - The costs of decoded values come from the `StorageCost` of their types; the
-  encoding has no cost formula of its own. The entries open no frame of their own
-  and reserve no temporary, and what validating or isolating an algebraic number
-  holds is given back, so `Context::retained()` is the same after every outcome.
+  code of the encoding has no cost formula of its own. The entries open no frame of
+  their own and reserve no temporary, and what validating or isolating an algebraic
+  number holds is given back, so `Context::retained()` is the same after every outcome.
 - **What the caller holds.** The formal specification and its statements are about a
   context that holds nothing. Open frames and reserved temporaries count toward
   `max_nodes` and `max_storage_bytes` ([frames and
@@ -2088,20 +2097,21 @@ Part 2 registers 12 statements in `verification/statements.json` under the same 
 With Part 3 they cover its kinds and stages too, and they are planned statements again
 until their proofs do so. Like those of Part 1 they hold for every
 [parameter](#parameter-for-the-parts-outside-the-specification) `Reval`, and those about
-decoding for every table of commands:
+decoding for every table of commands, but for `CompositeWitnesses`, which gives
+examples:
 
 | Statement of `Kalyx.Statements.Encoding` | Content |
 | --- | --- |
 | `CompositeCanonicalization` | The canonical form, in which atoms are canonical and the keys of records and maps and the names of captures ascend, is idempotent and keeps kind, tag and well-formedness; sameness is an equivalence; costs are positive. |
-| `CompositeRoundTripAndSoundness` | `decode` accepts an input exactly when it is the encoding of a canonical, well-formed value that the library can hold and that fits the limits; the encoding of a value over the limits fails with `ResourceLimit`, and one within them that the library cannot hold, for an atom or for a name in a function or a program, with `InvalidEncoding`. |
+| `CompositeRoundTripAndSoundness` | `decode` accepts an input exactly when it is the encoding of a canonical, well-formed value that the library can hold and that fits the limits; the encoding of a value over the limits fails with `ResourceLimit`, and one within them that the library cannot hold, for an atom or for a condition of a program or a function that is checked last, with `InvalidEncoding`. |
 | `CompositeInjectivityAndDigests` | Encodings are equal exactly for the same value, and digests follow. |
 | `CompositeStrictRejection` | Empty, truncated, prolonged and too long input, wrong versions, and reserved and unknown tags at the top and inside a value. |
-| `MapKeyTagAndCanonicalOrder` | The three kinds of map keys and their encodings; the order of keys; entries given in another order encode alike; unordered or repeated keys, unknown key tags and other bytes than `0x00` and `0x01` of a truth key fail with `InvalidEncoding`. |
+| `MapKeyTagAndCanonicalOrder` | The three kinds of map keys and their encodings; the order of keys; entries given in another order encode alike; unordered or repeated keys or names of captures, unknown key tags and other bytes than `0x00` and `0x01` of a truth key fail with `InvalidEncoding`. |
 | `CompositeLimitMonotonicity` | Larger limits change no result other than a `ResourceLimit`. |
 | `CompositeDepthBoundary` | The depth of every kind and stage, that of a function and a program from the depth of their syntax, and `max_depth` as a sharp boundary of decoding. |
 | `CompositeExtendsPartOne` | On the kinds and tags of Part 1 this codec is the one of Part 1. |
 | `CompositeCostAgreement` | The costs are those of the value model; the costs of iterators and programs; an iterator with the forecast $n$ gives at most $n$ values, and exactly $n$ when it is done, and one that never finishes is never done. Without a `Filter`, and when no function stops it, it gives exactly $n$ values, or values without end. |
-| `IteratorCanonicalStages` | A stage tree has exactly one table and a table at most one tree; every other table, every illegal state and every unknown stage tag fails with `InvalidEncoding`, and so does a cursor or an enumeration whose first source is not a `list`, unless the tag there is reserved. |
+| `IteratorCanonicalStages` | A stage tree has exactly one table and a table at most one tree; every other table, every illegal state, syntax that does not fit its place and every unknown stage tag fails with `InvalidEncoding`, and so does a cursor or an enumeration whose first source is not a `list`, unless the tag there is reserved. |
 | `IteratorResumption` | A decoded iterator gives, skips, stops and ends like the one that was encoded, from any state and for any number of steps, for user functions that meet `ApplyLaws`; one that is done or stops keeps its state. |
 | `CompositeWitnesses` | Bytes, costs and depths of a value of each kind of Part 2, each kind of key and each stage without a function, and one refusal for each main rule. |
 
@@ -2114,13 +2124,13 @@ examples:
 
 | Statement of `Kalyx.Statements.Encoding` | Content |
 | --- | --- |
-| `ProgramShapeTable` | The [table of the syntax](#syntax-of-functions-and-programs), row by row: the code of each shape, the places of its child nodes, the conditions that are checked while reading and last, its cost and its depth. |
+| `ProgramShapeTable` | The [table of the syntax](#syntax-of-functions-and-programs), row by row: the code of each shape, the places of its child nodes, the conditions on its own data that are checked while reading and last, its cost and its depth. |
 | `ProgramSyntaxCodec` | Which codes stand in which place; reading syntax gives exactly the trees that fit their place and the limits, from their own bytes; any other code and an empty block fail with `InvalidEncoding`; the table of commands decides last, and only which values are accepted. |
 | `UserFunctionEncoding` | The bytes, the cost and the conditions of a function; decoding changes only the captured values, to their canonical form and order; a repeated parameter and a capture out of order fail where they are read. |
 | `RandomStreamEncoding` | The bytes, the cost and the depth of a stream; the bounds of its counter, of the length of its path and of its labels, in this order; another algorithm fails with `InvalidEncoding`. |
 | `HigherOrderStages` | The forecasts, the rows and the steps of a `Map` and a `Filter`, the conditions of their function, and a `Zip` with a side whose state does not tell or that stops. |
 | `StoredCompositeValues` | The stored form of every data value: equal encodings exactly for the same class and value, round trip, the verification of a `VerifiableResult` after every other check, the limits, and agreement with Part 1 on its values. |
-| `CompositeContextEntryPoints` | The four entry points that charge a context, for every data value and stored value: their outcome is that of the encoder or the decoder and does not depend on `max_work` once it suffices; what a checked encoder returns decodes to the canonical value; and agreement with Part 1 on its values. |
+| `CompositeContextEntryPoints` | The four entry points that charge a context, for every data value and stored value: their outcome is that of the encoder or the decoder and does not depend on `max_work` once it suffices; what a checked encoder returns for a value that the library can hold decodes to the canonical value when decoding stays within the limits; and agreement with Part 1 on its values. |
 | `SessionKindWitnesses` | Bytes, costs and depths of programs in which every code stands, of functions, of a stream and of a `Map` and a `Filter`, one refusal for each main rule, and the limits that are exceeded first. |
 
 ## Extractability
