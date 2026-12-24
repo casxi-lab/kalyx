@@ -652,12 +652,20 @@ are registered as the formal target `result-states` of
 `verification/targets.json`, with the statements that
 [Requirements and statements](#requirements-and-statements) names.
 
-The texts of the three request failures are built by two small functions:
-`text` copies the fixed message of a cancelled request or of a passed
-deadline, and `limit_message` appends the name of a limit to its fixed text.
-The proof target that is planned for the accounting core of the
-[context](../context/contract.md#extractability) is to cut both functions, so
-that its theorems assume of them only that they return.
+The request context reaches other functions of this module: the constructors
+`Error::resource_limit`, `Error::cancelled`, `Error::deadline_exceeded` and
+`LimitExceeded::new`, and `LimitExceeded::id`. They belong to the target
+`context-budget-core`, which is registered as planned; the
+[context contract](../context/contract.md#refinement-of-the-accounting-core)
+states what its statements say and assume. Two small functions build the texts:
+`text` copies the fixed message of a cancelled request or of a passed deadline,
+and the name of a request parameter, and `limit_message` appends the name of a
+limit to its fixed text. That target cuts both and assumes only that they return
+normally, so none of its statements speaks of a message. Two targets may not
+both reach one external item
+([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)),
+and `result-states` reaches `String::from`. The lists of a target account for
+these functions, so they have no [open obligation](#open-obligations).
 
 The cause frames are written for the subset as well, and the qualification
 cases of the proof tooling cover part of their shapes. A frame stores its
