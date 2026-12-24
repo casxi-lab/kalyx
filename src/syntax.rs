@@ -20,6 +20,12 @@
 //! [`parse_literal`] reads a truth value, a string, a list, a tuple, a record,
 //! a map or an expression into a [`Value`].
 //!
+//! Four entry points read user functions, whose names and arities a
+//! [`UserCallTable`] gives: [`parse_with_calls`] reads an expression that may
+//! call them, [`parse_user_function`] the definition of one, [`parse_program`]
+//! a program, and [`parse_call`] a call. They return the units of
+//! [`crate::program`] and evaluate nothing.
+//!
 //! Reading and building are two separate stages: the parser first reads the
 //! whole input into a private syntax tree, set tree, field/element tree, or
 //! fact list, with an explicit stack and without evaluating anything, so every
@@ -30,9 +36,10 @@
 //! `piecewise` whose condition reduces to `true` or `false`), builds the
 //! assumption scope, evaluates exact real algebraic endpoints into a canonical
 //! real set, expands and certifies an embedded number field and reduces its
-//! field element, or builds the elements of a literal into its value. Neither
-//! stage recurses natively, so native stack use does not grow with input
-//! nesting.
+//! field element, or builds the elements of a literal into its value. For an
+//! input with user functions, the second stage compiles the tree instead.
+//! Neither stage recurses natively, so native stack use does not grow with
+//! input nesting.
 //!
 //! The grammar, with its precedence and associativity, the lexical rules of
 //! numbers and identifiers, the reserved names and the mapping to the term
@@ -96,10 +103,17 @@
 
 mod build;
 pub(crate) use build::{SyntaxElement, SyntaxTerms, build_complex_root, build_real_root};
+mod calls;
+pub use calls::UserCallTable;
+pub(crate) mod commands;
+#[cfg(test)]
+mod keyword_tests;
 mod lexer;
 #[cfg(test)]
 mod literal_tests;
 mod parser;
+#[cfg(test)]
+mod program_tests;
 mod string;
 #[cfg(test)]
 mod tests;
@@ -107,8 +121,12 @@ pub(crate) mod tree;
 
 pub(crate) use tree::SyntaxTree;
 
+use parser::SyntaxProgramStep;
+use tree::program::SyntaxProgramTree;
+
 use crate::assumptions::Assumptions;
 use crate::coefficient::NumberField;
+use crate::program::{CompiledCall, CompiledExpr, CompiledFunction, CompiledProgram};
 use crate::real_roots::FieldElement;
 use crate::real_sets::RealSet;
 use crate::term::Term;
@@ -145,8 +163,12 @@ use crate::{Context, Result};
 /// - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
 ///   symbol-name slot (`derivative` variable or `substitute` binding name);
 /// - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact
-///   argument outside a function's domain, or for a non-integer or negative
-///   `derivative` order;
+///   argument outside a function's domain, for a non-integer or negative
+///   `derivative` order, and for `root` or `croot` when the first argument is
+///   no polynomial of positive degree with rational coefficients or the index
+///   is not that of a root;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of `root` or
+///   `croot` has more than one free symbol, whether it is a polynomial or not;
 /// - `Fault(NonIntegerExponent)` for an exponent that is not an integer
 ///   constant, and `Fault(DivisionByZero)` for a division by zero or a
 ///   negative power of zero;
@@ -197,7 +219,8 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 /// `source` is read in the `scope_input` grammar of `docs/semantics.md`: one
 /// or more comma-separated facts `identifier: property`, where each property
 /// is one of the nine mathematical property names of [`crate::assumptions::Property`].
-/// Only this grammar and that of [`parse_literal`] have `:`.
+/// Of the public functions of this module, only this one, [`parse_literal`],
+/// [`parse_user_function`], [`parse_program`] and [`parse_call`] read a `:`.
 ///
 /// # Errors
 ///
@@ -239,7 +262,8 @@ pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions> {
 /// - `Fault(InvalidInterval)` when a finite interval has `lower > upper`,
 ///   carrying the byte span of that interval call;
 /// - `Fault(UnknownSymbol)` when an endpoint expression contains an unbound
-///   symbol;
+///   symbol, or when the term of the first argument of a `root` or `croot` in
+///   it has more than one free symbol;
 /// - `Fault(OutsideDomain)`, `Fault(NonIntegerExponent)`, and
 ///   `Fault(DivisionByZero)` from building or evaluating an endpoint
 ///   expression;
@@ -275,6 +299,8 @@ fn parse_real_set_inner(source: &str, context: &mut Context) -> Result<RealSet> 
 ///   than `field`, arity mismatches, trailing commas, and trailing tokens;
 /// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p` or
 ///   `k`;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of a `root` or
+///   `croot` in `p` or `k` has more than one free symbol;
 /// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
 /// - `Fault(OutsideDomain)` when `p` is constant, multivariate, reducible, or
 ///   has repeated factors, or when `k` is not a non-negative integer below
@@ -320,7 +346,8 @@ fn parse_number_field_inner(source: &str, context: &mut Context) -> Result<Numbe
 /// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p`,
 ///   `k`, or `e`;
 /// - `Fault(UnknownSymbol)` when the canonical term of `e` contains any free
-///   symbol other than `a`;
+///   symbol other than `a`, or when the term of the first argument of a `root`
+///   or `croot` in `p`, `k` or `e` has more than one free symbol;
 /// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
 /// - `Fault(OutsideDomain)` when `field(p, k)` is outside domain or `e`
 ///   contains a constant (`pi`, `i`), condition, or call;
@@ -415,7 +442,278 @@ fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
     Value::from_literal(source, tree, context)
 }
 
+/// The expression `source`, which may call the functions of `user_calls`.
+///
+/// `source` is read in the `input` grammar of `docs/semantics.md`, with the
+/// calls `f(a, b)` of user functions that [`UserCallTable`] describes. With an
+/// empty table, the reading is that of [`parse`], with the same errors and the
+/// same charges.
+///
+/// The expression is compiled, not evaluated, so `1/0` is one. Compiling checks
+/// the depth of the expression against `max_depth` and the count of its nodes
+/// against `max_nodes`, and charges one unit per node. The depth is often
+/// greater than that of the syntax, since each operation is a level of its own:
+/// `1^2*3 + 1` has the syntax depth 2 and the depth 4. So this function can
+/// fail with `ResourceLimit` on a source that [`parse`] admits: under a
+/// `max_depth` of 3, [`parse`] evaluates `1^2*3 + 1` to 4.
+///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::syntax::{UserCallTable, parse_with_calls};
+/// use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let mut calls = UserCallTable::new();
+/// calls.insert("area", 2);
+///
+/// let compiled = parse_with_calls("area(x, 1/0) + sin(x)", &calls, &mut context)?;
+/// assert_eq!(compiled, parse_with_calls("area(x,1/0)+(sin(x))", &calls, &mut context)?);
+///
+/// let error = parse_with_calls("area(x)", &calls, &mut context).unwrap_err();
+/// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
+/// assert_eq!(error.span(), Span::new(0, 7));
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// Every error carries the byte span of the text that caused it, and an error
+/// of the reading comes before one of the compiling.
+///
+/// - `Fault(Syntax)` for input outside the grammar, including a call of a name
+///   that is neither a built-in head nor a user function that the input may
+///   call, wrong numbers of arguments, and duplicate binding variables in
+///   `substitute`;
+/// - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
+///   symbol-name slot;
+/// - `ResourceLimit` naming `max_input_bytes` for the length of `source`,
+///   `max_depth` for the depth of its syntax and of the expression,
+///   `max_nodes` for its syntax nodes and for those of the expression,
+///   `max_integer_bits` for a number, or `max_work`;
+/// - `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
+pub fn parse_with_calls(
+    source: &str,
+    user_calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<CompiledExpr> {
+    let mark = context.mark();
+    let result = match read_tree_with_calls(source, user_calls, context) {
+        Ok(tree) => CompiledExpr::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
+    context.restore(mark);
+    result
+}
+
+/// The user function that `source` defines, which may call the functions of
+/// `user_calls`.
+///
+/// `source` is read in the `fn_input` grammar of
+/// `docs/components/syntax/contract.md`: `fn name(a, b) = expression`, whose
+/// body is an expression of the `input` grammar, or `fn name(a, b) := { ... }`,
+/// whose body is a block of the grammar of programs. The calls of user
+/// functions in a body are those that [`UserCallTable`] describes, so a
+/// parameter hides the function of the table with its name: with `g` in the
+/// table, `fn h(g) = g(1)` fails with `Syntax` at the second `g`.
+///
+/// The definition is compiled, not run, with the limits and the charges of
+/// [`parse_with_calls`]; the function and each parameter are one node each.
+///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::syntax::{UserCallTable, parse_user_function};
+/// use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let calls = UserCallTable::new();
+///
+/// let mean = parse_user_function("fn mean(a, b) = (a + b)/2", &calls, &mut context)?;
+/// assert_eq!(mean.name(), "mean");
+/// assert_eq!(mean.params(), ["a", "b"]);
+/// parse_user_function("fn last(x) := { let y = x^2; return y }", &calls, &mut context)?;
+///
+/// let error = parse_user_function("fn sin(x) = x", &calls, &mut context).unwrap_err();
+/// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::InvalidBinding));
+/// assert_eq!(error.span(), Span::new(3, 6));
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// As [`parse_with_calls`], with `Fault(Syntax)` for input outside `fn_input`,
+/// and also:
+///
+/// - `Fault(InvalidBinding)` for a function under a built-in name that is not
+///   reserved, for a parameter with the name of the function or of an earlier
+///   parameter, and for a key that the same record or map has already;
+/// - `Fault(Unsupported)` for a reserved name as that of a function, of a
+///   parameter, of a `let` or of a `for`, or after `call`, and for a `run` of
+///   a command that a program may not run.
+pub fn parse_user_function(
+    source: &str,
+    user_calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<CompiledFunction> {
+    let mark = context.mark();
+    let result = match read_user_function_tree(source, user_calls, context) {
+        Ok(tree) => CompiledFunction::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
+    context.restore(mark);
+    result
+}
+
+/// The program `source`, which may call the functions of `user_calls`.
+///
+/// `source` is read in the `program_input` grammar of
+/// `docs/components/syntax/contract.md`: `program { ... }` or `{ ... }`, a
+/// block of one or more statements with a `;` between two of them. A statement
+/// is a value, `let name = value`, a local function,
+/// `for name in value do { ... }`, or, as the last one of its block,
+/// `return value` or `if condition then { ... } else { ... }`. A value is a
+/// call form `call name(...)`, a command `run name(...)`, or an expression or a
+/// literal of the `literal_input` grammar of [`parse_literal`], with the calls
+/// `f(a, b)` of user functions that [`UserCallTable`] describes.
+///
+/// The program is compiled, not run, with the limits and the charges of
+/// [`parse_with_calls`]. The program, each block and each statement are one
+/// node each, as are a call form, a command and a word in one. A block, a local
+/// function, a call form and a command are a level each, and a statement is
+/// none, so the number of statements does not matter to the depth.
+///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::syntax::{UserCallTable, parse_program};
+/// use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let calls = UserCallTable::new();
+///
+/// parse_program(
+///     "program {
+///          fn half(x) := { return x/2 };
+///          for k in [1, 2, 3] do { call half(k) };
+///          if run col-equal(s, []) then { true } else { \"no\" }
+///      }",
+///     &calls,
+///     &mut context,
+/// )?;
+///
+/// let error = parse_program("{ return 1; 2 }", &calls, &mut context).unwrap_err();
+/// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
+/// assert_eq!(error.span(), Span::new(10, 11));
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// As [`parse_user_function`], with `Fault(Syntax)` for input outside
+/// `program_input`.
+pub fn parse_program(
+    source: &str,
+    user_calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<CompiledProgram> {
+    let mark = context.mark();
+    let result = match read_program_tree(source, user_calls, context) {
+        Ok(tree) => CompiledProgram::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
+    context.restore(mark);
+    result
+}
+
+/// The call `source` of a user function, whose arguments may call the functions
+/// of `user_calls`.
+///
+/// `source` is read in the `call_input` grammar of
+/// `docs/components/syntax/contract.md`: `call name(a, b)`, where each argument
+/// is a value as in [`parse_program`]. The table need not hold the function
+/// that is called; when it does, the number of arguments must be that of the
+/// table. The call is compiled, not run, with the limits and the charges of
+/// [`parse_program`].
+///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::syntax::{UserCallTable, parse_call};
+/// use kalyx::{Context, ErrorKind, FaultKind, Limits, Span};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let mut calls = UserCallTable::new();
+/// calls.insert("mix", 2);
+///
+/// let call = parse_call("call mix([1, 2], call other(3))", &calls, &mut context)?;
+/// assert_eq!(call.name(), "mix");
+///
+/// let error = parse_call("call mix(1)", &calls, &mut context).unwrap_err();
+/// assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
+/// assert_eq!(error.span(), Span::new(5, 11));
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// As [`parse_with_calls`], with `Fault(Syntax)` for input outside
+/// `call_input`, such as `call sin(1)`, and also:
+///
+/// - `Fault(InvalidBinding)` for a key that the same record or map has already;
+/// - `Fault(Unsupported)` for a reserved name after `call`, and for a `run` of
+///   a command that a program may not run.
+pub fn parse_call(
+    source: &str,
+    user_calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<CompiledCall> {
+    let mark = context.mark();
+    let result = match read_call_tree(source, user_calls, context) {
+        Ok(tree) => CompiledCall::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
+    context.restore(mark);
+    result
+}
+
 /// Parses `source` under `input` into a postorder syntax tree without building terms.
 pub(crate) fn read_tree(source: &str, context: &mut Context) -> Result<tree::SyntaxTree> {
     parser::read(source, context)
+}
+
+/// Reads `source` under `input`, where it may call the user functions of
+/// `calls`, into a postorder syntax tree without building terms.
+pub(crate) fn read_tree_with_calls(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxTree> {
+    parser::read_with_calls(source, calls, context)
+}
+
+/// Reads `source` under `fn_input`, the definition of a user function that may
+/// call the user functions of `calls`, into its syntax tree.
+pub(crate) fn read_user_function_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Definition, calls, context)
+}
+
+/// Reads `source` under `program_input`, a program that may call the user
+/// functions of `calls`, into its syntax tree.
+pub(crate) fn read_program_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Program, calls, context)
+}
+
+/// Reads `source` under `call_input`, a call form whose arguments may call the
+/// user functions of `calls`, into its syntax tree.
+pub(crate) fn read_call_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Call, calls, context)
 }

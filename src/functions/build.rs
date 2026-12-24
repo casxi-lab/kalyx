@@ -328,6 +328,15 @@ fn eval_syntax_node(
                 then_branch,
                 else_branch,
             } => Some(Some((node.range, *condition, *then_branch, *else_branch))),
+            SyntaxShape::Literal(_) => {
+                let message =
+                    "a truth value, a string or a collection is no operand of an expression";
+                return Err(not_a_term(node.range, message, context));
+            }
+            SyntaxShape::UserCall { .. } => {
+                let message = "a call of a user function has no term";
+                return Err(not_a_term(node.range, message, context));
+            }
             _ => None,
         },
         _ => return Err(missing_node(whole)),
@@ -365,6 +374,16 @@ fn eval_syntax_node(
                 _ => Err(missing_node(whole)),
             }
         }
+    }
+}
+
+/// The error of the literal or the call of a user function at `range`, which
+/// the function value reaches: the failure of the charge of its node, as
+/// `undefined` has, or `Fault(Unsupported)`.
+fn not_a_term(range: SyntaxRange, message: &str, context: &mut Context) -> Error {
+    match context.charge_at(BUILD_CHARGE, range.span()) {
+        Ok(()) => Error::new(FaultKind::Unsupported, range.span(), message),
+        Err(error) => error,
     }
 }
 
@@ -546,6 +565,7 @@ fn push_syntax_children(
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }
@@ -947,6 +967,7 @@ fn finish_syntax_node(
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }

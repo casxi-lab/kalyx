@@ -2,10 +2,13 @@
 //! operation and with each option, line mode with and without a line feed
 //! after the last line, the exit statuses, usage errors, missing operands of
 //! every operation, the help, a closed standard output, a standard input that
-//! cannot be read, `--version`, and the replay of every case of
-//! `vectors/r02.tsv` through line mode, compared byte for byte with the lines
-//! of the command entry. The forms, the line format and the exit statuses are
-//! those of `docs/semantics.md`.
+//! cannot be read, `--version`, the replay of every case of
+//! `vectors/r02.tsv` through line mode, and one request of every operation and
+//! further ones, with operands by role in the fifth field of a line, in
+//! argument mode, in line mode and in the library, all compared byte for byte
+//! with the lines of the command entry; and the diagnostics of line mode with
+//! their places in the whole line, which change no result line. The forms, the
+//! line format and the exit statuses are those of `docs/semantics.md`.
 
 #![allow(
     clippy::expect_used,
@@ -19,9 +22,13 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use kalyx::command::{operation, operations, serialize};
+use kalyx::command::{RolePresence, operation, operations, serialize};
 use kalyx::context::CancelFlag;
 use kalyx::{Context, ErrorKind, FaultKind, Limits, Request, execute};
+
+mod requests;
+
+use requests::{REQUESTS, Row, forms};
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
 
@@ -546,6 +553,183 @@ fn line_mode_reports_errors_and_goes_on() {
     let output = run(&[], b"");
     assert_eq!(status(&output), 0);
     assert!(output.stdout.is_empty());
+}
+
+// A value whose line does not fit the limits of its request has no line: its
+// diagnostic names the line and gives no place, and the lines after it run.
+#[test]
+fn line_mode_reports_a_value_without_a_line_and_goes_on() {
+    let input = b"eval\tx\t1\tmax_output_bytes=5\neval\tx\t2\n";
+    let output = run(&[], input);
+    assert_eq!(status(&output), 1);
+    assert_eq!(output.stdout, b"value\t0\t0\t0\t2\n");
+    let text = stderr(&output);
+    assert!(
+        text.starts_with("kalyx: line 1: the result has no line"),
+        "{text}"
+    );
+    assert_eq!(text.lines().count(), 1);
+
+    let output = run(&[], &[&input[..], b"eval\tx\t3\tmax_wrk=1\n"].concat());
+    assert_eq!(status(&output), 2);
+    assert_eq!(output.stdout, b"value\t0\t0\t0\t2\n");
+    let text = stderr(&output);
+    let last = text.lines().last().unwrap();
+    assert!(last.starts_with("kalyx: line 3: bytes 9..18: "), "{text}");
+}
+
+/// Asserts that argument mode, line mode, which reads all rows at once, and
+/// the library give the line of every row of `rows`, and the program its exit
+/// status.
+fn assert_every_entry_gives(rows: &[Row]) {
+    let mut input = String::new();
+    let mut expected = String::new();
+    for row in rows {
+        let (arguments, line, code, result) = *row;
+        let output = run(arguments, b"");
+        assert_eq!(status(&output), code, "{arguments:?}");
+        assert_eq!(output.stdout, result.as_bytes(), "{arguments:?}");
+        let (request, limits) = requests::request(row);
+        let entry = entry_line(&request, limits).unwrap_or_default();
+        assert_eq!(entry, result.as_bytes(), "{arguments:?}");
+        input.push_str(line);
+        input.push('\n');
+        expected.push_str(result);
+    }
+    let output = run(&[], input.as_bytes());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    let highest = rows.iter().map(|row| row.2).max();
+    assert_eq!(output.status.code(), highest);
+}
+
+/// The operations of the dispatch table that no row of `rows` runs.
+fn without_a_form(rows: &[Row]) -> Vec<&'static str> {
+    let written: Vec<String> = rows
+        .iter()
+        .map(|row| requests::request(row).0.operation)
+        .collect();
+    operations()
+        .iter()
+        .map(|operation| operation.name())
+        .filter(|name| written.iter().all(|known| known != name))
+        .collect()
+}
+
+// Every operation of the dispatch table can be written in argument mode and in
+// a line, whatever operands by role it requires. Each gives a value or a state
+// there, but for the operations that need a session, which both modes refuse.
+#[test]
+fn every_operation_can_be_written_in_both_modes() {
+    let rows = forms();
+    assert!(without_a_form(&rows).is_empty());
+    assert_eq!(rows.len(), operations().len());
+    for row in &rows {
+        let (request, _) = requests::request(row);
+        assert_eq!(row.1.split('\t').next(), Some(&*request.operation));
+        let meta = operation(&request.operation).unwrap();
+        let result = row.3;
+        if meta.requires_session() {
+            assert_eq!(row.2, 1);
+            assert!(result.starts_with("error\t0\t0\t0\tUnsupported\t-\t"));
+        } else {
+            assert_eq!(row.2, 0);
+            assert!(!result.starts_with("error") && !result.is_empty());
+        }
+        let given = |name: &str| request.operands.iter().any(|operand| operand.role == name);
+        for role in meta.roles() {
+            let optional = matches!(
+                role.presence(),
+                RolePresence::Optional | RolePresence::Repeatable
+            );
+            assert!(optional || given(role.name()), "{}", meta.name());
+        }
+    }
+    assert_every_entry_gives(&rows);
+}
+
+#[test]
+fn an_operation_without_a_form_fails_the_check() {
+    let rows = forms();
+    for index in 0..rows.len() {
+        let mut fewer = rows.clone();
+        let removed = requests::request(&fewer.remove(index)).0;
+        assert_eq!(without_a_form(&fewer), [removed.operation]);
+    }
+}
+
+#[test]
+fn both_modes_and_the_library_give_the_same_line_for_every_request() {
+    assert_eq!(REQUESTS.len(), 98);
+    assert_every_entry_gives(&REQUESTS);
+}
+
+// The place of an error in its line is only in the diagnostic. The empty fifth
+// field changes no request, but it makes line mode write the place of each
+// error that has a span: the lines of the outcomes stay the same.
+#[test]
+fn the_diagnostics_of_line_mode_change_no_result_line() {
+    let (mut plain, mut placed) = (String::new(), String::new());
+    for row in VECTORS.lines().skip(1) {
+        let columns: Vec<&str> = row.split('\t').collect();
+        let line = [columns[1], columns[2], columns[3], columns[6]].join("\t");
+        plain.push_str(&format!("{line}\n"));
+        placed.push_str(&format!("{line}\t\n"));
+    }
+    let without = run(&[], plain.as_bytes());
+    let with = run(&[], placed.as_bytes());
+    assert!(without.stderr.is_empty());
+    let result = String::from_utf8(without.stdout).unwrap();
+    let spans = result
+        .lines()
+        .filter(|line| line.starts_with("error\t") && line.split('\t').nth(5) != Some("-"))
+        .count();
+    assert!(spans > 0);
+    assert_eq!(stderr(&with).lines().count(), spans);
+    assert_eq!(String::from_utf8(with.stdout).unwrap(), result);
+    assert_eq!(with.status.code(), without.status.code());
+}
+
+#[test]
+fn the_diagnostics_of_line_mode_give_places_in_the_whole_line() {
+    let input = b"eval\t\t1 + 2\t\t\n\
+        gcd\tx\tx^2 - 1\t\tright=x + (1\n\
+        gcd\tx\tx + 1/0\t\tright=x\n\
+        gcd\tx\tx^2 - 1\t\tright=x;\r\n\
+        eval\tx\t1/0\n\
+        eval\tx\t1\tfoo=1\n\
+        gcd\tx\tx\t\tright=x;bogus=1\n\
+        gcd\tx\tx^2 - 1\tmax_output_bytes=8\tright=x - 1\n\
+        gcd\tx\tx^2 - 1\tmax_work=20\tright=x - 1\n";
+    let output = run(&[], input);
+    assert_eq!(status(&output), 2);
+    assert_eq!(
+        stderr(&output),
+        "kalyx: line 2: bytes 27..27: expected `)`\n\
+         kalyx: line 3: bytes 10..13: division by zero\n\
+         kalyx: line 4: bytes 23..23: an operand is empty\n\
+         kalyx: line 6: bytes 9..14: unknown limit: a limit is a field of Limits, such as max_work\n\
+         kalyx: line 8: the result has no line: writing it did not fit the limits or the deadline of its request\n\
+         kalyx: line 9: bytes 6..7: resource limit exceeded: max_work\n"
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let spans: Vec<Option<&str>> = text.lines().map(|line| line.split('\t').nth(5)).collect();
+    // The result lines keep the span in the operand.
+    assert_eq!(
+        spans,
+        [
+            None,
+            Some("6..6"),
+            Some("4..7"),
+            Some("0..3"),
+            Some("-"),
+            Some("0..1")
+        ]
+    );
+
+    // The diagnostic comes after the line, so it is not written without it.
+    let output = run_with_closed_output(b"gcd\tx\tx + 1/0\t\tright=x\n");
+    assert_eq!(status(&output), 3);
+    assert_eq!(stderr(&output), "kalyx: cannot write to standard output\n");
 }
 
 #[test]

@@ -619,7 +619,15 @@ fn eval_node(
                 then_branch,
                 else_branch,
             } => Some(Some((node.range, *condition, *then_branch, *else_branch))),
-            SyntaxShape::Literal(_) => return Err(not_a_term(node.range, context)),
+            SyntaxShape::Literal(_) => {
+                let message =
+                    "a truth value, a string or a collection is no operand of an expression";
+                return Err(not_a_term(node.range, message, context));
+            }
+            SyntaxShape::UserCall { .. } => {
+                let message = "a call of a user function has no term";
+                return Err(not_a_term(node.range, message, context));
+            }
             _ => None,
         },
         _ => return Err(missing_node(whole)),
@@ -693,13 +701,9 @@ fn build_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> Result<T
 /// The error of the literal at `range`, which a term reaches as an operand or
 /// an argument: the failure of the charge of its node, as `undefined` has, or
 /// `Fault(Unsupported)`.
-fn not_a_term(range: SyntaxRange, context: &mut Context) -> Error {
+fn not_a_term(range: SyntaxRange, message: &str, context: &mut Context) -> Error {
     match context.charge_at(BUILD_CHARGE, range.span()) {
-        Ok(()) => Error::new(
-            FaultKind::Unsupported,
-            range.span(),
-            "a truth value, a string or a collection is no operand of an expression",
-        ),
+        Ok(()) => Error::new(FaultKind::Unsupported, range.span(), message),
         Err(error) => error,
     }
 }
@@ -765,6 +769,7 @@ fn push_children(node: &SyntaxNode, parent: usize, stack: &mut Vec<SyntaxBuildSt
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }
@@ -995,6 +1000,7 @@ fn finish_node(
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }

@@ -117,13 +117,6 @@ pub(super) fn first(
 /// `positions` is no state of it: the wrong number of positions, a position
 /// that is not below the length of its source, a permutation that repeats a
 /// position, or a combination whose positions do not increase.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the driver of iterators steps an enumeration with it"
-    )
-)]
 pub(super) fn advance(
     kind: EnumerationKind,
     lengths: &[usize],

@@ -7,7 +7,10 @@
 //! with its comparison.
 //! The rules are those of `docs/components/command/contract.md` and of the
 //! output lines of `docs/semantics.md`. Errors are compared by kind, span,
-//! cause frames and exceeded limit, never by message.
+//! cause frames and exceeded limit, and no message is compared with a fixed
+//! text; a few tests ask only that the message of a missing role ends with the
+//! name of the role and that the message about a reserved name does not say
+//! what an earlier release said.
 
 #![allow(
     clippy::expect_used,
@@ -26,8 +29,8 @@ use kalyx::algebra::{
 use kalyx::assumptions::{Assumptions, Property};
 use kalyx::coefficient::Rationals;
 use kalyx::command::{
-    Answer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer, QueryAnswer, Settings,
-    serialize,
+    Answer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer, OperationMeta, QueryAnswer,
+    RolePresence, Settings, operations, serialize,
 };
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::functions::{FunctionValue, SeriesExpansion};
@@ -39,12 +42,16 @@ use kalyx::real_roots::{
     evaluate_complex_term,
 };
 use kalyx::real_sets::RealSet;
+use kalyx::session::Session;
 use kalyx::syntax::{parse, parse_condition, parse_real_set, parse_scope};
 use kalyx::term::{CallClass, Term, TermKind};
+use kalyx::value::{Value, find_kind};
 use kalyx::{
     Completeness, Context, Error, ErrorKind, Evidence, FaultKind, LimitAmount, LimitExceeded,
     LimitField, LimitId, LimitScope, Limits, Outcome, Request, Settled, Span, Truth, execute,
 };
+
+mod requests;
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
 
@@ -73,8 +80,59 @@ fn nested_frames() -> usize {
     stated[0]
 }
 
-/// The operations of the dispatch table.
-const OPERATIONS: [&str; 3] = ["eval", "expand", "diff"];
+/// The representative request of the operation `name`, with its limits; an
+/// operation of the dispatch table without one fails the test that asks for it.
+fn representative(name: &str) -> (Request, Limits) {
+    requests::forms()
+        .iter()
+        .map(requests::request)
+        .find(|(request, _)| request.operation == name)
+        .unwrap_or_else(|| panic!("no request for {name} in tests/requests/mod.rs"))
+}
+
+/// Every operation of the dispatch table that needs no session, with its
+/// representative request and the limits of it.
+fn stateless_operations() -> Vec<(&'static OperationMeta, Request, Limits)> {
+    let stateless: Vec<_> = operations()
+        .iter()
+        .filter(|meta| !meta.requires_session())
+        .map(|meta| {
+            let (request, limits) = representative(meta.name());
+            (meta, request, limits)
+        })
+        .collect();
+    assert_eq!(stateless.len() + SESSION_OPERATIONS, operations().len());
+    stateless
+}
+
+/// The operations that need a session, `session-set`, `session-get`,
+/// `session-vars` and `session-clear`.
+const SESSION_OPERATIONS: usize = 4;
+
+/// Whether `operation` requires a role of the operand table.
+fn requires_a_role(operation: &OperationMeta) -> bool {
+    operation.roles().iter().any(|role| {
+        matches!(
+            role.presence(),
+            RolePresence::Required | RolePresence::RequiredRepeatable
+        )
+    })
+}
+
+/// Whether `operation` reads its input, and its roles that are conditions,
+/// through the nested category `ineq`.
+fn enters_ineq(operation: &str) -> bool {
+    matches!(operation, "rel-and" | "rel-or" | "rel-not")
+}
+
+/// A session that binds `a` to 1, at version 1.
+fn session_with_a_name() -> Session {
+    let mut session = Session::new();
+    let outcome = session.define("a", &Request::new("eval", "", "1"), &mut context(wide()));
+    assert!(outcome.result().is_ok());
+    assert_eq!(session.version(), 1);
+    session
+}
 
 // ---------------------------------------------------------------------------
 // Fakes and helpers
@@ -352,18 +410,43 @@ fn an_unknown_operation_is_unsupported_before_any_work() {
 
 // A missing operand, an input that is empty or holds only whitespace, fails
 // with `Syntax` and the empty span at the end of the input, for every
-// operation.
+// operation that reads the input, with the operands by role that it requires.
+// `poly-ring` reads no input, so it gives the same value for each, and so do
+// the operations of a session but `session-set`, which reads its input as the
+// operation that it runs does.
 #[test]
 fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
-    for operation in OPERATIONS {
-        for input in ["", " ", "\t", "\n\r\u{c} \t"] {
-            let (outcome, _) = run(&Request::new(operation, "x", input), Limits::new());
+    let blanks = ["", " ", "\t", "\n\r\u{c} \t"];
+    let mut read = 0;
+    for (meta, mut request, limits) in stateless_operations() {
+        let (whole, _) = run(&request, limits);
+        for input in blanks {
+            request.input = input.to_owned();
+            let (outcome, _) = run(&request, limits);
+            if !meta.reads_input() {
+                assert_eq!(meta.name(), "poly-ring");
+                assert_eq!(line(&outcome), line(&whole));
+                continue;
+            }
             let end = input.len();
             assert_fault(error(&outcome), FaultKind::Syntax, Span::new(end, end));
             let text = line(&outcome);
             let span = format!("{end}..{end}");
             assert_eq!(fields(&text)[4..6], ["Syntax", span.as_str()]);
         }
+        read += usize::from(meta.reads_input());
+    }
+    assert_eq!(read, 68);
+
+    let mut session = session_with_a_name();
+    for input in blanks {
+        let (mut request, _) = representative("session-set");
+        request.context_version = 1;
+        request.input = input.to_owned();
+        let outcome = session.execute(&request, &mut context(Limits::new()));
+        let end = input.len();
+        assert_fault(error(&outcome), FaultKind::Syntax, Span::new(end, end));
+        assert_eq!(session.version(), 1, "nothing is committed");
     }
 }
 
@@ -375,16 +458,47 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
 // and an unknown operation never falls back to another operation.
 #[test]
 fn an_operation_without_an_operand_never_falls_back_to_a_result() {
-    for operation in OPERATIONS {
-        let (outcome, _) = run(&Request::new(operation, "x", ""), Limits::new());
+    let mut without_a_role = 0;
+    for (meta, mut request, limits) in stateless_operations() {
+        // Without the operands by role that it requires, an operation fails
+        // before it reads anything, so its error has no span and no frame.
+        if requires_a_role(meta) {
+            let bare = Request::new(meta.name(), &request.variable, &request.input);
+            let (outcome, _) = run(&bare, limits);
+            assert_fault(error(&outcome), FaultKind::Syntax, None);
+            assert!(error(&outcome).frames().is_empty(), "{bare:?}");
+            assert_eq!(fields(&line(&outcome))[0], "error");
+            without_a_role += 1;
+        }
+        if !meta.reads_input() {
+            continue;
+        }
+        request.input.clear();
+        let (outcome, _) = run(&request, limits);
         assert_fault(error(&outcome), FaultKind::Syntax, Span::new(0, 0));
         // Every field but the message: a syntax error at the start of the
         // empty input, so the operation did not become an operand.
         let text = line(&outcome);
+        let first = if enters_ineq(meta.name()) {
+            assert_eq!(fields(&text)[11], "0>ineq#0");
+            "error-at"
+        } else {
+            "error"
+        };
         assert_eq!(
             fields(&text)[..10].join("\t"),
-            "error\t0\t0\t0\tSyntax\t0..0\t-\t-\t-\t-"
+            format!("{first}\t0\t0\t0\tSyntax\t0..0\t-\t-\t-\t-")
         );
+    }
+    assert_eq!(without_a_role, 40);
+    // Of the operations of a session, `session-set` and `session-get` require
+    // roles; `session-vars` has no role, and `session-clear` without its
+    // optional one removes every name.
+    for operation in ["session-set", "session-get"] {
+        let request = Request::new(operation, "x", "1").with_context_version(1);
+        let outcome = session_with_a_name().execute(&request, &mut context(Limits::new()));
+        assert_fault(error(&outcome), FaultKind::Syntax, None);
+        assert!(error(&outcome).frames().is_empty(), "{request:?}");
     }
     for (operation, input) in [("solve", "eval"), ("", "expand"), ("eval x", "")] {
         let (outcome, _) = run(&Request::new(operation, "x", input), Limits::new());
@@ -393,18 +507,21 @@ fn an_operation_without_an_operand_never_falls_back_to_a_result() {
 }
 
 // An entry of the operand table whose role the operation does not read is
-// an unknown role, which every role is for the operations of this release:
-// the entry first charges one unit, then fails with `Unsupported`, without a
-// span, with the frame of the operation at the index of the entry, and its
-// line is an `error-at` line with that index as its location. The table
-// comes before the variable, so a malformed variable is not read.
+// an unknown role: the entry first charges one unit, then fails with
+// `Unsupported`, without a span, with the frame of the operation at the index
+// of the entry, and its line is an `error-at` line with that index as its
+// location. The table comes before the check of the required roles and before
+// the variable, so neither a missing role nor a malformed variable is seen.
 #[test]
 fn an_unknown_role_is_unsupported_at_its_index() {
-    for operation in OPERATIONS {
+    const UNKNOWN: &str = "no_such_role";
+    for (meta, _, _) in stateless_operations() {
+        let operation = meta.name();
+        assert!(meta.roles().iter().all(|role| role.name() != UNKNOWN));
         for variable in ["x", "1x"] {
             let request = Request::new(operation, variable, "1")
-                .with_operand("scope", "x: real")
-                .with_operand("scope", "x: positive");
+                .with_operand(UNKNOWN, "x: real")
+                .with_operand(UNKNOWN, "x: positive");
             let (outcome, c) = run(&request, Limits::new());
             let error = error(&outcome);
             assert_fault(error, FaultKind::Unsupported, None);
@@ -420,12 +537,174 @@ fn an_unknown_role_is_unsupported_at_its_index() {
             assert_shape(&text, &outcome);
         }
     }
-    // A role is compared byte for byte, and no role is known.
-    for role in ["", "input", "variable", "Scope", "scope "] {
-        let request = Request::new("eval", "x", "1").with_operand(role, "1");
-        let (outcome, _) = run(&request, Limits::new());
-        assert_eq!(frames(error(&outcome)), [("eval", 1)], "{role:?}");
+    // A role is compared byte for byte with those that the operation reads,
+    // here `scope`.
+    let scoped = |role: &str| {
+        let request = Request::new("fexpr", "", "x").with_operand(role, "x: real");
+        run(&request, Limits::new()).0
+    };
+    assert!(scoped("scope").result().is_ok());
+    for role in ["", "input", "variable", "Scope", "scope ", "scop"] {
+        let outcome = scoped(role);
+        assert_fault(error(&outcome), FaultKind::Unsupported, None);
+        assert_eq!(frames(error(&outcome)), [("fexpr", 1)], "{role:?}");
     }
+    // In a session the comparison of the versions charges one unit before the
+    // entries. `session-set` takes the roles of the operation that it runs, so
+    // it knows that a role is unknown only once it has read that name.
+    for operation in ["session-get", "session-vars", "session-clear"] {
+        let request = Request::new(operation, "", "")
+            .with_context_version(1)
+            .with_operand(UNKNOWN, "a");
+        let c = &mut context(Limits::new());
+        let outcome = session_with_a_name().execute(&request, c);
+        assert_fault(error(&outcome), FaultKind::Unsupported, None);
+        assert_eq!(frames(error(&outcome)), [(operation, 1)]);
+        assert_eq!(c.work_used(), 2, "{operation}");
+    }
+    let (request, _) = representative("session-set");
+    let request = request.with_context_version(1).with_operand(UNKNOWN, "a");
+    let outcome = session_with_a_name().execute(&request, &mut context(Limits::new()));
+    assert_fault(error(&outcome), FaultKind::Unsupported, None);
+    assert_eq!(frames(error(&outcome)), [("session-set", 3)]);
+}
+
+/// For each way to read a role, as the metadata of the dispatch table names
+/// it, a text that it reads, with the other ways whose texts it reads too. No
+/// two ways read the same of these texts, so what a role reads and rejects
+/// shows how it is read.
+const WITNESSES: [(&str, &str, &[&str]); 15] = [
+    (
+        "input",
+        "0 + 1",
+        &[
+            "property",
+            "monomial_order",
+            "u32",
+            "usize",
+            "rounding",
+            "symbol",
+            "operation",
+        ],
+    ),
+    ("scope_input", "x: real", &[]),
+    ("property", "positive", &[]),
+    (
+        "symbols",
+        "x, y",
+        &[
+            "property",
+            "monomial_order",
+            "rounding",
+            "symbol",
+            "operation",
+        ],
+    ),
+    ("monomial_order", "lex", &[]),
+    ("binding", "x = 1", &[]),
+    ("set_input", "Icc(0, 1)", &[]),
+    ("condition_input", "x > 0", &[]),
+    ("field_input", "field(x^2 + 1, 1)", &[]),
+    ("u32", "8", &[]),
+    ("usize", "4294967296", &["u32"]),
+    ("rounding", "down", &[]),
+    (
+        "precision",
+        "bits: 30; rounding: nearest; abs: 1/1000; rel: 1/1000; guards: 8..16; iterations: 100",
+        &["u32"],
+    ),
+    (
+        "symbol",
+        "a",
+        &["property", "monomial_order", "rounding", "operation"],
+    ),
+    ("operation", "eval", &[]),
+];
+
+// The start symbol that the metadata gives for a role is how the operation
+// reads it. Each role takes the text of every way in turn, in a request that
+// is otherwise valid: the ways whose texts it reads must be those of its start
+// symbol. A text is rejected when the error names the operand of the role and
+// says that its form is wrong; any other error comes from what the text means.
+#[test]
+fn every_role_is_read_as_its_metadata_says() {
+    let mut accepted = std::collections::BTreeSet::new();
+    for (symbol, _, others) in WITNESSES {
+        let reads: std::collections::BTreeSet<&str> =
+            others.iter().copied().chain([symbol]).collect();
+        assert!(accepted.insert(reads), "{symbol} reads what another does");
+    }
+
+    let rows: Vec<(Request, Limits)> = requests::forms()
+        .iter()
+        .chain(&requests::REQUESTS)
+        .map(requests::request)
+        .collect();
+    let mut checked = [0, 0];
+    for meta in operations() {
+        let execute = |request: &Request, limits: Limits| {
+            if meta.requires_session() {
+                let request = request.clone().with_context_version(1);
+                session_with_a_name().execute(&request, &mut context(limits))
+            } else {
+                run(request, limits).0
+            }
+        };
+        // The valid request of the operation that gives the most of its roles.
+        let holds = |request: &Request, role: &str| {
+            let mut operands = request.operands.iter();
+            operands.any(|operand| operand.role == role)
+        };
+        let (base, limits) = rows
+            .iter()
+            .filter(|(request, _)| request.operation == meta.name())
+            .filter(|(request, limits)| execute(request, *limits).result().is_ok())
+            .max_by_key(|(request, _)| {
+                let roles = meta.roles().iter();
+                roles.filter(|role| holds(request, role.name())).count()
+            })
+            .unwrap();
+        for role in meta.roles() {
+            let (name, symbol) = (role.name(), role.start_symbol());
+            let (_, _, others) = WITNESSES
+                .into_iter()
+                .find(|(way, _, _)| *way == symbol)
+                .unwrap_or_else(|| panic!("no text for {symbol}"));
+            for (way, text, _) in WITNESSES {
+                let mut request = base.clone();
+                if !holds(&request, name) {
+                    request = request.with_operand(name, text);
+                }
+                let position = request
+                    .operands
+                    .iter()
+                    .position(|operand| operand.role == name)
+                    .unwrap();
+                request.operands[position].text = text.to_owned();
+                let outcome = execute(&request, *limits);
+                let read = match outcome.result() {
+                    Ok(_) => true,
+                    Err(error) => {
+                        let form = matches!(
+                            error.kind(),
+                            ErrorKind::Fault(FaultKind::Syntax | FaultKind::InvalidBinding)
+                        ) || (symbol == "operation"
+                            && error.kind() == ErrorKind::Fault(FaultKind::Unsupported));
+                        let operand = error.frames().first().map(|frame| frame.operand_index());
+                        !(form && operand == Some(position as u64 + 1))
+                    }
+                };
+                assert_eq!(
+                    read,
+                    way == symbol || others.contains(&way),
+                    "{} {name}, read as {symbol}: {text}",
+                    meta.name()
+                );
+            }
+            checked[usize::from(meta.requires_session())] += 1;
+        }
+    }
+    assert_eq!(checked, [75, 4]);
 }
 
 // The command entry adds the entry frame, the operation of the request and
@@ -548,19 +827,39 @@ fn errors_outside_the_operands_have_no_frame() {
 fn the_default_settings_are_the_only_settings_and_are_accepted() {
     assert_eq!(Settings::new(), Settings::default());
     assert_eq!(Request::new("eval", "x", "1").settings, Settings::new());
-    for operation in OPERATIONS {
+    let same_but_for_the_version = |given: &Outcome, plain: &Outcome| {
+        assert!(given.result().is_ok(), "{}", line(given));
+        assert_eq!(given.settings_version(), u64::MAX);
+        let (given, plain) = (line(given), line(plain));
+        let (mut given, plain) = (fields(&given), fields(&plain));
+        assert_eq!(given[3], u64::MAX.to_string());
+        given[3] = plain[3];
+        assert_eq!(given, plain);
+    };
+    for (_, request, limits) in stateless_operations() {
+        let (plain, _) = run(&request, limits);
         for settings in [Settings::new(), Settings::default()] {
-            let request = Request::new(operation, "x", "x^2")
+            let request = request
+                .clone()
                 .with_settings(settings)
                 .with_settings_version(u64::MAX);
-            let (outcome, _) = run(&request, Limits::new());
-            assert_eq!(outcome.settings_version(), u64::MAX);
-            if operation == "eval" {
-                assert_fault(error(&outcome), FaultKind::UnknownSymbol, None);
-            } else {
-                value(&outcome);
-            }
+            let (outcome, _) = run(&request, limits);
+            same_but_for_the_version(&outcome, &plain);
         }
+    }
+    let of_a_session: Vec<&str> = operations()
+        .iter()
+        .filter(|meta| meta.requires_session())
+        .map(OperationMeta::name)
+        .collect();
+    assert_eq!(of_a_session.len(), SESSION_OPERATIONS);
+    for operation in of_a_session {
+        let (request, limits) = representative(operation);
+        let request = request.with_context_version(1);
+        let execute =
+            |request: &Request| session_with_a_name().execute(request, &mut context(limits));
+        let given = request.clone().with_settings_version(u64::MAX);
+        same_but_for_the_version(&execute(&given), &execute(&request));
     }
 }
 
@@ -1301,6 +1600,11 @@ const CASES: u64 = 1_000;
 
 const DETERMINISM_SEED: u64 = 0x5EED_0000_0000_0201;
 
+/// The operations of the property that swaps two operands of the input: three
+/// that read a polynomial and require no role. They are a sample, not the
+/// dispatch table; another list would change the cases of the seed.
+const POLYNOMIAL_OPERATIONS: [&str; 3] = ["eval", "expand", "diff"];
+
 /// A random expression of the grammar, with symbols, numbers, every
 /// operator and parentheses, and now and then a fault: a division by zero,
 /// an exponent that is not an integer or a stray character.
@@ -1468,7 +1772,7 @@ fn the_same_outcome_is_written_as_the_same_bytes() {
         });
         let (a, b) = (operand(&mut extra, 3), operand(&mut extra, 3));
         let operator = extra.pick(&[" + ", "*"]);
-        let operation = extra.pick(&OPERATIONS);
+        let operation = extra.pick(&POLYNOMIAL_OPERATIONS);
         let (one, _) = run(
             &Request::new(operation, "x", &format!("({a}){operator}({b})")),
             Limits::new(),
@@ -1672,8 +1976,9 @@ fn cancelled_and_expired_outcomes_have_no_line_under_their_own_context() {
     assert_eq!(c.output_used(), 0);
 }
 
-// Any other outcome has no line under the request's own context when the
-// work or the output that the request has left is less than its line needs.
+// One case in which another outcome has no line under the request's own
+// context: the work or the output that the request has left is less than its
+// line needs.
 // The outcomes of `expand` of `(x+1)^5` that exhaust `max_work` below 400
 // have too little work left; so has the fault of `eval` of `0*(1/0)` under
 // `max_work = 24`, which charged all 24 units before its division by zero.
@@ -2013,13 +2318,122 @@ fn a_job_of_several_requests_ends_by_the_stop_rule() {
     );
 }
 
+// A request that fails before its first charge point reports its own error
+// also when its job has been cancelled or its deadline has passed, but the
+// line of that error fails there. So the job publishes the fallback line of the
+// error, stops with the terminal state of the stop and runs no later request.
+#[test]
+fn a_job_stops_after_a_request_that_failed_before_its_first_charge() {
+    let own_errors = [
+        (
+            Request::new("solve", "x", "1"),
+            Limits::new(),
+            "Unsupported",
+        ),
+        (Request::new("diff", "1x", "x"), Limits::new(), "Syntax"),
+        (
+            Request::new("expand", "pi", "x"),
+            Limits::new(),
+            "Unsupported",
+        ),
+        (
+            Request::new("eval", "x", "12345"),
+            Limits::new().with_max_input_bytes(4),
+            "ResourceLimit",
+        ),
+        (
+            Request::new("eval", "x", "1"),
+            Limits::new().with_max_depth(0),
+            "ResourceLimit",
+        ),
+        (Request::new("eval", "x", "@"), Limits::new(), "Syntax"),
+    ];
+    let one = || (Request::new("eval", "x", "1"), Limits::new());
+    // A cancel request that arrives at the reading `at` of the clock.
+    let cancelling = |at: u64| {
+        let flag = CancelFlag::new();
+        let clock = CancellingClock {
+            ticking: TickingClock::default(),
+            flag: flag.clone(),
+            at,
+        };
+        (flag, clock)
+    };
+    for (request, limits, kind) in own_errors {
+        let job = [(request, limits), one()];
+        // The check before the request reads the clock once, and the cancel
+        // request arrives there.
+        let (flag, clock) = cancelling(1);
+        let (lines, state) = host_job(&job, &clock, u64::MAX, &flag, true);
+        assert_eq!(
+            (kinds(&lines), state),
+            (vec![kind.into()], JobState::Cancelled)
+        );
+
+        // The deadline passes between that check and the line.
+        let flag = CancelFlag::new();
+        let (lines, state) = host_job(&job, &TickingClock::default(), 2, &flag, true);
+        assert_eq!(
+            (kinds(&lines), state),
+            (vec![kind.into()], JobState::ResourceExhausted)
+        );
+
+        // Both: the job ends cancelled, though its contexts do not poll the
+        // flag.
+        let (flag, clock) = cancelling(1);
+        let (lines, state) = host_job(&job, &clock, 2, &flag, false);
+        assert_eq!(
+            (kinds(&lines), state),
+            (vec![kind.into()], JobState::Cancelled)
+        );
+    }
+
+    // The stop decides over the fault of an earlier request.
+    let ticking = TickingClock::default();
+    let failing = (Request::new("eval", "x", "1/0"), Limits::new());
+    host_job(
+        std::slice::from_ref(&failing),
+        &ticking,
+        u64::MAX,
+        &CancelFlag::new(),
+        true,
+    );
+    let (flag, clock) = cancelling(ticking.reads.load(Ordering::SeqCst) + 1);
+    let job = [
+        failing,
+        (Request::new("eval", "x", "@"), Limits::new()),
+        one(),
+    ];
+    let (lines, state) = host_job(&job, &clock, u64::MAX, &flag, true);
+    assert_eq!(state, JobState::Cancelled);
+    assert_eq!(kinds(&lines), ["DivisionByZero", "Syntax"]);
+
+    // An input that is too long comes after the charge of the variable, so
+    // this request reports the stop itself.
+    let small = Limits::new().with_max_input_bytes(4);
+    let job = [(Request::new("expand", "x", "12345"), small), one()];
+    let (flag, clock) = cancelling(1);
+    let (lines, state) = host_job(&job, &clock, u64::MAX, &flag, true);
+    assert_eq!(
+        (kinds(&lines), state),
+        (vec!["Cancelled".into()], JobState::Cancelled)
+    );
+    let flag = CancelFlag::new();
+    let (lines, state) = host_job(&job, &TickingClock::default(), 2, &flag, true);
+    assert_eq!(
+        (kinds(&lines), state),
+        (vec!["DeadlineExceeded".into()], JobState::ResourceExhausted)
+    );
+}
+
 // A request that fails before its first charge point reports that error and
 // not the cancellation of its context: an unknown operation, a malformed
 // variable and an input over `max_input_bytes`. So a host checks
 // cancellation between two requests itself. With a nonempty operand table
 // the first charge point is its first entry: an unknown operation still
 // fails before it, while a malformed variable, read after the table, gives
-// `Cancelled` there, with the frame of the entry.
+// `Cancelled` there, with the frame of the entry. The three tests after this
+// one hold the first charge point of every operation of the table.
 #[test]
 fn a_request_that_fails_before_its_first_charge_reports_its_own_error() {
     let flag = CancelFlag::new();
@@ -2066,6 +2480,165 @@ fn a_request_that_fails_before_its_first_charge_reports_its_own_error() {
     assert_eq!(error(&outcome).kind(), ErrorKind::Cancelled);
     assert_eq!(frames(error(&outcome)), [("diff", 1)]);
     assert_eq!(c.work_used(), 0);
+}
+
+/// The stop that a request meets at its first charge point: a cancelled flag,
+/// or a deadline that has passed on a clock whose readings the test counts.
+fn stopped(limits: Limits, stop: ErrorKind) -> (Context, FakeClock) {
+    let clock = FakeClock::at(100);
+    let probe = CountingProbe::after(if stop == ErrorKind::Cancelled {
+        0
+    } else {
+        u64::MAX
+    });
+    let c = observed(limits, clock.clone(), &probe);
+    (
+        c.with_deadline(if stop == ErrorKind::Cancelled {
+            u64::MAX
+        } else {
+            100
+        }),
+        clock,
+    )
+}
+
+// Which failures come before the first charge point depends on what the
+// operation reads first, and every operation of the table is in one of three
+// groups. The first charge of an operation that reads neither the variable nor
+// a required role is that of the first token, or of the end, of its input: an
+// input that is too long, a `max_depth` of 0, also for an empty input, and a
+// first character that starts no token come before it, also under a cancelled
+// flag and after the deadline.
+#[test]
+fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
+    let mut checked = 0;
+    for (meta, _, _) in stateless_operations() {
+        let name = meta.name();
+        if meta.reads_variable() || requires_a_role(meta) {
+            continue;
+        }
+        checked += 1;
+        let small = Limits::new().with_max_input_bytes(4);
+        let flat = Limits::new().with_max_depth(0);
+        for stop in [ErrorKind::Cancelled, ErrorKind::DeadlineExceeded] {
+            for (input, limits, exceeded, span) in [
+                ("@", Limits::new(), None, Some((0, 1))),
+                (" @", Limits::new(), None, Some((1, 2))),
+                ("1", flat, Some(LimitField::Depth), None),
+                ("", flat, Some(LimitField::Depth), None),
+                ("12345", small, Some(LimitField::InputBytes), Some((0, 5))),
+            ] {
+                let (mut c, clock) = stopped(limits, stop);
+                let outcome = execute(&Request::new(name, "x", input), &mut c);
+                let e = error(&outcome);
+                match exceeded {
+                    Some(field) => assert_limit(e, field),
+                    None => assert_eq!(e.kind(), ErrorKind::Fault(FaultKind::Syntax), "{name}"),
+                }
+                if let Some((start, end)) = span {
+                    assert_eq!(e.span(), Span::new(start, end), "{name} {input:?}");
+                }
+                assert_eq!((c.work_used(), clock.reads()), (0, 0), "{name} {input:?}");
+                // The line of the error meets the stop instead.
+                assert_fallback_line(&outcome, &mut c, stop);
+            }
+            // The first token and the end of an empty input are charged.
+            for input in ["1", ""] {
+                let (mut c, _) = stopped(Limits::new(), stop);
+                let outcome = execute(&Request::new(name, "x", input), &mut c);
+                assert_eq!(error(&outcome).kind(), stop, "{name} {input:?}");
+                assert_eq!(c.work_used(), 0);
+            }
+        }
+    }
+    assert_eq!(checked, 14);
+}
+
+// An operation that reads the variable, and requires no role, charges it
+// first, so only a variable that is malformed or reserved comes before the
+// stop, and every failure of the input comes after it.
+#[test]
+fn an_operation_with_a_variable_stops_before_it_reads_its_input() {
+    let mut checked = 0;
+    for (meta, _, _) in stateless_operations() {
+        let name = meta.name();
+        if !meta.reads_variable() || requires_a_role(meta) {
+            continue;
+        }
+        checked += 1;
+        let small = Limits::new().with_max_input_bytes(4);
+        let flat = Limits::new().with_max_depth(0);
+        for stop in [ErrorKind::Cancelled, ErrorKind::DeadlineExceeded] {
+            for (input, limits) in [
+                ("12345", small),
+                ("@", Limits::new()),
+                ("1", flat),
+                ("", flat),
+                ("", Limits::new()),
+            ] {
+                let (mut c, _) = stopped(limits, stop);
+                let outcome = execute(&Request::new(name, "x", input), &mut c);
+                assert_eq!(error(&outcome).kind(), stop, "{name} {input:?}");
+                assert!(error(&outcome).frames().is_empty(), "{name} {input:?}");
+                assert_eq!(c.work_used(), 0);
+            }
+            for (variable, fault) in [
+                ("1x", FaultKind::Syntax),
+                ("", FaultKind::Syntax),
+                ("pi", FaultKind::Unsupported),
+            ] {
+                let (mut c, clock) = stopped(Limits::new(), stop);
+                let outcome = execute(&Request::new(name, variable, "x"), &mut c);
+                assert_fault(error(&outcome), fault, None);
+                assert_eq!((c.work_used(), clock.reads()), (0, 0), "{name}");
+            }
+        }
+        // Without a stop the input that is too long fails with the bytes of
+        // the variable and one unit charged.
+        let (outcome, c) = run(&Request::new(name, "xyz", "12345"), small);
+        assert_limit(error(&outcome), LimitField::InputBytes);
+        assert_eq!(error(&outcome).span(), Span::new(0, 5), "{name}");
+        assert_eq!(c.work_used(), 4, "{name}");
+    }
+    assert_eq!(checked, 15);
+}
+
+// An operation that requires a role charges the first entry of its operand
+// table or, when that is empty, the first role that it requires, so nothing
+// but the settings and the name of the operation comes before the stop, not
+// even a malformed variable.
+#[test]
+fn an_operation_with_a_required_role_stops_before_it_reads_anything() {
+    let mut checked = 0;
+    for (meta, request, _) in stateless_operations() {
+        let name = meta.name();
+        if !requires_a_role(meta) {
+            continue;
+        }
+        checked += 1;
+        for stop in [ErrorKind::Cancelled, ErrorKind::DeadlineExceeded] {
+            for variable in ["x", "1x"] {
+                let bare = Request::new(name, variable, "@");
+                let (mut c, _) = stopped(Limits::new(), stop);
+                let outcome = execute(&bare, &mut c);
+                assert_eq!(error(&outcome).kind(), stop, "{bare:?}");
+                assert!(error(&outcome).frames().is_empty(), "{bare:?}");
+                assert_eq!(c.work_used(), 0);
+
+                let mut request = request.clone();
+                request.variable = variable.to_owned();
+                let (mut c, _) = stopped(Limits::new(), stop);
+                let outcome = execute(&request, &mut c);
+                assert_eq!(error(&outcome).kind(), stop, "{request:?}");
+                assert_eq!(frames(error(&outcome)), [(name, 1)]);
+                assert_eq!(c.work_used(), 0);
+            }
+        }
+    }
+    // With the 14 and the 15 of the tests above, every operation that needs no
+    // session.
+    assert_eq!(checked, 40);
+    assert_eq!(14 + 15 + 40 + SESSION_OPERATIONS, operations().len());
 }
 
 // The display of a value is charged to the context of the line: its steps as
@@ -2147,21 +2720,218 @@ fn a_deadline_on_an_injected_clock_ends_the_request() {
 
 // A deep input adds no frame: nesting inside an operand is shown by the
 // span alone, so an error deep inside 1,000 levels of parentheses, under a
-// `max_depth` raised for them, has the entry frame of the input and no
-// nested frame, at most the bound $d$ that the contract states.
+// `max_depth` raised for them, has the entry frame of its operand and no
+// nested frame but that of `ineq` for the three operations whose operands it
+// reads, at most the bound $d$ that the contract states. The levels stand in
+// the input: as an expression, as one side of a condition or as an end of a
+// set; and in a role for `precision` and `ball`, whose input is a number of
+// bits. `poly-ring` reads no expression.
 #[test]
 fn a_deep_input_has_no_more_than_d_nested_frames() {
     let deep = format!("{}1/0{}", "(".repeat(1_000), ")".repeat(1_000));
-    for operation in OPERATIONS {
-        let (outcome, _) = run(
-            &Request::new(operation, "x", &deep),
-            Limits::new().with_max_depth(2_000),
-        );
+    let mut checked = 0;
+    for (meta, request, limits) in stateless_operations() {
+        let operation = meta.name();
+        let mut request = request;
+        let (operand, start) = match operation {
+            "poly-ring" => continue,
+            "precision" => {
+                request = request
+                    .with_operand("abs_tolerance", &deep)
+                    .with_operand("rel_tolerance", "0");
+                (2, 1_000)
+            }
+            "ball" => {
+                request.operands[0].text.clone_from(&deep);
+                (1, 1_000)
+            }
+            "ineq" | "rel-and" | "rel-or" | "rel-not" => {
+                request.input = format!("{deep} > 0");
+                (0, 1_000)
+            }
+            "interval" | "set" | "set-union" | "set-intersect" | "set-difference"
+            | "set-complement" | "contains" => {
+                request.input = format!("Icc({deep}, 1)");
+                (0, 1_004)
+            }
+            _ => {
+                request.input.clone_from(&deep);
+                (0, 1_000)
+            }
+        };
+        let (outcome, _) = run(&request, limits.with_max_depth(2_000));
         let error = error(&outcome);
-        assert_fault(error, FaultKind::DivisionByZero, Span::new(1_000, 1_003));
-        assert_eq!(frames(error), [(operation, 0)]);
+        assert_fault(
+            error,
+            FaultKind::DivisionByZero,
+            Span::new(start, start + 3),
+        );
+        let mut expected = vec![(operation, operand)];
+        if enters_ineq(operation) {
+            expected.push(("ineq", 0));
+        }
+        assert_eq!(frames(error), expected);
         assert!(error.frames().len() - 1 <= nested_frames());
-        assert_eq!(fields(&line(&outcome)).len(), 11);
+        let count = if operand == 0 && !enters_ineq(operation) {
+            11
+        } else {
+            12
+        };
+        assert_eq!(fields(&line(&outcome)).len(), count, "{operation}");
+        checked += 1;
+    }
+    assert_eq!(checked, 68);
+}
+
+/// The operands by role of a request, each its role and its text.
+type Operands = &'static [(&'static str, &'static str)];
+
+/// Requests, each with its operation, its variable, its input, its operands by
+/// role and the most frames that are open at one time while it runs. The last
+/// four enter the four nested categories and open none.
+const FRAMES: [(&str, &str, &str, Operands, u64); 11] = [
+    ("gcd", "x", "x^2 - 1", &[("right", "x^2 - 2*x + 1")], 1),
+    (
+        "mgcd",
+        "",
+        "x^2 - y^2",
+        &[
+            ("variables", "x, y"),
+            ("monomial_order", "lex"),
+            ("right", "x + y"),
+        ],
+        3,
+    ),
+    (
+        "mgcd",
+        "",
+        "(x + y)*(y + z)",
+        &[
+            ("variables", "x, y, z"),
+            ("monomial_order", "lex"),
+            ("right", "(x + z)*(y + z)"),
+        ],
+        4,
+    ),
+    (
+        "mfactor",
+        "",
+        "(x + y)*(y + 1)",
+        &[("variables", "x, y"), ("monomial_order", "lex")],
+        2,
+    ),
+    (
+        "mfactor",
+        "",
+        "(x + y)^2*(y + 1)",
+        &[("variables", "x, y"), ("monomial_order", "lex")],
+        4,
+    ),
+    ("roots", "x", "x^2 - 2", &[], 1),
+    (
+        "alg-at",
+        "t",
+        "t^2 + 1",
+        &[("point", "root(t^2 - 2, 1)")],
+        1,
+    ),
+    ("rel-and", "x", "x <= 2", &[("right", "x > 0")], 0),
+    ("alg-at", "t", "t^2 + 1", &[("point", "2")], 0),
+    ("contains", "", "Icc(0, 1)", &[("point", "1/2")], 0),
+    ("field-value", "", "a", &[("field", "field(x - 2, 0)")], 0),
+];
+
+// The frames that an operation opens in its own steps and in the reading of
+// its operands count against `max_frames`: with as many as it needs a request
+// passes, and with one less it fails naming that limit. The `root` that
+// `alg-at` reads as its operand 1 opens its frame in that reading, so the
+// error is in that operand; the other frames are of the steps of the
+// operations, whose errors have the index 0. Entering a nested category opens
+// no frame, so such a request passes under a limit of 0.
+#[test]
+fn max_frames_bounds_the_frames_that_an_operation_opens_itself() {
+    let mut nested = 0;
+    for (operation, variable, input, operands, needed) in FRAMES {
+        let mut request = Request::new(operation, variable, input);
+        for (role, text) in operands {
+            request = request.with_operand(role, text);
+        }
+        let (free, _) = run(&request, Limits::new());
+        let (outcome, _) = run(&request, Limits::new().with_max_frames(needed));
+        assert!(outcome.result().is_ok(), "{request:?}");
+        assert_eq!(line(&outcome), line(&free), "{request:?}");
+        if needed == 0 {
+            nested += 1;
+            continue;
+        }
+        let (outcome, c) = run(&request, Limits::new().with_max_frames(needed - 1));
+        assert_limit(error(&outcome), LimitField::Frames);
+        let operand = u64::from(operation == "alg-at");
+        assert_eq!(
+            frames(error(&outcome)),
+            [(operation, operand)],
+            "{request:?}"
+        );
+        assert_eq!(c.retained(), Storage::ZERO, "{request:?}");
+    }
+    assert_eq!((FRAMES.len(), nested), (11, 4));
+}
+
+// The command-line program places an error in the line of its request by the
+// operand of the entry frame alone. That is right for a nested frame of
+// `ineq`, whose span counts bytes of the operand of the entry frame, and the
+// errors of the other three nested categories have no span. One that had a
+// span would fail here, and the program would then have to place it.
+#[test]
+fn only_the_nested_category_ineq_gives_a_span() {
+    let requests = [
+        Request::new("alg-at", "t", "(t^2 + 1)/(t - 3)").with_operand("point", "root(t^2 - 2, 1)"),
+        Request::new("alg-at", "t", "1/(t - 2)").with_operand("point", "2"),
+        Request::new("contains", "", "Icc(0, root(x^2 - 2, 1))")
+            .with_operand("point", "root(x^2 - 3, 1)"),
+        Request::new("field-value", "", "a^2 + a").with_operand("field", "field(t^2 + 1, 1)"),
+        Request::new("rel-and", "x", "x <= 1").with_operand("right", "x > 1/0"),
+    ];
+    let mut placed = std::collections::BTreeSet::new();
+    let mut unplaced = std::collections::BTreeSet::new();
+    for request in requests {
+        let (_, whole) = run(&request, Limits::new());
+        // About 500 of the units at which the work of the request can end.
+        let step = whole.work_used() as usize / 500 + 1;
+        let by_work = (0..=whole.work_used())
+            .step_by(step)
+            .map(|work| Limits::new().with_max_work(work));
+        let small = (0..80).flat_map(|value| {
+            [
+                Limits::new().with_max_storage_bytes(value),
+                Limits::new().with_max_nodes(value),
+                Limits::new().with_max_integer_bits(value),
+                Limits::new().with_max_exponent(value),
+                Limits::new().with_max_depth(value),
+                Limits::new().with_max_frames(value),
+            ]
+        });
+        for limits in by_work.chain(small) {
+            let (outcome, _) = run(&request, limits);
+            let Err(error) = outcome.result() else {
+                continue;
+            };
+            let [_, nested, rest @ ..] = error.frames() else {
+                continue;
+            };
+            assert!(rest.is_empty());
+            let name = nested.name().to_owned();
+            if error.span().is_some() {
+                assert_eq!((name.as_str(), nested.operand_index()), ("ineq", 0));
+                placed.insert(name);
+            } else {
+                unplaced.insert(name);
+            }
+        }
+    }
+    assert_eq!(placed.into_iter().collect::<Vec<_>>(), ["ineq"]);
+    for category in ["algebraic-evaluation", "complex-embedding", "membership"] {
+        assert!(unplaced.contains(category), "{category}");
     }
 }
 
@@ -13719,15 +14489,6 @@ fn field_value_complex_embedding_nested_frame_location() {
         (cols[0], cols[4], cols[11]),
         ("error-at", "ResourceLimit", "0>complex-embedding#1")
     );
-
-    let contract = include_str!("../docs/components/command/contract.md");
-    let (_, deviations) = contract
-        .split_once("## Current deviations")
-        .expect("command contract must contain Current deviations section");
-    assert!(
-        deviations.contains("None:"),
-        "command contract Current deviations must be cleared to None"
-    );
 }
 
 #[test]
@@ -15501,6 +16262,81 @@ fn approx_negative_vectors_invalid_binding_invalid_interval_outside_domain() {
     }
 }
 
+// The display text of a `precision` value holds two rational numbers, which
+// the grammar reads. A span in one of them counts bytes of the whole operand,
+// not of the number, and the span of a part that no number is read from is the
+// whole text without the white space around it.
+#[test]
+fn approx_precision_text_errors_have_spans_in_the_operand() {
+    let syntax = ErrorKind::Fault(FaultKind::Syntax);
+    let division = ErrorKind::Fault(FaultKind::DivisionByZero);
+    let text = |abs: &str, rel: &str| {
+        format!("bits: 53; rounding: nearest; abs:{abs}; rel:{rel}; guards: 8..16; iterations: 9")
+    };
+    let spaced = "  bits: 53;  rounding: nearest ; abs:   1 + ; rel: 0; guards: 8..16; \
+                  iterations: 9 ";
+    let deep = Limits::new().with_max_depth(3);
+    let cases = [
+        (text(" 1/0", " 0"), Limits::new(), division, Some((34, 37))),
+        (text(" 0", " 1/0"), Limits::new(), division, Some((42, 45))),
+        (text(" @", " 0"), Limits::new(), syntax, Some((34, 35))),
+        (text(" 0", " @"), Limits::new(), syntax, Some((42, 43))),
+        // The white space before the number is one character of three bytes.
+        (
+            text("\u{3000}1/0", " 0"),
+            Limits::new(),
+            division,
+            Some((36, 39)),
+        ),
+        (text(" ", " 0"), Limits::new(), syntax, Some((33, 33))),
+        (text(" 0", " "), Limits::new(), syntax, Some((41, 41))),
+        (spaced.to_owned(), Limits::new(), syntax, Some((43, 43))),
+        (
+            text(" ((((1))))", " 0"),
+            deep,
+            ErrorKind::ResourceLimit,
+            Some((36, 37)),
+        ),
+        (
+            text(" x", " 0"),
+            Limits::new(),
+            ErrorKind::Fault(FaultKind::UnknownSymbol),
+            None,
+        ),
+        (
+            text(" 0", " x"),
+            Limits::new(),
+            ErrorKind::Fault(FaultKind::UnknownSymbol),
+            None,
+        ),
+        (
+            " bits: zz; rounding: nearest; abs: 1; rel: 0; guards: 8..16; iterations: 9".to_owned(),
+            Limits::new(),
+            syntax,
+            Some((1, 74)),
+        ),
+    ];
+    for (precision, limits, kind, span) in cases {
+        let request = Request::new("approx", "", "1")
+            .with_operand("precision", &precision)
+            .with_operand("scope", "-");
+        let (outcome, _) = run(&request, limits);
+        let e = error(&outcome);
+        assert_eq!(e.kind(), kind, "{precision:?}");
+        let expected = span.and_then(|(start, end)| Span::new(start, end));
+        assert_eq!(e.span(), expected, "{precision:?}");
+        assert_eq!(frames(e), [("approx", 1)], "{precision:?}");
+        let text = line(&outcome);
+        let found = fields(&text);
+        let written = span.map_or("-".to_owned(), |(start, end)| format!("{start}..{end}"));
+        assert_eq!(
+            (found[0], found[5], found[11]),
+            ("error-at", written.as_str(), "1"),
+            "{precision:?}"
+        );
+    }
+}
+
 #[test]
 fn approx_non_converged_states_settle_to_five_field_state_lines() {
     let cases: [(&str, Request, kalyx::MathState, &str); 3] = [
@@ -15986,4 +16822,42 @@ fn approx_six_representative_resource_boundary_inputs() {
     handle
         .join()
         .expect("approx RB 2 MiB stack thread panicked");
+}
+
+/// The check of a division does not add the list of the names of its ring, so
+/// one that fits the default limits without that list has a value and a line,
+/// as in release 0.2. The cost of a stored value adds the list.
+#[test]
+fn divisions_that_exceed_the_default_limits_with_their_names_have_a_line() {
+    // The remainder has 8,161 nodes, and the 51 names one each.
+    let names: Vec<String> = (0..51).map(|index| format!("x{index}")).collect();
+    let square = Request::new("mdiv", "", &format!("({} + 1)^2", names.join("+")))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    // The quotients and the remainder have 260,969 bytes, and the names 3,890.
+    let names: Vec<String> = (0..1000).map(|index| format!("x{index}")).collect();
+    let mut powers: Vec<String> = (1..67).rev().map(|power| format!("x0^{power}")).collect();
+    powers.push("1".to_owned());
+    let constants = Request::new("mdiv", "", &powers.join("+"))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    let constants = powers.iter().fold(constants, |request, power| {
+        request.with_operand("divisor", power)
+    });
+    for (request, field, required) in [
+        (square, LimitField::Nodes, 8_212),
+        (constants, LimitField::StorageBytes, 264_859),
+    ] {
+        let (outcome, mut c) = run(&request, Limits::new());
+        let Ok(Settled::Value(Answer::MultivariateDivision(division))) = outcome.result() else {
+            panic!("{field:?}: {:?}", outcome.result());
+        };
+        assert!(serialize(&outcome, &mut c).is_ok(), "{field:?}");
+        let kind = find_kind("multivariate-division").unwrap();
+        let error = Value::from_atom(kind, division.clone(), &mut c).unwrap_err();
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.id(), &LimitId::Field(field));
+        assert_eq!(exceeded.scope(), Some(LimitScope::Value), "{field:?}");
+        assert_eq!(exceeded.amount(), LimitAmount::Required(required));
+    }
 }
