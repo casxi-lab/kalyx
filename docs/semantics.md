@@ -232,9 +232,9 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   and the span of the name as soon as it is read. The calls `pi(x)`, `i(x)` and
   `undefined(x)` fail with `Syntax` at the name. Names that only resemble them,
   such as `Pi`, `ii`, `pi2` or `undefined_`, are ordinary symbols.
-- **Calls.** In an expression or a condition, an identifier followed by `(`,
-  with or without whitespace between them, is a call. In value position, the
-  accepted heads are the eleven functions of the
+- **Calls.** In value position and in condition position, an identifier
+  followed by `(`, with or without whitespace between them, is a call. In value
+  position, the accepted heads are the eleven functions of the
   [function registry](components/registry/contract.md) (`sin`, `cos`, `tan`,
   `asin`, `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn` and `abs`, whose
   arities come from the registry), the three special forms
