@@ -39,18 +39,18 @@ mod syntax_operands;
 
 /// The four functions that read a table of user functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Entry {
+pub(super) enum Entry {
     Expression,
     Function,
     Program,
     Call,
 }
 
-const ENTRIES: [Entry; 4] = [Expression, Function, Program, Call];
+pub(super) const ENTRIES: [Entry; 4] = [Expression, Function, Program, Call];
 
 /// What one of them returns.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Unit {
+pub(super) enum Unit {
     Expression(CompiledExpr),
     Function(CompiledFunction),
     Program(CompiledProgram),
@@ -61,7 +61,7 @@ fn context() -> Context {
     under(Limits::new())
 }
 
-fn under(limits: Limits) -> Context {
+pub(super) fn under(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
 }
 
@@ -74,11 +74,11 @@ fn table() -> UserCallTable {
     table
 }
 
-fn parse(entry: Entry, source: &str, context: &mut Context) -> Result<Unit> {
+pub(super) fn parse(entry: Entry, source: &str, context: &mut Context) -> Result<Unit> {
     parse_with(entry, &table(), source, context)
 }
 
-fn parse_with(
+pub(super) fn parse_with(
     entry: Entry,
     calls: &UserCallTable,
     source: &str,
@@ -135,7 +135,7 @@ fn exceeded(entry: Entry, source: &str, limits: Limits) -> (LimitField, LimitAmo
 
 /// What `node` is, with everything in it but the nodes that it holds, and
 /// these.
-fn described(node: &CompiledNode) -> (String, Vec<usize>) {
+pub(super) fn described(node: &CompiledNode) -> (String, Vec<usize>) {
     match node {
         CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Expr(node))) => described_expression(node),
         CompiledNode::Value(ProgExpr::Lit(node)) => described_literal(node),
@@ -1015,7 +1015,7 @@ fn a_node_is_checked_for_its_depth_then_counted_then_charged() {
 
 /// A context whose request is cancelled at the charge after `charges` ones,
 /// and the count of its charges.
-fn cancelled_after(charges: u64) -> (Context, Arc<AtomicU64>) {
+pub(super) fn cancelled_after(charges: u64) -> (Context, Arc<AtomicU64>) {
     #[derive(Clone)]
     struct Probe {
         polls: Arc<AtomicU64>,
@@ -1128,12 +1128,12 @@ fn the_entry_points_charge_the_reading_and_then_every_node() {
 // Deep nesting
 
 /// `count` times `open`, `inner`, and as many times `close`.
-fn nested(open: &str, count: usize, inner: &str, close: &str) -> String {
+pub(super) fn nested(open: &str, count: usize, inner: &str, close: &str) -> String {
     format!("{}{inner}{}", open.repeat(count), close.repeat(count))
 }
 
 /// Runs `test` on a thread with a stack of 2 MiB.
-fn on_a_small_stack(test: impl FnOnce() + Send + 'static) {
+pub(super) fn on_a_small_stack(test: impl FnOnce() + Send + 'static) {
     let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
     thread.spawn(test).unwrap().join().unwrap();
 }
@@ -1485,7 +1485,7 @@ fn seeded_10000_random_texts_are_read_or_fail_at_whole_characters() {
 /// Writes inputs by the productions of programs. An input is in the grammar by
 /// the way it is made, and the writer counts the productions and the commands
 /// that it uses.
-struct Writer {
+pub(super) struct Writer {
     random: Sequence,
     text: String,
     /// Whether an operand may be a literal: not in an expression, which is
@@ -1495,8 +1495,17 @@ struct Writer {
 }
 
 impl Writer {
+    pub(super) fn new(seed: u64) -> Self {
+        Self {
+            random: Sequence::new(seed),
+            text: String::new(),
+            literals: true,
+            uses: BTreeMap::new(),
+        }
+    }
+
     /// Writes one input of `entry`.
-    fn write(&mut self, entry: Entry, depth: usize) -> String {
+    pub(super) fn write(&mut self, entry: Entry, depth: usize) -> String {
         self.text.clear();
         self.literals = entry != Expression;
         match entry {
@@ -1879,12 +1888,7 @@ fn with_a_change(random: &mut Sequence, source: &str, round: usize) -> String {
 // admits it exactly when it admits the reading and the unit.
 #[test]
 fn seeded_2000_written_programs_use_every_production_and_command() {
-    let mut writer = Writer {
-        random: Sequence::new(0x5EED_0000_0306_0003),
-        text: String::new(),
-        literals: true,
-        uses: BTreeMap::new(),
-    };
+    let mut writer = Writer::new(0x5EED_0000_0306_0003);
     let mut outcomes = [0_u32; 5];
     for round in 0..2_000 {
         let entry = ENTRIES[round % 4];

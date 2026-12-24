@@ -33,11 +33,12 @@ result states to [errors and result states](../errors/contract.md), and request
 dispatch and fallback error-frame bounds to
 [command entry](../command/contract.md).
 
-**Status.** The compiled units are implemented in `src/program.rs` and
-`src/program/compile.rs`, at tier A1 (tested with a written contract): their
-types, their equality and the compiling of the syntax trees into them. The rest
-is planned for release 0.3: nothing captures a value, evaluates, displays or
-encodes a unit yet, and no command and no method of the session takes one.
+**Status.** The compiled units are implemented in `src/program.rs`,
+`src/program/compile.rs` and `src/program/free.rs`, at tier A1 (tested with a
+written contract): their types, their equality, the compiling of the syntax
+trees into them and, crate-internal, their free names. The rest is planned for
+release 0.3: nothing captures a value, evaluates, displays or encodes a unit
+yet, and no command and no method of the session takes one.
 
 ## Scope
 
@@ -167,13 +168,34 @@ When defining a user function `fn NAME(p1, ..., pk)`:
 
 ### Capture-by-freeze closure semantics
 
+Nothing captures a value yet, so this section is a plan. The library already
+finds the free names of a function that `parse_user_function` returns, but those
+of a local function only as far as they are free in the whole unit that holds it.
+
 - **Frozen value captures.** When a `user-function` value is created (whether
-  at session level via `fn` or inside a program block via `Stmt::LocalFn`),
-  every free name referenced by its body that is bound in the enclosing lexical
-  or session scope -- excluding its parameters, body-local bindings, built-ins,
-  and, for delayed functions, its own name for self-recursion -- is captured by
-  value as an immutable snapshot stored in strictly ascending UTF-8 key order
-  (`BTreeMap<String, Value>`).
+  at session level via `fn` or inside a program block via `Stmt::LocalFn`), the
+  free names of its definition that are bound in the enclosing lexical or
+  session scope are captured by value as an immutable snapshot stored in
+  strictly ascending UTF-8 key order (`BTreeMap<String, Value>`).
+- **Which names are free.** The
+  [rules of direct extraction](../dependencies/contract.md#formal-direct-extraction-rules)
+  say it, and the crate-internal `CompiledFunction::free_names` of
+  `src/program/free.rs` follows them.
+  - Inside their scopes, the parameters, the local names of the body and, for a
+    delayed function, its own name are not free. Outside its scope such a name
+    can be: `fn f() := { let a = a + 1; a }` has `a` free, read before the `let`
+    binds it.
+  - A symbol with the spelling of a built-in head, such as `sin` or `list`
+    without parentheses, is free like any other. The head of a built-in call, the
+    name of a command, the word `run` before it, a field name, a rounding mode
+    and the key of a record are not.
+  - The variables that a `substitute` binds and those of the polynomial of a
+    `root` or a `croot` are no local names of the body, and they hide symbols
+    alone. In the target and in the polynomial, a symbol of that name is not
+    free, but a user function of that name that is called there is. So
+    `fn g(u) = substitute(x(u) + x, x = 2)`, read with a table that holds a
+    function `x` of one parameter, has `x` free, and that function is captured
+    when it is bound.
 - **Immutability across later rebindings.** Rebinding or removing a captured
   name in `Session` after the function is defined never changes the captured
   value, evaluation result, display text, or canonical binary encoding of the
@@ -296,14 +318,18 @@ does not recurse in
 nodes and the compiling in the tests that the
 [syntax contract](../syntax/contract.md#programs-user-functions-and-calls)
 lists. `member_and_promote_are_no_operations` confirms that the two deferred
-operations fail with `FaultKind::Unsupported`.
+operations fail with `FaultKind::Unsupported`. The free names of the units are
+tested in `src/program/free_tests.rs`, whose tests the
+[dependencies contract](../dependencies/contract.md#testing-obligations) lists.
 
 When the modules of the planned parts land, their test suites must cover:
 
 1. **Capture-by-freeze isolation.** Defining `fn f(x) = a*x + 1` with `a = 3`,
    rebinding `a = 99` or removing `a` in `Session`, and asserting `call f(2)`
    still evaluates to `7` and `f`'s canonical wire encoding and digest remain
-   unchanged.
+   unchanged. Capturing those free names of a definition that are bound, and no
+   others; among them a function that is called in the target of a `substitute`
+   that binds its name.
 2. **Immediate vs delayed recursion and `max_frames`.** Delayed self-recursive
    functions succeeding at exact `max_frames` and failing at `max_frames - 1`
    with `ResourceLimit(LimitField::Frames)`; verifying `Error::frames()` adds
@@ -325,10 +351,11 @@ When the modules of the planned parts land, their test suites must cover:
 ## Extractability
 
 The compiled units are at tier A1 (tested with a written contract) with no
-upgrade to tier A3 planned, so their files, `src/program.rs` and
-`src/program/compile.rs`, are no proof targets and this contract has no `paths`
-block. The provable subset of Rust is not required of them: the compiler passes
-closures to the adapters of iterators. Program and user-function evaluation is
+upgrade to tier A3 planned, so their files, `src/program.rs`,
+`src/program/compile.rs` and `src/program/free.rs`, are no proof targets and
+this contract has no `paths` block. The provable subset of Rust is not required
+of them: the compiler and the walk for the free names pass closures to the
+adapters of iterators. Program and user-function evaluation is
 planned for the same tier, while the canonical binary encodings of
 `user-function` (`0x4A`) and `program` (`0x4B`) are planned to be specified at
 tier A2 alongside [stable value encoding and
