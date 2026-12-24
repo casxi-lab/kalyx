@@ -1344,7 +1344,7 @@ nested categories that the contract lists with
 [the fallback line](components/command/contract.md#the-fallback-line).
 The [input syntax](semantics.md#grammar) states the start symbols of the
 grammar, and among its
-[extensions of release 0.3](semantics.md#release-03-grammar-extensions-planned)
+[extensions of release 0.3](semantics.md#release-03-grammar-extensions)
 `literal_input`, which reads the literals of the collection values and which no
 operation uses yet. The command entry itself reads the roles that hold no text
 of the grammar, such as `variables`, `property`, `monomial_order`, the `bits`
@@ -1528,10 +1528,12 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
 - **Notation kept free.** Under the start symbols of 0.2, the grammar takes
   no brackets, no braces, no quotes and no `:` in a value position. The
   [literals](components/syntax/contract.md#collection-and-string-literals) of
-  the collection values use them since 0.3, under a start symbol of their own,
-  and elsewhere they stay free for the notation of matrices and vectors. The
-  grammar has no `..`, no juxtaposition, no infix keywords and no word for
-  infinity or for the empty set, such as `inf` or `empty`.
+  the collection values use them since 0.3, and so do
+  [programs and user functions](components/syntax/contract.md#programs-and-user-functions),
+  under start symbols of their own, and elsewhere they stay free for the
+  notation of matrices and vectors. The grammar has no `..`, no juxtaposition,
+  no infix keywords and no word for infinity or for the empty set, such as
+  `inf` or `empty`.
 - **Rules for later releases.** Five rules keep later releases within the
   same grammar:
   1. a new constant takes only a reserved name or a spelling that is an
