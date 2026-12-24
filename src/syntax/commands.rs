@@ -32,7 +32,7 @@ pub(crate) enum ProgramOperandKind {
 }
 
 /// The commands that a program may run.
-static PROGRAM_COMMANDS: [ProgramCommand; 22] = [
+pub(crate) const PROGRAM_COMMANDS: [ProgramCommand; 22] = [
     command("iter-range", Some(&[2, 3]), Value),
     command("iter-counter", Some(&[1, 2]), Value),
     command("iter-repeat", Some(&[1]), Value),

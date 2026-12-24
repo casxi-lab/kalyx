@@ -12,10 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 ///
 /// A program, a user function or an expression that is read with a table may
 /// call a function of the table as `f(a, b)`, with as many arguments as the
-/// table says. A name of the built-in functions, special forms, algebraic
-/// numbers, collections or conditions, a truth value, or a reserved name such
-/// as `pi` keeps its meaning whatever the table holds, so an entry with such a
-/// name changes nothing.
+/// table says. The form `call f(a, b)` is checked against the same arity, but
+/// it may also name a function that the table does not hold. A local name of a
+/// program or a function, such as that of a `let` or a parameter, hides the
+/// function of the same name up to the end of its scope.
+///
+/// A name of the built-in functions, special forms, algebraic numbers,
+/// collections or conditions, a truth value, or a reserved name such as `pi`
+/// keeps its meaning whatever the table holds, so an entry with such a name
+/// changes nothing. Neither does an entry whose name is no identifier, which no
+/// input can call. The table holds and counts such entries like any other.
 ///
 /// ```
 /// use kalyx::syntax::UserCallTable;

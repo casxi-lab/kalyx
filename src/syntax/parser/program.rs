@@ -16,7 +16,8 @@
 //! `return`, `if` and `fn` are words at the start of a statement. `call`
 //! starts a call form, and `run` a command, only where a value of a program
 //! may start and only when a name and a `(` follow, which the bytes after the
-//! word decide. `in`, `do`, `then` and `else` are words at the one place where
+//! word decide; at the start of `call_input`, `call` is the word whatever
+//! follows. `in`, `do`, `then` and `else` are words at the one place where
 //! the open construct awaits them. For `do` and `then`, as for a `;`, that
 //! place is after a complete operand: [`awaited`] recognizes them there, and
 //! the operand ends as it does at a closing bracket.

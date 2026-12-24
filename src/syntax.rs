@@ -103,7 +103,7 @@ mod build;
 pub(crate) use build::{SyntaxElement, SyntaxTerms, build_complex_root, build_real_root};
 mod calls;
 pub use calls::UserCallTable;
-mod commands;
+pub(crate) mod commands;
 #[cfg(test)]
 mod keyword_tests;
 mod lexer;
