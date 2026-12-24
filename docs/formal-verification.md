@@ -53,9 +53,8 @@ the term core, of the polynomials and of the multivariate polynomials with
 their statements, replays and the theorems of their statements, whose state
 `verification/statements.json` records (337 proved statements and 37 planned
 ones: 17 about the function registry, 19 about the refinement of the accounting
-core of the request context, and
-`ChargeLawsBudgetMonotonicity` about its specification, whose proof has to
-follow the correction of the law `ChargeLaws.abs_setBudget`).
+core of the request context, and `ChargeLawsBudgetMonotonicity` about its
+specification).
 `verification/open.json` holds 56 open obligations, in the
 contracts of four of the five carried A3 target components (32 targeted at
 release `0.3` and 24 deferred to release `0.4`); `cargo xtask formal check`
@@ -99,11 +98,14 @@ that the extraction cuts as a premise, which is not proved). Its other three
 targets, `function-registry-lookup`, `function-registry-items` and
 `context-budget-core`, are planned, and their functions do not count as proved.
 `verification/statements.json` registers 337 proved statements and 37 planned
-statements (`sorry` count 37, statement hash
+statements (`sorry` count 17, statement hash
 `604ce3de76f7b2c3f6571c2388afb85d57c257ef`) across the registered
-specifications. An A2 component is described as "specification checked", never
-as "verified". Composition and linking theorems (tier A4) remain unassigned
-and unclosed.
+specifications. The `sorry` count is 20 less than the number of planned
+statements: the 19 of the target `context-budget-core` and
+`ChargeLawsBudgetMonotonicity` have complete proofs and are not yet registered
+as proved. An A2 component is described as "specification checked", never as
+"verified". Composition and linking theorems (tier A4) remain unassigned and
+unclosed.
 
 ### Component verification tiers
 
