@@ -17,7 +17,7 @@
 //! as well, with the log of its step and how the check stops. A step that
 //! fails or ends as a tool failure stops the check. When a step ends, its
 //! log and a line with its status and seconds are printed in one write, so
-//! the output of two lanes never interleaves.
+//! the logs of two lanes never interleave.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
