@@ -1820,7 +1820,7 @@
         "crate::value::collection::tree::copy_items",
         "crate::value::collection::tree::equal_items",
         "crate::value::collection::tree::equal_walk",
-        "{impl core::cmp::PartialEq for crate::error::CauseFrame}::eq"
+        "{impl core::cmp::PartialEq for crate::value::collection::Text}::eq"
       ],
       "opaque": [
         {
@@ -1884,7 +1884,7 @@
         "src/value/collection/key.rs#MapKey::copy"
       ],
       "derived": [
-        "src/error.rs#CauseFrame::eq"
+        "src/value/collection.rs#Text::eq"
       ],
       "trusted_axioms": [],
       "proof_modules": [
