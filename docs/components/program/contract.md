@@ -168,8 +168,9 @@ When defining a user function `fn NAME(p1, ..., pk)`:
 
 ### Capture-by-freeze closure semantics
 
-Nothing captures a value yet, so this section is a plan, but for the free names
-of a definition, which the library finds already.
+Nothing captures a value yet, so this section is a plan. The library already
+finds the free names of a function that `parse_user_function` returns, but those
+of a local function only as far as they are free in the whole unit that holds it.
 
 - **Frozen value captures.** When a `user-function` value is created (whether
   at session level via `fn` or inside a program block via `Stmt::LocalFn`), the
