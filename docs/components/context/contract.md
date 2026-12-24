@@ -91,8 +91,13 @@ probe behind the handles `ClockHandle` and `ProbeHandle`, each of which wraps
 one boxed trait object and forwards one call.
 
 Every charge point and check returns `Result<_>` with the library's `Error`.
-A request failure is built only here, through the crate-internal constructors
-of the errors component.
+Only this component builds `Cancelled` and `DeadlineExceeded`, and it builds
+most `ResourceLimit` errors, all through the crate-internal constructors of
+the errors component. The algebra modules build a `ResourceLimit` of their
+own for the caps on their primes, which are fixed bounds of the library, and
+for the size of a matrix that does not fit in a `u64`. The session rebuilds a
+`ResourceLimit` to add to its amount the storage of the bindings for which
+the limits had no room.
 
 ## Requirements
 
@@ -260,11 +265,17 @@ temporaries below zero.
 
 ### Requirements of the earlier implementation kept elsewhere
 
-- **CTX-R05, nested calculation commands,** is moved out. The command depth
-  of the earlier implementation, bounded by the smaller of its parse depth and
-  8, becomes a frame of the generic frame accounting below, bounded by
-  `max_frames`; nested commands themselves come with the session and command
-  layer and with user functions and programs, planned for 0.3.
+- **CTX-R05, nested calculation commands,** is not carried over: the earlier
+  implementation bounded the depth of commands by the smaller of its parse
+  depth and 8. Entering a nested operation, by a step of a
+  [nested category](../command/contract.md#the-fallback-line) or by
+  [`session-set`](../session/contract.md#roles-of-the-implemented-operations)
+  for the operation that it runs, opens no frame and does not count against
+  `max_frames`. That field bounds the frames that an operation opens in its
+  own steps or in the reading of its operands, the frames that the nested
+  steps open themselves among them, and the frames of user-function calls and
+  program blocks, which come with user functions and programs, planned for
+  0.3.
 - **CTX-R06, user-function frames,** is split. Its generic part is the frame
   accounting of this contract. The frame semantics of user functions come
   with user functions and programs, planned for 0.3, which rewrite its
@@ -280,9 +291,14 @@ temporaries below zero.
 
 ### Limits
 
-`Limits` has nine fields. Each bounds exactly one quantity, has a default and
-is applied as it is given: no code bounds a field by a constant, by another
-field or by a machine width that no field names.
+`Limits` has nine fields. Each bounds exactly one quantity and has a default,
+and the checkpoints of the context apply its value as it is given: no code
+bounds a field by another field. Some operations have a fixed bound of the
+library besides, such as a machine width, the order of a series, or the
+number and the size of primes. An error of such a bound names a field and has
+the bound as its allowed value, as **Fixed bounds** after
+[Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+of the command entry states.
 
 | Field | Bounds | Default |
 | --- | --- | --- |
@@ -315,8 +331,11 @@ of the error does not name it.
   one field is left for a future limit. A new limit is a new field with a
   default.
 - **Derived bounds.** The scale bounds of features are derived from the
-  fields, never written as constants, and are reported with the field they
-  derive from:
+  fields and are reported with the field they derive from. The exceptions are
+  the fixed bounds of the library, which are written as constants and listed
+  under **Fixed bounds** after
+  [Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+  of the command entry. The derived bounds are:
   - degrees, orders and powers from `max_exponent`;
   - the number of terms, collection elements, matrix cells and temporary
     elements from `max_nodes`, at least one node per element: a count is
@@ -328,10 +347,14 @@ of the error does not name it.
     `max_storage_bytes`; the size of one value is a special case of the
     retained total;
   - the bits of a working precision from `max_integer_bits`;
-  - nested commands and user calls from `max_frames`.
-- **Parameters.** A bound that is none of these is an explicit parameter of
-  the request, checked by `check_parameter(name, allowed, value)` and
-  reported with `LimitId::Parameter(name)`. A size parameter without
+  - the frames that an operation opens in its own steps or in the reading of
+    its operands, and the frames of user-function calls and program blocks,
+    planned for 0.3, from `max_frames`. Entering a nested operation opens no
+    frame and does not count; the frames that the nested steps open
+    themselves do.
+- **Parameters.** A bound that is neither derived nor fixed is an explicit
+  parameter of the request, checked by `check_parameter(name, allowed, value)`
+  and reported with `LimitId::Parameter(name)`. A size parameter without
   elements, such as the dimensions of an empty matrix, is such a parameter.
   An iteration cap is a parameter of its method, and reaching it is a result
   state, not a limit.
@@ -497,10 +520,13 @@ operation:
   `Field(StorageBytes)` and the scope of the check; when both are exceeded it
   reports `Nodes`. The amount is the exact total that was needed, or
   `Bound(u64::MAX)` when it does not fit in a `u64`.
-- **Scope.** Exactly the two retained totals are reported with a scope: a
-  single private constructor builds every limit record with a scope, and it
-  takes one of those two fields. Work, output bytes, frames, the other fields
-  of `check` and parameters have no scope.
+- **Scope.** Exactly the two retained totals are reported with a scope. In
+  this component a single private function builds every limit record with a
+  scope, and it takes one of those two fields. Elsewhere, the algebra modules
+  build the records for the size of a matrix that does not fit in a `u64`,
+  with one of the same two fields and the scope `Temporary`, and the session
+  keeps the scope of a record that it rebuilds. Work, output bytes, frames, the
+  other fields of `check` and parameters have no scope.
 - **Bounded work.** `check_storage`, `reserve`, `set_frame_cost`, `mark`
   and `retained` take constant time, whatever the number of open frames.
   `leave_frame` and `restore` are the only loops: `leave_frame` takes one

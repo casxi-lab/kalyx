@@ -61,7 +61,7 @@ impl Span {
 
 /// The kind of an [`Error`].
 ///
-/// The first three kinds are request failures. Only the request context
+/// The first three kinds are request failures. Only code of the library
 /// constructs them; [`Error::new`] accepts only a [`FaultKind`]. Every other
 /// error is a [`Fault`](ErrorKind::Fault).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -128,10 +128,17 @@ pub enum FaultKind {
     OutsideDomain,
     /// Values that must belong to the same parent structure belong to
     /// different ones: two parents stored with their elements differ, such
-    /// as the prime fields of two different moduli. No operation of this
-    /// release reports it, since none stores a parent together with an
-    /// element; the methods of a coefficient field assume that their
-    /// elements belong to the receiver and do not report it.
+    /// as the prime fields of two different moduli, or two variables differ.
+    /// The comparison and the arithmetic of two
+    /// [`FieldElement`](crate::real_roots::FieldElement)s report it, and so
+    /// do the parent check, the sum, the difference and the product of two
+    /// [`ErasedPolynomial`](crate::value::ErasedPolynomial)s, the conjunction
+    /// and the disjunction of two
+    /// [`RealRelation`](crate::real_sets::RealRelation)s and
+    /// [`Factorization::recompose`](crate::algebra::Factorization::recompose).
+    /// No operation of the dispatch table reports it. The methods of a
+    /// coefficient field assume that their elements belong to the receiver
+    /// and do not report it.
     VariableMismatch,
     /// An interval with reversed endpoints (`lower > upper`), a slice whose
     /// start lies after its end, a non-positive refinement width
@@ -140,10 +147,11 @@ pub enum FaultKind {
     /// Facts about a symbol are inconsistent, or two assumption scopes
     /// disagree on a symbol.
     ContradictoryAssumptions,
-    /// An invalid or duplicate binding in a substitution request.
+    /// An invalid or duplicate binding, name or key, such as a binding of a
+    /// substitution, the name of a value kind or a key of a record.
     InvalidBinding,
-    /// The request's context version does not match the current session
-    /// environment.
+    /// The context version of a request, or the version that a method of a
+    /// session is given, is not the version of the session.
     StaleEnvironment,
     /// Dimensions, shapes or iteration positions do not match.
     DimensionMismatch,
@@ -227,9 +235,12 @@ pub struct Error {
 /// of that step, which the contract of the component that delivers the step
 /// numbers. Only the library builds frames: the command entry adds the entry
 /// frame, the operation of the request and the index of the operand in which
-/// an error arose, and `alg-at` attaches the nested `algebraic-evaluation`
-/// frame when rational-function evaluation fails at a real algebraic point.
-/// Code outside the library reads frames but cannot build them:
+/// an error arose. The operations that enter a nested category, `alg-at`,
+/// `field-value`, `contains`, `rel-and`, `rel-or` and `rel-not`, add the
+/// frame of that category after the entry frame, also when `session-set`
+/// runs them; "The fallback line" in `docs/components/command/contract.md`
+/// lists the categories. Code outside the library reads frames but cannot
+/// build them:
 ///
 /// ```compile_fail,E0624
 /// let frame = kalyx::CauseFrame::new("eval", 0);
@@ -285,9 +296,12 @@ impl Error {
     ///
     /// The library creates its faults with this constructor, and code outside
     /// the library may use it for errors of its own. It takes only a
-    /// [`FaultKind`]: a request failure ([`ErrorKind::ResourceLimit`],
-    /// [`ErrorKind::Cancelled`] or [`ErrorKind::DeadlineExceeded`]) comes only
-    /// from the request context, so no other code can report one.
+    /// [`FaultKind`], so it cannot build a request failure
+    /// ([`ErrorKind::ResourceLimit`], [`ErrorKind::Cancelled`] or
+    /// [`ErrorKind::DeadlineExceeded`]). Only code of the library builds
+    /// those: `Cancelled` and `DeadlineExceeded` come only from the request
+    /// context, `ResourceLimit` also from the algebra modules and from the
+    /// session.
     ///
     /// ```
     /// use kalyx::{Error, ErrorKind, FaultKind, Span};
@@ -315,8 +329,9 @@ impl Error {
         }
     }
 
-    /// The request failure of an exhausted limit, reported by the request
-    /// context at the check that failed, with the span that its caller gave.
+    /// The request failure of an exceeded limit, with the span that its
+    /// caller gave: reported by the request context at the check that failed,
+    /// or by code of the library that makes a check of its own.
     pub(crate) fn resource_limit(exceeded: LimitExceeded, span: Option<Span>) -> Self {
         let message = limit_message(exceeded.id());
         Self {
@@ -352,7 +367,8 @@ impl Error {
     /// The error with the source span `span` when it has none; an error that
     /// already has a span keeps it, so the innermost span is the one
     /// reported. The parser gives each error of the term core, which carries
-    /// no span, the span of the syntax node whose term failed.
+    /// no span, the span of the syntax node whose term failed, and the building
+    /// of a function value from text does the same for the errors of its steps.
     pub(crate) fn with_default_span(mut self, span: Option<Span>) -> Self {
         if self.span.is_none() {
             self.span = span;
@@ -421,12 +437,16 @@ impl Error {
     /// that delivers the step numbers. The command entry adds the entry
     /// frame to an error of an operand of a request and to an error of the
     /// operation itself; an error of the settings, of the operation name, of
-    /// a missing role, of the byte sum of the operands or of the variable has
-    /// no frame, and neither has a request failure of the charge of a
-    /// required role or of the variable, an error of a library function that
-    /// is called directly, or one that [`Error::new`] builds. Among the
-    /// operations of this release, `alg-at` attaches the nested
-    /// `algebraic-evaluation` frame when rational-function evaluation fails.
+    /// the context version that a session checks, of the two checks of a
+    /// session before it commits, of a missing role, of a set of optional
+    /// roles that the operation does not allow, of the byte sum of the
+    /// operands or of the variable has no frame, and neither has a request
+    /// failure of the charge of the context version, of a required role or of
+    /// the variable, an error of a library function that
+    /// is called directly, or one that [`Error::new`] builds. A nested frame
+    /// comes from an operation that enters a nested category: `alg-at`,
+    /// `field-value`, `contains`, `rel-and`, `rel-or` or `rel-not`, also when
+    /// `session-set` runs it.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
@@ -497,9 +517,12 @@ fn limit_message(limit: &LimitId) -> String {
 
 /// The limit that a [`ErrorKind::ResourceLimit`] error exceeded.
 ///
-/// Only the request context creates it. Raising the limit that
+/// Only code of the library creates it. Raising the limit that
 /// [`id`](LimitExceeded::id) names, to at least the [amount](LimitExceeded::amount)
-/// that was needed, lifts the error.
+/// that was needed, usually lifts the error. It does not for a fixed bound of
+/// the library, where [`allowed`](LimitExceeded::allowed) is the bound and not
+/// the value of the field, or for an amount that does not fit in a `u64`.
+/// "Fixed bounds" in `docs/components/command/contract.md` lists those bounds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LimitExceeded {
@@ -543,7 +566,8 @@ impl LimitExceeded {
         self.scope
     }
 
-    /// The value of the limit that was in force.
+    /// The value of the limit that was in force, or, for a fixed bound of the
+    /// library, that bound.
     #[must_use]
     pub const fn allowed(&self) -> u64 {
         self.allowed
@@ -654,7 +678,8 @@ const _: () = assert!(LimitField::ALL.len() <= 10, "Limits has at most ten field
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LimitScope {
-    /// Building or admitting a value.
+    /// Building or admitting a value, or checking what a session would hold
+    /// after a commit.
     Value,
     /// The cost of an open frame.
     Frame,

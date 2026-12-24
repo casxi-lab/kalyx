@@ -6,10 +6,14 @@ use crate::LimitField;
 ///
 /// Every field bounds exactly one quantity and has a default; start from
 /// [`Limits::new`] or [`Limits::default`], which give the same values, and
-/// change single fields with the `with_<field>` methods. A value is applied as
-/// it is given: no code bounds a field by a constant, by another field or by a
-/// machine width that no field names. Each field corresponds to one variant of
-/// [`LimitField`], which names it when it is exceeded.
+/// change single fields with the `with_<field>` methods. The checkpoints of
+/// the request context apply a value as it is given: no code bounds a field
+/// by another field. Some operations have a fixed bound of the library
+/// besides, such as a machine width, the order of a series, or the number and
+/// the size of primes. An error of such a bound names a field and has the
+/// bound as its allowed value; "Fixed bounds" in
+/// `docs/components/command/contract.md` lists them. Each field corresponds
+/// to one variant of [`LimitField`], which names it when it is exceeded.
 ///
 /// ```
 /// use kalyx::{LimitField, Limits};
