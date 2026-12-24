@@ -11,10 +11,11 @@ import Mathlib.Util.CountHeartbeats
 
 The theorem of `ContextVectorWitnesses`, whose type is exactly that statement.
 
-No function of the code is unfolded here. The specification is run on each vector, and the
-refinement theorems say that the code gives the same result. A vector names the readings of
-one clock and one probe, so its charge comes from the lemmas about a charge whose own readings
-return, and not from the statements that take `Observable`.
+No function of the code is unfolded here. Each vector is a result of the specification, and
+the refinement theorems, or the public lemmas beside them, say that the code gives the same.
+A vector names the readings of one clock and one probe, so a call that reads them comes from
+the lemmas that ask for no readings but its own, and not from the statements that take
+`Observable`.
 
 Mathlib is imported so that the gate counts the heartbeats of the theorem.
 -/

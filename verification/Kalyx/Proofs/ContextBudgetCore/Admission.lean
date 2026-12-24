@@ -9,13 +9,17 @@ import Mathlib.Util.CountHeartbeats
 
 One theorem for each of `StorageAdmissionRefines`, `ChecksRefine`, `CheckParameterRefines` and
 `ReservationsRefine`, whose type is exactly that statement. What a function does is proved in
-the `where` of the theorem about it.
+the theorem about it or in its `where`.
 
 The public lemma `reserve_ret` is for the invariant: it says what `reserve` does in every call
 that returns, which `ReservationsRefine` says only for calls that need no text or have the
-premise about the texts. The other lemmas are the cases of `fit`, `admit` and `reserve` of
-the specification, those of `reserve` public for the vectors, and the comparisons with a limit
-that the checks of the seven directly compared fields share.
+premise about the texts. The other lemmas are
+- facts about `fit`, `admit`, `checkStorage` and `reserve` of the specification, those about
+  `reserve` public for the vectors;
+- what the checks of a field share: the comparison with a limit, and the report of an amount
+  that no `u64` holds;
+- `storage_zero`, which says what the constant `Storage::ZERO` of the code stands for. It is
+  public, since the four theorems do not unfold that constant themselves.
 
 Mathlib is imported so that the gate counts the heartbeats of each theorem.
 -/
@@ -200,7 +204,7 @@ where
 /-! ## Comparisons with a limit -/
 
 /-! Each takes the outcome of the specification with a proof of what it is, so that the
-seven fields share one proof. -/
+fields that are checked alike share one proof. -/
 
 private theorem compare_meets {outcome : Option Failure} {field : error.LimitField}
     {allowed value : U64} {span : Option error.Span}
@@ -376,7 +380,7 @@ where
 
 /-! ## Reservations -/
 
-private theorem storage_zero : storageOf context.storage.Storage.ZERO = Storage.zero := by
+public theorem storage_zero : storageOf context.storage.Storage.ZERO = Storage.zero := by
   simp [context.storage.Storage.ZERO, storageOf, Storage.zero]
 
 /-- Proves `ReservationsRefine`. -/

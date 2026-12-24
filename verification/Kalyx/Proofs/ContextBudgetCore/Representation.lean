@@ -7,8 +7,9 @@ import Mathlib.Util.CountHeartbeats
 # Accounting core of the request context: proofs, representation and premises
 
 One theorem for each of `ContextAbstractionFaithful` and `PremisesSatisfiable`, whose type is
-exactly that statement. The private lemmas say that the functions from the values of the code
-to those of the specification take different values to different ones.
+exactly that statement. The private lemmas say that different limits, storage costs and
+exceeded limits of the code, with the parts of an exceeded limit, stand for different values
+of the specification.
 
 Mathlib is imported so that the gate counts the heartbeats of each theorem.
 -/

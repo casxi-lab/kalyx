@@ -9,7 +9,7 @@ import Mathlib.Util.CountHeartbeats
 
 One theorem for each of `PollRefines`, `WorkAdmissionRefines`, `ChargeRefines` and
 `ChargeOutputRefines`, whose type is exactly that statement. What a function does is proved
-in the `where` of the theorem about it.
+in the theorem about it or in its `where`.
 
 `Observable` speaks of every clock and every probe. The proofs here take less: a call returns
 if the readings that it makes itself return, in the order that the schedule of the
@@ -18,7 +18,7 @@ public lemmas `poll_deadline_given`, `charge_at_given` and `charge_output_given`
 charge laws and the vectors take for one clock and one probe. `charge_at_ret` says what
 `charge_at` does in every call that returns, which `ChargeRefines` says only under its
 premises. The other public lemmas are about the specification: its charges as a polling step
-and the checks after it.
+and the checks after it, and the readings of a charge that passes.
 
 Mathlib is imported so that the gate counts the heartbeats of each theorem.
 -/

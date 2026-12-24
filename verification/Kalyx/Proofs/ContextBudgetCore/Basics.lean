@@ -9,16 +9,19 @@ import all Aeneas.Std.Scalar.SaturatingOps
 
 One theorem for each of `ReadingsRefine`, `ErrorConstructorsRefine`,
 `StorageArithmeticRefines`, `AccessorsRefine`, `OverrunBoundRefines` and `DeadlineRefines`,
-whose type is exactly that statement. What a function does is proved in the `where` of the
-theorem about it.
+whose type is exactly that statement. What a function does is proved in the theorem about it
+or in its `where`, but for `Error::cancelled`, `Error::deadline_exceeded` and `Limits::get`:
+`error_cancelled_meets`, `error_deadline_exceeded_meets` and `limits_get_eq` prove it, and
+the theorems use them.
 
-The public lemmas are for the other proof modules of this target. They speak of
-- `Meets`, which joins what a call returns with when it returns, and its rule for a sequence
-  of two calls;
+Most of the public lemmas are for the other proof modules of this target. They speak of
+- the calls that a body makes one after another, those of the operator `?` among them, and
+  `Meets`, which joins what a call returns with when it returns;
+- the reading of the clock, which returns under `Observable`;
 - machine words and the numbers that they stand for;
-- the functions of this module, where the other proofs need more than the statements say:
-  what a call returns when the premises do not hold, and that a call returns when only its
-  own reading does.
+- the functions of this module, where other proofs need more than the statements say: what a
+  call returns without the premises, that a call returns when only its own reading does, and
+  the word that `Limits::get` reads.
 
 Mathlib is imported so that the gate counts the heartbeats of each theorem.
 -/
@@ -47,7 +50,7 @@ public theorem lift_bind {A B : Type} (a : A) (f : A -> Result B) :
     Std.bind (lift a) f = f a := by
   rw [lift, Std.bind_ok]
 
-/-! The three calls that the operator `?` of the code makes. -/
+/-! What the two calls that the operator `?` of the code makes return. -/
 
 public theorem branch_ok {T E : Type} (v : T) :
     core.result.Result.Insts.CoreOpsTry.branch (E := E) (.Ok v) = ok (.Continue v) := rfl
