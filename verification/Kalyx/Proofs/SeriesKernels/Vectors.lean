@@ -42,7 +42,7 @@ private theorem power_vector (hN : NumberDelivers codeOps read) (hC : ContextRet
     PowerVector read e amount p := by
   intro c
   obtain ⟨s, a, w, h1, h2, h3, h⟩ := power_two_runs hN hC e c
-  obtain rfl : a = amount := u64_ext (by rw [h2, h1, ha])
+  obtain rfl : a = amount := UScalar.eq_of_val_eq (by rw [h2, h1, ha])
   have hn : ¬ w.val < s.val := by rw [h3, h1]; omega
   rw [ite_eq_right hn] at h
   unfold PowerCharged at h
@@ -136,15 +136,6 @@ private theorem halve_vector (hN : NumberDelivers codeOps read) (a r : Rat) (n :
   exact h
 
 /-! ## The logarithm -/
-
-private theorem log2_eq {q : Rat} (e : Int) (h1 : (2 : Rat) ^ e ≤ q) (h2 : q < 2 ^ (e + 1)) :
-    Int.log 2 q = e := by
-  have hq : 0 < q := lt_of_lt_of_le (by positivity) h1
-  apply le_antisymm
-  · have h := (Int.lt_zpow_iff_log_lt (b := 2) (by norm_num) (x := e + 1) hq).mp
-      (by exact_mod_cast h2)
-    omega
-  · exact (Int.zpow_le_iff_le_log (b := 2) (by norm_num) hq).mp (by exact_mod_cast h1)
 
 private theorem log_vector (hN : NumberDelivers codeOps read) (hB : BallReturns codeOps read)
     (hC : ContextReturns codeOps) (hF : FaultReturns codeOps) {a : Rat} {e : Int} {z : Rat}

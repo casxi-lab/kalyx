@@ -21,7 +21,8 @@ operations. Nothing here names the extracted code.
   before them.
 - The reductions: halving and squaring, the inverse, the powers of two and
   `log 2`, the three ranges of the arctangent, and Machin's formula.
-- The size of a fraction, from the bit lengths of its two parts.
+- The size of a fraction, from the bit lengths of its two parts, for the binary
+  logarithm.
 -/
 
 namespace Kalyx.Proofs.SeriesKernels.RealBounds

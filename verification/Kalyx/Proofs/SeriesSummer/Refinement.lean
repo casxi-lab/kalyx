@@ -10,9 +10,9 @@ import Mathlib.Util.CountHeartbeats
 One theorem for each registered statement of
 `Kalyx.Statements.SeriesSummer.Refinement`, whose type is exactly that statement.
 
-`loop_unfold` unfolds one round of the extracted loop, `loop_passes` says what a
-step does that neither stops nor halts, `loop_bound` what the loop does at its
-bound, and `loop_reaches` follows a trace through the steps that pass. A theorem
+`loop_unfold` unfolds one round of the extracted loop, `loop_passes` describes a
+step that neither stops nor halts, `loop_bound` describes the loop at its bound,
+and `loop_reaches` follows a trace through the steps that pass. A theorem
 about a certain step of the loop unfolds that step itself: `summerLoopRefines`
 the step that stops and the step that goes on, `summerHaltsPassThrough` each of
 the five calls that may halt, and `summerBoundVerbatim` the bound 0.

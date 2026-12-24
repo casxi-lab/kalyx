@@ -98,10 +98,6 @@ public theorem usize_odd (i : Usize) :
 public theorem u32_max_le_usize : (2 : Nat) ^ 32 - 1 ≤ 2 ^ System.Platform.numBits - 1 := by
   cases System.Platform.numBits_eq <;> simp [*]
 
-/-- Two `u64` of one value are equal. -/
-public theorem u64_ext {a b : U64} (h : a.val = b.val) : a = b :=
-  UScalar.eq_of_val_eq h
-
 /-- A `u64` holds every `usize`. -/
 public theorem usize_lt (i : Usize) : i.val < 2 ^ 64 := by
   have := i.hBounds

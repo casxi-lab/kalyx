@@ -10,8 +10,11 @@ import Mathlib.Util.CountHeartbeats
 
 The theorems of the five registered statements of
 `Kalyx.Statements.SeriesKernels.Hooks`, whose types are exactly those statements.
-Each of them unfolds the functions that its statement names and follows their
-calls, one branch after the other.
+Each of them unfolds the functions that it is about and follows their calls, one
+branch after the other. The rest is taken from lemmas: the power of two in
+`stopRuleRefines` from `power_two_returns`, and the divisor and the division of a
+`term` hook, as well as the absolute value of an exponent, from
+`Kalyx.Proofs.SeriesKernels.Reductions`.
 
 The other public theorems say what the kernels need of the same functions without
 one of the premises of the statements:

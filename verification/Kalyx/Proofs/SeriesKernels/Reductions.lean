@@ -1,7 +1,6 @@
 module
 
 public import Kalyx.Statements.SeriesKernels.Reductions
-public import Kalyx.Statements.SeriesKernels.Refinement
 import Kalyx.Proofs.SeriesKernels.Scalars
 import Mathlib.Data.Nat.Size
 import Mathlib.Util.CountHeartbeats
@@ -14,7 +13,8 @@ The theorems of the two registered statements of
 statements, and what the proofs about the other functions share.
 
 - A code that meets a chain returns normally (`Ret` and the lemmas after it),
-  also through the rounds of a loop, which may carry an invariant (`rounds_ret`).
+  unless the chain ends in `Overflows`. This holds also through the rounds of a
+  loop, which may carry an invariant (`rounds_ret`).
 - In the other direction, a code that returned a value without an error took the
   branch of the value at every `?` (`try_ok`), so its calls are known without a
   premise that they return. The theorems whose names end in `_inverts` say this
@@ -59,6 +59,7 @@ local macro "noerr" : tactic => `(tactic| (intros; simp [
 @[expose] public def Ret {A E : Type} (code : Run A E Context) : Prop :=
   ∃ r c1, code = ok (r, c1)
 
+/-- A code returns after a call if the rest does. -/
 public theorem after_ret {A B E F : Type} {call : Run A E Context} {wrap : E → F}
     {next : A → Context → Chain B F} {code : Run B F Context} (h : After call wrap next code)
     (hn : ∀ a c, next a c code → Ret code) : Ret code := by
@@ -67,12 +68,14 @@ public theorem after_ret {A B E F : Type} {call : Run A E Context} {wrap : E →
   | Err e => exact ⟨_, _, h⟩
   | Ok a => exact hn a c h
 
+/-- A code returns after the enclosure of a constant if the rest does. -/
 public theorem point_ret {B : Type} {v : Rat} {bits : U32} {c : Context}
     {next : RealBall → Context → Chain B error.Halt} {code : Run B error.Halt Context}
     (h : Point read v bits c next code) (hn : ∀ a c, next a c code → Ret code) : Ret code := by
   obtain ⟨q, -, h⟩ := h
   exact after_ret h hn
 
+/-- A code returns after a summation if the rest does. -/
 public theorem summed_ret {B D S : Type}
     {call : Result (Prod (core.result.Result D error.Halt) (Prod S Context))}
     {next : D → Context → Chain B error.Halt} {code : Run B error.Halt Context}
@@ -82,10 +85,12 @@ public theorem summed_ret {B D S : Type}
   | Err e => exact ⟨_, _, h⟩
   | Ok a => exact hn a c h
 
+/-- A code that gives a value returns. -/
 public theorem gives_ret {A E : Type} {a : A} {c : Context} {code : Run A E Context}
     (h : Gives a c code) : Ret code :=
   ⟨_, _, h⟩
 
+/-- A code returns after a check if the rest does. -/
 public theorem checked_ret {A E F : Type} {check : Result (core.result.Result Unit E)}
     {wrap : E → F} {c : Context} {next : Chain A F} {code : Run A F Context}
     (h : Checked check wrap c next code) (hn : next code → Ret code) : Ret code := by
@@ -94,11 +99,13 @@ public theorem checked_ret {A E F : Type} {check : Result (core.result.Result Un
   | Err e => exact ⟨_, _, h⟩
   | Ok u => exact hn h
 
+/-- A code that ends in the error of `fault` returns. -/
 public theorem faulted_ret {B : Type} {kind : error.FaultKind} {message : Str} {c : Context}
     {code : Run B error.Halt Context} (h : Faulted kind message c code) : Ret code := by
   obtain ⟨e, -, -, -, h⟩ := h
   exact ⟨_, _, h⟩
 
+/-- A code returns after a `divide_positive` if the rest does. -/
 public theorem divided_ret {B : Type} {x y : RealBall} {bits : U32} {c : Context}
     {next : RealBall → Context → Chain B error.Halt} {code : Run B error.Halt Context}
     (h : Divided read x y bits c next code) (hn : ∀ a c, next a c code → Ret code) :
@@ -108,6 +115,7 @@ public theorem divided_ret {B : Type} {x y : RealBall} {bits : U32} {c : Context
   | Value v => exact hn v c h
   | State st => exact faulted_ret h.2
 
+/-- A code returns after a `reciprocal_positive` if the rest does. -/
 public theorem inverted_ret {B : Type} {x : RealBall} {bits : U32} {c : Context}
     {next : RealBall → Context → Chain B error.Halt} {code : Run B error.Halt Context}
     (h : Inverted read x bits c next code) (hn : ∀ a c, next a c code → Ret code) :
@@ -173,6 +181,7 @@ public theorem try_ok {A B E : Type} {call : Run A E Context} {y : B}
 
 /-! ## The exact numbers and the enclosures of constants -/
 
+/-- `is_zero` of a valid rational is true exactly for the value 0. -/
 public theorem isZero_eq (hN : NumberDelivers codeOps read) {q : Rational}
     (hq : ValidRational codeOps read q) :
     Rational.is_zero q = ok (decide (value codeOps read q = 0)) := by
@@ -180,6 +189,7 @@ public theorem isZero_eq (hN : NumberDelivers codeOps read) {q : Rational}
   rw [← hb2 hq]
   exact hb
 
+/-- `is_negative` of a valid rational is true exactly for a value below 0. -/
 public theorem isNegative_eq (hN : NumberDelivers codeOps read) {q : Rational}
     (hq : ValidRational codeOps read q) :
     Rational.is_negative q = ok (decide (value codeOps read q < 0)) := by
@@ -187,12 +197,21 @@ public theorem isNegative_eq (hN : NumberDelivers codeOps read) {q : Rational}
   rw [← hb2 hq]
   exact hb
 
+/-- `is_positive` of a valid rational is true exactly for a value above 0. -/
 public theorem isPositive_eq (hN : NumberDelivers codeOps read) {q : Rational}
     (hq : ValidRational codeOps read q) :
     Rational.is_positive q = ok (decide (0 < value codeOps read q)) := by
   obtain ⟨b, hb, hb2⟩ := hN.isPositive q
   rw [← hb2 hq]
   exact hb
+
+/-- The numerator of a positive rational is positive. -/
+public theorem numerator_pos {q : Rational} (hq : ValidRational codeOps read q)
+    (hpos : 0 < value codeOps read q) : 0 < read q.numerator := by
+  have hd : (0 : Int) < read q.denominator := hq.positive
+  have hd' : (0 : Rat) < read q.denominator := by exact_mod_cast hd
+  have h : (0 : Rat) < (read q.numerator : Rat) / read q.denominator := hpos
+  exact_mod_cast (div_pos_iff_of_pos_right hd').mp h
 
 /-- A natural number of fewer than 71 bits, as a rational. -/
 public theorem whole_reads (hN : NumberDelivers codeOps read) (n : Integer) (k : Nat)
@@ -204,9 +223,10 @@ public theorem whole_reads (hN : NumberDelivers codeOps read) (n : Integer) (k :
   rw [h]
   exact lt_of_le_of_lt (Nat.size_le.mpr hs) (by norm_num)
 
-/-- The enclosure of a constant, in the form in which the kernels make it. -/
-public theorem kint (hN : NumberDelivers codeOps read) (hB : BallReturns codeOps read) (k : I64)
-    (bits : U32) (c : Context) :
+/-- The two steps of `int` at `k`: `integer` makes the rational `k`, and `from_rational`
+returns, and an enclosure that it returns is valid. -/
+public theorem int_steps (hN : NumberDelivers codeOps read) (hB : BallReturns codeOps read)
+    (k : I64) (bits : U32) (c : Context) :
     ∃ q, numerical.elementary.integer k = ok q ∧ Reads codeOps read q ((k.val : Int) : Rat) ∧
       ∃ r c1, RealBall.from_rational q bits c = ok (r, c1) ∧
         ∀ v, r = .Ok v → ValidBall codeOps read v := by
@@ -677,7 +697,7 @@ public theorem halve_rounds (hN : NumberDelivers codeOps read) {half two : Ratio
     rw [pow_succ, ← div_div]
     exact hz
 
-/-- Past it, the count overflows after `2 ^ 32` rounds. -/
+/-- If a `u32` does not hold the count, it overflows after `2 ^ 32` rounds. -/
 public theorem halve_overflows (hN : NumberDelivers codeOps read) {half two : Rational}
     (hh : Reads codeOps read half (1 / 2)) (ht : Reads codeOps read two 2) (a : Rat)
     (hlt : ∀ m, m < 2 ^ 32 → 1 / 2 < a / 2 ^ m) :
@@ -868,91 +888,5 @@ public theorem reductionLoopsRefine : ReductionLoopsRefine := by
   obtain ⟨r, c1, h, h2⟩ := above_eq hN x b c hx hb
   refine ⟨(r, c1), h, ?_⟩
   cases r <;> simp [h2, Gives, Done]
-
-/-! ## The amount past the limit of the exponential -/
-
-/-- The end of `exp_point` above the limit: the amount that the code computes is the
-one that the specification requires. -/
-public theorem oversized_amount (hN : NumberDelivers codeOps read) (q : Rational) (limit : U64)
-    (hq : ValidRational codeOps read q) (hgt : (limit.val : Rat) < value codeOps read q) :
-    ∃ quot rem needed o,
-      Integer.div_rem_rounded q.numerator q.denominator = ok (.Ok (quot, rem)) ∧
-      (do
-        let b ← Integer.is_zero rem
-        if b then ok quot else Integer.increment quot) = ok needed ∧
-      Integer.magnitude_u64 needed = ok o ∧
-      ∀ eval, Kalyx.Spec.Enclosures.expPoint limit.val (value codeOps read q) eval =
-        .err (.resource (Kalyx.Spec.Context.fieldExceeded .integerBits limit.val
-          (requested o))) := by
-  obtain ⟨r, hr, hr2⟩ := hN.divRemRounded q.numerator q.denominator
-  have hd : (0 : Int) < read q.denominator := hq.positive
-  obtain ⟨quot, rem, rfl, h1, h2⟩ := hr2 hq.numerator hq.denominator hd.ne'
-  have hv : value codeOps read q = (read q.numerator : Rat) / (read q.denominator : Rat) := rfl
-  have hd' : (0 : Rat) < read q.denominator := by exact_mod_cast hd
-  have hvpos : 0 < value codeOps read q := lt_of_le_of_lt (by positivity) hgt
-  have hn : (0 : Int) < read q.numerator := by
-    rw [hv] at hvpos
-    exact_mod_cast (div_pos_iff_of_pos_right hd').mp hvpos
-  have hz : Integer.is_zero rem = ok (decide (read rem = 0)) := hN.integerIsZero rem
-  obtain ⟨needed, hn1, hn2⟩ : ∃ needed, (do
-      let b ← Integer.is_zero rem
-      if b then ok quot else Integer.increment quot) = ok needed ∧
-      read needed = Int.ceil (value codeOps read q) := by
-    rw [hz]
-    have e1 : (read q.numerator) = read q.denominator * (read quot) + read rem := by
-      rw [h1, h2]
-      exact (Int.mul_tdiv_add_tmod _ _).symm
-    have e2 : 0 ≤ read rem ∧ read rem < read q.denominator := by
-      rw [h2]
-      exact ⟨Int.tmod_nonneg _ hn.le, Int.tmod_lt_of_pos _ hd⟩
-    have e3 : value codeOps read q = read quot + (read rem : Rat) / read q.denominator := by
-      rw [hv, show (read q.numerator : Rat) = read q.denominator * (read quot) + read rem by
-        exact_mod_cast e1]
-      field_simp
-    by_cases h0 : read rem = 0
-    · refine ⟨quot, by simp [h0], ?_⟩
-      rw [e3, h0]
-      simp
-    · obtain ⟨m, hm, hm2⟩ := hN.increment quot
-      have hm' : Integer.increment quot = ok m := hm
-      refine ⟨m, by simp [h0, hm'], ?_⟩
-      rw [hm2, e3, Int.ceil_intCast_add]
-      have : Int.ceil ((read rem : Rat) / read q.denominator) = 1 := by
-        rw [Int.ceil_eq_iff]
-        constructor
-        · simp only [Int.cast_one, sub_self]
-          have : (0 : Rat) < read rem := by exact_mod_cast lt_of_le_of_ne e2.1 (Ne.symm h0)
-          positivity
-        · rw [div_le_iff₀ hd']
-          simp
-          exact_mod_cast e2.2.le
-      omega
-  obtain ⟨o, ho, ho2⟩ := hN.magnitudeU64 needed
-  refine ⟨quot, rem, needed, o, hr, hn1, ho, fun eval => ?_⟩
-  have habs : |value codeOps read q| = value codeOps read q := abs_of_pos hvpos
-  unfold Kalyx.Spec.Enclosures.expPoint
-  rw [habs, ite_eq_left hgt]
-  congr 3
-  have hc0 : 0 ≤ Int.ceil (value codeOps read q) := Int.ceil_nonneg hvpos.le
-  unfold Kalyx.Spec.Context.amountOf
-  cases o with
-  | none =>
-    have hb : 2 ^ 64 ≤ (read needed).natAbs := ho2
-    rw [ite_eq_right]
-    · rfl
-    · unfold Kalyx.Spec.Context.counterMax
-      rw [hn2] at hb
-      omega
-  | some u =>
-    have hb : u.val = (read needed).natAbs := ho2
-    have hu : u.val < 2 ^ 64 := by scalar_tac
-    rw [ite_eq_left]
-    · unfold requested
-      congr 1
-      rw [hb, hn2]
-      omega
-    · unfold Kalyx.Spec.Context.counterMax
-      rw [hn2] at hb
-      omega
 
 end Kalyx.Proofs.SeriesKernels.Reductions

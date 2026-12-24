@@ -17,8 +17,8 @@ The theorem of the registered statement of
 The statement speaks only of a call that returned a result, and it has no premise
 that the calls return. So each proof starts from the result and goes through the
 function call by call: as the result is not an error, every `?` took the branch of
-its value, and the premises say what that value encloses. There is one public
-theorem for each function, and the parts are:
+its value, and the premises say what that value encloses. Each function that is
+followed here has a public theorem, and the parts are:
 
 - the summation, for any series whose hooks keep an invariant, by induction on the
   steps that are left. Whether the stop rule tells the truth does not matter, since
@@ -312,10 +312,7 @@ public theorem floor_log2_inverts (hW : WidthBounded codeOps) {q : Rational} {e 
     (hpos : 0 < value codeOps read q) (h : numerical.floor_log2 q c = ok (.Ok e, c1)) :
     (2 : ℚ) ^ e.val ≤ value codeOps read q ∧ value codeOps read q < (2 : ℚ) ^ (e.val + 1) := by
   have hd : (0 : ℤ) < read q.denominator := hq.positive
-  have hd' : (0 : ℚ) < (read q.denominator : ℚ) := by exact_mod_cast hd
-  have hn : (0 : ℤ) < read q.numerator := by
-    have h1 : (0 : ℚ) < (read q.numerator : ℚ) / (read q.denominator : ℚ) := hpos
-    exact_mod_cast (div_pos_iff_of_pos_right hd').mp h1
+  have hn := numerator_pos hq hpos
   unfold numerical.floor_log2 at h
   simp only [isPositive_eq hN hq, Rational.impl.numerator, Rational.impl.denominator, lift,
     bind_ok] at h
@@ -434,7 +431,7 @@ public theorem reciprocal_positive_encloses
     (hx : Encloses codeOps read x u) : Encloses codeOps read b (1 / u) :=
   (yields_ok (hB.2.reciprocal x bits c b) (reciprocal_positive_inverts h) rfl u hx).2
 
-/-- `square_repeatedly` encloses the power of two of its argument. -/
+/-- `square_repeatedly` encloses its argument to the power `2 ^ squares`. -/
 public theorem square_repeatedly_encloses {squares : U32}
     (h : numerical.elementary.square_repeatedly x squares bits c = ok (.Ok b, c1))
     (hx : Encloses codeOps read x u) : Encloses codeOps read b (u ^ 2 ^ squares.val) := by

@@ -16,7 +16,9 @@ The model takes `Int` for the integers, `Rat` for the rationals, `Ball` of the
 specification for the enclosures, and one value for the context. An arithmetic
 operation that is defined at its arguments returns its exact result whenever a
 `u64` holds the bit lengths of the numbers in it, and otherwise an error, as the
-premises allow. That the enclosures contain the true values is proved in
+premises allow. The quotient by an enclosure that contains zero, and the inverse
+of one, is a state, or an error if that enclosure is zero itself. That the
+enclosures contain the true values is proved in
 `Kalyx.Proofs.Enclosures.Arithmetic`. Mathlib is imported so that the gate counts
 the heartbeats of each theorem.
 -/
@@ -117,14 +119,14 @@ private noncomputable def model : Ops Int Rat Ball Unit where
 private theorem ok_inj {A : Type} {a b : A} (h : (ok a : Result A) = ok b) : a = b := by
   simpa using h
 
-private theorem returns_ok {A : Type} (a : A) (P : A → Prop) (h : P a) : Returns (ok a) P :=
+private theorem returns_value {A : Type} (a : A) (P : A → Prop) (h : P a) : Returns (ok a) P :=
   ⟨a, rfl, h⟩
 
-private theorem yields_ok {A : Type} {a : A} {P : A → Prop} (h : P a) :
+private theorem yields_value {A : Type} {a : A} {P : A → Prop} (h : P a) :
     Yields (ok (.Ok a, ())) P :=
   ⟨_, rfl, by rintro _ ⟨⟩; exact h⟩
 
-private theorem yields_err {A : Type} {P : A → Prop} : Yields (ok (.Err refusal, ())) P :=
+private theorem yields_error {A : Type} {P : A → Prop} : Yields (ok (.Err refusal, ())) P :=
   ⟨_, rfl, by rintro _ ⟨⟩⟩
 
 private theorem give_eq {A : Type} {p : Prop} {a : A} (h : p) : give p a = ok (.Ok a, ()) :=
@@ -134,16 +136,16 @@ private theorem yields_give {A : Type} {p : Prop} {a : A} {P : A → Prop} (h : 
     Yields (give p a) P := by
   unfold give
   split_ifs with hp
-  · exact yields_ok (h hp)
-  · exact yields_err
+  · exact yields_value (h hp)
+  · exact yields_error
 
 private theorem yields_settled {o : Outcome Ball} {P : error.Settled Ball → Prop}
     (hvalue : ∀ b, o = .ok b → BallFits b → P (.Value b))
     (hstate : ∀ s, o = .state s → P (.State .Undecided)) : Yields (settled o) P := by
   cases o with
   | ok b => exact yields_give (hvalue b rfl)
-  | state s => exact yields_ok (hstate s rfl)
-  | err _ => exact yields_err
+  | state s => exact yields_value (hstate s rfl)
+  | err _ => exact yields_error
 
 /-! ## Values and validity in the model -/
 
@@ -230,33 +232,33 @@ private theorem containsZero_of_div {a b : Ball} {s} (h : a.div b = .state s) :
 /-! ## The premises hold in the model -/
 
 private theorem numberDelivers : NumberDelivers model id where
-  bits n := returns_ok _ _ (by
+  bits n := returns_value _ _ (by
     intro h
     have h' : Nat.size n.natAbs < 2 ^ 64 := h
     simp only [bitLength, dite_eq_left h']
     rfl)
   integerIsZero _ := rfl
-  magnitudeU64 n := returns_ok _ _ (by
+  magnitudeU64 n := returns_value _ _ (by
     by_cases h : n.natAbs < 2 ^ 64
     · simp only [dite_eq_left h]
       rfl
     · simp only [dite_eq_right h]
       exact not_lt.mp h)
-  shlBits _ _ := returns_ok _ _ rfl
-  increment _ := returns_ok _ _ rfl
-  divRemRounded _ _ := returns_ok _ _ fun _ _ _ => ⟨_, _, rfl, rfl, rfl⟩
-  clone _ := returns_ok _ _ fun h => ⟨h, rfl⟩
-  isZero _ := returns_ok _ _ fun _ => by rw [value_eq]
-  isPositive _ := returns_ok _ _ fun _ => by rw [value_eq]
-  isNegative _ := returns_ok _ _ fun _ => by rw [value_eq]
+  shlBits _ _ := returns_value _ _ rfl
+  increment _ := returns_value _ _ rfl
+  divRemRounded _ _ := returns_value _ _ fun _ _ _ => ⟨_, _, rfl, rfl, rfl⟩
+  clone _ := returns_value _ _ fun h => ⟨h, rfl⟩
+  isZero _ := returns_value _ _ fun _ => by rw [value_eq]
+  isPositive _ := returns_value _ _ fun _ => by rw [value_eq]
+  isNegative _ := returns_value _ _ fun _ => by rw [value_eq]
   add _ _ _ := yields_give fun h _ _ => by rw [value_eq, value_eq]; exact reads_of h
   subtract _ _ _ := yields_give fun h _ _ => by rw [value_eq, value_eq]; exact reads_of h
   multiply _ _ _ := yields_give fun h _ _ => by rw [value_eq, value_eq]; exact reads_of h
   divide _ _ _ := yields_give fun h _ _ => by
     rw [value_eq, value_eq]
     exact ⟨h.1, reads_of h.2⟩
-  compare _ _ _ := yields_ok fun _ _ => by rw [value_eq, value_eq]
-  absUnchecked x := returns_ok _ _ fun h => by
+  compare _ _ _ := yields_value fun _ _ => by rw [value_eq, value_eq]
+  absUnchecked x := returns_value _ _ fun h => by
     rw [value_eq]
     refine reads_of ⟨?_, ?_⟩
     · unfold Fits
@@ -264,28 +266,28 @@ private theorem numberDelivers : NumberDelivers model id where
       exact h.numerator
     · rw [Rat.den_abs_eq_den]
       exact h.denominator
-  powerOfTwoUnchecked positive s := returns_ok _ _ ⟨value_eq _, fun hs => valid_of (by
+  powerOfTwoUnchecked positive s := returns_value _ _ ⟨value_eq _, fun hs => valid_of (by
     cases positive with
     | true => simpa using (ratFits_two_pow hs).1
     | false => simpa using (ratFits_two_pow hs).2)⟩
-  integer n := returns_ok _ _ (by
+  integer n := returns_value _ _ (by
     have hlo : -2 ^ 63 ≤ n.val := by scalar_tac
     have hhi : n.val < 2 ^ 63 := by scalar_tac
     have hf : Fits n.val :=
       lt_of_le_of_lt (Nat.size_le.mpr (by omega : n.val.natAbs < 2 ^ 64)) (by norm_num)
     exact reads_of (ratFits_intCast hf))
-  natural _ := returns_ok _ _ rfl
-  whole _ := returns_ok _ _ ⟨value_eq _, fun h => valid_of (ratFits_intCast h)⟩
-  half := returns_ok _ _ (reads_of (ratFits_of (by decide +kernel)))
+  natural _ := returns_value _ _ rfl
+  whole _ := returns_value _ _ ⟨value_eq _, fun h => valid_of (ratFits_intCast h)⟩
+  half := returns_value _ _ (reads_of (ratFits_of (by decide +kernel)))
   fraction _ _ _ := yields_give fun h => ⟨h.1, reads_of h.2⟩
 
 private theorem ballReturns : BallReturns model id where
-  fromRational _ _ _ := yields_ok fun h => ⟨h, h, le_refl _⟩
+  fromRational _ _ _ := yields_value fun h => ⟨h, h, le_refl _⟩
   fromBounds lo hi _ _ := by
     change Yields (if h : lo ≤ hi then _ else _) _
     split_ifs with h
-    · exact yields_ok fun hlo hhi => ⟨hlo, hhi, ordered ⟨lo, hi, h⟩⟩
-    · exact yields_err
+    · exact yields_value fun hlo hhi => ⟨hlo, hhi, ordered ⟨lo, hi, h⟩⟩
+    · exact yields_error
   add _ _ _ _ := yields_give fun h _ _ => valid_ball h
   subtract _ _ _ _ := yields_give fun h _ _ => valid_ball h
   multiply _ _ _ _ := yields_give fun h _ _ => valid_ball h
@@ -295,7 +297,7 @@ private theorem ballReturns : BallReturns model id where
     fun _ hs _ => containsZero_of_reciprocal hs
   square _ _ _ := yields_give fun h _ => valid_ball h
   negate _ _ := yields_give fun h _ => valid_ball h
-  storageCost _ _ := yields_ok trivial
+  storageCost _ _ := yields_value trivial
 
 private theorem encloses_point {q : Rat} (h : ValidRational model id q) :
     Encloses model id (Ball.point q) (q : Real) :=
@@ -306,13 +308,13 @@ private theorem ballEncloses : BallEncloses model id := by
     Kalyx.Proofs.Enclosures.Arithmetic.intervalArithmeticInclusion
   constructor
   case fromRational =>
-    exact fun _ _ _ => yields_ok fun h => by rw [value_eq]; exact encloses_point h
+    exact fun _ _ _ => yields_value fun h => by rw [value_eq]; exact encloses_point h
   case fromBounds =>
     intro lo hi bits c
     change Yields (if h : lo ≤ hi then _ else _) _
     split_ifs with h
-    · exact yields_ok fun _ _ => ⟨le_refl _, le_refl _⟩
-    · exact yields_err
+    · exact yields_value fun _ _ => ⟨le_refl _, le_refl _⟩
+    · exact yields_error
   case add =>
     exact fun _ _ _ _ => yields_give fun h _ _ hu hv =>
       encloses_of (valid_ball h) (hbinary _ _ _ _ (mem_of hu) (mem_of hv)).1
@@ -340,13 +342,13 @@ private theorem ballEncloses : BallEncloses model id := by
       encloses_of (valid_ball h) (hneg _ _ (mem_of hu))
 
 private theorem contextReturns : ContextReturns model where
-  limits _ := returns_ok _ _ trivial
-  charge _ _ := returns_ok _ _ trivial
-  check _ _ _ := returns_ok _ _ trivial
-  checkBoundAt _ _ _ _ := returns_ok _ _ trivial
-  checkWidthAt _ _ _ _ _ := returns_ok _ _ trivial
-  mark _ := returns_ok _ _ trivial
-  restore _ _ := returns_ok _ _ trivial
+  limits _ := returns_value _ _ trivial
+  charge _ _ := returns_value _ _ trivial
+  check _ _ _ := returns_value _ _ trivial
+  checkBoundAt _ _ _ _ := returns_value _ _ trivial
+  checkWidthAt _ _ _ _ _ := returns_value _ _ trivial
+  mark _ := returns_value _ _ trivial
+  restore _ _ := returns_value _ _ trivial
 
 private theorem widthBounded : WidthBounded model := by
   intro c width n span h
@@ -356,7 +358,7 @@ private theorem widthBounded : WidthBounded model := by
 
 private theorem premises : Premises model id :=
   ⟨numberDelivers, ⟨ballReturns, ballEncloses⟩, contextReturns,
-    fun _ _ => returns_ok _ _ ⟨rfl, rfl⟩, widthBounded⟩
+    fun _ _ => returns_value _ _ ⟨rfl, rfl⟩, widthBounded⟩
 
 /-! ## The operations of the model do not only fail -/
 

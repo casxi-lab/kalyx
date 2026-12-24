@@ -98,7 +98,7 @@ private theorem yields_of {A E : Type} {call : Run A E Context} {P : A → Prop}
   obtain ⟨r, c1, h, hP⟩ := h
   exact ⟨(r, c1), h, hP⟩
 
-/-- The same for a call of which only its return is known. -/
+/-- `after_try` for a call of which only the return is known. -/
 private theorem after_call {A B E F : Type} {call : Run A E Context} {wrap : E → F}
     {next : A → Context → Chain B F}
     {f : core.ops.control_flow.ControlFlow (core.result.Result Never E) A → Context →
@@ -117,7 +117,7 @@ private theorem tail_call {A E : Type} {call : Run A E Context} (h : Ret call) :
   obtain ⟨r, c1, rfl⟩ := h
   exact ⟨(r, c1), rfl, by cases r <;> rfl⟩
 
-/-- The same for a check, which returns no context. -/
+/-- `after_try` for a check, which returns no context. -/
 private theorem checked_try {B E F : Type} {check : Result (core.result.Result Unit E)}
     {wrap : E → F} {c : Context} {next : Chain B F}
     {f : core.ops.control_flow.ControlFlow (core.result.Result Never E) Unit → Run B F Context}
@@ -137,7 +137,7 @@ private theorem checked_try {B E F : Type} {check : Result (core.result.Result U
     br
     exact hok h
 
-/-- The same for a summation, which also returns the series. -/
+/-- `after_try` for a summation, which also returns the series. -/
 private theorem summed_try {B D S : Type}
     {call : Result (Prod (core.result.Result D error.Halt) (Prod S Context))}
     {next : D → Context → Chain B error.Halt} {P : D → Prop}
@@ -169,7 +169,7 @@ public theorem after_int (hN : NumberDelivers codeOps read) (hB : BallReturns co
       intros; wrapsimp) :
     Point read v bits c next (Std.bind (numerical.elementary.int k bits c) (uncurry fun r c1 =>
       Std.bind (core.result.Result.Insts.CoreOpsTry.branch r) fun cf => f cf c1)) := by
-  obtain ⟨q, hq, hv, hcall⟩ := kint hN hB k bits c
+  obtain ⟨q, hq, hv, hcall⟩ := int_steps hN hB k bits c
   have h : numerical.elementary.int k bits c = RealBall.from_rational q bits c := by
     simp only [numerical.elementary.int, numerical.elementary.point, hq, bind_ok]
   rw [h]
@@ -348,7 +348,7 @@ private theorem returns_try {A B E : Type} {call : Run A E Context} {P : A → P
     br
     exact hok a c1 (hP a rfl)
 
-/-- For a hook that also returns the series. -/
+/-- `returns_try` for a hook that also returns the series. -/
 private theorem returns_series {A B S : Type} {P : A → S → Prop} {Q : B → Prop}
     {call : Result (Prod (core.result.Result A error.Halt) (Prod S Context))}
     {f : core.ops.control_flow.ControlFlow (core.result.Result Never error.Halt) A → S →
@@ -368,7 +368,7 @@ private theorem returns_series {A B S : Type} {P : A → S → Prop} {Q : B → 
     br
     exact hok a s c1 (hP a rfl)
 
-/-- For a check, which returns no context. -/
+/-- `returns_try` for a check, which returns no context. -/
 private theorem returns_check {B E : Type} {check : Result (core.result.Result Unit E)}
     {Q : B → Prop}
     {f : core.ops.control_flow.ControlFlow (core.result.Result Never E) Unit → Result B}
@@ -762,6 +762,88 @@ public theorem pi_run_returns (hN : NumberDelivers codeOps read) (hB : BallRetur
 
 /-! ## The exponential of a point -/
 
+/-- The end of `exp_point` above the limit: the amount that the code computes is the
+one that the specification requires. -/
+private theorem oversized_amount (hN : NumberDelivers codeOps read) (q : Rational) (limit : U64)
+    (hq : ValidRational codeOps read q) (hgt : (limit.val : Rat) < value codeOps read q) :
+    ∃ quot rem needed o,
+      Integer.div_rem_rounded q.numerator q.denominator = ok (.Ok (quot, rem)) ∧
+      (do
+        let b ← Integer.is_zero rem
+        if b then ok quot else Integer.increment quot) = ok needed ∧
+      Integer.magnitude_u64 needed = ok o ∧
+      ∀ eval, Kalyx.Spec.Enclosures.expPoint limit.val (value codeOps read q) eval =
+        .err (.resource (Kalyx.Spec.Context.fieldExceeded .integerBits limit.val
+          (requested o))) := by
+  obtain ⟨r, hr, hr2⟩ := hN.divRemRounded q.numerator q.denominator
+  have hd : (0 : Int) < read q.denominator := hq.positive
+  obtain ⟨quot, rem, rfl, h1, h2⟩ := hr2 hq.numerator hq.denominator hd.ne'
+  have hv : value codeOps read q = (read q.numerator : Rat) / (read q.denominator : Rat) := rfl
+  have hd' : (0 : Rat) < read q.denominator := by exact_mod_cast hd
+  have hvpos : 0 < value codeOps read q := lt_of_le_of_lt (by positivity) hgt
+  have hn := numerator_pos hq hvpos
+  have hz : Integer.is_zero rem = ok (decide (read rem = 0)) := hN.integerIsZero rem
+  obtain ⟨needed, hn1, hn2⟩ : ∃ needed, (do
+      let b ← Integer.is_zero rem
+      if b then ok quot else Integer.increment quot) = ok needed ∧
+      read needed = Int.ceil (value codeOps read q) := by
+    rw [hz]
+    have e1 : (read q.numerator) = read q.denominator * (read quot) + read rem := by
+      rw [h1, h2]
+      exact (Int.mul_tdiv_add_tmod _ _).symm
+    have e2 : 0 ≤ read rem ∧ read rem < read q.denominator := by
+      rw [h2]
+      exact ⟨Int.tmod_nonneg _ hn.le, Int.tmod_lt_of_pos _ hd⟩
+    have e3 : value codeOps read q = read quot + (read rem : Rat) / read q.denominator := by
+      rw [hv, show (read q.numerator : Rat) = read q.denominator * (read quot) + read rem by
+        exact_mod_cast e1]
+      field_simp
+    by_cases h0 : read rem = 0
+    · refine ⟨quot, by simp [h0], ?_⟩
+      rw [e3, h0]
+      simp
+    · obtain ⟨m, hm, hm2⟩ := hN.increment quot
+      have hm' : Integer.increment quot = ok m := hm
+      refine ⟨m, by simp [h0, hm'], ?_⟩
+      rw [hm2, e3, Int.ceil_intCast_add]
+      have : Int.ceil ((read rem : Rat) / read q.denominator) = 1 := by
+        rw [Int.ceil_eq_iff]
+        constructor
+        · simp only [Int.cast_one, sub_self]
+          have : (0 : Rat) < read rem := by exact_mod_cast lt_of_le_of_ne e2.1 (Ne.symm h0)
+          positivity
+        · rw [div_le_iff₀ hd']
+          simp
+          exact_mod_cast e2.2.le
+      omega
+  obtain ⟨o, ho, ho2⟩ := hN.magnitudeU64 needed
+  refine ⟨quot, rem, needed, o, hr, hn1, ho, fun eval => ?_⟩
+  have habs : |value codeOps read q| = value codeOps read q := abs_of_pos hvpos
+  unfold Kalyx.Spec.Enclosures.expPoint
+  rw [habs, ite_eq_left hgt]
+  congr 3
+  have hc0 : 0 ≤ Int.ceil (value codeOps read q) := Int.ceil_nonneg hvpos.le
+  unfold Kalyx.Spec.Context.amountOf
+  cases o with
+  | none =>
+    have hb : 2 ^ 64 ≤ (read needed).natAbs := ho2
+    rw [ite_eq_right]
+    · rfl
+    · unfold Kalyx.Spec.Context.counterMax
+      rw [hn2] at hb
+      omega
+  | some u =>
+    have hb : u.val = (read needed).natAbs := ho2
+    have hu : u.val < 2 ^ 64 := by scalar_tac
+    rw [ite_eq_left]
+    · unfold requested
+      congr 1
+      rw [hb, hn2]
+      omega
+    · unfold Kalyx.Spec.Context.counterMax
+      rw [hn2] at hb
+      omega
+
 /-- Proves `ExpPointRefines`. -/
 public theorem expPointRefines : ExpPointRefines := by
   intro read hN hB hC hF q bits maximum c hq
@@ -846,32 +928,15 @@ either width holds their difference and the floor of the logarithm of `q`. -/
 @[expose] public def Narrow (read : Integer → Int) (q : Rational) : Prop :=
   Nat.size (read q.numerator).natAbs < 2 ^ 32 ∧ Nat.size (read q.denominator).natAbs < 2 ^ 32
 
-/-- The floor of the logarithm of a quotient, from the bit lengths of its parts. -/
-private theorem log_bounds {n d : Int} (hn : 0 < n) (hd : 0 < d) (g : Int)
-    (hg : g = (Nat.size n.natAbs : Int) - Nat.size d.natAbs) :
-    ((n : Rat) / d < 2 ^ g → Int.log 2 ((n : Rat) / d) = g - 1) ∧
-    (2 ^ g ≤ (n : Rat) / d → Int.log 2 ((n : Rat) / d) = g) := by
-  have hq : (0 : Rat) < (n : Rat) / d := by positivity
-  obtain ⟨lo, hi⟩ := fraction_bounds hn hd hg
-  have two : (1 : Nat) < 2 := by norm_num
-  constructor
-  · intro h
-    apply le_antisymm
-    · have := (Int.lt_zpow_iff_log_lt (b := 2) two (x := g) hq).mp (by exact_mod_cast h)
-      omega
-    · exact (Int.zpow_le_iff_le_log two hq).mp (by exact_mod_cast lo)
-  · intro h
-    apply le_antisymm
-    · have := (Int.lt_zpow_iff_log_lt (b := 2) two (x := g + 1) hq).mp (by exact_mod_cast hi)
-      omega
-    · exact (Int.zpow_le_iff_le_log two hq).mp (by exact_mod_cast h)
-
-private theorem numerator_pos {q : Rational} (hq : ValidRational codeOps read q)
-    (hpos : 0 < value codeOps read q) : 0 < read q.numerator := by
-  have hd : (0 : Int) < read q.denominator := hq.positive
-  have hd' : (0 : Rat) < read q.denominator := by exact_mod_cast hd
-  have h : (0 : Rat) < (read q.numerator : Rat) / read q.denominator := hpos
-  exact_mod_cast (div_pos_iff_of_pos_right hd').mp h
+/-- The floor of the logarithm of `q`, from the two powers of two around `q`. -/
+public theorem log2_eq {q : Rat} (e : Int) (h1 : (2 : Rat) ^ e ≤ q) (h2 : q < 2 ^ (e + 1)) :
+    Int.log 2 q = e := by
+  have hq : 0 < q := lt_of_lt_of_le (by positivity) h1
+  apply le_antisymm
+  · have h := (Int.lt_zpow_iff_log_lt (b := 2) (by norm_num) (x := e + 1) hq).mp
+      (by exact_mod_cast h2)
+    omega
+  · exact (Int.zpow_le_iff_le_log (b := 2) (by norm_num) hq).mp (by exact_mod_cast h1)
 
 /-- The floor of the logarithm of `q` is the difference of the bit lengths, or one less
 if `q` is below the power of two of the difference. -/
@@ -880,8 +945,10 @@ private theorem log_guess {q : Rational} (hq : ValidRational codeOps read q)
     (hg : g = (Nat.size (read q.numerator).natAbs : Int) - Nat.size (read q.denominator).natAbs) :
     (value codeOps read q < 2 ^ g → Int.log 2 (value codeOps read q) = g - 1) ∧
     (2 ^ g ≤ value codeOps read q → Int.log 2 (value codeOps read q) = g) := by
-  have hd : (0 : Int) < read q.denominator := hq.positive
-  exact log_bounds (numerator_pos hq hpos) hd g hg
+  have bounds : (2 : Rat) ^ (g - 1) ≤ value codeOps read q ∧
+      value codeOps read q < 2 ^ (g + 1) := fraction_bounds (numerator_pos hq hpos) hq.positive hg
+  exact ⟨fun h => log2_eq (g - 1) bounds.1 (by rwa [sub_add_cancel]),
+    fun h => log2_eq g h bounds.2⟩
 
 private theorem log_narrow {q : Rational} (hq : ValidRational codeOps read q)
     (hpos : 0 < value codeOps read q) (hs : Narrow read q) :
@@ -1070,7 +1137,8 @@ public theorem log_point_runs (hN : NumberDelivers codeOps read) (hB : BallRetur
     refine after_try (hB.multiply logTwo factor bits c10) fun scaled c11 _ => ?_
     exact after_try (hB.add main scaled bits c11) fun _ _ _ => rfl
 
-/-- `log_point` returns at such an argument. -/
+/-- `log_point` returns at a positive argument whose bit lengths the checks bound or which
+is narrow. -/
 public theorem log_point_returns (hN : NumberDelivers codeOps read)
     (hB : BallReturns codeOps read) (hC : ContextReturns codeOps) (hF : FaultReturns codeOps)
     (q : Rational) (bits : U32) (maximum : Usize) (c : Context)
