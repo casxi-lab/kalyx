@@ -1105,22 +1105,27 @@ on commit `c446a0d401afcbc112c89f07aeb8b090c027fdb4`:
 | `series-summer` | 6 | 6 | 0 | 0 |
 | `series-kernels` | 108 | 77 | 31 | 0 |
 
-For `series-kernels`, 44 more edits were not generated, and the 77 rejected ones
-say nothing about them: the text that an edit replaces is taken from within one
-line and must occur only once in the file, and a line whose whole text occurs
-elsewhere in the file holds no such text. All edits of `precision_bits`,
+For `series-kernels`, 44 more edits were not generated: the text that an edit
+replaces is taken from within one line and must occur only once in the file, and
+a line whose whole text occurs elsewhere in the file holds no such text. The 77
+rejected edits say nothing about these 44. All edits of `precision_bits`,
 `atan_series`, `atan_point`, `ExpSeries::term`, `ExpSeries::tail`,
 `AtanSeries::tail`, `AtanSeries::accumulate`, `RealBall::divide` and
-`RealBall::square` are among them, so the run says nothing about these nine
+`RealBall::square` are among the 44, so the run says nothing about these nine
 functions. Registered mutants edit four of them: `ExpSeries::term`,
-`ExpSeries::tail`, `AtanSeries::accumulate` and `atan_point`. The tool does not
-edit the guard of a `match` arm either, and does not count it. The functions of
-the two targets have one, the test for a power of two in
-`Integer::div_rem_rounded`, which the extraction cuts, so it does not matter for
-what the proofs say.
+`ExpSeries::tail`, `AtanSeries::accumulate` and `atan_point`.
 
-No edit of a function in `proves` survives. The 31 survivors are all in nine
-functions that the extraction of `series-kernels` cuts:
+The run says nothing either about the functions whose bodies hold nothing that
+the tool edits: 21 of the 45 functions in `proves` of `series-kernels`, such as
+`widen`, `enclose` and `LogSeries::term`, 34 of the 46 in `unclosed`, and
+`sum_series` in `series-summer`. The tool does not edit the guard of a `match`
+arm either, and does not count it. The functions of the two targets have one,
+the test for a power of two in `Integer::div_rem_rounded`, which the extraction
+cuts, so it does not matter for what the proofs say.
+
+No edit of a function in `proves` survives; for `series-kernels` these are 71
+edits in 17 of the 45 functions. The 31 survivors are all in nine functions that
+the extraction of `series-kernels` cuts:
 
 | Function | Survivors | Hypotheses |
 | --- | --- | --- |
@@ -1132,7 +1137,7 @@ functions that the extraction of `series-kernels` cuts:
 | `half` | 2 | `NumberDelivers` |
 | `RealBall::reciprocal` | 1 | `BallDelivers` |
 | `Context::check_width_at` | 6 | `ContextReturns`, `WidthBounded` |
-| `Context::restore` | 1 | `ContextReturns` |
+| `Context::restore` of `src/context.rs` | 1 | `ContextReturns` |
 
 The generated code declares these functions without a body, so the build passes
 whatever the edit. What the statements assume of them is in the
@@ -1143,7 +1148,7 @@ does to it:
 - 25 edits give a function that does not meet its hypothesis.
 - 3 edits, all in `Context::check_width_at`, change which amounts are admitted,
   and the function still meets its hypotheses, which only say that it returns
-  normally and that an admitted amount is at most the width.
+  normally and that an amount admitted for `IntegerBits` is at most the width.
 - 3 edits do not change what the function computes.
 
 For a function in `unclosed`, `cargo xtask formal check` accepts only the class
@@ -1156,9 +1161,12 @@ That target became formal after the commit of this run. Of the 7 methods of
 `Context` that `series-kernels` cuts, it lists `charge`, `check`,
 `check_bound_at`, `check_width_at` and `limits` in its `proves`
 ([refinement of the accounting core](../context/contract.md#refinement-of-the-accounting-core));
-`mark` and `restore` are in the `proves` of no target. It has its own extraction
-and its own hypotheses, and its statements have not been compared with
-`ContextReturns` and `WidthBounded`, so these stay assumptions here.
+`mark` and `restore` of `src/context.rs` are in the `proves` of no target. The
+`Context::mark` and `Context::restore` in the `proves` of `series-kernels` are
+the functions of `src/numerical/summer.rs` that call them. `context-budget-core`
+has its own extraction and its own hypotheses, and its statements have not been
+compared with `ContextReturns` and `WidthBounded`, so these stay assumptions
+here.
 
 `sum_series_steps` is in `unclosed` of `series-kernels` as well, but it is not
 cut: the statements about it are those of `series-summer`. Its six edits are
