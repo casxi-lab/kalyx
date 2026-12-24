@@ -37,9 +37,10 @@ in `src/command/values.rs` and the reading of operands in
 [the interface](#interface); the operations `session-set`, `session-get`,
 `session-vars` and `session-clear`, the `committed` line and the storage pool
 are there, and a binding holds a value of any kind that an operation without a
-session returns. The operations `assume`, `assumptions`, `fn` and `call` and the
-session-scoped assumptions are planned for release 0.3. The code is written anew
-for kalyx; the environment of the earlier implementation served as a
+session returns. The operations `assume`, `assumptions`, `fn`, `call` and
+`series-coeff` and the session-scoped assumptions are planned for release 0.3.
+The code is written anew for kalyx; the environment of the earlier
+implementation served as a
 [reference](../../../PORTING.md#read-as-a-reference-not-ported). The co-signed
 `Session` execution signatures, step 2b and step 9 rules,
 `Outcome::committed_context_version()`, and `committed` output line are fixed
@@ -48,9 +49,9 @@ in [command entry](../command/contract.md).
 ## Scope
 
 - **Included in release 0.3.** The session-scoped assumptions, the operations
-  `assume`, `assumptions`, `fn` and `call`, and the scan of the dependencies of
-  the library are still planned, as [Current deviations](#current-deviations)
-  states.
+  `assume`, `assumptions`, `fn`, `call` and `series-coeff`, and the scan of the
+  dependencies of the library are still planned, as
+  [Current deviations](#current-deviations) states.
   - Stateful `kalyx::session::Session` storing named `kalyx::value::Value`
     bindings (in deterministic UTF-8 byte order via `BTreeMap`), session-scoped
     `Assumptions`, and a monotonic `u64` version counter starting at `0`.
@@ -63,9 +64,9 @@ in [command entry](../command/contract.md).
     `FaultKind::Internal`, then unified session storage pool check via
     `Context::check_storage` at `LimitScope::Value`), atomic commit, and
     `Outcome::committed_context_version()` / `committed` output line emission.
-  - Registration of the closed set of eight release 0.3 session-only operations
+  - Registration of the closed set of nine release 0.3 session-only operations
     in the single dispatch table (`session-set`, `session-get`, `session-vars`,
-    `session-clear`, `assume`, `assumptions`, `fn`, `call`).
+    `session-clear`, `assume`, `assumptions`, `fn`, `call`, `series-coeff`).
   - Unified `max_nodes` and `max_storage_bytes` storage accounting across
     session bindings, session-scoped assumptions, open frames, temporaries, and
     admitted values without hidden ratios or a tenth `Limits` field.
@@ -256,6 +257,7 @@ and are never registered in the dispatch table.
 | `session-vars` | `session only`, read-only | List bound names in UTF-8 ascending order as `list` of `text` | Non-mutating (never emits `committed`) |
 | `assumptions` | `session only`, read-only | Return the current session-scoped `assumption-scope` | Non-mutating (never emits `committed`) |
 | `call` | `session only`, read-only | Invoke a session-bound user function ([user functions and programs](../program/contract.md)) | Non-mutating (never emits `committed`) |
+| `series-coeff` | `session only`, read-only | Return one coefficient of a series that a name of the session binds | Non-mutating (never emits `committed`) |
 
 - **Session-scoped assumptions.** Session assumptions use the canonical
   `Assumptions` representation of
@@ -470,7 +472,7 @@ must cover, with the operations and value kinds that are still planned:
    `real-ball` and `complex-ball`, and verification that a `serialize` failure
    under tight `max_output_bytes` does not roll back a completed commit.
 4. **Stateless rejection and session-scoped assumptions.** Calling each of the
-   eight session-only operations through stateless `execute` fails at step 2
+   nine session-only operations through stateless `execute` fails at step 2
    before any charge with `FaultKind::Unsupported` and a fixed message that
    does not name the operation; merging session assumptions with request
    `scope` operands detects contradictions and preserves rollback on failure.
@@ -492,8 +494,8 @@ of.
 ## Current deviations
 
 - Session-scoped assumptions and the session operations `assume`,
-  `assumptions`, `fn` and `call` have no implementation yet, as the Status says;
-  they are planned for release 0.3.
+  `assumptions`, `fn`, `call` and `series-coeff` have no implementation yet, as
+  the Status says; they are planned for release 0.3.
 - The [repository guard](../../../CONTRIBUTING.md#guard) scans only the code of
   the package, for disallowed interfaces and for `std` paths that are not
   permitted, and checks the dependencies by the names of their packages. Of
