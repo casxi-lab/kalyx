@@ -147,8 +147,12 @@ use crate::{Context, Result};
 /// - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
 ///   symbol-name slot (`derivative` variable or `substitute` binding name);
 /// - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact
-///   argument outside a function's domain, or for a non-integer or negative
-///   `derivative` order;
+///   argument outside a function's domain, for a non-integer or negative
+///   `derivative` order, and for `root` or `croot` when the first argument is
+///   no polynomial of positive degree with rational coefficients or the index
+///   is not that of a root;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of `root` or
+///   `croot` has more than one free symbol, whether it is a polynomial or not;
 /// - `Fault(NonIntegerExponent)` for an exponent that is not an integer
 ///   constant, and `Fault(DivisionByZero)` for a division by zero or a
 ///   negative power of zero;
@@ -241,7 +245,8 @@ pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions> {
 /// - `Fault(InvalidInterval)` when a finite interval has `lower > upper`,
 ///   carrying the byte span of that interval call;
 /// - `Fault(UnknownSymbol)` when an endpoint expression contains an unbound
-///   symbol;
+///   symbol, or when the term of the first argument of a `root` or `croot` in
+///   it has more than one free symbol;
 /// - `Fault(OutsideDomain)`, `Fault(NonIntegerExponent)`, and
 ///   `Fault(DivisionByZero)` from building or evaluating an endpoint
 ///   expression;
@@ -277,6 +282,8 @@ fn parse_real_set_inner(source: &str, context: &mut Context) -> Result<RealSet> 
 ///   than `field`, arity mismatches, trailing commas, and trailing tokens;
 /// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p` or
 ///   `k`;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of a `root` or
+///   `croot` in `p` or `k` has more than one free symbol;
 /// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
 /// - `Fault(OutsideDomain)` when `p` is constant, multivariate, reducible, or
 ///   has repeated factors, or when `k` is not a non-negative integer below
@@ -322,7 +329,8 @@ fn parse_number_field_inner(source: &str, context: &mut Context) -> Result<Numbe
 /// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p`,
 ///   `k`, or `e`;
 /// - `Fault(UnknownSymbol)` when the canonical term of `e` contains any free
-///   symbol other than `a`;
+///   symbol other than `a`, or when the term of the first argument of a `root`
+///   or `croot` in `p`, `k` or `e` has more than one free symbol;
 /// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
 /// - `Fault(OutsideDomain)` when `field(p, k)` is outside domain or `e`
 ///   contains a constant (`pi`, `i`), condition, or call;
