@@ -347,15 +347,15 @@ place.
   block, the arguments of a call form, the operands of a command, the value of
   a `let` and the expression of an immediate function. Each `;` resets the
   level to that of the statements, and each `,` to that of the arguments.
-  Nothing else opens a level: a statement, the value of a `return`, the source
-  of a `for` and the condition of an `if` are read at the level of the
-  statement, and the parentheses around parameters, a word, `:=` and the words
-  of programs open none. The statements of a block after `:=`, `do`, `then` or
-  `else` are therefore one level deeper than the statement that holds it, by
-  the `{` alone. So `{ 1 }` and `{ return x }` have depth 2, `{ let x = 1 }`,
-  `{ call f(1, x) }` and `{ for x in l do { 1 } }` depth 3, and
-  `{ run col-len(run iter-collect(s)) }` depth 4. The number of statements adds
-  no level, but a statement may open levels of its own: a block of 1,000
+  Nothing else that programs add opens a level: a statement, the value of a
+  `return`, the source of a `for` and the condition of an `if` are read at the
+  level of the statement, and the parentheses around parameters, a word, `:=`
+  and the words of programs open none. The statements of a block after `:=`,
+  `do`, `then` or `else` are therefore one level deeper than the statement that
+  holds it, by the `{` alone. So `{ 1 }` and `{ return x }` have depth 2,
+  `{ let x = 1 }`, `{ call f(1, x) }` and `{ for x in l do { 1 } }` depth 3,
+  and `{ run col-len(run iter-collect(s)) }` depth 4. The number of statements
+  adds no level, but a statement may open levels of its own: a block of 1,000
   statements `1` has depth 2, as a list of 1,000 numbers has, and a block of
   1,000 statements `let x = 1` depth 3. 127 blocks, each but the innermost with
   a `for` over the next, have depth 128.
@@ -477,8 +477,8 @@ span does not name its unit.
 | A control character in a string literal | the character |
 | A malformed escape in a string literal | from its `\` to the end of the first character that it does not admit, as `\q`; only `\u` when no `{` follows it; `\u{}` whole; up to the seventh digit when there are more than six; whole when its digits name no Unicode scalar value; and to the end of the source when the source ends after `\u{` and its digits |
 | A missing operand, condition, binding, scope fact or statement | the token found instead, or the empty span at the end of the input |
-| In a program or a user function, another token in the place of a word (`fn`, `call`, `in`, `do`, `then`, `else`), of the `{` of a block, of the `(` after a name, of the `=` of a `let`, of the `=` or `:=` of a definition, or of a name | that token, as the `:=` in `{ let a := 1 }`, or the empty span at the end of the input |
-| In a program or a user function, a token that neither continues nor ends a complete statement, value, parameter, argument or operand, or that follows the complete input | that token, as the `,` in `{ 1, 2 }` and the `2` after the `}` in `{ 1 } 2`, or the empty span at the end of the input, as in `{ 1` |
+| In a program, a user function or a call form, another token in the place of a word (`fn`, `call`, `in`, `do`, `then`, `else`), of the `{` of a block, of the `(` after a name, of the `=` of a `let`, of the `=` or `:=` of a definition, or of a name | that token, as the `:=` in `{ let a := 1 }`, or the empty span at the end of the input |
+| In a program, a user function or a call form, a token that neither continues nor ends a complete statement, value, parameter, argument or operand, or that follows the complete input | that token, as the `,` in `{ 1, 2 }` and the `2` after the `}` in `{ 1 } 2`, or the empty span at the end of the input, as in `{ 1` |
 | An operand after an operand, without an operator | the first token of the second operand |
 | A `)` without its `(` | the `)` |
 | A `(` or call without its `)` | the empty span at the end of the input |
@@ -488,7 +488,7 @@ span does not name its unit.
 | A wrong number of arguments of a call form or of operands of a command | from the start of the name after `call` or `run` to the end of `)` |
 | A name after `run` of no command that a program may run | the name |
 | In the place of a word of a command, a token that is no word that it takes, or after the word a token other than `,` and `)` | that token: the string in `run col-field(r, "x")`, and the `+` in `run col-field(r, a + b)`, where `a` is the word |
-| A trailing comma in a call, `union(...)`, scope, literal, call form, command or list of parameters | the closing bracket, or the empty span at the end (in a scope) |
+| A trailing comma, but for that of the tuple `(e,)`, in a call, `union(...)`, scope, literal, call form, command or list of parameters | the closing bracket, or the empty span at the end (in a scope) |
 | A statement after a `return` or an `if` in the same block | the `;` before it |
 | A closing bracket other than the one that the open collection or call needs | the bracket |
 | A token that starts no key of its record or map literal, a number with a point among them, or that follows a key in place of its `:` | the token; after the `-` of an integer key, the token after the `-` |
@@ -557,20 +557,20 @@ nothing: they return `Syntax`, `Unsupported` and `InvalidBinding` faults, the
 `max_integer_bits` and `max_work`, the request failures and `Fault(Internal)`,
 and no other error.
 
-- `Fault(Syntax)` for input outside the grammar, including unknown call
-  heads, empty argument lists, but for that of a user function without
-  parameters, arity mismatches, trailing commas, duplicate
-  bindings in `substitute`, invalid `is_*` predicates, unknown scope
-  properties, parenthesized conditions and chained comparisons, and, in
-  programs and user functions, a token, a word or a statement out of place, a
-  statement after a `return` or an `if`, a call of a function that the table
-  does not hold or a local name hides, a wrong number of arguments or operands,
-  a word that a command does not take, and a built-in name
-  after `call`, unless it is reserved;
+- `Fault(Syntax)` for input outside the grammar, including unknown call heads,
+  empty argument lists where a call needs an argument, arity mismatches,
+  trailing commas other than that of the tuple `(e,)`, duplicate bindings in
+  `substitute`, invalid `is_*` predicates, unknown scope properties,
+  parenthesized conditions and chained comparisons, and, in programs, user
+  functions and call forms, a token, a word or a statement out of place, a
+  statement after a `return` or an `if`, a call `f(a, b)` of a user function
+  that the table does not hold or a local name hides, a wrong number of
+  arguments or operands, a word that a command does not take, and a call form
+  of a built-in name, unless that is reserved;
 - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
   symbol-name slot (`derivative` variable, binding name or scope symbol; and in
-  programs and user functions the name of a function, a parameter, a `let` or a
-  `for`, and the name after `call`), for a command that a program may not run,
+  programs, user functions and call forms the name of a function, a parameter,
+  a `let`, a `for` or a call form), for a command that a program may not run,
   and when a term reaches a truth value, a string or a collection, in
   `parse_literal`, or a call of a user function, which no entry point reads
   yet: none of them is an operand or an argument of a term;
@@ -1057,8 +1057,8 @@ is a name everywhere else, in the other start symbols as well:
 ### The condition of an `if`
 
 An `if` decides on a condition or on a value. Which of them it has follows from
-its first tokens or, where these do not tell, from the token after its first
-complete operand; nothing is read twice.
+its first tokens or, where these do not tell, from the token that ends its
+first operand; nothing is read twice.
 
 - A call form or a command is a value. `then` must follow it, so
   `{ if call f(x) == 1 then ... }` fails at `==`.
@@ -1068,14 +1068,15 @@ complete operand; nothing is read twice.
   values.
 - Anything else is an operand. When `then` follows it, the `if` decides on that
   value, which must be a truth value when the program runs. Otherwise it is the
-  left side of a comparison, and an error has the kind and the span that it has
-  in `condition_input`: `{ if (x == 0) then ... }` fails at the `==` inside the
-  parentheses, and `{ if 0 < x < 1 then ... }` at the second `<`. Each of the
-  two reads the tokens of its own [mode](#lexical-modes): in `if x := 1`, the
-  `:=` is out of place, and in the `condition_input` `x := 1` the `:`, which
-  starts no token there.
+  left side of a comparison, and fails with `Syntax` where that fails in
+  `condition_input`: `{ if (x == 0) then ... }` at the `==` inside the
+  parentheses, and `{ if 0 < x < 1 then ... }` at the second `<`. Only the
+  operands, as below, and the tokens differ, since each of the two reads those
+  of its own [mode](#lexical-modes): in `if x := 1`, the `:=` is out of place,
+  and in the `condition_input` `x := 1` the `:`, which starts no token there.
 
-The operands of a condition are read as in `literal_input`, so
+The operands of a condition are read as in `literal_input` but for the
+[calls of user functions](#calls-of-user-functions) in them, so
 `{ if [1, 2] == list(1, 2) then ... }` compares two lists.
 
 ### The body of an immediate function
@@ -1207,8 +1208,8 @@ Of these, only `precision` and `approx` are operations of the
 - **No registration.** The list states how a program writes the operands of a
   command, and it registers no operation: that is the business of
   [the dispatch table](../command/contract.md#the-dispatch-table) alone. A
-  command is read whether the table holds its operation or not, so a name in
-  the list does not mean that its operation exists.
+  command of the list is read whether that table holds its operation or not, so
+  a name in the list does not mean that its operation exists.
 
 ### The trees of programs
 
@@ -1326,11 +1327,12 @@ every release 0.3 mode:
   [statement blocks](#grammar-of-programs).
 - `|` is rejected, and stays reserved for future set-builder and
   pattern-alternation syntax.
-- `true` and `false` are truth values at the start of a condition, in
-  `literal_input` and in the values and conditions of programs, and nowhere
-  else. `unknown` has no input literal and is always an ordinary symbol. In
-  `input`, `true` and `false` remain `Term::symbol`, except where a condition
-  starts, as in the first argument of `piecewise`.
+- `true` and `false` are truth values at the start of a condition, as in the
+  first argument of `piecewise`, and, as a value or as a key of a map, in
+  `literal_input` and in the values and conditions of programs. Everywhere else
+  they are names: the field in `record(true: 1)`, and a symbol in `input` and
+  in the body of an immediate function. `unknown` has no input literal and is
+  always an ordinary symbol.
 
 #### Explicit non-acceptance of `r.field` and dot disambiguation
 
@@ -1791,9 +1793,10 @@ Every step is charged as [charges](#charges) state, and the charges do not
 depend on the limits.
 
 - **Implemented here.** `next_token` and `command_name` in
-  `src/syntax/lexer.rs`, `SyntaxParser::complete` and `read_one_fact` in
-  `src/syntax/parser.rs`, `entry_key` in `src/syntax/parser/collection.rs`, and
-  the charges of `src/syntax/build.rs` and `src/value/collection/literal.rs`.
+  `src/syntax/lexer.rs`, `SyntaxParser::complete`, `read_one_fact` and
+  `insert_unique_binding` in `src/syntax/parser.rs`, `entry_key` in
+  `src/syntax/parser/collection.rs`, and the charges of `src/syntax/build.rs`
+  and `src/value/collection/literal.rs`.
 - **Evidence.** `charges_follow_the_charge_table`, the charge of a rejected
   node in `syntax_nodes_are_checked_against_max_nodes`,
   `extended_entry_points_enforce_exact_resource_bounds`,
@@ -1846,13 +1849,13 @@ list, and never a panic.
    stack; none overflows the stack.
 5. **Calls, reserved names, lazy `piecewise`, command words.** Registered
    functions and special forms parse; unknown call heads fail with `Syntax`
-   at the head name alone; arity mismatches and empty argument lists fail
-   with `Syntax` over the whole call; duplicate bindings in `substitute` fail
-   with `Syntax` at the duplicate name during reading; `pi` and `i` parse as
-   constants; `undefined` fails with `OutsideDomain` when evaluated and is
-   skipped in the unselected branch of a reduced `piecewise` (including
-   `(undefined)`); reserved names in symbol-name slots fail with
-   `Unsupported`; and command words are ordinary symbols.
+   at the head name alone; arity mismatches and empty argument lists of
+   registered functions and special forms fail with `Syntax` over the whole
+   call; duplicate bindings in `substitute` fail with `Syntax` at the duplicate
+   name during reading; `pi` and `i` parse as constants; `undefined` fails with
+   `OutsideDomain` when evaluated and is skipped in the unselected branch of a
+   reduced `piecewise` (including `(undefined)`); reserved names in symbol-name
+   slots fail with `Unsupported`; and command words are ordinary symbols.
 6. **Spans.** Typical syntax errors, condition/binding/scope errors, errors
    of the term core and assumption system, and request failures carry the
    spans of this contract, and reading-order examples fail in reading order.

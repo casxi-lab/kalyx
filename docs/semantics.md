@@ -227,17 +227,17 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   evaluated during building (so `piecewise(true, 1, undefined)` yields `1`).
   None of the three is a symbol name: where a symbol name is required (the
   variable slot of `derivative`, a binding name in `binding_input` or
-  `substitute`, a symbol name in `scope_input`, the name of a function, a
-  parameter, a `let` or a `for`, or the name after `call`), each fails with
-  `Unsupported` and the span of the name as soon as it is read. Calling any of
-  them (`pi(x)`, `i(x)`, `undefined(x)`) fails with `Syntax` at the name. Names
-  that only resemble them, such as `Pi`, `ii`, `pi2` or `undefined_`, are
-  ordinary symbols.
-- **Calls.** An identifier followed by `(`, with or without whitespace between
-  them, is a call. In value position, the accepted heads are the eleven
-  functions of the [function registry](components/registry/contract.md)
-  (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn`
-  and `abs`, whose arities come from the registry), the three special forms
+  `substitute`, a symbol name in `scope_input`, or the name of a function, a
+  parameter, a `let`, a `for` or a call form), each fails with `Unsupported`
+  and the span of the name as soon as it is read. The calls `pi(x)`, `i(x)` and
+  `undefined(x)` fail with `Syntax` at the name. Names that only resemble them,
+  such as `Pi`, `ii`, `pi2` or `undefined_`, are ordinary symbols.
+- **Calls.** In an expression or a condition, an identifier followed by `(`,
+  with or without whitespace between them, is a call. In value position, the
+  accepted heads are the eleven functions of the
+  [function registry](components/registry/contract.md) (`sin`, `cos`, `tan`,
+  `asin`, `acos`, `atan`, `exp`, `log`, `sqrt`, `rootn` and `abs`, whose
+  arities come from the registry), the three special forms
   `piecewise`, `derivative` and `substitute`, and the algebraic literals
   `root(p, k)` and `croot(p, k)` (arity 2; bare `root` and `croot` without `(`
   remain ordinary symbols).
@@ -245,16 +245,17 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   accepted condition heads are `not` (arity 1), `and` and `or` (arity at least
   2), `defined` (arity 1), and `is_<property>` (arity 1, where `<property>` is
   one of the nine lowercase property names of `kalyx::assumptions::Property`),
-  while a value call head begins the left-hand side of a comparison. Any other
-  call head fails with `Syntax` and the span of the head name alone, unless it
-  is that of a user function: the reader takes a `UserCallTable`, as those of
+  while a value call head begins the left-hand side of a comparison. Two more
+  sorts of names are accepted heads: in `literal_input` and in the values and
+  conditions of programs, the constructors `list`, `tuple`, `record` and `map`;
+  and a user function, where the reader takes a `UserCallTable`, as those of
   [user functions, programs and calls](#extended-scope-masks-literals-strings-and-programs)
   do, the table holds the name, the name is not built in, and no local name
-  hides it. Arity mismatches and empty argument lists, but for that of a user
-  function without parameters, fail with `Syntax` over the
-  whole call; trailing commas fail with `Syntax` at `)`. Duplicate binding
-  variables in `substitute` fail during reading with `Syntax` at the duplicate
-  name.
+  hides it. Any other call head fails with `Syntax` and the span of the head
+  name alone. Arity mismatches and empty argument lists where a call needs an
+  argument fail with `Syntax` over the whole call; trailing commas fail with
+  `Syntax` at `)`. Duplicate binding variables in `substitute` fail during
+  reading with `Syntax` at the duplicate name.
 - **Real sets.** In `set_input`, the accepted top-level heads are `reals`
   (arity 0), `union` (zero or more comma-separated `interval` items; nested
   `union(...)` and `reals()` inside `union(...)` fail with `Syntax`), and the
@@ -285,14 +286,16 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   `1.5` are never read as the products `2*x`, `1*e3` or `1*.5`, and the
   number literals that a later release adds, `.5`, `1.` and scientific
   notation such as `1e-3`, keep their meaning.
-- **Command words.** Outside programs, the grammar has no command words.
-  Operations such as evaluation, expansion and differentiation are chosen by
-  the [command entry](components/command/contract.md), by the name of the
+- **Command words.** Outside the
+  [values of programs](components/syntax/contract.md#grammar-of-programs), the
+  grammar has no command words. Operations such as evaluation, expansion and
+  differentiation are chosen by the
+  [command entry](components/command/contract.md), by the name of the
   operation that a request gives apart from its input, before it gives the
   input to `parse`. Inside an expression, a word such as `eval`, `expand` or
   `diff` is an ordinary symbol, and `diff(x)` fails as an unknown call head
-  with `Syntax` at `diff`. In a program, the word `run` starts a command, which
-  names one of the
+  with `Syntax` at `diff`. At the start of a value of a program, the word `run`
+  starts a command, which names one of the
   [commands that a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
 - **Other notation.** Unary plus, `**`, parenthesized conditions such as
   `(x > 0)`, chained comparisons such as `0 < x < 1`, bare `!`, `:` outside
