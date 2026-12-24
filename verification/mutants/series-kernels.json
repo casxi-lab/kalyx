@@ -1,0 +1,354 @@
+{
+  "schema": 3,
+  "target": "series-kernels",
+  "commit": "c446a0d401afcbc112c89f07aeb8b090c027fdb4",
+  "operators": [
+    "ordering",
+    "equality",
+    "arithmetic",
+    "bitwise",
+    "logical",
+    "negation",
+    "literal",
+    "condition",
+    "method"
+  ],
+  "runs": [
+    {
+      "run": "1798136925-7-0",
+      "run_id": "51638378830",
+      "operators": [
+        "ordering",
+        "equality",
+        "arithmetic",
+        "bitwise",
+        "logical",
+        "negation",
+        "literal",
+        "condition",
+        "method"
+      ],
+      "part": null,
+      "generated": 108,
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "qualification_sha256": "8aae4be40d41dca732ad04138b5e4623fbdb01ce39328a56bf3d12eee6bb2108"
+    }
+  ],
+  "generated": 108,
+  "killed": 77,
+  "unbuildable": 0,
+  "not_unique": 44,
+  "survivors": [
+    {
+      "point": "src/context.rs:544:33",
+      "operator": "condition",
+      "find": " width < limit ",
+      "replace": " true ",
+      "function": "src/context.rs#Context::check_width_at",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `ContextReturns` and `WidthBounded`: it returns normally, and an amount that it admits for `IntegerBits` is at most the given width. With this edit the function still meets them: the smaller of the width and the limit of the context becomes the width, so an amount above the limit but not above the width is admitted. The hypotheses bound an admitted amount by the width alone. No theorem of this target can cover the function, since its behaviour is an assumption here. The target `context-budget-core` has statements about this function on its own extraction; they have not been compared with these hypotheses."
+    },
+    {
+      "point": "src/context.rs:544:33",
+      "operator": "condition",
+      "find": " width < limit ",
+      "replace": " false ",
+      "function": "src/context.rs#Context::check_width_at",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `ContextReturns` and `WidthBounded`: it returns normally, and an amount that it admits for `IntegerBits` is at most the given width. With this edit the function no longer meets them: the smaller of the width and the limit of the context becomes the limit, so an amount above the width but not above the limit is admitted. No theorem of this target can cover the function, since its behaviour is an assumption here. The target `context-budget-core` has statements about this function on its own extraction; they have not been compared with these hypotheses."
+    },
+    {
+      "point": "src/context.rs:544:40",
+      "operator": "ordering",
+      "find": "width <",
+      "replace": "width <=",
+      "function": "src/context.rs#Context::check_width_at",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `ContextReturns` and `WidthBounded`: it returns normally, and an amount that it admits for `IntegerBits` is at most the given width. This edit does not change what the function computes: when the width and the limit are equal, either is the smaller of the two. `cargo xtask formal check` accepts no other class than `no-theorem` for a function of `unclosed`. The target `context-budget-core` has statements about this function on its own extraction; they have not been compared with these hypotheses."
+    },
+    {
+      "point": "src/context.rs:547:27",
+      "operator": "condition",
+      "find": " value <= allowed ",
+      "replace": " true ",
+      "function": "src/context.rs#Context::check_width_at",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `ContextReturns` and `WidthBounded`: it returns normally, and an amount that it admits for `IntegerBits` is at most the given width. With this edit the function no longer meets them: every amount that is given for `IntegerBits` is admitted, also one above the width. No theorem of this target can cover the function, since its behaviour is an assumption here. The target `context-budget-core` has statements about this function on its own extraction; they have not been compared with these hypotheses."
+    },
+    {
+      "point": "src/context.rs:547:27",
+      "operator": "condition",
+      "find": " value <= allowed ",
+      "replace": " false ",
+      "function": "src/context.rs#Context::check_width_at",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `ContextReturns` and `WidthBounded`: it returns normally, and an amount that it admits for `IntegerBits` is at most the given width. With this edit the function still meets them: no amount that is given for `IntegerBits` is admitted. The hypotheses do not say when an amount is admitted. No theorem of this target can cover the function, since its behaviour is an assumption here. The target `context-budget-core` has statements about this function on its own extraction; they have not been compared with these hypotheses."
+    },
+    {
+      "point": "src/context.rs:547:34",
+      "operator": "ordering",
+      "find": "value <=",
+      "replace": "value <",
+      "function": "src/context.rs#Context::check_width_at",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `ContextReturns` and `WidthBounded`: it returns normally, and an amount that it admits for `IntegerBits` is at most the given width. With this edit the function still meets them: an amount equal to the smaller of the width and the limit is no longer admitted. The hypotheses do not say when an amount is admitted. No theorem of this target can cover the function, since its behaviour is an assumption here. The target `context-budget-core` has statements about this function on its own extraction; they have not been compared with these hypotheses."
+    },
+    {
+      "point": "src/context.rs:900:22",
+      "operator": "literal",
+      "find": " (0",
+      "replace": " (1",
+      "function": "src/context.rs#Context::restore",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `ContextReturns`: it returns normally, and nothing is said of the context that it returns. This edit does not change what the function computes: the index is that of a context without a table of frames, and without a table there is no frame to cut off. `cargo xtask formal check` accepts no other class than `no-theorem` for a function of `unclosed`."
+    },
+    {
+      "point": "src/number.rs:137:22",
+      "operator": "bitwise",
+      "find": "0 <<",
+      "replace": "0 >>",
+      "function": "src/number.rs#Integer::shl_bits",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally the integer times 2 to the power of the shift. With this edit the function no longer meets them: the integer is shifted to the right. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:147:21",
+      "operator": "arithmetic",
+      "find": "0 + 1u8",
+      "replace": "0 - 1u8",
+      "function": "src/number.rs#Integer::increment",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally the integer plus 1. With this edit the function no longer meets them: the function subtracts 1. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:147:23",
+      "operator": "literal",
+      "find": "0 + 1u8",
+      "replace": "0 + 0u8",
+      "function": "src/number.rs#Integer::increment",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally the integer plus 1. With this edit the function no longer meets them: the function returns the integer unchanged. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:158:11",
+      "operator": "condition",
+      "find": " divisor.is_zero() ",
+      "replace": " true ",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: every divisor is reported as zero. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:158:11",
+      "operator": "condition",
+      "find": " divisor.is_zero() ",
+      "replace": " false ",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: a zero divisor is no longer rejected, and the division by it panics. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:161:39",
+      "operator": "condition",
+      "find": " divisor.is_positive() && !self.is_negative() ",
+      "replace": " true ",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: the path that shifts is taken for negative operands as well, and for -3 and 2 it gives -2 and 1 instead of -1 and -1. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:161:39",
+      "operator": "condition",
+      "find": " divisor.is_positive() && !self.is_negative() ",
+      "replace": " false ",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. This edit does not change what the function computes: the path that shifts is never taken, and for a nonnegative dividend and a positive power of two the division gives the same quotient and remainder. `cargo xtask formal check` accepts no other class than `no-theorem` for a function of `unclosed`."
+    },
+    {
+      "point": "src/number.rs:161:62",
+      "operator": "logical",
+      "find": ") &&",
+      "replace": ") ||",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: the path that shifts is taken for a negative dividend as well, and for -3 and 2 it gives -2 and 1 instead of -1 and -1. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:161:65",
+      "operator": "negation",
+      "find": "& !",
+      "replace": "& ",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: the path that shifts is taken for a negative dividend, and for -3 and 2 it gives -2 and 1 instead of -1 and -1. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:164:44",
+      "operator": "bitwise",
+      "find": ">> ",
+      "replace": "<< ",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: for a power of two the quotient is shifted to the left, and for 1 and 2 it is 2 instead of 0. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:165:45",
+      "operator": "arithmetic",
+      "find": "- (",
+      "replace": "+ (",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: for a power of two the product is added instead of subtracted, and for 2 and 2 the remainder is 4 instead of 0. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:165:58",
+      "operator": "bitwise",
+      "find": "<< zeros",
+      "replace": ">> zeros",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: for a power of two the quotient is not multiplied back, and for 2 and 2 the remainder is 2 instead of 0. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:168:31",
+      "operator": "arithmetic",
+      "find": "> (&self.0 /",
+      "replace": "> (&self.0 *",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: for nonnegative operands and a divisor that is no power of two the quotient is a product, and for 5 and 3 it is 15 instead of 1. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:168:53",
+      "operator": "arithmetic",
+      "find": "% &divisor.0),",
+      "replace": "/ &divisor.0),",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: for nonnegative operands and a divisor that is no power of two the remainder is the quotient, and for 5 and 3 it is 1 instead of 2. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:171:22",
+      "operator": "arithmetic",
+      "find": "  (&self.0 /",
+      "replace": "  (&self.0 *",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: for a negative operand the quotient is a product, and for -5 and 3 it is -15 instead of -1. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:171:44",
+      "operator": "arithmetic",
+      "find": "  (&self.0 / &divisor.0, &self.0 %",
+      "replace": "  (&self.0 / &divisor.0, &self.0 /",
+      "function": "src/number.rs#Integer::div_rem_rounded",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a nonzero divisor and operands whose bit lengths a `u64` holds it returns the quotient truncated toward zero and its remainder. With this edit the function no longer meets them: for a negative operand the remainder is the quotient, and for -5 and 3 it is -1 instead of -2. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:854:11",
+      "operator": "condition",
+      "find": "if self.is_negative() ",
+      "replace": "if true ",
+      "function": "src/number.rs#Rational::abs_unchecked",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a valid number it returns a valid one, its absolute value. With this edit the function no longer meets them: a positive number is negated. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:854:11",
+      "operator": "condition",
+      "find": "if self.is_negative() ",
+      "replace": "if false ",
+      "function": "src/number.rs#Rational::abs_unchecked",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally, and for a valid number it returns a valid one, its absolute value. With this edit the function no longer meets them: a negative number is returned as it is. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:865:35",
+      "operator": "bitwise",
+      "find": "one() <<",
+      "replace": "one() >>",
+      "function": "src/number.rs#Rational::power_of_two_unchecked",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally 2 to the power of the shift, or to the power of the negated shift when the first argument is false. With this edit the function no longer meets them: the power is 0 for every shift above 0. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:866:11",
+      "operator": "condition",
+      "find": " nonnegative {",
+      "replace": " true {",
+      "function": "src/number.rs#Rational::power_of_two_unchecked",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally 2 to the power of the shift, or to the power of the negated shift when the first argument is false. With this edit the function no longer meets them: the exponent is the shift, not negated, also when the first argument is false. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/number.rs:866:11",
+      "operator": "condition",
+      "find": " nonnegative {",
+      "replace": " false {",
+      "function": "src/number.rs#Rational::power_of_two_unchecked",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally 2 to the power of the shift, or to the power of the negated shift when the first argument is false. With this edit the function no longer meets them: the exponent is the negated shift also when the first argument is true. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/numerical/elementary.rs:37:46",
+      "operator": "literal",
+      "find": "1_i64), 1",
+      "replace": "0i64), 1",
+      "function": "src/numerical/elementary.rs#half",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally a valid number, 1/2. With this edit the function no longer meets them: the function returns 0. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/numerical/elementary.rs:37:54",
+      "operator": "literal",
+      "find": "), 1",
+      "replace": "), 0",
+      "function": "src/numerical/elementary.rs#half",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `NumberDelivers`: it returns normally a valid number, 1/2. With this edit the function no longer meets them: the function returns 1. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    },
+    {
+      "point": "src/numerical/interval.rs:186:34",
+      "operator": "literal",
+      "find": "1_i64);",
+      "replace": "0i64);",
+      "function": "src/numerical/interval.rs#RealBall::reciprocal",
+      "receipt_sha256": "fceab1a6569a032e20289d6fa13741ee21d7d5fc174ba6f4f032fabfa55fb970",
+      "class": "no-theorem",
+      "reason": "The build passes. The extraction of `series-kernels` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is in the hypotheses `BallDelivers`: it returns normally, a value of a valid operand contains the reciprocal of every number of the operand and shows that the operand excludes 0, and a state is returned only when the operand contains 0. With this edit the function no longer meets them: the quotients of the endpoints are taken from 0 instead of 1, so a value contains only 0. No theorem of this target can cover the function, since its behaviour is an assumption here."
+    }
+  ],
+  "untranslated": []
+}
