@@ -34,6 +34,8 @@
 //! ```
 
 mod compile;
+#[cfg(test)]
+mod tests;
 
 use crate::assumptions::Property;
 use crate::number::Rational;
