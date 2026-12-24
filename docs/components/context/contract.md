@@ -708,18 +708,21 @@ private steps that poll the deadline or admit work, a clause of its own takes no
 assumption and says the same of every call that returns. The laws of
 `ChargeLawsHold` and `CoreInvariantHolds` also speak of the calls that return.
 An error is compared by its kind, its span, its limit with the scope, the
-allowed value and the amount, and by having no cause frame. The value of the
-deadline, the frame table and the number of the frames entered, for which the
-specification has no place, are said to be kept wherever a call does not set
-them.
+allowed value and the amount, and by having no cause frame. The span and the
+cause frames are not part of the specification: the span is the one that the
+call was given, or none. The specification has no place either for four parts of
+the context: the value of the deadline, the frame table, the number of the
+frames entered and the observer. The first three are said to be kept wherever a
+call does not set them. Of the observer the statements say which readings a call
+makes and which handles it leaves.
 
 | Statement | What it says |
 | --- | --- |
 | `ContextAbstractionFaithful` | Reading a `Context` as a state of the specification keeps the limits, the work, the output, whether a deadline is set, the polling credit, an observed expiry and the retained totals apart |
 | `PremisesSatisfiable` | The assumptions below can hold together |
 | `ReadingsRefine` | Each method of `Observer` makes one reading; a reading equal to the deadline reaches it |
-| `ErrorConstructorsRefine` | The errors of the context have the kind, the span, the limit, the scope, the allowed value and the amount of the specification |
-| `StorageArithmeticRefines`, `AccessorsRefine`, `OverrunBoundRefines` | The sums, differences and comparisons of `Storage`, its derived equality included; the readers of the context and `Limits::get`; `overrun_bound` and the two public constants |
+| `ErrorConstructorsRefine` | The errors of the context have the kind, the limit, the scope, the allowed value and the amount of the specification, the span that the constructor was given, and no cause frame |
+| `StorageArithmeticRefines`, `AccessorsRefine`, `OverrunBoundRefines` | `Storage::new`, the saturating sum and difference, `lower`, which takes the smaller amount of each component, and the derived equality of `Storage`; the readers of the context, `Reserved::cost` and `Limits::get`; `overrun_bound` and the two public constants |
 | `DeadlineRefines`, `PollRefines` | Setting a deadline; one polling step: cancellation, then the deadline, with the [schedule of the readings](#reading-the-clock) |
 | `WorkAdmissionRefines`, `ChargeRefines`, `ChargeOutputRefines` | The work check with its second reading; `charge` and `charge_at`; `charge_output` with the order of its checks |
 | `StorageAdmissionRefines`, `ChecksRefine`, `CheckParameterRefines` | The checks of storage costs, of the fields and of a request parameter |
@@ -733,8 +736,13 @@ reading of the clock, one reading of the probe, the copy of a text into a
 `String`, and the text of an exceeded limit. A statement takes an assumption of
 the table as a hypothesis only in the clauses that say that a call returns. The
 checks of fields, parameters and storage costs, `admit_output` and `reserve`
-take the one about texts only for a call that fails. Each assumption says that
-the function returns normally and nothing about what it returns.
+take the one about texts only for a call that fails. Every other clause that
+takes an assumption takes it for all calls, also for one that makes no reading
+or builds no text: a charge without a deadline reads no clock, and one that
+succeeds builds no text. The clock and the probe share one assumption, so where
+a function reads only the clock, as `with_timeout` does, the clause that it
+returns supposes that the probe returns as well. Each assumption says that the
+function returns normally and nothing about what it returns.
 
 | Function | Assumption | Reached by | Why the code meets it |
 | --- | --- | --- | --- |
@@ -766,6 +774,10 @@ the function returns normally and nothing about what it returns.
   cloned, no context calls `fork`, every reading takes the handle that the one
   before it left, and nothing is assumed of the handles, so some functions give
   the readings of that run. This is an argument about one run and no theorem.
+  The law `budget` of `ChargeLaws` compares a charge that succeeds with the same
+  charge under another work limit, made from the same handles. It says what the
+  second one does on the same readings, not that two charges that both take
+  place get the same readings.
 - **Texts and parameter names.** No statement says which message an error holds
   or which name `LimitId::Parameter` carries. `CheckParameterRefines` says only
   that this name is the `String` that `text` returned; that it is the name given
@@ -773,16 +785,24 @@ the function returns normally and nothing about what it returns.
   (`derived_limits_name_their_field_and_parameters_their_name`) and not stated.
 - **What satisfiability shows.** `PremisesSatisfiable` gives one choice of
   functions that meets both assumptions together, so no statement holds for want
-  of such a choice. It does not show that the functions of Rust meet them.
+  of such a choice. It does not show that the functions of Rust meet them. Nor
+  can Lean show that the declared types of the handles have an element, so it
+  cannot show that there is a context at all.
 - **Exhausted memory** has no model: the statements take for granted that the
   allocation of a text succeeds.
 - **Not covered.** The functions of the frame table, among them `enter_frame`,
   `set_frame_cost`, `mark` and `restore`, and so that `frames_total` is the sum
   of the costs in the table; `Context::new` and `Context::with_observers`, and
   so that a new context satisfies the invariant that `CoreInvariantHolds` says
-  is kept; `Context::fmt`; and the default values of `Limits`. These rest on the
-  tests, and the functions of `src/context.rs` among them are
-  [open obligations](#open-obligations).
+  is kept; `Context::fmt`; the default values and the `with_max_*` functions of
+  `Limits`; `MonotonicClock` and `CancelFlag` in `src/context/defaults.rs`; and
+  the public functions that read an error, `kind`, `span`, `frames`, `message`
+  and `exceeded` of `Error` and `scope`, `allowed` and `amount` of
+  `LimitExceeded`, since the statements look at the fields themselves. These
+  rest on the tests, and the functions of `src/context.rs` among them are
+  [open obligations](#open-obligations). Nor does a statement speak of the
+  running time of a call, such as the constant time of `check_storage`,
+  `reserve` and `retained` whatever the number of open frames.
 
 ## Open obligations
 
