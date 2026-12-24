@@ -1183,30 +1183,42 @@ mod tests {
         );
     }
 
+    /// The lanes of `run`, the whole command of a step of the check workflow,
+    /// if it is the check under its deadline and nothing else.
+    fn lanes_of(run: &str) -> Option<Vec<Lane>> {
+        match Vec::from_iter(run.split(' ')).as_slice() {
+            [
+                "exec",
+                "bash",
+                ".github/scripts/deadline.sh",
+                _,
+                _,
+                "cargo",
+                "xtask",
+                "check",
+                "--lanes",
+                list,
+                "--receipt",
+                "artifacts/check-receipt.json",
+            ] => Lane::list(list).ok(),
+            _ => None,
+        }
+    }
+
     /// The jobs of the check workflow `text`, each with its id, its name and
-    /// the lanes that its commands run.
+    /// the lanes that its steps run. A step that names xtask in any other form
+    /// than [`lanes_of`] reads counts as a run of every lane.
     fn jobs_and_lanes(text: &str) -> Vec<(String, String, Vec<Lane>)> {
         let documents = YamlLoader::load_from_str(text).expect("valid YAML");
         let jobs = (documents.first())
             .and_then(|document| document["jobs"].as_hash())
             .expect("the workflow defines jobs");
         let lanes = |job: &Yaml| {
-            let mut lanes = Vec::new();
-            for line in (job["steps"].as_vec().into_iter().flatten())
-                .filter_map(|step| step["run"].as_str())
-                .flat_map(str::lines)
-                .filter(|line| line.contains("cargo xtask check"))
-            {
-                let Some((_, rest)) = line.split_once("--lanes") else {
-                    // Without the option the command runs every lane.
-                    lanes.extend(Lane::ALL);
-                    continue;
-                };
-                let list = rest.trim_start_matches('=').split_whitespace().next();
-                let list = list.expect("--lanes takes a lane list");
-                lanes.extend(Lane::list(list).expect("valid --lanes list"));
-            }
-            lanes
+            let steps = job["steps"].as_vec().into_iter().flatten();
+            let checks = (steps.filter_map(|step| step["run"].as_str()))
+                .filter(|run| run.contains("xtask"))
+                .flat_map(|run| lanes_of(run).unwrap_or_else(|| Lane::ALL.to_vec()));
+            Vec::from_iter(checks)
         };
         let named = |(id, job): (&Yaml, &Yaml)| {
             let id = id.as_str().expect("a string job id").to_string();
@@ -1216,14 +1228,15 @@ mod tests {
         jobs.iter().map(named).collect()
     }
 
-    /// The last command of the job `summary`: every job in `needs` succeeded,
-    /// and so none failed, was cancelled or was skipped.
-    const SUMMARY_TEST: &str = r#"jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
+    /// The script of the job `summary`. Its last command fails unless every
+    /// job in `needs` has succeeded; one that was cancelled or skipped has not.
+    const SUMMARY_SCRIPT: &str = r#"jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
 
     /// The problems of the check workflow `text`: each lane is run by exactly
-    /// one job, once; no job or step hides its failure; and the job `summary`,
-    /// which runs whatever the others did, needs exactly the other jobs,
-    /// whatever they are, and ends with the test that each has succeeded.
+    /// one job, once; no job or step sets `continue-on-error`; and the job
+    /// `summary`, which runs whatever the others did, needs exactly the other
+    /// jobs, whatever they are, and runs [`SUMMARY_SCRIPT`] on their results.
     fn check_workflow_problems(text: &str) -> Vec<String> {
         let jobs = jobs_and_lanes(text);
         let mut problems = Vec::new();
@@ -1239,7 +1252,10 @@ mod tests {
         for (id, job) in documents[0]["jobs"].as_hash().expect("jobs") {
             let steps = job["steps"].as_vec().into_iter().flatten();
             if (steps.chain([job])).any(|part| !part["continue-on-error"].is_badvalue()) {
-                problems.push(format!("{} hides a failure", id.as_str().expect("an id")));
+                problems.push(format!(
+                    "{} continues on an error",
+                    id.as_str().expect("an id")
+                ));
             }
         }
         let summary = &documents[0]["jobs"]["summary"];
@@ -1247,13 +1263,13 @@ mod tests {
             problems.push("summary does not always run".to_string());
         }
         let step = &summary["steps"][0];
-        let last = step["run"].as_str().and_then(|run| run.lines().next_back());
+        let script = step["run"].as_str().map(str::trim_end);
         if summary["steps"].as_vec().map(Vec::len) != Some(1)
             || !step["if"].is_badvalue()
             || step["env"]["NEEDS"].as_str() != Some("${{ toJSON(needs) }}")
-            || last != Some(SUMMARY_TEST)
+            || script != Some(SUMMARY_SCRIPT)
         {
-            problems.push("summary does not end with its test of the results".to_string());
+            problems.push("summary does not run its script".to_string());
         }
         let mut needs = Vec::from_iter(
             (summary["needs"].as_vec().into_iter().flatten())
@@ -1312,25 +1328,36 @@ mod tests {
                 r#"the lane formal is run by ["package", "formal"]"#
             ]
         );
-        // A job that names no lane runs all of them.
-        assert_eq!(
-            changed(" --lanes package", ""),
-            [
-                r#"the lane lint is run by ["check", "package"]"#,
-                r#"the lane debug is run by ["check", "package"]"#,
-                r#"the lane formal is run by ["package", "formal"]"#
-            ]
-        );
-        // A job that succeeds although its tests failed, and a summary that
-        // counts a cancelled or skipped job as a success.
-        let name = "    name: package checks\n";
-        assert_eq!(
-            changed(name, &format!("{name}    continue-on-error: true\n")),
-            ["package hides a failure"]
-        );
+        // A command that runs every lane, and one that hides its failure.
+        let command = "--lanes package --receipt artifacts/check-receipt.json";
+        for to in [
+            "--receipt artifacts/check-receipt.json".to_string(),
+            format!("{command} || true"),
+        ] {
+            assert_eq!(
+                changed(command, &to),
+                [
+                    r#"the lane lint is run by ["check", "package"]"#,
+                    r#"the lane debug is run by ["check", "package"]"#,
+                    r#"the lane formal is run by ["package", "formal"]"#
+                ]
+            );
+        }
+        // A job and a step that succeed although the tests failed.
+        let job = "    name: package checks\n";
+        for (from, to) in [
+            (job, format!("{job}    continue-on-error: true\n")),
+            (
+                command,
+                format!("{command}\n        continue-on-error: true"),
+            ),
+        ] {
+            assert_eq!(changed(from, &to), ["package continues on an error"]);
+        }
+        // A summary that counts a cancelled or skipped job as a success.
         assert_eq!(
             changed(r#".result == "success""#, r#".result != "failure""#),
-            ["summary does not end with its test of the results"]
+            ["summary does not run its script"]
         );
     }
 
