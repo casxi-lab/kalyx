@@ -39,6 +39,10 @@
 //!   parenthesization, all nine `is_<property>`, `defined`, `not`, `and`,
 //!   `or`), plus binding and assumption scope round trips, verifying that
 //!   display text parses back equal with identical display text.
+//! - `scopes_without_conjunction_and_negation_are_unchanged` compares the
+//!   outcome and the work of `parse_scope` on every input of up to six of
+//!   nine pieces, none with `&` or `!`, with digests taken before the grammar
+//!   of assumption scopes had the two.
 //! - `numeric_input_has_the_value_of_an_independent_evaluator` writes 3,000
 //!   random expressions of the grammar over numbers, with `/`, `^`, decimal
 //!   literals, unary minus signs, parentheses and every kind of whitespace,
@@ -110,6 +114,7 @@ use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
     Span,
 };
+use sha2::{Digest, Sha256};
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
 
@@ -5621,4 +5626,176 @@ fn seeded_2000_random_number_field_inputs_never_panic() {
             "div_by_zero",
         ],
     );
+}
+
+// ---------------------------------------------------------------------------
+// Assumption scopes
+
+/// Conjunctions of assumptions that each leave one of the six classes of
+/// complex numbers of `docs/components/assumptions/contract.md`, in the order
+/// of their bits.
+const CLASSES: [&[(Property, bool)]; 6] = [
+    &[(Property::Zero, true)],
+    &[(Property::Integer, true), (Property::Positive, true)],
+    &[(Property::Integer, true), (Property::Negative, true)],
+    &[(Property::Positive, true), (Property::Integer, false)],
+    &[(Property::Negative, true), (Property::Integer, false)],
+    &[(Property::Real, false)],
+];
+
+/// The mask of the classes that `scope` leaves to the symbol `name`: a class
+/// is left when the assumptions of that class do not contradict the scope.
+fn scope_mask(scope: &Assumptions, name: &str) -> u8 {
+    let c = &mut context(generous());
+    let mut mask = 0;
+    for (bit, class) in CLASSES.iter().enumerate() {
+        let narrowed = class.iter().try_fold(scope.clone(), |narrowed, fact| {
+            narrowed.with(name, fact.0, fact.1, c)
+        });
+        match narrowed {
+            Ok(_) => mask |= 1 << bit,
+            Err(error) => assert_eq!(
+                error.kind(),
+                ErrorKind::Fault(FaultKind::ContradictoryAssumptions),
+                "{name}: {error}"
+            ),
+        }
+    }
+    mask
+}
+
+/// The pieces of the exhaustive inputs of `parse_scope`: two symbols, two
+/// properties, the tokens `:`, `,`, `=` and `(`, and a space.
+const SCOPE_PIECES: [&str; 9] = ["x", "y", "real", "positive", ":", ",", " ", "=", "("];
+
+/// The outcomes of every input of one number of pieces.
+struct ScopeOutcomes {
+    pieces: u32,
+    inputs: u64,
+    admitted: u64,
+    digest: &'static str,
+}
+
+/// Appends the outcome of `parse_scope` on `text` to `record`: a tag, then
+/// the number of symbols and the name and mask of every fact of a scope, or
+/// the span of an error; and the work. Every number of these short inputs
+/// takes one byte. Returns whether the input gives a scope.
+fn record_scope_outcome(text: &str, record: &mut Vec<u8>) -> bool {
+    let byte = |value: usize| u8::try_from(value).unwrap();
+    let c = &mut context(Limits::new());
+    let result = parse_scope(text, c);
+    match &result {
+        Ok(scope) => {
+            record.extend([b'S', byte(scope.len())]);
+            for fact in text.split(',') {
+                let name = fact.split(':').next().unwrap().trim();
+                record.push(byte(name.len()));
+                record.extend(name.bytes());
+                record.push(scope_mask(scope, name));
+            }
+        }
+        Err(error) => {
+            let tag = match error.kind() {
+                ErrorKind::Fault(FaultKind::Syntax) => b'E',
+                kind => panic!("{text:?} gives an error of the kind {kind:?}"),
+            };
+            let span = error.span().unwrap();
+            record.extend([tag, byte(span.start()), byte(span.end())]);
+        }
+    }
+    record.push(u8::try_from(c.work_used()).unwrap());
+    result.is_ok()
+}
+
+/// Compares the outcomes of every sequence of `expected.pieces` pieces, the
+/// last piece changing fastest, with the digest of `expected`.
+fn compare_scope_outcomes(expected: &ScopeOutcomes) {
+    let inputs = (SCOPE_PIECES.len() as u64).pow(expected.pieces);
+    let mut hasher = Sha256::new();
+    let mut admitted = 0;
+    let mut text = String::new();
+    let mut record = Vec::new();
+    for index in 0..inputs {
+        text.clear();
+        let mut unit = inputs;
+        for _ in 0..expected.pieces {
+            unit /= SCOPE_PIECES.len() as u64;
+            text.push_str(SCOPE_PIECES[(index / unit) as usize % SCOPE_PIECES.len()]);
+        }
+        admitted += u64::from(record_scope_outcome(&text, &mut record));
+        if record.len() > 4_096 {
+            hasher.update(&record);
+            record.clear();
+        }
+    }
+    hasher.update(&record);
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        (inputs, admitted, digest.as_str()),
+        (expected.inputs, expected.admitted, expected.digest),
+        "the inputs of {} pieces",
+        expected.pieces
+    );
+}
+
+/// The outcomes of the 597,871 inputs of up to six pieces, taken before the
+/// grammar of assumption scopes had `&` and `!`.
+const SCOPE_OUTCOMES: [ScopeOutcomes; 7] = [
+    ScopeOutcomes {
+        pieces: 0,
+        inputs: 1,
+        admitted: 0,
+        digest: "2b8fba42855d2b98355d9948fc40e7f84db62daa0a4cbb095fdd6755bd3b10b3",
+    },
+    ScopeOutcomes {
+        pieces: 1,
+        inputs: 9,
+        admitted: 0,
+        digest: "2db9707398c9602699f2e33e99d35c9add0cda8cd53616dd272b7f60d3ff6a25",
+    },
+    ScopeOutcomes {
+        pieces: 2,
+        inputs: 81,
+        admitted: 0,
+        digest: "56373e5f24fc091224b16959f282ce80233182a20414117d83ef076982ae39a6",
+    },
+    ScopeOutcomes {
+        pieces: 3,
+        inputs: 729,
+        admitted: 8,
+        digest: "f558a18e2a2ddddd6fdc7702559d2fd9620f2269321e3fadac03a9186685c806",
+    },
+    ScopeOutcomes {
+        pieces: 4,
+        inputs: 6_561,
+        admitted: 64,
+        digest: "dcf5cc6b48cbb3e406e7601c29a95af9879acffa2974aaadf20da32f6d16fdd2",
+    },
+    ScopeOutcomes {
+        pieces: 5,
+        inputs: 59_049,
+        admitted: 336,
+        digest: "0d5438e7e69dbb93f571d90f13d266167a1cf5a81a3e36bb7c4265c57503baa0",
+    },
+    ScopeOutcomes {
+        pieces: 6,
+        inputs: 531_441,
+        admitted: 1_504,
+        digest: "183fc77674ad3df734a421bce100f631e5792c9a88c9ddf72ca3355246cfab49",
+    },
+];
+
+/// No input here has a `&` or a `!`. The grammar of assumption scopes grows
+/// by these two tokens alone, so an input without them keeps its scope, or
+/// its error with its span, and its work. The digests are not to be updated
+/// for an extension of the grammar.
+#[test]
+fn scopes_without_conjunction_and_negation_are_unchanged() {
+    for expected in &SCOPE_OUTCOMES {
+        compare_scope_outcomes(expected);
+    }
 }
