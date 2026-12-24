@@ -47,9 +47,9 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 /// The line bytes of `outcome`: one line, ended by a line feed, in the
 /// format of `docs/semantics.md`.
 ///
-/// Every byte is charged to `context` with `charge_output`, which first
-/// checks the request's cumulative `max_output_bytes`, then charges one work
-/// unit per byte, and polls cancellation and the deadline at every field.
+/// Every byte is charged to `context` with `charge_output`, which at every
+/// field polls cancellation, then the deadline, then checks the request's
+/// cumulative `max_output_bytes`, and last charges one work unit per byte.
 /// The display text of a value charges its own steps and pieces. The line is
 /// returned only when every charge has succeeded, so a failure leaves no
 /// partial output. The same outcome gives the same bytes in every run and

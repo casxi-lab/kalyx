@@ -518,44 +518,234 @@ operand roles only and are never stored in `Settings` or `Context`; `Settings`
 remains an empty `#[non_exhaustive]` record whose non-default values fail with
 `FaultKind::Unsupported`.
 
-- **`precision` (arities 2, 4, 6, 7).** `input` holds `bits` (positive `u32`);
-  required role `rounding` holds `nearest`, `down`, `up`, `zero`, or `away`;
-  optional paired roles `abs_tolerance` and `rel_tolerance` (closed rational
-  expressions), optional paired roles `initial_guard_bits` and `max_guard_bits`
-  (`u32`), and optional `max_iterations` (`usize`) must appear in nested
-  prefixes matching arities 2, 4, 6, or 7. Any other combination of optional
-  roles fails with `FaultKind::Syntax`. Invalid `bits == 0`, negative or
-  both-zero tolerances, or `initial_guard_bits > max_guard_bits` fail with
-  `FaultKind::OutsideDomain`. Returns `Answer::Precision`.
-- **`ball` (arities 3, 5).** `input` holds `bits` (positive `u32`); required
-  roles `real_lower` and `real_upper` hold closed rational expressions;
-  optional paired roles `imag_lower` and `imag_upper` hold closed rational
-  expressions. Providing only one imaginary bound fails with
-  `FaultKind::Syntax`. Reversed real or imaginary endpoints (`lower > upper`)
-  propagate `FaultKind::InvalidInterval` from `RealBall::from_bounds`. Arity 3
-  returns `Answer::RealBall` and arity 5 returns `Answer::ComplexBall`, each
-  carrying `Guarantee::Certified`, `working_bits == bits`, and
-  `NumericMethod::Ball`.
-- **`round` (arity 3).** `input` holds a closed rational expression; required
-  role `bits` holds a positive `u32`; required role `rounding` holds a
-  `Rounding` keyword. Returns `Answer::RoundedReal` via `round_rational`.
+The operations share these rules for the texts of their operands. The error of
+a text is at its own operand: the operand 0 for `input`, and for a role the
+position of its entry in the operand table, counted from 1. A span counts from
+the start of that operand.
+
+- **A count** is the text of `bits`, `initial_guard_bits` and `max_guard_bits`,
+  each a `u32`, and of `max_iterations`, a `usize`. It consists of decimal
+  digits, with or without leading zeros, and has no sign. Any other text, and a
+  number beyond the type, fails with `FaultKind::Syntax`. The count 0 is read;
+  only `bits` may not be 0, which the operation checks later.
+- **A rounding** is `nearest`, `down`, `up`, `zero`, or `away`, in lower case.
+  Any other text fails with `FaultKind::Syntax`.
+- **Whitespace.** ASCII whitespace around a count or a rounding is ignored. The
+  span of the error is the text without it, or the empty span at the end of the
+  text when nothing is left.
+- **A rational** is an expression, read with the start symbol `input`, whose
+  term is a number once the names that the session binds are replaced, as
+  [bound names in operands](../session/contract.md#bound-names-in-operands)
+  states. The tolerances, the end points and the `input` of `round` are
+  rationals, and so are, in the operands of `approx`, the numbers after `abs:`
+  and `rel:` and the end points of a ball.
+  - An error of the parser, such as `FaultKind::Syntax` or
+    `FaultKind::DivisionByZero`, keeps its kind and its span. An empty text
+    fails with `FaultKind::Syntax` and the empty span at its end.
+  - An error of the replacement has no span. A name bound to a value that is
+    not an expression fails with `FaultKind::Unsupported`.
+  - A term that is not a number fails with `FaultKind::UnknownSymbol`, without
+    a span: one that holds a symbol, and also a closed one that does not reduce
+    to a number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
+
+Each operation reads its operands in the order that its entry gives, whatever
+the order of the table, and the first error ends the request:
+
+- **`precision` (arities 2, 4, 6, 7).** `input` holds the count `bits`;
+  required role `rounding` holds a rounding; optional paired roles
+  `abs_tolerance` and `rel_tolerance` (rationals), optional paired roles
+  `initial_guard_bits` and `max_guard_bits` (counts), and optional
+  `max_iterations` (a count) must appear in nested prefixes matching arities 2,
+  4, 6, or 7. Returns `Answer::Precision`.
+  - **Order.** `bits`, the set of the optional roles, and then the roles in the
+    order above. Any other combination of optional roles fails with
+    `FaultKind::Syntax`, without a location and without a span.
+  - **Checks.** They follow the reading of every operand. Their errors are at
+    the operand 0, not at the operand of a role, and have no span. First,
+    `bits == 0` fails with `FaultKind::OutsideDomain`, and `bits` above
+    `max_integer_bits` with `ResourceLimit`. The value is then built with the
+    default tolerances, also when the roles give others, so a large `bits` can
+    fail here with `ResourceLimit` for `max_work` or `max_storage_bytes`.
+    Second, a negative tolerance or two zero tolerances fail with
+    `FaultKind::OutsideDomain`. Third,
+    `initial_guard_bits > max_guard_bits` fails with
+    `FaultKind::OutsideDomain`. Fourth, `bits + max_guard_bits` above
+    `max_integer_bits` fails with `ResourceLimit`. Whatever the limit, the sum
+    is at most $2^{32} - 1$, one of the fixed bounds after
+    [Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job).
+    Every count is allowed for `max_iterations`.
+  - **Defaults.** Without their roles, both tolerances are $2^{1 - b}$ for $b$
+    bits, the initial and the maximum guard bits are 16 and 256, or fewer when
+    the bound on `bits + max_guard_bits` leaves less, and `max_iterations` is
+    4096.
+- **`ball` (arities 3, 5).** `input` holds the count `bits`; required roles
+  `real_lower` and `real_upper` and optional paired roles `imag_lower` and
+  `imag_upper` hold rationals. Arity 3 returns `Answer::RealBall` and arity 5
+  returns `Answer::ComplexBall`, each carrying `Guarantee::Certified`,
+  `working_bits == bits`, and `NumericMethod::Ball`.
+  - **Order.** `bits`, the set of the optional roles, and then the end points in
+    the order above. Providing only one imaginary bound fails with
+    `FaultKind::Syntax`, without a location and without a span.
+  - **Checks.** They follow the reading of every operand. Their errors are at
+    the operand 0 and have no span: first those of `bits`, as in `precision`,
+    then those of the real end points, then those of the imaginary ones.
+    The end points of a pair are compared first, which fails with
+    `ResourceLimit` when it needs their cross products and the
+    [bound](../numbers/contract.md#checks-and-charges) on the bits of these
+    exceeds `max_integer_bits`. Then reversed end points (`lower > upper`)
+    propagate `FaultKind::InvalidInterval` from `RealBall::from_bounds`, and
+    last, end points fail with `ResourceLimit` when a bound on the bits of a
+    number in their rounding to `bits` exceeds `max_integer_bits`.
+- **`round` (arity 3).** `input` holds a rational; required role `bits` holds a
+  count; required role `rounding` holds a rounding. Returns
+  `Answer::RoundedReal` via `round_rational`.
+  - **Order.** `input`, `bits`, `rounding`.
+  - **Checks.** They follow the reading of every operand. Their errors, those of
+    `bits` too, are at the operand 0 and have no span: first those of `bits`, as
+    in `precision`; then `ResourceLimit` when a bound on the bits of a number
+    in the rounding exceeds `max_integer_bits`; and last `ResourceLimit` when
+    the comparison of the rounded value with `input`, which gives `relation`,
+    needs their cross products and the
+    [bound](../numbers/contract.md#checks-and-charges) on the bits of these
+    exceeds `max_integer_bits`.
 - **`approx` (arity >= 3).** `input` holds a function-value expression;
-  required role `precision` holds either a positive `u32` bit count (defaulting
-  to `Rounding::NearestEven`) or the full `precision` display grammar
+  required role `precision` holds a count of bits or the full `precision`
+  display grammar
   (`bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>`);
   required role `scope` holds `-` (empty scope) or `scope_input`; repeatable
   role `binding` (0 or more) holds `NAME = EXPR`, a real ball literal
   `NAME = [lo, hi]`, or a complex ball literal
-  `NAME = ([re_lo, re_hi], [im_lo, im_hi])`. Malformed, reserved, or duplicate
-  bindings fail with `FaultKind::InvalidBinding`; reversed ball literal
-  endpoints fail with `FaultKind::InvalidInterval`; assumption or domain
-  violations fail with `FaultKind::OutsideDomain`. Evaluation routes through
+  `NAME = ([re_lo, re_hi], [im_lo, im_hi])`. Evaluation routes through
   `crate::numerical::approximate` (single `escalate_precision` driver) and
   dispatches registered functions through `dispatch_registered` (registry
   kernel slot). Converged results return `Answer::RealBall` (when the enclosure
   is real with zero point imaginary part) or `Answer::ComplexBall`, carrying
   `Guarantee::Certified` and echoed `NumericMethod::Evaluation`; non-converged
   outcomes settle to `Settled::State`.
+  - **Order.** The syntax of `input`, `precision`, `scope`, every `binding`, and
+    then the value of `input` and its evaluation. So a syntax error of `input`,
+    an empty one included, comes before the errors of the roles, and an error of
+    its value, such as a division by zero, after them, as
+    [the order of reading](../command/contract.md#the-order-of-reading) states.
+    Both are at the operand 0. An error of the parser or of building the
+    function value has its span, and an error of the replacement of a name that
+    the session binds has none.
+  - **Errors.** The sections below state those of the roles and those of the
+    evaluation.
+
+### The precision and the scope of `approx`
+
+The role `precision` holds a count or a display text. A text that starts with
+`bits:`, with or without ASCII whitespace before it, is read as a display text,
+and any other text as a count. Every error is at the operand of the role.
+
+- **A count** gives the value that `precision` gives for these bits and
+  `nearest` without optional roles.
+- **A display text** has the six parts of the [display](#display) of a
+  precision, all of them, in that order and separated by `;`. It may differ
+  from the display in three points. The four integers may have a leading `+` and
+  leading zeros. Any Unicode whitespace is free beside `;` and `..`, after a
+  colon and at the end of the text, but none may stand before a colon. The
+  numbers of `abs` and `rel` are any rationals.
+- **Errors of the form.** A text that is neither, such as one with a missing
+  part, a wrong integer or a wrong rounding, fails with `FaultKind::Syntax`. The
+  span is the whole text without the ASCII whitespace around it, or the empty
+  span at the end of the text when nothing is left.
+- **Errors of `abs` and `rel`.** The two numbers are read once the form is
+  right, `abs` first, and have the errors of a rational. A missing number has
+  the empty span right after its colon.
+- **Checks.** Those of `precision` follow, in the same order, with the same
+  kinds and without a span, but at the operand of this role. So a `precision` of
+  `0` fails before `scope` is read.
+
+The role `scope` holds `-`, with or without ASCII whitespace around it, for the
+empty scope, and any other text is read with `scope_input`. An
+[error of the parser](../syntax/contract.md#errors) is at the operand of the
+role and has its span: `FaultKind::Syntax` for a text outside the grammar and
+for an unknown property, `FaultKind::Unsupported` for a reserved name, and
+`FaultKind::ContradictoryAssumptions` for facts that contradict each other. An
+empty text is not the empty scope: it fails with `FaultKind::Syntax` and the
+empty span at its end.
+
+### The bindings of `approx`
+
+The entries of the role `binding` are read in the order of the table, each to
+its end before the next one, and every error of the reading is at the operand of
+its entry. The first `=` of the text separates the name from the right side. A
+text of the wrong form fails with `FaultKind::InvalidBinding`, and the first row
+that applies gives the span:
+
+| Wrong form | Span |
+| --- | --- |
+| no `=` | the text without the ASCII whitespace around it, or the empty span at the end when nothing is left |
+| `!=`, `<=`, `>=` or `==` in place of `=` | the two bytes of the comparison |
+| nothing before `=` | the empty span at `=` |
+| a name that is not an identifier, or a reserved name | the name |
+| nothing after `=` | the empty span at the end of the text |
+| the name of an earlier entry | the name in the later entry |
+
+Then the right side is read. Its first characters decide what it is:
+
+- **A real ball** starts with `[` and has the form `[lo, hi]`.
+- **A complex ball** starts with `(` and then `[`, with or without Unicode
+  whitespace between them, and has the form `([re_lo, re_hi], [im_lo, im_hi])`.
+  Its real part is read and checked before its imaginary part.
+- **An expression** is any other text. It is read as a function expression, in
+  which the names that the session binds are replaced. Its errors keep their
+  kind, such as `FaultKind::Syntax` for `x = 1+` and `FaultKind::DivisionByZero`
+  for `x = 1/0`. Those of the parser and of building the function value have a
+  span, and those of the replacement have none.
+
+In a ball, ASCII whitespace is free beside a bracket, a parenthesis and a comma,
+and no other whitespace is: with a no-break space between `(` and `[`, the text
+is a complex ball whose real part has the wrong form.
+
+A ball of the wrong form, such as one with an empty end point, fails with
+`FaultKind::InvalidBinding`. The span is the whole right side, or only the wrong
+part when one part of a complex ball is wrong. A ball is split at its commas
+before the end points are read, so an end point cannot hold a call with a comma,
+such as `rootn(8, 3)`. The end points are rationals. Once both are read,
+they are compared, which fails with `ResourceLimit` when it needs their cross
+products and the [bound](../numbers/contract.md#checks-and-charges) on the bits
+of these exceeds `max_integer_bits`. Then reversed end points fail with
+`FaultKind::InvalidInterval`, and last, end points fail with `ResourceLimit`
+when a bound on the bits of a number in their rounding to the bits of
+`precision` exceeds `max_integer_bits`. None of these errors has a span.
+
+The bindings give the symbols their values:
+
+- **When a binding is used.** The expression of a binding is evaluated when the
+  evaluation first needs its name, for `input` or for a fact of `scope`. A
+  symbol without a value in a binding that is not used is no error. The errors
+  of the reading, such as that of `x = 1/0`, do not depend on the use.
+- **Symbols in an expression.** Only a session gives them values, when it
+  replaces the names that it binds. Another `binding` of the request does not:
+  `x = y` with `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
+- **Names that the session binds.** In `input` such a name stands for its stored
+  expression, as
+  [bound names in operands](../session/contract.md#bound-names-in-operands)
+  states. A `binding` of the same name still gives the value of the name where
+  `scope` holds it and where a stored expression holds it after the replacement.
+
+### The evaluation of `approx`
+
+An attempt at one working precision checks the facts of `scope` in the byte
+order of their names, then the domain condition of `input`, and then computes
+the value. The errors of these steps are at the operand 0 and have no span. They
+include:
+
+- `FaultKind::UnknownSymbol` for a symbol that the attempt reaches and that has
+  no value. A name of `scope` without a `binding` fails so even when `input`
+  does not hold it, unless its only property is `complex`, which leaves no fact
+  to check.
+- `FaultKind::OutsideDomain` for a fact or a domain condition that is false, and
+  for an argument outside the domain of a function.
+- `FaultKind::DivisionByZero` for a divisor that is exactly 0 and that no domain
+  condition excludes, as in `1/x` with `x = 0`.
+
+A fact, a condition or a value that cannot be decided at the working precision
+ends the attempt. The next attempt has more guard bits, and after the one with
+`max_guard_bits` the result is `Settled::State(MathState::Undecided)`.
 
 ### Mathematical states of approximate evaluation
 
@@ -567,8 +757,13 @@ field) and never reports insufficient precision as an error:
   `MathState::NotConverged`).** Tolerance assessment (`assess_real` or
   `assess_complex`) determined that the certified enclosure width exceeded
   `absolute_tolerance + relative_tolerance * max(|lower|, |upper|)` even after
-  exhausting the configured guard-bit ceiling (`precision.max_guard_bits()` or
-  `max_integer_bits`).
+  exhausting the configured guard-bit ceiling `precision.max_guard_bits()`. The
+  working bits of every attempt are within `max_integer_bits`, because
+  `bits + max_guard_bits` is checked when the precision is read. A number that
+  an attempt computes may still need more bits, such as `1/2` rounded to 64 bits
+  under a `max_integer_bits` of 64. That is not a state: the request fails with
+  `ResourceLimit` naming `max_integer_bits`, at the operand 0 and without a
+  span.
 - **Indeterminate domain (`NumericStatus::IndeterminateDomain` ->
   `MathState::Undecided`).** An enclosure straddled a pole, zero divisor, or
   branch cut so membership could not be certified at the available precision.

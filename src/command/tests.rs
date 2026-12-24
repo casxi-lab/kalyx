@@ -226,6 +226,10 @@ fn the_dispatch_table_holds_all_seventy_three_operations() {
             "ball" => "`Answer::RealBall` or `Answer::ComplexBall`",
             "round" => "`Answer::RoundedReal`",
             "approx" => "`Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State`",
+            "session-set" => {
+                "the result of the operation that it runs, an `Answer` or `Settled::State`"
+            }
+            "session-get" => "the `Answer` of the bound value",
             "session-vars" => "`Answer::List`",
             _ => "`Answer::Term`",
         };
@@ -1438,13 +1442,14 @@ fn representative_lines_cancelled_at_every_charge_point_leave_nothing() {
 // Nested categories and the bound of the fallback line
 
 // Each nested category writes its frame in the location: an error with the
-// entry frame of its operation and one nested frame, built here since the
-// operations of the categories come with later releases, lists its frames
-// outer first, writes the index of the entry frame, then `>`, the name of
-// the nested frame, `#` and its index, and keeps its span, which counts
-// bytes of the operand that the innermost frame names. A nested frame takes
-// the name of an operation, as `ineq`, or of a category, and no category
-// name is the name of an operation of the table.
+// entry frame of its operation and one nested frame, built here so that the
+// writing of a location is checked apart from what a request does in each
+// category, which `tests/command.rs` tests, lists its frames outer first,
+// writes the index of the entry frame, then `>`, the name of the nested
+// frame, `#` and its index, and keeps its span, which counts bytes of the
+// operand that the innermost frame names. A nested frame takes the name of an
+// operation, as `ineq`, or of a category, and no category name is the name of
+// an operation of the table.
 #[test]
 fn every_nested_category_writes_its_frame_in_the_location() {
     assert_eq!(
@@ -1863,7 +1868,7 @@ fn library_literals() -> Vec<String> {
 }
 
 /// The functions of the library that read a text by the grammar.
-const READERS: [&str; 10] = [
+const READERS: [&str; 14] = [
     "parse",
     "parse_binding",
     "parse_condition",
@@ -1872,7 +1877,11 @@ const READERS: [&str; 10] = [
     "parse_number_field",
     "parse_real_set",
     "parse_scope",
+    "read_call_tree",
+    "read_program_tree",
     "read_tree",
+    "read_tree_with_calls",
+    "read_user_function_tree",
     "build_from_syntax_tree",
 ];
 
@@ -1953,7 +1962,13 @@ fn operands_are_read_in_one_place() {
     for reader in READERS {
         let read_there = !matches!(
             reader,
-            "parse_binding" | "parse_field_element" | "parse_literal"
+            "parse_binding"
+                | "parse_field_element"
+                | "parse_literal"
+                | "read_call_tree"
+                | "read_program_tree"
+                | "read_tree_with_calls"
+                | "read_user_function_tree"
         );
         assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
     }

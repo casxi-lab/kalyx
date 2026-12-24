@@ -9,7 +9,8 @@
 //!
 //! Every constructor computes the cost of its result first, checks it against
 //! the limits of the context, charges it, and only then allocates the result.
-//! It computes no element.
+//! It computes no element. The elements come from the steps in `driver`, and the
+//! positions of an enumeration from `enumeration`.
 //!
 //! An iterator can hold iterators, in its stages and in the values that these
 //! retain, so its equality and its release walk what it holds with one explicit
@@ -18,6 +19,7 @@
 //! The rules of this module are stated in the component contract,
 //! `docs/components/value/contract.md`.
 
+mod driver;
 mod enumeration;
 mod graph;
 #[cfg(test)]
@@ -29,13 +31,15 @@ use std::rc::Rc;
 
 use crate::context::{Storage, StorageCost};
 use crate::number::Integer;
-use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
+use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled};
 
 use super::display::write_integer;
 use super::tree::container;
 use super::{List, Value, charge_copy, grow};
 use crate::value::polynomial::push_charged;
 use enumeration::{EnumerationKind, count_bytes, position_bytes};
+
+pub use driver::{IteratorAdvance, IteratorStep};
 
 /// The cost of an iterator beside its stages, one node and eight bytes.
 const ITERATOR: Storage = Storage::new(1, 8);
@@ -61,19 +65,23 @@ pub enum IteratorForecast {
 /// An iterator is immutable. It is made by one of its checked constructors and
 /// becomes a value by [`Value::from_iterator`]. Its storage cost counts
 /// everything that it retains, such as the whole list that it goes through, and
-/// a copy takes constant time and shares it. The operations that yield the
-/// elements are not implemented yet.
+/// a copy takes constant time and shares it. [`step`](Self::step) yields one
+/// element after another, and [`materialize`](Self::materialize) all of them.
 ///
 /// ```
 /// use kalyx::context::CancelFlag;
 /// use kalyx::number::Integer;
 /// use kalyx::value::{IteratorForecast, IteratorValue, Value};
-/// use kalyx::{Context, Limits};
+/// use kalyx::{Context, Limits, Settled};
 ///
 /// let mut context = Context::new(Limits::new(), CancelFlag::new());
 /// let integer = |n: i64| Integer::from(n);
 /// let range = IteratorValue::range(integer(0), integer(5), integer(2), &mut context)?;
 /// assert_eq!(range.forecast(), &IteratorForecast::Exact(integer(3)));
+/// let Settled::Value(list) = range.materialize(&mut context)? else {
+///     return Ok(());
+/// };
+/// assert_eq!(list.display(&mut context)?, "list(0, 2, 4)");
 /// let value = Value::from_iterator(range, &mut context)?;
 /// assert_eq!(
 ///     value.display(&mut context)?,
@@ -95,8 +103,8 @@ struct Node {
 }
 
 impl Node {
-    /// Moves the stage out of a node that is being dropped, and leaves one that
-    /// holds nothing.
+    /// Moves the stage out of a node that is being dropped or that a step has
+    /// opened, and leaves one that holds nothing.
     fn take_stage(&mut self) -> Stage {
         let nothing = Stage::Count {
             next: Integer::from(0_u64),
@@ -116,7 +124,9 @@ impl Drop for Node {
 /// What an iterator goes through, and the state that it has reached.
 ///
 /// A finished iterator keeps its stage: whether it has finished follows from
-/// the state, and there is no stage for it.
+/// the state, and there is no stage for it. A copy shares the nodes and the
+/// values in it.
+#[derive(Clone)]
 enum Stage {
     /// The integers from `next` in steps of `step`, which is not zero, up to
     /// but excluding `end`.
@@ -362,6 +372,71 @@ impl IteratorValue {
         &self.root.forecast
     }
 
+    /// Makes one step: what it gives, and the iterator after it. `self` stays as
+    /// it is.
+    ///
+    /// A `zip` asks one of its sides in each step, first the left one and then
+    /// the right one, so a step that gets an element from the left side only
+    /// answers [`IteratorStep::Skip`]. The bits of an integer are checked against
+    /// `max_integer_bits` by the step that yields it. The outcome is always
+    /// [`Settled::Value`]; the state is left for a planned stage whose predicate
+    /// may be undecided.
+    ///
+    /// ```
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::number::Integer;
+    /// use kalyx::value::{IteratorStep, IteratorValue};
+    /// use kalyx::{Context, Limits, Settled};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let (start, step) = (Integer::from(4_u64), Integer::from(1_u64));
+    /// let count = IteratorValue::counter(start, step, &mut context)?;
+    /// let Settled::Value(advance) = count.step(&mut context)? else {
+    ///     return Ok(());
+    /// };
+    /// let IteratorStep::Yield(four) = &advance.outcome else {
+    ///     panic!("a count never ends");
+    /// };
+    /// assert_eq!(four.display(&mut context)?, "4");
+    /// let Settled::Value(advance) = advance.next.step(&mut context)? else {
+    ///     return Ok(());
+    /// };
+    /// assert!(matches!(&advance.outcome, IteratorStep::Yield(_)));
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when the iterator and what the step makes do not fit
+    /// beside what the context retains, naming `max_nodes` or
+    /// `max_storage_bytes`, or naming `max_integer_bits`, `max_depth` or
+    /// `max_work`; `Cancelled` or `DeadlineExceeded` on interruption.
+    pub fn step(&self, context: &mut Context) -> Result<Settled<IteratorAdvance>> {
+        let mark = context.mark();
+        let result = driver::step(self, context);
+        context.restore(mark);
+        result.map(Settled::Value)
+    }
+
+    /// The list of all elements, in their order.
+    ///
+    /// The forecast is checked before the first step and without a charge, so an
+    /// iterator that never ends is refused at once. Every element is then
+    /// admitted beside the iterator and the elements before it. As for
+    /// [`step`](Self::step), the outcome is always [`Settled::Value`].
+    ///
+    /// # Errors
+    ///
+    /// As [`step`](Self::step), and `ResourceLimit` naming `max_nodes` for an
+    /// iterator that never ends.
+    pub fn materialize(&self, context: &mut Context) -> Result<Settled<Value>> {
+        self.preflight(context)?;
+        let mark = context.mark();
+        let result = driver::collect(self, context);
+        context.restore(mark);
+        result.map(Settled::Value)
+    }
+
     /// Refuses to materialize an iterator whose list of elements cannot fit
     /// under the limits, before any element is computed; charges and changes
     /// nothing. The list costs at least its own node and bytes and one node for
@@ -371,10 +446,6 @@ impl IteratorValue {
     ///
     /// `ResourceLimit` naming `max_nodes`, also for an iterator that never
     /// ends, or else `max_storage_bytes`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the materialization of iterators asks it first")
-    )]
     fn preflight(&self, context: &Context) -> Result<()> {
         let elements = match self.forecast() {
             IteratorForecast::Exact(count) => count.magnitude_u64(),
@@ -535,8 +606,13 @@ fn enumeration_cost(width: usize, sources: &[Value], context: &mut Context) -> R
 
 /// The number of elements of the list `value`.
 fn list_length(value: &Value) -> Result<usize> {
+    Ok(list_of(value)?.len())
+}
+
+/// The list that `value` is.
+fn list_of(value: &Value) -> Result<&List> {
     match value.as_list() {
-        Some(list) => Ok(list.len()),
+        Some(list) => Ok(list),
         None => Err(Error::new(
             FaultKind::Unsupported,
             None,

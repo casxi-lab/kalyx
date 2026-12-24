@@ -2497,7 +2497,7 @@ fn parse_property_operand(
 
 /// Reads an optional number role operand at `role_index`, returning `None`
 /// when omitted or `Fault(UnknownSymbol)` at the entry's operand index when
-/// the parsed term holds a symbol.
+/// the parsed term is not a number, as [`extract_number`] states.
 fn read_optional_number(
     name: &'static str,
     table: &Table<'_>,
@@ -2526,7 +2526,7 @@ fn read_optional_number(
 
 /// Reads a required number role operand at `role_index`, returning
 /// `Fault(UnknownSymbol)` at the entry's operand index when the parsed term
-/// holds a symbol.
+/// is not a number, as [`extract_number`] states.
 fn read_required_number(
     name: &'static str,
     table: &Table<'_>,
@@ -2553,7 +2553,9 @@ fn read_required_number(
 }
 
 /// Extracts a rational number from a parsed `Term`, reporting
-/// `Fault(UnknownSymbol)` with the operand's cause frame if it holds a symbol.
+/// `Fault(UnknownSymbol)` with the operand's cause frame if the term is not a
+/// number: if it holds a symbol, or is a closed term that does not reduce to a
+/// number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
 pub(super) fn extract_number(name: &'static str, index: u64, term: &Term) -> Result<Rational> {
     match term.as_number() {
         Some(number) => Ok(number.clone()),

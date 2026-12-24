@@ -183,6 +183,12 @@ evaluates `c` first:
     condition $C_c \land c \land C_a$.
   - `piecewise(c, undefined, b)` builds `b` strictly and yields `b` with
     condition $C_c \land \lnot c \land C_b$.
+  - The conjunction keeps a repeated operand once but does not recognize a
+    condition and its negation, so contradictory conditions stay:
+    `piecewise(x > 0, piecewise(x > 0, undefined, y), undefined)` yields `y`
+    with the condition `and(x > 0, not(x > 0))`. A condition that an operation
+    reduces to `false` later, for example by its scope or by a binding, fails
+    with `FaultKind::OutsideDomain` without a span.
   - Evaluating `undefined` in any other position fails with
     `FaultKind::OutsideDomain` at the `undefined` span.
 - When `c` is undecided and neither branch is `undefined`, both branches are
@@ -215,7 +221,9 @@ evaluates `c` first:
 - If an erased `undefined` branch occurred inside the operand of a formal
   `derivative` ($n \ge 1$), the target of `substitute`, or the operand of
   `defined`, building fails with `FaultKind::OutsideDomain` rather than
-  silently discarding the branch guard.
+  silently discarding the branch guard. A branch erased in an operand of an
+  `and` that reduces to `false`, or of an `or` that reduces to `true`, does not
+  count.
 - Equal-branch `piecewise` collapse is deferred inside opaque formal operands
   (the operand of `derivative`, the target of `substitute`, and the operand of
   `defined`) so $D_c$ is not silently erased when the enclosing node keeps only

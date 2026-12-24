@@ -47,18 +47,20 @@ every kind can be held in a `Value`, inside a collection too. The values of
 (`src/value/collection/literal.rs`), the second stage of
 `kalyx::syntax::parse_literal`, are implemented at tier A1.
 [Iterators](#iterators) (`src/value/collection/iteration.rs` with
+`src/value/collection/iteration/driver.rs`,
 `src/value/collection/iteration/enumeration.rs` and
-`src/value/collection/iteration/graph.rs`) are implemented as values at tier
-A1: the stages without a function with their checked constructors, their
-forecasts, storage costs, equalities, release and
-[display](#display-of-iterators). No operation yields the elements of an
-iterator yet. Those operations, the iterators over user functions, and the wire
-encoding of collection values and iterators remain planned for release 0.3.
-Existing `Answer` variants (23 release 0.1--0.2 variants plus 4 numerical
-variants) and `Outcome` accessors in the
-[command entry](../command/contract.md) remain unchanged. The requirement IDs
-`COL-R01` through `COL-R20` are carried from the reference collection contract
-at
+`src/value/collection/iteration/graph.rs`) are implemented at tier A1: the
+stages without a function with their checked constructors, their forecasts,
+storage costs, equalities, release and [display](#display-of-iterators), and
+the [steps and the list of all elements](#steps-and-materialization). The
+iterators over user functions and the wire encoding of collection values and
+iterators remain planned for release 0.3.
+The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
+the earlier `Outcome` accessors in the
+[command entry](../command/contract.md) are unchanged; `Answer::List`, the
+answer of `session-vars`, holds a `Value` of the kind `list`. The requirement
+IDs `COL-R01` through `COL-R20` are carried from the reference collection
+contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
 
@@ -145,8 +147,8 @@ and are never renumbered or reused.
   a reserved slot in release 0.3 fails with `FaultKind::Unsupported`, while
   unassigned wire tags fail `resolve_constructible_tag` with
   `FaultKind::InvalidEncoding`.
-- **Unchanged command surface.** `kalyx::command::Answer` (23 variants) and the
-  existing `Outcome` accessors are not altered by the value-model skeleton.
+- **Unchanged command surface.** `kalyx::command::Answer` and the existing
+  `Outcome` accessors are not altered by the value-model skeleton.
 
 ### Heterogeneous polynomial erasure (`ErasedPolynomial`)
 
@@ -166,10 +168,10 @@ and are never renumbered or reused.
 - **Container mixing and parent checking.** Collections such as `list`,
   `tuple`, `record`, and `map` may hold `ErasedPolynomial` values over
   different base rings side by side and downcast them accurately to their
-  concrete `(PolynomialRing<K>, Polynomial<K>)`. Binary polynomial operations
-  on two `ErasedPolynomial` values from different variants or with unequal
-  parent rings (`same_parent == false`) fail with
-  `FaultKind::VariableMismatch`.
+  concrete `(PolynomialRing<K>, Polynomial<K>)`. For two `ErasedPolynomial`
+  values from different variants or with unequal parent rings
+  (`same_parent == false`), `add`, `subtract` and `multiply` fail with
+  `FaultKind::VariableMismatch`, and `equals` returns `false`.
 - **Storage cost of `ErasedPolynomial` (`0x4E`) versus bare
   `PolynomialRing::storage`.** An `ErasedPolynomial` value carries its parent
   ring and variable name on the wire (`0x4E`), so `ErasedPolynomial::storage`
@@ -300,14 +302,27 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
   [values of literals](../syntax/contract.md#the-values-of-literals) state.
   The depth of a value that a literal gives is therefore at most the
   `max_depth` under which it was read.
+- **Check of the levels of a value.** A crate-internal check, `check_depth` in
+  `src/value/collection/iteration/graph.rs`, counts the containers and the
+  iterator stages with an explicit worklist: the sides of a `zip` and the
+  element that waits in it, the sources of an enumeration and the value of any
+  other stage are one level below their stage. It counts no level for a string
+  or an atom, so the depth of a term inside a value is not a part of its count.
+  The check charges one unit for every step and ends at the first level beyond
+  the limit (`a_value_of_exactly_max_depth_levels_is_admitted` and
+  `one_level_beyond_max_depth_is_refused` in
+  `src/value/collection/iteration/tests.rs`). The encoder does not call it yet.
 - **Runtime exemption bounded by storage and work.** Runtime construction and
   traversal (collection operations, repeated nested bindings, `zip`/`map`/
   `filter` iterator chains, stepping, materialization, and `Drop`, `Clone`,
-  `PartialEq`, `Eq`, `Debug`, and `Display`) do not enforce `max_depth`. They
-  are bounded instead by `max_nodes`, `max_storage_bytes`, and `max_work`:
-  `Value::from_list` around a value of the depth 128 succeeds under default
-  limits, since a value holds its cost and not its depth, and no traversal of
-  it needs native stack.
+  `PartialEq`, `Eq`, `Debug`, and `Display`) do not enforce `max_depth` on the
+  values that they build or read. They are bounded instead by `max_nodes`,
+  `max_storage_bytes`, and `max_work`: `Value::from_list` around a value of the
+  depth 128 succeeds under default limits, since a value holds its cost and not
+  its depth, and no traversal of it needs native stack. The constructor of an
+  atom keeps its own check: an integer that a range or a count yields is a term
+  of depth 1, which `Term::number` compares with `max_depth`
+  (`one_level_beyond_max_depth_is_refused`).
 - **Constant native stack.** Every runtime traversal and destructor uses an
   explicit heap stack so native call-stack usage is constant with respect to
   nesting depth. On a 2 MiB debug thread stack, an 8,191-deep nested list under
@@ -366,9 +381,9 @@ implemented.
 | `collection/iteration/mod.rs` | 620 | `cannot materialize a never-finishing iterator` | `Nodes` | the check of a forecast (implemented) |
 | `collection/iteration/mod.rs` | 629, 644 | `iterator prediction nodes` | `Nodes` | the check of a forecast (implemented) |
 | `collection/iteration/mod.rs` | 652 | `iterator prediction bytes` | `StorageBytes` | the check of a forecast (implemented) |
-| `collection/iteration/mod.rs` | 893 | `iterator element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 893 | `iterator element cost` | `Nodes` or `StorageBytes` | the cost of an element of a list in a step (implemented) |
 | `collection/iteration/mod.rs` | 975, 978, 994 | `enumeration metadata` | `Nodes` or `StorageBytes` | the lengths and the sources of an enumeration in its constructor (implemented) |
-| `collection/iteration/mod.rs` | 1046 | `enumeration element cost` | `Nodes` or `StorageBytes` | controlled iteration, 0.3 |
+| `collection/iteration/mod.rs` | 1046 | `enumeration element cost` | `Nodes` or `StorageBytes` | the cost of the elements that a step of an enumeration chooses (implemented) |
 | `collection/iteration/graph.rs` | 126, 164 | `array cost` | `Nodes` or `StorageBytes` | arrays, 0.5 |
 | `collection/iteration/graph.rs` | 221 | `iterator key cost` | `StorageBytes` | the cost of the keys in the collection core (implemented) |
 | `collection/iteration/graph.rs` | 268 | `iterator number bytes` | `StorageBytes` | the integers of a range or a counter in its constructor (implemented) |
@@ -457,8 +472,9 @@ implemented.
 #### Constructors and accessors
 
 These are all the public functions that make a collection value or a key and
-all that read one, beside the [operations](#operations) on values and
-[`parse_literal`](../syntax/contract.md#the-values-of-literals). Every
+all that read one, beside the [operations](#operations) on values, the
+[steps and the list of all elements](#steps-and-materialization) of iterators
+and [`parse_literal`](../syntax/contract.md#the-values-of-literals). Every
 function that takes a context can also fail with
 `ResourceLimit` naming `max_work`, with `Cancelled` and with
 `DeadlineExceeded`, and every one that makes or copies a value with
@@ -660,10 +676,10 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
 
 An iterator, `IteratorValue`, is a state from which a sequence of values
 follows, one element after another. Its value has the kind `iterator` and is an
-atom of the collection values that hold it. No operation yields its elements
-yet: the operations that make a step and that collect the elements in a list
-are planned for release 0.3, and so are the stages `map` and `filter` over
-[user functions](../program/contract.md).
+atom of the collection values that hold it. The operations that make a step and
+that collect the elements in a list are
+[below](#steps-and-materialization). The stages `map` and `filter` over
+[user functions](../program/contract.md) are planned for release 0.3.
 
 - **Stages.** An iterator holds one of six root stages: a range, a count
   without end, one value again and again, a list, a `zip` of two iterators, or
@@ -675,14 +691,18 @@ are planned for release 0.3, and so are the stages `map` and `filter` over
   `FaultKind::InvalidInterval`. The positions of a list and of an enumeration
   count from zero. An enumeration chooses positions and not values, so equal
   elements at two positions are two choices, and it yields its choices in the
-  lexicographic order of their positions: the last position moves first. The
-  constructors state these rules only in their documentation, so they do not
-  follow
+  lexicographic order of their positions: the last position moves first. A step
+  of a `zip` asks one side only, first the left one and then the right one. The
+  constructors and the step state these rules only in their documentation, so
+  they do not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions).
-- **Sharing.** Every stage is a node behind a reference count and never changes.
-  A copy of an iterator shares its root, and a `zip` shares the stages of its two
-  sides. The storage cost and every charge count a shared part once for each
-  holder, as if it were a copy.
+- **Sharing.** Every stage is a node behind a reference count. A copy of an
+  iterator shares its root, and a `zip` shares the stages of its two sides. A
+  step and the collection of the elements move only the nodes that they hold
+  alone in place; a node with another holder never changes, and a changed copy of
+  it shares its parts. The storage cost and every charge count a shared part once
+  for each holder, as if it were a copy, and the work of a step does not depend
+  on the holders (`the_work_of_a_step_does_not_depend_on_other_holders`).
 - **Construction order.** A constructor checks its arguments, computes the cost
   of its result from the cached costs of its parts, checks the cost by the rules
   of `Context::check_storage` at `LimitScope::Value`, charges it, and only then
@@ -707,8 +727,9 @@ are planned for release 0.3, and so are the stages `map` and `filter` over
   crate-internal check compares these bounds with `max_nodes` and then with
   `max_storage_bytes`, refuses an iterator that never ends with `ResourceLimit`
   naming `max_nodes`, and charges nothing and changes nothing
-  (`the_forecast_is_checked_without_a_charge`). The planned operation that
-  collects the elements calls it before the first step.
+  (`the_forecast_is_checked_without_a_charge`). `IteratorValue::materialize`
+  calls it before the first step and before it observes a cancellation or a
+  deadline (`a_forecast_rejects_before_the_first_step`).
 - **Equality.** Two iterators have equal stored forms when they have the same
   stages in the same states over values of equal stored forms. `Value::equal`
   answers `Truth::True` for them and `Truth::Unknown` for any other two iterators,
@@ -733,16 +754,16 @@ The tables follow the rules of the tables of the
 [collection values](#constructors-and-accessors). Their tests are in
 `src/value/collection/iteration/tests.rs`;
 `constructors_store_the_first_state_with_its_forecast_and_cost` and
-`iterators_are_built_within_their_exact_bounds` cover every constructor of
-`IteratorValue`, the latter with exactly the work, nodes and bytes that it needs
-and with one unit less of each, cancelled at every charge and with an expired
-deadline.
+`iterators_are_built_and_stepped_within_their_exact_bounds` cover every
+constructor of `IteratorValue`, the latter with exactly the work, nodes and bytes
+that it needs and with one unit less of each, cancelled at every charge and with
+an expired deadline.
 
 | Constructor | Result | Fault | Tests |
 | --- | --- | --- | --- |
 | `IteratorValue::range` | the integers from a start in steps, up to but excluding an end | `InvalidInterval` for a step of zero | `ranges_forecast_the_integers_before_their_end`, `zero_steps_and_values_that_are_no_list_are_refused` |
 | `IteratorValue::counter` | the integers from a start in steps, without end | `InvalidInterval` for a step of zero | `zero_steps_and_values_that_are_no_list_are_refused` |
-| `IteratorValue::repeat` | one value, again and again | none | `iterators_are_built_within_their_exact_bounds` |
+| `IteratorValue::repeat` | one value, again and again | none | `iterators_are_built_and_stepped_within_their_exact_bounds` |
 | `IteratorValue::list` | the elements of a list, in their order | `Unsupported` for a value that is no list | `zero_steps_and_values_that_are_no_list_are_refused` |
 | `IteratorValue::zip` | the pairs, as tuples, of the elements of two iterators, up to the end of the first one that ends | none | `a_zip_forecasts_the_side_that_ends_first`, `a_zip_names_the_first_limit_that_its_cost_exceeds` |
 | `IteratorValue::product` | the tuples of one element of each list, and the empty tuple alone for no list | `Unsupported` for a source that is no list | `choices_of_no_positions_are_the_product_without_factors`, `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
@@ -759,16 +780,151 @@ $N$ and $b$ as in the [table above](#work-and-complexity).
 
 | Operation | Work | Test |
 | --- | --- | --- |
-| Constructors of `IteratorValue` | the nodes and bytes of the cost of the result, the arithmetic of the forecast, and a constant number of units for every source and position of an enumeration | `iterators_are_built_within_their_exact_bounds` |
+| Constructors of `IteratorValue` | the nodes and bytes of the cost of the result, the arithmetic of the forecast, and a constant number of units for every source and position of an enumeration | `iterators_are_built_and_stepped_within_their_exact_bounds` |
 | `Value::from_iterator` | one unit | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
 | `Value::equal`, `Value::stored_eq` | $O(N + b)$ for the smaller value | `iterators_are_compared_within_their_exact_bounds` |
 | `Value::display` | the output bytes, and one unit for every length and every position of an enumeration | `iterators_are_displayed_within_their_exact_bounds` |
 
-The other tests of iterators as values are
+The other tests of iterators as values, beside those of the steps, are
 `equal_iterators_compare_by_their_stored_forms`,
 `parts_held_twice_are_released_with_their_last_holder`,
 `iterator_leaf_fallback_matches_independent_pair_classes` and
 `iterator_leaf_fallback_keeps_deep_mixed_captures_on_a_fixed_stack`.
+
+#### Steps and materialization
+
+`IteratorValue::step` makes one step. It answers an `IteratorAdvance` with the
+`outcome` of the step and `next`, the iterator after it.
+`IteratorValue::materialize` steps until the iterator ends and answers the list
+of its elements. Both leave the iterator that they are called on as it is, and
+both are the same loop, `Cursor::poll` in
+`src/value/collection/iteration/driver.rs`. They return `Settled`, whose value is
+the only case that occurs; a state is for the planned `filter` with an undecided
+predicate.
+
+- **Outcomes.** `IteratorStep` is `Yield` with the next element, `Skip` for a
+  step that gives no element although a later one may, or `Done`. A step of a
+  `zip` asks one of its sides. The element of the left side then waits in the
+  stage and the step answers `Skip`; the next step asks the right side and yields
+  the pair as a tuple. A side that is a `zip` can answer `Skip` itself, which the
+  outer one passes on. A `zip` ends when the side that it asks ends, so the
+  elements of a longer right side are not asked for, and one element of a longer
+  left side waits for good
+  (`zip_takes_three_steps_and_ends_with_the_input_it_consults`).
+- **End.** A step that answers `Done` changes nothing: `next` is the iterator
+  that was asked, with its stage, its sources and an element that waits, and
+  every further step answers `Done` again
+  (`finished_iterators_stay_finished_and_keep_their_stage`). An iterator that has
+  ended has the forecast 0 and still costs what it holds.
+- **Integers.** The bits of an integer are checked against `max_integer_bits` by
+  the step that yields it and not by the one before, which stores it
+  (`a_counter_reports_the_integer_limit_only_at_the_step_that_needs_it`). A range
+  stores its end in the place of an integer at or past it, so its state never has
+  more bits than its arguments
+  (`signed_big_ranges_have_exact_remaining_forecasts_and_no_sentinel_overflow`).
+- **Depth.** Neither operation checks the nesting of the iterator or of a result
+  against `max_depth`. Each value that a step makes is checked by its own
+  constructor, and only `Term::number` reads that limit: the step of a range or a
+  count that yields an integer fails when `max_depth` is 0, and the elements of a
+  list are yielded under that limit too, however deep they are
+  (`one_level_beyond_max_depth_is_refused`).
+- **Errors.** Both fail with `ResourceLimit`, `Cancelled` or `DeadlineExceeded`
+  only; `materialize` refuses an iterator that never ends with `ResourceLimit`
+  naming `max_nodes`. A failure gives no part of the result, and it leaves the
+  iterator and `Context::retained()` as they were
+  (`iterators_are_built_and_stepped_within_their_exact_bounds`,
+  `random_requests_end_with_their_value_or_a_listed_error`). The positions of an
+  enumeration are [checked](#canonical-forms-of-iterators-user-functions-and-programs)
+  by every step that moves them.
+- **Storage.** During a step the whole cost of the iterator is reserved, and
+  beside it that of the value on its way up; `materialize` also keeps the cost of
+  the list of the elements so far, which starts at `(1, 8)`, and between two steps
+  that of the iterator
+  (`accumulator_admission_includes_the_live_cursor_before_append`,
+  `existing_iterator_measurement_does_not_recount_frames_but_copy_reserves_pending`).
+  No part is counted twice: what is replaced is given up before what replaces it
+  is checked, and a new value is checked, charged and made before it is reserved,
+  since its constructor checks it beside everything that is reserved
+  (`values_beyond_a_limit_are_refused_before_their_charge`). This holds
+  - for each stage on the path, from the leaf to the root, which gets its new
+    state while the stages above it still have the old one;
+  - for the pair of a `zip`, in the place of the element that waited and of the
+    one from the right side;
+  - for an element that goes into the list, in the place of the element and of the
+    list before it;
+  - and for the list at the end, which `Value::from_list` checks once more after
+    the iterator and the list of the elements are given up.
+
+  An enumeration makes its tuple first and then moves its positions, and the copy
+  on which it moves $w$ of them, `(1, 8w)`, is counted beside both. The range from
+  0 to 2 in steps of 1 costs `(5, 40)`; after its first step it costs `(5, 41)`
+  and the 0 that it yields costs `(1, 4)`, so the step needs `(6, 45)`
+  (`existing_iterator_measurement_does_not_recount_frames_but_copy_reserves_pending`).
+  These limits hold whatever `max_work` allows
+  (`storage_limits_hold_without_a_work_limit`).
+
+The path of a step runs from the root through the side that each `zip` asks to
+the stage that answers. The own cost of a stage is what the
+[cost formulas](#storage-cost-formulas) give for the stage and for the integers in
+it: its node, its forecast, its integers and its positions, without the stages
+and values that it holds. A step adds up these charges, and
+`iterators_are_built_and_stepped_within_their_exact_bounds` states their sums,
+worked out by hand, for seven steps of four iterators and for the lists of six:
+
+| Part | Work |
+| --- | --- |
+| Call of `step` or `materialize` | one unit |
+| Stage on the path | two units, also when the step ends the iterator |
+| Stage on the path, unless the step ends the iterator | the nodes and the bytes of its own cost in the new state |
+| Range | one unit for each comparison with the end, before and after, and one for the next integer |
+| Count | one unit for the next integer |
+| Integer that is yielded | its nodes and bytes, one unit for the term and one for the value |
+| Value that is repeated | its nodes and bytes |
+| Element of a list | as `List::get` |
+| Enumeration that has not ended | one unit for each source, whether or not the stage is shared; the nodes and bytes of the tuple, the walks that compute the costs of the chosen elements and copy them, and `Value::from_tuple`; and the move to the next positions |
+| Forecast of any of these stages that is a number | one unit |
+| Forecast of a `zip` | one unit when an element waits beside a number, one to compare two numbers, and the bytes of the result |
+| Each pair that a `zip` on the path completes | as `Tuple::from_values` and `Value::from_tuple` |
+| List of `materialize` | the nodes and bytes of the empty list; for each element, its nodes and bytes and the steps of its copy; and `Value::from_list` at the end |
+
+The work of one step, for a path of $d$ stages:
+
+| Step | Computed costs of a stage | Work | Test |
+| --- | --- | --- | --- |
+| Any that yields or skips | $d$ | $O(d)$, the bytes of the integers and forecasts in the stages on the path, the value that the leaf yields, and the tuple of every `zip` that completes a pair, with copies of its two parts; one step can complete a pair at every `zip` on the path | `a_step_computes_the_cost_of_the_nodes_on_its_path_only`, `iterators_are_built_and_stepped_within_their_exact_bounds`, `one_step_completes_a_pair_at_every_zip_whose_left_element_waits` |
+| That ends the iterator | 0 | $O(d)$ | `a_step_computes_the_cost_of_the_nodes_on_its_path_only` |
+| Of a list | $d$ | as above, whatever the length of the list | `doubling_the_steps_multiplies_the_cost_calls_by_at_most_two_and_a_half` |
+| Of a product of $m$ sources | $d$ | $O(m)$ more | `iterators_are_built_and_stepped_within_their_exact_bounds` |
+| Of the combinations of $k$ elements | $d$ | $O(k)$ more | `iterators_are_built_and_stepped_within_their_exact_bounds` |
+| Of the permutations of $k$ elements | $d$ | $O(k^3)$ more, whatever the length of the source, since the search for the next positions reads the chosen ones for each candidate at each place | `the_work_of_a_permutation_step_is_cubic_in_its_positions_only` |
+
+The work of `materialize`:
+
+| Part | Work | Test |
+| --- | --- | --- |
+| Check of the forecast | $O(1)$, uncharged | `the_forecast_is_checked_without_a_charge` |
+| Steps | the sum of the steps above; no step computes the cost of a source again or copies a stage beside its path | `doubling_a_list_multiplies_the_cost_calls_of_its_materialization_by_at_most_two_and_a_half` |
+| Result | $O(N + b)$ of the list, whose elements are copied into it once | `iterators_are_built_and_stepped_within_their_exact_bounds` |
+
+A chain of $d$ `zip` stages over leaves that yield values of a bounded cost
+therefore takes $d + 1$ steps and $O(d^2)$ work for one element. Nested through
+the left sides, each of these steps completes at most one pair and takes $O(d)$
+work. Nested through the right sides, the last step completes all $d$ pairs, each
+of which copies the ones inside it, and takes $O(d^2)$ work by itself; with
+counts from 0 as the leaves it takes $10d^2 + 34d + 40$ units, against $20d + 64$
+through the left sides
+(`one_step_completes_a_pair_at_every_zip_whose_left_element_waits`).
+
+A step, a comparison, a copy, the display and the release of 100,000 nested `zip`
+stages, and of 100,000 lists and iterators in turn, run on a native stack of
+256 KiB (`a_hundred_thousand_nested_zips_use_a_fixed_stack`,
+`a_hundred_thousand_alternating_lists_and_iterators_use_a_fixed_stack`); so does
+the list of the elements when the innermost left side is empty.
+
+| Operation | Result | Tests |
+| --- | --- | --- |
+| `IteratorValue::step` | the outcome of one step, and the iterator after it | `positional_enumerations_match_independent_fixed_oracles`, `elements_keep_the_containers_and_keys_that_they_hold`, `cancellation_deadline_and_stricter_receiving_limits_cover_retained_inputs` |
+| `IteratorValue::materialize` | the list of all elements, in their order | the same, and `huge_natural_choice_counts_are_empty_instead_of_word_conversion_errors` |
 
 #### Display of iterators
 
@@ -881,7 +1037,9 @@ release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
 the 4 reserved non-constructible slots in `RESERVED_SLOTS` (53 slots total). The
 input syntax of the five collection kinds in the table below is read by
 [`parse_literal`](../syntax/contract.md#collection-and-string-literals); no
-command reads it yet.
+command reads it yet, so the only collection value that a request gives is the
+`list` of `text` that `session-vars` returns, and every other one is built
+through the library.
 
 ### Existing kinds from releases 0.1 and 0.2 (37 kinds, tags `0x00..=0x24`)
 
@@ -929,9 +1087,9 @@ command reads it yet.
 
 | No. | Kind name | Component area | Wire tag | Input syntax | Canonical display summary |
 | --- | --- | --- | --- | --- | --- |
-| 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification (`bits=<n>` and rounding/guard parameters) |
-| 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `<mid> +/- <rad>` in field 9 of 9-field `answer` lines |
-| 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6, read back by the display grammar) with display-only trailing decimal summary `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` in field 9 of 9-field `answer` lines |
+| 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification `bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>` |
+| 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6 of an `answer` line, field 7 of a `committed` line, read back by the display grammar) with display-only trailing decimal summary `<mid> +/- <rad>` in field 9 of 9-field `answer` lines and in field 10 of 10-field `committed` lines |
+| 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6 of an `answer` line, field 7 of a `committed` line, read back by the display grammar) with display-only trailing decimal summary `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` in field 9 of 9-field `answer` lines and in field 10 of 10-field `committed` lines |
 | 41 | `rounded-real` | Numerical evaluation | `0x43` | No (`round` command) | Deterministic ASCII rounded value with explicit rounding mode and precision metadata |
 | 42 | `text` | Collection values | `0x44` | Yes (`"..."`) | Double-quoted UTF-8 string escaping `"`, `\`, and control characters |
 | 43 | `list` | Collection values | `0x45` | Yes | Unambiguous list display traversed with an explicit stack |
@@ -961,10 +1119,11 @@ Every public type, constant, and function of the implemented value-model core
 (`src/value.rs`, `src/value/kind.rs`, `src/value/atom.rs`,
 `src/value/polynomial.rs`, and `src/value/binary64.rs`) and of the collection
 values and iterators (`src/value/collection.rs`,
-`src/value/collection/key.rs`, `src/value/collection/operation.rs` and
-`src/value/collection/iteration.rs`) maps to the
-formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
-`Truth.lean`, `Collections.lean`, `TreeText.lean`, and `Cost.lean`) as follows:
+`src/value/collection/key.rs`, `src/value/collection/operation.rs`,
+`src/value/collection/iteration.rs` and
+`src/value/collection/iteration/driver.rs`) maps to the formal specification in
+`verification/Kalyx/Spec/Value/` (`Kinds.lean`, `Truth.lean`,
+`Collections.lean`, `TreeText.lean`, and `Cost.lean`) as follows:
 
 | Rust item (`src/value*`) | Formal specification counterpart (`verification/Kalyx/Spec/Value/`) | Notes |
 | --- | --- | --- |
@@ -982,6 +1141,8 @@ formal specification in `verification/Kalyx/Spec/Value/` (`Kinds.lean`,
 | `Record` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `recordOfEntries`, `isIdentifier`, `RecordFieldsWF`, `field` | Entries in any order; keys that are no identifiers or repeat fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
 | `Map` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `mapOfEntries`, `MapEntriesWF`, `lookup` | Entries in any order; repeated keys fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
 | `IteratorValue` (`range`, `counter`, `repeat`, `list`, `zip`, `product`, `permutations`, `combinations`, `forecast`, `StorageCost`), `IteratorForecast` | No counterpart in `Spec/Value/`; the encoding specifies the stages and their forecasts and costs (`verification/Kalyx/Spec/Encoding/Stages.lean`: `Stage`, `Forecast`, `stageCost`) | The [iterators](#iterators) without a function; a step of zero fails with `FaultKind::InvalidInterval`, a source that is no list with `FaultKind::Unsupported`. |
+| `IteratorValue::step`, `IteratorAdvance`, `IteratorStep` | No counterpart in `Spec/Value/`; the encoding specifies what a step gives (`verification/Kalyx/Spec/Encoding/Stepping.lean`: `Stage.advance`, `StepOutcome`) | One [step](#steps-and-materialization) without a change to the iterator; the specification says nothing of its cost and its limits. |
+| `IteratorValue::materialize` | No counterpart in `Spec/Value/`; `verification/Kalyx/Spec/Encoding/Stepping.lean`: `Stage.outcomes` | The list of the values that the steps yield, after the check of the forecast. |
 | `MapKey`, `MapKey::from_truth` | `Truth.lean`: `MapKey`, `MapKey.cmp`, `MapKey.ofTruth`; `Cost.lean`: `Costing.mapKeyBytes` | `Ord` is the total order of the keys; `Truth::Unknown` fails with `FaultKind::Unsupported`. |
 | `Value::equal` | `Collections.lean`: `equal`; `Truth.lean`: `Truth.equal` | Charged user-level three-valued equality without `Rc::ptr_eq` shortcuts; distinct kinds return `Truth::False`, and terms that are not both numbers and iterators return `Truth::True` or `Truth::Unknown`. |
 | `Value::stored_eq` | `Collections.lean`: `storedEq`; `Truth.lean`: `Truth.storedEq` | Charged total two-valued stored-form equality (`Truth::Unknown` equals `Truth::Unknown`). |
@@ -1150,7 +1311,7 @@ lists the line numbers of every group.
 | Data: the variants `Column` and `DataTable`, their trees and the module of data operations | 22 | 23 | release 0.6 |
 | Conversions of specialized results | 1 | 0 | release 0.6 |
 | Environment: the cost pair and the four budgets of a value | 14 | 9 | `Storage` and `Context::check_storage` (implemented) |
-| Environment: the cost of a binding, and the error of an unbound name | 4 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
+| Environment: the cost of a binding, and the error of an unbound name | 4 | 0 | the [session environment](../session/contract.md) (implemented) and the collection commands, 0.3 |
 | User functions: the variant `Callable` and the comparison of functions and captures; one of the lines also imports the binding of the environment | 21 | 0 | [user functions and programs](../program/contract.md), 0.3 |
 | Iteration: the variant `Iterator` and the module of iterators | 8 | 0 | the [iterators](#iterators) (implemented) |
 | Collection operations | 3 | 0 | the [operations](#operations) (implemented) |
@@ -1170,7 +1331,7 @@ lists the lines.
 | Operands by value, name or literal text, and the enumeration of the operations | 113 | 0 | the collection commands, 0.3 |
 | Positions as exact numbers and their messages | 11 | 0 | the collection commands, 0.3; the operations take `usize` |
 | Evaluation of the text of a position | 4 | 0 | the collection commands, 0.3 |
-| The environment and its bindings | 9 | 0 | the [session environment](../session/contract.md) and the collection commands, 0.3 |
+| The environment and its bindings | 9 | 0 | the [session environment](../session/contract.md) (implemented) and the collection commands, 0.3 |
 | The cost pair of an operand | 6 | 0 | `Storage` and the cached cost of a value (implemented) |
 | Construction from operands | 29 | 0 | the checked constructors above (implemented) |
 | Reading of literal text | 2 | 0 | the [literals](../syntax/contract.md#the-values-of-literals) of collection values (implemented) |
@@ -1180,6 +1341,26 @@ lists the lines.
 | Conversions between arrays and matrices | 6 | 0 | release 0.5 |
 | Typed columns and data tables | 2 | 4 | release 0.6 |
 | Conversions of specialized results | 5 | 0 | release 0.6 |
+
+The modules
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/mod.rs`
+and
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/graph.rs`
+name such parts on 223 and 177 lines, each in one group below, and
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/enumeration.rs`
+names none. The 252 lines of
+`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/operation.rs`,
+which take the operands of the commands of iterators by name, are not taken over
+at all and go to the collection commands of release 0.3. The
+[porting record](../../../PORTING.md#lines-cut-from-the-reference-iteration-modules)
+lists the lines.
+
+| Cut references | Lines in `iteration/mod.rs` | Lines in `graph.rs` | Goes to |
+| --- | --- | --- | --- |
+| User functions: the stages `Map` and `Filter`, the pending call and the captures | 221 | 141 | [user functions and programs](../program/contract.md), 0.3 |
+| Operands by name: the module `operation` and its export | 2 | 0 | the collection commands, 0.3 |
+| Arrays | 0 | 31 | release 0.5 |
+| Data: columns and data tables | 0 | 5 | release 0.6 |
 
 ## Requirements disposition (`COL-R01` through `COL-R20`)
 
@@ -1198,11 +1379,11 @@ is accounted for below without renumbering or reuse.
 | `COL-R07` | Arrays and matrices | Deferred (release 0.5) | Multidimensional arrays and matrix-array conversion are not implemented in release 0.3. |
 | `COL-R08` | Exact logical storage costs | Active (adapted) | Exact `(nodes, bytes)` `Storage` cached in $O(1)$ per `Value`. Array and typed-table cost formulas deferred to 0.5 and 0.6. |
 | `COL-R09` | Check before allocating | Active (adapted) | Checks precomputed result `Storage` via `Context::check_storage` against the unified 9-field `Limits` (`max_nodes`, `max_storage_bytes`) including open frames and reserved temporaries. |
-| `COL-R10` | Atomic assignment | Active (session layer, planned) | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. |
+| `COL-R10` | Atomic assignment | Active | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. Implemented by the [session environment](../session/contract.md#execution-versioning-and-atomic-commit). |
 | `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The planned proof of the tree and text core covers the charges of the copy and equality traversals, for `COL-R01` and for this requirement. |
 | `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
-| `COL-R13` | Iterators and generators | Active (adapted, planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; the constructors of all but `Map` and `Filter` are implemented, and the steps are planned. Clears the earlier deviation: iterators have a canonical wire encoding. |
-| `COL-R14` | Materialization with a prediction | Active (planned) | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. The [check](#iterators) is implemented, and the materialization that calls it is planned. Forecast is derived and recomputed on wire decode. |
+| `COL-R13` | Iterators and generators | Active (adapted; `Map` and `Filter` planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; all but `Map` and `Filter` are [implemented](#iterators) with their [steps](#steps-and-materialization). Clears the earlier deviation: iterators have a canonical wire encoding. |
+| `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. The [check](#iterators) and the [materialization](#steps-and-materialization) that calls it are implemented. Forecast is derived and recomputed on wire decode. |
 | `COL-R15` | Explicit specialized conversion | Deferred (release 0.6) | The conversion of a finite indexed field of a specialized answer to a `list` in member order (with two-index rows as `tuple` elements) is planned for release 0.6, with typed columns and data tables. |
 | `COL-R16` | Typed column classes | Deferred (release 0.6) | Typed column values are planned for release 0.6. |
 | `COL-R17` | Independent missingness and access | Deferred (release 0.6) | Packed LSB-first missingness bitmaps and missing-aware cell access are planned for release 0.6. |
@@ -1315,33 +1496,49 @@ The value-model test suites (`src/value/tests.rs`,
      and `resources::wide_keyed_containers_are_cancelled_at_every_charge`,
      cancel the long constructions at every charge too; a default run leaves
      them out because their work is quadratic.
-   - The same for the constructors, the comparison and the display of
-     [iterators](#iterators), cancelled at every charge
-     (`iterators_are_built_within_their_exact_bounds`,
+   - The same for the constructors, the steps, the lists of the elements, the
+     comparison and the display of [iterators](#iterators), cancelled at every
+     charge
+     (`iterators_are_built_and_stepped_within_their_exact_bounds`,
      `iterators_are_compared_within_their_exact_bounds` and
      `iterators_are_displayed_within_their_exact_bounds`), and every amount of
      work up to the one needed for the count, the first positions and the next
      positions of enumerations
      (`every_budget_prefix_preserves_errors_work_and_borrowed_positions`). The
-     amount needed is stated in all four tests and not read from the run.
+     amount needed is stated in all four tests and not read from the run, and so
+     is the storage that a step or a list of elements needs.
+   - Every step of 256 seeded random iterators compared with a plain model, and
+     their requests under random limits and cancellations
+     (`src/value/collection/iteration/tests.rs::random_requests_end_with_their_value_or_a_listed_error`).
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
-     the five collection kinds.
+     the five collection kinds and three for iterators: the steps, copies,
+     comparisons, lists and displays of one iterator of each constructor; a step,
+     a copy, a comparison of the stored forms and the display of 1,000 nested
+     `zip` stages, and of lists and iterators in turn at 1,000 levels; and lists
+     that fail on the way.
    - Construction, copies, comparisons, operations, display and release of
      lists nested 8,191 and 100,000 deep, and reads of such lists as the field
      of a record and the entry of a map, on a 64 KiB stack.
    - Construction, comparison and release of iterators nested 5,000 deep,
      through the sides of `zip`, through values that repeat iterators and
      through lists, on a 256 KiB stack.
+   - Construction, a step, comparison, copies, display and release of iterators
+     nested 100,000 deep, through the left sides of `zip` and through lists and
+     repeated values in turn, on a 256 KiB stack.
    - The values of [literals](../syntax/contract.md#the-values-of-literals):
      equal to those of the constructors, with the same cost, exact and
      exact-minus-1 budgets, cancellation at every charge point, deadlines, and
      literals nested 100,000 deep on a 2 MiB stack.
    - `max_depth` at parse and encode boundaries only, with literals of exactly
      `max_depth` and one more
-     (`the_containers_and_the_term_inside_share_max_depth`), and 2 MiB debug
-     stack tests for 100,000-deep iterator chains (when the steps of iterators
-     land).
+     (`the_containers_and_the_term_inside_share_max_depth`); the check of the
+     levels of a value has a test at its limit and one a level beyond it. The
+     constructors of iterators and the steps do not check the depth of an
+     iterator; the values that a step makes are checked by their own
+     constructors, so with a limit of 0 the integer of a range or a count is
+     refused and an element of a list is not
+     (`one_level_beyond_max_depth_is_refused`).
 5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
    integer-formatted output for `+0.0`, `-0.0`, normal, and subnormal values,
    bit-pattern equality distinguishing `+0.0` from `-0.0`, rejection of NaN and
@@ -1383,6 +1580,7 @@ src/value/polynomial.rs
   `Box<dyn AtomPayload>` and `core::any::{Any, TypeId}` downcasting, which the
   pinned Charon and Aeneas extraction pipeline does not translate.
 - `src/value/collection/iteration.rs`,
+  `src/value/collection/iteration/driver.rs`,
   `src/value/collection/iteration/enumeration.rs` and
   `src/value/collection/iteration/graph.rs` are not in the block either:
   controlled iteration is at tier A1, and no proof target is planned for it.
@@ -1400,10 +1598,11 @@ src/value/polynomial.rs
   `take_children` uses `std::mem::replace`, of which the library of the proof
   tools has a model, in place of `std::mem::take`, of which it has none, and
   carries `#[expect(clippy::mem_replace_with_default, ..)]` with that reason.
-  The function `check_items`, which
-  only the planned session environment will call, carries
-  `#[cfg_attr(not(test), expect(dead_code, ..))]` with its reason, which
-  changes a lint and not the code: the function is the same in every build.
+  The function `check_items`, which only the tests call, because a session
+  [never checks again](../session/contract.md#complexity) the values that it
+  holds, carries `#[cfg_attr(not(test), expect(dead_code, ..))]` with its
+  reason, which changes a lint and not the code: the function is the same in
+  every build.
 
 The target `collection-tree-text` is planned: its statements and source mutants
 are registered, and no function of the collection values is proved yet. Which

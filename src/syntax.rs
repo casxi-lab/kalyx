@@ -20,6 +20,11 @@
 //! [`parse_literal`] reads a truth value, a string, a list, a tuple, a record,
 //! a map or an expression into a [`Value`].
 //!
+//! The parser also reads the definition of a user function, a program, a call
+//! of a user function, and an expression that calls user functions, whose names
+//! and arities a [`UserCallTable`] gives. Their syntax trees have no entry
+//! point yet.
+//!
 //! Reading and building are two separate stages: the parser first reads the
 //! whole input into a private syntax tree, set tree, field/element tree, or
 //! fact list, with an explicit stack and without evaluating anything, so every
@@ -96,16 +101,26 @@
 
 mod build;
 pub(crate) use build::{SyntaxElement, SyntaxTerms, build_complex_root, build_real_root};
+mod calls;
+pub use calls::UserCallTable;
+pub(crate) mod commands;
+#[cfg(test)]
+mod keyword_tests;
 mod lexer;
 #[cfg(test)]
 mod literal_tests;
 mod parser;
+#[cfg(test)]
+mod program_tests;
 mod string;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tree;
 
 pub(crate) use tree::SyntaxTree;
+
+use parser::SyntaxProgramStep;
+use tree::program::SyntaxProgramTree;
 
 use crate::assumptions::Assumptions;
 use crate::coefficient::NumberField;
@@ -145,8 +160,12 @@ use crate::{Context, Result};
 /// - `Fault(Unsupported)` for a reserved name (`pi`, `i`, `undefined`) in a
 ///   symbol-name slot (`derivative` variable or `substitute` binding name);
 /// - `Fault(OutsideDomain)` when `undefined` is evaluated, for an exact
-///   argument outside a function's domain, or for a non-integer or negative
-///   `derivative` order;
+///   argument outside a function's domain, for a non-integer or negative
+///   `derivative` order, and for `root` or `croot` when the first argument is
+///   no polynomial of positive degree with rational coefficients or the index
+///   is not that of a root;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of `root` or
+///   `croot` has more than one free symbol, whether it is a polynomial or not;
 /// - `Fault(NonIntegerExponent)` for an exponent that is not an integer
 ///   constant, and `Fault(DivisionByZero)` for a division by zero or a
 ///   negative power of zero;
@@ -197,7 +216,8 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 /// `source` is read in the `scope_input` grammar of `docs/semantics.md`: one
 /// or more comma-separated facts `identifier: property`, where each property
 /// is one of the nine mathematical property names of [`crate::assumptions::Property`].
-/// Only this grammar and that of [`parse_literal`] have `:`.
+/// Of the public functions of this module, only this one and
+/// [`parse_literal`] read a `:`.
 ///
 /// # Errors
 ///
@@ -239,7 +259,8 @@ pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions> {
 /// - `Fault(InvalidInterval)` when a finite interval has `lower > upper`,
 ///   carrying the byte span of that interval call;
 /// - `Fault(UnknownSymbol)` when an endpoint expression contains an unbound
-///   symbol;
+///   symbol, or when the term of the first argument of a `root` or `croot` in
+///   it has more than one free symbol;
 /// - `Fault(OutsideDomain)`, `Fault(NonIntegerExponent)`, and
 ///   `Fault(DivisionByZero)` from building or evaluating an endpoint
 ///   expression;
@@ -275,6 +296,8 @@ fn parse_real_set_inner(source: &str, context: &mut Context) -> Result<RealSet> 
 ///   than `field`, arity mismatches, trailing commas, and trailing tokens;
 /// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p` or
 ///   `k`;
+/// - `Fault(UnknownSymbol)` when the term of the first argument of a `root` or
+///   `croot` in `p` or `k` has more than one free symbol;
 /// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
 /// - `Fault(OutsideDomain)` when `p` is constant, multivariate, reducible, or
 ///   has repeated factors, or when `k` is not a non-negative integer below
@@ -320,7 +343,8 @@ fn parse_number_field_inner(source: &str, context: &mut Context) -> Result<Numbe
 /// - `Fault(Unsupported)` for a reserved name in a symbol-name slot of `p`,
 ///   `k`, or `e`;
 /// - `Fault(UnknownSymbol)` when the canonical term of `e` contains any free
-///   symbol other than `a`;
+///   symbol other than `a`, or when the term of the first argument of a `root`
+///   or `croot` in `p`, `k` or `e` has more than one free symbol;
 /// - `Fault(NotPolynomial)` when `p` is not a univariate rational polynomial;
 /// - `Fault(OutsideDomain)` when `field(p, k)` is outside domain or `e`
 ///   contains a constant (`pi`, `i`), condition, or call;
@@ -418,4 +442,48 @@ fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
 /// Parses `source` under `input` into a postorder syntax tree without building terms.
 pub(crate) fn read_tree(source: &str, context: &mut Context) -> Result<tree::SyntaxTree> {
     parser::read(source, context)
+}
+
+/// Reads `source` under `input`, where it may call the user functions of
+/// `calls`, into a postorder syntax tree without building terms.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_tree_with_calls(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxTree> {
+    parser::read_with_calls(source, calls, context)
+}
+
+/// Reads `source` under `fn_input`, the definition of a user function that may
+/// call the user functions of `calls`, into its syntax tree.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_user_function_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Definition, calls, context)
+}
+
+/// Reads `source` under `program_input`, a program that may call the user
+/// functions of `calls`, into its syntax tree.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_program_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Program, calls, context)
+}
+
+/// Reads `source` under `call_input`, a call form whose arguments may call the
+/// user functions of `calls`, into its syntax tree.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_call_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Call, calls, context)
 }

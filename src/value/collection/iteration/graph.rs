@@ -1,5 +1,6 @@
-//! The two walks over everything that an iterator holds: the equality of two
-//! stored forms, and the release of the last reference.
+//! The three walks over everything that an iterator holds: the equality of two
+//! stored forms, the check of the nesting, and the release of the last
+//! reference.
 //!
 //! An iterator holds values, and a value can be an iterator again or hold
 //! iterators: the value that a stage repeats, the element that waits in a
@@ -8,23 +9,24 @@
 //! through [`Value`] would recurse once for every level. The walks here are
 //! loops over worklists instead.
 //!
-//! The worklist of the equality holds a position in every open container and
-//! not its elements, so its length follows the nesting and not the number of
-//! siblings. The release drops the values of a stage before the iterators in
-//! them, so an entry of its worklist holds a reference to each of these
-//! iterators: the number of entries follows the nesting, but the size of an
-//! entry follows the number of iterators side by side. The loop that finds the
-//! iterators in a value holds positions again.
+//! The worklists of the equality and of the nesting hold a position in every
+//! open container and not its elements, so their length follows the nesting and
+//! not the number of siblings. The release drops the values of a stage before
+//! the iterators in them, so an entry of its worklist holds a reference to each
+//! of these iterators: the number of entries follows the nesting, but the size
+//! of an entry follows the number of iterators side by side. The loop that finds
+//! the iterators in a value holds positions again.
 
 use std::cmp::Ordering;
 use std::rc::Rc;
+use std::slice;
 use std::vec;
 
 use super::super::tree::{self, Tree};
 use super::{Node, Stage};
 use crate::number::Integer;
 use crate::value::Value;
-use crate::{Context, Result};
+use crate::{Context, LimitField, Result};
 
 /// Two parts whose stored forms remain to be compared.
 enum Pair<'a> {
@@ -244,6 +246,127 @@ fn same_positions(left: &[usize], right: &[usize], context: &mut Context) -> Res
     Ok(true)
 }
 
+/// Parts that remain to be visited, with the number of the levels around them.
+enum Visit<'a> {
+    /// A node.
+    Node(&'a Node, u64),
+    /// The elements of a container from a position on.
+    Trees(&'a [Tree<Value>], usize, u64),
+    /// Values side by side from a position on.
+    Values(&'a [Value], usize, u64),
+}
+
+/// The levels of a string, a term or any other value that is neither a
+/// container nor an iterator.
+const LEAF_LEVELS: u64 = 0;
+
+/// Refuses a value of more than `max_depth` levels: every list, tuple, record
+/// and map and every stage of an iterator adds one to what is in it, and any
+/// other value has [`LEAF_LEVELS`]. The sides of a zip and the element that
+/// waits in it, the sources of an enumeration and the value of any other stage
+/// are one level below the stage. Every step charges one unit, and the walk ends
+/// at the first level beyond the limit.
+///
+/// # Errors
+///
+/// `ResourceLimit` naming `max_depth`; otherwise the request failures of the
+/// charge.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the encoder of values will call it first")
+)]
+pub(super) fn check_depth(value: &Value, context: &mut Context) -> Result<()> {
+    let mut work = vec![Visit::Values(slice::from_ref(value), 0, 0)];
+    while let Some(visit) = work.pop() {
+        #[cfg(test)]
+        record_work_peak(work.len() + 1);
+        context.charge(1)?;
+        match visit {
+            Visit::Node(node, around) => {
+                let level = enter(around, 1, context)?;
+                visit_stage(&node.stage, level, &mut work);
+            }
+            Visit::Trees(items, next, level) if next < items.len() => {
+                work.push(Visit::Trees(items, next + 1, level));
+                match &items[next] {
+                    Tree::Atom(value) => visit_value(value, level, &mut work, context)?,
+                    Tree::Text(_) => {
+                        enter(level, LEAF_LEVELS, context)?;
+                    }
+                    Tree::List(children)
+                    | Tree::Tuple(children)
+                    | Tree::Record(_, children)
+                    | Tree::Map(_, children) => {
+                        work.push(Visit::Trees(children, 0, enter(level, 1, context)?));
+                    }
+                }
+            }
+            Visit::Values(values, next, level) if next < values.len() => {
+                work.push(Visit::Values(values, next + 1, level));
+                visit_value(&values[next], level, &mut work, context)?;
+            }
+            Visit::Trees(..) | Visit::Values(..) => {}
+        }
+    }
+    Ok(())
+}
+
+/// The number of levels after `levels` more, checked against `max_depth`.
+fn enter(around: u64, levels: u64, context: &Context) -> Result<u64> {
+    // Exact: the levels of a value in memory fit in a u64.
+    let level = around.saturating_add(levels);
+    context.check(LimitField::Depth, level)?;
+    Ok(level)
+}
+
+/// Pushes the parts of `value` on `work`; `level` counts the levels around it.
+fn visit_value<'a>(
+    value: &'a Value,
+    level: u64,
+    work: &mut Vec<Visit<'a>>,
+    context: &Context,
+) -> Result<()> {
+    let items = if let Some(iterator) = value.as_iterator() {
+        work.push(Visit::Node(&iterator.root, level));
+        return Ok(());
+    } else if let Some(list) = value.as_list() {
+        &list.0
+    } else if let Some(tuple) = value.as_tuple() {
+        &tuple.0
+    } else if let Some(record) = value.as_record() {
+        &record.values
+    } else if let Some(map) = value.as_map() {
+        &map.values
+    } else {
+        enter(level, LEAF_LEVELS, context)?;
+        return Ok(());
+    };
+    work.push(Visit::Trees(items, 0, enter(level, 1, context)?));
+    Ok(())
+}
+
+/// Pushes the nodes and values that `stage` holds on `work`.
+fn visit_stage<'a>(stage: &'a Stage, level: u64, work: &mut Vec<Visit<'a>>) {
+    match stage {
+        Stage::Range { .. } | Stage::Count { .. } => {}
+        Stage::Repeat(value) | Stage::List { source: value, .. } => {
+            work.push(Visit::Values(slice::from_ref(value), 0, level));
+        }
+        Stage::Zip {
+            left,
+            right,
+            pending,
+        } => {
+            work.push(Visit::Node(right, level));
+            work.push(Visit::Node(left, level));
+            if let Some(value) = pending {
+                work.push(Visit::Values(slice::from_ref(value), 0, level));
+            }
+        }
+        Stage::Enumeration { sources, .. } => work.push(Visit::Values(sources, 0, level)),
+    }
+}
+
 /// Drops `stage`, taken from a node without another holder.
 ///
 /// A node whose last reference goes away gives its iterators to the worklist
@@ -346,7 +469,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn record_work_peak(pending: usize) {
+pub(super) fn record_work_peak(pending: usize) {
     WORK_PEAK.with(|peak| {
         if let Some(previous) = peak.get() {
             peak.set(Some(previous.max(pending)));
