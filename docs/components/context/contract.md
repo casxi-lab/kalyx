@@ -738,7 +738,9 @@ read the accounting or give the overrun bound, and the 12 functions that they
 reach: `cancelled`, `reached` and `now` of `Observer`, `Limits::get`,
 `Storage::new`, `saturating_add` and `saturating_sub`, and in `src/error.rs`
 `Error::resource_limit`, `Error::cancelled`, `Error::deadline_exceeded`,
-`LimitExceeded::new` and `LimitExceeded::id`. The statements say of each
+`LimitExceeded::new` and `LimitExceeded::id`. The derived equality of `Storage`,
+which `reserve` uses, is not counted among them; a statement covers it as well.
+The statements say of each
 function that, under the assumptions that they take, it returns normally, so it
 neither panics nor runs forever, and that its result and the context after it
 are those of the specification. For `with_timeout`, `charge_output` and the
@@ -842,10 +844,12 @@ and nothing about what it returns.
   allocation of a text succeeds.
 - **Not covered.** The functions of the frame table, among them `enter_frame`,
   `set_frame_cost`, `mark` and `restore`, and so that `frames_total` is the sum
-  of the costs in the table; `Context::new` and `Context::with_observers`, and
-  so that a new context satisfies the invariant that `CoreInvariantHolds` says
-  is kept; `Context::fmt`; the default values and the `with_max_*` functions of
-  `Limits`; `MonotonicClock` and `CancelFlag` in `src/context/defaults.rs`; and
+  of the costs in the table; `Context::new` and `Context::with_observers`, with
+  the constructors `new` of `Observer`, `ClockHandle` and `ProbeHandle` that they
+  reach, and so that a new context satisfies the invariant that
+  `CoreInvariantHolds` says is kept; `Context::fmt`; the default values and the
+  `with_max_*` functions of `Limits`; `MonotonicClock` and `CancelFlag` in
+  `src/context/defaults.rs`; and
   the public functions that read an error, `kind`, `span`, `frames`, `message`
   and `exceeded` of `Error` and `scope`, `allowed` and `amount` of
   `LimitExceeded`, since the statements look at the fields themselves. These
