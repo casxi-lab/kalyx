@@ -765,8 +765,8 @@ with read-only repository permissions and no stored credentials:
   qualification job.
 
 The required checks on `main` are `cargo xtask check`, `check summary` (which
-requires `formal step`), `formal fast`, `formal guard`, `formal merge`,
-`formal axioms`, `formal leanchecker` and `formal comparator`.
+requires `package checks` and `formal step`), `formal fast`, `formal guard`,
+`formal merge`, `formal axioms`, `formal leanchecker` and `formal comparator`.
 
 ### Vectors in CI
 

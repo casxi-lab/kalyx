@@ -62,11 +62,11 @@ changed and which tests were not carried over.
 ## Checks
 
 `cargo xtask check` runs its steps in two segments of lanes (`lint` first,
-then `debug` and `formal` in parallel), stopping all lanes on the first
-failure or a stop signal (`--sequential` runs every step in one lane in
-order; `--lanes <list>` selects a comma-separated subset of `lint`, `debug`
-and `formal`; `--skip-formal` records the `formal` step as not run, which CI
-does not accept; `--help` lists all options):
+then `debug`, `package` and `formal` in parallel), stopping all lanes on the
+first failure or a stop signal (`--sequential` runs every step in one lane in
+order; `--lanes <list>` selects a comma-separated subset of `lint`, `debug`,
+`package` and `formal`; `--skip-formal` records the `formal` step as not run,
+which CI does not accept; `--help` lists all options):
 
 1. `lint` lane (segment 1): `fmt` and `clippy` with warnings as errors in
    the `xtask` workspace (`xtask/clippy.toml` keeps `xtask` independent of
@@ -94,24 +94,6 @@ does not accept; `--help` lists all options):
    `FloatCore::*`, `Real::*`, `MulAdd::*`, `::mul_add`) in non-test code;
 2. `debug` lane (segment 2):
    - `test` (`cargo test --workspace --locked`) in the `xtask` workspace;
-   - `kalyx-test` (`cargo test --locked`) on the kalyx package at the
-     repository root. On the pinned stable toolchain, `compile_fail`
-     documentation tests verify that the example fails to compile without
-     checking annotated compiler error codes; `#[non_exhaustive]` is checked
-     mechanically by `tests/root_names.rs`;
-   - `kalyx-symbols`: builds the `kalyx` library target in both `dev` and
-     `release` profiles (`cargo build --lib --locked` and `cargo build --lib
-     --release --locked`) on supported 64-bit hosts (64-bit ELF on Linux and
-     64-bit Mach-O on macOS) and inspects every compiled object member inside
-     the resulting `libkalyx*.rlib` and `libsha2-*.rlib` archives (`LC_SYMTAB`
-     for 64-bit Mach-O and `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit ELF), failing
-     if any object references or exports a platform math library (`libm`),
-     compiler-rt `powi`, or library `fma`/`fmaf` symbol, or references or
-     defines a runtime CPU-probing or hardware SHA-256/SHA-512 backend symbol,
-     as the
-     [binary64 contract](docs/components/binary64/contract.md#guardrails) and
-     [encoding contract](docs/components/encoding/contract.md#content-digests)
-     describe;
    - `kalyx-allocation`: `cargo fmt --all --check`, `cargo clippy
      --all-targets --locked` with warnings as errors, `cargo test --locked`,
      which tests the verdict of the check on the runs that it rejects, and
@@ -145,7 +127,26 @@ does not accept; `--help` lists all options):
      states;
    - `guard`: the rules of the package that the compiler and Clippy do not
      check, described [below](#guard);
-3. `formal` lane (segment 2): `formal`, which runs `cargo xtask formal check`
+3. `package` lane (segment 2):
+   - `kalyx-test` (`cargo test --locked`) on the kalyx package at the
+     repository root. On the pinned stable toolchain, `compile_fail`
+     documentation tests verify that the example fails to compile without
+     checking annotated compiler error codes; `#[non_exhaustive]` is checked
+     mechanically by `tests/root_names.rs`;
+   - `kalyx-symbols`: builds the `kalyx` library target in both `dev` and
+     `release` profiles (`cargo build --lib --locked` and `cargo build --lib
+     --release --locked`) on supported 64-bit hosts (64-bit ELF on Linux and
+     64-bit Mach-O on macOS) and inspects every compiled object member inside
+     the resulting `libkalyx*.rlib` and `libsha2-*.rlib` archives (`LC_SYMTAB`
+     for 64-bit Mach-O and `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit ELF), failing
+     if any object references or exports a platform math library (`libm`),
+     compiler-rt `powi`, or library `fma`/`fmaf` symbol, or references or
+     defines a runtime CPU-probing or hardware SHA-256/SHA-512 backend symbol,
+     as the
+     [binary64 contract](docs/components/binary64/contract.md#guardrails) and
+     [encoding contract](docs/components/encoding/contract.md#content-digests)
+     describe;
+4. `formal` lane (segment 2): `formal`, which runs `cargo xtask formal check`
    on the host, probes Lake in the pinned proof-tool image, builds the xtask
    test executable and replays the vector fixture in the image
    ([Vectors in CI](docs/formal-verification.md#vectors-in-ci)).
@@ -300,24 +301,27 @@ value the environment does not provide is `null`.
 
 CI runs `.github/workflows/check.yml` on GitHub-hosted `ubuntu-24.04-arm`
 runners for the head commit of every pull request to `main` and for every
-push to `main`. The workflow splits into three jobs: `cargo xtask check`
+push to `main`. The workflow splits into four jobs: `cargo xtask check`
 runs `cargo xtask check --lanes lint,debug` under `.github/scripts/deadline.sh`
 with `CHECK_BASE` set to the base commit of the pull request or the previous
-head of `main` and uploads `check-receipt-<commit>-<attempt>`; `formal step`
+head of `main` and uploads `check-receipt-<commit>-<attempt>`;
+`package checks` runs `cargo xtask check --lanes package` under
+`.github/scripts/deadline.sh` and uploads
+`check-receipt-package-<commit>-<attempt>`; `formal step`
 pulls the pinned proof-tool image, runs `cargo xtask check --lanes formal`
 under `.github/scripts/deadline.sh`, requires the `formal` step in the
 receipt to have passed and uploads `check-receipt-formal-<commit>-<attempt>`;
-and `check summary` requires both jobs to succeed. The workflow `formal`
+and `check summary` requires every other job to succeed. The workflow `formal`
 runs the sharded proof gate as
 [formal verification](docs/formal-verification.md#ci-job) describes. Eight
 checks are required on `main`: `cargo xtask check`, `check summary`,
 `formal fast`, `formal guard` and the four verdict checks `formal merge`,
-`formal axioms`, `formal leanchecker` and `formal comparator`. `formal step`
-is required through `check summary`. The verdict checks pass on a pull
-request that does not affect the gate. On one that does, they pass only in the
-run that adding the label `full-check` starts: they fail before it, which is
-expected, and again after any later event until the label is removed and added
-again.
+`formal axioms`, `formal leanchecker` and `formal comparator`.
+`package checks` and `formal step` are required through `check summary`. The
+verdict checks pass on a pull request that does not affect the gate. On one
+that does, they pass only in the run that adding the label `full-check`
+starts: they fail before it, which is expected, and again after any later
+event until the label is removed and added again.
 
 ## Proof fields
 

@@ -1,13 +1,14 @@
 # The repository checks on the exact candidate commit: the head of a pull
-# request to main, or the commit pushed to main. The job `cargo xtask check`
-# runs the lint and debug lanes under a deadline; the job `formal step` pulls
-# the pinned proof-tool image and runs the formal lane under a deadline.
-# `check summary` succeeds only when both jobs did. A newer push to a pull
-# request cancels the run of its older head; runs on main are never
-# cancelled. Each job has a limit. The script that sets the deadline also
-# passes a stop signal of the runner on to the command and waits for it, so
-# that a cancelled check still writes its receipt. Actions are pinned to full
-# commit SHAs; the comment names the release.
+# request to main, or the commit pushed to main. Beside each other, the job
+# `cargo xtask check` runs the lint and debug lanes, the job `package checks`
+# the package lane, which tests the kalyx package, and the job `formal step`
+# pulls the pinned proof-tool image and runs the formal lane, each under a
+# deadline. `check summary` succeeds only when every other job did. A newer
+# push to a pull request cancels the run of its older head; runs on main are
+# never cancelled. Each job has a limit. The script that sets the deadline
+# also passes a stop signal of the runner on to the command and waits for it,
+# so that a cancelled check still writes its receipt. Actions are pinned to
+# full commit SHAs; the comment names the release.
 name: check
 
 on:
@@ -62,6 +63,34 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 30 }}
 
+  package:
+    name: package checks
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 17
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the candidate commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Run cargo xtask check
+        run: exec bash .github/scripts/deadline.sh 15m 60s cargo xtask check --lanes package --receipt artifacts/check-receipt.json
+
+      - name: Upload the receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-receipt-package-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: artifacts/check-receipt.json
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 30 }}
+
   formal:
     name: formal step
     runs-on: ubuntu-24.04-arm
@@ -99,7 +128,7 @@ jobs:
 
   summary:
     name: check summary
-    needs: [check, formal]
+    needs: [check, package, formal]
     if: always()
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 1
