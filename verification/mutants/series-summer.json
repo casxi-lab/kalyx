@@ -1,0 +1,43 @@
+{
+  "schema": 3,
+  "target": "series-summer",
+  "commit": "c446a0d401afcbc112c89f07aeb8b090c027fdb4",
+  "operators": [
+    "ordering",
+    "equality",
+    "arithmetic",
+    "bitwise",
+    "logical",
+    "negation",
+    "literal",
+    "condition",
+    "method"
+  ],
+  "runs": [
+    {
+      "run": "1798136918-8-0",
+      "run_id": "51638378830",
+      "operators": [
+        "ordering",
+        "equality",
+        "arithmetic",
+        "bitwise",
+        "logical",
+        "negation",
+        "literal",
+        "condition",
+        "method"
+      ],
+      "part": null,
+      "generated": 6,
+      "receipt_sha256": "8a32d2a2728eea674cbb90ea66d3259a537595b112d87ac9aa03505073926cea",
+      "qualification_sha256": "8aae4be40d41dca732ad04138b5e4623fbdb01ce39328a56bf3d12eee6bb2108"
+    }
+  ],
+  "generated": 6,
+  "killed": 6,
+  "unbuildable": 0,
+  "not_unique": 0,
+  "survivors": [],
+  "untranslated": []
+}
