@@ -11,16 +11,16 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: round trip and unique spelling of collection values
 
-* `decodeAt_encodeBody`: how `DataValue.decodeAt` reads the encoding of any plain value in
-  front of any bytes;
-* `decodeAt_spelling`: whatever `DataValue.decodeAt` reads is the encoding of what it
-  gives. What it charges and which limits hold follow from the round trip;
-* `decode_encodeBody`: the round trip of a whole input, with `decode_good` and
-  `decode_refused` for one within the limits, and `decode_spelling` for the way back;
-* `encodeBody_injective`: no two values share an encoding, by limits that are wide enough to
-  read it back (`exists_wide`);
-* the proofs of `CompositeRoundTripAndSoundness`, `CompositeInjectivityAndDigests` and
-  `CompositeDepthBoundary`, and of what `MapKeyTagAndCanonicalOrder` says of decoding.
+* What `DataValue.decodeAt` does with the tag of a container or an iterator, and that
+  `readStages` reads rows one after the other.
+* When keys go on in strictly ascending order behind the one before them (`goesOn`).
+* The positions of an enumeration read back, and a source does when the reader of values reads
+  its list back.
+* `Spells`: what a reader reads is the encoding of what it gives. The readers of values in a
+  row, of entries and of sources have this property when the reader of values does, and
+  positions have a single spelling too.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.CompositeRoundTrip
@@ -52,7 +52,7 @@ private theorem isNestingTag_not_reserved {tag : Byte} (h : isNestingTag tag = t
   unfold ReservedSlot.ofTag?
   split <;> first | rfl | exact absurd h (by decide)
 
-/-- The tags of atoms are none of the six kinds here. -/
+/-- The tag of an atom is not the one of a text, a container or an iterator. -/
 private theorem atom_tag (a : Part1Value) : Ne a.tag 0x44 /\ isNestingTag a.tag = false := by
   have h : forall k : ValueKind, encodingPartOf k = .part1 ->
       Ne k.descriptor.tag 0x44 /\ isNestingTag k.descriptor.tag = false := by
@@ -127,8 +127,8 @@ end Kinds
 
 /-! ### Rows of a stage table -/
 
-/-- What reading a row behind `before` others checks itself, which is less than that the
-stage is legal. -/
+/-- Bounds on the numbers in a row behind `before` others: the index of a cursor, `k` and the
+positions of an enumeration, and the rows that a `zip` names. An `apply` has none here. -/
 private def RowBounds (before : Nat) : StageRow DataValue -> Prop
   | .leaf (.cursor items index) => index <= items.length
   | .leaf (.enumeration kind sources k ps _) => k <= kind.maxChosen sources /\
@@ -261,13 +261,5 @@ private theorem encodeParts_map {A : Type} (tag : Byte) (xs : List A) (enc : A -
     List.append_assoc]
 
 end Spelling
-
-/-! ## Whole inputs -/
-
-/-! ## Limits wide enough, and injectivity -/
-
-/-! ## Registered statements -/
-
-/-! The last three claims of `MapKeyTagAndCanonicalOrder`. -/
 
 end Kalyx.Proofs.Encoding.CompositeRoundTrip

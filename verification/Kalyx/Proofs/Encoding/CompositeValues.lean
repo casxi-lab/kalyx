@@ -10,19 +10,18 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: collection values and iterators, shared proof layer
 
-What every proof about `DataValue` uses:
-* `stageMap` and what of a tree of stages does not change under it, and with it an
-  equation for each kind of value for `canonicalize`, `encodeBody`, `fields`, `cost` and
-  `depth`. An iterator has two: for a leaf and for a `zip`. The values inside an
-  iterator are its `stageValues`, where a source counts as the list that it is;
-* `dataValue_induct`: a property passes from the values inside a value to the value;
-* `Cond`: conditions on the keys, the stages and the fields at every depth, with one
-  equation for each kind. `Canonical`, `WellFormed` and `Spelled` are of this form, and so
-  are `Plain`, `Good` and `Checks`: which values have an encoding of their own as they
-  stand, which of them the decoder accepts, and which pass every limit but the budget
-  and the depth;
+What proofs about `DataValue` use:
+* a function on the values inside a leaf stage changes neither its forecast nor whether its
+  state is legal and spelled;
+* an equation for `canonicalize` and `encodeBody` for an atom, a text and each container, for
+  `fields` and `cost` for each container, and when the `depth` of a container is within a
+  bound; and the bytes of a row that is a leaf or a `zip` (`rowBytes`);
+* `Cond`: a condition on names, on map keys, on leaf stages and on fields, with two of them
+  (`goodCond`, `wellFormedCond`), and that keys in strictly ascending order do not repeat;
 * `Reads` and `ReadsPart`: the three ways in which reading an encoding ends, with
-  combinators for the readers of `Kalyx.Spec.Encoding.CollectionCodec`.
+  combinators for readers.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.CompositeValues
@@ -36,7 +35,7 @@ open Kalyx.Proofs.Encoding.Values
 open Kalyx.Proofs.Encoding.RoundTrip
 open Kalyx.Proofs.Value.Collections (stringLt_irrefl mapKey_lt_irrefl)
 
-/-! ## A function on the values inside a tree of stages -/
+/-! ## A function on the values inside a leaf stage -/
 
 section Stages
 
@@ -324,12 +323,10 @@ public theorem depth_map (es : List (Prod MapKey DataValue)) (d : Nat) :
 
 end Costs
 
-/-! ## Induction on values -/
-
 /-! ## Conditions on the parts of a value -/
 
-/-- Conditions on the keys of each record and of each map, on the state of each leaf stage
-and on each field, which a value meets when all its parts do. -/
+/-- One condition each on a list of names, on a list of map keys, on the state of a leaf stage
+and on a field. A function on the values inside a stage does not change whether it holds. -/
 public structure Cond where
   names : List Ident -> Bool := fun _ => true
   keys : List MapKey -> Bool := fun _ => true
@@ -338,22 +335,15 @@ public structure Cond where
     by intros; rfl
   field : WireField -> Prop := fun _ => True
 
-section Conditions
-
-variable (C : Cond)
-
-variable {C}
-
-end Conditions
-
-/-- The keys of every record and map ascend strictly, and all stages are legal. -/
+/-- Names and map keys ascend strictly, and leaf stages are legal. -/
 @[expose] public def goodCond : Cond where
   names := ascending Ident.ltDec
   keys := ascending MapKey.ltDec
   leaf := LeafStage.legal
   leaf_map := leafMap_legal
 
-/-- `WellFormed` as a condition. -/
+/-- What `WellFormed` asks of names, map keys and leaf stages: no name and no key is repeated,
+and the state is legal. -/
 @[expose] public def wellFormedCond : Cond where
   names ks := decide ks.Nodup
   keys ks := decide ks.Nodup

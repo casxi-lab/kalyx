@@ -9,12 +9,14 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: texts, map keys and the canonical form of collection values
 
-* The codecs of texts and map keys, with the limit that each of them can exceed, as
-  `Reads` and as unique spellings.
-* The order of texts is the one of their UTF-8 bytes, and that of keys is transitive.
-* The canonical form of a value: its atoms are canonical and its keys ascend, it keeps
-  what makes a value well formed, a canonical value is its own, and the order in which
-  the entries of a record or a map came does not matter.
+* The codecs of texts and map keys: a text and a key read back in front of any bytes, or a
+  limit that they exceed is reported, and what is read is the encoding of what it gives.
+* The order of texts is the one of their UTF-8 bytes. Those of names and of keys are
+  transitive, and keys of different kinds stand in the order of their tags.
+* Sorting by a key: sorted keys ascend strictly exactly when none is repeated, and then the
+  order in which the entries of a record or a map came does not change its encoding.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.KeyOrder

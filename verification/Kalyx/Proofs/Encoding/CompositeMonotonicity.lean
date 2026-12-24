@@ -8,10 +8,12 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: collection values under larger limits
 
-Proves `CompositeLimitMonotonicity`: each reader of
-`Kalyx.Spec.Encoding.CollectionCodec` keeps every outcome but a resource limit under
-larger limits, a larger budget and more depth, with the combinators of
-`Kalyx.Proofs.Encoding.Monotonicity`.
+The readers of texts, map keys, values in a row, entries, sources and enumerations keep every
+outcome but a resource limit under larger limits and a larger budget, with the combinators of
+`Kalyx.Proofs.Encoding.Monotonicity`. Those that read values inside do so when the reader of
+these does (`ReaderMono`).
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.CompositeMonotonicity
@@ -106,7 +108,5 @@ variable (M : Reval) {W W' : WireLimits} (hW : WireLe W W') {depth depth' : Nat}
 include hW hd
 
 end Parts
-
-/-! ## Values and whole inputs -/
 
 end Kalyx.Proofs.Encoding.CompositeMonotonicity

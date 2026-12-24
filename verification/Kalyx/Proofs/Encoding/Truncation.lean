@@ -13,12 +13,17 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: strict rejection of collection values
 
-Proves `CompositeStrictRejection`. For truncated input, `Cut` compares how a reader ends on
-an input with how it ends on the same input with more bytes behind it: a value that it
-reads stays the same, and so does every error but `invalid`. It is proved for each reader
-of both parts, with a tactic that goes through its steps. So when a whole encoding reads
-back, what is left of it after a cut can only fail with `invalid`. `Cut` also says that no
-reader reports `unverified`.
+`Cut` compares how a reader ends on an input with how it ends on the same input with more
+bytes behind it: a value that it reads stays the same, and so does every error but `invalid`.
+It also says that the reader does not report `unverified`. It is proved, with a tactic that
+goes through the steps of a reader, for the readers of the first part and for those of map
+keys, positions, values in a row, entries, sources and enumerations. Those that read values
+inside have it when the reader of these does.
+
+A reserved tag is `unsupported`, and elements that have been read do not hide the error of the
+next one.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.Truncation
@@ -425,9 +430,7 @@ private theorem cut_readEnumeration (b : Storage) (bs : List Byte) :
 
 end Values
 
-/-! ## Whole inputs that are cut off, or go on -/
-
-/-! ## Unknown and reserved tags -/
+/-! ## Reserved tags, and errors behind what has been read -/
 
 private theorem decodeAt_reserved (M : Reval) (W : WireLimits) (d : Nat) (b : Storage) {t : Byte}
     (h : (ReservedSlot.ofTag? t).isSome = true) (bs : List Byte) :

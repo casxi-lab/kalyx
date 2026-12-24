@@ -7,13 +7,11 @@ import Mathlib.Util.CountHeartbeats
 # Stable value encoding: stage tables and the positions of enumerations
 
 Facts about `Kalyx.Spec.Encoding.Stages` over any type of values:
-* reading the rows of a tree onto a stack puts the tree on it, and whatever stack rows
-  were read onto, they are those of its trees (`stackRows`), so a tree has one table and a
-  table at most one tree;
-* in the table of a tree, every row but the last is named once, and a `zip` stands right
-  behind its right child;
-* `admits` holds exactly of the lists of `tuples`, which ascend strictly, and what follows
-  positions in `onward` is again admitted.
+* `stackRows`: the rows of a stack of finished trees; and the size of a `zip`;
+* `admits` holds exactly of the lists of `tuples`, which ascend strictly. From admitted
+  positions on, `onward` gives them first, and the ones that follow are again admitted.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.StageTables

@@ -8,13 +8,16 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: the costs of collection values and those of the value model
 
-The first four conditions of `CompositeCostAgreement`, one theorem for each:
-* `toVal_agrees`: a value without an iterator costs what the value model says, and its
-  depth and the order of its keys are the ones there. `Agrees` holds the four relations,
-  and `agrees_parts` passes them from the parts of a container to the container;
-* `exists_costing` and `exists_toVal`: such a costing exists, and every well-formed value
-  of the value model is reached;
-* `cost_kinds`: the cost of each kind.
+* The sums, depths and conditions that the value model defines by recursion on the parts of a
+  container, each as one over the list of its parts.
+* A name has the same length in bytes on both sides, and `validIdent` and `isIdentifier` hold
+  of the same names.
+* `val`: when `toVal` gives a value for a container, it gives one for each part, and the first
+  is made of these.
+* `exists_costing` and `exists_toVal`: the second and the third condition of
+  `CompositeCostAgreement`.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.CompositeCosts
@@ -122,7 +125,7 @@ private theorem validIdent_eq (s : String) : validIdent s = isIdentifier s := by
 
 /-! ## The value of the value model with the same structure -/
 
-/-- The value `toVal` gives; any value when an iterator stands inside. -/
+/-- The value that `toVal` gives, and the empty text when it gives none. -/
 private def val (v : DataValue) : Val Part1Value :=
   v.toVal.getD (.text [])
 
@@ -166,7 +169,7 @@ private theorem toVal_entries {K K' : Type} (name : K -> K')
 
 /-! ## Agreement -/
 
-/-- `keysAscend` as a condition. -/
+/-- What `keysAscend` asks of names and map keys. -/
 private def ascendCond : Cond where
   names := ascending Ident.ltDec
   keys := ascending MapKey.ltDec
@@ -238,7 +241,5 @@ private theorem exists_entries : forall fs : List (Prod MapKey (Val Part1Value))
     exact ⟨(k, v) :: es, by rw [List.map_cons, List.mapM_cons, hs, hv]; rfl⟩
 
 end
-
-/-! ## The cost of each kind -/
 
 end Kalyx.Proofs.Encoding.CompositeCosts

@@ -8,10 +8,15 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: stepping an iterator
 
-What one step does to the state of a tree of stages (`Stage.advance`): it keeps the
-conditions on values, it does the same before and after canonicalization, and it takes one
-value off the forecast exactly when it yields. From these follow the same facts for any
-number of steps, and that the forecast is the number of values that an iterator yields.
+What the steps of leaf stages need (`LeafStage.advance`):
+* the elements that positions choose come from the sources of the enumeration, and a function
+  on the values can be applied before or after the choice;
+* a legal state stays legal (`legal_advance`);
+* an integer is its own canonical form;
+* the count of a range is zero when it has passed its stop, and otherwise one more than the
+  count after a step.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.Stepping
@@ -138,9 +143,5 @@ private theorem rangeCount_advance (hs : Ne step 0) (h : Not (rangePassed next s
   · rw [rangeCount_eq, distance_add, Int.sub_add_cancel]
 
 end Ranges
-
-/-! ## Skipping -/
-
-/-! ## Any number of steps -/
 
 end Kalyx.Proofs.Encoding.Stepping
