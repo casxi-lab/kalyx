@@ -164,7 +164,7 @@ fn tokens_cover_the_input_and_charge_its_bytes() {
     );
     assert_eq!(work, extended.len() as u64 + 1);
 
-    // Colon outside scope_input and bare `!` fail in the lexer without charging.
+    // In `LexMode::Core`, a colon and a bare `!` fail without a charge.
     for source in ["  :", "  !x"] {
         let mut c = context();
         let mut pos = 0;
@@ -293,6 +293,32 @@ fn a_scope_with_negations_needs_exactly_its_limits() {
         let error = run(&mut c).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Cancelled, "{allowed}");
         assert_eq!(polls.load(Ordering::SeqCst), allowed + 1);
+    }
+}
+
+// The count of the nodes goes on from one fact to the next, and the node of a
+// property is charged before the token after it is read.
+#[test]
+fn the_nodes_of_a_scope_are_counted_over_all_its_facts() {
+    for (source, limits, field, (start, end)) in [
+        (
+            "x: real, x: real, x: real",
+            Limits::new().with_max_nodes(2),
+            LimitField::Nodes,
+            (18, 25),
+        ),
+        (
+            "x: real",
+            Limits::new().with_max_work(7),
+            LimitField::Work,
+            (0, 7),
+        ),
+    ] {
+        let c = &mut Context::new(limits, CancelFlag::new());
+        let error = parse_scope(source, c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit, "{source:?}");
+        assert_eq!(error.exceeded().unwrap().id(), &LimitId::Field(field));
+        assert_eq!(error.span(), Span::new(start, end), "{source:?}");
     }
 }
 

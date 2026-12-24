@@ -1527,15 +1527,17 @@ of `prop_conj` and `prop_lit` are what follows the `:` of a fact.
 With the 20 [productions of programs](#examples-of-the-productions-of-programs),
 and beside the 18 of [literals](#examples-of-the-productions-of-literals), these
 are 24 new and extended productions of release 0.3 (2 extended, 22 new) with 56
-positive and 66 negative examples, at least 2 of each for every production.
+positive and 66 negative examples, at least 2 of each for every production. The
+alternative that `value_call` gains is `user_call`, which counts as a new one.
 
 ## Compatibility and reserved notation
 
 Of the release 0.1 and 0.2 productions, release 0.3 extends only `scope_input`
-and `fact`. The other productions, the entry-point signatures and the canonical
-forms are unchanged; the extensions change neither the results nor the error
-spans nor the work charges of the six non-scope entry points (`parse`,
-`parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field`, and
+and `fact`, and `value_call` for the readers that take a `UserCallTable`. The
+other productions, the entry-point signatures and the canonical forms are
+unchanged; the extensions change neither the results nor the error spans nor the
+work charges of the six non-scope entry points (`parse`, `parse_condition`,
+`parse_binding`, `parse_real_set`, `parse_number_field`, and
 `parse_field_element`).
 
 The [lexical modes](#lexical-modes) keep new tokens from the entry points that
@@ -1850,8 +1852,9 @@ reads it so.
   `extended_entry_points_enforce_exact_resource_bounds`,
   `cancellation_at_every_charge_point_across_entry_points` and
   `a_long_conjunction_has_depth_one_and_needs_a_small_stack`, and, in
-  `src/syntax/tests.rs`, in `a_scope_with_negations_needs_exactly_its_limits`;
-  the operations, in `tests/command.rs`, in
+  `src/syntax/tests.rs`, in `a_scope_with_negations_needs_exactly_its_limits`
+  and `the_nodes_of_a_scope_are_counted_over_all_its_facts`; the operations, in
+  `tests/command.rs`, in
   `negated_scopes_reach_every_operation_with_a_scope`; the line of a scope
   without signs that does not read, in `tests/cli.rs`, in
   `a_broken_scope_without_signs_keeps_its_line`; and, in
@@ -2276,8 +2279,9 @@ Every input gives a value, a compiled unit or an error of the kinds that
     read has the error line that it had before there were signs. Of all 597,871
     texts of up to six of nine pieces, none with `&` or `!`, digests taken before
     there were signs pin the scope, or the span of the error, and the work. Every
-    list of one to three facts over two symbols, with and without `!`, is read as
-    its facts, and each different scope is written and read back.
+    list of one to three facts over two symbols, with and without `!` and up to
+    an exchange of the symbols, is read as its facts, and each different scope is
+    written and read back. The nodes are counted over all the facts of a scope.
 15. **Terms in the place of nodes.** A symbol in its own place changes neither
     the result nor the work, but for the charge of making the symbol. A term in
     the place of a name gives the result of the input with the term written there
