@@ -1,0 +1,43 @@
+{
+  "schema": 3,
+  "target": "context-budget-core",
+  "commit": "b796f5257c3f46044b1f1344a2dce748a6317d32",
+  "operators": [
+    "ordering",
+    "equality",
+    "arithmetic",
+    "bitwise",
+    "logical",
+    "negation",
+    "literal",
+    "condition",
+    "method"
+  ],
+  "runs": [
+    {
+      "run": "1798139881-7-0",
+      "run_id": "51646360209",
+      "operators": [
+        "ordering",
+        "equality",
+        "arithmetic",
+        "bitwise",
+        "logical",
+        "negation",
+        "literal",
+        "condition",
+        "method"
+      ],
+      "part": null,
+      "generated": 68,
+      "receipt_sha256": "67d003fa88e369d9b89bcc26701cccab20bbd5545b1916d26439360b88a04078",
+      "qualification_sha256": "91fb7cd9b077458df152c75cd0695c0bc99d2349ceb5c31341f01f51274d390d"
+    }
+  ],
+  "generated": 68,
+  "killed": 68,
+  "unbuildable": 0,
+  "not_unique": 6,
+  "survivors": [],
+  "untranslated": []
+}
