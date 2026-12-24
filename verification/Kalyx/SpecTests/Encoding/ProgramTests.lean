@@ -642,19 +642,19 @@ meta def filtered (s : Stage DataValue) : Stage DataValue := .apply .filter s sq
   table [r, map 0] == .ok (.iterator (mapped (upTo 2))) &&
     [[r, map 1], [r, map 2], [r, r, map 0], [r, map 0, map 0], [r, r, map 1], [map 0]].all
       fun rows => table rows == .error .invalid
--- A position behind the rows before fails where it is read, and every other wrong one after
--- the function has been charged.
+/-- What a `map` of the row `i` fails with behind the range and the row `second`. -/
+meta def mapAt (nodes depth : Nat) (second : StageRow DataValue) (i : Nat) : Option Rejection :=
+  rejection (DataValue.decode strict commands { big with maxNodes := nodes, maxDepth := depth }
+    (encodeTable [.leaf (.range 0 2 1), second, .apply .map i sq]))
+-- A position behind the rows fails where it is read, and every other wrong one after the function.
 #guard
-  let r : StageRow DataValue := .leaf (.range 0 2 1)
-  let table (i : Nat) := rejection (DataValue.decode strict commands { big with maxNodes := 9 }
-    (encodeTable [r, r, .apply .map i sq]))
+  let table := mapAt 9 9 (.leaf (.range 0 2 1))
   table 3 == some .invalid && [0, 1, 2].all fun i => table i == some (.resourceLimit .nodes)
--- After the function the source is checked, and then the stage is charged: 10 nodes are too few
--- for the stage alone.
-#guard
-  let table (i : Nat) := rejection (DataValue.decode strict commands { big with maxNodes := 10 }
-    (encodeTable [.leaf (.range 0 2 1), .apply .map i sq]))
-  table 0 == some (.resourceLimit .nodes) && table 1 == some .invalid
+-- After the function the source is checked, and then the depth and the cost of the stage.
+#guard [0, 1, 2].map (mapAt 14 9 (.leaf (.range 0 2 1))) ==
+    [some .invalid, some (.resourceLimit .nodes), some .invalid] &&
+  [0, 1, 2].map (mapAt 99 4 (.apply .map 0 sq)) ==
+    [some .invalid, some (.resourceLimit .depth), some .invalid]
 meta def capturing (names : List String) : Func DataValue :=
   func "f" [] (lit 1) (names.map fun x => (ident x, yes))
 meta def capturingBytes (names : List String) : List Byte :=
@@ -860,5 +860,54 @@ meta def out {A : Type} (work : Nat) : EncOutcome A :=
   let first (vs : List DataValue) := (DataValue.list vs).checkFields strict limits
   first [str "abcde", num (2 ^ 64)] == some .inputBytes &&
     first [num (2 ^ 64), str "abcde"] == some .integerBits
+/-- Whether the checked encoders of `v` and of its stored forms, which are one byte longer, end
+with the encoding or with the limit `f`. -/
+meta def ends (L : Limits) (held : Storage) (v : DataValue) (f : Option LimitField) : Bool :=
+  let expected (out : List Byte) : Dec (List Byte) := match f with
+    | some f => .error (.resourceLimit f)
+    | none => .ok out
+  v.encodeChecked strict held L == expected v.encode &&
+    [StoredKind.data, .verifiable, .expensive].all fun k =>
+      let s := StoredValue.mk k v
+      s.encodeChecked strict held { L with maxOutputBytes := L.maxOutputBytes + 1 } ==
+        expected s.encode
+-- The encoder passes at exactly the nodes, bytes, levels and length of a value, and fails with
+-- each of them one less. A stream has no levels, but the number of its labels needs two here.
+#guard
+  let needs : List (Prod Storage (Prod Nat Nat)) := [(.mk 1 9, 0, 5), (.mk 3 15, 2, 12),
+    (.mk 3 15, 2, 12), (.mk 3 24, 2, 20), (.mk 7 62, 2, 61), (.mk 11 75, 4, 36),
+    (.mk 8 39, 3, 44), (.mk 8 19, 3, 26), (.mk 1 64, 2, 43)]
+  needs.length == composites.length && (composites.zip needs).all fun (v, held, depth, length) =>
+    let exact := { big with maxNodes := held.nodes, maxStorageBytes := held.bytes,
+                            maxDepth := depth, maxOutputBytes := length }
+    ends exact held v none && ends { exact with maxNodes := held.nodes - 1 } held v (some .nodes) &&
+      ends { exact with maxStorageBytes := held.bytes - 1 } held v (some .storageBytes) &&
+      (depth == 0 || ends { exact with maxDepth := depth - 1 } held v (some .depth)) &&
+      ends { exact with maxOutputBytes := length - 1 } held v (some .outputBytes)
+-- What is compared is the cost at hand and not that of the canonical value, here 3 and 15.
+#guard
+  let list (nodes bytes : Nat) (held : Storage) :=
+    ends { big with maxNodes := nodes, maxStorageBytes := bytes } held (.list pair)
+  list 3 15 (.mk 4 15) (some .nodes) && list 3 15 (.mk 3 16) (some .storageBytes) &&
+    list 2 14 (.mk 2 14) none
+-- The fields are those of the canonical value: 2/4 is 1/2 there and needs 2 bits, not 3.
+#guard
+  let half := DataValue.atom (.number twoFourths)
+  (DataValue.list [half]).encode == hex "01 45 01 ff 17 00 01 ff 02 ff" &&
+    [.list [half], .record [(idA, half)], .function (func "f" [] (lit 1) [(idA, half)])].all
+      fun v : DataValue =>
+        let bits (n : Nat) := ends { big with maxIntegerBits := n } (v.cost strict) v
+        bits 2 none && bits 1 (some .integerBits)
+-- A text and a name are compared with `maxInputBytes`, but not the encoding, which is longer.
+#guard [str "abcde", .record [(ident "abcde", yes)], .function (func "abcde" [] (lit 1))].all
+  fun v : DataValue =>
+    let input (n : Nat) := ends { big with maxInputBytes := n } (v.cost strict) v
+    input 5 none && input 4 (some .inputBytes)
+
+-- `AcceptsIntegers` asks for the integers only: this parameter accepts no other payload.
+open Classical in
+example : Reval.AcceptsIntegers { Reval.permissive with
+    accept := fun _ bs => decide (exists z, bs = integerTerm z) } :=
+  fun z => decide_eq_true (Exists.intro z rfl)
 
 end Kalyx.SpecTests.Encoding.Programs
