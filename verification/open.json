@@ -59,131 +59,11 @@
       "contract": "docs/components/numbers/contract.md"
     },
     {
-      "item": "src/context.rs#Context::admit",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::admit_output",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::admit_work",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::charge",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::charge_at",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::charge_output",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::check",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::check_at",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::check_bound_at",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::check_parameter",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::check_storage",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::check_storage_at",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::check_width_at",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::deadline_reached",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#Context::enter_frame",
       "kind": "code",
       "verified_state": "neither",
       "carrier": "The proof gate does not yet support library-model differential checking for `Vec::truncate`.",
       "stage": "0.4",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::exhausted",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
       "contract": "docs/components/context/contract.md"
     },
     {
@@ -219,14 +99,6 @@
       "contract": "docs/components/context/contract.md"
     },
     {
-      "item": "src/context.rs#Context::limits",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#Context::mark",
       "kind": "code",
       "verified_state": "neither",
@@ -243,35 +115,11 @@
       "contract": "docs/components/context/contract.md"
     },
     {
-      "item": "src/context.rs#Context::observe",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#Context::open_frames",
       "kind": "code",
       "verified_state": "neither",
       "carrier": "The proof gate does not yet support library-model differential checking for `Vec::truncate`.",
       "stage": "0.4",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::output_used",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::poll_deadline",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
       "contract": "docs/components/context/contract.md"
     },
     {
@@ -283,35 +131,11 @@
       "contract": "docs/components/context/contract.md"
     },
     {
-      "item": "src/context.rs#Context::release",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::reserve",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#Context::restore",
       "kind": "code",
       "verified_state": "neither",
       "carrier": "The proof gate does not yet support library-model differential checking for `Vec::truncate`.",
       "stage": "0.4",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::retained",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
       "contract": "docs/components/context/contract.md"
     },
     {
@@ -331,35 +155,11 @@
       "contract": "docs/components/context/contract.md"
     },
     {
-      "item": "src/context.rs#Context::with_deadline",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#Context::with_observers",
       "kind": "code",
       "verified_state": "neither",
       "carrier": "Constructs the dynamic trait object observer adapter boundary (`Box<dyn Clock>` and `Box<dyn CancelProbe>`), which the pinned Charon/Aeneas extractor does not support.",
       "stage": "0.4",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::with_timeout",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#Context::work_used",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
       "contract": "docs/components/context/contract.md"
     },
     {
@@ -371,59 +171,11 @@
       "contract": "docs/components/context/contract.md"
     },
     {
-      "item": "src/context.rs#Reserved::cost",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#field_exceeded",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#fit",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#lower",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#opened_since",
       "kind": "code",
       "verified_state": "neither",
       "carrier": "The proof gate does not yet support library-model differential checking for `Vec::truncate`.",
       "stage": "0.4",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#overrun_bound",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
-      "item": "src/context.rs#retained_exceeded",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Proof target registration and Lean refinement proof for the `Context` accounting core remain to be completed in release 0.3.",
-      "stage": "0.3",
       "contract": "docs/components/context/contract.md"
     },
     {

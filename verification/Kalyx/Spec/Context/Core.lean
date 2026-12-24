@@ -267,8 +267,11 @@ inductive Fit where
 
 /-! ## Core state and accounting operations -/
 
-/-- Abstract state of the accounting core (`context-budget-core`), carrying
-all non-frame-table fields of `Context`. -/
+/-- Abstract state of the accounting core (`context-budget-core`): the limits,
+the work and the output charged, whether a deadline is set, whether an expiry
+was observed, the polling credit and the two retained totals. The value of the
+deadline, the frame table, the number of the frames entered and the observer
+are not part of it. -/
 structure CoreState where
   limits : Limits
   work : Nat
