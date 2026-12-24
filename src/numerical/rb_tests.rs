@@ -350,6 +350,20 @@ fn rb_08_complex_ball_power() {
     );
 }
 
+/// The work of two kernels, computed from the charging formulas of the
+/// contract and the order of the calls in the source, not taken from a run.
+#[test]
+fn kernel_work_equals_the_charging_formulas() {
+    let c = &mut ample_ctx();
+    assert!(RealBall::pi(32, 64, c).unwrap().is_value());
+    assert_eq!(c.work_used(), 21_369);
+
+    let x = real_ball(q(1, 2), q(1, 2), 32);
+    let c = &mut ample_ctx();
+    assert!(x.enclose_exp(32, 64, c).unwrap().is_value());
+    assert_eq!(c.work_used(), 34_389);
+}
+
 /// Deterministic SplitMix64 generator for the 500-case fuzz/stress test.
 struct SplitMix(u64);
 
