@@ -6000,6 +6000,10 @@ struct ScopeReading<'a> {
 /// input, and its span.
 type ScopeToken<'a> = (&'a str, (usize, usize));
 
+/// A property of a scope: its symbol, its mask, and the span from the symbol to
+/// the property.
+type ScopeLiteral<'a> = (&'a str, u8, (usize, usize));
+
 /// The reader of the model: the tokens, the index of the next one, the end of
 /// the last one and the charges so far.
 struct ScopeReader<'a> {
@@ -6031,9 +6035,8 @@ impl<'a> ScopeReader<'a> {
         Ok((text, span))
     }
 
-    /// Reads the whole scope: the literals in order, each with its symbol,
-    /// its mask and the span from the symbol to its property.
-    fn literals(&mut self) -> Result<Vec<(&'a str, u8, (usize, usize))>, ScopeFault> {
+    /// Reads the whole scope: its literals in order.
+    fn literals(&mut self) -> Result<Vec<ScopeLiteral<'a>>, ScopeFault> {
         let mut literals = Vec::new();
         loop {
             let (name, (start, end)) = self.token()?;
