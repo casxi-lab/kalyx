@@ -1359,8 +1359,10 @@ combinators, no interior mutability, no `static mut`, and no `cfg` attributes
 outside `#[cfg(test)]` modules, apart from the lint expectations named below)
 and are checked by the `subset` step of `cargo xtask check`. The seven files of
 the collection values are at tier A1 (tested with this contract) and the others
-at tier A2 (specification checked); none is part of the tier A3 coverage
-ratchet:
+at tier A2 (specification checked). Of the functions in these files, only those
+that the [planned proof target of the tree and text
+core](#planned-proof-target-of-the-tree-and-text-core) proves or reaches are
+part of the tier A3 coverage ratchet:
 
 ```paths
 src/value.rs
@@ -1386,11 +1388,13 @@ src/value/polynomial.rs
   controlled iteration is at tier A1, and no proof target is planned for it.
 - The `dyn`-free collection tree and text core
   (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
-  planned for tier A3 (implementation proved). Its functions reach atoms and
-  keys only through two crate-internal traits, so they contain neither type
-  erasure nor integer arithmetic of keys. The functions that the planned
-  target reaches charge through the function `charge` of `tree.rs`, which only
-  calls `Context::charge`: two targets may not both reach one external item
+  planned for tier A3 (implementation proved): `verification/targets.json`
+  registers the target `collection-tree-text` for ten of its functions as
+  planned. Its functions reach atoms and keys only through two crate-internal
+  traits, so they contain neither type erasure nor integer arithmetic of keys.
+  The functions that the planned target reaches charge through the function
+  `charge` of `tree.rs`, which only calls `Context::charge`: two targets may not
+  both reach one external item
   ([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)),
   so the target cuts this function in place of the method. The function
   `take_children` uses `std::mem::replace`, of which the library of the proof
@@ -1401,9 +1405,178 @@ src/value/polynomial.rs
   `#[cfg_attr(not(test), expect(dead_code, ..))]` with its reason, which
   changes a lint and not the code: the function is the same in every build.
 
-No proof target covers the collection values yet. Which functions a target
-proves or leaves open is read from `verification/targets.json` and
-`verification/open.json`, and this contract keeps no list of its own.
+The target `collection-tree-text` is planned: its statements and source mutants
+are registered, and no function of the collection values is proved yet. Which
+functions a target proves or leaves open is read from
+`verification/targets.json` and `verification/open.json`, and this contract
+keeps no list of them; the next section says what the statements of the target
+assume.
+
+### Planned proof target of the tree and text core
+
+The target `collection-tree-text` states that ten functions of
+`src/value/collection/tree.rs` and `src/value/collection/text.rs`, as Charon and
+Aeneas translate them, compute the functions of `Kalyx.Spec.Value.TreeText`, for
+every implementation of the crate-internal traits `Atom` and `Key` that meets
+the conditions below. The statements are in
+`verification/Kalyx/Statements/CollectionTreeText/`; they are planned and have
+no proof yet. Every statement about a function says that the function returns
+normally, so it neither panics nor runs forever, and that it returns the whole
+result of the specification: the value and the context after it, or the error of
+a failed charge, or of a failed comparison of two atoms, and the context after
+that.
+
+| Statement | What it says |
+| --- | --- |
+| `StartsCharacterRefines`, `SmallerRefines`, `SliceBoundsRefines`, `FinishRefines` | `starts_character`, `smaller`, `slice_bounds` and `finish` return the value of the specification for every input, without an assumption |
+| `CharCountRefines`, `CharOffsetRefines` | `char_count` and `char_offset` return the whole result of the specification on the bytes of the text, also on bytes that are no valid UTF-8 |
+| `CompareKeysRefines`, `SameKeysRefines` | The same for `compare_keys` and for `same_keys`, which `equal_walk` calls; the answer `true` of `same_keys` means that the two lists of keys are the same, entry by entry, as far as the order of the keys tells them apart |
+| `CopyItemsRefines`, `EqualWalkRefines`, `EqualItemsRefines` | The same for the traversals `copy_items`, `equal_walk` and `equal_items` |
+| `TreeAbstractionFaithful` | Reading an extracted tree as a tree of the specification loses nothing: two trees whose images agree under every map of the integers are the same tree |
+| `PremisesSatisfiable` | The assumptions below can hold together |
+| `CollectionVectorWitnesses` | The extracted functions give the written-out results of 51 fixed inputs: 22 without an assumption, and 29 under the assumptions, for a request without a deadline that is not cancelled |
+
+The assumptions say that comparing and copying always return, so the result
+alone does not show that a function charges before it compares or copies, as the
+[work of the operations](#work-and-complexity) requires. Other clauses show it
+and take no assumption on comparing or copying, so they hold whatever comparing
+and copying do. If a charge fails, the function returns that error and the
+context after it; where a function charges nothing itself, all that it does is
+said:
+
+- The first clause of `CompareKeysRefines` is the equation of the whole of
+  `compare_keys`, which charges before it calls `order`.
+- By `SameKeysRefines` an error of `compare_keys` on the first pair of keys ends
+  `same_keys`, and one on any pair ends its loop; on two lists of different
+  lengths `same_keys` returns `false` and the context as it was.
+- By `CopyItemsRefines` a charge that fails ends `copy_items` at its first step
+  and its loop at every step, and ends `copy_keys` at every key; an error of
+  `copy_keys` ends the loop of `copy_items`.
+- By `EqualWalkRefines` a charge that fails ends `equal_walk` at its first step
+  and its loop at every step, the charge for two strings included; an error of
+  `same_keys` ends the loop.
+- The first clause of `EqualItemsRefines` is the equation of the whole of
+  `equal_items`: on two lists of the same length it is `equal_walk`, and on
+  others it returns `False` and the context as it was. So a charge that fails
+  ends it as it ends `equal_walk`.
+
+The clauses about a loop hold from every state of it, so they speak of every step
+and not only of the first. Three things stay open:
+
+- What follows the last charge that a step makes itself, once it has succeeded,
+  until the next step begins or the function returns, is fixed by the result
+  alone, except that the clauses above fix what the step does before a call of
+  `copy_keys` or `same_keys` that charges. A string or a key that is read or
+  copied elsewhere there without a charge does not show: one of the next step, one
+  of a pair that need not be compared, such as the keys of two records with
+  different numbers of entries, or one of the step itself, a second time. The code
+  has no such reading or copy.
+- The order of copying is fixed only in part. A `copy_items` that copied the
+  entries of a container before it called `copy_keys` would not meet its
+  statement. One that charged for all keys, then copied the entries and then the
+  keys would meet it, and so would one that copied a container of atoms and
+  strings from its end and reversed the copies: every charge of the copy is of
+  one unit and the copies are the same. This contract asks for no order.
+- Whether `char_count` and `char_offset` read a byte before its charge: reading
+  a byte of a slice calls no declared function and always succeeds, so the
+  translated code does not show it. This contract asks for one unit for each byte.
+
+The extraction leaves eleven functions without a body. The generated code
+declares them with the keyword `axiom` of Lean, with a type and no property, so
+every property that a statement needs is an assumption of the statement. Ten of
+the functions have one assumption each, which the table lists; `Vec::append`,
+which only the `drop` of a tree calls, has none, and no statement mentions it.
+The assumptions are part of what the target trusts: nothing in the proof checks
+them against the code, and the last column gives the reason to accept them.
+Exhausted memory has no model: wherever the code allocates, for a copied string or
+key, for a vector that grows or for the message of a failed charge, the statements
+take for granted that the allocation succeeds.
+
+| Function | Assumption | Called by | Why the code meets it |
+| --- | --- | --- | --- |
+| `Vec::pop` | `PopsLast`: it returns; it takes the last element off a vector that has one and leaves the others in their order; on an empty vector it returns `None` and leaves the vector empty | `copy_items`, `equal_walk`; also the `drop` of a tree, which no statement covers | The documentation of the standard library |
+| `String::len` | `StringLen`: for a string of at most `isize::MAX` bytes it returns the number of its UTF-8 bytes | `equal_walk` for texts, `logical_bytes` of `Key` for `String` for record keys | A `String` is a `Vec<u8>`, and no allocation of Rust has more than `isize::MAX` bytes |
+| `PartialEq::eq` of `String` | `StringEq`: it returns `true` exactly for equal strings, without normalization | `equal_walk` for texts, whose `a != b` is the negation of `eq` | It compares the bytes, and two strings are equal exactly when their UTF-8 bytes are |
+| `Ord::cmp` of `String` | `StringCmp`: it returns `compareString` of the specification | `order` of `Key` for `String`, for record keys | The documentation of the standard library: strings are ordered by their bytes. `compareString` compares characters; that it gives the order of the UTF-8 bytes is a part of the proved statement `Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder` |
+| `Clone::clone` of `String` | `StringClone`: it returns the same string | `copy_items` for texts, `copy` of `Key` for `String` for record keys | The documentation of the standard library |
+| `str::as_bytes` | `BytesOf`: it returns some list of bytes, of which the statement then speaks | `char_count`, `char_offset` | The documentation of the standard library. That the list is the UTF-8 encoding of the text is trusted and not stated |
+| `charge` of `tree.rs` | `ChargeRefines`: on every context that the statement speaks of it returns, and a charge function of the specification gives its success or error, and the context after it in both cases | `char_count`, `char_offset`, `compare_keys`, `copy_items`, `copy_keys`, `equal_walk` | It only calls `Context::charge`, whose own code has no panicking path; that the clock and the probe of the caller return is assumed. See the remarks on the clock and on the payloads below |
+| `logical_bytes` of `Key` for `MapKey` | `MapKeyCompares`: for a key whose text has at most `isize::MAX` bytes it returns a number less than `u64::MAX` that depends only on the value of the key | `equal_walk`, for map keys | One byte for a truth value, the bytes of a text, and four bytes more than the bits of an integer, added with saturation. An integer that reaches the bound does not fit in memory |
+| `order` of `Key` for `MapKey` | `MapKeyCompares`: it returns `MapKey.cmp` of the specification: truth values, then integers, then texts | `equal_walk`, for map keys | It is the derived order of `MapKey`, whose variants are declared in that order |
+| `copy` of `Key` for `MapKey` | `MapKeyCopies`: it returns the same key | `copy_items`, for map keys | It is the derived `clone` |
+
+`MapKeyImplements` is `MapKeyCompares` together with `MapKeyCopies`; a statement
+takes only the one that its function needs.
+
+Two types are left without content. `Observer`, the clock and the cancellation
+probe that a `Context` holds, enters only as a field of `Context`, and no
+statement says anything of it. `Integer`, the integer of a map key, is read
+through a map to the integers. The statements hold for every such map and do not
+assume that one keeps all integers apart, which cannot be shown of a type
+without content. Trees whose images agree under every map are equal, their
+integers included, and this is what `TreeAbstractionFaithful` says.
+
+- **The charge.** A statement holds for every charge function of the
+  specification and every relation between the contexts of the code and those of
+  the specification for which `ChargeRefines` holds. With the relation of
+  equality the conclusion is about the context itself. With the charge function
+  that only counts work, `workChargeModel`, the relation leaves out the requests
+  with a deadline and those that are cancelled before they end, and the
+  conclusion gives the exact work.
+- **The clock and the cancellation.** `Context::charge` calls the `Clock` and the
+  `CancelProbe` of the request, which the caller may implement: they have to
+  return without a panic, and a clock or a probe that does not is outside the
+  statements. Their answers change while a request runs, and the statements treat
+  the outcome of a charge as a function of the context and of the units. A single
+  run allows this, since it never charges twice from the same context: every
+  charge of these functions is of at least one unit, a charge that succeeds
+  increases the work of the context, and at the first charge that fails the
+  function returns and charges nothing more. Between two charges `same` of an atom
+  also holds the context. No operation of `Context` makes its work smaller,
+  `Context::restore` included, so the work never falls as long as `same` leaves
+  the context of the request in its place, which is a condition on the payloads
+  below. The `same` of a `Value` charges the context itself, and its outcome is a
+  function of the context and the two atoms for the same reason. So some function
+  gives the outcomes of the run. This is an argument about one run and no theorem,
+  and it does not say that two runs of a request end alike.
+- **The payloads of values.** Outside the tests `Value` alone implements `Atom`,
+  and a `Value` may hold a payload that the caller implements (`AtomPayload`,
+  `Value::from_atom`), also inside a collection or an iterator. Comparing two
+  values reaches three of its methods: `value_equal`, which `same` calls;
+  `stored_eq`, which `same` calls for a value that an iterator holds; and
+  `as_any`, which finds the type of the payload for both. They have to return
+  without a panic. `value_equal` and `stored_eq` may charge the context that they
+  are given but must not put another context in its place, since the work could
+  then fall. A payload that does not keep to this is outside the statements. The
+  payloads of kalyx are all in `src/value/atom.rs`: those of truth values,
+  terms, polynomials and binary64 numbers, those that the macro `atom_payload!`
+  writes, and `Costed` for the collections. None of them puts another context in
+  the place of the one that it is given. That their comparisons return is
+  assumed with `AtomCompares` and not proved here. Copying a `Value` counts one
+  more reference and calls no function of its payload.
+- **Conditions on the caller.** `AtomReturns` asks of the implementation of `Atom`
+  that `duplicate` returns (`AtomDuplicates`, for `copy_items`) and that `same`
+  returns with an outcome that the context and the two atoms determine
+  (`AtomCompares`, for the comparisons); for the atoms of the crate this is the
+  condition on the payloads above. `KeyImplements` asks that the keys in the
+  statement have a length less than `u64::MAX` and are measured and compared as
+  the specification says; that `Key` for `String` does so is the third clause of
+  `CompareKeysRefines`. `StackFits` asks that a traversal has at most `usize::MAX`
+  steps, `StringsFit` that no text and no text of a key has more than `isize::MAX`
+  bytes, and `SameLength`, for `equal_walk` alone, that both lists have the same
+  length, which `equal_items` and `equal_walk` itself check before they compare
+  two lists.
+- **What satisfiability shows.** `PremisesSatisfiable` gives one choice of
+  functions that meets the assumptions together, so no statement holds for want
+  of such a choice. It does not show that the functions of Rust meet them, nor
+  that a `Context` exists, since nothing is known of the type `Observer`.
+- **Not covered: `Drop for Tree`.** The compiler calls it wherever a tree goes
+  out of scope, for instance for the emptied container in `take_children_of` and
+  for the partial copy when a charge fails. It is translated with the type, but
+  no translated function contains a call of it, so no statement covers it or
+  `Vec::append`: neither that it returns nor that it frees every node. It charges
+  nothing and changes no result. The tests of deep nesting and the allocation
+  check cover it.
 
 ## Current deviations
 
@@ -1424,4 +1597,4 @@ a directory is in `docs/domains/cross-cutting/collections/`.
 | `contract.md`, line 918 | It counts 101 variants of `Value`; `src/environment.rs` has 104. | The [table of the variants](#reference-value-variants-mapping-104-variants) has all 104. |
 | `requirements.md`, lines 456--458 | The proof path of `COL-R11` omits the obligation on the charges of the traversals, which `proof.md` assigns to `COL-R01` and `COL-R11`. | The row of `COL-R11` in the [requirements](#requirements-disposition-col-r01-through-col-r20) names it. |
 | `docs/domains/language-workflow/README.md`, lines 229--231 and 306--308 | It requires an element-wise operation that compares the lengths of its lists first; the only operation on several lists, `zip` of `contract.md`, lines 757--764, ends with the shorter one. | [`COL-R13`](#requirements-restated-for-kalyx) says that `zip` ends with the shorter input and that release 0.3 has no other such operation. |
-| `proof.md`, lines 117--124, 152--156 and 240 | Its lists of the functions without a proof omit `clone_keys`, `copy_keys` and `same_keys` for the target `collection-values` and `key_cost` and `compare_keys` for `collection-costs`, which `verification/targets.json` has. Line 240 calls the statement of `compare_keys`, which a registered target proves, a candidate. | The [contract](#extractability) refers to the registered targets and keeps no list. |
+| `proof.md`, lines 117--124, 152--156 and 240 | Its lists of the functions without a proof omit `clone_keys`, `copy_keys` and `same_keys` for the target `collection-values` and `key_cost` and `compare_keys` for `collection-costs`, which `verification/targets.json` has. Line 240 calls the statement of `compare_keys`, which a registered target proves, a candidate. | The [contract](#extractability) refers to the registered targets for the functions that are proved or left open, and lists only what their statements assume. |
