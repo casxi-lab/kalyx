@@ -4,13 +4,15 @@
 //! The first segment is the lint lane: the format and Clippy steps of xtask
 //! and of the kalyx package, one after another. Once it has passed, the
 //! second segment starts its lanes at once, and each lane runs its steps one
-//! after another: the debug lane holds the tests of xtask and of the kalyx
-//! package, the symbol check, the allocation check, and the documentation,
-//! commit message, workflow, Lean source, provable-subset and guard checks;
+//! after another: the debug lane holds the tests of xtask, the allocation
+//! check, and the documentation, commit message, workflow, Lean source,
+//! provable-subset and guard checks; the package lane holds the tests of the
+//! kalyx package and the symbol check, which build into the same `target/`;
 //! the formal lane holds the formal step ([`formal`]), which runs
-//! `cargo xtask formal check` and the fixture replay in the pinned image. `--sequential` runs every
-//! step in one lane instead, in the order of [`steps`], which is also the
-//! order of the summary and of the receipt; each step keeps its lane there.
+//! `cargo xtask formal check` and the fixture replay in the pinned image.
+//! `--sequential` runs every step in one lane instead, in the order of
+//! [`steps`], which is also the order of the summary and of the receipt; each
+//! step keeps its lane there.
 //! `--skip-formal` records the formal step as not run, which CI does not
 //! accept. `--lanes` runs the steps of the lanes that it lists and records
 //! the others as not run ([`select`]).
@@ -117,18 +119,20 @@ pub enum Action {
 pub enum Lane {
     Lint,
     Debug,
+    Package,
     Formal,
 }
 
 impl Lane {
     /// Every lane, in the order of the summary and the receipt.
-    pub const ALL: [Lane; 3] = [Lane::Lint, Lane::Debug, Lane::Formal];
+    pub const ALL: [Lane; 4] = [Lane::Lint, Lane::Debug, Lane::Package, Lane::Formal];
 
     /// The name of the lane in the output and the receipt.
     pub fn name(self) -> &'static str {
         match self {
             Lane::Lint => "lint",
             Lane::Debug => "debug",
+            Lane::Package => "package",
             Lane::Formal => "formal",
         }
     }
@@ -139,7 +143,7 @@ impl Lane {
         let mut lanes = Vec::new();
         for name in list.split(',') {
             match Lane::ALL.into_iter().find(|lane| lane.name() == name) {
-                None => return Err(format!("{name:?} is not lint, debug or formal")),
+                None => return Err(format!("{name:?} is not lint, debug, package or formal")),
                 Some(lane) if lanes.contains(&lane) => {
                     return Err(format!("the lane {name} is given twice"));
                 }
@@ -156,7 +160,7 @@ impl Lane {
     pub fn segment(self) -> u32 {
         match self {
             Lane::Lint => 1,
-            Lane::Debug | Lane::Formal => 2,
+            Lane::Debug | Lane::Package | Lane::Formal => 2,
         }
     }
 }
@@ -389,10 +393,10 @@ pub fn steps(skip_formal: bool) -> Vec<Step> {
         ),
         commands(
             "kalyx-test",
-            Lane::Debug,
+            Lane::Package,
             vec![cargo_on(PACKAGE_MANIFEST, &["test", "--locked"], &[])],
         ),
-        internal("kalyx-symbols", Lane::Debug, Box::new(symbols::run)),
+        internal("kalyx-symbols", Lane::Package, Box::new(symbols::run)),
         commands(
             "kalyx-allocation",
             Lane::Debug,
@@ -721,8 +725,8 @@ fn cli() -> clap::Command {
                 .long("lanes")
                 .value_name("LIST")
                 .help(
-                    "Run only the steps of the lanes of LIST, names of lint, debug and formal \
-                     separated by commas, and record the other steps as not run",
+                    "Run only the steps of the lanes of LIST, names of lint, debug, package and \
+                     formal separated by commas, and record the other steps as not run",
                 )
                 .value_parser(Lane::list),
         )
@@ -882,6 +886,7 @@ mod tests {
     use std::time::Instant;
 
     use serde_json::Value;
+    use yaml_rust2::Yaml;
 
     use super::*;
     use crate::formal::process::tests::{probe, with_hangup};
@@ -1141,8 +1146,6 @@ mod tests {
                 Lane::Debug,
                 vec![
                     "test",
-                    "kalyx-test",
-                    "kalyx-symbols",
                     "kalyx-allocation",
                     "docs",
                     "commits",
@@ -1152,6 +1155,7 @@ mod tests {
                     "guard",
                 ],
             ),
+            (Lane::Package, vec!["kalyx-test", "kalyx-symbols"]),
             (Lane::Formal, vec!["formal"]),
         ]
         .map(|(lane, steps)| LaneSteps { lane, steps });
@@ -1173,68 +1177,188 @@ mod tests {
         let segments: Vec<(&str, u32)> = (Lane::ALL.iter())
             .map(|lane| (lane.name(), lane.segment()))
             .collect();
-        assert_eq!(segments, [("lint", 1), ("debug", 2), ("formal", 2)]);
+        assert_eq!(
+            segments,
+            [("lint", 1), ("debug", 2), ("package", 2), ("formal", 2)]
+        );
+    }
+
+    /// The lanes of `run`, the whole command of a step of the check workflow,
+    /// if it is the check under its deadline and nothing else.
+    fn lanes_of(run: &str) -> Option<Vec<Lane>> {
+        match Vec::from_iter(run.split(' ')).as_slice() {
+            [
+                "exec",
+                "bash",
+                ".github/scripts/deadline.sh",
+                _,
+                _,
+                "cargo",
+                "xtask",
+                "check",
+                "--lanes",
+                list,
+                "--receipt",
+                "artifacts/check-receipt.json",
+            ] => Lane::list(list).ok(),
+            _ => None,
+        }
+    }
+
+    /// The jobs of the check workflow `text`, each with its id, its name and
+    /// the lanes that its steps run. A step that names xtask in any other form
+    /// than [`lanes_of`] reads counts as a run of every lane.
+    fn jobs_and_lanes(text: &str) -> Vec<(String, String, Vec<Lane>)> {
+        let documents = YamlLoader::load_from_str(text).expect("valid YAML");
+        let jobs = (documents.first())
+            .and_then(|document| document["jobs"].as_hash())
+            .expect("the workflow defines jobs");
+        let lanes = |job: &Yaml| {
+            let steps = job["steps"].as_vec().into_iter().flatten();
+            let checks = (steps.filter_map(|step| step["run"].as_str()))
+                .filter(|run| run.contains("xtask"))
+                .flat_map(|run| lanes_of(run).unwrap_or_else(|| Lane::ALL.to_vec()));
+            Vec::from_iter(checks)
+        };
+        let named = |(id, job): (&Yaml, &Yaml)| {
+            let id = id.as_str().expect("a string job id").to_string();
+            let name = job["name"].as_str().expect("a job name").to_string();
+            (id, name, lanes(job))
+        };
+        jobs.iter().map(named).collect()
+    }
+
+    /// The script of the job `summary`. Its last command fails unless every
+    /// job in `needs` has succeeded; one that was cancelled or skipped has not.
+    const SUMMARY_SCRIPT: &str = r#"jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
+
+    /// The problems of the check workflow `text`: each lane is run by exactly
+    /// one job, once; no job or step sets `continue-on-error`; and the job
+    /// `summary`, which runs whatever the others did, needs exactly the other
+    /// jobs, whatever they are, and runs [`SUMMARY_SCRIPT`] on their results.
+    fn check_workflow_problems(text: &str) -> Vec<String> {
+        let jobs = jobs_and_lanes(text);
+        let mut problems = Vec::new();
+        for lane in Lane::ALL {
+            let runs = (jobs.iter())
+                .flat_map(|(id, _, lanes)| lanes.iter().map(move |found| (id.as_str(), *found)));
+            let by = Vec::from_iter(runs.filter(|run| run.1 == lane).map(|(id, _)| id));
+            if by.len() != 1 {
+                problems.push(format!("the lane {} is run by {by:?}", lane.name()));
+            }
+        }
+        let documents = YamlLoader::load_from_str(text).expect("valid YAML");
+        for (id, job) in documents[0]["jobs"].as_hash().expect("jobs") {
+            let steps = job["steps"].as_vec().into_iter().flatten();
+            if (steps.chain([job])).any(|part| !part["continue-on-error"].is_badvalue()) {
+                problems.push(format!(
+                    "{} continues on an error",
+                    id.as_str().expect("an id")
+                ));
+            }
+        }
+        let summary = &documents[0]["jobs"]["summary"];
+        if summary["if"].as_str() != Some("always()") {
+            problems.push("summary does not always run".to_string());
+        }
+        let step = &summary["steps"][0];
+        let script = step["run"].as_str().map(str::trim_end);
+        if summary["steps"].as_vec().map(Vec::len) != Some(1)
+            || !step["if"].is_badvalue()
+            || step["env"]["NEEDS"].as_str() != Some("${{ toJSON(needs) }}")
+            || script != Some(SUMMARY_SCRIPT)
+        {
+            problems.push("summary does not run its script".to_string());
+        }
+        let mut needs = Vec::from_iter(
+            (summary["needs"].as_vec().into_iter().flatten())
+                .map(|entry| entry.as_str().expect("a string job id in needs")),
+        );
+        needs.sort_unstable();
+        let mut others = Vec::from_iter(
+            (jobs.iter().map(|(id, _, _)| id.as_str())).filter(|id| *id != "summary"),
+        );
+        others.sort_unstable();
+        if needs != others {
+            problems.push(format!("summary needs {needs:?}, not {others:?}"));
+        }
+        problems
     }
 
     #[test]
-    fn the_committed_check_workflow_partitions_every_lane_and_summarizes_both_jobs() {
+    fn the_committed_check_workflow_partitions_every_lane_and_summarizes_every_job() {
         let tree = Tree::load(&crate::repo::root()).expect("the tracked files");
         let path = ".github/workflows/check.yml";
         let text = tree.text(path).expect("the check workflow is tracked");
-        let documents = YamlLoader::load_from_str(text).expect("valid YAML");
-        let jobs = documents
-            .first()
-            .and_then(|document| document["jobs"].as_hash())
-            .expect("the workflow defines jobs");
-        let mut seen = Vec::new();
-        let mut check_job_lanes = Vec::new();
-        for (_, job) in jobs {
-            let name = job["name"].as_str().unwrap_or_default();
-            for step in job["steps"].as_vec().into_iter().flatten() {
-                let Some(run) = step["run"].as_str() else {
-                    continue;
-                };
-                let mut tokens = run.split_whitespace();
-                while let Some(token) = tokens.next() {
-                    let list = if token == "--lanes" {
-                        tokens.next().expect("--lanes takes a lane list")
-                    } else if let Some(list) = token.strip_prefix("--lanes=") {
-                        list
-                    } else {
-                        continue;
-                    };
-                    let lanes = Lane::list(list).expect("valid --lanes list");
-                    seen.extend(lanes);
-                    if name == "cargo xtask check" {
-                        check_job_lanes.push(list.to_string());
-                    }
-                }
-            }
-        }
-        for lane in Lane::ALL {
-            let count = seen.iter().filter(|&&found| found == lane).count();
+        assert_eq!(check_workflow_problems(text), Vec::<String>::new());
+        let jobs = jobs_and_lanes(text);
+        let jobs = Vec::from_iter(
+            (jobs.iter()).map(|(id, name, lanes)| (id.as_str(), name.as_str(), lanes.as_slice())),
+        );
+        let expected: [(&str, &str, &[Lane]); 4] = [
+            ("check", "cargo xtask check", &[Lane::Lint, Lane::Debug]),
+            ("package", "package checks", &[Lane::Package]),
+            ("formal", "formal step", &[Lane::Formal]),
+            ("summary", "check summary", &[]),
+        ];
+        assert_eq!(jobs, expected);
+        // `text` with the only occurrence of `from` replaced by `to`.
+        let changed = |from: &str, to: &str| {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            check_workflow_problems(&text.replace(from, to))
+        };
+        // A summary that does not wait for the job of the package lane.
+        let needs = "needs: [check, package, formal]";
+        assert_eq!(
+            changed(needs, "needs: [check, formal]"),
+            [r#"summary needs ["check", "formal"], not ["check", "formal", "package"]"#]
+        );
+        // A summary that is skipped, which GitHub counts as a success, once a
+        // job that it needs has failed.
+        assert_eq!(
+            changed(&format!("{needs}\n    if: always()"), needs),
+            ["summary does not always run"]
+        );
+        // A lane that no job runs, and one that two jobs run.
+        assert_eq!(
+            changed("--lanes package", "--lanes formal"),
+            [
+                "the lane package is run by []",
+                r#"the lane formal is run by ["package", "formal"]"#
+            ]
+        );
+        // A command that runs every lane, and one with more after it.
+        let command = "--lanes package --receipt artifacts/check-receipt.json";
+        for to in [
+            "--receipt artifacts/check-receipt.json".to_string(),
+            format!("{command} || true"),
+        ] {
             assert_eq!(
-                count,
-                1,
-                "lane `{}` must appear once in {path}",
-                lane.name()
+                changed(command, &to),
+                [
+                    r#"the lane lint is run by ["check", "package"]"#,
+                    r#"the lane debug is run by ["check", "package"]"#,
+                    r#"the lane formal is run by ["package", "formal"]"#
+                ]
             );
         }
+        // A job and a step that succeed although the tests failed.
+        let job = "    name: package checks\n";
+        for (from, to) in [
+            (job, format!("{job}    continue-on-error: true\n")),
+            (
+                command,
+                format!("{command}\n        continue-on-error: true"),
+            ),
+        ] {
+            assert_eq!(changed(from, &to), ["package continues on an error"]);
+        }
+        // A summary that counts a cancelled or skipped job as a success.
         assert_eq!(
-            seen.len(),
-            Lane::ALL.len(),
-            "unexpected lane count in {path}"
+            changed(r#".result == "success""#, r#".result != "failure""#),
+            ["summary does not run its script"]
         );
-        assert_eq!(check_job_lanes, ["lint,debug"]);
-        let summary_key = yaml_rust2::Yaml::String("summary".to_string());
-        let summary_job = jobs.get(&summary_key).expect("the summary job exists");
-        let needs: Vec<&str> = summary_job["needs"]
-            .as_vec()
-            .expect("summary has a needs list")
-            .iter()
-            .map(|entry| entry.as_str().expect("string job id in needs"))
-            .collect();
-        assert_eq!(needs, ["check", "formal"]);
     }
 
     #[test]
@@ -1478,7 +1602,7 @@ mod tests {
                 receipt["selected_lanes"],
                 serde_json::json!(["debug", "formal"])
             );
-            assert_eq!(receipt["lanes"].as_array().map(Vec::len), Some(3));
+            assert_eq!(receipt["lanes"].as_array().map(Vec::len), Some(4));
             let steps = receipt["steps"].as_array().expect("the steps");
             let shown = Vec::from_iter(steps.iter().map(|step| {
                 let detail = step.get("detail").and_then(Value::as_str);
@@ -1486,7 +1610,7 @@ mod tests {
             }));
             let not_run = (Some("not run"), Some("--lanes"), true);
             let passed = (Some("passed"), None, false);
-            assert_eq!(shown, [not_run, passed, passed], "{mode:?}");
+            assert_eq!(shown, [not_run, passed, not_run, passed], "{mode:?}");
         }
         // The formal lane alone with --skip-formal: the formal step keeps the
         // detail of that option.
@@ -1546,7 +1670,7 @@ mod tests {
             );
             let not_run = (Some("not run"), Some("--lanes"));
             let failed = (Some("failed"), Some("forced"));
-            assert_eq!(shown, [failed, not_run, not_run], "{mode:?}");
+            assert_eq!(shown, [failed, not_run, not_run, not_run], "{mode:?}");
         }
     }
 
@@ -1562,7 +1686,7 @@ mod tests {
         }
     }
 
-    /// A report of four steps across the three lanes, with the formal lane empty.
+    /// A report of four steps, with the package and formal lanes empty.
     fn sample() -> Report {
         let not_run = Outcome {
             step: "docs",
@@ -1596,6 +1720,7 @@ mod tests {
             layout: vec![
                 lane(Lane::Lint, vec!["fmt"]),
                 lane(Lane::Debug, vec!["test", "docs"]),
+                lane(Lane::Package, vec![]),
                 lane(Lane::Formal, vec![]),
             ],
             selected: Lane::ALL.to_vec(),
@@ -1615,6 +1740,7 @@ segment  lane     step    status        start  seconds
 2        debug    test    cancelled      15.7      3.0
 2        formal   formal  failed         15.7      3.0
 2        debug    docs    not run           -        -
+2        package  (no steps)
 2        formal   (no steps)
 ";
         assert_eq!(summary(&report, "step logs in artifacts/check/x"), expected);

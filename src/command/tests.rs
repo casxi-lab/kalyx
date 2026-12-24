@@ -1868,7 +1868,7 @@ fn library_literals() -> Vec<String> {
 }
 
 /// The functions of the library that read a text by the grammar.
-const READERS: [&str; 18] = [
+const READERS: [&str; 19] = [
     "parse",
     "parse_binding",
     "parse_call",
@@ -1882,6 +1882,7 @@ const READERS: [&str; 18] = [
     "parse_user_function",
     "parse_with_calls",
     "read_call_tree",
+    "read_condition_tree",
     "read_program_tree",
     "read_tree",
     "read_tree_with_calls",
@@ -1974,6 +1975,7 @@ fn operands_are_read_in_one_place() {
                 | "parse_user_function"
                 | "parse_with_calls"
                 | "read_call_tree"
+                | "read_condition_tree"
                 | "read_program_tree"
                 | "read_tree_with_calls"
                 | "read_user_function_tree"

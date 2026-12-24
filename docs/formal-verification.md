@@ -408,9 +408,9 @@ reference, that every mention of the image's repository in them is that
 reference, and that no pull-request workflow saves a cache or calls a
 reusable workflow or local action whose steps the check does not read.
 
-The `formal` step runs in its own lane beside the `debug` lane: it runs
-`cargo xtask formal check` on the host, then probes Lake in the pinned
-proof-tool image, builds the xtask test executable and replays the
+The `formal` step runs in its own lane beside the `debug` and `package`
+lanes: it runs `cargo xtask formal check` on the host, then probes Lake in
+the pinned proof-tool image, builds the xtask test executable and replays the
 [fixture](#fixture) inside the image ([Vectors in CI](#vectors-in-ci)).
 
 ## Gate run
@@ -779,8 +779,8 @@ with read-only repository permissions and no stored credentials:
   qualification job.
 
 The required checks on `main` are `cargo xtask check`, `check summary` (which
-requires `formal step`), `formal fast`, `formal guard`, `formal merge`,
-`formal axioms`, `formal leanchecker` and `formal comparator`.
+requires `package checks` and `formal step`), `formal fast`, `formal guard`,
+`formal merge`, `formal axioms`, `formal leanchecker` and `formal comparator`.
 
 ### Vectors in CI
 

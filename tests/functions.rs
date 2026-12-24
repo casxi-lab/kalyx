@@ -6392,6 +6392,30 @@ fn simultaneous_substitution_swaps_replaces_once_and_respects_formal_nodes() {
     assert_eq!(c.retained(), Storage::ZERO);
 }
 
+// A scope that is read with `&` and `!` holds a function value to its facts.
+#[test]
+fn a_scope_read_with_negations_holds_for_a_function_value() {
+    let c = &mut default_context();
+    let scope = parse_scope("x: positive&!integer", c).unwrap();
+    let value = parse_fv("x + 1", scope, c);
+    let replaced = |source: &str, c: &mut Context| {
+        let replacement = parse_fv(source, Assumptions::new(), c);
+        value.substitute(&[(String::from("x"), replacement)], c)
+    };
+    let inside = replaced("3/2", c).unwrap();
+    assert_eq!(inside.display(c).unwrap(), "5/2");
+    for source in ["3", "-3/2"] {
+        let error = replaced(source, c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    }
+    let open = replaced("w", c).unwrap();
+    assert_cond_eq(
+        open.condition(),
+        "and(is_positive(w), not(is_integer(w)))",
+        c,
+    );
+}
+
 #[test]
 fn replaced_symbol_facts_convert_to_conditions_and_reject_invalid_bindings_and_conflicts() {
     let mut c = default_context();

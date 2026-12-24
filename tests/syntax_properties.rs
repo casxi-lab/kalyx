@@ -31,14 +31,29 @@
 //!   `,`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `!`, `:`, reserved names,
 //!   registered, formal and condition heads, whitespace, and stray/non-ASCII
 //!   characters, verifying zero panics, contract-listed error kinds, valid
-//!   char-boundary spans and limit monotonicity.
+//!   char-boundary spans and limit monotonicity. The scopes have `&` and `!`
+//!   in and out of place, and the result, the span and the work of each are
+//!   those of the model of `parse_scope`.
 //! - `seeded_1000_displayed_terms_and_conditions_parse_back_equal` builds
 //!   1,000 random canonical value terms (including `pi`, `i`, all eleven
 //!   registered functions and `piecewise`, `derivative`, `substitute`) and
 //!   rank-7 conditions (including comparisons with `true`/`false` LHS
 //!   parenthesization, all nine `is_<property>`, `defined`, `not`, `and`,
-//!   `or`), plus binding and assumption scope round trips, verifying that
-//!   display text parses back equal with identical display text.
+//!   `or`), plus binding and assumption scope round trips, the scopes with
+//!   conjunctions and negations, verifying that display text parses back
+//!   equal with identical display text.
+//! - `scope_examples_have_their_masks_spans_and_work` pins 48 inputs with `&`
+//!   and `!` or next to them, and `the_scope_model_reads_the_examples` checks
+//!   the model of `parse_scope` against the same rows.
+//! - `scopes_of_up_to_three_facts_read_as_their_facts_and_read_back` reads
+//!   every list of one to three facts over two symbols, up to an exchange of
+//!   the symbols, written with commas or with `&`, and compares it with the
+//!   scope that `Assumptions::with` makes; every different scope is written in
+//!   its canonical text and read back.
+//! - `scopes_without_conjunction_and_negation_are_unchanged` compares the
+//!   outcome and the work of `parse_scope` on every input of up to six of
+//!   nine pieces, none with `&` or `!`, with digests taken before the grammar
+//!   of assumption scopes had the two.
 //! - `numeric_input_has_the_value_of_an_independent_evaluator` writes 3,000
 //!   random expressions of the grammar over numbers, with `/`, `^`, decimal
 //!   literals, unary minus signs, parentheses and every kind of whitespace,
@@ -101,15 +116,19 @@
     reason = "a failed check panics, and the guard of its case prints the seed and the input"
 )]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use kalyx::assumptions::{Assumptions, Property};
+use kalyx::command::serialize;
 use kalyx::context::CancelFlag;
 use kalyx::number::{Integer, Rational};
 use kalyx::syntax::{parse, parse_binding, parse_condition, parse_scope};
 use kalyx::term::{Relation, Term, TermKind};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
-    Span,
+    Request, Span, execute,
 };
+use sha2::{Digest, Sha256};
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
 
@@ -817,7 +836,8 @@ enum Lexeme {
     Comma,
     Assign,
     Relation,
-    /// A character that starts no token.
+    /// A character that starts no token of an expression. In an assumption
+    /// scope `:`, `&` and `!` are such lexemes, and tokens of one byte.
     Stray,
 }
 
@@ -877,7 +897,9 @@ fn leading_digits(bytes: &[u8]) -> usize {
 /// The tokens of `source`. A number literal starts with a digit or a point
 /// and runs over every letter, digit, `_` and point that follows; an
 /// identifier starts with a letter or `_`; whitespace separates tokens; and
-/// any other character is a stray token of its whole length.
+/// any other character is a stray token of its whole length. An assumption
+/// scope has the same boundaries: its own tokens `:`, `&` and `!` are one byte
+/// each, and `!=` is one token there as well.
 fn lex(source: &str) -> Vec<Token> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
@@ -1841,8 +1863,9 @@ const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 /// The whitespace of the grammar.
 const SPACES: [&str; 5] = [" ", "\t", "\n", "\r", "\x0c"];
 
-/// ASCII characters that start no token: the vertical tab, NUL, delete,
-/// escape and punctuation outside the grammar.
+/// ASCII characters that start no token of a numeric expression: the vertical
+/// tab, NUL, delete, escape and punctuation, some of which other start symbols
+/// read, as `parse_scope` reads `:`, `&` and `!`.
 const STRAY_ASCII: [&str; 27] = [
     "\x0b", "\0", "\x7f", "\x1b", "=", ",", ";", "!", "#", "$", "%", "&", "[", "]", "{", "}", "<",
     ">", "?", "@", "~", "`", "|", "\\", "\"", "'", ":",
@@ -4031,11 +4054,47 @@ fn write_extended_scope(random: &mut SplitMix64, text: &mut String) {
         write_space(random, text);
         text.push(':');
         write_space(random, text);
-        if random.chance(1, 8) {
+        write_scope_conjunction(random, text);
+    }
+}
+
+/// Writes the properties of a fact: mostly one to three of them, each now and
+/// then negated, joined by `&`, with whitespace between the tokens; sometimes
+/// with a `&` at the start or the end, `&&`, two negations, or a `!` before a
+/// `=`, with and without whitespace between the two.
+fn write_scope_conjunction(random: &mut SplitMix64, text: &mut String) {
+    if random.chance(1, 32) {
+        text.push('&');
+        write_space(random, text);
+    }
+    let count = if random.chance(1, 2) {
+        1
+    } else {
+        1 + random.below(3)
+    };
+    for i in 0..count {
+        if i > 0 {
+            write_space(random, text);
+            text.push_str(if random.chance(1, 16) { "&&" } else { "&" });
+            write_space(random, text);
+        }
+        if random.chance(1, 3) {
+            text.push_str(if random.chance(1, 8) {
+                random.pick(&["!!", "! !", "!=", "! ="])
+            } else {
+                "!"
+            });
+            write_space(random, text);
+        }
+        if random.chance(1, 12) {
             text.push_str(random.pick(&["Positive", "unknown", "real_"]));
         } else {
             text.push_str(random.pick(&PROPERTY_NAMES));
         }
+    }
+    if random.chance(1, 32) {
+        write_space(random, text);
+        text.push('&');
     }
 }
 
@@ -4140,15 +4199,20 @@ fn write_all_entries_input(
                         ]));
                     }
                 }
-                EntryPoint::Scope => {
-                    if random.chance(1, 2) {
+                EntryPoint::Scope => match random.below(4) {
+                    0 => {
                         for i in 0..depth.min(80) {
                             if i > 0 {
                                 text.push_str(", ");
                             }
                             text.push_str(&format!("x_{i}: real"));
                         }
-                    } else {
+                    }
+                    1 => {
+                        text.push_str("x: real");
+                        text.push_str(&"&!zero".repeat(depth));
+                    }
+                    _ => {
                         text.push_str(random.pick(&[
                             "",
                             "x",
@@ -4161,9 +4225,21 @@ fn write_all_entries_input(
                             "undefined: real",
                             "x: Positive",
                             "x: positive, x: negative, bad!",
+                            "x: !real",
+                            "x: positive&!integer, y: ! real",
+                            "x: real&!real",
+                            "x: real&!real, bad!",
+                            "x: !!real",
+                            "x: ! !real",
+                            "x: !",
+                            "x: !=real",
+                            "x: ! =real",
+                            "x: &real",
+                            "x: real&",
+                            "x: real&&zero",
                         ]));
                     }
-                }
+                },
             }
             if random.chance(1, 4) {
                 mutate(random, text, write_extended_char);
@@ -4194,12 +4270,53 @@ fn seeded_10000_random_syntax_inputs_never_panic() {
             "parse_scope: Syntax",
             "parse_scope: Unsupported",
             "parse_scope: ContradictoryAssumptions",
+            "scopes with `&`",
+            "scopes with `!`",
+            "contradictions with `&` or `!`",
+            "scopes that fail after `:` at `&`",
+            "scopes that fail after `&` at `&`",
+            "scopes that fail after `!` at `!`",
+            "scopes that fail after `!` at `=`",
+            "scopes that fail after `:` at `!=`",
+            "scopes that fail after `&` at the end",
+            "scopes that fail after `!` at the end",
             "small limit: ResourceLimit max_input_bytes",
             "small limit: ResourceLimit max_depth",
             "small limit: ResourceLimit max_nodes",
             "small limit: ResourceLimit max_work",
         ],
     );
+}
+
+/// Counts the scopes and contradictions with `&` and `!`, and the pairs of
+/// tokens of the grammar of scopes at the second of which an input fails.
+fn note_scope(source: &str, reading: &ScopeReading, tally: &mut Tally) {
+    let (conjunction, negation) = (source.contains('&'), source.contains('!'));
+    match reading.result {
+        Ok(_) => {
+            tally.add("scopes with `&`", u64::from(conjunction));
+            tally.add("scopes with `!`", u64::from(negation));
+        }
+        Err((FaultKind::ContradictoryAssumptions, _)) => tally.add(
+            "contradictions with `&` or `!`",
+            u64::from(conjunction || negation),
+        ),
+        Err((_, (start, end))) => {
+            let before = source[..start].trim_end_matches(is_space_char);
+            let Some(before) = [":", "&", "!"].iter().find(|text| before.ends_with(**text)) else {
+                return;
+            };
+            let at = match &source[start..end] {
+                "" => "the end",
+                "&" => "`&`",
+                "!" => "`!`",
+                "=" => "`=`",
+                "!=" => "`!=`",
+                _ => return,
+            };
+            tally.add(format!("scopes that fail after `{before}` at {at}"), 1);
+        }
+    }
 }
 
 fn check_all_entries(case: &mut Case, tally: &mut Tally) {
@@ -4216,6 +4333,16 @@ fn check_all_entries(case: &mut Case, tally: &mut Tally) {
         format!("{}: {}", entry.name(), entry_outcome(&reference.result)),
         1,
     );
+    if entry.is_scope() {
+        let reading = read_scope_model(&source);
+        note_scope(&source, &reading, tally);
+        let result = match &reference.result {
+            Ok(EntryOutput::Scope(scope)) => Ok(scope),
+            Ok(_) => panic!("parse_scope gives no scope"),
+            Err(error) => Err(error),
+        };
+        assert_scope_as_modelled(&source, &reading, result, reference.work);
+    }
 
     let default = run_entry_checked(entry, &source, &Limits::new());
     assert_entry_consistent(entry, &default, &reference);
@@ -4477,24 +4604,50 @@ fn check_binding_and_scope_round_trip(random: &mut SplitMix64, value: &Term, tal
     tally.add("binding round trips", 1);
 
     let mut scope = Assumptions::new();
-    let mut facts = Vec::new();
+    let mut source = String::new();
+    let mut last = "";
     let names = ["x", "y", "z", "true", "n"];
-    let count = 1 + random.below(4);
+    let count = 1 + random.below(6);
     for _ in 0..count {
         let sym = random.pick(&names);
         let prop = random.pick(&Property::ALL);
-        if let Ok(next) = scope.with(sym, prop, true, c) {
-            scope = next;
-            facts.push(format!("{sym}: {prop}"));
+        let holds = random.chance(1, 2);
+        let Ok(next) = scope.with(sym, prop, holds, c) else {
+            continue;
+        };
+        scope = next;
+        if sym == last {
+            write_space(random, &mut source);
+            source.push('&');
+        } else {
+            if !source.is_empty() {
+                source.push(',');
+            }
+            write_space(random, &mut source);
+            source.push_str(sym);
+            source.push(':');
         }
+        last = sym;
+        write_space(random, &mut source);
+        if !holds {
+            source.push('!');
+            write_space(random, &mut source);
+        }
+        source.push_str(&prop.to_string());
     }
-    if !facts.is_empty() {
-        let scope_source = facts.join(", ");
-        let parsed_scope = parse_scope(&scope_source, c).unwrap_or_else(|error| {
-            panic!("scope {scope_source:?} failed to parse back: {error}");
+    if !source.is_empty() {
+        let parsed_scope = parse_scope(&source, c).unwrap_or_else(|error| {
+            panic!("scope {source:?} failed to parse back: {error}");
         });
-        assert_eq!(parsed_scope, scope);
+        assert_eq!(parsed_scope, scope, "{source:?}");
+        let masks = read_scope_model(&source).result.unwrap();
+        assert_scope_reads_back(&source, &scope, &masks);
         tally.add("scope round trips", 1);
+        for sign in ['&', '!'] {
+            if source.contains(sign) {
+                tally.add(format!("scope round trips with `{sign}`"), 1);
+            }
+        }
     }
 }
 
@@ -4553,6 +4706,8 @@ fn seeded_1000_displayed_terms_and_conditions_parse_back_equal() {
             "conn or",
             "binding round trips",
             "scope round trips",
+            "scope round trips with `&`",
+            "scope round trips with `!`",
         ],
     );
 }
@@ -5620,5 +5775,735 @@ fn seeded_2000_random_number_field_inputs_never_panic() {
             "outside_domain",
             "div_by_zero",
         ],
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Assumption scopes
+
+/// Conjunctions of assumptions that each leave one of the six classes of
+/// complex numbers of `docs/components/assumptions/contract.md`, in the order
+/// of their bits.
+const CLASSES: [&[(Property, bool)]; 6] = [
+    &[(Property::Zero, true)],
+    &[(Property::Integer, true), (Property::Positive, true)],
+    &[(Property::Integer, true), (Property::Negative, true)],
+    &[(Property::Positive, true), (Property::Integer, false)],
+    &[(Property::Negative, true), (Property::Integer, false)],
+    &[(Property::Real, false)],
+];
+
+/// The mask of the classes that `scope` leaves to the symbol `name`: a class
+/// is left when the assumptions of that class do not contradict the scope.
+fn scope_mask(scope: &Assumptions, name: &str) -> u8 {
+    let c = &mut context(generous());
+    let mut mask = 0;
+    for (bit, class) in CLASSES.iter().enumerate() {
+        let narrowed = class.iter().try_fold(scope.clone(), |narrowed, fact| {
+            narrowed.with(name, fact.0, fact.1, c)
+        });
+        match narrowed {
+            Ok(_) => mask |= 1 << bit,
+            Err(error) => assert_eq!(
+                error.kind(),
+                ErrorKind::Fault(FaultKind::ContradictoryAssumptions),
+                "{name}: {error}"
+            ),
+        }
+    }
+    mask
+}
+
+/// The pieces of the exhaustive inputs of `parse_scope`: two symbols, two
+/// properties, the tokens `:`, `,`, `=` and `(`, and a space.
+const SCOPE_PIECES: [&str; 9] = ["x", "y", "real", "positive", ":", ",", " ", "=", "("];
+
+/// The outcomes of every input of one number of pieces.
+struct ScopeOutcomes {
+    pieces: u32,
+    inputs: u64,
+    admitted: u64,
+    digest: &'static str,
+}
+
+/// The outcomes of the inputs read so far, in one context: those that are not
+/// hashed yet, the hash of the others, and the counts.
+struct ScopeRecorder {
+    context: Context,
+    record: Vec<u8>,
+    hasher: Sha256,
+    inputs: u64,
+    admitted: u64,
+}
+
+impl ScopeRecorder {
+    /// Reads `text` followed by every sequence of `pieces` pieces, the last
+    /// piece changing fastest.
+    fn read_all(&mut self, text: &mut String, pieces: u32) {
+        if pieces == 0 {
+            self.read(text);
+            return;
+        }
+        let end = text.len();
+        for piece in SCOPE_PIECES {
+            text.push_str(piece);
+            self.read_all(text, pieces - 1);
+            text.truncate(end);
+        }
+    }
+
+    /// Records the outcome of `parse_scope` on `text`: a tag, then the number
+    /// of symbols and the name and mask of every fact of a scope, or the span
+    /// of an error; and the work. Every number of these short inputs takes one
+    /// byte.
+    fn read(&mut self, text: &str) {
+        let byte = |value: usize| u8::try_from(value).unwrap();
+        let before = self.context.work_used();
+        let result = parse_scope(text, &mut self.context);
+        let work = self.context.work_used() - before;
+        self.inputs += 1;
+        match &result {
+            Ok(scope) => {
+                self.admitted += 1;
+                self.record.extend([b'S', byte(scope.len())]);
+                for fact in text.split(',') {
+                    let name = fact.split(':').next().unwrap().trim();
+                    self.record.push(byte(name.len()));
+                    self.record.extend(name.bytes());
+                    self.record.push(scope_mask(scope, name));
+                }
+            }
+            Err(error) => {
+                assert_eq!(
+                    error.kind(),
+                    ErrorKind::Fault(FaultKind::Syntax),
+                    "{text:?}"
+                );
+                let span = error.span().unwrap();
+                self.record
+                    .extend([b'E', byte(span.start()), byte(span.end())]);
+            }
+        }
+        self.record.push(u8::try_from(work).unwrap());
+        if self.record.len() > 4_096 {
+            self.hasher.update(&self.record);
+            self.record.clear();
+        }
+    }
+}
+
+/// Compares the outcomes of every sequence of `expected.pieces` pieces with
+/// the digest of `expected`.
+fn compare_scope_outcomes(expected: &ScopeOutcomes) {
+    let mut recorder = ScopeRecorder {
+        context: context(generous()),
+        record: Vec::new(),
+        hasher: Sha256::new(),
+        inputs: 0,
+        admitted: 0,
+    };
+    recorder.read_all(&mut String::new(), expected.pieces);
+    recorder.hasher.update(&recorder.record);
+    let digest: String = recorder
+        .hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        (recorder.inputs, recorder.admitted, digest.as_str()),
+        (expected.inputs, expected.admitted, expected.digest),
+        "the inputs of {} pieces",
+        expected.pieces
+    );
+}
+
+/// The outcomes of the 597,871 inputs of up to six pieces, taken before the
+/// grammar of assumption scopes had `&` and `!`.
+const SCOPE_OUTCOMES: [ScopeOutcomes; 7] = [
+    ScopeOutcomes {
+        pieces: 0,
+        inputs: 1,
+        admitted: 0,
+        digest: "2b8fba42855d2b98355d9948fc40e7f84db62daa0a4cbb095fdd6755bd3b10b3",
+    },
+    ScopeOutcomes {
+        pieces: 1,
+        inputs: 9,
+        admitted: 0,
+        digest: "2db9707398c9602699f2e33e99d35c9add0cda8cd53616dd272b7f60d3ff6a25",
+    },
+    ScopeOutcomes {
+        pieces: 2,
+        inputs: 81,
+        admitted: 0,
+        digest: "56373e5f24fc091224b16959f282ce80233182a20414117d83ef076982ae39a6",
+    },
+    ScopeOutcomes {
+        pieces: 3,
+        inputs: 729,
+        admitted: 8,
+        digest: "f558a18e2a2ddddd6fdc7702559d2fd9620f2269321e3fadac03a9186685c806",
+    },
+    ScopeOutcomes {
+        pieces: 4,
+        inputs: 6_561,
+        admitted: 64,
+        digest: "dcf5cc6b48cbb3e406e7601c29a95af9879acffa2974aaadf20da32f6d16fdd2",
+    },
+    ScopeOutcomes {
+        pieces: 5,
+        inputs: 59_049,
+        admitted: 336,
+        digest: "0d5438e7e69dbb93f571d90f13d266167a1cf5a81a3e36bb7c4265c57503baa0",
+    },
+    ScopeOutcomes {
+        pieces: 6,
+        inputs: 531_441,
+        admitted: 1_504,
+        digest: "183fc77674ad3df734a421bce100f631e5792c9a88c9ddf72ca3355246cfab49",
+    },
+];
+
+/// No input here has a `&` or a `!`. The grammar of assumption scopes grows
+/// by these two tokens alone, so an input without them keeps its scope, or
+/// its error with its span, and its work. The digests are not to be updated
+/// for an extension of the grammar.
+#[test]
+fn scopes_without_conjunction_and_negation_are_unchanged() {
+    for expected in &SCOPE_OUTCOMES {
+        compare_scope_outcomes(expected);
+    }
+}
+
+/// The masks of the properties of `PROPERTY_NAMES`, from the table of
+/// `docs/components/assumptions/contract.md`.
+const PROPERTY_MASKS: [u8; 9] = [63, 31, 7, 10, 20, 11, 21, 1, 62];
+
+/// The mask of all six classes, of a symbol without an assumption.
+const ALL_CLASSES: u8 = 63;
+
+/// The symbols of a scope with their masks, those of all classes left out.
+type Masks<'a> = BTreeMap<&'a str, u8>;
+
+/// A fault and its span.
+type ScopeFault = (FaultKind, (usize, usize));
+
+/// What the contract of the syntax states for an input of `parse_scope`
+/// under limits that admit it.
+struct ScopeReading<'a> {
+    result: Result<Masks<'a>, ScopeFault>,
+    work: u64,
+}
+
+/// A token of an assumption scope: its text, which is empty at the end of the
+/// input, and its span.
+type ScopeToken<'a> = (&'a str, (usize, usize));
+
+/// A property of a scope: its symbol, its mask, and the span from the symbol to
+/// the property.
+type ScopeLiteral<'a> = (&'a str, u8, (usize, usize));
+
+/// The reader of the model: the tokens, the index of the next one, the end of
+/// the last one and the charges so far.
+struct ScopeReader<'a> {
+    source: &'a str,
+    tokens: Vec<Token>,
+    next: usize,
+    end: usize,
+    work: u64,
+}
+
+impl<'a> ScopeReader<'a> {
+    /// Reads the next token, which charges its bytes and those of the
+    /// whitespace before it, and the end of the input one unit more. A
+    /// character that starts no token charges nothing.
+    fn token(&mut self) -> Result<ScopeToken<'a>, ScopeFault> {
+        let Some(token) = self.tokens.get(self.next) else {
+            let end = self.source.len();
+            self.work += (end - self.end) as u64 + 1;
+            return Ok(("", (end, end)));
+        };
+        let span = (token.start, token.end);
+        let text = &self.source[token.start..token.end];
+        if token.lexeme == Lexeme::Stray && !matches!(text, ":" | "&" | "!") {
+            return Err((FaultKind::Syntax, span));
+        }
+        self.work += (token.end - self.end) as u64;
+        self.end = token.end;
+        self.next += 1;
+        Ok((text, span))
+    }
+
+    /// Reads the whole scope: its literals in order.
+    fn literals(&mut self) -> Result<Vec<ScopeLiteral<'a>>, ScopeFault> {
+        let mut literals = Vec::new();
+        loop {
+            let (name, (start, end)) = self.token()?;
+            if !name.bytes().next().is_some_and(is_name_start) {
+                return Err((FaultKind::Syntax, (start, end)));
+            }
+            if RESERVED.contains(&name) {
+                return Err((FaultKind::Unsupported, (start, end)));
+            }
+            let (colon, span) = self.token()?;
+            if colon != ":" {
+                return Err((FaultKind::Syntax, span));
+            }
+            loop {
+                let (mut text, mut span) = self.token()?;
+                let holds = text != "!";
+                if !holds {
+                    (text, span) = self.token()?;
+                }
+                let Some(index) = PROPERTY_NAMES.iter().position(|name| *name == text) else {
+                    return Err((FaultKind::Syntax, span));
+                };
+                self.work += 1;
+                literals.push((name, literal_mask(index, holds), (start, span.1)));
+                let (separator, span) = self.token()?;
+                match separator {
+                    "&" => {}
+                    "," => break,
+                    "" => return Ok(literals),
+                    _ => return Err((FaultKind::Syntax, span)),
+                }
+            }
+        }
+    }
+}
+
+/// The mask of the property at `index` of `PROPERTY_NAMES`, or of its
+/// negation.
+fn literal_mask(index: usize, holds: bool) -> u8 {
+    if holds {
+        PROPERTY_MASKS[index]
+    } else {
+        ALL_CLASSES ^ PROPERTY_MASKS[index]
+    }
+}
+
+/// The model of `parse_scope`: reads the whole input, then takes its literals
+/// from left to right, each for the charge of building it and that of
+/// `Assumptions::with`, up to the first that leaves its symbol no class.
+fn read_scope_model(source: &str) -> ScopeReading<'_> {
+    let mut reader = ScopeReader {
+        source,
+        tokens: lex(source),
+        next: 0,
+        end: 0,
+        work: 0,
+    };
+    let literals = reader.literals();
+    let mut work = reader.work;
+    let result = literals.and_then(|literals| {
+        let mut masks = Masks::new();
+        for (name, selected, span) in literals {
+            work += 2 + name.len() as u64;
+            let mask = masks.entry(name).or_insert(ALL_CLASSES);
+            *mask &= selected;
+            if *mask == 0 {
+                return Err((FaultKind::ContradictoryAssumptions, span));
+            }
+        }
+        masks.retain(|_, mask| *mask != ALL_CLASSES);
+        Ok(masks)
+    });
+    ScopeReading { result, work }
+}
+
+/// The canonical literals of `mask`: of the shortest conjunctions of one or
+/// two literals with that mask the first one, where the properties come
+/// before the negated ones and each in the order of `Property::ALL`.
+fn canonical_literals(mask: u8) -> Vec<(Property, bool)> {
+    let literals: Vec<(Property, bool, u8)> = [true, false]
+        .iter()
+        .flat_map(|&holds| {
+            Property::ALL
+                .iter()
+                .enumerate()
+                .map(move |(index, &property)| (property, holds, literal_mask(index, holds)))
+        })
+        .collect();
+    if let Some(&(property, holds, _)) = literals.iter().find(|literal| literal.2 == mask) {
+        return vec![(property, holds)];
+    }
+    for (index, &(first, first_holds, first_mask)) in literals.iter().enumerate() {
+        for &(second, second_holds, second_mask) in &literals[index + 1..] {
+            if first_mask & second_mask == mask {
+                return vec![(first, first_holds), (second, second_holds)];
+            }
+        }
+    }
+    panic!("no conjunction of two literals has the mask {mask}");
+}
+
+/// The scope with `masks`, made by the constructor of the assumption system.
+fn scope_of_masks(masks: &Masks) -> Assumptions {
+    let c = &mut context(generous());
+    let mut scope = Assumptions::new();
+    for (name, &mask) in masks {
+        for (property, holds) in canonical_literals(mask) {
+            scope = scope.with(name, property, holds, c).unwrap();
+        }
+    }
+    scope
+}
+
+fn write_scope_literal(text: &mut String, property: Property, holds: bool) {
+    if !holds {
+        text.push('!');
+    }
+    text.push_str(&property.to_string());
+}
+
+/// The canonical text of the scope with `masks`: the symbols in the order of
+/// their bytes, each repeated before every one of its canonical literals.
+fn canonical_scope_text(masks: &Masks) -> String {
+    let mut text = String::new();
+    for (name, &mask) in masks {
+        for (property, holds) in canonical_literals(mask) {
+            if !text.is_empty() {
+                text.push_str(", ");
+            }
+            text.push_str(name);
+            text.push_str(": ");
+            write_scope_literal(&mut text, property, holds);
+        }
+    }
+    text
+}
+
+/// The canonical text that the library writes for the scope of `source`, as
+/// the last field of the answer line of a function value; `-` for a scope
+/// without facts.
+fn written_scope(source: &str) -> String {
+    let c = &mut context(Limits::new());
+    let request = Request::new("fexpr", "", "x").with_operand("scope", source);
+    let line = serialize(&execute(&request, c), c).unwrap();
+    let line = String::from_utf8(line).unwrap();
+    let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+    assert_eq!(
+        (fields.len(), fields[0]),
+        (8, "answer"),
+        "{source:?} gives {line:?}"
+    );
+    fields[7].to_owned()
+}
+
+/// Asserts that the library writes the scope of `source`, whose masks are
+/// `masks`, as its canonical text, and that this text reads back as the scope.
+fn assert_scope_reads_back(source: &str, scope: &Assumptions, masks: &Masks) {
+    let text = written_scope(source);
+    if scope.is_empty() {
+        assert_eq!(text, "-", "{source:?}");
+        return;
+    }
+    assert_eq!(text, canonical_scope_text(masks), "{source:?}");
+    let read = parse_scope(&text, &mut context(Limits::new()))
+        .unwrap_or_else(|error| panic!("{text:?} of {source:?} does not read back: {error}"));
+    assert_eq!(&read, scope, "{text:?} of {source:?}");
+}
+
+/// Asserts that `result` and `work` are those that the model expects.
+fn assert_scope_as_modelled(
+    source: &str,
+    reading: &ScopeReading,
+    result: Result<&Assumptions, &Error>,
+    work: u64,
+) {
+    match (result, &reading.result) {
+        (Ok(scope), Ok(masks)) => assert_eq!(scope, &scope_of_masks(masks), "{source:?}"),
+        (Err(error), Err((fault, (start, end)))) => assert!(
+            error.kind() == ErrorKind::Fault(*fault) && error.span() == Span::new(*start, *end),
+            "{source:?}: the model expects {fault:?} at {start}..{end}, not {error}"
+        ),
+        (result, expected) => {
+            panic!("{source:?}: the model expects {expected:?}, not {result:?}")
+        }
+    }
+    assert_eq!(work, reading.work, "{source:?}: the work");
+}
+
+/// An input of `parse_scope`, the masks of the symbols of its scope or its
+/// fault, and its work.
+type ScopeExample = (
+    &'static str,
+    Result<&'static [(&'static str, u8)], ScopeFault>,
+    u64,
+);
+
+/// Inputs with `&` and `!`, admitted and rejected, and inputs next to them
+/// that have neither or fail before either.
+const SCOPE_EXAMPLES: [ScopeExample; 48] = [
+    ("x: real&positive", Ok(&[("x", 10)]), 25),
+    ("x: real & positive", Ok(&[("x", 10)]), 27),
+    ("x: real&!integer", Ok(&[("x", 24)]), 25),
+    ("x: complex&!real", Ok(&[("x", 32)]), 25),
+    ("x: !real", Ok(&[("x", 32)]), 13),
+    ("x: ! real", Ok(&[("x", 32)]), 14),
+    ("x: real&real", Ok(&[("x", 31)]), 21),
+    ("x: !real&!real", Ok(&[("x", 32)]), 23),
+    (
+        "x: real&!real",
+        Err((FaultKind::ContradictoryAssumptions, (0, 13))),
+        22,
+    ),
+    (
+        "x: real&!real&positive",
+        Err((FaultKind::ContradictoryAssumptions, (0, 13))),
+        32,
+    ),
+    (
+        "x: real, x: !real",
+        Err((FaultKind::ContradictoryAssumptions, (9, 17))),
+        26,
+    ),
+    (
+        "x: !complex",
+        Err((FaultKind::ContradictoryAssumptions, (0, 11))),
+        16,
+    ),
+    ("x: !zero", Ok(&[("x", 62)]), 13),
+    ("x: !nonzero", Ok(&[("x", 1)]), 16),
+    ("x: !real, x: complex", Ok(&[("x", 32)]), 29),
+    ("x: real, y: !integer", Ok(&[("x", 31), ("y", 56)]), 29),
+    ("x: !!real", Err((FaultKind::Syntax, (4, 5))), 5),
+    ("x: ! !real", Err((FaultKind::Syntax, (5, 6))), 6),
+    ("x: !", Err((FaultKind::Syntax, (4, 4))), 5),
+    ("x: !prime", Err((FaultKind::Syntax, (4, 9))), 9),
+    ("x: &real", Err((FaultKind::Syntax, (3, 4))), 4),
+    ("x: real&", Err((FaultKind::Syntax, (8, 8))), 10),
+    ("x: real&!", Err((FaultKind::Syntax, (9, 9))), 11),
+    ("x: real&&positive", Err((FaultKind::Syntax, (8, 9))), 10),
+    ("x: !&real", Err((FaultKind::Syntax, (4, 5))), 5),
+    ("x: real&,y: real", Err((FaultKind::Syntax, (8, 9))), 10),
+    ("x: real&y: real", Err((FaultKind::Syntax, (8, 9))), 10),
+    ("x: real&prime", Err((FaultKind::Syntax, (8, 13))), 14),
+    ("x: real!", Err((FaultKind::Syntax, (7, 8))), 9),
+    ("x: real!positive", Err((FaultKind::Syntax, (7, 8))), 9),
+    ("!x: real", Err((FaultKind::Syntax, (0, 1))), 1),
+    ("  !", Err((FaultKind::Syntax, (2, 3))), 3),
+    ("x !: real", Err((FaultKind::Syntax, (2, 3))), 3),
+    ("&", Err((FaultKind::Syntax, (0, 1))), 1),
+    ("x&: real", Err((FaultKind::Syntax, (1, 2))), 2),
+    ("x: !(real)", Err((FaultKind::Syntax, (4, 5))), 5),
+    ("x: real&(positive)", Err((FaultKind::Syntax, (8, 9))), 10),
+    ("x: !=real", Err((FaultKind::Syntax, (3, 5))), 5),
+    ("x: real!=positive", Err((FaultKind::Syntax, (7, 9))), 10),
+    ("x: real&!=integer", Err((FaultKind::Syntax, (8, 10))), 11),
+    ("x: real|positive", Err((FaultKind::Syntax, (7, 8))), 8),
+    ("x: real; y: positive", Err((FaultKind::Syntax, (7, 8))), 8),
+    ("x: real,", Err((FaultKind::Syntax, (8, 8))), 10),
+    ("x: real: positive", Err((FaultKind::Syntax, (7, 8))), 9),
+    ("pi: !real", Err((FaultKind::Unsupported, (0, 2))), 2),
+    (
+        "x: positive, x: negative, bad!",
+        Err((FaultKind::Syntax, (29, 30))),
+        32,
+    ),
+    (
+        "x: real&!real, bad!",
+        Err((FaultKind::Syntax, (18, 19))),
+        21,
+    ),
+    ("x: !real, ;", Err((FaultKind::Syntax, (10, 11))), 10),
+];
+
+#[test]
+fn the_scope_model_reads_the_examples() {
+    for (source, expected, work) in SCOPE_EXAMPLES {
+        let reading = read_scope_model(source);
+        let expected = expected.map(|masks| masks.iter().copied().collect::<Masks>());
+        assert_eq!(reading.result, expected, "{source:?}");
+        assert_eq!(reading.work, work, "{source:?}: the work");
+    }
+}
+
+#[test]
+fn scope_examples_have_their_masks_spans_and_work() {
+    for (source, expected, work) in SCOPE_EXAMPLES {
+        let c = &mut context(Limits::new());
+        match (parse_scope(source, c), expected) {
+            (Ok(scope), Ok(masks)) => {
+                assert_eq!(scope.len(), masks.len(), "{source:?}");
+                for &(name, mask) in masks {
+                    assert_eq!(scope_mask(&scope, name), mask, "{source:?}: {name}");
+                }
+            }
+            (Err(error), Err((fault, (start, end)))) => {
+                assert_eq!(error.kind(), ErrorKind::Fault(fault), "{source:?}");
+                assert_eq!(error.span(), Span::new(start, end), "{source:?}");
+            }
+            (result, expected) => panic!("{source:?} gives {result:?}, not {expected:?}"),
+        }
+        assert_eq!(c.work_used(), work, "{source:?}: the work");
+    }
+}
+
+/// An assumption of an enumerated scope: a symbol, a property, whether it
+/// holds, and the text of the last two.
+struct ScopeFact {
+    name: &'static str,
+    property: Property,
+    holds: bool,
+    literal: String,
+}
+
+/// Writes `facts` to `text` with the symbol before every one, separated by
+/// commas.
+fn write_separate_facts(facts: &[&ScopeFact], text: &mut String) {
+    text.clear();
+    for (index, fact) in facts.iter().enumerate() {
+        text.push_str(if index > 0 { ", " } else { "" });
+        text.push_str(fact.name);
+        text.push_str(": ");
+        text.push_str(&fact.literal);
+    }
+}
+
+/// Writes `facts` to `text` with every symbol once, in the order in which they
+/// first occur, before the conjunction of its literals.
+fn write_joined_facts(facts: &[&ScopeFact], text: &mut String) {
+    text.clear();
+    for (index, first) in facts.iter().enumerate() {
+        if facts[..index].iter().any(|fact| fact.name == first.name) {
+            continue;
+        }
+        text.push_str(if index > 0 { ", " } else { "" });
+        text.push_str(first.name);
+        text.push_str(": ");
+        text.push_str(&first.literal);
+        for fact in facts[index + 1..]
+            .iter()
+            .filter(|fact| fact.name == first.name)
+        {
+            text.push('&');
+            text.push_str(&fact.literal);
+        }
+    }
+}
+
+/// The enumeration of scopes: its context, the text in use, the number of
+/// lists and of those without a contradiction, and the masks of `x` and `y` in
+/// the different scopes.
+struct Enumeration {
+    context: Context,
+    text: String,
+    lists: u64,
+    consistent: u64,
+    different: BTreeSet<[u8; 2]>,
+}
+
+/// The scope of a list of facts, or nothing for a contradiction.
+type Made = Option<Assumptions>;
+
+impl Enumeration {
+    /// The scope that `Assumptions::with` makes of `made` and `fact`.
+    fn with(&mut self, made: &Made, fact: &ScopeFact) -> Made {
+        let next = made
+            .as_ref()?
+            .with(fact.name, fact.property, fact.holds, &mut self.context);
+        if let Err(error) = &next {
+            assert_eq!(
+                error.kind(),
+                ErrorKind::Fault(FaultKind::ContradictoryAssumptions)
+            );
+        }
+        next.ok()
+    }
+
+    /// Reads `facts` in the ways of writing them that `write` lists: each
+    /// gives the scope `made`, or fails with a contradiction when there is
+    /// none, with the span and the work of the model. The first text of every
+    /// different scope is written by the library and read back.
+    fn check(
+        &mut self,
+        facts: &[&ScopeFact],
+        made: &Made,
+        write: &[fn(&[&ScopeFact], &mut String)],
+    ) {
+        self.lists += 1;
+        self.consistent += u64::from(made.is_some());
+        for write in write {
+            write(facts, &mut self.text);
+            let source = self.text.as_str();
+            let before = self.context.work_used();
+            let result = parse_scope(source, &mut self.context);
+            let work = self.context.work_used() - before;
+            let reading = read_scope_model(source);
+            match (&result, made, &reading.result) {
+                (Ok(scope), Some(made), Ok(masks)) => {
+                    assert_eq!(scope, made, "{source:?}");
+                    let mask = |name: &str| masks.get(name).copied().unwrap_or(ALL_CLASSES);
+                    if self.different.insert([mask("x"), mask("y")]) {
+                        assert_scope_reads_back(source, scope, masks);
+                    }
+                }
+                (Err(error), None, Err((fault, (start, end)))) => {
+                    assert_eq!(*fault, FaultKind::ContradictoryAssumptions, "{source:?}");
+                    assert_eq!(error.kind(), ErrorKind::Fault(*fault), "{source:?}");
+                    assert_eq!(error.span(), Span::new(*start, *end), "{source:?}");
+                }
+                (result, made, expected) => panic!(
+                    "{source:?} gives {result:?}, its facts {made:?}, the model {expected:?}"
+                ),
+            }
+            assert_eq!(work, reading.work, "{source:?}: the work");
+        }
+    }
+}
+
+/// Every list of one to three facts over the symbols `x` and `y` and the nine
+/// properties, each with and without `!`. A list of three is read as it is
+/// when its third fact is about `x`; the others are those lists with the two
+/// symbols exchanged. So there are $36 + 36^2 + 36^2 \cdot 18$ lists. Those of
+/// one and two facts are read with commas and with `&`, and those of three in
+/// one of the two ways, which alternate with the second and the third fact.
+#[test]
+fn scopes_of_up_to_three_facts_read_as_their_facts_and_read_back() {
+    let mut facts = Vec::new();
+    for name in ["x", "y"] {
+        for holds in [true, false] {
+            facts.extend(Property::ALL.map(|property| {
+                let mut literal = String::new();
+                write_scope_literal(&mut literal, property, holds);
+                ScopeFact {
+                    name,
+                    property,
+                    holds,
+                    literal,
+                }
+            }));
+        }
+    }
+    let both: [fn(&[&ScopeFact], &mut String); 2] = [write_separate_facts, write_joined_facts];
+    let mut enumeration = Enumeration {
+        context: context(generous()),
+        text: String::new(),
+        lists: 0,
+        consistent: 0,
+        different: BTreeSet::new(),
+    };
+    for first in &facts {
+        let one = enumeration.with(&Some(Assumptions::new()), first);
+        enumeration.check(&[first], &one, &both);
+        for (index, second) in facts.iter().enumerate() {
+            let two = enumeration.with(&one, second);
+            enumeration.check(&[first, second], &two, &both);
+            for (last, third) in facts.iter().filter(|fact| fact.name == "x").enumerate() {
+                let three = enumeration.with(&two, third);
+                let way = (index + last) % 2;
+                enumeration.check(&[first, second, third], &three, &both[way..=way]);
+            }
+        }
+    }
+    assert_eq!(
+        (
+            enumeration.lists,
+            enumeration.consistent,
+            enumeration.different.len()
+        ),
+        (24_660, 15_098, 585)
     );
 }

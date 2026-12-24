@@ -1490,7 +1490,8 @@ writes keep their fields.
 The new productions, in the notation of [the grammar](semantics.md#grammar);
 `expression`, `term`, `unary`, `power`, `number`, `identifier` and the
 lexical rules are those of 0.1, and the new tokens are `,`, `=`, `==`,
-`!=`, `<`, `<=`, `>` and `>=`, with `:` a token only under `scope_input`:
+`!=`, `<`, `<=`, `>` and `>=`, with `:` a token only under `scope_input`,
+which since release 0.3 also has `&` and a `!` that no `=` follows:
 
 ```text
 input           = expression ;
@@ -1516,7 +1517,9 @@ connective = "not" , "(" , condition , ")"
            | ( "and" | "or" ) , "(" , condition , "," , condition ,
              { "," , condition } , ")" ;
 binding    = identifier , "=" , expression ;
-fact       = identifier , ":" , identifier ;
+fact       = identifier , ":" , prop_conj ;
+prop_conj  = prop_lit , { "&" , prop_lit } ;
+prop_lit   = [ "!" ] , identifier ;
 field      = "field" , "(" , expression , "," , expression , ")" ;
 element    = "field_element" , "(" , field , "," , expression , ")" ;
 set        = interval | "reals" , "(" , ")"
@@ -1588,9 +1591,11 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   A scope is written `x: positive, y: real`: each name follows the rule
   of [symbol names](components/terms/contract.md#symbol-names) and is not a
   reserved name, and each property is a name of the list of the assumption
-  system. An unknown property fails with `Syntax`, and properties of one
-  name whose intersection is empty fail with `ContradictoryAssumptions`,
-  each with its span.
+  system. Since release 0.3, a `!` before a property states that it does not
+  hold, and `&` joins properties of one name, as in `x: real&!integer`. An
+  unknown property fails with `Syntax`, and properties of one name whose
+  intersection is empty fail with `ContradictoryAssumptions`, each with its
+  span.
 - **Rings.** A multivariate ring takes two required roles: `variables`, a
   list of names that may be empty, where the empty text is the ring without
   variables and a repeated name fails with `Syntax`; and `monomial_order`,
