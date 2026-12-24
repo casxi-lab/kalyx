@@ -292,8 +292,9 @@ meta def field (r w : String) : SyntaxTree := run "col-field" [.value, word w] [
 #guard
   let v := only (run "list" [] [])
   DataValue.decode strict [row "list" none] big v.encode == .ok v
+-- An identifier, and parts of a hyphen and at least one letter, digit or underscore.
+#guard ["a-1-b_c", "a1", "a-b1", "a-_b", "_x", "Ab", "a-B"].all validCommand
 -- The spelling is checked where it is read, before the limits of what follows.
-#guard validCommand "a-1-b_c"
 #guard
   let program (name : String) (operands : List Byte) :=
     read ([0x01, 0x4B, 0x02, 0xFF, 0x1B, 0x22] ++ encodeText name.toList ++ [0x01, 0xFF] ++
@@ -302,7 +303,8 @@ meta def field (r w : String) : SyntaxTree := run "col-field" [.value, word w] [
   let words (s : String) := 0x01 :: encodeText s.toList
   ["col-len", "a-1-b", "a_"].all (fun s => program s one == .error (.resourceLimit .integerBits)) &&
     program "f" (words "a") == .error (.resourceLimit .integerBits) &&
-    ["col-", "-len", "col--len", "1col", ""].all (fun s => program s one == .error .invalid) &&
+    ["col-", "-len", "col--len", "1col", "", "a b", "a.b", "a\u00E9", "a-b.c", "a-.b"].all
+      (fun s => program s one == .error .invalid) &&
     program "f" (0x02 :: (lit 1).encode) == .error .invalid &&
     ["1a", "", "a-b"].all fun s => program "f" (words s) == .error .invalid
 -- Words are data, and `run` is a name like others.
@@ -378,11 +380,12 @@ meta def captured : DataValue := .function (plusA halfV)
 #guard refused (.list [.function (func "sin" [] (lit 1))]) &&
   refused (.list [.function (func "f" [] (var "pi"))])
 
--- A captured name is compared with `maxInputBytes`, and so are a key of a record, a key of a
--- map and a text.
+-- The name of a function, a parameter and a captured name are compared with `maxInputBytes`,
+-- and so are a key of a record, a key of a map and a text.
 #guard
   let long := String.ofList (List.replicate 300 'a')
-  [.function (func "f" [] (lit 1) [(ident long, yes)]), .record [(ident long, yes)],
+  [.function (func long [] (lit 1)), .function (func "f" [long] (lit 1)),
+      .function (func "f" [] (lit 1) [(ident long, yes)]), .record [(ident long, yes)],
       .map [(.text long, yes)], str long].all fun v : DataValue =>
     v.checkFields strict (wireLimits { big with maxInputBytes := 256 }) == some .inputBytes &&
       v.checkFields strict (wireLimits { big with maxInputBytes := 300 }) == none
@@ -391,14 +394,32 @@ meta def captured : DataValue := .function (plusA halfV)
 
 meta def under (limits : Limits) (bytes : String) : Option Rejection :=
   rejection (DataValue.decode strict commands limits (hex bytes))
--- Every number of parts is compared with the nodes that are left: here 10^12 parts.
-#guard ["01 4b", "01 4b 01 ff 1b 06", "01 4b 01 ff 1b 07", "01 4b 01 ff 1b 08 01 ff 66",
-    "01 4b 01 ff 1b 0b", "01 4b 01 ff 1b 10", "01 4b 01 ff 1b 11", "01 4b 01 ff 1b 12",
-    "01 4b 01 ff 1b 13", "01 4b 01 ff 1b 09 19", "01 4b 01 ff 1b 09 1a",
-    "01 4b 01 ff 1b 21 01 ff 66", "01 4b 01 ff 1b 22 01 ff 66", "01 4a 01 ff 66 00",
-    "01 4a 01 ff 66 00 ff 02"].all fun head =>
-  under { big with maxNodes := 100 } (head ++ " 73 7f a0 80 ec ff") ==
-    some (.resourceLimit .nodes)
+-- Every number of parts is compared, where it is read, with the nodes that are left then. When
+-- 5 are left, 5 parts may follow, and the input ends there; 6 and 10^12 may not. Next to each
+-- input stand the nodes that are charged before the number is read.
+#guard
+  let heads : List (Prod String Nat) := [("01 45", 1), ("01 46", 1), ("01 47", 1), ("01 48", 1),
+    ("01 49", 1), ("01 4b", 1), ("01 4b 01 ff 1b 06", 3), ("01 4b 01 ff 1b 07", 3),
+    ("01 4b 01 ff 1b 08 01 ff 66", 3), ("01 4b 01 ff 1b 09 19", 4), ("01 4b 01 ff 1b 09 1a", 4),
+    ("01 4b 01 ff 1b 0b", 3), ("01 4b 01 ff 1b 10", 3), ("01 4b 01 ff 1b 11", 3),
+    ("01 4b 01 ff 1b 12", 3), ("01 4b 01 ff 1b 13", 3), ("01 4b 01 ff 1b 21 01 ff 66", 3),
+    ("01 4b 01 ff 1b 22 01 ff 66", 3), ("01 4a 01 ff 66 00", 0), ("01 4a 01 ff 66 00 ff 02", 2)]
+  heads.all fun head =>
+    let next (count : String) := under { big with maxNodes := head.2 + 5 } (head.1 ++ count)
+    next " 05 ff" == some .invalid && next " 06 ff" == some (.resourceLimit .nodes) &&
+      next " 73 7f a0 80 ec ff" == some (.resourceLimit .nodes)
+-- A container, an iterator and a program check their depth before they charge their node.
+#guard ["45", "46", "47", "48", "49", "4b"].all fun tag =>
+  let next (depth : Nat) :=
+    under { big with maxNodes := 0, maxDepth := depth } ("01 " ++ tag ++ " ff")
+  next 0 == some (.resourceLimit .depth) && next 1 == some (.resourceLimit .nodes)
+-- The level of a local function is checked after its head and before the code of its body: a
+-- mode `02`, and the code `23`, which no expression has, without and with a level for the body.
+#guard
+  let body (depth : Nat) (rest : String) :=
+    under { big with maxDepth := depth } ("01 4b 01 ff 1d 01 ff 66 " ++ rest)
+  body 1 "02" == some .invalid && body 1 "00 ff 23" == some (.resourceLimit .depth) &&
+    body 2 "00 ff 23" == some .invalid
 -- Depth before the own data, these before their cost, and the cost before the children; the
 -- depth of a function before its name, and the name of a capture before its value.
 #guard
@@ -452,6 +473,11 @@ meta def stream (counter : Nat) (path : List Nat) (bytes : String) (nodes size :
     1 56
 #guard [streamAt 18446744073709551616 [], streamAt 0 [1, 18446744073709551616]].all fun v =>
   over big v .integerBits && over (limitsGenerous (2 ^ 80)) v .integerBits
+-- All labels are charged before the first one is read: 48 bytes and 8 for the only label here.
+#guard
+  let v := streamAt 0 [2 ^ 64]
+  over { big with maxStorageBytes := 55 } v .storageBytes &&
+    over { big with maxStorageBytes := 56 } v .integerBits
 #guard
   let body (algorithm : Byte) (key : List UInt8) (rest : List Byte) :=
     0x4D :: algorithm :: key.map UInt8.toNat ++ rest

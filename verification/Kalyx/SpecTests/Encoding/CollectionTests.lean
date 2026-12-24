@@ -95,6 +95,11 @@ meta def stepped (n : Nat) (s : Stage DataValue) : DataValue := .iterator (s.aft
 #guard (str "a\u00E9").encode == [0x01, 0x44, 0x03, 0xFF, 0x61, 0xC3, 0xA9]
 #guard costs (str "a\u00E9") 1 11 0
 #guard bad [0x44, 0x01, 0xFF, 0xC3] && bad [0x44, 0x04, 0xFF, 0x61, 0xC3, 0xA9]
+-- The bytes of a text are checked before its cost, here 9 bytes, is charged.
+#guard
+  let L := { big with maxStorageBytes := 8 }
+  DataValue.decode strict commands L [0x01, 0x44, 0x01, 0xFF, 0xC3] == .error .invalid &&
+    over L (str "a") .storageBytes
 
 meta def pair : List DataValue := [halfV, yes]
 #guard (DataValue.list pair).encode ==
@@ -159,9 +164,13 @@ meta def range (next stop step : Int) : DataValue := iter (.range next stop step
 #guard costs (range 0 2 1) 5 40 1 && left (range 0 2 1) == some 2
 #guard [range (-5) 5 4, range 5 (-5) (-4)].all fun v => costs v 5 46 1 && left v == some 3
 #guard refused (range 0 2 0) && refused (iter (.count 0 0))
+-- A range may stand at its stop, or beyond it in either direction, and gives nothing then.
 #guard costs (range 2 2 1) 5 41 1 && costs (range 7 5 1) 5 43 1 &&
-  left (range 2 2 1) == some 0 && left (range 7 5 1) == some 0 &&
+  costs (range 5 7 (-1)) 5 43 1 &&
+  [range 2 2 1, range 7 5 1, range 5 7 (-1)].all (fun v => left v == some 0) &&
   (range 2 2 1).encode != (range 7 5 1).encode
+-- A forecast of 255 values takes one byte in the cost, and one of 256 takes two.
+#guard costs (range 0 255 1) 5 46 1 && costs (range 0 256 1) 5 48 1
 
 #guard (iter (.count 0 1)).encode == [0x01, 0x49, 0x01, 0xFF, 0x02, 0x00, 0xFF, 0x00, 0x01, 0xFF]
 #guard costs (iter (.count 0 1)) 4 33 1 && left (iter (.count 0 1)) == none
@@ -233,7 +242,18 @@ meta def zipNested : Stage DataValue :=
   let table (left right : Nat) := DataValue.decode strict commands { big with maxNodes := 14 }
     (encodeTable [r, r, .zip left right (some (.list (List.replicate 10 yes)))])
   table 3 1 == .error .invalid && table 0 3 == .error .invalid &&
-    [table 0 1, table 1 0, table 2 1].all (. == .error (.resourceLimit .nodes))
+    [table 0 1, table 1 0, table 2 1, table 0 2].all (. == .error (.resourceLimit .nodes))
+
+-- A stage checks its state first and then its depth, and it is charged last: a step of 0 and
+-- a `zip` that is too deep are reported where the nodes are one too few for the stage.
+#guard
+  let zeroStep : List Byte :=
+    [0x01, 0x49, 0x01, 0xFF, 0x01, 0x00, 0xFF, 0x00, 0x02, 0xFF, 0x00, 0xFF]
+  let both := DataValue.iterator (zipOf (.leaf (.range 0 2 1)) (.leaf (.range 0 2 1)))
+  DataValue.decode strict commands { big with maxNodes := 4 } zeroStep == .error .invalid &&
+    over { big with maxNodes := 4 } (range 0 2 1) .nodes &&
+    over { big with maxNodes := 9, maxDepth := 1 } both .depth &&
+    over { big with maxNodes := 9 } both .nodes
 
 /-! ## Enumerations -/
 
@@ -267,8 +287,10 @@ meta def product (at_ : List Nat) (done : Bool) : DataValue :=
   costs (empty false) 2 25 1 && left (empty false) == some 1 &&
     costs (empty true) 2 24 1 && left (empty true) == some 0 &&
     (empty false).encode == [0x01, 0x49, 0x01, 0xFF, 0x04, 0x00, 0xFF, 0xFF, 0x00]
--- A `k` that does not belong to its kind, and two sources of a combination.
+-- A `k` that does not belong to its kind, and two sources of a permutation or a combination.
 #guard refused (enum .product [[1]] 1 [0] false) && refused (enum .permutation [[1]] 0 [] false) &&
+  refused (enum .combination [[1]] 0 [] false) &&
+  refused (enum .permutation [[1], [2]] 1 [0] false) &&
   refused (enum .combination [[1], [2]] 1 [0] false) &&
   keeps big (enum .combination [[1]] 1 [0] false)
 -- `done` before the last positions, and a third `done` byte.
@@ -280,6 +302,29 @@ meta def product (at_ : List Nat) (done : Bool) : DataValue :=
   refused (enum .combination [[1, 2, 3]] 2 [1, 0] false) &&
   refused (enum .product [[1], []] 0 [0, 0] false) &&
   keeps big (enum .permutation [[1, 2, 3]] 2 [1, 0] false)
+-- The last of three positions is compared with the first one too.
+#guard refused (enum .permutation [[1, 2, 3]] 3 [0, 1, 0] false) &&
+  left (enum .permutation [[1, 2, 3]] 3 [0, 1, 2] false) == some 6 &&
+  refused (enum .combination [[1, 2, 3, 4]] 3 [0, 2, 1] false) &&
+  left (enum .combination [[1, 2, 3, 4]] 3 [0, 1, 2] false) == some 4
+-- Codes behind the last kind; with the code 0 these bytes are the empty product above.
+#guard [0x03, 0xC0, 0xFF].all fun kind => bad [0x49, 0x01, 0xFF, 0x04, kind, 0xFF, 0xFF, 0x00]
+
+-- Which states have a spelling: all but an enumeration with a wrong number of positions.
+#guard
+  let stages : List (LeafStage DataValue) := [.enumeration .product [nums [1]] 1 [0] false,
+    .enumeration .permutation [nums [1, 2]] 2 [1, 1] false, .cursor (nums [1]) 2, .range 0 2 0,
+    .count 0 0, .enumeration .product [nums [1]] 0 [] false]
+  stages.map LeafStage.spelled == [true, true, true, true, true, false]
+meta instance (v : DataValue) : Decidable v.Spelled := by
+  unfold DataValue.Spelled; infer_instance
+-- A value is `Spelled` also when it has an illegal state, or keys out of order or repeated.
+#guard
+  let unordered : List DataValue := [.record [(idA, yes), (idB, yes)],
+    .record [(idA, yes), (idA, yes)], .map [(.integer 0, yes), (.bool false, yes)]]
+  unordered.all (fun v => decide v.Spelled && !v.keysAscend) &&
+    decide (iter (.cursor (nums [1]) 2)).Spelled &&
+    !decide (iter (.enumeration .product [nums [1]] 0 [] false)).Spelled
 
 -- The source of an enumeration is a list as well, here `[true]`, and no tuple.
 #guard
@@ -323,6 +368,20 @@ meta def stageSamples : List (Stage DataValue) :=
   let s := Stage.leaf (.enumeration .combination [nums [1, 2, 3]] 2 [0, 1] false)
   s.outcomes noResults 4 == [.yields (.tuple (nums [1, 2])), .yields (.tuple (nums [1, 3])),
     .yields (.tuple (nums [2, 3])), .done]
+-- What the other stages give, value by value: a cursor goes forward, a count and a range add
+-- their step, a range ends at its stop, and the last position of a product moves first.
+#guard
+  let gives (s : LeafStage DataValue) (outcomes : List StepOutcome) :=
+    (Stage.leaf s).outcomes noResults outcomes.length == outcomes
+  let int (z : Int) : StepOutcome := .yields (given z)
+  let two (a b : Int) : StepOutcome := .yields (.tuple (nums [a, b]))
+  gives (.cursor (nums [1, 2]) 0) [.yields (num 1), .yields (num 2), .done] &&
+    gives (.count 7 (-3)) [int 7, int 4, int 1] &&
+    gives (.range 5 (-5) (-4)) [int 5, int 1, int (-3), .done] &&
+    stepped 3 (.leaf (.range 5 (-5) (-4))) == range (-5) (-5) (-4) &&
+    gives (.enumeration .product [nums [1, 2], nums [3, 4]] 0 [0, 0] false)
+      [two 1 3, two 1 4, two 2 3, two 2 4, .done] &&
+    gives (.repeats (str "a")) [.yields (str "a"), .yields (str "a")]
 
 /-! ## Limits and depth -/
 
