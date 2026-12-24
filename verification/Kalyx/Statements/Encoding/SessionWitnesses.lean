@@ -8,8 +8,8 @@ public import Kalyx.Statements.Encoding.CollectionWitnesses
 The registered statement `SessionKindWitnesses` fixes the bytes, the cost and the depth of
 programs in which every shape of the syntax stands, of functions, of a stream and of
 iterators that apply a function, one refusal for each of the main rules, and the limits that
-are exceeded first. It also gives a user function that meets the `ApplyLaws`, so what
-`IteratorResumption` says of these is not empty.
+are exceeded first. It also gives a user function that meets the `ApplyLaws` and a parameter
+with `Reval.AcceptsIntegers`, so what `IteratorResumption` says of these is not empty.
 -/
 
 @[expose] public section
@@ -61,19 +61,21 @@ def programOf (ts : List SyntaxTree) : DataValue := .program (blockOf ts)
 def squareFunction : Func DataValue :=
   .mk (.mk (named "sq") .immediate [identX]) (squareOf (variableOf identX)) []
 
-/-- What `sq` gives for a number; it stops on every other value. -/
-def squares : Applying := fun _ v =>
-  match v with
-  | .atom (.number q) =>
-    let r := q.toRat * q.toRat
-    some (.atom (.number (RawFraction.mk r.num r.den r.den_pos)))
+/-- The integer of at most 256 bits that a value is, in the form in which ranges and counts
+yield one. -/
+def integerOf : DataValue -> Option Int
+  | .atom (.structured .term payload) =>
+    match decodeInt 256 false (payload.tail.map UInt8.toNat) with
+    | .ok (z, _) => if integerTerm z = payload then some z else none
+    | .error _ => none
   | _ => none
 
-/-- A predicate that is `true` for each number but 0. -/
+/-- What `sq` gives for such an integer; it stops on every other value. -/
+def squares : Applying := fun _ v => (integerOf v).map fun z => .ofInt (z * z)
+
+/-- A predicate that is `true` for each such integer but 0. -/
 def nonzeros : Applying := fun _ v =>
-  match v with
-  | .atom (.number q) => some (.atom (.truth (if q.num = 0 then .false else .true)))
-  | _ => none
+  (integerOf v).map fun z => .atom (.truth (if z = 0 then .false else .true))
 
 /-- The key of 32 bytes `0x00` to `0x1F`. -/
 def keyWitness : List UInt8 := (List.range 32).map UInt8.ofNat
@@ -101,9 +103,13 @@ def keyWitness : List UInt8 := (List.range 32).map UInt8.ofNat
   captured value with a reserved tag;
 * the limits of the depth and of an integer, the latter also when a name is refused, of the
   number of operands before they are read, and of a counter and a path;
-* `{ 1/3 }` has a spelling of its own although it is not well formed;
+* the program with the number 1/3 as its one expression has a spelling of its own although it
+  is not well formed; no text gives this tree, since `{ 1/3 }` divides the number 1 by 3;
 * `squares` meets the `ApplyLaws`; a `map` with it goes on after one step, and a `filter` skips
-  a value, or stops without a result. -/
+  a value, or stops without a result;
+* `witnessReval` accepts the integers that ranges yield; a `zip` has taken 0 from the range on
+  its left while the `filter` on its right has left a value out, and its state with this
+  integer, a `term` and not a `number`, decodes and goes on. -/
 def SessionKindWitnesses : Prop :=
   let x := variableOf identX
   let a := variableOf (named "a")
@@ -282,7 +288,17 @@ def SessionKindWitnesses : Prop :=
       t.outcomes squares 2 = [.yields (.ofInt 1), .done]) /\
   (let s : Stage DataValue := .apply .filter range squareFunction;
     s.outcomes nonzeros 3 = [.skips, .yields (.ofInt 1), .done] /\
-    s.advance noResults = (.stops, s))
+    s.advance noResults = (.stops, s)) /\
+  witnessReval.AcceptsIntegers /\
+  (let s : Stage DataValue := .zip range (.apply .filter range squareFunction) none;
+    s.outcomes nonzeros 3 = [.skips, .skips, .yields (.tuple [.ofInt 0, .ofInt 1])] /\
+    Witnessed (.iterator (s.after nonzeros 2))
+      [0x01, 0x49, 0x04, 0xFF, 0x01, 0x00, 0x01, 0xFF, 0x00, 0x02, 0xFF, 0x00, 0x01, 0xFF, 0x01,
+        0x00, 0x01, 0xFF, 0x00, 0x02, 0xFF, 0x00, 0x01, 0xFF, 0x06, 0x01, 0xFF, 0x02, 0xFF, 0x73,
+        0x71, 0x00, 0x01, 0xFF, 0x01, 0xFF, 0x78, 0x05, 0x03, 0x01, 0xFF, 0x78, 0x00, 0x02, 0xFF,
+        0x01, 0xFF, 0xFF, 0x03, 0xFF, 0x02, 0xFF, 0x01, 0x00, 0x05, 0xFF, 0x17, 0x00, 0xFF, 0x01,
+        0xFF]
+      17 137 5)
 
 end Kalyx.Statements.Encoding
 

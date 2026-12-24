@@ -40,7 +40,8 @@ open Kalyx.Spec.Encoding
 * for the payloads and the tags of the first part, this codec is the one of the first part,
   errors included;
 * decoding a stored value is decoding its payload as a data value, but for one byte more of
-  the input, and then verifying it. -/
+  the input, and then verifying it;
+* a stored value counts as verified in every class but `expensive`. -/
 def StoredCompositeValues : Prop :=
   (forall s t : StoredValue, s.payload.WellFormed -> t.payload.WellFormed ->
     (s.encode = t.encode <-> s.Same t)) /\
@@ -106,7 +107,8 @@ def StoredCompositeValues : Prop :=
       else
         (DataValue.decode M T L (version :: t :: rest)).bind fun v =>
           (need (k = .verifiable -> verify v = true) .unverified).bind fun _ =>
-            .ok (StoredValue.mk k v))
+            .ok (StoredValue.mk k v)) /\
+  (forall s : StoredValue, s.verified = true <-> Ne s.kind .expensive)
 
 /-- The checked encoders and the context-accounted entry points (`ENC-R11`, `ENC-R12`):
 * the outcome of each of the four entry points does not depend on `maxWork` once the work
@@ -119,7 +121,10 @@ def StoredCompositeValues : Prop :=
 * when the work suffices, the outcome of an entry point is the one of the checked encoder or
   of the decoder under the limits of the context;
 * on a value of the first part, and on input whose tag is not one of the nine new ones, the
-  entry points are those of the first part, with the same state of the context afterwards. -/
+  entry points are those of the first part, with the same state of the context afterwards;
+* for every value and input, whatever is left of the work and whatever is observed, the state
+  of the context afterwards is the one that the charges of the schedule leave, so nothing stays
+  reserved; and when a charge fails, its failure is the outcome. -/
 def CompositeContextEntryPoints : Prop :=
   let quiet : Nat -> Observations := fun _ => quietObs
   let affords (s : CoreState) (work : Nat) (amounts : List Nat) :=
@@ -192,7 +197,21 @@ def CompositeContextEntryPoints : Prop :=
     ((forall t, bs[2]? = some t -> old t) -> forall verify : DataValue -> Bool,
       let r := decodeStoredIn M sig s obs (fun a => verify (.atom a)) bs
       StoredValue.decodeIn M T sig s obs verify bs =
-        (r.1.map fun x => StoredValue.mk x.kind (.atom x.payload), r.2)))
+        (r.1.map fun x => StoredValue.mk x.kind (.atom x.payload), r.2))) /\
+  (forall (s : CoreState) (obs : Nat -> Observations),
+    let L := contextLimitsToValue s.limits
+    let charged {A : Type} (amounts : List Nat) (r : Prod (EncOutcome A) CoreState) :=
+      let c := chargeMany s (withObs amounts obs)
+      r.2 = c.2 /\ forall f, c.1 = some f -> r.1 = .contextFailure f
+    (forall (M : Reval) (held : Storage) (sig : Schedule DataValue) (v : DataValue),
+      charged (sig.amounts L v) (v.encodeIn M held sig s obs)) /\
+    (forall (M : Reval) (held : Storage) (sig : Schedule StoredValue) (x : StoredValue),
+      charged (sig.amounts L x) (x.encodeIn M held sig s obs)) /\
+    (forall (M : Reval) (T : CommandTable) (sig : Schedule (List Byte)) (bs : List Byte),
+      charged (sig.amounts L bs) (DataValue.decodeIn M T sig s obs bs)) /\
+    (forall (M : Reval) (T : CommandTable) (sig : Schedule (List Byte))
+        (verify : DataValue -> Bool) (bs : List Byte),
+      charged (sig.amounts L bs) (StoredValue.decodeIn M T sig s obs verify bs)))
 
 end Kalyx.Statements.Encoding
 

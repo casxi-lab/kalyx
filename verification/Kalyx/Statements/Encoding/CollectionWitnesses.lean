@@ -22,9 +22,9 @@ open Kalyx.Spec.Encoding
 
 /-! ## Witness constants -/
 
-/-- The integers of a list as values. -/
+/-- The integers of a list as values of the kind `number`. -/
 def valuesOf (zs : List Int) : List DataValue :=
-  zs.map .ofInt
+  zs.map fun z => .atom (.number (RawFraction.mk z 1 Nat.one_pos))
 
 /-- The truth value `true`. -/
 def valueTrue : DataValue := .atom (.truth .true)

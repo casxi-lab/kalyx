@@ -86,17 +86,21 @@ def IteratorCanonicalStages : Prop :=
 /-- Going on after decoding (`ENC-R05`). Let `s` be a well-formed tree of stages, taken
 through any number `n` of steps, so that a `zip` may hold a pending value and any stage may
 be done or have stopped. What user functions give is any `apply` with the `ApplyLaws`:
-* when `s` is canonical, the state encodes, decodes to an equal state as soon as it fits
+* when `s` is canonical and `M` accepts the integers that ranges and counts yield
+  (`Reval.AcceptsIntegers`), the state encodes, decodes to an equal state as soon as it fits
   the limits, and for every number `m` of further steps the decoded iterator yields, skips,
   stops and ends exactly as the original one does, and stands in the same state afterwards.
-  Counts and repeating stages, which never end, are included;
-* when `s` is not canonical, the same holds of the canonical forms of the yielded values;
-* a step keeps a tree well formed, canonical and holdable, and what it yields is so as
-  well, so nothing that an iterator reaches is outside the encoding but for the limits;
+  Counts and repeating stages, which never end, are included. Without the premise a `zip` may
+  wait with an integer that `M` refuses, and its state would not decode;
+* when `s` is not canonical, the same holds of the canonical forms of the yielded values, once
+  the state decodes;
+* a step keeps a tree well formed and canonical, and holdable under the same premise, and what
+  it yields is so as well, so nothing that an iterator reaches is outside the encoding but for
+  the limits;
 * an iterator that is done or that stops keeps its state, so it stays so, for any `apply`. -/
 def IteratorResumption : Prop :=
   (forall (M : Reval) (T : CommandTable) (apply : Applying), ApplyLaws M T apply ->
-    (forall (L : Limits) (s : Stage DataValue) (n : Nat),
+    (M.AcceptsIntegers -> forall (L : Limits) (s : Stage DataValue) (n : Nat),
       (DataValue.iterator s).Canonical -> (DataValue.iterator s).WellFormed ->
       (DataValue.iterator s).Accepted M T -> (DataValue.iterator (s.after apply n)).Fits M L ->
       exists t,
@@ -113,7 +117,7 @@ def IteratorResumption : Prop :=
       let kept (P : DataValue -> Prop) := P (.iterator s) ->
         P (.iterator (s.advance apply).2) /\ forall v, (s.advance apply).1 = .yields v -> P v
       kept DataValue.WellFormed /\ kept DataValue.Canonical /\
-        kept fun v => v.Accepted M T)) /\
+        (M.AcceptsIntegers -> kept fun v => v.Accepted M T))) /\
   (forall (apply : Applying) (s : Stage DataValue),
     (s.advance apply).1 = .done \/ (s.advance apply).1 = .stops -> (s.advance apply).2 = s)
 

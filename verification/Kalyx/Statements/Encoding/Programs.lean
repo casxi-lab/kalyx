@@ -143,10 +143,13 @@ def ProgramShapeTable : Prop :=
   operands, and takes a value or one of its words at each position;
 * another table of commands only decides which decoded values are accepted, and never
   changes an error other than `invalid`;
-* 38 names have a meaning of their own, 11 of them as registered functions, and the
-  conditions on names are those of each node by itself;
+* the names with a meaning of their own are the 38 that are written out here, in the five
+  categories of the contract, the registered functions second, and the conditions on names are
+  those of each node by itself;
 * the bytes of a program mean the same under each `Reval`, and under any limits that agree in
-  the five that it has. -/
+  the five that it has;
+* the code of a constant, a truth value, a relation, a property and a mode is its position in
+  the list that is written out here. -/
 def ProgramSyntaxCodec : Prop :=
   let codes : Position -> List Byte := fun
     | .value true | .body .immediate => List.range 0x0E
@@ -194,7 +197,15 @@ def ProgramSyntaxCodec : Prop :=
       DataValue.decode M T' L bs = if v.Accepted M T' then .ok v else .error .invalid) /\
     (forall e, Ne e .invalid -> DataValue.decode M T L bs = .error e ->
       DataValue.decode M T' L bs = .error e)) /\
-  (builtinNames.length = 38 /\ builtinNames.Nodup /\ registeredNames.length = 11 /\
+  (let registered := ["sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "rootn",
+      "abs"];
+    (forall name, List.Mem name registeredNames <-> List.Mem name registered) /\
+    (forall name, List.Mem name builtinNames <-> List.Mem name (["pi", "i", "undefined"] ++
+      registered ++ ["piecewise", "derivative", "substitute", "root", "croot"] ++
+      ["list", "tuple", "record", "map"] ++
+      ["not", "and", "or", "defined", "is_complex", "is_real", "is_integer", "is_positive",
+        "is_negative", "is_nonnegative", "is_nonpositive", "is_zero", "is_nonzero", "true",
+        "false"])) /\
     forall (T : CommandTable) (h : Shape) (ts : List SyntaxTree),
       (SyntaxTree.node h ts).accepted T = (h.accepted T && ts.all fun t => t.accepted T)) /\
   (forall (M M' : Reval) (T : CommandTable) (L L' : Limits) (rest : List Byte),
@@ -202,7 +213,18 @@ def ProgramSyntaxCodec : Prop :=
     L.maxNodes = L'.maxNodes -> L.maxStorageBytes = L'.maxStorageBytes ->
     L.maxIntegerBits = L'.maxIntegerBits ->
     DataValue.decode M T L (version :: 0x4B :: rest) =
-      DataValue.decode M' T L' (version :: 0x4B :: rest))
+      DataValue.decode M' T L' (version :: 0x4B :: rest)) /\
+  (let code {E : Type} [BEq E] (entries : List E) (entry : E) : List Byte :=
+      [entries.idxOf entry];
+    (forall c, (Shape.constant c).encode = code [.pi, .imagI] c) /\
+    (forall b, (Shape.truth b).encode = code [false, true] b) /\
+    (forall b, (Shape.ctrue b).encode = code [false, true] b) /\
+    (forall r, (Shape.comparison r).encode = code [.eq, .ne, .lt, .le, .gt, .ge] r) /\
+    (forall p, (Shape.property p).encode = code [.complex, .real, .integer, .positive, .negative,
+      .nonnegative, .nonpositive, .zero, .nonzero] p) /\
+    (forall f : FunctionHead, (Shape.localfn f).encode = encodeIdent f.name ++
+      code [.immediate, .delayed] f.mode ++ encodeNat f.params.length ++
+      f.params.flatMap encodeIdent))
 
 /-- User functions (`ENC-R02`, `ENC-R04`, `ENC-R06`, `ENC-R07`):
 * the encoding is the tag `0x4A`, the name, the mode (`0x00` for `=` and `0x01` for `:=`), the
