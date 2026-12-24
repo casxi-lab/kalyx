@@ -469,7 +469,7 @@ to none:
 | Earlier field | Default | kalyx field | Default | Mapping | Change |
 | --- | --- | --- | --- | --- | --- |
 | `max_input_bytes` | 65536 | `max_input_bytes` | 65536 | same | none |
-| `max_parse_depth` | 128 | `max_depth` | 128 | renamed | The earlier nesting of calculation commands was bounded by the smaller of this field and 8; kalyx bounds nested commands by `max_frames`. |
+| `max_parse_depth` | 128 | `max_depth` | 128 | renamed | The earlier nesting of calculation commands was bounded by the smaller of this field and 8; kalyx has no limit that corresponds to that bound: entering a nested operation opens no frame and does not count against `max_frames`. |
 | `max_nodes` | 8192 | `max_nodes` | 8192 | same | The earlier field also bounded numeric iterations; in kalyx an iteration bound is a parameter of its method, and reaching it is a result state. |
 | `max_work` | 100000 | `max_work` | 100000 | same | kalyx charges its own amounts of work, so a budget set from the work of the earlier implementation has no fixed counterpart; see [Library observations](#library-observations). |
 | `max_integer_bits` | 4096 | `max_integer_bits` | 4096 | same | kalyx also derives the bits of a working precision from it. |
@@ -500,7 +500,10 @@ literals and by 64 in user functions and programs; the symbolic depth by 128
 in terms, function expressions, definite integrals and sparse operators and
 by 64 in user functions; the call depth by 64; the nesting of calculation
 commands by 8; and the exponents and orders of power series by 268435455.
-kalyx applies every field as it is given.
+The request context of kalyx applies every field as it is given; some
+operations have a fixed bound of the library besides, as **Fixed bounds** in the
+[contract of the command entry](../docs/components/command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+states.
 
 The limit of a row maps through this table. For a field marked `same` or
 `renamed`, other than `max_work`, whose units differ, the kalyx field set to

@@ -514,7 +514,7 @@ with values in $\mathbb{C} \cup \lbrace \bot \rbrace$, where $\bot$ marks an
 undefined value: both sides have the same domain, and the rule needs no
 assumption. A rule that holds only under an assumption, or whose left side
 is defined at fewer points than its right side, belongs to the scoped
-rewriting of function expressions, the planned command `f-refine`, which
+rewriting of function expressions, the command `f-refine`, which
 keeps the domain of the left side as a condition. An eligible rule keeps
 the meaning of the term it rewrites, so it never widens a domain, which
 would hide a point where its input is undefined. The rules of sums,
@@ -647,7 +647,7 @@ true, false or undefined. Its shapes are the truth values `true` and
   `piecewise(or(x == 0, 1/x > 1), 1, 2)`.
 - **A start symbol of its own.** A condition operand is read by a start
   symbol of its own, `condition_input`: the condition operands of the
-  planned commands `ineq`, `rel-and`, `rel-or` and `rel-not` use it, and so
+  commands `ineq`, `rel-and`, `rel-or` and `rel-not` use it, and so
   does the condition column of an [answer line](#answers-and-output-lines)
   when it is read back. The first argument of `piecewise` and the operands
   of the connectives are read by the same production.
@@ -711,7 +711,7 @@ special form. By position, the words read as follows:
 
 | Word | Value position | Followed by `(` | Condition position | Binding name, variable position |
 | --- | --- | --- | --- | --- |
-| `pi`, `i` | the constant | `Syntax` | in an operand, the constant | a binding name fails with `InvalidBinding`; a variable position fails with `Unsupported`, as in 0.1 |
+| `pi`, `i` | the constant | `Syntax` | in an operand, the constant | a binding name fails with `InvalidBinding` in an operand of the role `binding` and with `Unsupported` in a call of `substitute` and in `parse_binding`; a variable position fails with `Unsupported`, as in 0.1 |
 | `undefined` | only a whole branch of `piecewise`; elsewhere `OutsideDomain` | `Syntax` | — | as for `pi` and `i` |
 | the names of the eleven registered functions, such as `sin` and `rootn`; `piecewise`, `derivative` and `substitute`; `root` and `croot` | a symbol | a call, a special form or a literal | as in a value position | an ordinary name |
 | `true`, `false` | a symbol | `Syntax` | at the start of a condition, the truth value, which takes precedence over a symbol as a reserved keyword; in an operand of a comparison, a symbol | an ordinary name |
@@ -751,9 +751,9 @@ condition decides between its heads and a symbol is stated in
 
 **Status:** `kalyx::functions` (`FunctionValue` and `remove_negative_exponents`)
 is implemented in `src/functions.rs` and `src/functions/`, with its
-[contract](components/functions/contract.md), and the commands `fexpr` and
-`simplify` are implemented in `src/command/`. The other commands named here —
-`f-refine`, `ask`, `f-ask` and `at` — remain planned and do not exist yet.
+[contract](components/functions/contract.md), and the commands named here,
+`fexpr`, `simplify`, `f-refine`, `ask`, `f-ask` and `at`, are implemented in
+`src/command/`.
 
 The term core keeps no domain and no assumption. A function value adds
 them: it is a triple $(t, C, S)$ of a term $t$, a [condition](#conditions)
@@ -1038,18 +1038,20 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
   variable, as `&self`. A `Polynomial<K>` stores neither, and its type is
   opaque: polynomials are produced only by methods of their ring, and these
   methods assume that their arguments belong to `self`. Whether two parents
-  match is checked only where a parent and an element are stored as a pair,
-  as later in the command entry where it stores such a pair and in typed
-  collection columns. In this release no layer stores one: the conversions
-  between terms and polynomials take the ring as their receiver, and the
-  command entry converts every polynomial back to a term with the ring that
-  built it. A layer that stores such a pair calls the crate-internal pair
-  check `require_same_parent` of `src/coefficient.rs`, which compares the
-  two parents with `same_parent` and fails with `VariableMismatch` when they
-  differ. The fault kind was appended in 0.2 together with the prime
-  fields, the first parents that can differ, and no layer calls the check
-  yet. So a parent parametrized at runtime, such as $\mathbb F_p$, needs no
-  change of signature, and polynomial operations do not compare parents.
+  match is checked only where two values that store a parent together with
+  an element are compared or combined. A `FieldElement` is such a value, a
+  number field with its element, and so is an `ErasedPolynomial`, a
+  polynomial ring with its polynomial. Their arithmetic compares the two
+  parents with `same_parent` before it combines the elements, and fails with
+  `VariableMismatch` when they differ; that of `FieldElement` calls the
+  crate-internal pair check `require_same_parent` of `src/coefficient.rs`.
+  The conversions between terms and polynomials take the ring as their
+  receiver, and `expand` and `diff` convert their polynomial back to a term
+  with the ring that built it. The fault kind `VariableMismatch` was appended
+  in 0.2 together with the prime fields, the first parents that can differ.
+  So a parent parametrized at runtime, such as $\mathbb F_p$, needs no change
+  of signature, and the operations of a `PolynomialRing` do not compare
+  parents.
 - **The prime fields** have this shape: `PrimeField` holds its prime
   modulus $p \lt 2^{32}$, its constructor decides that the modulus is
   prime, and its elements, the residues $0 \le r \lt p$, do not repeat
@@ -1347,23 +1349,22 @@ that 0.1 writes keep their fields.
 
 ### One grammar, read by role
 
-- **One grammar.** Every text operand of a request is read by the one
-  grammar of the [input syntax](semantics.md#the-single-grammar-rule),
-  which chooses its start symbol by the role of the operand. The names of
-  the start symbols are working names; the input syntax fixes them when
-  they land.
+- **One grammar.** Every expression, condition, real set, number field and
+  scope in an operand is read by the one grammar of the
+  [input syntax](semantics.md#the-single-grammar-rule), with a start symbol
+  that the role of the operand chooses. The input syntax fixes the names of
+  the start symbols. The command entry itself reads every other text, such as
+  a list of names, a keyword or a number of bits.
 
   | Start symbol | Reads | Used by |
   | --- | --- | --- |
   | `input` | a value, as in 0.1 | the input of an operation that reads a value, and every value role that no row below names |
   | `condition_input` | a [condition](#conditions) | the `input` and the `right` of `ineq` and of the `rel-` commands, and the condition column of an `answer` line read back |
-  | `binding_input` | a binding `name = value` | the role `binding` |
+  | `binding_input` | a binding `name = value` | the library entry `parse_binding`; the command entry splits the role `binding` itself, and the grammar reads only the expressions after its `=`, with `input` |
   | `set_input` | an interval or a set of reals | the set operands of `interval`, `set`, `contains` and the set commands |
   | `field_input` | a number field `field(p, k)` | the role `field` |
   | `element_input` | an element `field_element(field(p, k), e)` | the self-contained text of an element read back |
   | `scope_input` | facts `x: positive, y: real` | the role `scope`, and the assumptions column of an `answer` line read back |
-  | `names_input` | names `x, y`, or the empty text for none | the role `variables` |
-  | `keyword_input` | one identifier | the roles `property` and `monomial_order` |
 
 - **The call table, at reading.** The parser looks every head up in a call
   table while it reads: the names, the numbers of arguments and the roles
@@ -1419,9 +1420,12 @@ that 0.1 writes keep their fields.
   no call is built. Unlike a symbolic degree of `rootn`, which builds a call
   ([rules of the call constructor](#rules-of-the-call-constructor)), a
   symbolic order builds none.
-- **Bindings.** A binding of the wrong shape, with no `=`, a name position
-  that is not an identifier, a reserved name, an empty value or a name
-  bound twice, fails with `InvalidBinding` and the index of its operand. An
+- **Bindings.** In an operand of the role `binding`, a binding of the wrong
+  shape, with no `=`, a name position that is not an identifier, a reserved
+  name, an empty value or a name bound twice, fails with `InvalidBinding` and
+  the index of its operand. In a call of `substitute` and in the library entry
+  `parse_binding`, where the parser reads the bindings, a reserved name fails
+  with `Unsupported` and the other mistakes with `Syntax`. In all of them, an
   error inside a value that is not empty is the error of that value, so
   `x = 1/0` fails with `DivisionByZero`. Bindings display as `x = v`,
   sorted by name. `=` stands only in a binding, and `==` is a comparison.
@@ -1476,8 +1480,6 @@ set_input       = set ;
 field_input     = field ;
 element_input   = element ;
 scope_input     = fact , { "," , fact } ;
-names_input     = [ identifier , { "," , identifier } ] ;
-keyword_input   = identifier ;
 
 primary    = number | identifier | call | "(" , expression , ")" ;
 call       = head , "(" , [ argument , { "," , argument } ] , ")" ;
@@ -1548,15 +1550,18 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   `operands[k-1]`.
 - **Signatures.** Each operation declares its signature in its component
   contract: the roles that it reads, whether each role is required,
-  optional with a stated default, or repeatable, and the start symbol that
-  reads it. `operation` and `variable` stay typed fields.
+  optional with a stated default, or repeatable, and how it is
+  [read](components/cli/contract.md#read-only-dispatch-table-metadata-api),
+  with a start symbol of the grammar or by the command entry itself.
+  `operation` and `variable` stay typed fields.
 - **Text is an operand.** Every text that a caller writes is an operand
-  with a role, read by the one grammar with the start symbol of its role,
-  and the only typed fields of a request are those of 0.1. Settings change
-  the meaning of every operation alike, while an operand is data of one
-  operation, so the scope of assumptions of an operation is an operand.
+  with a role, read as the signature states, and the only typed fields of a
+  request are those of 0.1. Settings change the meaning of every operation
+  alike, while an operand is data of one operation, so the scope of
+  assumptions of an operation is an operand.
 - **The scope.** The role `scope` is optional, and its default holds no
-  facts. It is written `x: positive, y: real`: each name follows the rule
+  facts; only `approx` requires it, and takes `-` for a scope without facts.
+  A scope is written `x: positive, y: real`: each name follows the rule
   of [symbol names](components/terms/contract.md#symbol-names) and is not a
   reserved name, and each property is a name of the list of the assumption
   system. An unknown property fails with `Syntax`, and properties of one
@@ -1573,13 +1578,15 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   follow the [rule of orders](#extensions-of-the-grammar). The role
   `center` is required in `f-series` and must be an exact term without
   symbols, such as `pi/2`; a symbol in it fails with `UnknownSymbol`.
-- **Role names.** The planned operations share 19 role names: the value
+- **Role names.** The operations of 0.2 share 19 role names: the value
   roles `point`, `order`, `center`, `inner`, `divisor`, `right`, `value`,
   `lower`, `upper`, `width`, `index`, `degree` and `embedding`; `binding`;
   `scope`; `variables`; the keyword roles `property` and `monomial_order`;
-  and `field`. The `input` and the `right` of `ineq` and of the `rel-`
-  commands read conditions, and the set operands of `interval`, `set`,
-  `contains` and the set commands read sets.
+  and `field`. The
+  [operation index](components/command/contract.md#the-dispatch-table) also
+  gives the roles that the operations of 0.3 add. The `input` and the `right`
+  of `ineq` and of the `rel-` commands read conditions, and the set operands
+  of `interval`, `set`, `contains` and the set commands read sets.
 - **Limits.** New bounds fall on the existing fields, and `Limits` keeps its
   nine fields: orders, degrees and root indices on `max_exponent`; the
   entries of the operand table and the checks of required roles on
@@ -1610,10 +1617,12 @@ failure:
    `Fault(Syntax)`, with no span and no location, and its message names the
    role of the signature. The operations of 0.1 have no table roles, so
    this step charges nothing for them. An empty `input` is not checked
-   here: the parser reports it in step 7, as in 0.1, with the empty span at
-   the end of the input.
-5. The variable: an operation that reads it checks it by the rule of symbol
-   names, without a charge, and its ring charges it, as in 0.1.
+   here: an operation that reads `input` reports it in step 7, as in 0.1,
+   with the empty span at the end of the input.
+5. The variable, for an operation that reads it: first checked by the rule of
+   symbol names, which charges nothing, then charged one unit and one for
+   each of its bytes, by the ring or, in an operation that builds no ring in
+   the variable, such as `f-diff`, by the operation.
 6. When the operand table is not empty, the sum of the bytes of all text
    operands, the input and every entry, is checked against
    `max_input_bytes`; this check is not a charge point. A larger sum fails
@@ -1624,26 +1633,41 @@ failure:
    `u64::MAX` included. With an empty table the command entry skips this
    step, and the parser checks `input` before it reads it, as in 0.1, with
    the same fields and at the same point.
-7. The operands, read in the order of the signature; an error carries the
-   index of its operand.
-8. The operation itself.
+7. The operands, `input` first and then the roles in the order of the
+   signature, unless the operation takes another order, as
+   [the order of reading](components/command/contract.md#the-order-of-reading)
+   states; an error carries the index of its operand.
+8. The operation itself. Some operations take a part of this step before they
+   have read every operand, as that section states.
+
+`Session::execute` takes two more steps, which
+[the order of a request](components/command/contract.md#the-request-and-its-order)
+states: after step 2 it charges one unit and compares the context version of
+the request with the version of the session, and after step 8 it checks and
+commits the change of a mutating operation that gives a value. The stateless
+`execute` fails at step 2 for an operation that needs a session.
 
 - **No fallback.** A missing operand never falls back to another operation,
   and an entry outside the signature is an unknown role.
-- **Requests of the form of 0.1.** A request with an empty table whose
-  signature has no required table role runs the steps of the command entry
-  in the order and with the charges of 0.1. Such are the requests of the
-  three operations of 0.1 with an empty table, and so every request of
-  `vectors/r02.tsv`. Whether all the work of such a request stays that of
-  0.1 once the parser reads the call table is not part of this: work is not
-  compared across releases.
+- **Requests of the form of 0.1.** A request that the stateless `execute` runs,
+  with an empty table and a signature that has no required table role, takes
+  the steps of the command entry in the order and with the charges of 0.1,
+  except that an operation that needs a session fails at step 2. Such are the
+  requests of the three operations of 0.1 with an empty table, and so every
+  request of `vectors/r02.tsv`. Whether all the work of such a request stays
+  that of 0.1 once the parser reads the call table is not part of this: work
+  is not compared across releases.
 - **The first charge.** Every entry of the table and every required role is
   charged before it is checked, so an error of a role comes after a charge
   point, and with cancellation set the request fails with `Cancelled`. A
   request whose table is not empty, or whose signature has a required table
   role, fails before its first charge only for settings other than the
-  default and for an unknown operation; every other request keeps the list
-  of 0.1.
+  default and for an unknown operation; every other request keeps the list of
+  0.1. In the stateless `execute`, an operation that needs a session also fails
+  before the first charge, whatever its table and its signature.
+  In `Session::execute` the first charge of every request is that of the
+  version of the session, so only the settings and an unknown operation fail
+  before it.
 - **Determinism.** A result depends on the order of the table only through
   the operand indices and the order of the entries of one repeatable role.
 
@@ -1772,10 +1796,13 @@ it; the name differs from that of `kalyx::context::Frame`, the token that
   the operation of the request and the index of the operand where the error
   arose: an entry of the table that fails its check, an operand that fails
   to read, or an error of the operation that belongs to one operand. An
-  error that concerns no operand, of the settings, the operation name, a
-  missing role, the sum of the bytes or the variable, has no frame, and
-  neither has a request failure of the charge of a required role or of the
-  variable, or an error of a library function that is called directly.
+  error that concerns no operand, of the settings, the operation name, the
+  context version that a session checks, the two checks of a session before
+  it commits, a missing role, a set of optional roles that the operation does
+  not allow, the sum of the bytes or the variable, has no frame, and neither
+  has a request failure of the charge of the context version, of a required
+  role or of the variable, or an error of a library function that is called
+  directly.
 - **Nested frames.** The other frames are nested frames: each records an
   operation, or a fixed step of the library, that an operation enters, and
   the index of the operand there. The left relation of `rel-and` that fails
@@ -1905,8 +1932,13 @@ quantity.
 | `max_exponent` | absolute value of one integer exponent; also degrees and orders of derivatives | 4096 |
 | `max_frames` | frames open at one time | 32 |
 
-The scale limits of features are derived from these fields, never written as
-constants:
+The scale limits of features are derived from these fields, except for some
+fixed bounds of the library, such as those on the order of a series and on
+the number and the size of primes. Such a bound is reported as a
+`ResourceLimit` that names a field, and no value of the field lifts it, as
+**Fixed bounds** after
+[Table 1](components/command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+of the command entry states. The derived limits are:
 
 - degrees, orders and powers from `max_exponent`;
 - the number of terms, collection elements, matrix cells and temporary
@@ -1917,11 +1949,15 @@ constants:
 - the logical bytes of a value, a frame cost or a temporary from
   `max_storage_bytes`;
 - the bits of a working precision from `max_integer_bits`;
-- nested commands and user calls from `max_frames`.
+- the frames that an operation opens in its own steps or in the reading of
+  its operands, and the frames of user-function calls and program blocks,
+  planned for 0.3, from `max_frames`. Entering a nested operation opens no
+  frame and does not count; the frames that the nested steps open themselves
+  do.
 
-A bound that is not one of these is an explicit parameter of the request, and
-exceeding it fails with `ResourceLimit` naming the parameter. An iteration
-cap is a parameter of its method, and reaching it is a result state
+A bound that is neither derived nor fixed is an explicit parameter of the
+request, and exceeding it fails with `ResourceLimit` naming the parameter. An
+iteration cap is a parameter of its method, and reaching it is a result state
 ([convention 7](conventions/public-api.md#7-iteration-caps-are-result-states)).
 There is no separate limit on the number of elements, since `max_nodes`
 bounds it. `max_output_bytes` is a field of its own because output bytes
@@ -2044,10 +2080,10 @@ states.
   and a fake probe; there are no test hooks inside charging. If the proof tools
   cannot translate the adapter with its handles cut, the context becomes
   generic over its observer, and these rules stay the same.
-- **Bounded output.** `charge_output(bytes)` first checks the request's
-  cumulative `max_output_bytes`, then charges one work unit per byte. A
-  caller writes bytes only after all their charges succeed, so there is no
-  partial output.
+- **Bounded output.** `charge_output(bytes)` polls cancellation, then the
+  deadline, then checks the request's cumulative `max_output_bytes`, and last
+  charges one work unit per byte. A caller writes bytes only after all their
+  charges succeed, so there is no partial output.
 
 ### Frames and temporaries
 
@@ -2178,8 +2214,10 @@ the kind is `ResourceLimit`, and `frames()` lists the
 entry adds.
 
 - `ErrorKind` is `ResourceLimit`, `Cancelled`, `DeadlineExceeded` or
-  `Fault(FaultKind)`. The first three are request failures, and only the
-  context constructs them.
+  `Fault(FaultKind)`. The first three are request failures, and only code
+  of the library builds them: `Cancelled` and `DeadlineExceeded` come only
+  from the request context, `ResourceLimit` also from the algebra modules and
+  from the session.
 - `FaultKind` has seven foundation kinds in 0.1: `Syntax`, `UnknownSymbol`,
   `DivisionByZero`, `NonIntegerExponent` (the exponent is not an integer
   constant), `NotPolynomial`, `Unsupported` and `Internal`. Features append
@@ -2187,7 +2225,8 @@ entry adds.
   of the exact numbers appended `OutsideDomain`, the pair check of the
   coefficient fields `VariableMismatch`, real root isolation
   `InvalidInterval`, the assumption system `ContradictoryAssumptions`, and
-  multivariate polynomial substitution (`msubs`) `InvalidBinding`. In 0.3,
+  the substitutions of the command entry (`msubs`, `subs` and `f-subs`)
+  `InvalidBinding`. In 0.3,
   `StaleEnvironment`, `DimensionMismatch`, `InvalidEncoding` and
   `VerificationFailure` were appended together, ahead of their first producers
   (see [Components](#components)), which are all implemented now.
@@ -2196,13 +2235,18 @@ entry adds.
   one of three classes: `Context` for the request failures, `Input` and
   `Internal`.
 - `Error::new(kind: FaultKind, span, message)` takes only a `FaultKind`,
-  and no public path builds a request failure, so
+  so it cannot build a request failure:
   `Error::new(ErrorKind::Cancelled, ..)` does not compile; a `compile_fail`
   documentation test checks that this fails to compile (stable rustdoc
   verifies compilation failure without checking the annotated error code).
 - `Error` does not derive `PartialEq`, `Eq` or `Hash`, because it carries
-  message text. Tests compare `kind()`, `span()`, `frames()` and
-  `exceeded()`, never the wording of the message.
+  message text, whose wording is not part of the interface. Most tests
+  compare `kind()`, `span()`, `frames()` and `exceeded()` and not the
+  message. The tests of the command entry and of the session check a part of
+  some messages; three tests, two of the multivariate algebra and one of the
+  collection values, compare a message with a fixed text of the library; and
+  tests of the command-line program compare whole result lines and diagnostics,
+  messages included, with fixed texts.
 
 ### Limit identifiers
 
@@ -2217,13 +2261,17 @@ constructor, and derives `PartialEq` and `Eq`.
   owned string. A bound derived from a field names that field.
 - `allowed: u64` is the limit that was in force. A bound set by a machine
   width is written as the field or parameter that dominates it, with
-  `allowed` its effective value; a bound that nothing dominates is never a
-  `ResourceLimit` ([convention 6](conventions/public-api.md#6-no-hidden-caps)).
+  `allowed` its effective value; a machine width that nothing dominates is
+  never a `ResourceLimit`
+  ([convention 6](conventions/public-api.md#6-no-hidden-caps)). The fixed
+  bounds on the number and the size of the primes of the modular algorithms
+  are reported as `max_work`, with `allowed` the bound.
 - `amount` is `Used` (the total at the failed check), `Required` (the exact
   amount needed) or `Bound` (a reliable upper estimate beyond `allowed`,
   saturated at `u64::MAX`).
 - `scope: Option<LimitScope>` says where a `Nodes` or `StorageBytes` limit
-  was hit: `Value` (building or admitting a value through `check_storage`),
+  was hit: `Value` (building or admitting a value, or checking what a session
+  would hold after a commit, through `check_storage`),
   `Frame` (the cost of a frame, through `set_frame_cost`) or `Temporary` (a
   reserved temporary, through `reserve`). `LimitScope` is
   `#[non_exhaustive]`, and the scope is `None` for every other field; the

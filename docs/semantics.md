@@ -220,10 +220,12 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   None of the three is a symbol name: where a symbol name is required (the
   variable slot of `derivative`, a binding name in `binding_input` or
   `substitute`, or a symbol name in `scope_input`), each fails with
-  `Unsupported` and the span of the name as soon as it is read. Calling any of
-  them (`pi(x)`, `i(x)`, `undefined(x)`) fails with `Syntax` at the name.
-  Names that only resemble them, such as `Pi`, `ii`, `pi2` or `undefined_`,
-  are ordinary symbols.
+  `Unsupported` and the span of the name as soon as it is read. An operand of
+  the role `binding` is split by the command entry instead, and a reserved
+  name before its `=` fails with `InvalidBinding` and the span of the name.
+  Calling any of the three (`pi(x)`, `i(x)`, `undefined(x)`) fails with
+  `Syntax` at the name. Names that only resemble them, such as `Pi`, `ii`,
+  `pi2` or `undefined_`, are ordinary symbols.
 - **Calls.** An identifier followed by `(`, with or without whitespace between
   them, is a call. In value position, the accepted heads are the eleven
   functions of the [function registry](components/registry/contract.md)
@@ -421,6 +423,10 @@ symbol; none is reserved globally in `input`:
 | `let`, `for`, `in`, `do`, `return`, `if`, `then`, `else` | Ordinary symbol | Same as above | Same as `input` | Keyword only in block statement positions of `program_input` | Ordinary name |
 | `reals`, `union`, `Icc`..`Iio`, `field`, `field_element` | Ordinary symbol | Valid only in their own start symbols | Same as `input` | Ordinary symbol (zero conflict with `union`) | Ordinary name |
 
+`pi`, `i` and `undefined` fail with `InvalidBinding` instead of `Unsupported`
+where they are the name in an operand of the role `binding`, as
+**Reserved names** in the [lexical rules](#lexical-rules) states.
+
 #### Extended scope masks, literals, strings, and programs
 
 - **Extended assumption scopes (`scope_input`).** Each fact maps an identifier
@@ -607,6 +613,25 @@ states:
   `piecewise(true, 1, 1/0)` yield `1`, and `piecewise(false, log(0), 2)`
   yields `2`. When `c` does not reduce to `true` or `false`, `a` is built then
   `b`, and `Term::piecewise` builds the formal node.
+- **`undefined` branches of a function value.** `fexpr`, `f-refine`, `f-ask`,
+  `f-diff`, `f-series`, `f-subs` and `approx` build their `input` as a function
+  value, and `f-subs` and `approx` the expression of each `binding` too.
+  There, when `c` does not reduce and one branch is `undefined` itself, also
+  in parentheses, `piecewise(c, a, b)` is the other branch, and `c`, or
+  `not(c)` when `a` is `undefined`, joins the condition of the value. Two
+  `undefined` branches fail with `OutsideDomain` and the span of the whole
+  `piecewise`. A condition that joins twice is kept once, but a condition and
+  its negation both stay, as in `and(x > 0, not(x > 0))`; a condition that the
+  operation reduces to `false` later, for example by its scope or by a
+  binding, fails with `OutsideDomain` without a span.
+  `undefined` evaluated in any other position still fails with
+  `OutsideDomain` at its own span, as
+  [FEX-R03](components/functions/contract.md#fex-r03) states. A `piecewise`
+  that drops an `undefined` branch in this way may not stand in the operand of
+  a `derivative` of order 1 or more, the target of a `substitute` or the
+  operand of `defined`, as [FEX-R04](components/functions/contract.md#fex-r04)
+  states, nor in the polynomial of `root` or `croot`: that call fails with
+  `OutsideDomain` and its whole span.
 - **Exponents.** The exponent of a power is built after its base and before
   the power, so `(1/0)^(1/0)` fails at the division of its base. It must be a
   number that is an integer; otherwise the power fails with
@@ -622,10 +647,11 @@ states:
   `--limits max_exponent=0 eval '2*x'` fails with `ResourceLimit` naming
   `max_exponent` while building `2*x`, before `eval` checks for free symbols.
 - **Strict numeric evaluation.** Outside the unselected branch of a reduced
-  `piecewise`, numbers and domain checks are evaluated strictly as their terms
-  are built, so an invalid subterm fails at once and cannot be absorbed by the
-  term around it. `0*(1/0)` and `(1/0)^0` fail with `DivisionByZero` at the
-  division `1/0`, `0^(-1)` and `0^-1` at the power, `x/(x-x)` at the division
+  `piecewise` and the dropped `undefined` branch of a function value, numbers
+  and domain checks are evaluated strictly as their terms are built, so an
+  invalid subterm fails at once and cannot be absorbed by the term around it.
+  `0*(1/0)` and `(1/0)^0` fail with `DivisionByZero` at the division `1/0`,
+  `0^(-1)` and `0^-1` at the power, `x/(x-x)` at the division
   because $x - x$ is 0, and `log(0)` and `undefined` with `OutsideDomain`;
   `0^0` is 1. Terms are not simplified beyond their canonical form, so `x/x`
   is $x \cdot x^{-1}$, not 1, while `x - x` is 0 and $\pi / \pi = 1$.
@@ -769,7 +795,9 @@ canonical terms, never by this text.
 **State lines.** The fifth field is the name of the mathematical state:
 `NotConverged`, `Unevaluated`, `NotApplicable`, `Undecided` or
 `IterationLimit`. Operations that may abandon a bounded verification method
-(`factor` and `apart`) can end in `NotApplicable`.
+(`factor` and `apart`) can end in `NotApplicable`. An `approx` that does not
+converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
+`NotApplicable`.
 
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
@@ -926,7 +954,7 @@ and in fields 5 to 11 of an `error-at` line:
 | Span | `start..end`, the half-open range of byte offsets into the text of the operand that the innermost cause frame of the error names, which is the input of the request for an error without a location; `-` when the error has no span |
 | Limit | for `ResourceLimit`, `Field(name)` with the name of a field of `Limits`, such as `Field(max_work)`, or `Parameter(name)` with the escaped name of a parameter of the request; otherwise `-` |
 | Scope | for `ResourceLimit` on `max_nodes` or `max_storage_bytes`, where the limit was reached: `Value`, `Frame` or `Temporary`; otherwise `-` |
-| Allowed | for `ResourceLimit`, the value of the limit in force; otherwise `-` |
+| Allowed | for `ResourceLimit`, the value of the limit in force, or the bound for a fixed bound of the library; otherwise `-` |
 | Amount | for `ResourceLimit`, `Used(n)`, `Required(n)` or `Bound(n)`: the total at the check, the amount needed, or an upper bound of it; otherwise `-` |
 | Message | the English message of the error, escaped |
 | Location | only in an `error-at` line: where the error arose, written from its cause frames as the grammar below states |
@@ -1006,11 +1034,11 @@ error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the opera
 ```
 
 They are the lines of `eval` of `1/3 + 1/6`; `expand` of `(x+1)^5` in `x`
-with the input version 7; a state (`factor` and `apart` may return
-`NotApplicable`, while `IterationLimit` is not reached in this release); `eval`
-of the empty input, whose operand is missing; `eval` of
-`0*(1/0)`; `expand` of `x^257` under `max_exponent = 256`, with the input,
-context and settings versions 3, 2 and 1; `expand` of `(x+1)^5` under
+with the input version 7; the state of an `approx` whose evaluation reaches
+its iteration limit (**State lines** above names the states of `factor`,
+`apart` and `approx`); `eval` of the empty input, whose operand is missing;
+`eval` of `0*(1/0)`; `expand` of `x^257` under `max_exponent = 256`, with the
+input, context and settings versions 3, 2 and 1; `expand` of `(x+1)^5` under
 `max_nodes = 12`, whose power $(x + 1)^3$ needs 17 nodes; `eval` of `x`;
 the operation `solve`, which this release does not have; and `eval` of
 `1` with the operand table entry of the role `scope` and the text
@@ -1156,7 +1184,7 @@ of the forms and rules of this section are not implemented yet:
 | `[--limits LIMITS] [--work N] [--deadline DURATION] repl` | Interactive REPL: dispatches to the companion `kalyx-repl` executable (using Unix `exec` image replacement), running stateful requests through `Session::execute` with the given per-request default limits and deadline. Rejects `--var`, `--operand` and trailing positional arguments as usage errors. |
 | `[OPTS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT` (with the variable from `--var`, or empty if omitted). |
 | `[OPTS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
-| `[OPTS] OPERATION` | Argument mode for an operation that reads no input, which is `poly-ring` only: its request, with the empty input. |
+| `[OPTS] OPERATION` | Argument mode for an operation that reads no input: its request, with the empty input. These operations are `poly-ring`, and `session-get`, `session-vars` and `session-clear`, which need a session and fail with `Unsupported` here. |
 
 `LIMITS` has the format of the `limits` column of the
 [answer vectors](../vectors/README.md#format): `-` for the default limits,
