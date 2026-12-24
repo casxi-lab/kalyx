@@ -729,7 +729,7 @@ fn the_depth_is_checked_at_the_first_node_that_exceeds_it() {
             9,
             10,
         ),
-        (Call, "call h(1, {a: x*2})", 4, 14, 15),
+        (Call, "call h(1, {a: x*2 + 1})", 5, 14, 15),
     ] {
         let limits = |depth| Limits::new().with_max_depth(depth);
         read(entry, source, &mut under(limits(depth - 1))).unwrap();
@@ -1002,7 +1002,7 @@ fn deep_units_are_compiled_compared_cloned_and_dropped_on_a_2_mib_stack() {
                 nested("{ if x then ", DEPTH, "{ 1 }", " else { 2 } }"),
                 20_002,
             ),
-            (Expression, nested("(x + 2*", DEPTH, "1", ")"), 40_001),
+            (Expression, nested("(", DEPTH, "x", "*2 + 1)"), 40_001),
             (
                 Function,
                 format!("fn h(x) = {}1", "-".repeat(DEPTH)),
@@ -1108,7 +1108,8 @@ fn an_empty_table_reads_every_operand_of_the_earlier_releases_as_without_one() {
             (expected, read, unit) => panic!("{source}: {expected:?} {read:?} {unit:?}"),
         }
     }
-    assert_eq!(compiled, 20_742);
+    // Among the others are the two whose text is too deep.
+    assert_eq!(compiled, 20_740);
 }
 
 // ---------------------------------------------------------------------------
@@ -1481,9 +1482,9 @@ impl Writer {
     /// A value of a program, which starts with a truth value only if `truth`.
     fn value(&mut self, depth: usize, truth: bool) {
         self.used("prog_expr");
-        match self.random.index(if depth == 0 { 1 } else { 4 }) {
+        match self.random.index(if depth == 0 { 1 } else { 5 }) {
             1 => self.call_form(depth - 1),
-            2 => self.command(depth - 1),
+            2 | 3 => self.command(depth - 1),
             _ => self.chain(depth, truth),
         }
     }
