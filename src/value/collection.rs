@@ -46,7 +46,7 @@ use display::{Names, write_container, write_quoted};
 use key::Key;
 use tree::{Atom, CostSum, Tree};
 
-pub use iteration::{IteratorForecast, IteratorValue};
+pub use iteration::{IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue};
 pub use key::MapKey;
 
 /// What the envelope of a [`Value`] needs of a collection payload: its cost,

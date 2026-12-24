@@ -65,8 +65,8 @@ polynomial systems in release 0.4.
   `monomial-orders` in `verification/targets.json`).
 - **Excluded, with their owners.**
   - `Display::fmt` on `MonomialOrder`, which formats order names outside the
-    extracted comparison core (`start_from` of `monomial-orders`) and remains
-    an open obligation in release 0.3 pending formatting-boundary disposition.
+    extracted comparison core (`start_from` of `monomial-orders`) and is an
+    open obligation, deferred to release 0.4.
   - Reading the roles `variables` and `monomial_order` of a request into a
     ring, the names of the orders, the display text of rings and
     polynomials, the monic form, ordered multivariate polynomial division, the
@@ -714,11 +714,11 @@ The monomial-order comparison core (`src/multivariate/order.rs`) is proved at
 tier A3 under the registered formal target `monomial-orders`
 (`verification/targets.json`), covering all 13 comparison functions in
 `start_from` and the derived `MonomialOrder::cmp`. Only `Display::fmt` on
-`MonomialOrder` remains open.
+`MonomialOrder` remains open, deferred to release 0.4.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
-| `src/multivariate/order.rs#MonomialOrder::fmt` | `code` | Neither | Display::fmt formatting method on MonomialOrder is outside the monomial-orders comparison core (start_from); remains open in release 0.3 pending formatting-boundary disposition. | `0.3` |
+| `src/multivariate/order.rs#MonomialOrder::fmt` | `code` | Neither | `Display::fmt` on `MonomialOrder` is outside the `monomial-orders` comparison core: no start item of that target reaches it. It writes its text through `fmt::Formatter`, and the proof of this formatting code is deferred to release 0.4. | `0.4` |
 
 ## Current deviations
 

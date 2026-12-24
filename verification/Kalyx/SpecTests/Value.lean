@@ -213,8 +213,9 @@ earlier, while it evaluates the value to bind, is reported before the checks of
 the commit and is not covered here.
 
 Each test assigns an atom of cost `(1, 8)` to a name in an environment that
-binds only `x`, with storage `(1, 9)`. The storage after the assignment is
-`(2, 17 + b)`, where `b` is the UTF-8 byte length of the name. -/
+binds only `x`, with storage `(1, 9)`. The storage after the assignment of a new
+name is `(2, 17 + b)`, where `b` is the UTF-8 byte length of the name; the last
+three tests assign to `x` itself, or while the request retains storage. -/
 
 /-- The environment of the tests: `x` bound to an atom, at `version`. -/
 meta def assignEnv (version : Nat) : Env SampleAtom :=
@@ -231,16 +232,20 @@ meta def envEq (a b : Env SampleAtom) : Bool :=
   a.version == b.version &&
     storedEq sampleAtomEq (.record a.bindings) (.record b.bindings)
 
-/-- Whether assigning the atom `2` to `name` in `assignEnv version` gives
-`expected` from both `Env.assignChecked` and `Env.defineAtomic`, and
-`Env.defineAtomic` returns the environment `after`. -/
+/-- Whether assigning the atom `2` to `name` in `before`, while the request
+retains `frames`, gives `expected` from both `Env.assignChecked` and
+`Env.defineAtomic`, and `Env.defineAtomic` returns the environment `after`. -/
+meta def assignGivesFrom (frames : Storage) (before : Env SampleAtom) (lim : Limits)
+    (name : String) (expected : ValueOutcome Unit) (after : Env SampleAtom) : Bool :=
+  let v : Val SampleAtom := .atom (.num 2)
+  let r := before.defineAtomic sampleCosting lim frames name v
+  (before.assignChecked sampleCosting lim frames name v).map (fun _ => ()) == expected &&
+    r.1 == expected && envEq r.2 after
+
+/-- `assignGivesFrom` in `assignEnv version`, for a request that retains nothing. -/
 meta def assignGives (version : Nat) (lim : Limits) (name : String)
     (expected : ValueOutcome Unit) (after : Env SampleAtom) : Bool :=
-  let e := assignEnv version
-  let v : Val SampleAtom := .atom (.num 2)
-  let r := e.defineAtomic sampleCosting lim storageZero name v
-  (e.assignChecked sampleCosting lim storageZero name v).map (fun _ => ()) == expected &&
-    r.1 == expected && envEq r.2 after
+  assignGivesFrom storageZero (assignEnv version) lim name expected after
 
 /-- Whether the assignment fails with `failure` and returns the original
 environment. -/
@@ -287,6 +292,18 @@ meta def assignBinds (version : Nat) (lim : Limits) (name : String) : Bool :=
 #guard assignFails 0 (assignLimits 16 1 18) "y" (.resourceLimit .nodes)
 #guard assignFails 0 (assignLimits 16 2 17) "y" (.resourceLimit .storageBytes)
 #guard assignFails 0 (assignLimits 16 1 17) "y" (.resourceLimit .nodes)
+
+-- A bound name: its old binding is credited, (0, 1) + (1, 8) = (1, 9), exactly the
+-- limits of the pool; one binding is left, with the new value
+#guard assignGivesFrom storageZero (assignEnv 0) (assignLimits 16 1 9) "x" (.value ())
+  (Env.mk [("x", .atom (.num 2))] 1)
+
+-- Storage that the request retains counts once, (1, 8) + (2, 18) = (3, 26): exactly
+-- the limits of the pool; one node over them, with the environment unchanged
+#guard assignGivesFrom (Storage.mk 1 8) (assignEnv 0) (assignLimits 16 3 26) "y" (.value ())
+  (Env.mk [("y", .atom (.num 2)), ("x", .atom (.num 1))] 1)
+#guard assignGivesFrom (Storage.mk 1 8) (assignEnv 0) (assignLimits 16 2 18) "y"
+  (.resourceLimit .nodes) (assignEnv 0)
 
 /-! ## Collection tree and text core (all 10 refinement functions) -/
 
