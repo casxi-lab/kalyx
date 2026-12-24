@@ -1,0 +1,54 @@
+{
+  "schema": 3,
+  "target": "collection-tree-text",
+  "commit": "c446a0d401afcbc112c89f07aeb8b090c027fdb4",
+  "operators": [
+    "ordering",
+    "equality",
+    "arithmetic",
+    "bitwise",
+    "logical",
+    "negation",
+    "literal",
+    "condition",
+    "method"
+  ],
+  "runs": [
+    {
+      "run": "1798136939-8-0",
+      "run_id": "51638378830",
+      "operators": [
+        "ordering",
+        "equality",
+        "arithmetic",
+        "bitwise",
+        "logical",
+        "negation",
+        "literal",
+        "condition",
+        "method"
+      ],
+      "part": null,
+      "generated": 34,
+      "receipt_sha256": "90d8782ff6e8f2e30abc57043465ec5d7c195860ae01f02a4ece579de91dbabe",
+      "qualification_sha256": "8aae4be40d41dca732ad04138b5e4623fbdb01ce39328a56bf3d12eee6bb2108"
+    }
+  ],
+  "generated": 34,
+  "killed": 33,
+  "unbuildable": 0,
+  "not_unique": 63,
+  "survivors": [
+    {
+      "point": "src/value/collection/key.rs:93:30",
+      "operator": "literal",
+      "find": "> 1",
+      "replace": "> 0",
+      "function": "src/value/collection/key.rs#MapKey::logical_bytes",
+      "receipt_sha256": "90d8782ff6e8f2e30abc57043465ec5d7c195860ae01f02a4ece579de91dbabe",
+      "class": "no-theorem",
+      "reason": "The target cuts this method: the generated Lean declares it without a body, so no proof sees the edit. It changes the bytes of the key `MapKey::Bool` from 1 to 0. The premise `MapKeyCompares` requires of the result only that it depends on nothing but the value of the key and stays below `u64::MAX`; it does not fix the byte of a truth value. The value contract fixes it, and the unit test `formulas::a_truth_map_key_adds_one_byte` checks it through the cost of a map."
+    }
+  ],
+  "untranslated": []
+}
