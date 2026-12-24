@@ -625,6 +625,7 @@ fn every_operation_can_be_written_in_both_modes() {
     assert_eq!(rows.len(), operations().len());
     for row in &rows {
         let (request, _) = requests::request(row);
+        assert_eq!(row.1.split('\t').next(), Some(&*request.operation));
         let meta = operation(&request.operation).unwrap();
         let result = row.3;
         if meta.requires_session() {
