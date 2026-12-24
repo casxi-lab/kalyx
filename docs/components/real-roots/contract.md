@@ -701,7 +701,9 @@ Each operation is registered in the single dispatch table of
     `CauseFrame::new(operation, 0)` on `UnknownSymbol`, `NotPolynomial`, or
     resource/interrupt failures), extract rational values from role operands
     (`lower`/`upper`/`width`, failing with `FaultKind::UnknownSymbol` and
-    `CauseFrame::new(operation, k)` when a role term holds a symbol), and run
+    `CauseFrame::new(operation, k)` when a role term is not a number: when it
+    holds a symbol, or is a closed term that does not reduce to a number, such
+    as `pi`, `sqrt(2)` or `cos(pi/3)`), and run
     `isolate_real_roots`, `count_real_roots`, or `isolate_real_roots` followed
     by `RealRoots::refine` (attaching `CauseFrame::new(operation, 0)` on
     failure, including `OutsideDomain` for zero polynomials and
