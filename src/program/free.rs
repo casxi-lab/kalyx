@@ -10,15 +10,16 @@
 //! Two kinds of names hide those of the same spelling. A local name, that of a
 //! `let`, a `for`, a parameter or a local function, hides symbols and functions,
 //! and so does the name of a delayed function in its own body. A variable that
-//! a `substitute` binds hides symbols alone, in its target; and every symbol of
-//! the polynomial of a `root` or a `croot` is the variable of that polynomial.
+//! a `substitute` binds hides symbols alone, in its target; and the symbols of
+//! the polynomial of a `root` or a `croot` are variables of that polynomial,
+//! none of them free.
 //!
-//! The walk visits every node of the unit once, from one explicit stack, on
+//! The walk visits every node of the vector once, from one explicit stack, on
 //! which the ends of the scopes wait between the nodes. It charges one unit for
-//! each node that it visits: a node of the vector, the function or the call
-//! form that the unit holds itself, and a parameter. The names are borrowed
-//! from the unit until all are found, and their cost, one node and its bytes
-//! for each name, is checked before any of them is copied.
+//! each of them, for each parameter, and for the function or the call form that
+//! the unit holds itself. The names are borrowed from the unit until all are
+//! found, and their cost, one node and its bytes for each name, is checked
+//! before any of them is copied.
 
 use std::collections::BTreeSet;
 
