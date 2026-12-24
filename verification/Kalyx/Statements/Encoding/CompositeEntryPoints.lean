@@ -126,7 +126,12 @@ def StoredCompositeValues : Prop :=
   without a deadline, the state of the context afterwards is the one that the charges of the
   schedule leave, so nothing stays reserved. When a charge fails, its failure is the outcome;
   when all of them succeed, the outcome is the one of the checked encoder or of the decoder
-  under the limits of the context. -/
+  under the limits of the context;
+* for every value and every cost at hand, a checked encoder returns the encoding when the
+  fields and the depth of the canonical value, the cost at hand and the length of the output
+  stay within `L`, and fails with `ResourceLimit` otherwise. So it has no smaller limit of its
+  own, no check that fails on some kinds of values only, and no other reason to refuse a value.
+  Which limit it names is not stated here. -/
 def CompositeContextEntryPoints : Prop :=
   let quiet : Nat -> Observations := fun _ => quietObs
   let affords (s : CoreState) (work : Nat) (amounts : List Nat) :=
@@ -219,7 +224,17 @@ def CompositeContextEntryPoints : Prop :=
     (forall (M : Reval) (T : CommandTable) (sig : Schedule (List Byte))
         (verify : DataValue -> Bool) (bs : List Byte),
       charged (sig.amounts L bs) (StoredValue.decode M T L verify bs)
-        (StoredValue.decodeIn M T sig s obs verify bs)))
+        (StoredValue.decodeIn M T sig s obs verify bs))) /\
+  (forall (M : Reval) (held : Storage) (L : Limits) (v : DataValue),
+    let fits (out : List Byte) := v.canonicalize.checkClassFits M (wireLimits L) = none /\
+      held.nodes <= L.maxNodes /\ held.bytes <= L.maxStorageBytes /\
+      out.length <= L.maxOutputBytes
+    (fits v.encode -> v.encodeChecked M held L = .ok v.encode) /\
+    (Not (fits v.encode) -> isResourceLimitDec (v.encodeChecked M held L)) /\
+    forall k : StoredKind,
+      let s := StoredValue.mk k v
+      (fits s.encode -> s.encodeChecked M held L = .ok s.encode) /\
+      (Not (fits s.encode) -> isResourceLimitDec (s.encodeChecked M held L)))
 
 end Kalyx.Statements.Encoding
 
