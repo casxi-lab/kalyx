@@ -14,18 +14,19 @@ import Mathlib.Util.CountHeartbeats
 The theorem of the registered statement of
 `Kalyx.Statements.SeriesKernels.Inclusion`, whose type is exactly that statement.
 
-The statement speaks only of a call that returned a result, and it has no premise
-that the calls return. So each proof starts from the result and goes through the
-function call by call: as the result is not an error, every `?` took the branch of
-its value, and the premises say what that value encloses. Each function that is
-followed here has a public theorem, and the parts are:
+The statement speaks only of a call that returned a result, and it has no premise on
+the functions of the request context or on `fault`. So each proof starts from the
+result and goes through the function call by call: as the result is not an error,
+every `?` took the branch of its value, and the premises say what that value
+encloses. Each function that is followed here has a public theorem, and the parts
+are:
 
 - the summation, for any series whose hooks keep an invariant, by induction on the
   steps that are left. Whether the stop rule tells the truth does not matter, since
   the tail bound is good at every step;
 - the comparison and the binary logarithm, where `WidthBounded` makes the bit lengths
   fit an `i64`;
-- the constants, the division, the inverse, the remainder and the squares;
+- the copies, the constants, the division, the inverse, the remainder and the squares;
 - the three series. Before step `n` the current term of the exponential encloses
   `x ^ n / n!`, and that of the other two `x ^ (2 * n + 1)`;
 - the kernels of a point, where the remainder and the reductions of

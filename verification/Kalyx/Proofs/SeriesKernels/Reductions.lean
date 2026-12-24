@@ -16,9 +16,8 @@ statements, and what the proofs about the other functions share.
   unless the chain ends in `Overflows`. This holds also through the rounds of a
   loop, which may carry an invariant (`rounds_ret`).
 - In the other direction, a code that returned a value without an error took the
-  branch of the value at every `?` (`try_ok`), so its calls are known without a
-  premise that they return. The theorems whose names end in `_inverts` say this
-  of a function.
+  branch of the value at every `?` (`try_ok`), so its calls can be read off the
+  result. The theorems whose names end in `_inverts` do this for a function.
 - `halve_loop` and `square_repeatedly_loop` are unfolded one round at a time. The
   loop of `halve` ends because the absolute value, halved often enough, is at
   most 1/2; its counter overflows only after `2 ^ 32` rounds, which an argument
@@ -236,8 +235,8 @@ public theorem int_steps (hN : NumberDelivers codeOps read) (hB : BallReturns co
 
 /-! ## Division by a positive enclosure, and its inverse -/
 
-/-- `divide_positive` returns, and a code that goes on with its result, or passes on
-its error as a halt, meets the chain `Divided`. -/
+/-- For a valid divisor, `divide_positive` returns, and a code that goes on with its
+result, or passes on its error as a halt, meets the chain `Divided`. -/
 public theorem divided (hB : BallReturns codeOps read) (hF : FaultReturns codeOps)
     (x y : RealBall) (bits : U32) (c : Context) (hy : ValidBall codeOps read y) :
     ∃ r c1, numerical.elementary.divide_positive x y bits c = ok (r, c1) ∧
@@ -356,7 +355,7 @@ public theorem magnitude_eq (e : I64) :
 
 /-! ## The divisor of a step -/
 
-/-- `step_plus_one` encloses `index + 1`, also where that overflows a `u64`. -/
+/-- `step_plus_one` is `from_rational` at `index + 1`, also where that overflows a `u64`. -/
 public theorem step_plus_one_eq (hN : NumberDelivers codeOps read) (i : Usize) (bits : U32)
     (c : Context) :
     ∃ q, Reads codeOps read q ((i.val + 1 : Nat) : Rat) ∧
@@ -396,7 +395,7 @@ public theorem step_plus_one_eq (hN : NumberDelivers codeOps read) (i : Usize) (
   exact (congrArg (fun m => Std.bind m (fun n => Std.bind (numerical.elementary.whole n) fun r =>
     RealBall.from_rational r bits c)) hn).trans (by simp [hy])
 
-/-- `step_odd` encloses `2 * index + 1`, also where that overflows a `u64`. -/
+/-- `step_odd` is `from_rational` at `2 * index + 1`, also where that overflows a `u64`. -/
 public theorem step_odd_eq (hN : NumberDelivers codeOps read) (i : Usize) (bits : U32)
     (c : Context) :
     ∃ q, Reads codeOps read q ((2 * i.val + 1 : Nat) : Rat) ∧
@@ -513,7 +512,8 @@ public theorem encloseRefines : EncloseRefines := by
           rw [h3']
           cases r3 <;> rfl
 
-/-- If `enclose` returned an enclosure, it rounded the exact endpoints outward. -/
+/-- If `enclose` returned an enclosure, it is what `from_bounds` returned at the exact
+endpoints. -/
 public theorem enclose_inverts (hN : NumberDelivers codeOps read) {sum b : RealBall}
     {tail : Rational} {rem : Kalyx.Spec.Enclosures.Remainder} {bits : U32} {c c1 : Context}
     (hs : ValidBall codeOps read sum) (ht : ValidRational codeOps read tail)
@@ -540,7 +540,7 @@ public theorem enclose_inverts (hN : NumberDelivers codeOps read) {sum b : RealB
       ⟨hl.1, by rw [hl.2]; exact sub_eq_add_neg _ _⟩,
       yields_ok (hN.add sum.upper tail c2) h2 hs.upper ht, h⟩
 
-/-- `enclose` returns, and a result is a valid enclosure. -/
+/-- For valid arguments, `enclose` returns, and a result is a valid enclosure. -/
 public theorem enclose_returns (hN : NumberDelivers codeOps read) (hB : BallReturns codeOps read)
     (sum : RealBall) (tail : Rational) (rem : Kalyx.Spec.Enclosures.Remainder) (bits : U32)
     (c : Context) (hs : ValidBall codeOps read sum) (ht : ValidRational codeOps read tail) :
@@ -783,7 +783,7 @@ public theorem halve_part (hN : NumberDelivers codeOps read) (q : Rational) (c :
     exact halve_overflows hN hh ht a (fun m hm => not_le.mp (Nat.find_min hex (by omega)))
       (2 ^ 32 - 1) 0 (by norm_num) 0#u32 (by simp) x c (by simpa using hx)
 
-/-- For an argument within the limits of a context, `halve` returns, and a result is
+/-- For an argument of absolute value less than `2 ^ 64`, `halve` returns, and a result is
 the absolute value halved as often as the count says, and at most 1/2. -/
 public theorem halve_returns (hN : NumberDelivers codeOps read) (q : Rational) (c : Context)
     (hq : ValidRational codeOps read q) (hlim : |value codeOps read q| < 2 ^ 64) :

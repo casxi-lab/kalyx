@@ -8,11 +8,15 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Real numbers in the proofs of the elementary kernels
 
-What the proof that the kernels enclose the true values needs of the functions
-themselves. The bounds and the identities are those of
-`Kalyx.Proofs.Enclosures.Series.elementarySeriesContracts`; here they are stated
-for the numbers that the code holds, which are rational, and in the order of its
-operations. Nothing here names the extracted code.
+What the proofs about the kernels need of real and rational numbers: the size of a
+fraction for the refinement of `floor_log2`, and all of it for the proof that the
+kernels enclose the true values. The bounds of the remainders and the identities of
+the reductions are taken from
+`Kalyx.Proofs.Enclosures.Series.elementarySeriesContracts`, and stated for the
+numbers that the code holds, which are rational, and in the order of its operations.
+The rest is proved here directly: the steps of the series, the ranges of the reduced
+arguments, the arctangent of a negative argument, Machin's formula and the size of a
+fraction. Nothing here names the extracted code.
 
 - The remainders: a tail bound that is at least the multiple of the next term by
   `tailMultiplier` bounds the remainder on the side, or on both sides, that

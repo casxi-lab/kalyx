@@ -13,10 +13,12 @@ import Mathlib.Util.CountHeartbeats
 The theorem of the registered statement of
 `Kalyx.Statements.SeriesKernels.Vectors`, whose type is exactly that statement.
 
-Each group of vectors has a lemma that puts numbers into a theorem about the function.
-Where such a theorem needs to know that the power of two or the exponent is exact, the
-numbers show it: the shifts fit the `usize`, and the parts of the arguments of the
-logarithm are less than 4. So no vector assumes `WidthBounded`.
+Most groups of vectors have a lemma that puts numbers into a theorem about the
+function; the others are read off such a theorem in the proof itself. Where a theorem
+needs to know that the power of two or the exponent is exact, the numbers show it: the
+shifts fit the `usize`, for V17 and V21 one of 64 bits, which these two assume, and the
+parts of the arguments of the logarithm are less than 4. So no vector assumes
+`WidthBounded`.
 -/
 
 namespace Kalyx.Proofs.SeriesKernels.Vectors

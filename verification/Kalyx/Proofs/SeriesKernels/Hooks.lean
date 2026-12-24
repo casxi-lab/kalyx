@@ -16,15 +16,16 @@ branch after the other. The rest is taken from lemmas: the power of two in
 `term` hook, as well as the absolute value of an exponent, from
 `Kalyx.Proofs.SeriesKernels.Reductions`.
 
-The other public theorems say what the kernels need of the same functions without
-one of the premises of the statements:
+The other public theorems say what the kernels need of the same functions, from
+fewer premises than the statements:
 
-- `power_two_runs` and `small_runs` need no `WidthBounded`: they name the power
-  that the code makes if the shift does not fit a `usize`;
-- the theorems whose names end in `_returns` say only that a call returns, and
-  what a result is;
-- the theorems whose names end in `_inverts` start from a result and need no
-  premise that a call returns.
+- `power_two_runs` and `small_runs` need no `WidthBounded`. For a shift that does not
+  fit a `usize`, `power_two_runs` names the power that the code makes, and
+  `small_runs` says only that the tail bound is compared with what `power_two`
+  returned;
+- `power_two_returns` says only that the call returns, and what a result is;
+- the theorems whose names end in `_inverts` start from a result, and need neither
+  `ContextReturns` nor `FaultReturns`.
 -/
 
 namespace Kalyx.Proofs.SeriesKernels.Hooks
@@ -300,8 +301,8 @@ private theorem contract_small (q t : Rational) :
   · simp [h]
   · simp [compare_gt_iff_gt.mpr h, not_le.mpr h]
 
-/-- `small` without `WidthBounded`: it compares the tail bound with the power of the
-exponent `-(bits) - 4`, and is true exactly if the bound is not greater. -/
+/-- `small` without `WidthBounded`: it compares the tail bound with what `power_two`
+returned for the exponent `-(bits) - 4`, and is true exactly if the bound is not greater. -/
 public theorem small_runs (hN : NumberDelivers codeOps read) (hC : ContextReturns codeOps)
     (q : Rational) (bits : U32) (c : Context) (hq : ValidRational codeOps read q) :
     ∃ exponent : I64, exponent.val = -(bits.val : Int) - 4 ∧
