@@ -1,0 +1,620 @@
+module
+
+public meta import Kalyx.Spec.Encoding.CompositeEntryPoints
+meta import all Kalyx.SpecTests.Encoding.Tests
+meta import all Kalyx.SpecTests.Encoding.CollectionTests
+
+/-!
+# Executable specification tests for programs, user functions and streams
+
+Concrete `#guard` tests of the third part of the encoding:
+* every shape of the syntax with its bytes, costs and depths;
+* what is refused where it is read: shapes in other positions, codes outside the tables,
+  illegal numbers and counts, repeated names, and the spelling of commands and words;
+* what is refused last: names with a meaning of their own, the arguments of registered
+  functions, and commands that the table does not allow;
+* user functions with their captures, random streams, and the stages that apply a function,
+  with their forecasts and steps;
+* stored values and the context-accounted entry points for the nine kinds that are not atoms.
+
+The parameter `strict`, the table `commands` and the helpers are those of the tests of the
+first two parts.
+-/
+
+namespace Kalyx.SpecTests.Encoding.Programs
+
+open Kalyx.Spec.Fields (LimitField Storage)
+open Kalyx.Spec.Value (Limits MapKey Truth)
+open Kalyx.Spec.Context (CoreState)
+open Kalyx.Spec.Encoding
+open Kalyx.SpecTests.Encoding
+open Kalyx.SpecTests.Encoding.Collections
+
+/-! ## Fixtures -/
+
+meta def hexDigit (c : Char) : Nat := if c.isDigit then c.toNat - 48 else c.toNat - 87
+/-- Bytes from their hexadecimal digits. -/
+meta def hex (s : String) : List Byte :=
+  (s.splitOn " ").map fun w => w.toList.foldl (fun n c => 16 * n + hexDigit c) 0
+/-- A canonical value with its bytes, its cost and its depth, which it needs in full. -/
+meta def sample (v : DataValue) (bytes : String) (nodes size depth : Nat) : Bool :=
+  v.encode == hex bytes && costs v nodes size depth
+
+meta def leaf (shape : Shape) : SyntaxTree := .node shape []
+meta def lit (n : Nat) : SyntaxTree := leaf (.number n 1)
+meta def var (s : String) : SyntaxTree := leaf (.symbol (ident s))
+meta def add (a b : SyntaxTree) : SyntaxTree := .node (.sum [.plus]) [a, b]
+meta def square (t : SyntaxTree) : SyntaxTree := .node .power [t, lit 2]
+meta def use (f : String) (args : List SyntaxTree) : SyntaxTree :=
+  .node (.usercall (ident f) args.length) args
+meta def run (command : String) (operands : List Operand) (values : List SyntaxTree) :
+    SyntaxTree :=
+  .node (.commandcall (row command none).name operands) values
+meta def word (s : String) : Operand := .word (ident s)
+meta def stmt (t : SyntaxTree) : SyntaxTree := .node .expr [t]
+meta def give (t : SyntaxTree) : SyntaxTree := .node .ret [t]
+meta def letIn (x : String) (t : SyntaxTree) : SyntaxTree := .node (.letIn (ident x)) [t]
+meta def block (ts : List SyntaxTree) : SyntaxTree := .node (.block ts.length) ts
+meta def prog (ts : List SyntaxTree) : DataValue := .program (block ts)
+/-- A program of one expression. -/
+meta def only (t : SyntaxTree) : DataValue := prog [stmt t]
+/-- The program of one expression is refused. -/
+meta def refusedAt (t : SyntaxTree) : Bool := refused (only t)
+/-- A number that exceeds `maxIntegerBits` of `big`. -/
+meta def huge : SyntaxTree := lit (2 ^ 4096)
+
+meta def func (name : String) (params : List String) (body : SyntaxTree)
+    (captures : List (Prod Ident DataValue) := []) : Func DataValue :=
+  .mk (.mk (ident name) .immediate (params.map ident)) body captures
+meta def procedure (name : String) (statements : List SyntaxTree)
+    (captures : List (Prod Ident DataValue) := []) : Func DataValue :=
+  .mk (.mk (ident name) .delayed []) (block statements) captures
+
+/-! ## Programs -/
+
+#guard sample (only (lit 1))
+    "01 4b 01 ff 1b 00 01 ff 01 ff"
+    4 13 2
+meta def product : DataValue :=
+  prog [letIn "x" (lit 2), give (.node (.product [.times]) [var "x", var "x"])]
+#guard sample product
+    "01 4b 02 ff 1c 01 ff 78 00 02 ff 01 ff 1f 07 02 ff 00 03 01 ff 78 03 01 ff 78"
+    8 19 3
+#guard sample (prog [.node .ifThen [.node (.comparison .eq) [var "x", lit 0], block [stmt (lit 1)],
+      block [give (use "f" [var "x"])]]])
+    "01 4b 01 ff 20 15 00 03 01 ff 78 00 ff 01 ff 01 ff 1b 00 01 ff 01 ff 01 ff 1f 21 01 ff 66 01 \
+    ff 03 01 ff 78"
+    13 21 4
+#guard sample (prog [.node (.forIn (ident "k")) [.node (.list 2) [lit 1, lit 2],
+      block [stmt (add (var "k") (lit 1))]], stmt (lit 0)])
+    "01 4b 02 ff 1e 01 ff 6b 10 02 ff 00 01 ff 01 ff 00 02 ff 01 ff 01 ff 1b 06 02 ff 00 03 01 ff \
+    6b 00 01 ff 01 ff 1b 00 ff 01 ff"
+    13 40 4
+#guard sample (prog [.node (.localfn (.mk (ident "g") .immediate [idX])) [square (var "x")],
+      stmt (use "g" [lit 3])])
+    "01 4b 02 ff 1d 01 ff 67 00 01 ff 01 ff 78 05 03 01 ff 78 00 02 ff 01 ff 1b 21 01 ff 67 01 ff \
+    00 03 ff 01 ff"
+    10 32 4
+#guard sample (prog [stmt (leaf (.text "a\u00E9".toList)),
+      stmt (.node .negate [leaf (.number 3 2)])])
+    "01 4b 02 ff 1b 0f 03 ff 61 c3 a9 1b 04 00 03 ff 02 ff"
+    7 26 3
+#guard sample (prog ([.node (.call (ident "sin") 1) [leaf (.constant .pi)], leaf .undefined,
+      .node (.derivative idX) [square (var "x"), lit 1],
+      .node (.substitute [idX]) [var "x", lit 1],
+      .node .root [.node (.sum [.minus]) [square (var "x"), lit 2], lit 1],
+      .node .croot [add (square (var "x")) (lit 1), lit 0]].map stmt))
+    "01 4b 06 ff 1b 08 03 ff 73 69 6e 01 ff 01 00 1b 02 1b 0a 01 ff 78 05 03 01 ff 78 00 02 ff 01 \
+    ff 00 01 ff 01 ff 1b 0b 01 ff 01 ff 78 03 01 ff 78 00 01 ff 01 ff 1b 0c 06 02 ff 01 05 03 01 \
+    ff 78 00 02 ff 01 ff 00 02 ff 01 ff 00 01 ff 01 ff 1b 0d 06 02 ff 00 05 03 01 ff 78 00 02 ff \
+    01 ff 00 01 ff 01 ff 00 ff 01 ff"
+    33 80 5
+#guard sample (only (.node .piecewise [.node (.and 2) [.node .defined [var "x"],
+      .node (.or 2) [.node .not [.node (.property .real) [var "x"]], leaf (.ctrue true)]],
+      lit 1, lit 2]))
+    "01 4b 01 ff 1b 09 19 02 ff 17 03 01 ff 78 1a 02 ff 18 16 01 03 01 ff 78 14 01 00 01 ff 01 ff \
+    00 02 ff 01 ff"
+    14 22 7
+#guard sample (only (.node (.tuple 3) [leaf (.truth true), .node (.record [idA]) [lit 1],
+      .node (.map [.bool false, .integer 2, .text "b"]) [lit 1, lit 3, lit 4]]))
+    "01 4b 01 ff 1b 11 03 ff 0e 01 12 01 ff 01 ff 61 00 01 ff 01 ff 13 03 ff 00 00 01 00 02 ff 02 \
+    01 ff 62 00 01 ff 01 ff 00 03 ff 01 ff 00 04 ff 01 ff"
+    11 65 4
+
+-- An empty block, and statements behind a `return` and an `if`.
+#guard refused (prog []) && refused (prog [give (lit 1), stmt (lit 1)]) &&
+  refused (prog [.node .ifThen [leaf (.ctrue true), block [stmt (lit 1)], block [stmt (lit 1)]],
+    stmt (lit 1)])
+-- An expression as a statement and a statement as an expression, a number as a condition of
+-- `piecewise` and of `and`, and a condition as an expression.
+#guard refused (prog [lit 1]) && refusedAt (letIn "x" (lit 1)) &&
+  refusedAt (.node .piecewise [lit 1, lit 1, lit 1]) &&
+  refusedAt (.node .piecewise [.node (.and 2) [lit 1, leaf (.ctrue true)], lit 1, lit 1]) &&
+  refusedAt (leaf (.ctrue true))
+-- Calls of user functions and commands inside an expression.
+#guard [use "f" [], run "iter-product" [] []].all fun t =>
+  keeps big (only t) && refusedAt (.node (.list 1) [t]) && refusedAt (add t (lit 1)) &&
+    refusedAt (.node (.call (ident "f") 1) [t])
+-- The first code outside each table, after the last one inside it.
+#guard
+  let small (bytes : List Byte) := (only (lit 1)).encodeBody.take 4 ++ bytes
+  let condition (bytes : List Byte) := [0x4B, 0x01, 0xFF, 0x20] ++ bytes ++
+    [0x01, 0xFF, 0x1B, 0x02, 0x01, 0xFF, 0x1B, 0x02]
+  let tables : List (Prod (Byte -> List Byte) Byte) :=
+    [(fun c => small [0x06, 0x02, 0xFF, c, 0x02, 0x02], 0x02),
+      (fun c => small [0x07, 0x02, 0xFF, c, 0x02, 0x02], 0x02), (fun c => small [0x0E, c], 0x02),
+      (fun c => condition [0x15, c, 0x02, 0x02], 0x06), (fun c => condition [0x16, c, 0x02], 0x09),
+      (fun c => condition [0x14, c], 0x02), (fun c => small [0x01, c], 0x02),
+      (fun c => [0x4B, 0x01, 0xFF, 0x1D, 0x01, 0xFF, 0x66, c, 0xFF, 0x01, 0xFF, 0x1B, 0x02], 0x02)]
+  tables.all fun e => read (version :: e.1 (e.2 - 1)) != .error .invalid && bad (e.1 e.2)
+#guard bad [0x4B, 0x01, 0xFF, 0x1B, 0x23] && bad [0x4B, 0x01, 0xFF, 0x1B, 0xC0] &&
+  bad [0x4A, 0x01, 0xFF, 0x66, 0x02, 0xFF, 0x02, 0xFF]
+
+-- The relations and the properties by their codes.
+#guard
+  let test (condition : SyntaxTree) := (prog [.node .ifThen [condition, block [stmt (lit 1)],
+    block [stmt (lit 1)]]]).encodeBody.drop 4
+  let relations : List Relation := [.eq, .ne, .lt, .le, .gt, .ge]
+  let properties : List Property := [.complex, .real, .integer, .positive, .negative,
+    .nonnegative, .nonpositive, .zero, .nonzero]
+  relations.map (fun r => (test (.node (.comparison r) [lit 1, lit 1])).take 2) ==
+      (List.range 6).map (fun c => [0x15, c]) &&
+    properties.map (fun p => (test (.node (.property p) [lit 1])).take 2) ==
+      (List.range 9).map (fun c => [0x16, c])
+-- The constants `pi` and `i`, whose names have 2 bytes and 1.
+#guard (only (leaf (.constant .pi))).encodeBody.drop 4 == [0x01, 0x00] &&
+  (only (leaf (.constant .imagI))).encodeBody.drop 4 == [0x01, 0x01] &&
+  costs (only (leaf (.constant .pi))) 4 10 2 && costs (only (leaf (.constant .imagI))) 4 9 2
+
+-- Numbers in lowest terms whose denominator has no other prime factor than 2 and 5.
+#guard [(1, 3), (2, 2), (1, 15), (1, 7), (1, 0), (0, 2)].all fun q =>
+  refusedAt (leaf (.number q.1 q.2))
+#guard [(0, 1), (3, 2), (1, 4), (1, 5), (1, 10), (7, 8), (1, 1250), (3, 2 ^ 20 * 5 ^ 3)].all
+  fun q => keeps big (only (leaf (.number q.1 q.2)))
+-- Too few operands.
+#guard refusedAt (.node (.sum []) [lit 1]) && refusedAt (.node (.product []) [lit 1]) &&
+  refusedAt (.node .piecewise [.node (.and 1) [leaf (.ctrue true)], lit 1, lit 1]) &&
+  refusedAt (.node .piecewise [.node (.or 1) [leaf (.ctrue true)], lit 1, lit 1]) &&
+  refusedAt (.node (.substitute []) [lit 1]) &&
+  bad [0x4B, 0x01, 0xFF, 0x1B, 0x06, 0xFF] && bad [0x4B, 0x01, 0xFF, 0x1B, 0x07, 0xFF]
+-- No element, one, and more than two.
+#guard ([Shape.list 0, .tuple 0, .record [], .map [], .call (ident "f") 0,
+    .usercall (ident "f") 0].all fun shape => keeps big (only (leaf shape))) &&
+  keeps big (only (.node (.tuple 1) [lit 1])) &&
+  keeps big (only (.node (.sum [.plus, .minus]) [lit 1, lit 2, lit 3])) &&
+  keeps big (only (.node .piecewise [.node (.or 3) (List.replicate 3 (leaf (.ctrue true))), lit 1,
+    lit 1]))
+
+-- Repeated names and keys are refused, also when others stand between them, and where they are
+-- read, also when a later one exceeds a limit; the order of the source is kept.
+#guard refusedAt (.node (.record [idA, idB, idA]) [lit 1, lit 1, lit 1])
+#guard
+  let fails (limits : Limits) (body : String) :=
+    DataValue.decode strict commands limits (hex body) == .error .invalid
+  fails { big with maxIntegerBits := 8 } ("01 4b 01 ff 1b 13 03 ff 01 00 01 ff 01 00 01 ff " ++
+      "01 00 02 02 ff 00 01 ff 01 ff 00 01 ff 01 ff 00 01 ff 01 ff") &&
+    ["01 4b 01 ff 1b 12 03 ff 01 ff 78 01 ff 78", "01 4b 01 ff 1b 0b 03 ff 01 ff 78 01 ff 78",
+      "01 4b 01 ff 1d 01 ff 66 00 03 ff 01 ff 78 01 ff 78",
+      "01 4a 01 ff 66 00 03 ff 01 ff 78 01 ff 78", "01 4a 01 ff 66 00 02 ff 01 ff 66"].all
+        fun body => fails big (body ++ " a0 b2 4e 3c ff")
+#guard
+  let shapes : List (Prod (Prod Shape Shape) (List SyntaxTree)) :=
+    [((.record [idA, idA], .record [idB, idA]), []),
+      ((.map [.text "a", .text "a"], .map [.text "b", .bool true]), []),
+      ((.substitute [idA, idA], .substitute [idX, idA]), [lit 7])]
+  shapes.all fun e => refusedAt (.node e.1.1 (e.2 ++ [lit 1, lit 2])) &&
+    keeps big (only (.node e.1.2 (e.2 ++ [lit 1, lit 2])))
+#guard
+  let sum (names : List Ident) := only (.node (.record names) [lit 1, lit 1])
+  keeps big (sum [idA, idB]) && keeps big (sum [idB, idA]) &&
+    (sum [idA, idB]).encode != (sum [idB, idA]).encode
+-- The keys of a literal cost their bytes: 1, `|z| + 4`, and those of the text; an operand of
+-- a product costs 1.
+#guard
+  let parts (n : Nat) := List.replicate n (leaf .undefined)
+  costs (only (.node (.map [.bool true, .integer 300, .text "\u00E9"]) (parts 3))) 7 59 3 &&
+    costs (only (.node (.record [ident "ab", ident "c"]) (parts 2))) 6 37 3 &&
+    costs (only (.node (.product [.over, .times]) (parts 3))) 7 38 3
+
+/-! ## Names -/
+
+/-- The names that no user function takes. -/
+meta def taken : List String :=
+  ("pi i undefined sin cos tan asin acos atan exp log sqrt rootn abs piecewise derivative " ++
+    "substitute root croot list tuple record map not and or defined is_complex is_real " ++
+    "is_integer is_positive is_negative is_nonnegative is_nonpositive is_zero is_nonzero " ++
+    "true false").splitOn " "
+#guard taken.length == 38 && taken.all fun name =>
+  refused (.function (func name ["x"] (lit 1))) && refusedAt (use name [lit 1]) &&
+    refused (prog [.node (.localfn (.mk (ident name) .delayed [])) [block [stmt (lit 1)]]])
+-- The three reserved names in the other places, and one of the others there.
+#guard ["pi", "i", "undefined"].all fun name =>
+  [prog [letIn name (lit 1)], prog [.node (.forIn (ident name)) [lit 1, block [stmt (lit 1)]]],
+    only (var name), only (.node (.derivative (ident name)) [lit 1, lit 1]),
+    only (.node (.substitute [ident name]) [lit 1, lit 1]),
+    .function (func "f" [name] (lit 1))].all refused
+#guard [prog [letIn "list" (lit 1)],
+  prog [.node (.forIn (ident "sin")) [lit 1, block [stmt (lit 1)]]], only (var "true"),
+  .function (func "f" ["sin"] (lit 1)), only (.node (.record [idPi]) [lit 1]),
+  only (.node (.derivative (ident "sin")) [lit 1, lit 1]),
+  only (.node (.substitute [ident "sin"]) [lit 1, lit 1])].all (keeps big)
+-- Calls inside an expression: the registered functions with their numbers of arguments, and
+-- every other name of the list with none.
+#guard
+  let call (f : String) (n : Nat) := only (.node (.call (ident f) n) (List.replicate n (lit 1)))
+  let one := ["sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "abs"]
+  one.all (fun f => keeps big (call f 1) && refused (call f 0) && refused (call f 2)) &&
+    keeps big (call "rootn" 2) && refused (call "rootn" 1) && refused (call "rootn" 3) &&
+    (taken.filter fun f => !one.contains f && f != "rootn").all (fun f =>
+      refused (call f 1) && refused (call f 2)) &&
+    keeps big (call "f" 0) && keeps big (call "f" 3)
+-- The conditions on names come after every limit.
+#guard over big (prog [letIn "pi" (lit 1), stmt huge]) .integerBits
+-- `true` as the condition of an `if` is a condition or an expression.
+#guard
+  let test (t : SyntaxTree) := prog [.node .ifThen [t, block [stmt (lit 1)], block [stmt (lit 2)]]]
+  keeps big (test (leaf (.ctrue true))) && keeps big (test (leaf (.truth true))) &&
+    (test (leaf (.ctrue true))).encode != (test (leaf (.truth true))).encode
+#guard
+  let deep := only (Nat.repeat (fun t => .node .negate [t]) 4 (lit 1))
+  deep.depth strict == 6 && keeps { big with maxDepth := 6 } deep &&
+    over { big with maxDepth := 5 } deep .depth
+
+/-! ## Commands -/
+
+meta def field (r w : String) : SyntaxTree := run "col-field" [.value, word w] [var r]
+#guard sample (only (field "r" "then"))
+    "01 4b 01 ff 1b 22 09 ff 63 6f 6c 2d 66 69 65 6c 64 02 ff 00 01 04 ff 74 68 65 6e 03 01 ff 72"
+    6 22 3
+#guard (field "r" "then").cost == Storage.mk 3 14 && (field "r" "then").depth == 2
+#guard sample (only (run "iter-product" [] []))
+    "01 4b 01 ff 1b 22 0c ff 69 74 65 72 2d 70 72 6f 64 75 63 74 ff"
+    4 20 2
+#guard sample (only (run "precision" [.value, word "nearest", .value, .value]
+      [lit 40, lit 1, lit 0]))
+    "01 4b 01 ff 1b 22 09 ff 70 72 65 63 69 73 69 6f 6e 04 ff 00 01 07 ff 6e 65 61 72 65 73 74 00 \
+    00 00 28 ff 01 ff 00 01 ff 01 ff 00 ff 01 ff"
+    8 43 3
+#guard sample (only (run "col-elem" [.value, .value]
+      [run "iter-collect" [.value] [var "s"], use "f" [lit 0]]))
+    "01 4b 01 ff 1b 22 08 ff 63 6f 6c 2d 65 6c 65 6d 02 ff 00 00 22 0c ff 69 74 65 72 2d 63 6f 6c \
+    6c 65 63 74 01 ff 00 03 01 ff 73 21 01 ff 66 01 ff 00 ff 01 ff"
+    8 34 4
+
+-- A command outside the table, a wrong number of operands, an operand of the other kind, and
+-- a word that is not one of `precision`.
+#guard [run "simplify" [.value] [var "x"], run "col-field" [.value] [var "r"],
+  run "col-field" [.value, word "then", .value] [var "r", var "s"],
+  run "col-field" [.value, .value] [var "r", var "s"], run "col-len" [word "s"] [],
+  run "precision" [.value, word "closest"] [lit 40]].all refusedAt
+#guard over big (prog [stmt (run "simplify" [.value] [var "x"]), stmt huge]) .integerBits
+-- The name of a command is not one of a function, so a table may have a command `list`.
+#guard
+  let v := only (run "list" [] [])
+  DataValue.decode strict [row "list" none] big v.encode == .ok v
+-- The spelling is checked where it is read, before the limits of what follows.
+#guard validCommand "a-1-b_c"
+#guard
+  let program (name : String) (operands : List Byte) :=
+    read ([0x01, 0x4B, 0x02, 0xFF, 0x1B, 0x22] ++ encodeText name.toList ++ [0x01, 0xFF] ++
+      operands ++ (stmt huge).encode)
+  let one := 0x00 :: (lit 1).encode
+  let words (s : String) := 0x01 :: encodeText s.toList
+  ["col-len", "a-1-b", "a_"].all (fun s => program s one == .error (.resourceLimit .integerBits)) &&
+    program "f" (words "a") == .error (.resourceLimit .integerBits) &&
+    ["col-", "-len", "col--len", "1col", ""].all (fun s => program s one == .error .invalid) &&
+    program "f" (0x02 :: (lit 1).encode) == .error .invalid &&
+    ["1a", "", "a-b"].all fun s => program "f" (words s) == .error .invalid
+-- Words are data, and `run` is a name like others.
+#guard ["true", "pi", "list"].all (fun w => keeps big (only (field "r" w))) &&
+  keeps big (prog [letIn "run" (lit 1), stmt (var "run")])
+-- The same bytes under a table with one row more and one with a row less.
+#guard
+  let more := commands ++ [row "round" (some [3]) [(1, some [ident "up", ident "down"])]]
+  let less := commands.filter fun r => r.name.name != "col-field"
+  let round := only (run "round" [.value, word "up", .value] [var "x", lit 8])
+  let results (v : DataValue) := [commands, more, less].map fun table =>
+    DataValue.decode strict table big v.encode == .ok v
+  results (only (field "r" "then")) == [true, true, false] && results round == [false, true, false]
+#guard DataValue.decode strict commands { big with maxNodes := 100 }
+    ([0x01, 0x4B, 0x01, 0xFF, 0x1B, 0x22] ++ encodeText "iter-product".toList ++
+      encodeNat (10 ^ 12)) == .error (.resourceLimit .nodes)
+
+/-! ## User functions -/
+
+meta def sq : Func DataValue := func "sq" ["x"] (square (var "x"))
+#guard sample (.function sq)
+    "01 4a 02 ff 73 71 00 01 ff 01 ff 78 05 03 01 ff 78 00 02 ff 01 ff ff"
+    5 18 3
+meta def zero : Func DataValue := procedure "g" [give (lit 0)]
+#guard sample (.function zero)
+    "01 4a 01 ff 67 01 ff 01 ff 1f 00 ff 01 ff ff"
+    4 13 3
+meta def plusA (a : DataValue) : Func DataValue :=
+  func "h" ["x"] (add (var "x") (var "a")) [(idA, a), (ident "b", .list [str "x"])]
+meta def captured : DataValue := .function (plusA halfV)
+#guard sample captured
+    "01 4a 01 ff 68 00 01 ff 01 ff 78 06 02 ff 00 03 01 ff 78 03 01 ff 61 02 ff 01 ff 61 17 00 01 \
+    ff 02 ff 01 ff 62 45 01 ff 44 01 ff 78"
+    8 39 3
+#guard sample (.function (func "k" [] (lit 1) [(ident "f", captured)]))
+    "01 4a 01 ff 6b 00 ff 00 01 ff 01 ff 01 ff 01 ff 66 4a 01 ff 68 00 01 ff 01 ff 78 06 02 ff 00 \
+    03 01 ff 78 03 01 ff 61 02 ff 01 ff 61 17 00 01 ff 02 ff 01 ff 62 45 01 ff 44 01 ff 78"
+    10 54 4
+#guard sample (.function (procedure "read" [stmt (field "r" "field")]
+      [(ident "r", .record [(ident "field", num 1)])]))
+    "01 4a 04 ff 72 65 61 64 01 ff 01 ff 1b 22 09 ff 63 6f 6c 2d 66 69 65 6c 64 02 ff 00 01 05 ff \
+    66 69 65 6c 64 03 01 ff 72 01 ff 01 ff 72 47 01 ff 05 ff 66 69 65 6c 64 17 00 01 ff 01 ff"
+    8 46 4
+
+-- Repeated parameters, a parameter with the name of the function, an empty name, and `1a`.
+#guard refused (.function (func "f" ["x", "x"] (lit 1))) &&
+  refused (.function (func "f" ["f"] (lit 1))) && bad (0x4A :: hex "ff 00 ff 02 ff") &&
+  bad (0x4A :: hex "02 ff 31 61 00 ff 02 ff") &&
+  read (0x01 :: 0x4A :: hex "02 ff 61 31 00 ff 02 ff") ==
+    .ok (.function (func "a1" [] (leaf .undefined)))
+-- Captures out of order and repeated; the encoder brings them into order.
+#guard
+  let f (names : List String) := DataValue.function
+    (func "f" [] (lit 1) (names.map fun x => (ident x, yes)))
+  refused (f ["b", "a"]) && refused (f ["a", "a"]) && keeps big (f ["a", "b"]) &&
+    (f ["b", "a"]).encode == (f ["a", "b"]).encode
+-- What the body of an immediate function does not hold, itself or in a call.
+#guard [leaf (.list 0), leaf (.tuple 0), leaf (.record []), leaf (.map []), leaf (.text []),
+    leaf (.truth true), use "g" [], run "iter-product" [] []].all fun t =>
+  refused (.function (func "f" [] t)) &&
+    refused (.function (func "f" [] (.node (.call (ident "g") 1) [t]))) &&
+    keeps big (.function (procedure "f" [stmt t]))
+-- Captures are part of the value.
+#guard
+  let other := DataValue.function (plusA (.atom (.number third)))
+  other.encode != captured.encode && other.digest id != captured.digest id &&
+    match read captured.encode with
+    | .ok (.function f) => f.captures.map Prod.snd == [halfV, .list [str "x"]]
+    | _ => false
+#guard bad captured.encodeBody.dropLast && bad (captured.encodeBody ++ [0x00]) && bad [0x4A] &&
+  read (version :: captured.encodeBody.take 27 ++ [0xC0]) == .error .unsupported
+-- A function that the library cannot hold inside a list.
+#guard refused (.list [.function (func "sin" [] (lit 1))]) &&
+  refused (.list [.function (func "f" [] (var "pi"))])
+
+-- A captured name is compared with `maxInputBytes`.
+#guard
+  let v := DataValue.function
+    (func "f" [] (lit 1) [(ident (String.ofList (List.replicate 300 'a')), yes)])
+  v.checkFields strict (wireLimits { big with maxInputBytes := 256 }) == some .inputBytes &&
+    v.checkFields strict (wireLimits { big with maxInputBytes := 300 }) == none
+
+/-! ## What is checked first -/
+
+meta def under (limits : Limits) (bytes : String) : Option Rejection :=
+  rejection (DataValue.decode strict commands limits (hex bytes))
+-- Every number of parts is compared with the nodes that are left: here 10^12 parts.
+#guard ["01 4b", "01 4b 01 ff 1b 06", "01 4b 01 ff 1b 07", "01 4b 01 ff 1b 08 01 ff 66",
+    "01 4b 01 ff 1b 0b", "01 4b 01 ff 1b 10", "01 4b 01 ff 1b 11", "01 4b 01 ff 1b 12",
+    "01 4b 01 ff 1b 13", "01 4b 01 ff 1b 09 19", "01 4b 01 ff 1b 09 1a",
+    "01 4b 01 ff 1b 21 01 ff 66", "01 4b 01 ff 1b 22 01 ff 66", "01 4a 01 ff 66 00",
+    "01 4a 01 ff 66 00 ff 02"].all fun head =>
+  under { big with maxNodes := 100 } (head ++ " 73 7f a0 80 ec ff") ==
+    some (.resourceLimit .nodes)
+-- Depth before the own data, these before their cost, and the cost before the children; the
+-- depth of a function before its name, and the name of a capture before its value.
+#guard
+  let third := "01 4b 01 ff 1b 00 01 ff 03 ff"
+  under { big with maxDepth := 1 } third == some (.resourceLimit .depth) &&
+    under { big with maxNodes := 3 } third == some .invalid &&
+    under { big with maxStorageBytes := 15 } "01 4b 01 ff 1b 10 01 ff 23" ==
+      some (.resourceLimit .storageBytes) &&
+    under { big with maxDepth := 0 } "01 4a ff" == some (.resourceLimit .depth) &&
+    under { big with maxStorageBytes := 15 }
+      "01 4a 01 ff 68 00 ff 00 01 ff 01 ff 01 ff 03 ff 61 62 63 c4" ==
+        some (.resourceLimit .storageBytes)
+-- A wrong spelling fails where it is read, before the limits of what follows: `col-` before
+-- 10^12 operands, and the word `1` before a word of 10^12 bytes; `col-a` and `a` are spelled.
+#guard
+  let limits := { big with maxNodes := 100, maxInputBytes := 100 }
+  let next (head : String) := under limits ("01 4b 01 ff 1b 22 " ++ head ++ " 73 7f a0 80 ec ff")
+  next "04 ff 63 6f 6c 2d" == some .invalid &&
+    next "05 ff 63 6f 6c 2d 61" == some (.resourceLimit .nodes) &&
+    next "01 ff 66 02 ff 01 01 ff 31 01" == some .invalid &&
+    next "01 ff 66 02 ff 01 01 ff 61 01" == some (.resourceLimit .inputBytes)
+-- A denominator and an integer key are compared with `maxIntegerBits`.
+#guard [leaf (.number 1 1024), .node (.map [.integer 1024]) [lit 1]].all fun t =>
+  over { big with maxIntegerBits := 10 } (only t) .integerBits &&
+    keeps { big with maxIntegerBits := 11 } (only t)
+
+/-! ## Random streams -/
+
+meta def key : List UInt8 := (List.range 32).map UInt8.ofNat
+meta def streamAt (counter : Nat) (path : List Nat) : DataValue :=
+  .stream (.mk key (by decide) counter path)
+/-- A stream with its bytes and its cost. The number of labels needs `maxDepth`. -/
+meta def stream (counter : Nat) (path : List Nat) (bytes : String) (nodes size : Nat) : Bool :=
+  let v := streamAt counter path
+  let exact := { big with maxNodes := nodes, maxStorageBytes := size, maxDepth := path.length }
+  v.encode == hex bytes && v.cost strict == Storage.mk nodes size && v.depth strict == 0 &&
+    keeps exact v && over { exact with maxNodes := nodes - 1 } v .nodes &&
+    over { exact with maxStorageBytes := size - 1 } v .storageBytes &&
+    (path.isEmpty || over { exact with maxDepth := path.length - 1 } v .depth)
+#guard stream 0 []
+    "01 4d 01 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b \
+    1c 1d 1e 1f ff ff"
+    1 48
+#guard stream 300 [0, 7]
+    "01 4d 01 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b \
+    1c 1d 1e 1f 2d 01 ff 02 ff ff 07 ff"
+    1 64
+#guard stream 18446744073709551615 [18446744073709551615]
+    "01 4d 01 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b \
+    1c 1d 1e 1f 00 08 1c 38 46 38 1c 08 01 ff 01 ff 00 08 1c 38 46 38 1c 08 01 ff"
+    1 56
+#guard [streamAt 18446744073709551616 [], streamAt 0 [1, 18446744073709551616]].all fun v =>
+  over big v .integerBits && over (limitsGenerous (2 ^ 80)) v .integerBits
+#guard
+  let body (algorithm : Byte) (key : List UInt8) (rest : List Byte) :=
+    0x4D :: algorithm :: key.map UInt8.toNat ++ rest
+  read (version :: body 0x01 key [0xFF, 0xFF]) == .ok (streamAt 0 []) &&
+    [0x00, 0x02, 0xFF].all (fun a => bad (body a key [0xFF, 0xFF])) &&
+    bad (body 0x01 key.dropLast [0xFF, 0xFF]) && bad (body 0x01 key [0x01, 0x00, 0xFF, 0xFF]) &&
+    bad (body 0x01 key [0xFF, 0x01, 0xFF])
+#guard
+  let v := streamAt 0 [1, 2, 3]
+  over { big with maxDepth := 2 } v .depth && keeps { big with maxDepth := 3 } v
+
+/-! ## Stages that apply a function -/
+
+meta def upTo (stop : Int) : Stage DataValue := .leaf (.range 0 stop 1)
+meta def naturals : Stage DataValue := .leaf (.count 0 1)
+meta def mapped (s : Stage DataValue) : Stage DataValue := .apply .map s sq
+meta def filtered (s : Stage DataValue) : Stage DataValue := .apply .filter s sq
+#guard (mapped (upTo 2)).forecast == .exact 2 && sample (.iterator (mapped (upTo 2)))
+    "01 49 02 ff 01 00 ff 00 02 ff 00 01 ff 05 ff 02 ff 73 71 00 01 ff 01 ff 78 05 03 01 ff 78 00 \
+    02 ff 01 ff ff"
+    11 75 4
+#guard (filtered (upTo 2)).forecast == .unknown && sample (.iterator (filtered (upTo 2)))
+    "01 49 02 ff 01 00 ff 00 02 ff 00 01 ff 06 ff 02 ff 73 71 00 01 ff 01 ff 78 05 03 01 ff 78 00 \
+    02 ff 01 ff ff"
+    11 74 4
+#guard (filtered naturals).forecast == .never && sample (.iterator (filtered naturals))
+    "01 49 02 ff 02 00 ff 00 01 ff 06 ff 02 ff 73 71 00 01 ff 01 ff 78 05 03 01 ff 78 00 02 ff 01 \
+    ff ff"
+    10 67 4
+#guard (mapped (filtered (upTo 2))).forecast == .unknown &&
+  sample (.iterator (mapped (filtered (upTo 2))))
+    "01 49 03 ff 01 00 ff 00 02 ff 00 01 ff 06 ff 02 ff 73 71 00 01 ff 01 ff 78 05 03 01 ff 78 00 \
+    02 ff 01 ff ff 05 01 ff 02 ff 73 71 00 01 ff 01 ff 78 05 03 01 ff 78 00 02 ff 01 ff ff"
+    17 108 5
+#guard (filtered (upTo 0)).forecast == .exact 0 &&
+  [upTo 0, upTo 3, naturals].map (fun s => [(zipOf (filtered (upTo 2)) s).forecast,
+      (zipOf s (filtered (upTo 2))).forecast]) ==
+    [[.exact 0, .exact 0], [.unknown, .unknown], [.unknown, .unknown]]
+
+-- The source is the row before: not the stage itself, a later row, or one further back.
+#guard
+  let r : StageRow DataValue := .leaf (.range 0 2 1)
+  let table (rows : List (StageRow DataValue)) := read (encodeTable rows)
+  let map (i : Nat) : StageRow DataValue := .apply .map i sq
+  table [r, map 0] == .ok (.iterator (mapped (upTo 2))) &&
+    [[r, map 1], [r, map 2], [r, r, map 0], [r, map 0, map 0], [r, r, map 1], [map 0]].all
+      fun rows => table rows == .error .invalid
+-- A position behind the rows before fails where it is read, and every other wrong one after
+-- the function has been charged.
+#guard
+  let r : StageRow DataValue := .leaf (.range 0 2 1)
+  let table (i : Nat) := rejection (DataValue.decode strict commands { big with maxNodes := 9 }
+    (encodeTable [r, r, .apply .map i sq]))
+  table 3 == some .invalid && [0, 1, 2].all fun i => table i == some (.resourceLimit .nodes)
+meta def capturing (names : List String) : Func DataValue :=
+  func "f" [] (lit 1) (names.map fun x => (ident x, yes))
+meta def capturingBytes (names : List String) : List Byte :=
+  (DataValue.function (capturing names)).encodeBody
+/-- The body of a `map` of `upTo 2` whose function has the bytes `f`. -/
+meta def mapBytes (f : List Byte) : List Byte :=
+  hex "49 02 ff 01 00 ff 00 02 ff 00 01 ff 05 ff" ++ f
+-- Captures out of order, and a function that has its tag.
+#guard read (version :: mapBytes ((capturingBytes ["a", "b"]).drop 1)) ==
+    .ok (.iterator (.apply .map (upTo 2) (capturing ["a", "b"]))) &&
+  bad (mapBytes ((capturingBytes ["b", "a"]).drop 1)) && bad (mapBytes (capturingBytes ["a", "b"]))
+-- The encoder brings the captures of a function in a stage into order, also in the source of
+-- another stage and on both sides of a `zip`.
+#guard
+  let stages : List (Func DataValue -> Stage DataValue) :=
+    [fun f => .apply .map (upTo 2) f, fun f => .apply .map (.apply .filter naturals f) f,
+      fun f => zipOf (.apply .filter naturals f) (.apply .filter (upTo 2) f)]
+  stages.all fun s =>
+    let v (names : List String) := DataValue.iterator (s (capturing names))
+    refused (v ["b", "a"]) && keeps big (v ["a", "b"]) &&
+      (v ["b", "a"]).encode == (v ["a", "b"]).encode
+
+/-- The function that squares integers. -/
+meta def squares : Applying := fun _ v =>
+  match v with
+  | .atom (.number q) => some (num (q.num * q.num))
+  | _ => none
+/-- A predicate from the truth value that it has for each integer. -/
+meta def holds (p : Int -> Truth) : Applying := fun _ v =>
+  match v with
+  | .atom (.number q) => some (.atom (.truth (p q.num)))
+  | _ => none
+#guard
+  let s := mapped (upTo 2)
+  s.outcomes squares 3 == [.yields (num 0), .yields (num 1), .done] &&
+    match read (DataValue.iterator (s.after squares 1)).encode with
+    | .ok (.iterator t) => t.outcomes squares 2 == [.yields (num 1), .done]
+    | _ => false
+#guard
+  let s := filtered (upTo 2)
+  let decided := holds fun z => if z = 0 then .false else .true
+  let undecided := holds fun z => if z = 0 then .unknown else .true
+  s.outcomes decided 3 == [.skips, .yields (num 1), .done] &&
+    s.outcomes (holds fun _ => .true) 3 == [.yields (num 0), .yields (num 1), .done] &&
+    s.outcomes undecided 2 == [.stops, .stops] &&
+    DataValue.iterator (s.after undecided 1) == .iterator s &&
+    (mapped (upTo 2)).outcomes noResults 1 == [.stops] &&
+    (filtered (upTo 2)).outcomes squares 1 == [.stops]
+-- A `zip` stops with the side that it asks, and its state stays as it is.
+#guard
+  let left := zipOf (mapped (upTo 2)) naturals
+  let right := zipOf naturals (mapped (upTo 2))
+  left.outcomes noResults 2 == [.stops, .stops] && stepped 1 left == .iterator left &&
+    right.outcomes noResults 3 == [.skips, .stops, .stops] && stepped 2 right == stepped 1 right
+-- With a `filter`, an exact forecast is an upper bound only.
+#guard
+  let s := zipOf (filtered naturals) (upTo 3)
+  s.forecast == .exact 3 && s.outcomes (holds fun _ => .false) 20 == List.replicate 20 .skips
+
+/-! ## Stored values and entry points -/
+
+meta section
+deriving instance BEq for EncOutcome
+end
+
+/-- One value of each kind that is not an atom. -/
+meta def composites : List DataValue := [str "a", .list pair, .tuple pair,
+  recordSample.canonicalize, .map keySample, .iterator (mapped (upTo 2)), captured, product,
+  streamAt 300 [0, 7]]
+#guard (composites.map DataValue.tag) == [0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4D]
+
+#guard composites.all fun v =>
+  let stored (kind : StoredKind) := StoredValue.mk kind v
+  let read (valid : Bool) (bs : List Byte) :=
+    (StoredValue.decode strict commands big (fun _ => valid) bs).map fun s => (s.kind, s.payload)
+  -- The first number of the payload in a longer form.
+  let payload := v.encodeBody
+  let long := payload.takeWhile (. != 0xFF) ++ 0x00 :: payload.dropWhile (. != 0xFF)
+  [StoredKind.data, .verifiable, .expensive].all (fun kind =>
+      (stored kind).encode == version :: kind.byte :: payload &&
+        read true (stored kind).encode == .ok (kind, v) &&
+        read true (version :: kind.byte :: long) == .error .invalid) &&
+    read false (stored .verifiable).encode == .error .unverified &&
+    read false (stored .data).encode == .ok (.data, v) &&
+    read false (stored .expensive).encode == .ok (.expensive, v) &&
+    [stored .data, stored .verifiable, stored .expensive].map StoredValue.verified ==
+      [true, true, false]
+
+/-- The outcome when the last charge needs one unit of work more than `work`. -/
+meta def out {A : Type} (work : Nat) : EncOutcome A :=
+  .contextFailure (Kalyx.Spec.Context.fieldExceeded .work work (.required (work + 1)))
+#guard composites.all fun v =>
+  let encoding : Schedule DataValue := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
+  let storing : Schedule StoredValue := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
+  let decoding : Schedule (List Byte) := Schedule.mk (fun _ bs => [bs.length]) (fun _ _ _ => rfl)
+  let state (work output : Nat) := CoreState.initial
+    { Kalyx.Spec.Context.Limits.default with maxWork := work, maxOutputBytes := output } false
+  let x := StoredValue.mk .verifiable v
+  let encode (work output : Nat) :=
+    (v.encodeIn strict (v.cost strict) encoding (state work output) fun _ => quietObs).1
+  let store (work output : Nat) :=
+    (x.encodeIn strict (v.cost strict) storing (state work output) fun _ => quietObs).1
+  let decode (work : Nat) := (DataValue.decodeIn strict commands decoding (state work 0)
+    (fun _ => quietObs) v.encode).1
+  let load (work : Nat) := (StoredValue.decodeIn strict commands decoding (state work 0)
+    (fun _ => quietObs) (fun _ => true) x.encode).1.map fun s => (s.kind, s.payload)
+  let n := v.encode.length
+  encode 5 n == .value v.encode && encode 5 (n - 1) == .resourceLimit .outputBytes &&
+    encode 4 n == out 4 && store 5 (n + 1) == .value x.encode &&
+    store 5 n == .resourceLimit .outputBytes && store 4 (n + 1) == out 4 &&
+    decode n == .value v && decode (n - 1) == out (n - 1) &&
+    load (n + 1) == .value (.verifiable, v) && load n == out n
+
+end Kalyx.SpecTests.Encoding.Programs
