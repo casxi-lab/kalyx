@@ -1,31 +1,35 @@
 module
 
-public import Kalyx.Spec.Encoding.Collections
+public import Kalyx.Spec.Encoding.ProgramCodec
 
 /-!
-# Stable value encoding: the codec of collection values and iterators
+# Stable value encoding: the codec of composite values
 
-The total canonical encoder and the strict decoder of `DataValue`, which cover the 44
-kinds of the first part and the six of the second
+The total canonical encoder and the strict decoder of `DataValue`, which cover the 53
+kinds of the three parts
 (`docs/components/encoding/contract.md`, `ENC-R02` to `ENC-R07`, `ENC-R12`). An atom
-is written and read by the codec of the first part, which is unchanged.
+is written and read by the codec of the first part, which is unchanged, and the syntax of a
+function or a program and the state of a stream by `Kalyx.Spec.Encoding.ProgramCodec`.
 
 * `DataValue.encodeBody` writes the tag of a value and its payload; an iterator is the
   table of its stages (`Stage.rows`), so every stage follows its children.
 * `DataValue.decode` works in the order of the first part: the version byte, the tag,
   the length of the input, the body, trailing bytes, and last whether the library can
-  hold the value.
+  hold the value (`DataValue.Accepted`), which takes the table of the commands that a
+  program may run.
 * A container or an iterator first compares the nesting depth with what is left of
   `maxDepth`, then charges `(1, 8)`, then reads its count, which is at most the nodes that
   are left, and then reads and charges its parts one after the other: the key of an
   entry before its value, and a stage after the values inside it.
+* A function first compares the nesting depth, then is read like a local function, and then
+  its captures like the entries of a record. A program first compares the nesting depth,
+  then charges `(1, 8)`, and then its block is read. A function inside a stage is written
+  and read like a function value without its tag.
 * The state of a stage and the order of two keys are checked as soon as they are
   read, and fail with `invalid`; a limit that is exceeded before that point fails with
   `ResourceLimit`.
 
-The four reserved tags fail with `unsupported` wherever a value may stand. The kinds and
-the stages of the third part, `0x4A`, `0x4B`, `0x4D` and the stage tags `0x05` and
-`0x06`, are unknown here and fail with `invalid`.
+The four reserved tags fail with `unsupported` wherever a value may stand.
 -/
 
 @[expose] public section
@@ -37,24 +41,9 @@ open Kalyx.Spec.Value (Limits MapKey ValueKind containerOverhead keyExtra string
 
 /-! ## Encoder -/
 
-/-- Wire encoding of a string: the length of its UTF-8 bytes, then the bytes. -/
-def encodeText (chars : List Char) : List Byte :=
-  encodeNat (utf8 chars).length ++ utf8 chars
-
-/-- Wire encoding of a map key: the tag of its kind, then the key. -/
-def encodeMapKey (k : MapKey) : List Byte :=
-  k.tag :: match k with
-  | .bool b => [if b then 0x01 else 0x00]
-  | .integer z => encodeInt z
-  | .text s => encodeText s.toList
-
 /-- A tag, the number of parts, and the parts one after the other. -/
 def encodeParts (tag : Byte) (parts : List (List Byte)) : List Byte :=
   tag :: encodeNat parts.length ++ parts.flatten
-
-/-- Wire encoding of a flag: `0x00` or `0x01`. -/
-def flagByte (b : Bool) : Byte :=
-  if b then 0x01 else 0x00
 
 /-- Wire encoding of a leaf stage. A source is written as the list that it is, and `k`
 always; the number of positions is not written, since the kind, the sources and `k`
@@ -69,6 +58,12 @@ def encodeLeaf (s : LeafStage (List Byte)) : List Byte :=
       encodeNat k ++ positions.flatMap encodeNat ++ [flagByte done]
   | .repeats value => value
 
+/-- Wire encoding of a user function without its tag: its definition as the one of a local
+function, the number of its captures, and the captures like the entries of a record. -/
+def encodeFunction (f : Func (List Byte)) : List Byte :=
+  f.head.encode ++ f.body.encode ++
+    encodeNat f.captures.length ++ f.captures.flatMap fun e => encodeIdent e.1 ++ e.2
+
 /-- Wire encoding of one row of a stage table. -/
 def encodeRow : StageRow (List Byte) -> List Byte
   | .leaf s => encodeLeaf s
@@ -77,6 +72,7 @@ def encodeRow : StageRow (List Byte) -> List Byte
       match pending with
       | none => [flagByte false]
       | some value => flagByte true :: value
+  | .apply kind source f => kind.tag :: encodeNat source ++ encodeFunction f
 
 /-- Wire encoding of the body of a value, starting with its tag and without the version
 byte. It writes the value as it stands; `DataValue.encode` canonicalizes first. -/
@@ -88,47 +84,16 @@ def DataValue.encodeBody : DataValue -> List Byte :=
     tuple := encodeParts 0x46
     record := fun es => encodeParts 0x47 (es.map fun e => encodeIdent e.1 ++ e.2)
     map := fun es => encodeParts 0x48 (es.map fun e => encodeMapKey e.1 ++ e.2)
-    iterator := fun root => encodeParts 0x49 ((root.rows 0).map encodeRow) }
+    iterator := fun root => encodeParts 0x49 ((root.rows 0).map encodeRow)
+    function := fun f => 0x4A :: encodeFunction f
+    program := fun body => 0x4B :: body.encode
+    stream := fun g => 0x4D :: g.encode }
 
-/-- Total canonical encoder of the data values of the first two parts (`ENC-R02`). -/
+/-- Total canonical encoder of the data values (`ENC-R02`). -/
 def DataValue.encode (v : DataValue) : List Byte :=
   version :: v.canonicalize.encodeBody
 
 /-! ## Readers of the parts -/
-
-/-- A reader that charges what it reads against a remaining budget. -/
-abbrev Reader (A : Type) :=
-  Storage -> List Byte -> Dec (Prod A (Prod Storage (List Byte)))
-
-/-- Read a string of at most `limit` bytes; bytes that are not UTF-8 fail with
-`invalid`. -/
-def decodeText (limit : Nat) (bs : List Byte) : Dec (Prod (List Char) (List Byte)) :=
-  (readSize .inputBytes limit bs).bind fun p =>
-    (readBytes p.1 p.2).bind fun q =>
-      match decodeUtf8 q.1 with
-      | none => .error .invalid
-      | some chars => .ok (chars, q.2)
-
-/-- Decode a flag byte. -/
-def flagOfByte : Byte -> Dec Bool
-  | 0x00 => .ok false
-  | 0x01 => .ok true
-  | _ => .error .invalid
-
-/-- Read a map key. A key tag above `0x02` fails with `invalid`, and so does a truth key
-that is neither `0x00` nor `0x01`. -/
-def decodeMapKey (W : WireLimits) : List Byte -> Dec (Prod MapKey (List Byte))
-  | 0x00 :: bs => (readEnumByte flagOfByte bs).map fun p => (.bool p.1, p.2)
-  | 0x01 :: bs => (decodeInt W.maxIntegerBits false bs).map fun p => (.integer p.1, p.2)
-  | 0x02 :: bs => (decodeText W.maxInputBytes bs).map fun p => (.text (String.ofList p.1), p.2)
-  | _ => .error .invalid
-
-/-- Read `n` parts, each charged before the next one is read. -/
-def readMany {A : Type} (read : Reader A) : Nat -> Reader (List A)
-  | 0, b, bs => .ok ([], b, bs)
-  | n + 1, b, bs =>
-    (read b bs).bind fun p =>
-      (readMany read n p.2.1 p.2.2).map fun q => (p.1 :: q.1, q.2)
 
 /-- Read `n` entries of a record or a map. A key that is not greater than the one before
 it fails with `invalid`; otherwise it is charged with `(0, bytes key)`, and its value is
@@ -180,7 +145,17 @@ def readEnumeration (read : Reader DataValue) : Reader (LeafStage DataValue) := 
             (readEnumByte flagOfByte pp.2).map fun pd =>
               (.enumeration pe.1 ps.1 pk.1 pp.1 pd.1, ps.2.1, pd.2)
 
-/-- Read one row of a stage table after `before` rows. A stage tag other than the six
+/-- Read the number of the source row and the function of a stage that applies it, with the
+reader of values: the function stands without its tag. -/
+def readApply (read : Reader DataValue) (kind : ApplyKind) (before : Nat) :
+    Reader (StageRow DataValue) := fun b bs =>
+  (readField .invalid before bs).bind fun ps =>
+    (read b (0x4A :: ps.2)).bind fun pf =>
+      match pf.1 with
+      | .function f => .ok (.apply kind ps.1 f, pf.2)
+      | _ => .error .invalid
+
+/-- Read one row of a stage table after `before` rows. A stage tag other than the eight
 fails with `invalid`. The values inside the stage are charged here, the stage itself is
 not. -/
 def readRow (W : WireLimits) (read : Reader DataValue) (before : Nat) :
@@ -206,6 +181,8 @@ def readRow (W : WireLimits) (read : Reader DataValue) (before : Nat) :
             else .ok (.zip pl.1 pr.1 none, b, pf.2)
     else if tag = 0x04 then
       (readEnumeration read b bs).map fun p => (.leaf p.1, p.2)
+    else if tag = 0x05 then readApply read .map before b bs
+    else if tag = 0x06 then readApply read .filter before b bs
     else if tag = 0x07 then
       (read b bs).map fun p => (.leaf (.repeats p.1), p.2)
     else .error .invalid
@@ -252,6 +229,19 @@ def readParts (M : Reval) (W : WireLimits) (read : Reader DataValue) (depth : Na
       | [root] => .ok (.iterator root, p.2)
       | _ => .error .invalid
 
+/-- Read a function after its tag, where `depth` is what is left of `maxDepth` for this
+value and `read` is the reader of its captures. The definition is read like the node of a
+local function, whose code `0x1D` is not written here. -/
+def readFunction (W : WireLimits) (read : Reader DataValue) (depth : Nat) :
+    Reader DataValue := fun b bs =>
+  (readNode W (readSyntax W depth) (.statement false) b (0x1D :: bs)).bind fun p =>
+    match p.1 with
+    | .node (.localfn head) [body] =>
+      (readSize .nodes p.2.1.nodes p.2.2).bind fun pn =>
+        (readEntries (readName W) Ident.ltDec (fun x => x.bytes.length) read none pn.1 p.2.1
+          pn.2).map fun q => (.function (.mk head body q.1), q.2)
+    | _ => .error .invalid
+
 /-- Decode one value body, starting at its tag, where `depth` is what is left of
 `maxDepth`. An atom is read by the first part under all its limits, and its own depth is
 compared with `depth` afterwards. -/
@@ -271,27 +261,37 @@ def DataValue.decodeAt (M : Reval) (W : WireLimits) (depth : Nat) : Reader DataV
           (charge containerOverhead b).bind fun b0 =>
             (readSize .nodes b0.nodes bs).bind fun pn =>
               readParts M W (DataValue.decodeAt M W d) (d + 1) tag pn.1 b0 pn.2
+      else if tag = 0x4A then
+        match depth with
+        | 0 => .error (.resourceLimit .depth)
+        | d + 1 => readFunction W (DataValue.decodeAt M W d) (d + 1) b bs
+      else if tag = 0x4B then
+        match depth with
+        | 0 => .error (.resourceLimit .depth)
+        | d + 1 =>
+          (charge containerOverhead b).bind fun b0 =>
+            (readSyntax W (d + 1) .block b0 bs).map fun p => (.program p.1, p.2)
+      else if tag = 0x4D then (readStream W b bs).map fun p => (.stream p.1, p.2)
       else
         (decodeValue M W b (tag :: bs)).bind fun p =>
           (need (p.1.depth M <= depth) (.resourceLimit .depth)).map fun _ => (.atom p.1, p.2)
 
-/-- Whether a byte is the tag of a kind of the first two parts. -/
+/-- Whether a byte is the tag of a kind. -/
 def isDataTag (b : Byte) : Bool :=
-  match ValueKind.ofTag? b with
-  | some k => encodingPartOf k != .part3
-  | none => false
+  (ValueKind.ofTag? b).isSome
 
 /-- Decode a complete value body under `L`, rejecting trailing bytes and then a value that
 the library cannot hold with `invalid`. -/
-def DataValue.decodeBody (M : Reval) (L : Limits) (bs : List Byte) : Dec DataValue :=
+def DataValue.decodeBody (M : Reval) (T : CommandTable) (L : Limits) (bs : List Byte) :
+    Dec DataValue :=
   (DataValue.decodeAt M (wireLimits L) L.maxDepth (Storage.mk L.maxNodes L.maxStorageBytes)
       bs).bind fun p =>
     (need (p.2.2 = []) .invalid).bind fun _ =>
-      (need (p.1.Accepted M) .invalid).bind fun _ => .ok p.1
+      (need (p.1.Accepted M T) .invalid).bind fun _ => .ok p.1
 
-/-- Strict top-level decoder of the data values of the first two parts, with the checks and
-their order of `Kalyx.Spec.Encoding.decode`. -/
-def DataValue.decode (M : Reval) (L : Limits) : List Byte -> Dec DataValue
+/-- Strict top-level decoder of the data values, with the checks and their order of
+`Kalyx.Spec.Encoding.decode`. `T` are the commands that a program may run. -/
+def DataValue.decode (M : Reval) (T : CommandTable) (L : Limits) : List Byte -> Dec DataValue
   | v :: tag :: rest =>
     (need (v = version) .invalid).bind fun _ =>
       match ReservedSlot.ofTag? tag with
@@ -299,10 +299,10 @@ def DataValue.decode (M : Reval) (L : Limits) : List Byte -> Dec DataValue
       | none =>
         (need (isDataTag tag = true) .invalid).bind fun _ =>
           (need (rest.length + 2 <= L.maxInputBytes) (.resourceLimit .inputBytes)).bind fun _ =>
-            DataValue.decodeBody M L (tag :: rest)
+            DataValue.decodeBody M T L (tag :: rest)
   | _ => .error .invalid
 
-/-- Parameterized content digest (`ENC-R09`) of a value of the first two parts. -/
+/-- Parameterized content digest (`ENC-R09`) of a data value. -/
 def DataValue.digest {D : Type} (hash : List Byte -> D) (v : DataValue) : D :=
   hash v.encode
 

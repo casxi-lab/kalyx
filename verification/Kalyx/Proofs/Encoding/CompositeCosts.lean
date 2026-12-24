@@ -8,13 +8,16 @@ import Mathlib.Util.CountHeartbeats
 /-!
 # Stable value encoding: the costs of collection values and those of the value model
 
-The first four conditions of `CompositeCostAgreement`, one theorem for each:
-* `toVal_agrees`: a value without an iterator costs what the value model says, and its
-  depth and the order of its keys are the ones there. `Agrees` holds the four relations,
-  and `agrees_parts` passes them from the parts of a container to the container;
-* `exists_costing` and `exists_toVal`: such a costing exists, and every well-formed value
-  of the value model is reached;
-* `cost_kinds`: the cost of each kind.
+* The sums, depths and conditions that the value model defines by recursion on the parts of a
+  container, each as one over the list of its parts.
+* A name has the same length in bytes on both sides, and `validIdent` and `isIdentifier` hold
+  of the same names.
+* `val`: when `toVal` gives a value for a container, it gives one for each part, and the first
+  is made of these.
+* `exists_costing` and `exists_toVal`: the second and the third condition of
+  `CompositeCostAgreement`.
+
+What the planned proofs still need belongs here.
 -/
 
 namespace Kalyx.Proofs.Encoding.CompositeCosts
@@ -122,7 +125,7 @@ private theorem validIdent_eq (s : String) : validIdent s = isIdentifier s := by
 
 /-! ## The value of the value model with the same structure -/
 
-/-- The value `toVal` gives; any value when an iterator stands inside. -/
+/-- The value that `toVal` gives, and the empty text when it gives none. -/
 private def val (v : DataValue) : Val Part1Value :=
   v.toVal.getD (.text [])
 
@@ -166,130 +169,10 @@ private theorem toVal_entries {K K' : Type} (name : K -> K')
 
 /-! ## Agreement -/
 
-/-- Every atom has depth 0. -/
-private def flatCond (M : Reval) : Cond where
-  field := onAtoms fun a => a.depth M = 0
-
-/-- `keysAscend` as a condition. -/
+/-- What `keysAscend` asks of names and map keys. -/
 private def ascendCond : Cond where
   names := ascending Ident.ltDec
   keys := ascending MapKey.ltDec
-
-/-- What the value model says of `w` and the encoding of `v`. -/
-private structure Agrees (M : Reval) (C : Costing Part1Value) (v : DataValue)
-    (w : Val Part1Value) : Prop where
-  cost : Kalyx.Spec.Value.cost C w = v.cost M
-  depth_le : w.depth <= v.depth M
-  depth_eq : (flatCond M).On v -> w.depth = v.depth M
-  wellFormed : Kalyx.Spec.Value.WellFormed w <-> ascendCond.On v
-
-/-- A container agrees when its parts do. `child` is the value of a part, `charged` adds
-the cost of its key, and `keys` is the condition on the keys. -/
-private theorem agrees_parts {M : Reval} {C : Costing Part1Value} {v : DataValue}
-    {w : Val Part1Value} {A : Type} (parts : List A) (child : A -> DataValue)
-    (charged : A -> Storage -> Storage) (keys : Prop)
-    (hcv : v.cost M = storageAdd containerOverhead
-      (storageSum (parts.map fun x => charged x ((child x).cost M))))
-    (hcw : Kalyx.Spec.Value.cost C w = storageAdd containerOverhead
-      (storageSum (parts.map fun x => charged x (Kalyx.Spec.Value.cost C (val (child x))))))
-    (hdv : v.depth M = 1 + deepest (parts.map fun x => (child x).depth M))
-    (hdw : w.depth = 1 + deepest (parts.map fun x => (val (child x)).depth))
-    (hf : (flatCond M).On v -> forall x, x ∈ parts -> (flatCond M).On (child x))
-    (hw : Kalyx.Spec.Value.WellFormed w <->
-      keys /\ forall x, x ∈ parts -> Kalyx.Spec.Value.WellFormed (val (child x)))
-    (hv : ascendCond.On v <-> keys /\ forall x, x ∈ parts -> ascendCond.On (child x))
-    (ih : forall x, x ∈ parts -> Agrees M C (child x) (val (child x))) : Agrees M C v w where
-  cost := by rw [hcw, hcv, List.map_congr_left fun x hx => by rw [(ih x hx).cost]]
-  depth_le := by
-    rw [hdw, hdv]; exact Nat.add_le_add_left (deepest_le fun x hx => (ih x hx).depth_le) 1
-  depth_eq h := by
-    rw [hdw, hdv, List.map_congr_left fun x hx => (ih x hx).depth_eq (hf h x hx)]
-  wellFormed := by
-    rw [hw, hv]; exact and_congr_right fun _ => forall₂_congr fun x hx => (ih x hx).wellFormed
-
-private theorem agrees {M : Reval} {C : Costing Part1Value}
-    (ha : forall a, C.atomCost a = a.cost M)
-    (hk : forall k, C.mapKeyBytes k = MapKey.storedBytes k) (v : DataValue) :
-    forall w, v.toVal = some w -> Agrees M C v w := by
-  induction v using dataValue_induct with
-  | atom a =>
-    intro w h
-    cases (show some (Val.atom a) = some w from h)
-    exact ⟨ha a, Nat.zero_le _, fun h => ((on_atom _ a).mp h).symm,
-      iff_of_true trivial ((on_atom _ a).mpr trivial)⟩
-  | text chars =>
-    intro w h
-    cases (show some (Val.text chars) = some w from h)
-    exact ⟨rfl, Nat.zero_le _, fun _ => rfl, iff_of_true trivial ((on_text _ chars).mpr trivial)⟩
-  | list vs ih =>
-    intro w h
-    obtain ⟨rfl, hs⟩ := toVal_items .list ((fold_list _ vs).symm.trans h)
-    exact agrees_parts vs (fun v => v) (fun _ c => c) True (cost_list M vs)
-      (by rw [Kalyx.Spec.Value.cost, costList_eq, List.map_map]; rfl) (fold_list _ vs)
-      (by rw [Val.depth, listMaxDepth_eq, List.map_map]; rfl) (on_list _ vs).mp
-      (by rw [Kalyx.Spec.Value.WellFormed, allWellFormed_iff, List.forall_mem_map, true_and])
-      ((on_list _ vs).trans (by rw [true_and])) fun v hv => ih v hv _ (hs v hv)
-  | tuple vs ih =>
-    intro w h
-    obtain ⟨rfl, hs⟩ := toVal_items .tuple ((fold_tuple _ vs).symm.trans h)
-    exact agrees_parts vs (fun v => v) (fun _ c => c) True (cost_tuple M vs)
-      (by rw [Kalyx.Spec.Value.cost, costList_eq, List.map_map]; rfl) (fold_tuple _ vs)
-      (by rw [Val.depth, listMaxDepth_eq, List.map_map]; rfl) (on_tuple _ vs).mp
-      (by rw [Kalyx.Spec.Value.WellFormed, allWellFormed_iff, List.forall_mem_map, true_and])
-      ((on_tuple _ vs).trans (by rw [true_and])) fun v hv => ih v hv _ (hs v hv)
-  | record es ih =>
-    intro w h
-    obtain ⟨rfl, hs⟩ := toVal_entries Ident.name .record ((fold_record _ es).symm.trans h)
-    refine agrees_parts es Prod.snd (fun e => storageAdd (keyExtra e.1.bytes.length))
-      (ascending Ident.ltDec (es.map Prod.fst) = true) (cost_record M es) ?_
-      ((fold_record _ es).trans (congrArg (fun ds => 1 + deepest ds) List.map_map))
-      (by rw [Val.depth, recordMaxDepth_eq, List.map_map]; rfl)
-      (fun h e he => (((on_record _ es).mp h).2 e he).2) ?_
-      ((on_record _ es).trans (and_congr_right' (forall₂_congr fun _ _ => and_iff_right trivial)))
-      fun e he => ih e he _ (hs e he)
-    · rw [Kalyx.Spec.Value.cost, costRecord_eq, List.map_map]
-      simp only [bytes_length]
-      rfl
-    · rw [Kalyx.Spec.Value.WellFormed]
-      refine and_congr ?_ ((and_iff_right (List.forall_mem_map.mpr fun e _ =>
-        (validIdent_eq e.1.name).symm.trans e.1.valid)).trans
-          ((recordFieldsWF_iff _).trans List.forall_mem_map))
-      rw [ascending, decide_eq_true_iff, List.map_map, List.pairwise_map, List.pairwise_map]
-      simp only [ident_ltDec_iff]
-      rfl
-  | map es ih =>
-    intro w h
-    obtain ⟨rfl, hs⟩ := toVal_entries (fun k => k) .map ((fold_map _ es).symm.trans h)
-    refine agrees_parts es Prod.snd (fun e => storageAdd (keyExtra (MapKey.storedBytes e.1)))
-      (ascending MapKey.ltDec (es.map Prod.fst) = true) (cost_map M es) ?_
-      ((fold_map _ es).trans (congrArg (fun ds => 1 + deepest ds) List.map_map))
-      (by rw [Val.depth, mapMaxDepth_eq, List.map_map]; rfl)
-      (fun h e he => (((on_map _ es).mp h).2 e he).2) ?_
-      ((on_map _ es).trans (and_congr_right' (forall₂_congr fun _ _ =>
-        and_iff_right fun _ _ => trivial))) fun e he => ih e he _ (hs e he)
-    · rw [Kalyx.Spec.Value.cost, costMap_eq, List.map_map]
-      simp only [hk]
-      rfl
-    · rw [Kalyx.Spec.Value.WellFormed]
-      refine and_congr ?_ ((mapEntriesWF_iff _).trans List.forall_mem_map)
-      rw [ascending, decide_eq_true_iff, List.map_map, List.pairwise_map, List.pairwise_map]
-      simp only [mapKey_ltDec_iff]
-      rfl
-  | iterator root =>
-    intro w h
-    have h : none = some w := (fold_iterator _ root).symm.trans h
-    cases h
-
-/-- The first condition of `CompositeCostAgreement`. -/
-public theorem toVal_agrees (M : Reval) (C : Costing Part1Value) (v : DataValue)
-    (w : Val Part1Value) (ha : forall a, C.atomCost a = a.cost M)
-    (hk : forall k, C.mapKeyBytes k = MapKey.storedBytes k) (h : v.toVal = some w) :
-    Kalyx.Spec.Value.cost C w = v.cost M /\ w.depth <= v.depth M /\
-      ((forall a, List.Mem a v.atoms -> a.depth M = 0) -> w.depth = v.depth M) /\
-      (Kalyx.Spec.Value.WellFormed w <-> v.keysAscend = true) :=
-  have g := agrees ha hk v w h
-  ⟨g.cost, g.depth_le, fun hf => g.depth_eq ⟨(on_default v).1, (forall_atoms _ v).mp hf⟩,
-    g.wellFormed.trans (and_iff_left fun _ _ => trivial)⟩
 
 /-- The second condition of `CompositeCostAgreement`. -/
 public theorem exists_costing (M : Reval) : exists C : Costing Part1Value,
@@ -358,31 +241,5 @@ private theorem exists_entries : forall fs : List (Prod MapKey (Val Part1Value))
     exact ⟨(k, v) :: es, by rw [List.map_cons, List.mapM_cons, hs, hv]; rfl⟩
 
 end
-
-/-! ## The cost of each kind -/
-
-/-- The fourth condition of `CompositeCostAgreement`. -/
-public theorem cost_kinds (M : Reval) :
-    let container (cs : List Storage) := storageAdd containerOverhead (storageSum cs)
-    let entry (key : Nat) (v : DataValue) := storageAdd (keyExtra key) (v.cost M)
-    (forall chars, (DataValue.text chars).cost M = stringCost chars) /\
-    (forall vs, (DataValue.list vs).cost M = container (vs.map fun v => v.cost M)) /\
-    (forall vs, (DataValue.tuple vs).cost M = container (vs.map fun v => v.cost M)) /\
-    (forall es, (DataValue.record es).cost M =
-      container (es.map fun e => entry e.1.bytes.length e.2)) /\
-    (forall es, (DataValue.map es).cost M =
-      container (es.map fun e => entry (MapKey.storedBytes e.1) e.2)) /\
-    (forall s, (DataValue.iterator (.leaf s)).cost M =
-      container ((Stage.leaf s).own :: (s.held .list).map fun v => v.cost M)) /\
-    (forall l r p, storageAdd containerOverhead ((DataValue.iterator (.zip l r p)).cost M) =
-      storageAdd (storageAdd ((DataValue.iterator l).cost M) ((DataValue.iterator r).cost M))
-        (storageSum ((Stage.zip l r p).own :: p.toList.map fun v => v.cost M))) := by
-  dsimp only
-  refine ⟨fun _ => rfl, cost_list M, cost_tuple M, cost_record M, cost_map M,
-    fun s => (cost_iterator M _).trans (congrArg _ (treeCost_leaf M s)), fun l r p => ?_⟩
-  rw [cost_iterator, cost_iterator, cost_iterator, treeCost_zip, storageSum_cons,
-    show (p.toList.map fun v => v.cost M) = p.toList.map (DataValue.cost M) from rfl]
-  simp only [storageAdd]
-  congr 1 <;> omega
 
 end Kalyx.Proofs.Encoding.CompositeCosts

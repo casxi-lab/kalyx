@@ -1,25 +1,25 @@
 module
 
-public import Kalyx.Spec.Encoding.Codec
+public import Kalyx.Spec.Encoding.Programs
 
 /-!
 # Stable value encoding: the stages of an iterator
 
 An iterator (`0x49`) is a tree of stages
 (`docs/components/encoding/contract.md#composite-iterators-user-functions-and-programs`).
-This module defines the six stages that hold no user function, over any type `V`
-of the values inside them:
+This module defines the eight stages, over any type `V` of the values inside them:
 
 * `LeafStage V`: the stages without a child stage, `cursor` (`0x00`), `range`
   (`0x01`), `count` (`0x02`), `enumeration` (`0x04`) and `repeats` (`0x07`);
-* `Stage V`: a leaf, or `zip` (`0x03`) of two stages with the value that its left
-  side has given and that waits for the right side;
+* `Stage V`: a leaf, `zip` (`0x03`) of two stages with the value that its left side has
+  given and that waits for the right side, or `apply`, a user function that maps
+  (`0x05`) or filters (`0x06`) the values of its source;
 * `legal`: the state of a stage is one that a constructor or a step makes;
-* `forecast`: how many values a stage still gives, or that it never finishes. The
-  forecast is derived from the state and never encoded;
+* `forecast`: how many values a stage still gives, that it never finishes, or that this
+  cannot be told. The forecast is derived from the state and never encoded;
 * `own`: what a stage costs beside the values inside it;
 * `rows` and `stageOfRows`: the stage tree as a table in left-before-right
-  post-order, in which a `zip` names its two children by their positions.
+  post-order, in which a `zip` and an `apply` name their children by their positions.
 
 The state of a stage always names what it gives next: `next` of a range or a
 count, `index` of a cursor, `positions` of an enumeration. There is no stage for
@@ -114,22 +114,31 @@ inductive LeafStage (V : Type) where
   | repeats (value : V)
   deriving DecidableEq, Repr
 
-/-- A stage: a leaf, or the pairs of two stages. `pending` is the value that the left
-stage has given and that waits for one of the right stage. -/
+/-- What a stage does with a user function: `map` gives its result for each value of the
+source, and `filter` gives the values for which the result is the truth value `true`. -/
+inductive ApplyKind where
+  | map
+  | filter
+  deriving DecidableEq, Repr
+
+/-- A stage: a leaf, the pairs of two stages, or a user function applied to the values of a
+stage. `pending` is the value that the left stage has given and that waits for one of the
+right stage. -/
 inductive Stage (V : Type) where
   | leaf (stage : LeafStage V)
   | zip (left right : Stage V) (pending : Option V)
-  deriving DecidableEq, Repr
+  | apply (kind : ApplyKind) (source : Stage V) (f : Func V)
+  deriving Repr
 
-/-- One row of a stage table: a leaf, or a `zip` with the positions of its children in
-the table. -/
+/-- One row of a stage table: a leaf, or a `zip` or an `apply` with the positions of its
+children in the table. -/
 inductive StageRow (V : Type) where
   | leaf (stage : LeafStage V)
   | zip (left right : Nat) (pending : Option V)
-  deriving DecidableEq, Repr
+  | apply (kind : ApplyKind) (source : Nat) (f : Func V)
+  deriving Repr
 
-/-- Wire tag of a leaf stage. The tags `0x05` and `0x06` belong to the stages that
-apply a user function. -/
+/-- Wire tag of a leaf stage. -/
 def LeafStage.tag : LeafStage V -> Byte
   | .cursor .. => 0x00
   | .range .. => 0x01
@@ -139,6 +148,11 @@ def LeafStage.tag : LeafStage V -> Byte
 
 /-- Wire tag of a `zip`. -/
 def zipTag : Byte := 0x03
+
+/-- Wire tag of a stage that applies a user function. -/
+def ApplyKind.tag : ApplyKind -> Byte
+  | .map => 0x05
+  | .filter => 0x06
 
 /-- Apply a function to the values inside a leaf stage. -/
 def LeafStage.map (f : V -> W) : LeafStage V -> LeafStage W
@@ -153,6 +167,7 @@ def LeafStage.map (f : V -> W) : LeafStage V -> LeafStage W
 def StageRow.map (f : V -> W) : StageRow V -> StageRow W
   | .leaf s => .leaf (s.map f)
   | .zip left right pending => .zip left right (pending.map f)
+  | .apply kind source g => .apply kind source (g.map f)
 
 /-- The values that a leaf stage holds, in wire order, where `list` makes the value
 of a source from its elements. -/
@@ -162,10 +177,12 @@ def LeafStage.held (list : List V -> V) : LeafStage V -> List V
   | .enumeration _ sources _ _ _ => sources.map list
   | .repeats value => [value]
 
-/-- The values that a row holds, as `LeafStage.held`. -/
-def StageRow.held (list : List V -> V) : StageRow V -> List V
+/-- The values that a row holds, as `LeafStage.held`; `function` makes the value of a user
+function. -/
+def StageRow.held (list : List V -> V) (function : Func V -> V) : StageRow V -> List V
   | .leaf s => s.held list
   | .zip _ _ pending => pending.toList
+  | .apply _ _ f => [function f]
 
 /-- The integers that a leaf stage writes, in wire order. -/
 def LeafStage.numbers : LeafStage V -> List Int
@@ -177,20 +194,23 @@ def LeafStage.numbers : LeafStage V -> List Int
 def Stage.subtrees : Stage V -> List (Stage V)
   | .leaf s => [.leaf s]
   | .zip left right pending => left.subtrees ++ right.subtrees ++ [.zip left right pending]
+  | .apply kind source f => source.subtrees ++ [.apply kind source f]
 
 /-- The number of stages of a tree. -/
 def Stage.size (s : Stage V) : Nat :=
   s.subtrees.length
 
-/-- The values that the root of a tree holds itself, in wire order. -/
-def Stage.held (list : List V -> V) : Stage V -> List V
+/-- The values that the root of a tree holds itself, in wire order, as `StageRow.held`. A
+stage that applies a function holds one value, the function. -/
+def Stage.held (list : List V -> V) (function : Func V -> V) : Stage V -> List V
   | .leaf s => s.held list
   | .zip _ _ pending => pending.toList
+  | .apply _ _ f => [function f]
 
 /-- The integers that the root of a tree writes. -/
 def Stage.numbers : Stage V -> List Int
   | .leaf s => s.numbers
-  | .zip .. => []
+  | .zip .. | .apply .. => []
 
 /-! ## Legal states -/
 
@@ -226,36 +246,52 @@ def LeafStage.spelled : LeafStage V -> Bool
   | .enumeration kind sources k positions _ => positions.length == (kind.axes sources k).length
   | _ => true
 
-/-- Whether the root of a tree is legal. A `zip` takes any value as its pending one:
-where the value comes from is not checked. -/
+/-- Whether the root of a tree is legal. A `zip` takes any value as its pending one, and an
+`apply` any function: where the value comes from and how many parameters the function has
+are not checked. -/
 def Stage.rootLegal : Stage V -> Bool
   | .leaf s => s.legal
-  | .zip .. => true
+  | .zip .. | .apply .. => true
 
 /-! ## Forecasts -/
 
-/-- How many values a stage still gives: exactly `n`, or it never finishes. -/
+/-- How many values a stage still gives: exactly `n`, or it never finishes, or the state
+does not tell, since a `filter` stands in it. A user function that stops ends the stage
+earlier; a forecast does not count on that. -/
 inductive Forecast where
   | exact (n : Nat)
   | never
+  | unknown
   deriving DecidableEq, Repr
 
 /-- Bytes that a forecast counts in the cost of its stage: `ceil(|n| / 8)`, and nothing
-when the stage never finishes. -/
+when the stage never finishes or the state does not tell. -/
 def Forecast.bytes : Forecast -> Nat
   | .exact n => (n.size + 7) / 8
-  | .never => 0
+  | .never | .unknown => 0
 
 /-- The forecast of a stage that gives one more value. -/
 def Forecast.succ : Forecast -> Forecast
   | .exact n => .exact (n + 1)
   | .never => .never
+  | .unknown => .unknown
 
-/-- The smaller of two forecasts. -/
+/-- The forecast of a stage that finishes with the shorter one of two: nothing is left when
+one of them gives nothing more, whatever the other one is, and otherwise the state does not
+tell when it does not tell for one of them. -/
 def Forecast.min : Forecast -> Forecast -> Forecast
   | .exact m, .exact n => .exact (Nat.min m n)
   | .exact m, .never => .exact m
   | .never, f => f
+  | .exact 0, .unknown | .unknown, .exact 0 => .exact 0
+  | .exact _, .unknown | .unknown, _ => .unknown
+
+/-- The forecast of a `filter` from the one of its source: a source that gives nothing more
+or never finishes stays so, and otherwise the state does not tell. -/
+def Forecast.filtered : Forecast -> Forecast
+  | .exact 0 => .exact 0
+  | .never => .never
+  | .exact _ | .unknown => .unknown
 
 /-- The forecast of a leaf stage. -/
 def LeafStage.forecast : LeafStage V -> Forecast
@@ -266,11 +302,19 @@ def LeafStage.forecast : LeafStage V -> Forecast
     .exact (if done then 0 else (kind.onward sources k positions).length)
 
 /-- The forecast of a tree. A `zip` finishes with the shorter side, and a pending value
-counts as one more of the left side. -/
+counts as one more of the left side. A `map` gives as many values as its source. -/
 def Stage.forecast : Stage V -> Forecast
   | .leaf s => s.forecast
   | .zip left right pending =>
     (if pending.isSome then left.forecast.succ else left.forecast).min right.forecast
+  | .apply .map source _ => source.forecast
+  | .apply .filter source _ => source.forecast.filtered
+
+/-- Whether no stage of a tree is a `filter`. -/
+def Stage.filterless : Stage V -> Bool
+  | .leaf _ => true
+  | .zip left right _ => left.filterless && right.filterless
+  | .apply kind source _ => kind == .map && source.filterless
 
 /-! ## Costs of the stages themselves -/
 
@@ -290,31 +334,37 @@ holds. -/
 def Stage.own : Stage V -> Storage
   | .leaf s => stageCost s.forecast s.slots s.numbers
   | .zip left right pending => stageCost (Stage.zip left right pending).forecast 0 []
+  | .apply kind source f => stageCost (Stage.apply kind source f).forecast 0 []
 
 /-! ## Stage tables -/
 
 /-- The table of a tree whose first row has position `base` in the whole table:
-the left tree, the right tree, and then the `zip` that names the last row of each. -/
+the left tree, the right tree, and then the `zip` that names the last row of each. An
+`apply` follows its source and names the last row of it. -/
 def Stage.rows : Stage V -> Nat -> List (StageRow V)
   | .leaf s, _ => [.leaf s]
   | .zip left right pending, base =>
     left.rows base ++ right.rows (base + left.size) ++
       [.zip (base + left.size - 1) (base + left.size + right.size - 1) pending]
+  | .apply kind source f, base => source.rows base ++ [.apply kind (base + source.size - 1) f]
 
 /-- The number of rows that a stack of finished trees, latest first, stands for. -/
 def rowsOf (stack : List (Stage V)) : Nat :=
   (stack.map Stage.size).sum
 
-/-- Read one row: a leaf starts a tree, and a `zip` joins the two latest trees when it
-names the last row of each. Every other pair of positions fails, and with it a shared,
-a later, a missing or an exchanged child. -/
+/-- Read one row: a leaf starts a tree, a `zip` joins the two latest trees when it names the
+last row of each, and an `apply` stands on the latest tree when it names the last row of
+that. Every other position fails, and with it a shared, a later, a missing or an exchanged
+child. -/
 def pushRow : List (Stage V) -> StageRow V -> Option (List (Stage V))
   | stack, .leaf s => some (.leaf s :: stack)
   | right :: left :: stack, .zip l r pending =>
     if l + 1 = rowsOf (left :: stack) /\ r + 1 = rowsOf (right :: left :: stack) then
       some (.zip left right pending :: stack)
     else none
-  | _, .zip .. => none
+  | source :: stack, .apply kind i f =>
+    if i + 1 = rowsOf (source :: stack) then some (.apply kind source f :: stack) else none
+  | _, .zip .. | _, .apply .. => none
 
 /-- The tree of a stage table. A table without rows has none, and neither has a table
 with rows that the last one does not reach. -/
@@ -327,6 +377,7 @@ def stageOfRows (rows : List (StageRow V)) : Option (Stage V) :=
 def StageRow.names (i : Nat) : StageRow V -> Bool
   | .leaf _ => false
   | .zip left right _ => left == i || right == i
+  | .apply _ source _ => source == i
 
 end Kalyx.Spec.Encoding
 
