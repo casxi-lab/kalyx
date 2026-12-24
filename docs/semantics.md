@@ -614,10 +614,13 @@ Stmt             := Expr(ProgExpr)
                   | If { cond: ProgCond, then_body: ProgramBody, else_body: ProgramBody } // tail-only
 ProgExpr         := Lit(LiteralExpr)
                   | Call { name: Ident, args: Vec<ProgExpr> }
-                  | CommandCall { command: Ident, operands: Vec<CommandOperand> }
+                  | CommandCall { command: CommandName, operands: Vec<CommandOperand> }
 CommandOperand   := Value(ProgExpr) | Word(Ident)
 ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
 ```
+
+A `CommandName` is the name of a command, which the production `command_name`
+reads. It can have a `-` in it, as `iter-range` does, so it is no `Ident`.
 
 - **Explicit exclusions and future reservations.**
   - **No `r.field` dot field access in release 0.3.** Release 0.3 explicitly
