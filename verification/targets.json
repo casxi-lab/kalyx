@@ -1003,6 +1003,1079 @@
           ]
         }
       ]
+    },
+    {
+      "name": "series-summer",
+      "state": "planned",
+      "budget": 1800,
+      "module": "SeriesSummer",
+      "feature": null,
+      "description": "The series summer (src/numerical/summer.rs: sum_series and sum_series_steps), generic over the series, the enclosure, the bound and the context, which it reaches only through the traits Series and SummationContext; the extraction cuts nothing and reaches no external item. For every series, enclosure, bound and context, the summation returns normally whenever the hooks, the stop rule, mark and restore do. Its steps, its result and its iteration limit are those of summation and sumSeries in Kalyx.Spec.Enclosures; a halt of a hook or of the stop rule is returned unchanged with its context, and no later hook runs; the mark of the entry is restored after every halt and only then; and the bound on the steps is taken as given, without a hidden cap. The mutant summer-advances-before-accumulating computes the candidate a second time before the advance and accumulates it after the advance, since a candidate of a generic type cannot be copied. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "crate::numerical::summer::sum_series"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/numerical/summer.rs#sum_series",
+        "src/numerical/summer.rs#sum_series_steps"
+      ],
+      "unclosed": [],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.SeriesSummer.Refinement",
+        "Kalyx.Proofs.SeriesSummer.Vectors"
+      ],
+      "obligations": [
+        {
+          "id": "summer-loop-refines",
+          "statement": "Kalyx.Statements.SeriesSummer.SummerLoopRefines",
+          "theorems": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerLoopRefines"
+          ]
+        },
+        {
+          "id": "summer-halts-pass-through",
+          "statement": "Kalyx.Statements.SeriesSummer.SummerHaltsPassThrough",
+          "theorems": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerHaltsPassThrough"
+          ]
+        },
+        {
+          "id": "summer-rollback-refines",
+          "statement": "Kalyx.Statements.SeriesSummer.SummerRollbackRefines",
+          "theorems": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerRollbackRefines"
+          ]
+        },
+        {
+          "id": "summer-bound-verbatim",
+          "statement": "Kalyx.Statements.SeriesSummer.SummerBoundVerbatim",
+          "theorems": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerBoundVerbatim"
+          ]
+        },
+        {
+          "id": "summer-vector-witnesses",
+          "statement": "Kalyx.Statements.SeriesSummer.SummerVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.SeriesSummer.Vectors.summerVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "summer-runs-at-bound",
+          "file": "src/numerical/summer.rs",
+          "find": "    while index < maximum {\n",
+          "replace": "    while index <= maximum {\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerBoundVerbatim"
+          ]
+        },
+        {
+          "name": "summer-returns-sum-after-step",
+          "file": "src/numerical/summer.rs",
+          "find": "        if context.stops(&tail, bits)? {\n            return Ok(PartialSum { sum, tail });\n        }\n        sum = series.accumulate(index, sum, &term, bits, context)?;\n",
+          "replace": "        sum = series.accumulate(index, sum, &term, bits, context)?;\n        if context.stops(&tail, bits)? {\n            return Ok(PartialSum { sum, tail });\n        }\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerLoopRefines"
+          ]
+        },
+        {
+          "name": "summer-advances-before-accumulating",
+          "file": "src/numerical/summer.rs",
+          "find": "        sum = series.accumulate(index, sum, &term, bits, context)?;\n        series.advance(index, term, bits, context)?;\n",
+          "replace": "        let candidate = series.term(index, bits, context)?;\n        series.advance(index, term, bits, context)?;\n        sum = series.accumulate(index, sum, &candidate, bits, context)?;\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerLoopRefines"
+          ]
+        },
+        {
+          "name": "summer-small-error-swallowed",
+          "file": "src/numerical/summer.rs",
+          "find": "        if context.stops(&tail, bits)? {\n",
+          "replace": "        let stop = match context.stops(&tail, bits) {\n            Ok(stop) => stop,\n            Err(_) => false,\n        };\n        if stop {\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerHaltsPassThrough"
+          ]
+        },
+        {
+          "name": "summer-small-error-capped",
+          "file": "src/numerical/summer.rs",
+          "find": "        if context.stops(&tail, bits)? {\n            return Ok(PartialSum { sum, tail });\n        }\n",
+          "replace": "        let stop = match context.stops(&tail, bits) {\n            Ok(stop) => stop,\n            Err(_) => {\n                return Err(Halt::Stop(\n                    MathState::IterationLimit,\n                    Cap::ElementarySeries,\n                ));\n            }\n        };\n        if stop {\n            return Ok(PartialSum { sum, tail });\n        }\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerHaltsPassThrough"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "series-kernels",
+      "state": "planned",
+      "budget": 1800,
+      "module": "SeriesKernels",
+      "feature": null,
+      "description": "The series kernels exp, log, atan and pi (src/numerical/elementary.rs, with the stop rule of src/numerical/summer.rs and the precision checks, power_two and floor_log2 of src/numerical.rs) with the real number type, enclosure and context of kalyx. For valid arguments every function returns normally, except that halve overflows its u32 count for an argument that needs 2^32 halvings, which exp_point never passes, and that floor_log2 is stated for a positive argument, which its debug assertion requires. Each returns the result of the chain of its calls that the statement fixes: the order of the calls, their arguments and contexts, the amounts charged, and every error unchanged; KernelInclusion adds that each successful enclosure contains the true value. All of this holds under hypotheses about the 40 functions that the extraction cuts, which are not proved, in five groups. NumberDelivers: the functions return normally and their successes are exact (Integer::bits, is_zero, magnitude_u64, shl_bits, increment and div_rem_rounded; Rational::clone, is_zero, is_positive, is_negative, add, subtract, multiply, divide, compare, abs_unchecked and power_of_two_unchecked; integer, natural, whole, half and fraction of src/numerical/elementary.rs); a success of Rational::divide or fraction shows that the divisor is not 0, and div_rem_rounded succeeds whenever the divisor is not 0 and a u64 holds the bit lengths of both integers. BallDelivers: the functions return normally, and a success is a valid enclosure that contains the true value, except that divide and reciprocal may return a state instead, and do so only if the divisor contains 0; a value of theirs shows that the divisor is not 0 (RealBall::from_rational, from_bounds, add, subtract, multiply, divide, reciprocal, square, negate and storage_cost, of which only the normal return is assumed). ContextReturns: the functions return normally, and nothing is said of their success (Context::limits, charge, check, check_bound_at, check_width_at, mark and restore). FaultReturns: fault returns an error of the given kind without a span. WidthBounded: an amount that check_width_at admits for IntegerBits is at most the width. The unconstrained items num_bigint::BigInt and Context are types without a definition; the first is read by an arbitrary function to the integers, and the second only occurs in the types of the cut functions. KernelPremisesSatisfiable states that the five groups hold together in a model over general types; for the 40 declarations over the two generated types they stay assumptions, which Lean cannot prove. The hypotheses do not model exhausted memory, which includes integers of more than 2^64 - 64 bits, for which BigInt::bits overflows, and they assume that the clock and the cancellation probe injected into the context return normally. The section \"Hypotheses about the cut functions\" of docs/components/numerical/contract.md gives the hypothesis for each function and why the code satisfies it. The mutant log-run-messages-swapped, named after an exchange of two messages in an earlier version of the code, reports an enclosure that contains 0 and positive numbers as outside the domain instead of undecided. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "{impl crate::numerical::summer::Series for crate::numerical::elementary::ExpSeries}",
+        "{impl crate::numerical::summer::Series for crate::numerical::elementary::LogSeries}",
+        "{impl crate::numerical::summer::Series for crate::numerical::elementary::AtanSeries}",
+        "crate::numerical::elementary::exp_point",
+        "crate::numerical::elementary::log_point",
+        "crate::numerical::elementary::log_series",
+        "crate::numerical::elementary::atan_series",
+        "crate::numerical::elementary::atan_point",
+        "crate::numerical::interval::RealBall::exp_run",
+        "crate::numerical::interval::RealBall::log_run",
+        "crate::numerical::interval::RealBall::atan_run",
+        "crate::numerical::interval::RealBall::pi_run"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::context::Context",
+          "source": "src/context.rs",
+          "reason": "The type of the context, whose observer holds trait objects that Aeneas does not translate, kept as a type without properties that the statements reach only through the seven cut methods on it; constrained by the premises ContextReturns and WidthBounded, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::context::_::charge",
+          "source": "src/context.rs",
+          "reason": "The charge of work, which polls the clock and the cancellation probe of the context; constrained by the premises ContextReturns, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::context::_::check",
+          "source": "src/context.rs",
+          "reason": "The check of an amount against a limit field of the context; constrained by the premises ContextReturns, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::context::_::check_bound_at",
+          "source": "src/context.rs",
+          "reason": "The check against a limit field of an amount that may not fit in a u64; constrained by the premises ContextReturns, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::context::_::check_width_at",
+          "source": "src/context.rs",
+          "reason": "The check of an amount against the smaller of a limit field and a machine width; constrained by the premises ContextReturns and, for IntegerBits, WidthBounded, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::context::_::limits",
+          "source": "src/context.rs",
+          "reason": "The reading of the limits of the context; constrained by the premises ContextReturns, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::context::_::mark",
+          "source": "src/context.rs",
+          "reason": "The mark of the open frames and temporary reservations of the context; constrained by the premises ContextReturns, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::context::_::restore",
+          "source": "src/context.rs",
+          "reason": "The return to a mark, which closes frames of the context and lowers its reservations; constrained by the premises ContextReturns, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::add",
+          "source": "src/numerical/interval.rs",
+          "reason": "The sum of two enclosures, rounded outward; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::divide",
+          "source": "src/numerical/interval.rs",
+          "reason": "The quotient of two enclosures, rounded outward, or a state when a divisor that is no point contains 0; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::from_bounds",
+          "source": "src/numerical/interval.rs",
+          "reason": "The enclosure of two rational bounds, rounded outward; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::from_rational",
+          "source": "src/numerical/interval.rs",
+          "reason": "The enclosure of a rational number, rounded outward; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::multiply",
+          "source": "src/numerical/interval.rs",
+          "reason": "The product of two enclosures, rounded outward; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::negate",
+          "source": "src/numerical/interval.rs",
+          "reason": "The negation of an enclosure; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::reciprocal",
+          "source": "src/numerical/interval.rs",
+          "reason": "The reciprocal of an enclosure, rounded outward, or a state when an enclosure that is no point contains 0; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::square",
+          "source": "src/numerical/interval.rs",
+          "reason": "The square of an enclosure, rounded outward; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::storage_cost",
+          "source": "src/numerical/interval.rs",
+          "reason": "The storage cost of an enclosure, of which only the normal return is assumed; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::interval::_::subtract",
+          "source": "src/numerical/interval.rs",
+          "reason": "The difference of two enclosures, rounded outward; constrained by the premises BallDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::bits",
+          "source": "src/number.rs",
+          "reason": "Integer::bits, the bit length of the absolute value of an integer, computed by num-bigint; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::div_rem_rounded",
+          "source": "src/number.rs",
+          "reason": "Integer::div_rem_rounded, the truncated quotient and the remainder of two integers, computed by num-bigint; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::increment",
+          "source": "src/number.rs",
+          "reason": "Integer::increment, an integer plus 1, computed by num-bigint; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::is_zero",
+          "source": "src/number.rs",
+          "reason": "Integer::is_zero and Rational::is_zero, the tests of an integer and of a rational number for 0, both of which this pattern cuts; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::magnitude_u64",
+          "source": "src/number.rs",
+          "reason": "Integer::magnitude_u64, the absolute value of an integer as a u64, or none when it does not fit; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::shl_bits",
+          "source": "src/number.rs",
+          "reason": "Integer::shl_bits, an integer times a power of 2, computed by num-bigint; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::abs_unchecked",
+          "source": "src/number.rs",
+          "reason": "Rational::abs_unchecked, the absolute value of a rational number; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::add",
+          "source": "src/number.rs",
+          "reason": "Rational::add, the sum of two rational numbers; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::compare",
+          "source": "src/number.rs",
+          "reason": "Rational::compare, the order of two rational numbers; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::divide",
+          "source": "src/number.rs",
+          "reason": "Rational::divide, the quotient of two rational numbers, which fails when the divisor is 0; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::is_negative",
+          "source": "src/number.rs",
+          "reason": "Rational::is_negative, the test of a rational number for a value below 0; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::is_positive",
+          "source": "src/number.rs",
+          "reason": "Rational::is_positive, the test of a rational number for a value above 0; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::multiply",
+          "source": "src/number.rs",
+          "reason": "Rational::multiply, the product of two rational numbers; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::power_of_two_unchecked",
+          "source": "src/number.rs",
+          "reason": "Rational::power_of_two_unchecked, the rational number that is 2 to a machine exponent or its reciprocal; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::number::_::subtract",
+          "source": "src/number.rs",
+          "reason": "Rational::subtract, the difference of two rational numbers; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "{impl core::clone::Clone for crate::number::Rational}::clone",
+          "source": "src/number.rs",
+          "reason": "The derived copy of a rational number, which copies num-bigint integers; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::fault",
+          "source": "src/numerical.rs",
+          "reason": "The construction of an error from its kind and text, which builds an owned string; constrained by the premise FaultReturns, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::elementary::natural",
+          "source": "src/numerical/elementary.rs",
+          "reason": "The conversion of a u64 to an integer of num-bigint; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::elementary::whole",
+          "source": "src/numerical/elementary.rs",
+          "reason": "The conversion of an integer to a rational number; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::elementary::half",
+          "source": "src/numerical/elementary.rs",
+          "reason": "The rational number 1/2, built from num-bigint integers; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::elementary::fraction",
+          "source": "src/numerical/elementary.rs",
+          "reason": "The quotient of two machine integers as a rational number, reduced and charged; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        },
+        {
+          "pattern": "crate::numerical::elementary::integer",
+          "source": "src/numerical/elementary.rs",
+          "reason": "The conversion of an i64 to a rational number; constrained by the premises NumberDelivers, stated in docs/components/numerical/contract.md, \"Hypotheses about the cut functions\"."
+        }
+      ],
+      "models": null,
+      "unconstrained": [
+        "kalyx::context::Context",
+        "num_bigint::bigint::BigInt"
+      ],
+      "proves": [
+        "src/numerical/summer.rs#Context::mark",
+        "src/numerical/summer.rs#Context::restore",
+        "src/numerical/summer.rs#Context::stops",
+        "src/numerical/summer.rs#small",
+        "src/numerical/elementary.rs#point",
+        "src/numerical/elementary.rs#int",
+        "src/numerical/elementary.rs#widen",
+        "src/numerical/elementary.rs#outside",
+        "src/numerical/elementary.rs#divide_positive",
+        "src/numerical/elementary.rs#reciprocal_positive",
+        "src/numerical/elementary.rs#step_plus_one",
+        "src/numerical/elementary.rs#step_odd",
+        "src/numerical/elementary.rs#enclose",
+        "src/numerical/elementary.rs#ExpSeries::term",
+        "src/numerical/elementary.rs#ExpSeries::tail",
+        "src/numerical/elementary.rs#ExpSeries::accumulate",
+        "src/numerical/elementary.rs#ExpSeries::advance",
+        "src/numerical/elementary.rs#LogSeries::term",
+        "src/numerical/elementary.rs#LogSeries::tail",
+        "src/numerical/elementary.rs#LogSeries::accumulate",
+        "src/numerical/elementary.rs#LogSeries::advance",
+        "src/numerical/elementary.rs#AtanSeries::term",
+        "src/numerical/elementary.rs#AtanSeries::tail",
+        "src/numerical/elementary.rs#AtanSeries::accumulate",
+        "src/numerical/elementary.rs#AtanSeries::advance",
+        "src/numerical/elementary.rs#above",
+        "src/numerical/elementary.rs#halve",
+        "src/numerical/elementary.rs#square_repeatedly",
+        "src/numerical/elementary.rs#exp_point",
+        "src/numerical/elementary.rs#log_series",
+        "src/numerical/elementary.rs#log_point",
+        "src/numerical/elementary.rs#atan_series",
+        "src/numerical/elementary.rs#atan_unit",
+        "src/numerical/elementary.rs#atan_positive",
+        "src/numerical/elementary.rs#atan_point",
+        "src/numerical/elementary.rs#RealBall::pi_run",
+        "src/numerical/elementary.rs#RealBall::exp_run",
+        "src/numerical/elementary.rs#RealBall::log_run",
+        "src/numerical/elementary.rs#RealBall::atan_run",
+        "src/numerical.rs#check_precision_bits",
+        "src/numerical.rs#precision_bits",
+        "src/numerical.rs#compare",
+        "src/numerical.rs#power_two",
+        "src/numerical.rs#floor_log2",
+        "src/numerical.rs#magnitude"
+      ],
+      "unclosed": [
+        "src/numerical/summer.rs#sum_series",
+        "src/numerical/summer.rs#sum_series_steps",
+        "src/numerical/elementary.rs#integer",
+        "src/numerical/elementary.rs#natural",
+        "src/numerical/elementary.rs#whole",
+        "src/numerical/elementary.rs#half",
+        "src/numerical/elementary.rs#fraction",
+        "src/numerical.rs#fault",
+        "src/numerical/interval.rs#RealBall::from_bounds",
+        "src/numerical/interval.rs#RealBall::from_rational",
+        "src/numerical/interval.rs#RealBall::lower",
+        "src/numerical/interval.rs#RealBall::upper",
+        "src/numerical/interval.rs#RealBall::negate",
+        "src/numerical/interval.rs#RealBall::add",
+        "src/numerical/interval.rs#RealBall::subtract",
+        "src/numerical/interval.rs#RealBall::multiply",
+        "src/numerical/interval.rs#RealBall::reciprocal",
+        "src/numerical/interval.rs#RealBall::divide",
+        "src/numerical/interval.rs#RealBall::square",
+        "src/numerical/interval.rs#RealBall::storage_cost",
+        "src/number.rs#Integer::bits",
+        "src/number.rs#Integer::is_zero",
+        "src/number.rs#Integer::magnitude_u64",
+        "src/number.rs#Integer::shl_bits",
+        "src/number.rs#Integer::increment",
+        "src/number.rs#Integer::div_rem_rounded",
+        "src/number.rs#Rational::numerator",
+        "src/number.rs#Rational::denominator",
+        "src/number.rs#Rational::is_zero",
+        "src/number.rs#Rational::is_positive",
+        "src/number.rs#Rational::is_negative",
+        "src/number.rs#Rational::add",
+        "src/number.rs#Rational::subtract",
+        "src/number.rs#Rational::multiply",
+        "src/number.rs#Rational::divide",
+        "src/number.rs#Rational::compare",
+        "src/number.rs#Rational::abs_unchecked",
+        "src/number.rs#Rational::power_of_two_unchecked",
+        "src/context.rs#Context::limits",
+        "src/context.rs#Context::charge",
+        "src/context.rs#Context::check",
+        "src/context.rs#Context::check_bound_at",
+        "src/context.rs#Context::check_width_at",
+        "src/context.rs#Context::mark",
+        "src/context.rs#Context::restore",
+        "src/error.rs#Halt::from"
+      ],
+      "derived": [
+        "src/numerical/interval.rs#RealBall::clone",
+        "src/number.rs#Rational::clone"
+      ],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.SeriesKernels.Premises",
+        "Kalyx.Proofs.SeriesKernels.Hooks",
+        "Kalyx.Proofs.SeriesKernels.Reductions",
+        "Kalyx.Proofs.SeriesKernels.Refinement",
+        "Kalyx.Proofs.SeriesKernels.Inclusion",
+        "Kalyx.Proofs.SeriesKernels.Vectors"
+      ],
+      "obligations": [
+        {
+          "id": "kernel-premises-satisfiable",
+          "statement": "Kalyx.Statements.SeriesKernels.KernelPremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Premises.kernelPremisesSatisfiable"
+          ]
+        },
+        {
+          "id": "stop-rule-refines",
+          "statement": "Kalyx.Statements.SeriesKernels.StopRuleRefines",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.stopRuleRefines"
+          ]
+        },
+        {
+          "id": "power-two-refines",
+          "statement": "Kalyx.Statements.SeriesKernels.PowerTwoRefines",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines"
+          ]
+        },
+        {
+          "id": "exp-hooks-refine",
+          "statement": "Kalyx.Statements.SeriesKernels.ExpHooksRefine",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.expHooksRefine"
+          ]
+        },
+        {
+          "id": "log-hooks-refine",
+          "statement": "Kalyx.Statements.SeriesKernels.LogHooksRefine",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.logHooksRefine"
+          ]
+        },
+        {
+          "id": "atan-hooks-refine",
+          "statement": "Kalyx.Statements.SeriesKernels.AtanHooksRefine",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.atanHooksRefine"
+          ]
+        },
+        {
+          "id": "enclose-refines",
+          "statement": "Kalyx.Statements.SeriesKernels.EncloseRefines",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Reductions.encloseRefines"
+          ]
+        },
+        {
+          "id": "reduction-loops-refine",
+          "statement": "Kalyx.Statements.SeriesKernels.ReductionLoopsRefine",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Reductions.reductionLoopsRefine"
+          ]
+        },
+        {
+          "id": "exp-point-refines",
+          "statement": "Kalyx.Statements.SeriesKernels.ExpPointRefines",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
+          ]
+        },
+        {
+          "id": "log-kernels-refine",
+          "statement": "Kalyx.Statements.SeriesKernels.LogKernelsRefine",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        },
+        {
+          "id": "atan-kernels-refine",
+          "statement": "Kalyx.Statements.SeriesKernels.AtanKernelsRefine",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+          ]
+        },
+        {
+          "id": "pi-run-refines",
+          "statement": "Kalyx.Statements.SeriesKernels.PiRunRefines",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.piRunRefines"
+          ]
+        },
+        {
+          "id": "kernel-runs-refine",
+          "statement": "Kalyx.Statements.SeriesKernels.KernelRunsRefine",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.kernelRunsRefine"
+          ]
+        },
+        {
+          "id": "kernel-inclusion",
+          "statement": "Kalyx.Statements.SeriesKernels.KernelInclusion",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Inclusion.kernelInclusion"
+          ]
+        },
+        {
+          "id": "kernel-vector-witnesses",
+          "statement": "Kalyx.Statements.SeriesKernels.KernelVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.SeriesKernels.Vectors.kernelVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "threshold-without-guard-bits",
+          "file": "src/numerical/summer.rs",
+          "find": "power_two(-(bits as i64) - 4, context)?",
+          "replace": "power_two(-(bits as i64), context)?",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.stopRuleRefines"
+          ]
+        },
+        {
+          "name": "exp-tail-factor-three",
+          "file": "src/numerical/elementary.rs",
+          "find": "        Ok(term.upper().multiply(&integer(2), context)?)\n    }\n\n    fn accumulate(\n        &self,\n        _index: usize,\n",
+          "replace": "        Ok(term.upper().multiply(&integer(3), context)?)\n    }\n\n    fn accumulate(\n        &self,\n        _index: usize,\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.expHooksRefine"
+          ]
+        },
+        {
+          "name": "log-tail-factor-two",
+          "file": "src/numerical/elementary.rs",
+          "find": "multiply(&integer(3), context)?",
+          "replace": "multiply(&integer(2), context)?",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.logHooksRefine"
+          ]
+        },
+        {
+          "name": "exp-term-without-charge",
+          "file": "src/numerical/elementary.rs",
+          "find": "        context.charge(1)?;\n        let product = self.term.multiply(&self.x, bits, context)?;\n",
+          "replace": "        let product = self.term.multiply(&self.x, bits, context)?;\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.expHooksRefine"
+          ]
+        },
+        {
+          "name": "atan-parity-flipped",
+          "file": "src/numerical/elementary.rs",
+          "find": "        Ok(if index % 2 == 1 {\n            sum.subtract(term, bits, context)?\n",
+          "replace": "        Ok(if index % 2 == 0 {\n            sum.subtract(term, bits, context)?\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.atanHooksRefine"
+          ]
+        },
+        {
+          "name": "exp-upper-endpoint-first",
+          "file": "src/numerical/elementary.rs",
+          "find": "        let lo = exp_point(self.lower(), bits, maximum, context)?;\n        let hi = exp_point(self.upper(), bits, maximum, context)?;\n",
+          "replace": "        let hi = exp_point(self.upper(), bits, maximum, context)?;\n        let lo = exp_point(self.lower(), bits, maximum, context)?;\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.kernelRunsRefine"
+          ]
+        },
+        {
+          "name": "stop-rule-strict",
+          "file": "src/numerical/summer.rs",
+          "find": "        Ordering::Greater => false,\n        Ordering::Less | Ordering::Equal => true,\n",
+          "replace": "        Ordering::Greater | Ordering::Equal => false,\n        Ordering::Less => true,\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.stopRuleRefines"
+          ]
+        },
+        {
+          "name": "log-run-messages-swapped",
+          "file": "src/numerical/elementary.rs",
+          "find": "        if !self.upper().is_positive() {\n            return Err(outside(\"real logarithm requires positive values\").into());\n",
+          "replace": "        if !self.lower().is_positive() {\n            return Err(outside(\"real logarithm requires positive values\").into());\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.kernelRunsRefine"
+          ]
+        },
+        {
+          "name": "exp-magnitude-limit-renamed",
+          "file": "src/numerical/elementary.rs",
+          "find": "context.check_bound_at(LimitField::IntegerBits, needed.magnitude_u64(), None)?;",
+          "replace": "context.check_bound_at(LimitField::Exponent, needed.magnitude_u64(), None)?;",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
+          ]
+        },
+        {
+          "name": "halt-from-caps",
+          "file": "src/error.rs",
+          "find": "impl From<Error> for Halt {\n    fn from(error: Error) -> Self {\n        Self::Error(error)\n    }\n",
+          "replace": "impl From<Error> for Halt {\n    fn from(_error: Error) -> Self {\n        Self::Stop(MathState::IterationLimit, Cap::ElementarySeries)\n    }\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        },
+        {
+          "name": "power-two-ignores-charge-error",
+          "file": "src/numerical.rs",
+          "find": "    context.charge(shift.saturating_add(1))?;\n",
+          "replace": "    let _ = context.charge(shift.saturating_add(1));\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines"
+          ]
+        },
+        {
+          "name": "exp-magnitude-error-swallowed",
+          "file": "src/numerical/elementary.rs",
+          "find": "    if above(&abs_q, &limit, context)? {\n",
+          "replace": "    let large = match above(&abs_q, &limit, context) {\n        Ok(large) => large,\n        Err(_) => false,\n    };\n    if large {\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
+          ]
+        },
+        {
+          "name": "atan-point-quarter-pi-subtracts",
+          "file": "src/numerical/elementary.rs",
+          "find": "        return Ok(quarter_pi.add(&tail, bits, context)?);\n",
+          "replace": "        return Ok(quarter_pi.subtract(&tail, bits, context)?);\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+          ]
+        },
+        {
+          "name": "log-point-log-two-from-one-fifth",
+          "file": "src/numerical/elementary.rs",
+          "find": "    let third = fraction(1, 3, context)?;\n",
+          "replace": "    let third = fraction(1, 5, context)?;\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        },
+        {
+          "name": "power-two-charges-before-size-check",
+          "file": "src/numerical.rs",
+          "find": "    context.check(LimitField::IntegerBits, shift.saturating_add(1))?;\n    if shift > usize::MAX as u64 {\n        context.check_width_at(\n            LimitField::IntegerBits,\n            usize::MAX as u64,\n            Some(shift),\n            None,\n        )?;\n    }\n    context.charge(shift.saturating_add(1))?;\n",
+          "replace": "    context.charge(shift.saturating_add(1))?;\n    context.check(LimitField::IntegerBits, shift.saturating_add(1))?;\n    if shift > usize::MAX as u64 {\n        context.check_width_at(\n            LimitField::IntegerBits,\n            usize::MAX as u64,\n            Some(shift),\n            None,\n        )?;\n    }\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines"
+          ]
+        },
+        {
+          "name": "log-point-domain-error-indeterminate",
+          "file": "src/numerical/elementary.rs",
+          "find": "        return Err(outside(\"real logarithm requires a positive value\").into());\n",
+          "replace": "        return Err(crate::error::Halt::Stop(\n            MathState::Undecided,\n            crate::error::Cap::ElementarySeries,\n        ));\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        },
+        {
+          "name": "log-point-multiplies-by-power",
+          "file": "src/numerical/elementary.rs",
+          "find": "    let m = q.divide(&power_two(exponent, context)?, context)?;\n",
+          "replace": "    let m = q.divide(&power_two(-exponent, context)?, context)?;\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        },
+        {
+          "name": "atan-point-reflects-without-inverse",
+          "file": "src/numerical/elementary.rs",
+          "find": "        let reciprocal = one.divide(q, context)?;\n",
+          "replace": "        let reciprocal = q.divide(&one, context)?;\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+          ]
+        },
+        {
+          "name": "atan-point-half-compare-error-swallowed",
+          "file": "src/numerical/elementary.rs",
+          "find": "    if above(q, half, context)? {\n",
+          "replace": "    let mid = match above(q, half, context) {\n        Ok(mid) => mid,\n        Err(_) => false,\n    };\n    if mid {\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+          ]
+        },
+        {
+          "name": "power-two-charge-error-replaced",
+          "file": "src/numerical.rs",
+          "find": "    context.charge(shift.saturating_add(1))?;\n",
+          "replace": "    match context.charge(shift.saturating_add(1)) {\n        Ok(()) => {}\n        Err(_) => return Err(fault(FaultKind::Internal, \"numeric exponent\")),\n    }\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines"
+          ]
+        },
+        {
+          "name": "atan-point-reduction-at-one-third",
+          "file": "src/numerical/elementary.rs",
+          "find": "    let half = half();\n    let one = integer(1);\n",
+          "replace": "    let half = fraction(1, 3, context)?;\n    let one = integer(1);\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+          ]
+        },
+        {
+          "name": "atan-point-half-pi-quartered",
+          "file": "src/numerical/elementary.rs",
+          "find": "            &int(2, bits, context)?,\n            bits,\n            context,\n        )?;\n        let reciprocal",
+          "replace": "            &int(4, bits, context)?,\n            bits,\n            context,\n        )?;\n        let reciprocal",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+          ]
+        },
+        {
+          "name": "atan-point-negative-not-negated",
+          "file": "src/numerical/elementary.rs",
+          "find": "        let positive = atan_positive(&q.abs_unchecked(), bits, maximum, context)?;\n        return Ok(positive.negate(context)?);\n",
+          "replace": "        return atan_positive(&q.abs_unchecked(), bits, maximum, context);\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+          ]
+        },
+        {
+          "name": "log-point-shortcut-at-one",
+          "file": "src/numerical/elementary.rs",
+          "find": "    if exponent == 0 {\n        return Ok(result);\n    }\n",
+          "replace": "    if exponent == 1 {\n        return Ok(result);\n    }\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        },
+        {
+          "name": "log-point-numerator-adds",
+          "file": "src/numerical/elementary.rs",
+          "find": "    let num = m.subtract(&one, context)?;\n",
+          "replace": "    let num = m.add(&one, context)?;\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        },
+        {
+          "name": "exp-magnitude-error-means-large",
+          "file": "src/numerical/elementary.rs",
+          "find": "    if above(&abs_q, &limit, context)? {\n",
+          "replace": "    let large = match above(&abs_q, &limit, context) {\n        Ok(large) => large,\n        Err(_) => true,\n    };\n    if large {\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
+          ]
+        },
+        {
+          "name": "log-point-floor-log2-error-swallowed",
+          "file": "src/numerical/elementary.rs",
+          "find": "    let exponent = floor_log2(q, context)?;\n",
+          "replace": "    let exponent = match floor_log2(q, context) {\n        Ok(exponent) => exponent,\n        Err(_) => 0,\n    };\n",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "collection-tree-text",
+      "state": "planned",
+      "budget": 1800,
+      "module": "CollectionTreeText",
+      "feature": null,
+      "description": "The tree and text core of the collection values (src/value/collection/tree.rs and src/value/collection/text.rs): the byte scans starts_character, char_count and char_offset, the bounds smaller and slice_bounds, the key comparison compare_keys, and the traversals finish, copy_items, equal_items and equal_walk; same_keys, which equal_walk calls, has a statement of its own, and copy_keys, which copy_items calls, has clauses in that of copy_items. Each of these ten and same_keys returns normally, neither panicking nor running forever, with the whole result that Kalyx.Spec.Value.TreeText gives for it, the error and the context after a failed charge included, for every implementation of the traits Atom and Key and every input that meet the hypotheses of its statement. Clauses without a hypothesis on comparing or copying say that a charge that fails ends compare_keys, same_keys, copy_keys, copy_items and equal_walk with its error, at every step of their loops, whatever comparing and copying do; that same_keys returns false on two lists of different lengths; and that equal_items is equal_walk on two lists of the same length and returns False on others. The hypotheses on what the extraction leaves without a body are ChargeRefines on charge, which only calls Context::charge; MapKeyCompares on logical_bytes and order and MapKeyCopies on copy of Key for MapKey, together MapKeyImplements; PopsLast on Vec::pop; StringLen, StringEq, StringCmp and StringClone on the four operations of String; and BytesOf on str::as_bytes. AtomDuplicates and AtomCompares, together AtomReturns, are on the implementation of Atom and KeyImplements on that of Key; StackFits, StringsFit and SameLength bound the inputs. PremisesSatisfiable shows that all of them can be met together, not that the functions of Rust meet them. Where a caller implements them, the clock and the cancellation probe of the request have to return without a panic, and so have the methods value_equal, stored_eq and as_any of the payload of a value (AtomPayload), of which the first two must not put another context in the place of the one that they are given; otherwise ChargeRefines or AtomCompares need not hold. Observer and Integer are types without content: no statement says anything of an Observer, and an Integer enters only through an arbitrary map to the integers. Drop for Tree is extracted with the type Tree, but no extracted function contains a call of it; it and Vec::append, which it alone calls, are covered by no statement. The contract (docs/components/value/contract.md, section Extractability) states each hypothesis and why the code meets it. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "crate::value::collection::text::starts_character",
+        "crate::value::collection::text::char_count",
+        "crate::value::collection::text::char_offset",
+        "crate::value::collection::tree::smaller",
+        "crate::value::collection::tree::slice_bounds",
+        "crate::value::collection::tree::compare_keys",
+        "crate::value::collection::tree::finish",
+        "crate::value::collection::tree::copy_items",
+        "crate::value::collection::tree::equal_items",
+        "crate::value::collection::tree::equal_walk"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::context::observer",
+          "source": "src/context/observer.rs",
+          "reason": "The observer that a Context holds, with its clock and its cancellation probe behind dyn, which Aeneas does not translate. The target reaches only the type Observer, as a field of Context, and no function of the module; the generated type has no content and no statement assumes anything of it."
+        },
+        {
+          "pattern": "crate::number",
+          "source": "src/number.rs",
+          "reason": "The exact numbers, built on num-bigint. The target reaches only the type Integer, as the content of an integer map key, and no function of the module, since the methods of Key for MapKey are cut; the generated type has no content, and the statements read it through an arbitrary map to the integers."
+        },
+        {
+          "pattern": "crate::value::collection::tree::charge",
+          "source": "src/value/collection/tree.rs",
+          "reason": "The charge of the tree and text core, which only calls Context::charge; the accounting core of the context is not part of this target. The generated declaration has no body: the theorems about the functions that charge take as the hypothesis ChargeRefines that it returns normally with the outcome and the context that an arbitrary charge function gives (docs/components/value/contract.md, section Extractability)."
+        },
+        {
+          "pattern": "{impl crate::value::collection::key::Key for crate::value::collection::key::MapKey}",
+          "source": "src/value/collection/key.rs",
+          "reason": "The three methods of Key for MapKey (logical_bytes, order and copy), whose integer case runs the arithmetic of num-bigint. The generated declarations have no bodies: the theorems about the traversals take as the hypotheses MapKeyCompares and MapKeyCopies that they return a length that depends only on the value of the key, the order of the specification and the same key (docs/components/value/contract.md, section Extractability)."
+        }
+      ],
+      "models": null,
+      "unconstrained": [
+        "alloc::string::{alloc::string::String}::len",
+        "alloc::string::{impl core::clone::Clone for alloc::string::String}::clone",
+        "alloc::string::{impl core::cmp::Ord for alloc::string::String}::cmp",
+        "alloc::string::{impl core::cmp::PartialEq<alloc::string::String> for alloc::string::String}::eq",
+        "alloc::vec::{alloc::vec::Vec<T>}::append",
+        "alloc::vec::{alloc::vec::Vec<T>}::pop",
+        "core::str::{str}::as_bytes",
+        "kalyx::context::observer::Observer",
+        "kalyx::number::Integer"
+      ],
+      "proves": [
+        "src/value/collection/text.rs#starts_character",
+        "src/value/collection/text.rs#char_count",
+        "src/value/collection/text.rs#char_offset",
+        "src/value/collection/tree.rs#smaller",
+        "src/value/collection/tree.rs#slice_bounds",
+        "src/value/collection/tree.rs#compare_keys",
+        "src/value/collection/tree.rs#finish",
+        "src/value/collection/tree.rs#copy_items",
+        "src/value/collection/tree.rs#equal_items",
+        "src/value/collection/tree.rs#equal_walk"
+      ],
+      "unclosed": [
+        "src/value/collection/tree.rs#take_children",
+        "src/value/collection/tree.rs#take_children_of",
+        "src/value/collection/tree.rs#copy_keys",
+        "src/value/collection/tree.rs#same_keys",
+        "src/value/collection/tree.rs#same_keys_walk",
+        "src/value/collection/tree.rs#charge",
+        "src/value/collection/tree.rs#Tree::drop",
+        "src/value/collection/key.rs#String::logical_bytes",
+        "src/value/collection/key.rs#String::order",
+        "src/value/collection/key.rs#String::copy",
+        "src/value/collection/key.rs#MapKey::logical_bytes",
+        "src/value/collection/key.rs#MapKey::order",
+        "src/value/collection/key.rs#MapKey::copy"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.CollectionTreeText.Representation",
+        "Kalyx.Proofs.CollectionTreeText.TextRefinement",
+        "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
+        "Kalyx.Proofs.CollectionTreeText.VectorWitnesses"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.CollectionTreeText.PremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.Representation.premisesSatisfiable"
+          ]
+        },
+        {
+          "id": "tree-abstraction-faithful",
+          "statement": "Kalyx.Statements.CollectionTreeText.TreeAbstractionFaithful",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.Representation.treeAbstractionFaithful"
+          ]
+        },
+        {
+          "id": "starts-character-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.StartsCharacterRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.startsCharacterRefines"
+          ]
+        },
+        {
+          "id": "char-count-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CharCountRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charCountRefines"
+          ]
+        },
+        {
+          "id": "char-offset-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CharOffsetRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines"
+          ]
+        },
+        {
+          "id": "smaller-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.SmallerRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.smallerRefines"
+          ]
+        },
+        {
+          "id": "slice-bounds-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.SliceBoundsRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sliceBoundsRefines"
+          ]
+        },
+        {
+          "id": "compare-keys-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CompareKeysRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines"
+          ]
+        },
+        {
+          "id": "same-keys-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.SameKeysRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines"
+          ]
+        },
+        {
+          "id": "finish-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.FinishRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.finishRefines"
+          ]
+        },
+        {
+          "id": "copy-items-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CopyItemsRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines"
+          ]
+        },
+        {
+          "id": "equal-walk-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.EqualWalkRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines"
+          ]
+        },
+        {
+          "id": "equal-items-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.EqualItemsRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
+          ]
+        },
+        {
+          "id": "collection-vector-witnesses",
+          "statement": "Kalyx.Statements.CollectionTreeText.CollectionVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.VectorWitnesses.collectionVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "copy-skips-charge",
+          "file": "src/value/collection/tree.rs",
+          "find": "    while let Some((shape, items, next, mut built)) = frames.pop() {\n        charge(context, 1)?;\n",
+          "replace": "    while let Some((shape, items, next, mut built)) = frames.pop() {\n",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines"
+          ]
+        },
+        {
+          "name": "slice-end-inclusive",
+          "file": "src/value/collection/tree.rs",
+          "find": "    if hi > length {\n        SliceBounds::EndBeyond",
+          "replace": "    if hi >= length {\n        SliceBounds::EndBeyond",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sliceBoundsRefines"
+          ]
+        },
+        {
+          "name": "text-counts-continuation",
+          "file": "src/value/collection/text.rs",
+          "find": "    byte & 0xC0 != 0x80",
+          "replace": "    byte & 0x40 != 0x80",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.startsCharacterRefines",
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charCountRefines",
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines"
+          ]
+        },
+        {
+          "name": "key-compare-without-charge",
+          "file": "src/value/collection/tree.rs",
+          "find": "    charge(context, work.saturating_add(1))?;\n    Ok(a.order(b))",
+          "replace": "    let _ = (work, context);\n    Ok(a.order(b))",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines"
+          ]
+        },
+        {
+          "name": "same-key-prefix-only",
+          "file": "src/value/collection/tree.rs",
+          "find": "        index += 1;\n    }\n    Ok(true)\n}\n\n/// The position of a key in strictly increasing keys; every comparison is charged.",
+          "replace": "        index = a.len();\n    }\n    Ok(true)\n}\n\n/// The position of a key in strictly increasing keys; every comparison is charged.",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines"
+          ]
+        },
+        {
+          "name": "finish-tuple-as-list",
+          "file": "src/value/collection/tree.rs",
+          "find": "        CopyShape::Tuple => Tree::Tuple(built),",
+          "replace": "        CopyShape::Tuple => Tree::List(built),",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.finishRefines"
+          ]
+        },
+        {
+          "name": "smaller-takes-larger",
+          "file": "src/value/collection/tree.rs",
+          "find": "    if a < b { a } else { b }",
+          "replace": "    if a < b { b } else { a }",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.smallerRefines"
+          ]
+        },
+        {
+          "name": "equal-forgets-unknown",
+          "file": "src/value/collection/tree.rs",
+          "find": "                        Truth::Unknown => answer = Truth::Unknown,",
+          "replace": "                        Truth::Unknown => answer = Truth::True,",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
+          ]
+        },
+        {
+          "name": "offset-returns-position",
+          "file": "src/value/collection/text.rs",
+          "find": "                return Ok(index);",
+          "replace": "                return Ok(seen);",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -126,6 +126,9 @@ add cause frames and for methods with states:
 - the constructors of the three request failures, `Error::resource_limit`,
   `Error::cancelled` and `Error::deadline_exceeded`, and
   `LimitExceeded::new`;
+- `text(source)`, an owned copy of `source`, which `Error::cancelled` and
+  `Error::deadline_exceeded` use for their messages and the request context
+  uses for the name of a parameter;
 - `Error::with_default_span(span)`, which gives an error that has no span the
   span `span` and keeps the span of an error that has one, and changes
   nothing else: the [parser](../syntax/contract.md#spans) gives each error of
@@ -602,6 +605,13 @@ translates all four with the pinned tools, without a change of the source. They
 are registered as the formal target `result-states` of
 `verification/targets.json`, with the statements that
 [Requirements and statements](#requirements-and-statements) names.
+
+The texts of the three request failures are built by two small functions:
+`text` copies the fixed message of a cancelled request or of a passed
+deadline, and `limit_message` appends the name of a limit to its fixed text.
+The proof target that is planned for the accounting core of the
+[context](../context/contract.md#extractability) is to cut both functions, so
+that its theorems assume of them only that they return.
 
 The cause frames are written for the subset as well, and the qualification
 cases of the proof tooling cover part of their shapes. A frame stores its

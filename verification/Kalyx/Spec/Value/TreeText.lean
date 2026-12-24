@@ -19,8 +19,9 @@ release 0.3.
 
 Every charged operation is parameterized by an abstract `ChargeModel Ctx Err`
 so refinement proofs can instantiate `Ctx` with an extracted request context
-and `charge` with the cut `Context::charge`, while executable specification
-tests and budget-monotonicity statements instantiate it with `WorkCtx`.
+and `charge` with the cut function `charge` of `tree.rs`, which only calls
+`Context::charge`, while executable specification tests and budget-monotonicity
+statements instantiate it with `WorkCtx`.
 -/
 
 @[expose] public section
