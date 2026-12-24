@@ -313,6 +313,7 @@ fn what_a_name_is_in_the_unit_decides_whether_it_is_free() {
         (Function, "fn f(n) := { call f(n) }", ""),
         (Function, "fn f(x) = f + x", "f"),
         (Expression, "sin + list + true + not", "list not sin true"),
+        (Expression, "true + 1", "true"),
         (
             Program,
             "{ if a == 0 then { let b = 1; b } else { b } }",
@@ -407,6 +408,7 @@ fn a_local_name_hides_symbols_and_functions_in_its_scope() {
         (Program, "{ u; let u = 1 }", "u"),
         (Program, "{ call u(1); let u = 1 }", "u"),
         (Program, "{ let u = u }", "u"),
+        (Function, "fn f() := { let a = a + 1; a }", "a"),
         (Program, "{ let u = call u(1) }", "u"),
         (Program, "{ for k in l do { let u = 1; u }; u }", "l u"),
         (
@@ -467,6 +469,7 @@ fn a_variable_hides_symbols_and_no_functions() {
     check(&[
         (Expression, "substitute(x(1) + x, x = 2)", "x"),
         (Expression, "root(x(1) - x, 0)", "x"),
+        (Function, "fn g(u) = substitute(x(u) + x, x = 2)", "x"),
         (Expression, "croot(x(1) - x, 0)", "x"),
         (Expression, "substitute(f(a), f = 1)", "a f"),
         (Expression, "substitute(a + b, b = 1, a = 2)", ""),
@@ -543,8 +546,9 @@ fn names_are_distinct_and_in_the_order_of_their_bytes() {
 /// Units with the nodes that the walk visits, a parameter among them and
 /// neither a word nor a program, and with the count and the bytes of their
 /// names.
-const COSTS: [(Entry, &str, u64, u64, u64); 5] = [
+const COSTS: [(Entry, &str, u64, u64, u64); 6] = [
     (Expression, "f(x) + sin(yy)", 5, 3, 4),
+    (Function, "fn h(u, v) = u + w", 6, 1, 1),
     (
         Function,
         "fn h(u, v) := { let w = u + zeta; return w }",
