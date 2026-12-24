@@ -3255,7 +3255,7 @@
     },
     {
       "name": "binary64-directed",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "Binary64Directed",
       "feature": null,
@@ -3676,7 +3676,7 @@
     },
     {
       "name": "binary64-interval",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "Binary64Interval",
       "feature": null,
@@ -4191,6 +4191,15 @@
           "replace": "directed::sqrt(self.upper).0,",
           "fails": [
             "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "product-condition-true",
+          "file": "src/binary64/interval.rs",
+          "find": "if (is_zero(a) && is_infinite(b)) || (is_infinite(a) && is_zero(b)) {",
+          "replace": "if true {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.productRefines"
           ]
         }
       ]
