@@ -16009,9 +16009,9 @@ fn divisions_that_exceed_the_default_limits_with_their_names_have_a_line() {
     let constants = powers.iter().fold(constants, |request, power| {
         request.with_operand("divisor", power)
     });
-    for (request, field) in [
-        (square, LimitField::Nodes),
-        (constants, LimitField::StorageBytes),
+    for (request, field, required) in [
+        (square, LimitField::Nodes, 8_212),
+        (constants, LimitField::StorageBytes, 264_859),
     ] {
         let (outcome, mut c) = run(&request, Limits::new());
         let Ok(Settled::Value(Answer::MultivariateDivision(division))) = outcome.result() else {
@@ -16023,5 +16023,6 @@ fn divisions_that_exceed_the_default_limits_with_their_names_have_a_line() {
         let exceeded = error.exceeded().unwrap();
         assert_eq!(exceeded.id(), &LimitId::Field(field));
         assert_eq!(exceeded.scope(), Some(LimitScope::Value), "{field:?}");
+        assert_eq!(exceeded.amount(), LimitAmount::Required(required));
     }
 }

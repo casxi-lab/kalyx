@@ -10,10 +10,12 @@ use super::gcd::{
 use super::primes::AscendingPrimes;
 use super::resultant::{discriminant, subresultant_resultant};
 use super::squarefree::yun_squarefree;
+use super::{factor_univariate, multivariate_divide};
 use crate::coefficient::{
     Integers, MapResult, PrimeField, RationalReduction, Rationals, RingQuotient,
 };
-use crate::context::CancelFlag;
+use crate::context::{CancelFlag, Storage};
+use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::{Congruence, CrtResult, Integer, Rational};
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::{Context, ErrorKind, LimitAmount, LimitField, LimitId, Limits, Result, parse};
@@ -517,4 +519,56 @@ fn squarefree_format_display_respects_max_output_bytes() {
         err.exceeded().unwrap().id(),
         &LimitId::Field(LimitField::OutputBytes)
     );
+}
+
+/// Runs `run` with `max_nodes` and `max_storage_bytes` at `total`, which must
+/// succeed, and with one node or one byte less, which must fail with the limit
+/// of that field and need `total`.
+fn assert_checks_total<T: std::fmt::Debug>(
+    total: Storage,
+    run: impl Fn(&mut Context) -> Result<T>,
+) {
+    let bounded = |nodes, bytes| {
+        let limits = Limits::new()
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes);
+        run(&mut ctx(limits))
+    };
+    bounded(total.nodes, total.bytes).unwrap();
+    for (nodes, bytes, field, required) in [
+        (total.nodes - 1, total.bytes, LimitField::Nodes, total.nodes),
+        (
+            total.nodes,
+            total.bytes - 1,
+            LimitField::StorageBytes,
+            total.bytes,
+        ),
+    ] {
+        let error = bounded(nodes, bytes).unwrap_err();
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.id(), &LimitId::Field(field));
+        assert_eq!(exceeded.amount(), LimitAmount::Required(required));
+    }
+}
+
+#[test]
+fn storage_checks_of_results_leave_out_the_added_names() {
+    let mut context = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "abc", &mut context).unwrap();
+    // The result of zero is the number zero without a factor. The storage of a
+    // constant other than zero counts the name already, so that the check of the
+    // operand hides the one of the result.
+    let zero = ring.zero(&mut context).unwrap();
+    let total = Storage::new(1, 4);
+    assert_checks_total(total, |context| yun_squarefree(&ring, &zero, context));
+    assert_checks_total(total, |context| factor_univariate(&ring, &zero, context));
+    // Three zero quotients and a zero remainder, of (1, 4) each.
+    let names = ["a", "bc", "def"];
+    let ring = MultivariateRing::new(Rationals, &names, MonomialOrder::Lex, &mut context).unwrap();
+    let zero = ring.zero(&mut context).unwrap();
+    let one = ring.one(&mut context).unwrap();
+    let divisors = [one.clone(), one.clone(), one];
+    assert_checks_total(Storage::new(4, 16), |context| {
+        multivariate_divide(&ring, &zero, &divisors, context)
+    });
 }
