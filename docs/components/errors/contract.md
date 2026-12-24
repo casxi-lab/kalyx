@@ -48,11 +48,11 @@ yet, returns `InvalidEncoding` for bytes that are not canonical and
 A slice of a value (`Value::slice`) whose start lies after its end and the
 constructors of an [iterator](../value/contract.md#iterators) with a step of
 zero (`IteratorValue::range` and `IteratorValue::counter`) return
-`InvalidInterval`. The check of the positions of an enumeration, which no
-public operation calls yet, returns `DimensionMismatch` for lengths and
-positions that do not match. The constructors of iterators make no such
-enumeration, so `DimensionMismatch` comes only from the check itself, called on
-such a state.
+`InvalidInterval`. The check of the positions of an enumeration, which every
+[step](../value/contract.md#steps-and-materialization) that moves them calls,
+returns `DimensionMismatch` for lengths and positions that do not match. The
+constructors of iterators make no such enumeration and a step leaves none, so
+`DimensionMismatch` comes only from the check itself, called on such a state.
 The [session environment](../session/contract.md) returns `StaleEnvironment`
 for a request, or a call of one of its typed methods, that names another
 version of the session.
@@ -261,8 +261,9 @@ requirement.
   symbol, and multivariate polynomial substitution (`msubs`) added
   `InvalidBinding`, a malformed or duplicate binding in a substitution request.
   Release 0.3 appended four kinds together, ahead of their first producers:
-  `StaleEnvironment` (a request's context version does not match the current
-  session environment), `DimensionMismatch` (mismatched dimensions, shapes or
+  `StaleEnvironment` (the context version of a request, or the
+  `expected_version` of a typed method of `Session`, is not the current version
+  of the session), `DimensionMismatch` (mismatched dimensions, shapes or
   iteration positions), `InvalidEncoding` (malformed or non-canonical encoded
   bytes) and `VerificationFailure` (a decoded value failed structural or
   certificate verification). All four have producers now: the session
@@ -357,8 +358,9 @@ scope, the allowed value and the amount.
   operations that enter another operation or a fixed step of the library add
   the frame after it, by the list of nested categories of the
   [fallback line](../command/contract.md#the-fallback-line): `alg-at`,
-  `field-value`, `contains`, `rel-and`, `rel-or` and `rel-not`. An error of a
-  library function that is called directly has no frame.
+  `field-value`, `contains`, `rel-and`, `rel-or` and `rel-not`, and
+  `session-set` when it runs one of these, with its own name in the entry
+  frame. An error of a library function that is called directly has no frame.
 
 ### Bounds set by a machine width
 

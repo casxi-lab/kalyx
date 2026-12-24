@@ -212,4 +212,7 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 ## Current deviations
 
-None.
+The REPL is not implemented yet: there is no crate `repl/`, no allowlist
+`guard/repl-crates.txt` and no check `check_repl_crate`. The
+[session environment](../session/contract.md) that the REPL will use is
+implemented in part, as the Status of its contract says.
