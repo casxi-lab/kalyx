@@ -406,6 +406,10 @@ fn check_power(part: usize) {
         Ok(())
     };
     let budget = check_budget(label, &op);
+    assert_eq!(
+        budget.charges, 0,
+        "diagnostic: the charge points of {label}"
+    );
     // Together the parts cancel exactly once at each charge point `1..=K`.
     let steps = |&part: &usize| power_steps(part, budget.charges);
     let mut every = Vec::from_iter(POWER_PARTS.iter().flat_map(steps));
