@@ -2,16 +2,19 @@
 
 This document states the one grammar of the input of kalyx, the text of an
 expression, condition, binding, assumption scope, real set, embedded number
-field, number-field element, or literal that a request gives to the library,
-and how that text becomes a term of the [term core](components/terms/contract.md), an
+field, number-field element, literal, user function, program, or call that the
+library is given, and how that text becomes a term of the
+[term core](components/terms/contract.md), an
 [assumption scope](components/assumptions/contract.md), a
 [canonical real set](components/real-sets/contract.md), an
-[embedded number field or field element](components/real-roots/contract.md), or a
-[value](components/value/contract.md). The
-parser exposes eight entry points in `kalyx::syntax`: `parse` (also
+[embedded number field or field element](components/real-roots/contract.md), a
+[value](components/value/contract.md), or a
+[compiled unit](components/program/contract.md). The
+parser exposes twelve entry points in `kalyx::syntax`: `parse` (also
 `kalyx::parse`), `parse_condition`, `parse_binding`, `parse_scope`,
-`parse_real_set`, `parse_number_field`, `parse_field_element`, and
-`parse_literal`. Its
+`parse_real_set`, `parse_number_field`, `parse_field_element`,
+`parse_literal`, `parse_with_calls`, `parse_user_function`, `parse_program`, and
+`parse_call`. Its
 [contract](components/syntax/contract.md) states the limits of the parser
 with their measures, its charges, its spans and errors, and its tests. The
 section [output lines](#output-lines) states the bytes of the one output
@@ -26,7 +29,7 @@ with per-production examples in the syntax contract: those of
 [collection and string literals](components/syntax/contract.md#collection-and-string-literals),
 which `parse_literal` reads, those of
 [programs and user functions](components/syntax/contract.md#programs-and-user-functions),
-which no entry point reads yet, and
+which the last four entry points read, and
 [the planned ones](components/syntax/contract.md#planned-release-03-grammar-extensions).
 
 **Status.** The grammar of this release reads value expressions (numbers, the
@@ -44,8 +47,8 @@ values, strings, lists, tuples, records and maps, and expressions), and is
 implemented in `src/syntax.rs` and `src/syntax/`, with the building of the
 values of literals in `src/value/collection/literal.rs`. The grammar of
 [programs and user functions](#release-03-grammar-extensions) is implemented
-there as well, up to the syntax tree and inside the crate only; the entry
-points that read it are planned. Later releases extend the grammar as
+there as well, with the compiling of what it reads in `src/program/compile.rs`;
+nothing runs the compiled units yet. Later releases extend the grammar as
 [the single-grammar rule](#the-single-grammar-rule) states. The output lines
 are implemented in `src/command/line.rs`, and the command-line program in
 `src/main.rs`.
@@ -328,10 +331,10 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
 
 Of the extensions of this section, `literal_input` with its entry point
 `parse_literal` is implemented, and so are the productions of user functions,
-programs, calls and commands with `UserCallTable`, up to the
-[syntax tree](components/syntax/contract.md#the-trees-of-programs) and inside
-the crate only. The four entry points that read them, the compiled forms that
-these return, and the extension of `scope_input` are planned.
+programs, calls and commands with `UserCallTable`, the four entry points that
+read them, and the
+[compiled units](components/program/contract.md#span-free-compiled-ast) that
+these return. The extension of `scope_input` is planned.
 
 Release 0.3 extends the input grammar additively without altering any release
 0.1 or 0.2 production, entry-point signature, or canonical form. The
@@ -341,7 +344,7 @@ of the six non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
 `parse_scope` is to accept conjunction (`&`) and negation (`!`) of
 property masks as well, and `kalyx::syntax` has five new strongly
 typed entry points (with `source` first and `context` last, and no new
-crate-root re-exports), of which the last four are planned:
+crate-root re-exports):
 
 - `parse_literal(source, context) -> Result<Value>` (`literal_input`)
 - `parse_user_function(source, user_calls, context) -> Result<CompiledFunction>` (`fn_input`)
@@ -432,16 +435,15 @@ The lexer partitions token recognition into three modes so release 0.1 and 0.2
 entry points never observe new tokens:
 
 - `LexMode::Core`: used by `parse`, `parse_condition`, `parse_binding`,
-  `parse_real_set`, `parse_number_field`, `parse_field_element`, and the reader
-  of `parse_with_calls`. Recognizes only the release 0.1 and 0.2 token set.
+  `parse_real_set`, `parse_number_field`, `parse_field_element`, and
+  `parse_with_calls`. Recognizes only the release 0.1 and 0.2 token set.
 - `LexMode::Scope`: used by `parse_scope`. Recognizes `:`; the planned
   extension of `scope_input` adds `&` and unary `!` for composite and negated
   assumption masks.
-- `LexMode::Extended`: used by `parse_literal` and the readers of
-  `parse_user_function`, `parse_program`, and `parse_call`. Recognizes `[`,
-  `]`, `{`, `}`, `"`, `:`, `:=`, and `;` in addition to the core operators, and
-  the name of a command as one token, but only after the word `run` that starts
-  a command.
+- `LexMode::Extended`: used by `parse_literal`, `parse_user_function`,
+  `parse_program`, and `parse_call`. Recognizes `[`, `]`, `{`, `}`, `"`, `:`,
+  `:=`, and `;` in addition to the core operators, and the name of a command as
+  one token, but only after the word `run` that starts a command.
 
 | Token | Release 0.1-0.2 status | Release 0.3 mode | Release 0.3 syntactic role | Compatibility |
 | --- | --- | --- | --- | --- |
@@ -453,7 +455,7 @@ entry points never observe new tokens:
 | `=` | `binding_input`, `substitute` | All modes | Binding only (`binding_input`, `substitute`, `fn f(x) = EXPR`, local `let x = e`); never an equation or assignment expression | Identical to releases 0.1 and 0.2 |
 | `;` | `Syntax` | `Extended` | Sole statement separator inside `block` (no empty statements, no trailing `;`; rejected inside `[...]`) | The 7 entry points of releases 0.1 and 0.2 still report `Syntax` |
 | `&`, bare `!` | `Syntax` (except `!=`) | `Scope` only (planned) | Composite and negated masks `complex&!real`, `!real` (rejects `!!real`) | All other entry points still report `Syntax` |
-| The name of a command, such as `iter-range` | Several tokens: `iter`, `-`, `range` | `Extended`, only after the word `run` that starts a command | The `command_name` of a command, with every `-` that a letter, a digit or `_` follows, and with no whitespace in it | The eight existing entry points are unchanged; everywhere else, `-` is the operator |
+| The name of a command, such as `iter-range` | Several tokens: `iter`, `-`, `range` | `Extended`, only after the word `run` that starts a command | The `command_name` of a command, with every `-` that a letter, a digit or `_` follows, and with no whitespace in it | The eight entry points that take no table are unchanged; everywhere else, `-` is the operator |
 | `|` | `Syntax` | None (reserved) | Not accepted in release 0.3; reserved for future set-builder and pattern-alternation syntax | All entry points report `Syntax` |
 | `.` | Consumed by numbers | Unchanged | Release 0.3 does not accept `r.field`; dot-consumption rules for numbers stay unchanged | Byte-for-byte identical to releases 0.1 and 0.2 |
 
@@ -585,14 +587,17 @@ where they are the name in an operand of the role `binding`, as
   command are the whole value: they are no operands of an operator or a
   comparison, stand in no parentheses and in no collection, and are arguments
   of nothing but call forms and commands.
-- **Span-free canonical program AST (planned).** `parse_user_function` and
-  `parse_program` produce canonical representations carrying no source text,
-  whitespace, or byte spans, shared with
+- **Span-free canonical program AST.** The four entry points that take a
+  `UserCallTable` [compile](components/syntax/contract.md#compiling) what they
+  read, without evaluating it, into canonical representations carrying no source
+  text, whitespace, or byte spans, which they share with
   [stable value encoding and digests](components/encoding/contract.md):
 
 ```text
+CompiledExpr     := { root: SyntaxExpr }
 CompiledProgram  := { body: ProgramBody }
 CompiledFunction := { name: Ident, params: Vec<Ident>, body: FnBody }
+CompiledCall     := { name: Ident, args: Vec<ProgExpr> }
 FnBody           := Immediate(SyntaxExpr) | Delayed(ProgramBody)
 ProgramBody      := { statements: Vec<Stmt> }         // non-empty
 Stmt             := Expr(ProgExpr)
@@ -601,7 +606,10 @@ Stmt             := Expr(ProgExpr)
                   | For { var: Ident, source: ProgExpr, body: ProgramBody }
                   | Return(ProgExpr)                  // tail-only in statements
                   | If { cond: ProgCond, then_body: ProgramBody, else_body: ProgramBody } // tail-only
-ProgExpr         := Lit(LiteralExpr) | Call { name: Ident, args: Vec<ProgExpr> }
+ProgExpr         := Lit(LiteralExpr)
+                  | Call { name: Ident, args: Vec<ProgExpr> }
+                  | CommandCall { command: Ident, operands: Vec<CommandOperand> }
+CommandOperand   := Value(ProgExpr) | Word(Ident)
 ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
 ```
 
@@ -638,9 +646,11 @@ ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
   has syntax depth 3. Every syntax node checks `max_nodes` via
   `Storage::new(count, 0)` and charges 1 work unit; statements, function
   definitions, call forms, commands, calls of user functions, parameters and
-  the words of commands are nodes, and blocks are none. The syntax contract
-  states the full spans, the order of errors, and positive and negative
-  examples of every production, for
+  the words of commands are nodes, and blocks are none. The nodes of a compiled
+  unit are counted, checked and charged apart from these, with
+  [measures of their own](components/syntax/contract.md#limits-and-their-measures).
+  The syntax contract states the full spans, the order of errors, and positive
+  and negative examples of every production, for
   [literals](components/syntax/contract.md#collection-and-string-literals), for
   [programs and user functions](components/syntax/contract.md#programs-and-user-functions)
   and for
