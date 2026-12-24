@@ -2560,7 +2560,7 @@
     },
     {
       "name": "context-budget-core",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "ContextBudgetCore",
       "feature": null,
@@ -2596,7 +2596,10 @@
         "crate::context::Context::check_storage_at",
         "crate::context::Context::admit",
         "crate::context::Context::reserve",
-        "crate::context::Context::release"
+        "crate::context::Context::release",
+        "crate::context::observer::Observer::cancelled",
+        "crate::context::storage::Storage::saturating_add",
+        "{impl core::cmp::PartialEq for crate::context::storage::Storage}::eq"
       ],
       "opaque": [
         {
@@ -2702,14 +2705,21 @@
           "id": "readings-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.ReadingsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets"
           ]
         },
         {
           "id": "error-constructors-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.ErrorConstructorsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets"
           ]
         },
         {
@@ -2723,7 +2733,8 @@
           "id": "accessors-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.AccessorsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq"
           ]
         },
         {
@@ -2737,14 +2748,16 @@
           "id": "deadline-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.DeadlineRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets"
           ]
         },
         {
           "id": "poll-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.PollRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given"
           ]
         },
         {
@@ -2758,14 +2771,17 @@
           "id": "charge-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.ChargeRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given"
           ]
         },
         {
           "id": "charge-output-refines",
           "statement": "Kalyx.Statements.ContextBudgetCore.ChargeOutputRefines",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines"
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given"
           ]
         },
         {
@@ -2793,7 +2809,8 @@
           "id": "reservations-refine",
           "statement": "Kalyx.Statements.ContextBudgetCore.ReservationsRefine",
           "theorems": [
-            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret"
           ]
         },
         {
