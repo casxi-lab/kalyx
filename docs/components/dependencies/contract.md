@@ -159,8 +159,11 @@ variables that the `substitute`s around the node bind, hide symbols alone.
    nothing for `f` itself. A local name `f` in `L` is excluded; otherwise `"f"`
    is recorded directly as a read dependency without transitively expanding
    `f`'s body.
-6. **Condition (`ProgCond`):** union of `FreeReads(e, L, V)` over all atomic
-   comparisons and boolean subexpressions `e`.
+6. **Condition, of a `piecewise` or of an `if` (`ProgCond`):** the union of
+   `FreeReads(e, L, V)` over its operands `e`: both sides of a comparison, the
+   operand of `not`, of `defined` and of a predicate such as `is_real`, and every
+   operand of `and` and of `or`. A truth literal has none. An `if` that decides on
+   a value reads what the value reads.
 7. **Statement sequence `[s_1; ...; s_n]` (sequential lexical scope):**
    initialize `R = empty` and `L_c = L`, then process each statement in order
    (`V` is passed on as it is, and is empty, since no statement stands inside a
