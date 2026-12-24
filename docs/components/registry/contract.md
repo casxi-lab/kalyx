@@ -13,7 +13,10 @@ only in the registry. The errors belong to the
 [errors and result states](../errors/contract.md).
 
 **Status.** Implemented in `src/registry.rs`, at tier A1 (tested with a
-written contract); an upgrade to tier A3 is planned for release 0.3. The
+written contract); an upgrade to tier A3 is planned for release 0.3. The 17
+[registered statements](#requirements-and-statements) about the tables of its
+specification are proved; that the code agrees with these tables is claimed
+only once the refinement is proved. The
 registry is a crate-internal module: it has no public interface, and the
 public names of the crate root do not change. It is ported from the
 registry of the earlier implementation, as [PORTING](../../../PORTING.md)
@@ -840,7 +843,8 @@ only with its proof.
   [`verification/Kalyx/SpecTests/Registry/Tests.lean`](../../../verification/Kalyx/SpecTests/Registry/Tests.lean).
 - **State.** Both statements speak of the table of the specification only;
   that the tables of the code are the same is left to the refinement. They
-  are planned, without a proof, so no fact of the registry is verified yet.
+  are proved: every fact of the set of the specification holds. That the code
+  has these facts is not claimed before the refinement is proved.
 
 ### Requirements and statements
 
@@ -883,9 +887,9 @@ have no requirement of their own:
 | [Numerical evaluation](#numerical-evaluation) | `NumericalSlots` | The 44 labels of the four slots, and what they state |
 | [Exemption list](#exemption-list) | `ExemptSlotsEmpty` | `Empty` exactly in the 11 slots of the list |
 
-`verification/statements.json` registers all 17 as planned: their theorems in
-[`verification/Kalyx/Proofs/Registry/`](../../../verification/Kalyx/Proofs/Registry)
-have no proof yet. No statement is about the code; that `src/registry.rs`
+`verification/statements.json` registers all 17 as proved, by the theorems of
+[`verification/Kalyx/Proofs/Registry/`](../../../verification/Kalyx/Proofs/Registry).
+No statement is about the code; that `src/registry.rs`
 agrees with the specification is to be stated for its translation by Charon
 and Aeneas. The 12 tests of
 [`verification/Kalyx/SpecTests/Registry/`](../../../verification/Kalyx/SpecTests/Registry),
@@ -1066,8 +1070,10 @@ loop shapes.
   (R5). The enumerations have names that are unique in kalyx: `FunctionId`,
   `FunctionRole`, the slot enumerations from `FunctionDomain` to
   `FunctionInference`, `FunctionIdentityId`, `FunctionIdentityClass` and
-  `FunctionIdentityCondition` (R6). R7 concerns Lean code, which the
-  component does not have.
+  `FunctionIdentityCondition` (R6). R7 concerns the enumerations of
+  hand-written Lean that generated code uses: the specification and the proofs
+  of the component import no generated code, and the enumerations of the
+  specification are public.
 - **Loop shapes.** `named` and `lookup` have one loop each, an index loop
   whose condition is a comparison and from which they return; neither uses
   `?`. Every other function is loopless.
