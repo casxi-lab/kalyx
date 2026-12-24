@@ -928,7 +928,10 @@ and `2^true`. When that charge fails, its failure is the error. The builder
 reaches the operands from left to right, and the literal itself before any of
 its elements, so `[1/0] + 1` fails at `[1/0]` with `Unsupported`, and
 `1/0 + "a"` with `DivisionByZero`. A literal in a branch that `piecewise`
-does not select is not reached.
+does not select is not reached. The builder of
+[function values](../functions/contract.md) charges and fails in the same way at
+a literal or at a [call of a user function](#calls-of-user-functions), but no
+operation gives it a tree with one.
 
 ### The values of literals
 
@@ -1737,9 +1740,11 @@ functions of a `UserCallTable` and the commands of the list, into the
   `the_default_depth_admits_127_blocks_and_126_commands`,
   `a_node_is_checked_and_charged_at_its_own_range` and
   `a_node_is_checked_for_its_depth_then_counted_then_charged`; the charges of
-  both stages in `the_entry_points_charge_the_reading_and_then_every_node`; and
-  the empty table in
-  `an_empty_table_reads_every_operand_of_the_earlier_releases_as_without_one`.
+  both stages in `the_entry_points_charge_the_reading_and_then_every_node`; the
+  empty table in
+  `an_empty_table_reads_every_operand_of_the_earlier_releases_as_without_one`;
+  and the builder of function values in
+  `a_literal_or_a_user_call_in_a_function_value_is_unsupported`.
 
 ### Number literals
 
