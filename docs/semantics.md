@@ -57,14 +57,25 @@ are implemented in `src/command/line.rs`, and the command-line program in
 
 kalyx has one input grammar. Every expression, condition, binding,
 assumption scope, real set, embedded number field, field element, literal, user
-function, and program that the library reads is read by this grammar, and a
-feature that needs more syntax extends this grammar; it never writes a scanner
-or a parser of its own. An extension only adds productions for input that the
-grammar rejects, and never changes the meaning or the canonical form of input
-that the grammar accepts: an input accepted by an earlier release reads the
-same in every later release. For this reason juxtaposition and number literals
-beyond the forms `1` and `1.5` remain errors today, so that later releases can
-give them a meaning.
+function, and program that the library reads is read by this grammar, except
+that the command entry itself splits an operand of the role `binding` at its
+`=`, a ball literal of `approx` into its bounds and the display text of a
+precision into its parts, and reads only the expressions in them by the
+grammar. It also reads the operands that hold none of these texts, such as a
+list of names, a number of bits or the `-` that `approx` takes for the empty
+scope; the
+[metadata of the roles](components/cli/contract.md#read-only-dispatch-table-metadata-api)
+says how each role is read. Any other feature that needs more syntax extends
+this grammar; it never writes a scanner or a parser of its own. An extension
+only adds productions for input that the grammar rejects, and never changes the
+meaning or the canonical form of input that the grammar accepts: an input
+accepted by an earlier release reads the same in every later release. For this
+reason juxtaposition and number literals beyond the forms `1` and `1.5` remain
+errors today, so that later releases can give them a meaning. An input that
+reads the same can still run out of a limit in one release and not in another,
+after a correction of a charge or of a check,
+as the [contract of the command entry](components/command/contract.md#command-entry)
+states.
 
 The rule covers the text of operands. The arguments of the command-line
 program and the tab-separated fields and limits of its input lines frame a
@@ -326,11 +337,11 @@ read them, and the
 these return. The extension of `scope_input` is planned.
 
 Release 0.3 extends the input grammar additively without altering any release
-0.1 or 0.2 production, entry-point signature, or canonical form. The six
-non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
-`parse_real_set`, `parse_number_field`, and `parse_field_element`) keep their
-exact release 0.1 and 0.2 behavior, error spans, and work charges byte for
-byte. `parse_scope` is to accept conjunction (`&`) and negation (`!`) of
+0.1 or 0.2 production, entry-point signature, or canonical form. The
+extensions change neither the behavior nor the error spans nor the work charges
+of the six non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
+`parse_real_set`, `parse_number_field`, and `parse_field_element`).
+`parse_scope` is to accept conjunction (`&`) and negation (`!`) of
 property masks as well, and `kalyx::syntax` has five new strongly
 typed entry points (with `source` first and `context` last, and no new
 crate-root re-exports):
@@ -870,7 +881,10 @@ outcome commits (`outcome.committed_context_version().is_some()`) is a
 `committed` line.
 An error without a location, or whose location is the input with no nested
 frame, has an `error` line, and every other error an `error-at` line. For
-every line written by a released request, the fields and bytes of the
+every line written by a released request, apart from the lines of the requests
+that a
+[correction of a charge or a check](components/command/contract.md#command-entry)
+makes run out of a limit earlier or later, the fields and bytes of the
 released kinds (`value`, `state`, and `error` from release 0.1, `answer`
 and `error-at` from release 0.2, and `committed` from release 0.3) do not
 change; new information comes as a new kind of line or as a trailing field
@@ -1046,7 +1060,7 @@ insufficient precision is never an `ErrorKind`.
   under the context of its request (an `answer` line with field 9 or a
   `committed` line with field 10 included) is at most the `max_output_bytes`
   that the request has left; a longer line fails and returns no bytes, with
-  `ResourceLimit` naming `max_output_bytes` unless an earlier charge fails
+  `ResourceLimit` naming `max_output_bytes` unless another failure comes
   first. A fallback line is at most the bound of the
   [fallback step](components/command/contract.md#the-fallback-line) of the
   command entry, which is at most 65,536 bytes.

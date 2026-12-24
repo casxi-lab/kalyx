@@ -442,7 +442,7 @@ fn the_metadata_matches_the_dispatch_table() {
             );
         }
     }
-    for name in ["assume", "fn", "assumptions", "call"] {
+    for name in ["assume", "fn", "assumptions", "call", "series-coeff"] {
         assert!(CONTRACT.contains(&format!("`{name}`")), "{name}");
         assert!(operation(name).is_none(), "{name}");
     }

@@ -40,7 +40,7 @@ characters and the escapes of string literals are taken over, in
 `src/syntax/literal_tests.rs` are adapted from its tests, as
 [PORTING](../../../PORTING.md) records. The first caller of the parser in the
 library is the [command entry](../command/contract.md), which gives it the
-input of every request. The entry point of
+texts of a request that the grammar reads. The entry point of
 [collection and string literals](#collection-and-string-literals),
 `parse_literal`, is implemented as well, and so are the four entry points of
 [programs and user functions](#programs-and-user-functions), which compile what
@@ -496,9 +496,9 @@ same work under every limits that admit it.
 | A node of a compiled unit | 1, after its depth and the count of nodes are checked; a name or a string that it takes over is charged as a token alone |
 | The terms, scopes, real sets, number fields, and values | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, `FieldElement::from_term`, and `Value` |
 
-All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
-6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its 7
-bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
+The extensions of the grammar change no charge of a release 0.1 expression: `x`
+charges 6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its
+7 bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
 their sum). A node that its node check rejects is not charged, so `x` under
 `max_nodes` 0 charges 2, for its token and the end of the input; neither is a
 character that starts no token (including bare `!` in every mode and `:` in
@@ -1418,10 +1418,10 @@ statement or a value of a block, or the condition of an `if`.
 This section specifies the release 0.3 extension of the grammar that is not
 implemented in `src/syntax/` yet: the assumption scopes with `&` and unary
 `!`. None of the release 0.1 or 0.2 productions, entry-point signatures, or
-canonical forms are changed; the six non-scope entry points (`parse`,
+canonical forms are changed; the extensions change neither the results nor the
+error spans nor the work charges of the six non-scope entry points (`parse`,
 `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field`, and
-`parse_field_element`) preserve their exact release 0.1 and 0.2 results, error
-spans, and work charges byte for byte.
+`parse_field_element`).
 
 ### Lexical modes and token domains
 
@@ -1480,8 +1480,8 @@ disjoint lexical rules partition every `.` occurrence without ambiguity:
    a `.` not followed by an ASCII digit (as in `r.field` or `({a: 1}).a`)
    cleanly separates from a preceding identifier and would emit a `Dot` token
    only in an extended mode, while standalone `.` or `1 + .` still fails with
-   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, preserving
-   every release 0.1 and 0.2 span and charge byte for byte.
+   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, so L3
+   changes no span and no charge of an input that they read.
 
 #### Explicit non-acceptance of matrix and vector linear syntax (release 0.4 reservation)
 
