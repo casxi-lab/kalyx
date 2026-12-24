@@ -42,7 +42,10 @@ use collection::Collection;
 
 pub use atom::AtomPayload;
 pub use binary64::{BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, is_finite_bits};
-pub use collection::{IteratorForecast, IteratorValue, List, Map, MapKey, Record, Text, Tuple};
+pub use collection::{
+    IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue, List, Map, MapKey, Record,
+    Text, Tuple,
+};
 pub use kind::{
     KIND_BINARY64, KIND_ITERATOR, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM,
     KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry,
