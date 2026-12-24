@@ -9,7 +9,8 @@ meta import all Kalyx.SpecTests.Encoding.Tests
 
 Concrete `#guard` tests of the second part of the encoding:
 * the six kinds, with their bytes, costs and depths, and the three kinds of map keys;
-* the six stages in their states: at the start, on the way, done, and with a pending value;
+* the stages without a user function in their states: at the start, on the way, done, and
+  with a pending value;
 * what is refused: unordered and repeated keys, illegal states, tables that are not the
   one of a tree, unknown and reserved tags, and truncated and prolonged input;
 * a decoded iterator goes on like the one that was encoded;
@@ -28,7 +29,7 @@ open Kalyx.Spec.Encoding
 open Kalyx.SpecTests.Encoding
 
 meta section
-deriving instance BEq for Except, LeafStage, Stage, DataValue, StepOutcome
+deriving instance BEq for Except, SyntaxTree, Func, LeafStage, Stage, DataValue, StepOutcome
 end
 
 /-! ## Fixtures -/
@@ -41,15 +42,32 @@ meta def yes : DataValue := .atom (.truth .true)
 meta def str (s : String) : DataValue := .text s.toList
 meta def idA : Ident := Ident.mk "a" (by decide)
 meta def idB : Ident := Ident.mk "B" (by decide)
+meta def ident (s : String) : Ident := if h : validIdent s = true then Ident.mk s h else idA
 
-meta def read (bs : List Byte) : Dec DataValue := DataValue.decode strict big bs
+/-- A row of a table of commands. -/
+meta def row (name : String) (counts : Option (List Nat))
+    (words : List (Prod Nat (Option (List Ident))) := []) : CommandRow :=
+  let command := if h : validCommand name = true then CommandName.mk name h
+    else CommandName.mk "a" (by decide)
+  CommandRow.mk command counts words
+/-- The commands of the tests. Any identifier is a word of `col-field`, and `precision` has
+five words. -/
+meta def commands : CommandTable := [row "iter-product" none, row "iter-collect" (some [1]),
+  row "col-len" (some [1]), row "col-elem" (some [2]), row "col-field" (some [2]) [(1, none)],
+  row "precision" (some [2, 4, 6, 7])
+    [(1, some (["nearest", "down", "up", "zero", "away"].map ident))]]
+/-- User functions that give no result; the iterators here have none. -/
+meta def noResults : Applying := fun _ _ => none
+
+meta def read (bs : List Byte) : Dec DataValue := DataValue.decode strict commands big bs
 /-- The input of a version byte and a body is not an encoding. -/
 meta def bad (body : List Byte) : Bool := read (version :: body) == .error .invalid
 /-- A value as it stands, with its keys in the given order, is refused. -/
 meta def refused (v : DataValue) : Bool := bad v.encodeBody
-meta def keeps (L : Limits) (v : DataValue) : Bool := DataValue.decode strict L v.encode == .ok v
+meta def keeps (L : Limits) (v : DataValue) : Bool :=
+  DataValue.decode strict commands L v.encode == .ok v
 meta def over (L : Limits) (v : DataValue) (f : LimitField) : Bool :=
-  DataValue.decode strict L v.encode == .error (.resourceLimit f)
+  DataValue.decode strict commands L v.encode == .error (.resourceLimit f)
 /-- A canonical value with its cost and its depth, which it needs in full. -/
 meta def costs (v : DataValue) (nodes bytes depth : Nat) : Bool :=
   let exact := { big with maxNodes := nodes, maxStorageBytes := bytes, maxDepth := depth }
@@ -65,10 +83,10 @@ meta def left (v : DataValue) : Option Nat :=
   match v with
   | .iterator s => match s.forecast with
     | .exact n => some n
-    | .never => none
+    | .never | .unknown => none
   | _ => none
 /-- An iterator after `n` steps. -/
-meta def stepped (n : Nat) (s : Stage DataValue) : DataValue := .iterator (s.after n)
+meta def stepped (n : Nat) (s : Stage DataValue) : DataValue := .iterator (s.after noResults n)
 
 /-! ## Texts and containers -/
 
@@ -121,10 +139,10 @@ meta def keySample : List (Prod MapKey DataValue) :=
   let name := DataValue.list [.atom (.symbol idPi)]
   let payload := DataValue.list [.atom (.structured .term [0xFF])]
   read name.encode == .error .invalid &&
-    DataValue.decode permissive big name.encode == .error .invalid &&
+    DataValue.decode permissive commands big name.encode == .error .invalid &&
     read payload.encode == .error .invalid &&
-    DataValue.decode permissive big payload.encode == .ok payload
-#guard read [0x01, 0x45, 0x01, 0xFF, 0xC0] == .error .unsupported && bad [0x45, 0x01, 0xFF, 0x4A]
+    DataValue.decode permissive commands big payload.encode == .ok payload
+#guard read [0x01, 0x45, 0x01, 0xFF, 0xC0] == .error .unsupported && bad [0x45, 0x01, 0xFF, 0x50]
 
 /-! ## Stages -/
 
@@ -165,14 +183,14 @@ meta def zipLists : Stage DataValue :=
   zipOf (.leaf (.cursor (nums [1]) 0)) (.leaf (.cursor (nums [7]) 0))
 #guard costs (stepped 0 zipLists) 8 87 4 && costs (stepped 1 zipLists) 9 91 4 &&
   costs (stepped 2 zipLists) 8 84 4 && costs (stepped 3 zipLists) 8 84 4
-#guard zipLists.outcomes 4 == [.skips, .yields (.tuple (nums [1, 7])), .done, .done]
+#guard zipLists.outcomes noResults 4 == [.skips, .yields (.tuple (nums [1, 7])), .done, .done]
 #guard stepped 1 zipLists ==
   .iterator (.zip (.leaf (.cursor (nums [1]) 1)) (.leaf (.cursor (nums [7]) 0)) (some (num 1)))
 
 -- A `zip` whose left side is longer is done with a pending value.
 #guard
   let s := zipOf (.leaf (.range 0 3 1)) (.leaf (.range 0 1 1))
-  s.outcomes 4 == [.skips, .yields (.tuple (nums [0, 0])), .skips, .done] &&
+  s.outcomes noResults 4 == [.skips, .yields (.tuple (nums [0, 0])), .skips, .done] &&
     stepped 4 s == .iterator (.zip (.leaf (.range 2 3 1)) (.leaf (.range 1 1 1)) (some (num 1))) &&
     left (stepped 4 s) == some 0 && keeps big (stepped 4 s)
 
@@ -197,7 +215,7 @@ meta def zipNested : Stage DataValue :=
 -- before the `zip`; every other wrong one fails after the pending value has been charged.
 #guard
   let r : StageRow DataValue := .leaf (.range 0 2 1)
-  let table (left right : Nat) := DataValue.decode strict { big with maxNodes := 14 }
+  let table (left right : Nat) := DataValue.decode strict commands { big with maxNodes := 14 }
     (encodeTable [r, r, .zip left right (some (.list (List.replicate 10 yes)))])
   table 3 1 == .error .invalid && table 0 3 == .error .invalid &&
     [table 0 1, table 1 0, table 2 1].all (. == .error (.resourceLimit .nodes))
@@ -244,8 +262,9 @@ meta def product (at_ : List Nat) (done : Bool) : DataValue :=
     bad (table 0x46)
 -- A source of another kind fails at its tag, also when the limits have no room for it.
 #guard [[0x00], [0x04, 0x00, 0x01, 0xFF], [0x04, 0x02, 0x01, 0xFF]].all fun stage =>
-  let source (tag : Byte) := DataValue.decode strict { big with maxNodes := 3 } ([0x01, 0x49, 0x01,
-    0xFF] ++ stage ++ tag :: (DataValue.list (List.replicate 9 yes)).encodeBody.drop 1)
+  let source (tag : Byte) := DataValue.decode strict commands { big with maxNodes := 3 }
+    ([0x01, 0x49, 0x01, 0xFF] ++ stage ++
+      tag :: (DataValue.list (List.replicate 9 yes)).encodeBody.drop 1)
   source 0x45 == .error (.resourceLimit .nodes) && source 0x46 == .error .invalid &&
     source 0xC0 == .error .unsupported
 -- The number of sources is at most the nodes that are left, here 4095.
@@ -253,11 +272,11 @@ meta def product (at_ : List Nat) (done : Bool) : DataValue :=
   let sources (n : Nat) := read ([0x01, 0x49, 0x01, 0xFF, 0x04, 0x00] ++ encodeNat n)
   sources 4096 == .error (.resourceLimit .nodes) && sources 4095 == .error .invalid
 
--- The tags of the stages that apply functions, and one behind the last.
+-- Tags behind the last stage.
 #guard
   let table (tag : Byte) := [0x49, 0x01, 0xFF, tag, 0x00, 0xFF, 0x00, 0x01, 0xFF]
   read (version :: table 0x02) == .ok (iter (.count 0 1)) &&
-    [0x05, 0x06, 0x08].all fun tag => bad (table tag)
+    [0x08, 0xC0].all fun tag => bad (table tag)
 
 /-! ## Going on after decoding -/
 
@@ -270,10 +289,12 @@ meta def stageSamples : List (Stage DataValue) :=
   (List.range 9).all fun n =>
     match read (stepped n s).encode with
     | .ok (.iterator t) =>
-      DataValue.iterator t == stepped n s && t.outcomes 8 == (s.outcomes (n + 8)).drop n
+      DataValue.iterator t == stepped n s &&
+        t.outcomes noResults 8 == (s.outcomes noResults (n + 8)).drop n
     | _ => false
-#guard (Stage.leaf (.enumeration .combination [nums [1, 2, 3]] 2 [0, 1] false)).outcomes 4 ==
-  [.yields (.tuple (nums [1, 2])), .yields (.tuple (nums [1, 3])),
+#guard
+  let s := Stage.leaf (.enumeration .combination [nums [1, 2, 3]] 2 [0, 1] false)
+  s.outcomes noResults 4 == [.yields (.tuple (nums [1, 2])), .yields (.tuple (nums [1, 3])),
     .yields (.tuple (nums [2, 3])), .done]
 
 /-! ## Limits and depth -/
