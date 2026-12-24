@@ -108,6 +108,7 @@ fn assert_structured_field(
 /// (c) cancelling at every charge point `1..=K` returns `Cancelled`;
 /// (d) `context.retained()` is unchanged after every failure and cancellation.
 fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
+    let begin = std::time::Instant::now();
     // 1. Measure work W and total charge points K under ample limits.
     let probe = CountingProbe::never();
     let mut measure = observed_ctx(Limits::new().with_max_work(50_000_000), &probe);
@@ -124,6 +125,11 @@ fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
     assert!(work > 0, "{label} charged zero work");
     assert!(charges > 0, "{label} had zero charge points");
 
+    println!(
+        "DIAG {label}: K={charges} work={work} measured {:?}",
+        begin.elapsed()
+    );
+    let mut probes = 0;
     // 2. Find exact minimum max_nodes (including CALLER_RESERVED.nodes) by probing.
     let mut min_nodes = CALLER_RESERVED.nodes;
     loop {
@@ -134,6 +140,7 @@ fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
                 .with_max_storage_bytes(u64::MAX),
             CancelFlag::new(),
         );
+        probes += 1;
         let held = ctx.reserve(CALLER_RESERVED).unwrap();
         match op(&mut ctx) {
             Ok(()) => {
@@ -173,6 +180,7 @@ fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
                 .with_max_storage_bytes(min_bytes),
             CancelFlag::new(),
         );
+        probes += 1;
         let held = ctx.reserve(CALLER_RESERVED).unwrap();
         match op(&mut ctx) {
             Ok(()) => {
@@ -202,6 +210,10 @@ fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
         }
     }
 
+    println!(
+        "DIAG {label}: nodes={min_nodes} bytes={min_bytes} after {probes} probes {:?}",
+        begin.elapsed()
+    );
     let exact_limits = Limits::new()
         .with_max_work(work)
         .with_max_nodes(min_nodes)
@@ -253,6 +265,7 @@ fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
         ctx.release(held);
     }
 
+    println!("DIAG {label}: limits checked {:?}", begin.elapsed());
     // (c) & (d) Cancel at every single charge step 1..=K.
     for step in 1..=charges {
         let probe = CountingProbe::after(step - 1);
@@ -270,6 +283,9 @@ fn check_rb(label: &str, op: impl Fn(&mut Context) -> Result<()>) {
             "{label} retained after cancel at step {step}/{charges}"
         );
         ctx.release(held);
+        if step % (charges / 8).max(1) == 0 || step == charges {
+            println!("DIAG {label}: cancelled 1..={step} {:?}", begin.elapsed());
+        }
     }
 }
 
