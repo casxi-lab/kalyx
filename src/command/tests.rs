@@ -1864,11 +1864,12 @@ fn library_literals() -> Vec<String> {
 }
 
 /// The functions of the library that read a text by the grammar.
-const READERS: [&str; 9] = [
+const READERS: [&str; 10] = [
     "parse",
     "parse_binding",
     "parse_condition",
     "parse_field_element",
+    "parse_literal",
     "parse_number_field",
     "parse_real_set",
     "parse_scope",
@@ -1951,7 +1952,10 @@ fn operands_are_read_in_one_place() {
         .unwrap();
     let uses = grammar_uses(operands);
     for reader in READERS {
-        let read_there = !matches!(reader, "parse_binding" | "parse_field_element");
+        let read_there = !matches!(
+            reader,
+            "parse_binding" | "parse_field_element" | "parse_literal"
+        );
         assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
     }
 }
@@ -2278,9 +2282,19 @@ const TEST_FILES: [(&str, &str); 5] = [
 /// The cell of a part that a later change of release 0.3 implements.
 const PLANNED: &str = "release 0.3, planned";
 
-/// The kinds, as the table writes them, that can be built and displayed before
-/// their literals are implemented: only these rows may leave their round-trip
-/// cell planned.
+/// The kinds, as the table writes them, that the value encoding does not cover.
+const PLANNED_ENCODING_KINDS: [&str; 6] = [
+    "`text`",
+    "`list`",
+    "`tuple`",
+    "`record`",
+    "`map`",
+    "`iterator`",
+];
+
+/// The kinds, as the table writes them, that the input grammar reads before
+/// tests take their display back to the value: only these rows may leave their
+/// round-trip cell planned.
 const PLANNED_ROUND_TRIP_KINDS: [&str; 5] = ["`text`", "`list`", "`tuple`", "`record`", "`map`"];
 
 /// Asserts that the cell `cell` names at least one test, as
@@ -2779,23 +2793,23 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
             ),
             "`text`" => (
                 "a value-model collection value, `Text`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`list`" => (
                 "the answer `Answer::List`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`tuple`" => (
                 "a value-model collection value, `Tuple`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`record`" => (
                 "a value-model collection value, `Record`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`map`" => (
                 "a value-model collection value, `Map`".to_owned(),
-                PLANNED,
+                "the input grammar reads it back",
             ),
             "`iterator`" => (
                 "a value-model iterator, `IteratorValue`".to_owned(),
@@ -2832,7 +2846,12 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         };
         assert_eq!(row[1], level, "{row:?}");
         assert_eq!(row[8], reading, "{row:?}");
-        assert_eq!(row[10], PLANNED, "{row:?}");
+        let encoding = if PLANNED_ENCODING_KINDS.contains(&row[0]) {
+            PLANNED
+        } else {
+            "[encoding](components/encoding/contract.md)"
+        };
+        assert_eq!(row[10], encoding, "{row:?}");
         assert_tests_exist(row[7]);
         if PLANNED_ROUND_TRIP_KINDS.contains(&row[0]) {
             assert_eq!(row[9], PLANNED, "{row:?}");

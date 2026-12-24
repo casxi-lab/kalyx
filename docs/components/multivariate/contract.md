@@ -65,8 +65,8 @@ polynomial systems in release 0.4.
   `monomial-orders` in `verification/targets.json`).
 - **Excluded, with their owners.**
   - `Display::fmt` on `MonomialOrder`, which formats order names outside the
-    extracted comparison core (`start_from` of `monomial-orders`) and remains
-    an open obligation in release 0.3 pending formatting-boundary disposition.
+    extracted comparison core (`start_from` of `monomial-orders`) and is an
+    open obligation, deferred to release 0.4.
   - Reading the roles `variables` and `monomial_order` of a request into a
     ring, the names of the orders, the display text of rings and
     polynomials, the monic form, ordered multivariate polynomial division, the
@@ -670,11 +670,11 @@ under `src/multivariate/` have no proof target registered yet.
   (R5), and public and private types carry unique names across kalyx (R6).
 - **Loop shapes.** Each function has at most one loop at the top level of
   its body, and no function with a loop returns early via `?` before its
-  loop. Ring validation splits duplicate detection into `has_duplicate`,
-  `same_name` and `lookup_variable`; `from_terms` splits input validation
-  (`prepare_terms`), merge sort (`sorted_order`, `merge_pass`, `merge_runs`),
-  and sorted term coalescing (`merge_sorted_terms`, `step_merge`,
-  `flush_pending`); arithmetic, calculus, evaluation, substitution, expansion,
+  loop. Ring validation finds a repeated name with a sorted set of the names
+  before it, and `lookup_variable` compares names with `same_name`;
+  `from_terms` splits input validation (`prepare_terms`), merge sort
+  (`sorted_order`, `merge_pass`, `merge_runs`), and sorted term coalescing
+  (`merge_sorted_terms`, `step_merge`, `flush_pending`); arithmetic, calculus, evaluation, substitution, expansion,
   conversion and `same_parent` each isolate loops into single-loop helpers
   without `?` before the loop (`copy_terms`, `negated_terms`, `append`,
   `merge`, `product_rows`, `scaled_terms`, `sum_exponent_entries`, `raise`,
@@ -689,10 +689,11 @@ under `src/multivariate/` have no proof target registered yet.
   in `u64` before narrowing via `as u32`; `partial_degree` sums `u32`
   exponents in `u64`. Storage additions use `checked_add` and `saturating_add`.
 - **Design rules.** Domain and syntax checks precede charges where
-  specified; `validate_variables` charges per variable in ring construction,
+  specified; `validate_variables` charges per variable in ring construction
+  and compares a name with logarithmically many of the names before it,
   `lookup_variable` and `compare_variable_lists` charge per comparison, and
   arithmetic, calculus, evaluation, substitution, expansion and conversion
-  charge per step, while `has_duplicate`, `same_name`, `copy_variables`,
+  charge per step, while `same_name`, `copy_variables`,
   `prepare_terms`, `identity`, `term_cost`, `variable_bytes`, `bit_length`
   (at most 64 steps) and the monomial comparison helpers run without context
   charges (bounded by `max_nodes`, `max_input_bytes` or 64 bits); fields of
@@ -713,11 +714,11 @@ The monomial-order comparison core (`src/multivariate/order.rs`) is proved at
 tier A3 under the registered formal target `monomial-orders`
 (`verification/targets.json`), covering all 13 comparison functions in
 `start_from` and the derived `MonomialOrder::cmp`. Only `Display::fmt` on
-`MonomialOrder` remains open.
+`MonomialOrder` remains open, deferred to release 0.4.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
-| `src/multivariate/order.rs#MonomialOrder::fmt` | `code` | Neither | Display::fmt formatting method on MonomialOrder is outside the monomial-orders comparison core (start_from); remains open in release 0.3 pending formatting-boundary disposition. | `0.3` |
+| `src/multivariate/order.rs#MonomialOrder::fmt` | `code` | Neither | `Display::fmt` on `MonomialOrder` is outside the `monomial-orders` comparison core: no start item of that target reaches it. It writes its text through `fmt::Formatter`, and the proof of this formatting code is deferred to release 0.4. | `0.4` |
 
 ## Current deviations
 

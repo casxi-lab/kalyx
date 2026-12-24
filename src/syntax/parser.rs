@@ -356,10 +356,6 @@ pub(super) fn read_field_element(
 /// Reads `source` as a literal (`literal_input`) into its syntax tree, whose
 /// nodes are those of an expression and, for the truth values, strings and
 /// collections in it, literals.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the literal entry point of release 0.3 calls it")
-)]
 pub(super) fn read_literal(source: &str, context: &mut Context) -> Result<SyntaxTree> {
     check_entry(source, context)?;
     let parser = read_tokens_from(source, LexMode::Extended, SyntaxStep::Operand(1), context)?;

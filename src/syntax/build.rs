@@ -98,10 +98,6 @@ pub(crate) struct SyntaxTerms {
 }
 
 /// A node of a literal, taken out of its [`SyntaxTerms`] with its range.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the literal entry point of release 0.3 reads it")
-)]
 #[derive(Debug)]
 pub(crate) enum SyntaxElement {
     /// A truth value, a string or a collection, whose elements and values are
@@ -154,10 +150,6 @@ impl SyntaxTerms {
     /// # Errors
     ///
     /// As [`SyntaxTerms::term`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the literal entry point of release 0.3 calls it")
-    )]
     pub(crate) fn element(
         &mut self,
         source: &str,

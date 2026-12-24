@@ -19,21 +19,33 @@ use super::term_tests::{
 };
 use super::terms::{REAL_ROOT_SHAPE, shape_byte};
 use super::tests::{
-    Verdict, assert_same, context_with, decoded, default_context, encoded, exceeded_field, fault,
+    Verdict, assert_same, binary64, context_with, decoded, default_context, encoded,
+    exceeded_field, fault, number,
 };
 use super::*;
-use super::{numeric_tests, polynomial_tests};
+use super::{answer_tests, numeric_tests, polynomial_tests};
+use crate::algebra::{
+    Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
+    RationalFunction, SquarefreeDecomposition,
+};
 use crate::assumptions::{Assumptions, Property};
-use crate::coefficient::NumberField;
-use crate::command::{ComplexBallAnswer, DivremAnswer, GcdexAnswer, QueryAnswer, RealBallAnswer};
+use crate::coefficient::{NumberField, Rationals};
+use crate::command::{
+    ComplexBallAnswer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer, QueryAnswer,
+    RealBallAnswer,
+};
 use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
+use crate::multivariate::MultivariateRing;
 use crate::numerical::{Precision, RoundedReal};
-use crate::real_roots::FieldElement;
+use crate::real_roots::{
+    ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
+};
+use crate::real_sets::{RealRelation, RealSet};
 use crate::term::{Relation, TermPart};
 use crate::test_support::{Sequence, case};
 use crate::value::{AtomPayload, BaseScalarRing, find_kind};
-use crate::{ErrorKind, LimitId, Limits};
+use crate::{ErrorKind, Evidence, LimitId, Limits, Truth};
 
 /// The fields of the limits other than the work.
 const FIELDS: [LimitField; 8] = [
@@ -273,6 +285,39 @@ fn an_enclosure_and_an_element_need_exactly_their_resources_and_are_cancelled_at
 }
 
 #[test]
+fn a_list_of_complex_roots_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let [encoding, decoding] = check_entries(&answer_tests::complex_roots("x^2*(x^2 + 1)"));
+    // Encoding writes the fields; decoding factors the polynomials and isolates
+    // their roots.
+    assert_eq!(need(&encoding, LimitField::Frames), 0);
+    assert_eq!(need(&encoding, LimitField::IntegerBits), 1);
+    assert_eq!(need(&decoding, LimitField::Frames), 1);
+}
+
+#[test]
+fn a_difference_of_squares_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let [encoding, decoding] = check_entries(&answer_tests::flat_factorization("x^2 - y^2"));
+    assert_eq!(need(&encoding, LimitField::Frames), 0);
+    assert!(need(&decoding, LimitField::Frames) > 0);
+    assert_eq!(need(&decoding, LimitField::Depth), 0);
+}
+
+#[test]
+fn a_difference_of_squares_round_trips_on_a_two_mebibyte_stack() {
+    let check = || check_round_trip(&answer_tests::flat_factorization("x^2 - y^2"));
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    thread.spawn(check).unwrap().join().unwrap();
+}
+
+#[test]
+fn a_relation_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let value = built("relation", false);
+    for needs in check_entries(&value) {
+        assert_eq!(need(&needs, LimitField::Depth), 3);
+    }
+}
+
+#[test]
 fn a_sum_of_the_largest_depth_needs_exactly_its_resources() {
     let value = value_of("sum", deep_sum(12));
     for needs in check_entries(&value) {
@@ -488,13 +533,23 @@ fn the_fields_of_a_payload_cost_and_reach_what_their_value_does() {
     }
 }
 
-/// The cost that the payload type of the numerical value, the polynomial or the
-/// number field `value` gives.
+/// The cost that the payload type of `value` gives.
 fn cost_of_payload(value: &Value) -> Storage {
     fn of<T: AtomPayload + StorageCost>(value: &Value) -> Option<Storage> {
         value.downcast_atom::<T>().map(StorageCost::storage)
     }
     let costs = [
+        value.as_truth().map(|_| Storage::new(1, 1)),
+        of::<Binary64Value>(value),
+        of::<Evidence>(value),
+        of::<Term>(value),
+        of::<DivremAnswer>(value),
+        of::<GcdexAnswer>(value),
+        of::<FunctionValue>(value),
+        of::<QueryAnswer>(value),
+        of::<SeriesExpansion>(value),
+        of::<RealAlgebraic>(value),
+        of::<ComplexAlgebraic>(value),
         of::<Precision>(value),
         of::<RealBallAnswer>(value),
         of::<ComplexBallAnswer>(value),
@@ -502,55 +557,79 @@ fn cost_of_payload(value: &Value) -> Storage {
         of::<ErasedPolynomial>(value),
         of::<NumberField>(value),
         of::<FieldElement>(value),
+        of::<ComplexRoots>(value),
+        of::<Factorization>(value),
+        of::<MultivariateFactorization>(value),
+        of::<SquarefreeDecomposition>(value),
+        of::<PartialFractions>(value),
+        of::<RationalFunction>(value),
+        of::<MultivariatePolynomialAnswer>(value),
+        of::<MultivariateDivision>(value),
+        of::<RealRoots>(value),
+        of::<RealSet>(value),
+        of::<RealRelation>(value),
+        of::<RootCount>(value),
+        of::<MultivariateRing<Rationals>>(value),
     ];
     costs.into_iter().flatten().next().unwrap()
 }
 
+/// Whether the encoder or the decoder needs more storage for `value` than it
+/// has: one that factors a polynomial or isolates roots does.
+fn computes(value: &Value) -> [bool; 2] {
+    let over_field = value
+        .downcast_atom::<ErasedPolynomial>()
+        .is_some_and(|polynomial| polynomial.base_ring() == BaseScalarRing::NumberField);
+    let in_decoder = matches!(
+        value.descriptor().name(),
+        "real-algebraic"
+            | "algebraic-constant"
+            | "complex-algebraic-constant"
+            | "number-field"
+            | "field-element"
+            | "complex-roots"
+            | "factorization"
+            | "multivariate-factorization"
+            | "squarefree"
+            | "partial-fractions"
+            | "rational-function"
+            | "roots"
+            | "real-set"
+            | "relation"
+    );
+    // The encoder of this kind asks which root of all roots a real one is.
+    let in_encoder = value.descriptor().name() == "complex-algebraic";
+    [in_encoder, in_encoder || in_decoder || over_field]
+}
+
 #[test]
 fn the_encoder_the_decoder_and_the_value_model_use_one_storage_cost() {
-    let mut values = polynomial_tests::constants();
-    for kind in [
-        "precision",
-        "real-ball",
-        "complex-ball",
-        "rounded-real",
-        "polynomial",
-        "number-field",
-        "field-element",
-    ] {
-        values.push(built(kind, false));
-    }
+    let mut values: Vec<Value> = KINDS.iter().map(|kind| built(kind, false)).collect();
+    values.extend([number(-7, 2), binary64(0)]);
+    values.extend(polynomial_tests::constants());
+    values.extend(answer_tests::edges());
     for value in values {
         let (cost, bytes) = (cost_of_payload(&value), encoded(&value));
         assert_eq!(value.storage(), cost, "{value:?}");
         let exact = Limits::new()
             .with_max_nodes(cost.nodes)
             .with_max_storage_bytes(cost.bytes);
-        assert_eq!(
-            encode_value(&value, &mut context_with(exact)).unwrap(),
-            bytes
-        );
-        // Factoring the minimal polynomial of a number field, which only the
-        // decoder does, needs more than the value.
-        let over_field = value
-            .downcast_atom::<ErasedPolynomial>()
-            .is_some_and(|polynomial| polynomial.base_ring() == BaseScalarRing::NumberField);
-        let factors = matches!(value.descriptor().name(), "number-field" | "field-element");
-        let limits = if over_field || factors {
-            Limits::new()
-        } else {
-            exact
-        };
-        let copy = decode_value(&bytes, &mut context_with(limits)).unwrap();
+        let [encoding, decoding] = computes(&value).map(|more| match more {
+            true => Limits::new(),
+            false => exact,
+        });
+        let written = encode_value(&value, &mut context_with(encoding)).unwrap();
+        assert_eq!(written, bytes);
+        let copy = decode_value(&bytes, &mut context_with(decoding)).unwrap();
         assert_eq!(copy.storage(), cost, "{value:?}");
         for (field, amount) in [
             (LimitField::Nodes, cost.nodes),
             (LimitField::StorageBytes, cost.bytes),
         ] {
-            let short = with_limit(exact, field, amount - 1);
+            let short = with_limit(encoding, field, amount - 1);
             let result = encode_value(&value, &mut context_with(short));
             assert_eq!(exceeded_field(result), field, "{value:?}");
-            let short = with_limit(limits, field, amount - 1);
+            let short = with_limit(decoding, field, amount - 1);
             let result = decode_value(&bytes, &mut context_with(short));
             assert_eq!(exceeded_field(result), field, "{value:?}");
         }
@@ -792,6 +871,19 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
         "polynomial" | "number-field" | "field-element" => {
             polynomial_tests::random_value(name, random)
         }
+        "complex-roots"
+        | "factorization"
+        | "multivariate-factorization"
+        | "squarefree"
+        | "partial-fractions"
+        | "rational-function"
+        | "multivariate-polynomial"
+        | "multivariate-division"
+        | "roots"
+        | "real-set"
+        | "relation"
+        | "root-count"
+        | "multivariate-ring" => answer_tests::random_value(name, random),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => {
             numeric_tests::random_value(name, random)
         }

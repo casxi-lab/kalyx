@@ -10,13 +10,15 @@ use super::gcd::{
 use super::primes::AscendingPrimes;
 use super::resultant::{discriminant, subresultant_resultant};
 use super::squarefree::yun_squarefree;
+use super::{factor_univariate, multivariate_divide};
 use crate::coefficient::{
     Integers, MapResult, PrimeField, RationalReduction, Rationals, RingQuotient,
 };
-use crate::context::CancelFlag;
+use crate::context::{CancelFlag, Storage, StorageCost};
+use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::{Congruence, CrtResult, Integer, Rational};
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::{Context, ErrorKind, LimitAmount, LimitField, LimitId, Limits, Result, parse};
+use crate::{Context, Error, ErrorKind, LimitAmount, LimitField, LimitId, Limits, Result, parse};
 
 fn ctx(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -517,4 +519,55 @@ fn squarefree_format_display_respects_max_output_bytes() {
         err.exceeded().unwrap().id(),
         &LimitId::Field(LimitField::OutputBytes)
     );
+}
+
+/// Computes a result at exactly its storage cost as a value, and with one node
+/// and one byte less, which must fail with the limit of that field.
+fn assert_checks_cost<T: StorageCost + std::fmt::Debug>(
+    expected: Storage,
+    run: impl Fn(&mut Context) -> Result<T>,
+) {
+    let bounded = |nodes, bytes| {
+        let limits = Limits::new()
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes);
+        run(&mut ctx(limits))
+    };
+    let result = bounded(expected.nodes, expected.bytes).unwrap();
+    assert_eq!(StorageCost::storage(&result), expected);
+    let field = |error: Error| error.exceeded().map(|exceeded| exceeded.id().clone());
+    assert_eq!(
+        field(bounded(expected.nodes - 1, expected.bytes).unwrap_err()),
+        Some(LimitId::Field(LimitField::Nodes))
+    );
+    assert_eq!(
+        field(bounded(expected.nodes, expected.bytes - 1).unwrap_err()),
+        Some(LimitId::Field(LimitField::StorageBytes))
+    );
+}
+
+#[test]
+fn constant_factorizations_and_divisions_check_the_cost_of_their_names() {
+    let mut context = ctx(Limits::new());
+    let ring = PolynomialRing::new(Rationals, "abc", &mut context).unwrap();
+    // The number costs (1, 4) and (1, 5), and the name of the variable 3 bytes.
+    for (constant, bytes) in [("0", 7), ("1", 8)] {
+        let polynomial = poly(&ring, constant, &mut context);
+        let expected = Storage::new(1, bytes);
+        assert_checks_cost(expected, |context| {
+            yun_squarefree(&ring, &polynomial, context)
+        });
+        assert_checks_cost(expected, |context| {
+            let settled = factor_univariate(&ring, &polynomial, context)?;
+            Ok(settled.into_value().unwrap())
+        });
+    }
+    // Three names of 6 bytes, a zero quotient of (1, 4) and a zero remainder.
+    let names = ["a", "bc", "def"];
+    let ring = MultivariateRing::new(Rationals, &names, MonomialOrder::Lex, &mut context).unwrap();
+    let zero = ring.zero(&mut context).unwrap();
+    let one = ring.one(&mut context).unwrap();
+    assert_checks_cost(Storage::new(5, 14), |context| {
+        multivariate_divide(&ring, &zero, std::slice::from_ref(&one), context)
+    });
 }

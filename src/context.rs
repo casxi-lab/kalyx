@@ -31,6 +31,8 @@
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 
+mod defaults;
+mod handle;
 mod limits;
 mod observer;
 mod storage;
@@ -39,10 +41,12 @@ mod tests;
 
 use std::fmt;
 
+pub use defaults::{CancelFlag, MonotonicClock};
 pub use limits::Limits;
-pub use observer::{CancelFlag, CancelProbe, Clock, MonotonicClock};
+pub use observer::{CancelProbe, Clock};
 pub use storage::{Storage, StorageCost};
 
+use crate::error::text;
 use crate::{Error, LimitAmount, LimitExceeded, LimitField, LimitId, LimitScope, Result, Span};
 use observer::Observer;
 
@@ -562,7 +566,7 @@ impl Context {
     pub fn check_parameter(&self, name: &str, allowed: u64, value: u64) -> Result<()> {
         if value > allowed {
             let exceeded = LimitExceeded::new(
-                LimitId::Parameter(String::from(name)),
+                LimitId::Parameter(text(name)),
                 None,
                 allowed,
                 LimitAmount::Required(value),
@@ -1005,8 +1009,11 @@ enum Retained {
 }
 
 /// The error of an exceeded retained total, with its scope. The scope of a
-/// `LimitExceeded` is `Some` exactly for `Nodes` and `StorageBytes`: this is
-/// the only place that builds one with a scope, and it takes a `Retained`.
+/// `LimitExceeded` is `Some` exactly for `Nodes` and `StorageBytes`: in the
+/// request context this is the only place that builds one with a scope, and it
+/// takes a `Retained`. The algebra modules build one with a scope only for
+/// these two fields, and the session keeps the scope of the error that it
+/// rebuilds.
 fn retained_exceeded(
     measure: Retained,
     allowed: u64,
@@ -1039,14 +1046,16 @@ fn field_exceeded(
 
 // A context, a frame and a reservation cannot be cloned: each of these fails
 // to compile once its type implements `Clone`, and so `Copy`, since the
-// parameter `A` of `not_clone` can then be inferred in two ways.
-mod clone_guard {
-    pub(super) trait AmbiguousIfClone<A> {}
-    impl<T: ?Sized> AmbiguousIfClone<()> for T {}
-    impl<T: Clone> AmbiguousIfClone<u8> for T {}
-
-    pub(super) const fn not_clone<T: ?Sized + AmbiguousIfClone<A>, A>() {}
+// parameter `A` can then be inferred in two ways. The check is a constant and
+// not a function, so it leaves no function of its own to prove. The context is
+// checked in a tuple of one element, which is `Clone` exactly when its element
+// is, since the guard of `cargo xtask check` takes each `<Context as ..>::name`
+// for a construction of a context.
+trait AmbiguousIfClone<A> {
+    const CHECK: () = ();
 }
-const _: () = clone_guard::not_clone::<Context, _>();
-const _: () = clone_guard::not_clone::<Frame, _>();
-const _: () = clone_guard::not_clone::<Reserved, _>();
+impl<T: ?Sized> AmbiguousIfClone<()> for T {}
+impl<T: Clone> AmbiguousIfClone<u8> for T {}
+const _: () = <(Context,) as AmbiguousIfClone<_>>::CHECK;
+const _: () = <Frame as AmbiguousIfClone<_>>::CHECK;
+const _: () = <Reserved as AmbiguousIfClone<_>>::CHECK;

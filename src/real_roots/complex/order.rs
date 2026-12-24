@@ -420,7 +420,7 @@ fn rects_equal(ra: &ComplexRect, rb: &ComplexRect) -> bool {
 ///
 /// Uses only exact integer arithmetic (no floating-point operations) and does
 /// not construct the huge integer $\delta_{\mathrm{Re}}^{-1}$ itself.
-fn delta_re_bit_threshold(
+pub(super) fn delta_re_bit_threshold(
     prim_a: &IntegerPoly,
     prim_b: &IntegerPoly,
     first_is_real: bool,
@@ -452,23 +452,42 @@ fn delta_re_bit_threshold(
         .and_then(|v| v.checked_sub(1))
         .ok_or_else(|| internal("equal-real-part separation exponent overflow"))?;
 
-    // Tighten log2(S) using S^8 when 8 * bits(S) fits comfortably in max_integer_bits.
-    let exp_bits = if s.bits().saturating_mul(8) <= context.limits().max_integer_bits {
-        let s2 = s.multiply(&s, context)?;
-        let s4 = s2.multiply(&s2, context)?;
-        let s8 = s4.multiply(&s4, context)?;
-        let s8_bits = s8.bits();
-        e.checked_mul(s8_bits)
-            .map(|p| p.div_ceil(8))
-            .ok_or_else(|| internal("equal-real-part separation bit threshold overflow"))?
-    } else {
-        e.checked_mul(s.bits())
-            .ok_or_else(|| internal("equal-real-part separation bit threshold overflow"))?
-    };
+    let exp_bits = e
+        .checked_mul(eighth_power_bits(&s, context)?)
+        .map(|p| p.div_ceil(8))
+        .ok_or_else(|| internal("equal-real-part separation bit threshold overflow"))?;
 
     m.bits()
         .checked_add(exp_bits)
         .ok_or_else(|| internal("equal-real-part separation bit threshold overflow"))
+}
+
+/// An upper bound on the bits of $S^8$ for a positive `s`, which gives
+/// $\log_2 S$ to an eighth of a bit without building the power, so it depends on
+/// `s` alone and on no limit. It comes from the 16 leading bits of `s`, rounded
+/// up: exact for $S < 2^{16}$, otherwise at most one bit above, and never above 8
+/// times the bits of `s`.
+///
+/// Splitting `s` is linear in its bits, which the products that gave it were
+/// charged for.
+fn eighth_power_bits(s: &Integer, context: &mut Context) -> Result<u64> {
+    let overflow = || internal("equal-real-part separation bit threshold overflow");
+    let shift = s.bits().saturating_sub(16);
+    let unit = Integer::from(1_i64).shl_bits(usize::try_from(shift).map_err(|_| overflow())?);
+    let (head, rest) = s.div_rem_rounded(&unit)?;
+    let inexact = u128::from(!rest.is_zero());
+    let mut power = u128::from(head.magnitude_u64().ok_or_else(overflow)?) + inexact;
+    for _ in 0..3 {
+        context.charge(1)?;
+        // At most $2^{128}$, and that only when `s` is not exact.
+        power = power.saturating_mul(power);
+    }
+    // $S^8$ is below the power of a head that was rounded up.
+    let head_bits = u64::from(u128::BITS - (power - inexact).leading_zeros());
+    shift
+        .checked_mul(8)
+        .and_then(|low| low.checked_add(head_bits))
+        .ok_or_else(overflow)
 }
 
 /// Computes a tight strict integer upper bound $B = 1 + \lceil \max_{i < d} |a_i| / |a_d| \rceil$
