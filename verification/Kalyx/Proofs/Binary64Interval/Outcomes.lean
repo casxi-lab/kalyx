@@ -172,7 +172,8 @@ public theorem intervalDivideRefines : IntervalDivideRefines := by
         rw [hc]
         exact (spec_ok _).2 (And.intro rfl rfl)
     rintro ⟨A, B⟩ hAB
-    rw [uncurry_apply_pair, hAB.1, hAB.2]
+    simp only [uncurry_apply_pair]
+    rw [hAB.1, hAB.2]
     -- The signs of the dividend select the divisor of each endpoint.
     refine spec_bind (below A.lower) fun b2 h2 => ?_
     refine spec_bind (spec_select_lower h2 (hP A.lower B.lower) (hP A.lower B.upper))
