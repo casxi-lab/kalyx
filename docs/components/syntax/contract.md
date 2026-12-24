@@ -434,9 +434,9 @@ same work under every limits that admit it.
 | Finishing the value of a literal | the charges of the checked constructor of its kind, which walks the whole value once; none for a term and a truth value |
 | The terms, scopes, real sets, number fields, and values | the charges of the constructors of the term core, `Assumptions::with`, `evaluate_algebraic_term`, `RealSet::reals`, `RealSet::empty`, `RealSet::interval`, `RealSet::union`, `PolynomialRing::expand`, `number_field_from_polynomial`, `FieldElement::from_term`, and `Value` |
 
-All release 0.1 expressions keep their exact release 0.1 charges: `x` charges
-6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its 7
-bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
+The extensions of the grammar change no charge of a release 0.1 expression: `x`
+charges 6, `12` charges 8, `1.5` charges 9, and ` x + y ` charges 35 (8 for its
+7 bytes and end, 6 for its 3 syntax nodes, 4 for the two symbols and 17 for
 their sum). A node that its node check rejects is not charged, so `x` under
 `max_nodes` 0 charges 2, for its token and the end of the input; neither is a
 character that starts no token (including bare `!` in every mode and `:` in
@@ -1263,10 +1263,10 @@ are not implemented in `src/syntax/` yet: the public entry points of
 [programs and user functions](#programs-and-user-functions), whose grammar is
 implemented up to the syntax tree, and the assumption scopes with `&` and unary
 `!`. None of the release 0.1 or 0.2 productions, entry-point signatures, or
-canonical forms are changed; the six non-scope entry points (`parse`,
+canonical forms are changed; the extensions change neither the results nor the
+error spans nor the work charges of the six non-scope entry points (`parse`,
 `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field`, and
-`parse_field_element`) preserve their exact release 0.1 and 0.2 results, error
-spans, and work charges byte for byte.
+`parse_field_element`).
 
 ### Planned entry points
 

@@ -169,6 +169,13 @@ dispatch table (`OPERATIONS`); each is translated by `kalyx-repl` into public
   unchanged. `kalyx-repl` publishes the fallback `error` line (`Cancelled`),
   records status `1` (`REQUEST_FAILED`), clears the signal flag, and returns to
   the prompt so the user can continue the session.
+- **While a line is built.** When a request has ended in a value or a state
+  and a charge of `serialize` observes the Ctrl-C, the request has no line:
+  `kalyx-repl` writes a diagnostic to standard error, records status `1`
+  (`REQUEST_FAILED`), clears the signal flag and returns to the prompt. A
+  commit that the request made stays. When the request has ended in an error
+  instead, `kalyx-repl` writes the fallback line of that error, records status
+  `1`, clears the signal flag and returns to the prompt.
 
 ### Exit codes
 
@@ -190,7 +197,9 @@ When `repl/` lands, its test suites and repository checks must cover:
 2. **Signal cancellation and rollback.** Both idle-prompt `SIGINT` (clears
    input, exit `0`, session unchanged) and in-flight `SIGINT` (emits fallback
    `Cancelled` line, records exit `1`, leaves `Session` bindings, assumptions,
-   and version unchanged, and continues the session cleanly).
+   and version unchanged, and continues the session cleanly); and a `SIGINT`
+   that the line of a value observes (no line, records exit `1`, keeps a
+   commit, and continues the session).
 3. **Interactive syntax and dispatch completeness.** `:get`, `:vars`, `:clear`,
    `:help` (matching `kalyx::command::operations()`), `:quit`, `:exit`, unknown
    `:meta` (exit `2`), top-level `let` vs program-local `let`, missing
