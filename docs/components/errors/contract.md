@@ -21,9 +21,9 @@ under two formal targets of `verification/targets.json`. `result-states` covers
 the four of the result-state core, `settle`, `evaluation_stop`, `Cap::message`
 and `From<Error> for Halt`; [Requirements and
 statements](#requirements-and-statements) says what is proved and what is
-trusted. `context-budget-core` covers five that the request context calls,
-`Error::resource_limit`, `Error::cancelled`, `Error::deadline_exceeded`,
-`LimitExceeded::new` and `LimitExceeded::id`; the
+trusted. `context-budget-core` covers five that build and read the errors of
+the request context, `Error::resource_limit`, `Error::cancelled`,
+`Error::deadline_exceeded`, `LimitExceeded::new` and `LimitExceeded::id`; the
 [context contract](../context/contract.md#refinement-of-the-accounting-core)
 says what is proved and what is assumed. Only code of the library constructs
 request failures. The request context returns them from its charge points and
@@ -716,9 +716,9 @@ None. The four functions of the result-state core are proved at tier A3 under
 the formal target `result-states` of `verification/targets.json`; that
 `String::from` returns normally, with the text that it is given, is trusted, not
 proved, as [Requirements and statements](#requirements-and-statements) states.
-The five functions that the request context calls are proved at tier A3 under
-the formal target `context-budget-core`; that `text` and `limit_message` return
-normally is assumed there, not proved, as the
+The five functions that build and read the errors of the request context are
+proved at tier A3 under the formal target `context-budget-core`; that `text`
+and `limit_message` return normally is assumed there, not proved, as the
 [context contract](../context/contract.md#refinement-of-the-accounting-core)
 states.
 

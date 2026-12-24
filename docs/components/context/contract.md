@@ -779,7 +779,11 @@ already, and naming them adds no assumption. The extracted code calls each of
 the three in one place only, though, and the statements name all three. An edit
 of the source that removes such a call would also remove the function from the
 extraction, so that the statements would not compile and the gate could not
-judge the edit. As a start point the function stays.
+judge the edit. As a start point the function stays. The extracted
+code also calls `Observer::now`, `Error::cancelled` and `LimitExceeded::id` in
+one place only, and the statements name them. They are not start points, since
+none of the edits that `cargo xtask formal mutants` generates from the present
+code removes one of these calls.
 
 **What it assumes.** The extraction leaves four functions without a body: one
 reading of the clock, one reading of the probe, the copy of a text into a
@@ -862,16 +866,17 @@ and nothing about what it returns.
 
 The 31 accounting-core functions in `src/context.rs` have no entry here: they
 are proved at tier A3 (implementation proved) under the formal target
-`context-budget-core` ([refinement](#refinement-of-the-accounting-core)). The
-four functions that it cuts are assumptions of its statements, which are not
-proved, and have no entry either. The 13 frame-table functions are deferred to
-release 0.4 because library-model differential checking for `Vec::truncate` is
-not yet implemented in the proof gate; the two constructors `Context::new` and
-`Context::with_observers` are deferred to release 0.4 due to the dynamic trait
-object observer adapter boundary (`Box<dyn Clock>` and `Box<dyn CancelProbe>`),
-which the pinned extractor does not support; and `Context::fmt` is deferred to
-release 0.4 because it formats its fields through `DebugStruct::field`, which
-takes a `&dyn Debug`, a trait object as well.
+`context-budget-core` ([refinement](#refinement-of-the-accounting-core)). Its
+statements assume, and do not prove, that the four functions that it cuts
+return normally; these functions have no entry either. The 13 frame-table
+functions are deferred to release 0.4 because library-model differential
+checking for `Vec::truncate` is not yet implemented in the proof gate; the two
+constructors `Context::new` and `Context::with_observers` are deferred to
+release 0.4 due to the dynamic trait object observer adapter boundary
+(`Box<dyn Clock>` and `Box<dyn CancelProbe>`), which the pinned extractor does
+not support; and `Context::fmt` is deferred to release 0.4 because it formats
+its fields through `DebugStruct::field`, which takes a `&dyn Debug`, a trait
+object as well.
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |

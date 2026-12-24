@@ -58,10 +58,10 @@ skeleton](components/elimination/contract.md),
 model](components/value/contract.md), [session
 environment](components/session/contract.md), [user functions and
 programs](components/program/contract.md), [command
-entry](components/command/contract.md), co-signed with krepi). No code of
-kalyx is proved at tier A3 yet: all five A3 targets of release 0.2 are carried
-open to release 0.3 while the proof tools are not yet in place
-([formal verification](formal-verification.md#release-02-declaration)). For
+entry](components/command/contract.md), co-signed with krepi). The code of
+kalyx that is proved at tier A3 is that of the formal targets of
+`verification/targets.json`
+([formal verification](formal-verification.md#release-03-statement)). For
 later releases, the tables below are the plan and the design rules are the
 rules that their code follows when it lands. Where a rule is already enforced
 by `cargo xtask check`, the text says so.
