@@ -1309,10 +1309,11 @@ every release 0.3 mode:
   [statement blocks](#grammar-of-programs).
 - `|` is rejected, and stays reserved for future set-builder and
   pattern-alternation syntax.
-- `true` and `false` are truth values in `condition_input`, `literal_input` and
-  the values and conditions of programs, and nowhere else. `unknown` has no
-  input literal and is always an ordinary symbol. In `input`, `true` and
-  `false` remain `Term::symbol`.
+- `true` and `false` are truth values at the start of a condition, in
+  `literal_input` and in the values of programs, and nowhere else. `unknown`
+  has no input literal and is always an ordinary symbol. In `input`, `true` and
+  `false` remain `Term::symbol`, except where a condition starts, as in the
+  first argument of `piecewise`.
 
 #### Explicit non-acceptance of `r.field` and dot disambiguation
 
