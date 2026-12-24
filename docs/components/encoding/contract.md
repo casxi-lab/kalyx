@@ -83,7 +83,9 @@ and are never renumbered or reused.
     `0x00..=0xFE`, terminated by `0xFF`. Zero is encoded as the empty digit
     sequence followed by `0xFF` (`[0xFF]`). Trailing zero digits (`0x00`
     immediately before `0xFF`) are non-canonical and rejected with
-    `FaultKind::InvalidEncoding`.
+    `FaultKind::InvalidEncoding`, unless the number has more digits than its
+    bound can need ([order of the
+    checks](#receiving-checks-limits-and-error-mapping)).
   - **Signed integers:** 1 sign byte (`0x00` for non-negative, `0x01` for
     strictly negative; any byte `>= 0x02` is invalid) followed by the base-255
     magnitude. Negative zero (`[0x01, 0xFF]`) is non-canonical and rejected
@@ -1621,16 +1623,24 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     or a `map` checks the order of its key when it is read, then charges the bytes of
     the key, then reads the value. An iterator stage reads its fields and charges the
     values inside; then its state and its children are checked, then its depth, and
-    last its own cost is charged. Three fields have a bound that is checked where they
-    are read, before the values that follow them: a child index of a `Zip` and the
-    source index of a `Map` or a `Filter` that are greater than the number of stages
-    before the stage fail with `InvalidEncoding`, while any other wrong index fails
-    after the pending value or the function has been charged; and more sources of an
-    enumeration than nodes are left fail with `ResourceLimit` naming
-    `LimitField::Nodes`, since every source costs at least one. A value
-    of the [first part](#formal-specification-partition) inside is read as on its own,
-    the outermost node of a term at the level 1, and then its depth is compared with
-    the levels that `max_depth` leaves. The [conditions checked
+    last its own cost is charged. The number of the sources belongs to this state: a
+    permutation with two sources fails only after both have been read and charged. Three
+    fields have a bound that is checked where they are read, before the values that
+    follow them: a child index of a `Zip` and the source index of a `Map` or a `Filter`
+    that are greater than the number of stages before the stage fail with
+    `InvalidEncoding`, while any other wrong index fails after the pending value or the
+    function has been charged; and more sources of an enumeration than nodes are left
+    fail with `ResourceLimit` naming `LimitField::Nodes`, since every source costs at
+    least one. Whether the stages are one tree is checked when all of them have been
+    read, checked and charged, and before anything after the iterator is read: a table
+    without stages, and one with a stage that is left over because no later stage names
+    it, fail with `InvalidEncoding` only then. So two stages `Range(0, 2, 1)` that
+    nothing joins fail with `ResourceLimit` naming `LimitField::Nodes` under a
+    `max_nodes` of 8 and with `InvalidEncoding` under 9. A later `Zip`, `Map` or
+    `Filter` that passes over a stage has a wrong index, which fails as stated above. A
+    value of the [first part](#formal-specification-partition) inside is read, validated
+    and charged as on its own, the outermost node of a term at the level 1, and then its
+    depth is compared with the levels that `max_depth` leaves. The [conditions checked
     last](#values-that-the-library-can-hold) of the values inside are checked after
     every limit of the whole value: a value that the library cannot hold ends only its
     own validation, and the values after it are still read, validated and charged.
@@ -1662,6 +1672,48 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   - **Streams.** The algorithm, the key and the counter of a `random-stream` are read,
     then the number of its labels, which is compared with `max_depth`. Then its cost is
     charged, before the labels are read.
+  - **Digits of a number.** Every base-255 integer, also a count, a length and the
+    magnitude of a signed integer, is read digit by digit, and reading stops at the
+    first digit beyond those that its bound can need: as many as the bound itself has,
+    or $\lceil b / 7 \rceil$ for a bound of $b$ bits. Such a number fails like one above
+    its bound, and its spelling is not judged: with 5 nodes left, the count `05 00 FF`
+    fails with `ResourceLimit` naming `LimitField::Nodes`. Within these digits, a
+    missing terminator and a last digit `0x00` fail with `InvalidEncoding` before the
+    number is compared with its bound. A number with two bounds takes its digits from
+    the first: the order of a derivative in a [term](#term-nodes) is read as an
+    exponent, and its bits are compared afterwards. The child indices of a stage, the
+    index of a cursor, and `k` and the positions of an enumeration are bounded by the
+    value itself and not by a limit, so they give `InvalidEncoding` in both cases.
+  - **Fields and their limits.** In every kind, a field is compared with its own limit
+    as soon as it is read: before the next field is read, and before its order among
+    other fields is checked. This includes each integer of a `Range` or a `Count`, an
+    integer key of a `map`, and the counter and each label of a `random-stream`. So a
+    field above its limit fails with `ResourceLimit` also when a later field is
+    malformed. A storage cost is compared with `max_nodes` first and then with
+    `max_storage_bytes`.
+  - **Texts and names.** The length of every text and of every name on the wire is
+    compared with `max_input_bytes` (`InputBytes`) before it is compared with the bytes
+    that are left (`InvalidEncoding`), like the length of a payload. This includes a
+    text key of a `map`, the names of a function and the name and the words of a
+    command. The whole input keeps the same limit, so the bytes of a longer text are
+    always missing, and `ResourceLimit` is what is reported. The form of the bytes is
+    checked next, before anything after them is read; that a name is not a reserved one
+    is a [condition checked last](#values-that-the-library-can-hold).
+  - **Encoding a value of parts 2 and 3.** Encoding a `text`, a container, an iterator,
+    a function, a program or a `random-stream` first goes through the whole value in the
+    order of the wire and compares the integers, the texts and the names with the limits
+    of their own fields, and the number of labels of a stream with `max_depth`. A value
+    of the [first part](#formal-specification-partition) inside makes the checks of its
+    own fields at its place: a payload with a length makes its [steps 1 to
+    3](#checks-of-these-payloads), by itself and without what stands around it, and a
+    real irrational `complex-algebraic` isolates its roots. A count that decoding
+    compares with the nodes that are left is not compared by itself, since it shows in
+    the nodes of the value. Then the depth of the whole value is compared, then its
+    nodes, then its bytes, and last the length of the output. Decoding compares depth
+    and cost while it reads, so a value that exceeds two limits can name one
+    `LimitField` when it is encoded and another when its bytes are decoded: a list that
+    holds the list of $2^{64}$ fails under a `max_depth` of 1 and a `max_integer_bits`
+    of 64 with `IntegerBits` when it is encoded, and with `Depth` when it is decoded.
   - **Tags inside a value.** Where a value stands inside another one, its tag is
     checked first, as at the top: a reserved tag fails with `Unsupported` and an
     unassigned one with `InvalidEncoding`, also at a depth beyond `max_depth`. In the
@@ -1931,7 +1983,7 @@ is accounted for below without renumbering or reuse.
 | `ENC-R02` | Canonical encoder | Active | Total canonical encoder for all 53 constructible value kinds; equal canonical values produce byte-identical codes and equal codes imply equal values. |
 | `ENC-R03` | Three formats | Active (partial; snapshots deferred to 1.0) | Version byte fixed at `0x01`; disjoint 1-byte second-byte space (`0x00..=0xBF` data values, `0xC0..=0xCF` reserved slots, `0xD0..=0xDF` stored classes, `0xE0..=0xEF` envelopes/snapshots, `0xFF` reserved escape). Supersedes earlier draft bytes `16..=18` and `32`. |
 | `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. |
-| `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected with `FaultKind::InvalidEncoding`. |
+| `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected, with `FaultKind::InvalidEncoding` unless a limit is exceeded first. |
 | `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors, verified by deterministic mutation tests and counting-allocator bounds tests. |
 | `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation. Encoders and decoders use explicit stacks and open no frame, so `max_frames` bounds only [validating a value again](#receiving-checks-limits-and-error-mapping) and the isolation that finds the index of a real irrational `complex-algebraic`. |
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. |

@@ -750,14 +750,14 @@ meta def composites : List DataValue := [str "a", .list pair, .tuple pair,
 /-- The outcome when the last charge needs one unit of work more than `work`. -/
 meta def out {A : Type} (work : Nat) : EncOutcome A :=
   .contextFailure (Kalyx.Spec.Context.fieldExceeded .work work (.required (work + 1)))
--- Encoding compares the integers, the depth and the cost before the length of the output.
+-- Encoding compares integers, depth, nodes, bytes and the length of the output in this order.
 #guard
   let v := DataValue.list [num 5]
   let encode (bits depth nodes bytes output : Nat) := rejection (v.encodeChecked strict
     (v.cost strict) { big with maxIntegerBits := bits, maxDepth := depth, maxNodes := nodes,
                                maxStorageBytes := bytes, maxOutputBytes := output })
   let fields : List LimitField := [.integerBits, .depth, .nodes, .storageBytes, .outputBytes]
-  encode 3 2 2 15 10 == none && [encode 2 2 2 15 9, encode 3 1 2 15 9, encode 3 2 1 15 9,
+  encode 3 2 2 15 10 == none && [encode 2 1 1 14 9, encode 3 1 1 14 9, encode 3 2 1 14 9,
     encode 3 2 2 14 9, encode 3 2 2 15 9] == fields.map fun f => some (Rejection.resourceLimit f)
 #guard composites.all fun v =>
   let encoding : Schedule DataValue := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
@@ -794,5 +794,71 @@ meta def out {A : Type} (work : Nat) : EncOutcome A :=
       (StoredValue.decodeIn strict commands decoding s (fun _ => quietObs) (fun _ => true)
         x.encode).2]
     states.all (. == { s with work := used })
+
+/-! ## Bounds of single fields, stage trees, and the order of the encoder -/
+
+-- The length of a text or a name outside the syntax is compared before its bytes, which are
+-- missing here: a text, the names of a record, a text key, and the names of a function.
+#guard ["44", "47 01 ff", "48 01 ff 02", "4a", "4a 01 ff 66 00 01 ff",
+    "4a 01 ff 66 00 ff 02 01 ff"].all fun head =>
+  let next (length : String) :=
+    under { big with maxInputBytes := 20 } ("01 " ++ head ++ " " ++ length ++ " ff")
+  next "14" == some .invalid && next "15" == some (.resourceLimit .inputBytes)
+-- An integer of 9 bits is compared before the next field, which is wrong here: in a count, in
+-- a range, before a stage, and as a key, which in the last row is also out of order.
+#guard ["49 01 ff 02 00 00 02 ff 02", "49 01 ff 01 00 00 02 ff 02",
+    "49 01 ff 01 00 ff 00 00 02 ff 02", "49 02 ff 02 00 ff 00 00 02 ff 08",
+    "48 01 ff 01 00 00 02 ff c4", "48 02 ff 02 ff 44 ff 01 00 00 02 ff"].all fun input =>
+  let next (bits : Nat) := under { big with maxIntegerBits := bits } ("01 " ++ input)
+  next 8 == some (.resourceLimit .integerBits) && next 9 == some .invalid
+-- The counter of a stream is compared before the number of the labels is read, and a label
+-- before the next one: 2^64 - 1 is allowed, 2^64 is not, and `00 ff` follows.
+#guard ["", "ff 02 ff "].all fun head =>
+  let next (digit : String) := rejection (read (version :: 0x4D :: 0x01 :: key.map UInt8.toNat ++
+    hex (head ++ digit ++ " 08 1c 38 46 38 1c 08 01 ff 00 ff")))
+  next "00" == some .invalid && next "01" == some (.resourceLimit .integerBits)
+-- A number stops at the first digit beyond those that its bound can need. The digits `05 00`
+-- are no number, with or without an end, but they are two, and a small bound needs only one.
+#guard ["05 00 ff", "05 00"].all fun digits =>
+  let count (left : Nat) := under { big with maxNodes := left + 1 } ("01 45 " ++ digits)
+  let length (limit : Nat) := under { big with maxInputBytes := limit } ("01 44 " ++ digits)
+  let bits (limit : Nat) := under { big with maxIntegerBits := limit } ("01 17 00 " ++ digits)
+  [count 5, count 254].all (. == some (.resourceLimit .nodes)) && count 255 == some .invalid &&
+    length 254 == some (.resourceLimit .inputBytes) && length 255 == some .invalid &&
+    bits 7 == some (.resourceLimit .integerBits) && bits 8 == some .invalid
+-- Whether the stages are one tree is checked when all are charged, and before what follows the
+-- iterator is read: two ranges cost 9 nodes with it, and a reserved tag follows it in a list.
+#guard
+  let range := " 01 00 ff 00 02 ff 00 01 ff"
+  let two := " 49 02 ff" ++ range ++ range
+  let next (nodes : Nat) := under { big with maxNodes := nodes } ("01" ++ two)
+  next 8 == some (.resourceLimit .nodes) && next 9 == some .invalid &&
+    [two, " 49 ff"].all fun table => under big ("01 45 02 ff" ++ table ++ " c0") == some .invalid
+-- The number of the sources is part of a state: a permutation of two lists, which cost 16.
+#guard
+  let next (bytes : Nat) :=
+    under { big with maxStorageBytes := bytes } "01 49 01 ff 04 01 02 ff 45 ff 45 ff ff 00"
+  next 23 == some (.resourceLimit .storageBytes) && next 24 == some .invalid
+-- A value of the first part is validated, here in a frame, before its depth is compared with
+-- the levels that are left.
+#guard
+  let v := DataValue.list [.atom (alg .algebraicConstant mpSqrt2 1)]
+  over { big with maxDepth := 1, maxFrames := 0 } v .frames &&
+    over { big with maxDepth := 1 } v .depth
+-- Encoding compares all fields before the depth and the nodes, and no number of parts by
+-- itself. Decoding compares the depth and a number of parts where it reads them.
+#guard
+  let first (v : DataValue) (limits : Limits) (decoded : LimitField) : Bool :=
+    rejection (v.encodeChecked strict (v.cost strict) limits) ==
+      some (.resourceLimit .integerBits) && over limits v decoded
+  let tall := num (2 ^ 64)
+  first (.list [.list [tall]]) { big with maxDepth := 1, maxIntegerBits := 64 } .depth &&
+    first (.list (List.replicate 10 tall)) { big with maxNodes := 3, maxIntegerBits := 64 } .nodes
+-- The fields are compared in the order of the wire.
+#guard
+  let limits := wireLimits { big with maxInputBytes := 4, maxIntegerBits := 64 }
+  let first (vs : List DataValue) := (DataValue.list vs).checkFields strict limits
+  first [str "abcde", num (2 ^ 64)] == some .inputBytes &&
+    first [num (2 ^ 64), str "abcde"] == some .integerBits
 
 end Kalyx.SpecTests.Encoding.Programs
