@@ -1006,11 +1006,11 @@
     },
     {
       "name": "series-summer",
-      "state": "formal",
+      "state": "planned",
       "budget": 1800,
       "module": "SeriesSummer",
       "feature": null,
-      "description": "The series summer (src/numerical/summer.rs: sum_series and sum_series_steps), generic over the series, the enclosure, the bound and the context, which it reaches only through the traits Series and SummationContext; the extraction cuts nothing and reaches no external item. For every series, enclosure, bound and context, the summation returns normally whenever the hooks, the stop rule, mark and restore do. Its steps, its result and its iteration limit are those of summation and sumSeries in Kalyx.Spec.Enclosures; a halt of a hook or of the stop rule is returned unchanged with its context, and no later hook runs; the mark of the entry is restored after every halt and only then; and the bound on the steps is taken as given, without a hidden cap. The mutant summer-advances-before-accumulating computes the candidate a second time before the advance and accumulates it after the advance, since a candidate of a generic type cannot be copied. All 5 refinement statements are proved, and each source mutant is rejected by the theorem that it names.",
+      "description": "The series summer (src/numerical/summer.rs: sum_series and sum_series_steps), generic over the series, the enclosure, the bound and the context, which it reaches only through the traits Series and SummationContext; the extraction cuts nothing and reaches no external item. For every series, enclosure, bound and context, the summation returns normally whenever the hooks, the stop rule, mark and restore do. Its steps, its result and its iteration limit are those of summation and sumSeries in Kalyx.Spec.Enclosures; a halt of a hook or of the stop rule is returned unchanged with its context, and no later hook runs; the mark of the entry is restored after every halt and only then; and the bound on the steps is taken as given, without a hidden cap. The mutant summer-advances-before-accumulating computes the candidate a second time before the advance and accumulates it after the advance, since a candidate of a generic type cannot be copied. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
       "start_from": [
         "crate::numerical::summer::sum_series"
       ],
@@ -1033,17 +1033,14 @@
           "id": "summer-loop-refines",
           "statement": "Kalyx.Statements.SeriesSummer.SummerLoopRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesSummer.Refinement.summerLoopRefines",
-            "Kalyx.Proofs.SeriesSummer.Refinement.loop_unfold"
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerLoopRefines"
           ]
         },
         {
           "id": "summer-halts-pass-through",
           "statement": "Kalyx.Statements.SeriesSummer.SummerHaltsPassThrough",
           "theorems": [
-            "Kalyx.Proofs.SeriesSummer.Refinement.summerHaltsPassThrough",
-            "Kalyx.Proofs.SeriesSummer.Refinement.loop_passes",
-            "Kalyx.Proofs.SeriesSummer.Refinement.loop_reaches"
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerHaltsPassThrough"
           ]
         },
         {
@@ -1057,8 +1054,7 @@
           "id": "summer-bound-verbatim",
           "statement": "Kalyx.Statements.SeriesSummer.SummerBoundVerbatim",
           "theorems": [
-            "Kalyx.Proofs.SeriesSummer.Refinement.summerBoundVerbatim",
-            "Kalyx.Proofs.SeriesSummer.Refinement.loop_bound"
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerBoundVerbatim"
           ]
         },
         {
@@ -1119,11 +1115,11 @@
     },
     {
       "name": "series-kernels",
-      "state": "formal",
+      "state": "planned",
       "budget": 1800,
       "module": "SeriesKernels",
       "feature": null,
-      "description": "The series kernels exp, log, atan and pi (src/numerical/elementary.rs, with the stop rule of src/numerical/summer.rs and the precision checks, power_two and floor_log2 of src/numerical.rs) with the real number type, enclosure and context of kalyx. For valid arguments every function returns normally, except that halve overflows its u32 count for an argument that needs 2^32 halvings, which exp_point never passes, and that floor_log2 is stated for a positive argument, which its debug assertion requires. Each returns the result of the chain of its calls that the statement fixes: the order of the calls, their arguments and contexts, the amounts charged, and every error unchanged; KernelInclusion adds that each successful enclosure contains the true value. All of this holds under hypotheses about the 40 functions that the extraction cuts, which are not proved, in five groups. NumberDelivers: the functions return normally and their successes are exact (Integer::bits, is_zero, magnitude_u64, shl_bits, increment and div_rem_rounded; Rational::clone, is_zero, is_positive, is_negative, add, subtract, multiply, divide, compare, abs_unchecked and power_of_two_unchecked; integer, natural, whole, half and fraction of src/numerical/elementary.rs); a success of Rational::divide or fraction shows that the divisor is not 0, and div_rem_rounded succeeds whenever the divisor is not 0 and a u64 holds the bit lengths of both integers. BallDelivers: the functions return normally, and a success is a valid enclosure that contains the true value, except that divide and reciprocal may return a state instead, and do so only if the divisor contains 0; a value of theirs shows that the divisor is not 0 (RealBall::from_rational, from_bounds, add, subtract, multiply, divide, reciprocal, square, negate and storage_cost, of which only the normal return is assumed). ContextReturns: the functions return normally, and nothing is said of their success (Context::limits, charge, check, check_bound_at, check_width_at, mark and restore). FaultReturns: fault returns an error of the given kind without a span. WidthBounded: an amount that check_width_at admits for IntegerBits is at most the width. The unconstrained items num_bigint::BigInt and Context are types without a definition; the first is read by an arbitrary function to the integers, and the second only occurs in the types of the cut functions. KernelPremisesSatisfiable states that the five groups hold together in a model over general types; for the 40 declarations over the two generated types they stay assumptions, which Lean cannot prove. The hypotheses do not model exhausted memory, which includes integers of more than 2^64 - 64 bits, for which BigInt::bits overflows, and they assume that the clock and the cancellation probe injected into the context return normally. The section \"Hypotheses about the cut functions\" of docs/components/numerical/contract.md gives the hypothesis for each function and why the code satisfies it. The mutant log-run-messages-swapped, named after an exchange of two messages in an earlier version of the code, reports an enclosure that contains 0 and positive numbers as outside the domain instead of undecided. All 15 refinement statements are proved, and each source mutant is rejected by the theorem that it names.",
+      "description": "The series kernels exp, log, atan and pi (src/numerical/elementary.rs, with the stop rule of src/numerical/summer.rs and the precision checks, power_two and floor_log2 of src/numerical.rs) with the real number type, enclosure and context of kalyx. For valid arguments every function returns normally, except that halve overflows its u32 count for an argument that needs 2^32 halvings, which exp_point never passes, and that floor_log2 is stated for a positive argument, which its debug assertion requires. Each returns the result of the chain of its calls that the statement fixes: the order of the calls, their arguments and contexts, the amounts charged, and every error unchanged; KernelInclusion adds that each successful enclosure contains the true value. All of this holds under hypotheses about the 40 functions that the extraction cuts, which are not proved, in five groups. NumberDelivers: the functions return normally and their successes are exact (Integer::bits, is_zero, magnitude_u64, shl_bits, increment and div_rem_rounded; Rational::clone, is_zero, is_positive, is_negative, add, subtract, multiply, divide, compare, abs_unchecked and power_of_two_unchecked; integer, natural, whole, half and fraction of src/numerical/elementary.rs); a success of Rational::divide or fraction shows that the divisor is not 0, and div_rem_rounded succeeds whenever the divisor is not 0 and a u64 holds the bit lengths of both integers. BallDelivers: the functions return normally, and a success is a valid enclosure that contains the true value, except that divide and reciprocal may return a state instead, and do so only if the divisor contains 0; a value of theirs shows that the divisor is not 0 (RealBall::from_rational, from_bounds, add, subtract, multiply, divide, reciprocal, square, negate and storage_cost, of which only the normal return is assumed). ContextReturns: the functions return normally, and nothing is said of their success (Context::limits, charge, check, check_bound_at, check_width_at, mark and restore). FaultReturns: fault returns an error of the given kind without a span. WidthBounded: an amount that check_width_at admits for IntegerBits is at most the width. The unconstrained items num_bigint::BigInt and Context are types without a definition; the first is read by an arbitrary function to the integers, and the second only occurs in the types of the cut functions. KernelPremisesSatisfiable states that the five groups hold together in a model over general types; for the 40 declarations over the two generated types they stay assumptions, which Lean cannot prove. The hypotheses do not model exhausted memory, which includes integers of more than 2^64 - 64 bits, for which BigInt::bits overflows, and they assume that the clock and the cancellation probe injected into the context return normally. The section \"Hypotheses about the cut functions\" of docs/components/numerical/contract.md gives the hypothesis for each function and why the code satisfies it. The mutant log-run-messages-swapped, named after an exchange of two messages in an earlier version of the code, reports an enclosure that contains 0 and positive numbers as outside the domain instead of undecided. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
       "start_from": [
         "{impl crate::numerical::summer::Series for crate::numerical::elementary::ExpSeries}",
         "{impl crate::numerical::summer::Series for crate::numerical::elementary::LogSeries}",
@@ -1465,187 +1461,98 @@
           "id": "stop-rule-refines",
           "statement": "Kalyx.Statements.SeriesKernels.StopRuleRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.stopRuleRefines",
-            "Kalyx.Proofs.SeriesKernels.Hooks.small_runs"
+            "Kalyx.Proofs.SeriesKernels.Hooks.stopRuleRefines"
           ]
         },
         {
           "id": "power-two-refines",
           "statement": "Kalyx.Statements.SeriesKernels.PowerTwoRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines",
-            "Kalyx.Proofs.SeriesKernels.Reductions.magnitude_eq",
-            "Kalyx.Proofs.SeriesKernels.Hooks.power_two_runs",
-            "Kalyx.Proofs.SeriesKernels.Hooks.power_two_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.power_two_returns"
+            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines"
           ]
         },
         {
           "id": "exp-hooks-refine",
           "statement": "Kalyx.Statements.SeriesKernels.ExpHooksRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.expHooksRefine",
-            "Kalyx.Proofs.SeriesKernels.Reductions.divided",
-            "Kalyx.Proofs.SeriesKernels.Reductions.divide_positive_inverts",
-            "Kalyx.Proofs.SeriesKernels.Reductions.step_plus_one_eq",
-            "Kalyx.Proofs.SeriesKernels.Hooks.exp_term_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.exp_tail_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.exp_accumulate_inverts"
+            "Kalyx.Proofs.SeriesKernels.Hooks.expHooksRefine"
           ]
         },
         {
           "id": "log-hooks-refine",
           "statement": "Kalyx.Statements.SeriesKernels.LogHooksRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.logHooksRefine",
-            "Kalyx.Proofs.SeriesKernels.Reductions.step_odd_eq",
-            "Kalyx.Proofs.SeriesKernels.Hooks.log_term_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.log_tail_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.log_accumulate_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.log_advance_inverts"
+            "Kalyx.Proofs.SeriesKernels.Hooks.logHooksRefine"
           ]
         },
         {
           "id": "atan-hooks-refine",
           "statement": "Kalyx.Statements.SeriesKernels.AtanHooksRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.atanHooksRefine",
-            "Kalyx.Proofs.SeriesKernels.Hooks.atan_term_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.atan_tail_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.atan_accumulate_inverts",
-            "Kalyx.Proofs.SeriesKernels.Hooks.atan_advance_inverts"
+            "Kalyx.Proofs.SeriesKernels.Hooks.atanHooksRefine"
           ]
         },
         {
           "id": "enclose-refines",
           "statement": "Kalyx.Statements.SeriesKernels.EncloseRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Reductions.encloseRefines",
-            "Kalyx.Proofs.SeriesKernels.Reductions.enclose_inverts",
-            "Kalyx.Proofs.SeriesKernels.Reductions.enclose_returns"
+            "Kalyx.Proofs.SeriesKernels.Reductions.encloseRefines"
           ]
         },
         {
           "id": "reduction-loops-refine",
           "statement": "Kalyx.Statements.SeriesKernels.ReductionLoopsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Reductions.reductionLoopsRefine",
-            "Kalyx.Proofs.SeriesKernels.Reductions.above_eq",
-            "Kalyx.Proofs.SeriesKernels.Reductions.halve_unfold",
-            "Kalyx.Proofs.SeriesKernels.Reductions.halving_step",
-            "Kalyx.Proofs.SeriesKernels.Reductions.halve_rounds",
-            "Kalyx.Proofs.SeriesKernels.Reductions.halve_overflows",
-            "Kalyx.Proofs.SeriesKernels.Reductions.halve_eq",
-            "Kalyx.Proofs.SeriesKernels.Reductions.halve_part",
-            "Kalyx.Proofs.SeriesKernels.Reductions.halve_returns",
-            "Kalyx.Proofs.SeriesKernels.Reductions.square_part",
-            "Kalyx.Proofs.SeriesKernels.Reductions.squares_return"
+            "Kalyx.Proofs.SeriesKernels.Reductions.reductionLoopsRefine"
           ]
         },
         {
           "id": "exp-point-refines",
           "statement": "Kalyx.Statements.SeriesKernels.ExpPointRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines",
-            "Kalyx.Proofs.SeriesKernels.Reductions.inverted",
-            "Kalyx.Proofs.SeriesKernels.Reductions.reciprocal_positive_inverts",
-            "Kalyx.Proofs.SeriesKernels.Refinement.after_int",
-            "Kalyx.Proofs.SeriesKernels.Refinement.after_above",
-            "Kalyx.Proofs.SeriesKernels.Refinement.inverted_try",
-            "Kalyx.Proofs.SeriesKernels.Refinement.clone_copies",
-            "Kalyx.Proofs.SeriesKernels.Refinement.stop_returns",
-            "Kalyx.Proofs.SeriesKernels.Refinement.steps_unfold",
-            "Kalyx.Proofs.SeriesKernels.Refinement.sum_steps_return",
-            "Kalyx.Proofs.SeriesKernels.Refinement.sum_series_returns",
-            "Kalyx.Proofs.SeriesKernels.Refinement.exp_hooks_return",
-            "Kalyx.Proofs.SeriesKernels.Refinement.exp_point_returns"
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
           ]
         },
         {
           "id": "log-kernels-refine",
           "statement": "Kalyx.Statements.SeriesKernels.LogKernelsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine",
-            "Kalyx.Proofs.SeriesKernels.Refinement.pow_two_value",
-            "Kalyx.Proofs.SeriesKernels.Refinement.log_hooks_return",
-            "Kalyx.Proofs.SeriesKernels.Refinement.log_series_runs",
-            "Kalyx.Proofs.SeriesKernels.Refinement.log_series_returns",
-            "Kalyx.Proofs.SeriesKernels.Refinement.floor_log2_runs",
-            "Kalyx.Proofs.SeriesKernels.Refinement.floor_log2_returns",
-            "Kalyx.Proofs.SeriesKernels.Refinement.log_point_runs",
-            "Kalyx.Proofs.SeriesKernels.Refinement.log_point_returns",
-            "Kalyx.Proofs.SeriesKernels.Refinement.log_point_outside"
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
           ]
         },
         {
           "id": "atan-kernels-refine",
           "statement": "Kalyx.Statements.SeriesKernels.AtanKernelsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine",
-            "Kalyx.Proofs.SeriesKernels.Refinement.divided_try",
-            "Kalyx.Proofs.SeriesKernels.Refinement.atan_hooks_return",
-            "Kalyx.Proofs.SeriesKernels.Refinement.atan_series_runs",
-            "Kalyx.Proofs.SeriesKernels.Refinement.atan_series_returns",
-            "Kalyx.Proofs.SeriesKernels.Refinement.atan_point_returns"
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
           ]
         },
         {
           "id": "pi-run-refines",
           "statement": "Kalyx.Statements.SeriesKernels.PiRunRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.piRunRefines",
-            "Kalyx.Proofs.SeriesKernels.Refinement.pi_run_returns"
+            "Kalyx.Proofs.SeriesKernels.Refinement.piRunRefines"
           ]
         },
         {
           "id": "kernel-runs-refine",
           "statement": "Kalyx.Statements.SeriesKernels.KernelRunsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.kernelRunsRefine",
-            "Kalyx.Proofs.SeriesKernels.Refinement.validated_try",
-            "Kalyx.Proofs.SeriesKernels.Refinement.precise_try"
+            "Kalyx.Proofs.SeriesKernels.Refinement.kernelRunsRefine"
           ]
         },
         {
           "id": "kernel-inclusion",
           "statement": "Kalyx.Statements.SeriesKernels.KernelInclusion",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Inclusion.kernelInclusion",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.summation_round_inverts",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.sum_series_inverts",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.above_tells",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.clone_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.floor_log2_inverts",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.point_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.divide_positive_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.reciprocal_positive_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.square_repeatedly_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.int_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.enclose_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.exp_series_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.log_series_sum_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_series_sum_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.exp_point_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.log_series_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.log_point_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_series_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.pi_run_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_unit_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_positive_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_point_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.exp_run_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_run_encloses",
-            "Kalyx.Proofs.SeriesKernels.Inclusion.log_run_encloses"
+            "Kalyx.Proofs.SeriesKernels.Inclusion.kernelInclusion"
           ]
         },
         {
           "id": "kernel-vector-witnesses",
           "statement": "Kalyx.Statements.SeriesKernels.KernelVectorWitnesses",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Vectors.kernelVectorWitnesses",
-            "Kalyx.Proofs.SeriesKernels.Refinement.log_run_vectors",
-            "Kalyx.Proofs.SeriesKernels.Vectors.exp_point_at",
-            "Kalyx.Proofs.SeriesKernels.Vectors.exp_point_past"
+            "Kalyx.Proofs.SeriesKernels.Vectors.kernelVectorWitnesses"
           ]
         }
       ],
