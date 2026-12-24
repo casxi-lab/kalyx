@@ -14,8 +14,8 @@ The premises stand only in the clauses that say that a call returns. For a funct
 context that reads the clock or the probe, another clause takes no premise and says that
 every call that returns has the result and the state of the specification, so it speaks of
 a clock or a probe that does not always return as well; for `charge_at` that clause is in
-`ChargeLawsHold`. A function that only builds an error needs the premise about the texts
-only when the call fails.
+`ChargeLawsHold`. A function that reads neither the clock nor the probe, and builds an
+error only when it fails, needs the premise about the texts only for a call that fails.
 -/
 
 @[expose] public section
@@ -28,9 +28,10 @@ namespace Kalyx.Statements.ContextBudgetCore
 
 /-! ## The observer -/
 
-/-- Each method of the observer makes one reading, returns normally, and gives the answer
-and the observer with the handle after that reading; the other handle is as it was.
-`reached` compares the time with the deadline, and a time equal to it reaches it.
+/-- Under the premise about the readings, each method of the observer makes one reading,
+returns normally, and gives the answer and the observer with the handle after that
+reading; the other handle is as it was. `reached` compares the time with the deadline,
+and a time equal to it reaches it.
 
 It rejects a comparison that does not count the deadline itself as reached, and a method
 that reads twice. -/
@@ -258,12 +259,13 @@ def WorkAdmissionRefines : Prop :=
 
 /-! ## A charge -/
 
-/-- `charge` is `charge_at` without a span, and `charge_at` returns normally, for every
-context, every amount and every span, with the outcome and the state of `charge` of the
-specification for what the probe and the clock answered. It polls the probe once and
-reads the clock exactly as `clockReadings` says. Its error carries the given span, and
-the deadline, the frame table and the number of the frames entered stay as they were.
-`ChargeLawsHold` says the same of every charge that returns, without the premises.
+/-- `charge` is `charge_at` without a span. Under the premises, `charge_at` returns
+normally, for every context, every amount and every span, with the outcome and the state
+of `charge` of the specification for what the probe and the clock answered. It polls the
+probe once and reads the clock exactly as `clockReadings` says. Its error carries the
+given span, and the deadline, the frame table and the number of the frames entered stay
+as they were. `ChargeLawsHold` says the same of every charge that returns, without the
+premises.
 
 It rejects a charge that counts its work although it fails, one that reports exhausted
 work before an expiry, and one that reads the clock at another time or another number of

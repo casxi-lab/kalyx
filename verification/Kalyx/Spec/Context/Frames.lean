@@ -8,7 +8,9 @@ public import Kalyx.Spec.Context.Core
 A2 specification of the frame-table half (`context-budget-frames`) of kalyx's
 request context, anchored to `docs/components/context/contract.md` (generic
 frame accounting, which is the generic part of CTX-R06, plus CTX-R08 and the
-contract's four frame invariants and `mark`/`restore` rules).
+contract's four frame invariants and `mark`/`restore` rules). Entering a nested
+operation is no step of this model, since it opens no frame; the frames that
+the nested steps open themselves count like any other.
 
 ## Two-target boundary (`context-budget-frames`)
 

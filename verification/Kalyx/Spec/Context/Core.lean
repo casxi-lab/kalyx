@@ -60,7 +60,8 @@ The registered target adds mutants of its own to the 18 of its half.
 * The generic part of CTX-R06 (user-function frames) is the generic frame
   accounting in `Kalyx.Spec.Context.Frames`, bounded by `max_frames` with no
   hidden caps. CTX-R05 (nested calculation commands) is not carried over:
-  entering a nested operation opens no frame.
+  entering a nested operation opens no frame and does not count against
+  `max_frames`. The frames that the nested steps open themselves count.
 * CTX-R09 (iteration caps are result states) belongs to the errors and
   numerical contracts; this specification records that request context
   failures have only the three request kinds (`cancelled`,

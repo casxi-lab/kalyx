@@ -171,7 +171,8 @@ answering `true`.
 `Clock` and `Probe` are the types of the handles. The statements take the premise for
 the declared types and functions of the code. A handle there holds any implementation
 of the traits `Clock` and `CancelProbe`, those that a caller writes included, so for
-them as well the premise assumes that each call returns. -/
+them as well the premise assumes that each call returns. kalyx cannot check that of the
+implementation of a caller, so there the premise is a condition on the caller. -/
 def ReadingsReturn {Clock Probe : Type} (now : Clock -> Result (Prod U64 Clock))
     (cancelled : Probe -> Result (Prod Bool Probe)) : Prop :=
   (forall clock, exists time next, now clock = ok (time, next)) /\
