@@ -72,9 +72,10 @@ caller of `execute`, such as the command-line program, creates one context
 per request, and library code charges the context that it is given.
 Library interfaces return library types: parsing command-line options and
 choosing process exit codes belong to the program. The command entry is the
-one exception to the return type: `execute` returns an `Outcome`, which
-holds the `Result<Settled<T>>` of the request together with its versions, so
-that the versions come back with every error as well.
+one exception to the return type: `execute`, and in a session
+`Session::execute` and `Session::define`, return an `Outcome`, which holds the
+`Result<Settled<T>>` of the request together with its versions, so that the
+versions come back with every error as well.
 
 **Counterexample in the earlier implementation.**
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/command.rs:555` and
@@ -194,14 +195,26 @@ as in `limits.max_x.min(N)`, never uses one field to bound a different
 quantity, and never hard-codes the scale bound of a feature. A bound derived
 from a general field is reported with that field as
 `LimitId::Field(<field>)`; a bound that is a request parameter is reported
-with the parameter name as `LimitId::Parameter(<name>)`.
+with the parameter name as `LimitId::Parameter(<name>)`. The fixed bounds of
+the library are the exceptions that exist today. Some of them are reported as a
+`ResourceLimit` with a field, and the allowed value of the error is then the
+bound; **Fixed bounds** after
+[Table 1](../components/command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+of the command entry lists these.
 
 A bound that a machine width imposes is written as the field or parameter
-that dominates it. A bound that no field or parameter dominates is not
-reported as `ResourceLimit`: a method that gives up returns the state
-`MathState::NotApplicable`, and an unreachable counter overflow is an
-`Internal` error. So a `ResourceLimit` error can always be lifted by changing
-one named field or parameter.
+that dominates it. The caps on the primes of the modular algorithms for
+greatest common divisors and of the choice of a prime in a factorization, which
+no field dominates, are written as `max_work`, by every operation that runs one
+of them, such as `gcd`, `mgcd`, `factor`, `squarefree` and `roots`. Any other
+bound that no field or parameter dominates is not reported as `ResourceLimit`:
+a method that gives up returns the state `MathState::NotApplicable`, as the
+irreducibility check of a factor of degree 5 does when it runs out of primes,
+and an unreachable counter overflow is an `Internal` error. So a larger value of
+the named field or parameter usually lifts a `ResourceLimit` error; it does not
+lift a
+[fixed bound](../components/command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+of the library or an amount that does not fit in a `u64`.
 
 **Counterexample in the earlier implementation.**
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/context.rs:438`,
@@ -224,7 +237,10 @@ of `Limits`. Reaching it returns `Ok` with the state
 that names `IterationLimit` as the state it refines. The cap is accepted as
 given and is not checked against an unrelated limit such as a node count. The
 work of every iteration is still charged against `max_work`, and
-`ResourceLimit` names only a request limit that was actually exhausted.
+`ResourceLimit` names only a request limit that was actually exhausted, except
+for a fixed bound of the library ([convention 6](#6-no-hidden-caps)): its
+error names a field that may itself not be exhausted, with the bound as the
+allowed value.
 
 **Counterexample in the earlier implementation.**
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/nonlinear/ivp.rs:143-153`.
@@ -278,10 +294,11 @@ run different code, and deadline tests cannot inject a clock.
 ## 10. Bounded output
 
 Public display and serialization take the context. They charge every output
-byte and check cancellation at each charge point. Charging output first
-checks the request's cumulative `max_output_bytes`, then charges one work unit
-per byte. Exceeding a limit fails with `ResourceLimit` and produces no partial
-output: bytes are written only after every charge for them has succeeded.
+byte and check cancellation at each charge point. Charging output first polls
+cancellation, then the deadline, then checks the request's cumulative
+`max_output_bytes`, and last charges one work unit per byte. Exceeding a limit
+fails with `ResourceLimit` and produces no partial output: bytes are written
+only after every charge for them has succeeded.
 
 `impl Display` exists only as a debugging convenience and is never the path
 by which results reach callers. The command entry has one serialization
@@ -306,9 +323,10 @@ which no error kind applies, as for `Span::new` when `end` is less than
 `start`. There are no public `new_unchecked` or `new_raw` constructors, no
 public fields that carry an invariant, and no re-exported third-party types
 whose own interface offers such constructors. This includes errors:
-`Error::new` accepts only a `FaultKind`, so `Cancelled`, `DeadlineExceeded`
-and `ResourceLimit` are built only by the context, and the limit record of a
-`ResourceLimit` has no public constructor.
+`Error::new` accepts only a `FaultKind`, so no public constructor builds
+`Cancelled`, `DeadlineExceeded` or `ResourceLimit`; only code of the library
+builds them. The limit record of a `ResourceLimit` has no public constructor
+either.
 
 **Counterexample in the earlier implementation.**
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/lib.rs:123`.
@@ -365,8 +383,10 @@ algebraic-number or root certificates, do not derive equality; they are
 compared by a method that takes the context. Values are normalized before
 they are encoded or hashed, and equality and ordering never use pointer
 identity. `Error` does not derive equality either, since it carries message
-text: tests compare its kind, span, cause frames and exceeded limit, never
-the wording of the message.
+text, whose wording is not part of the interface: errors are compared by their
+kind, span, cause frames and exceeded limit. The contract of the
+[errors](../components/errors/contract.md#request-failures-and-faults) names
+the tests that check a message of the library against a text.
 
 **Counterexample in the earlier implementation.**
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/numerical/interval.rs:6-12`.
@@ -537,10 +557,11 @@ does not name it, and the contract of its component says so at its rule:
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;
 - in the [command entry](../components/command/contract.md#the-dispatch-table),
-  `execute`, for powers with the exponent 0, `serialize`, for the fixed
-  decimal display rounding rules (`ties-to-even` midpoint and ceiling-to-2-digits
-  radius, independent of `Precision::rounding`) of field 9 on `real-ball` and
-  `complex-ball` `answer` lines, and, as the
+  `execute` and `Session::execute`, for powers with the exponent 0,
+  `serialize`, for the fixed decimal display rounding rules (`ties-to-even`
+  midpoint and ceiling-to-2-digits radius, independent of
+  `Precision::rounding`) of field 9 on `real-ball` and `complex-ball` `answer`
+  lines and of field 10 on their `committed` lines, and, as the
   [context](../components/context/contract.md#limits) states, for the bytes
   that `max_input_bytes` bounds when a request has a nonempty operand
   table.
