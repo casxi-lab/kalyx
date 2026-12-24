@@ -358,26 +358,33 @@ fn parse_precision_display_spec(
             index,
         )
     };
-    let parts: Vec<&str> = trimmed.split(';').map(str::trim).collect();
+    // Each part without the white space around it, with its offset in the
+    // operand.
+    let mut parts = Vec::with_capacity(6);
+    let mut offset = start;
+    for part in trimmed.split(';') {
+        parts.push(trim_with_offset(part, offset));
+        offset = offset.saturating_add(part.len()).saturating_add(1);
+    }
     if parts.len() != 6 {
         return Err(syntax_err());
     }
-    let Some(bits_str) = parts[0].strip_prefix("bits:").map(str::trim) else {
+    let Some((bits_str, _)) = labelled_part(parts[0], "bits:") else {
         return Err(syntax_err());
     };
-    let Some(rounding_str) = parts[1].strip_prefix("rounding:").map(str::trim) else {
+    let Some((rounding_str, _)) = labelled_part(parts[1], "rounding:") else {
         return Err(syntax_err());
     };
-    let Some(abs_str) = parts[2].strip_prefix("abs:").map(str::trim) else {
+    let Some((abs_str, abs_offset)) = labelled_part(parts[2], "abs:") else {
         return Err(syntax_err());
     };
-    let Some(rel_str) = parts[3].strip_prefix("rel:").map(str::trim) else {
+    let Some((rel_str, rel_offset)) = labelled_part(parts[3], "rel:") else {
         return Err(syntax_err());
     };
-    let Some(guards_str) = parts[4].strip_prefix("guards:").map(str::trim) else {
+    let Some((guards_str, _)) = labelled_part(parts[4], "guards:") else {
         return Err(syntax_err());
     };
-    let Some(iters_str) = parts[5].strip_prefix("iterations:").map(str::trim) else {
+    let Some((iters_str, _)) = labelled_part(parts[5], "iterations:") else {
         return Err(syntax_err());
     };
     let Some((init_str, max_str)) = guards_str.split_once("..") else {
@@ -392,8 +399,8 @@ fn parse_precision_display_spec(
     ) else {
         return Err(syntax_err());
     };
-    let abs_tol = parse_rational_text(name, table, index, abs_str, context)?;
-    let rel_tol = parse_rational_text(name, table, index, rel_str, context)?;
+    let abs_tol = parse_shifted_rational(name, table, index, abs_str, abs_offset, context)?;
+    let rel_tol = parse_shifted_rational(name, table, index, rel_str, rel_offset, context)?;
     let p = operands::in_operand(Precision::new(bits, rounding, context), name, index)?;
     let p = operands::in_operand(p.with_tolerances(&abs_tol, &rel_tol, context), name, index)?;
     let p = operands::in_operand(
@@ -402,6 +409,22 @@ fn parse_precision_display_spec(
         index,
     )?;
     operands::in_operand(p.with_max_iterations(max_iters, context), name, index)
+}
+
+/// `text` without the white space around it, and the offset of what is left,
+/// where `offset` is that of `text`.
+fn trim_with_offset(text: &str, offset: usize) -> (&str, usize) {
+    let rest = text.trim_start();
+    let removed = text.len().saturating_sub(rest.len());
+    (rest.trim_end(), offset.saturating_add(removed))
+}
+
+/// The text after `label` in `part`, a trimmed part with its offset, without
+/// the white space around it and with its own offset, or `None` when the part
+/// does not start with `label`.
+fn labelled_part<'a>((part, offset): (&'a str, usize), label: &str) -> Option<(&'a str, usize)> {
+    let text = part.strip_prefix(label)?;
+    Some(trim_with_offset(text, offset.saturating_add(label.len())))
 }
 
 fn parse_approx_scope_operand(

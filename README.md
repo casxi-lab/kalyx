@@ -67,15 +67,19 @@ the command-line program `kalyx`:
   and frames, with cooperative deadlines and cancellation; exceeding a limit
   returns `ResourceLimit` naming the limit. Results serialize through
   `kalyx::command::serialize` as one tab-separated line per request (`value`,
-  `answer`, `state`, `error` or `error-at`), specified byte for byte in
+  `answer`, `state`, `error`, `error-at` or, for a request that commits in a
+  session, `committed`), specified byte for byte in
   [output lines](docs/semantics.md#output-lines).
 
-The command-line program `kalyx` reaches every operation of the dispatch
-table. An operation name, an optional variable and one input expression make a
+The command-line program `kalyx` runs every operation of the dispatch table
+except the four that need a session, `session-set`, `session-get`,
+`session-vars` and `session-clear`, which fail with `Unsupported` there. An
+operation name, an optional variable and one input expression make a
 request; operations that take additional operands (such as scopes, properties,
 bindings, second polynomials, multivariate ring specifications, root indices
-or interval bounds) take each by its role with the option `--operand`, as the
-library does with `Request::with_operand`.
+or interval bounds) take each by its role, with the option `--operand` or in
+the fifth field of a line in line mode, as the library does with
+`Request::with_operand`.
 
 The repository holds the Rust package `kalyx` (library and `kalyx` binary);
 the repository checks run by CI on every pull request to `main` and every push
@@ -186,11 +190,13 @@ error⇥0⇥0⇥0⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Requi
 **Line mode.** Without arguments, the program reads requests from standard
 input, one per line, and writes one line for each, in order, as soon as it
 is computed. A line holds the operation, the variable, the input and,
-optionally, the limits, separated by tabs:
+optionally, the limits and the operands by role, as `ROLE=TEXT` entries,
+separated by tabs:
 
 ```sh
 printf 'eval\tx\t2^64\nexpand\ty\t(y - 1)^3\ndiff\tx\t(x^2 + 1)^2\n' | kalyx
 printf 'expand\tx\t(x + 1)^300\tmax_exponent=256\n' | kalyx
+printf 'divrem\tx\tx^2 + 1\t-\tdivisor=x - 1\n' | kalyx
 ```
 
 ```text
@@ -198,11 +204,14 @@ value⇥0⇥0⇥0⇥18446744073709551616
 value⇥0⇥0⇥0⇥-1 + 3*y - 3*y^2 + y^3
 value⇥0⇥0⇥0⇥4*x + 4*x^3
 error⇥0⇥0⇥0⇥ResourceLimit⇥8..11⇥Field(max_exponent)⇥-⇥256⇥Required(300)⇥resource limit exceeded: max_exponent
+answer⇥0⇥0⇥0⇥divrem⇥quotient: 1 + x; remainder: 2⇥-⇥-
 ```
 
 Limits are `-` for the defaults or `field=value` settings separated by `;`,
 such as `max_work=1000000;max_depth=32`, with the field names of `Limits` and
-`work` as another name of `max_work`.
+`work` as another name of `max_work`. The entries of the fifth field are
+separated by `;`, and a `TEXT` writes a backslash, a `;`, a tab, a line feed and
+a carriage return as `\\`, `\;`, `\t`, `\n` and `\r`.
 The [command-line forms](docs/semantics.md#the-command-line-program) state
 the forms, the line format and the rules for invalid lines.
 
@@ -210,13 +219,16 @@ the forms, the line format and the rules for invalid lines.
 
 | Status | Meaning |
 | --- | --- |
-| 0 | Every request gave a value, or `--version` or `--help` was written. |
-| 1 | Some request ended with an error, written as its error line, also when its deadline passed; or its value has no line, since writing it did not fit the limits or the deadline of the request. |
+| 0 | Every request gave a value or a state, or `--version` or `--help` was written. |
+| 1 | Some request ended with an error, written as its error line, also when its deadline passed; or its value or state has no line, since writing it did not fit the limits or the deadline of the request. |
 | 2 | A usage error: arguments that the program does not accept, an operation without an operand that it requires, or a line of line mode that is not a request. Nothing is written for it on standard output. |
 | 3 | Reading standard input or writing standard output failed, for example because the reader of a pipe closed it. The program stops at once. |
 
 In line mode the status is the highest status of its lines. Diagnostics
-go to standard error, prefixed with `kalyx:`.
+go to standard error, prefixed with `kalyx:`. A line that is not a request has
+a diagnostic with the place in the whole line, as `bytes A..B`, and so has an
+error with a span in a line that has the fifth field; the result lines stay the
+same.
 
 ## Limitations
 
@@ -238,14 +250,11 @@ numerical evaluation on top of them. Its limits are:
 - **Inequality scope.** `ineq` solves univariate rational inequalities;
   transcendental atoms return `PartialWithResidual` or `Unsolved`
   `Completeness`.
-- **Sessions, REPL and operands in line mode.** The library has a session
+- **Sessions and REPL.** The library has a session
   (`kalyx::session::Session`), which binds names to the values that operations
-  return; only a name bound to an expression can stand in an operand. There is
-  no REPL, user-defined function or public value encoding yet, and the
-  command-line program answers each request independently.
-  A line has no field for operands by role, so an operation that requires one
-  runs in argument mode with `--operand`, or in the library with
-  `Request::with_operand`.
+  without a session return; only a name bound to an expression can stand in an
+  operand. There is no REPL, user-defined function or public value encoding
+  yet, and the command-line program answers each request independently.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.

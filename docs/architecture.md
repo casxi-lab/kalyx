@@ -31,8 +31,9 @@ function expressions, the crate-internal elimination skeleton, the assumption
 system, function values (including local normalization, substitution,
 differentiation and Taylor/Laurent series), real root isolation and algebraic
 numbers, real sets and univariate rational inequalities, the command entry
-with its [output lines](semantics.md#output-lines), the command-line program
-`kalyx`, the repository checks, and the [formal verification](formal-verification.md)
+with its [output lines](semantics.md#output-lines), the session environment in
+part, the command-line program `kalyx`, the repository checks, and the
+[formal verification](formal-verification.md)
 tooling with four A2 (specification-checked) specifications (coefficient fields,
 term core, univariate polynomials, and multivariate polynomials and monomial
 orders; 155 proved statements and 0 planned statements in
@@ -53,7 +54,8 @@ skeleton](components/elimination/contract.md),
 [real roots and algebraic numbers](components/real-roots/contract.md),
 [real sets](components/real-sets/contract.md),
 [binary64 scalars](components/binary64/contract.md), [value
-model](components/value/contract.md), [command
+model](components/value/contract.md), [session
+environment](components/session/contract.md), [command
 entry](components/command/contract.md), co-signed with krepi). No code of
 kalyx is proved at tier A3 yet: all five A3 targets of release 0.2 are carried
 open to release 0.3 while the proof tools are not yet in place
@@ -134,12 +136,12 @@ exceptions are listed here:
   producers now: the session environment returns
   `FaultKind::StaleEnvironment` for a request, or a call of one of its typed
   methods, that names another version of the session; the check of the
-  positions of an enumeration, which no public operation calls yet, returns
+  positions of an enumeration, which every step that moves them calls, returns
   `FaultKind::DimensionMismatch`; the value model returns
   `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
   for an unassigned wire tag, for an extension kind whose wire tag is outside
   `0x60..=0xBF` and for registering a kind that is not an extension as one,
-  and the value encoding, which no public operation calls yet either, for
+  and the value encoding, which no public operation calls yet, for
   bytes that are not canonical; the value encoding returns
   `FaultKind::VerificationFailure` for a decoded value that fails a check of
   its receiver; and the results of the numerical kernel and the answers of
@@ -167,7 +169,7 @@ exceptions are listed here:
 | Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md)) | A1 | none | the command entry, in 0.1 |
 | Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
-| Command-line program (`src/main.rs`; implemented, but for the fifth field of line mode, the whole-line spans in diagnostics and `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
+| Command-line program (`src/main.rs`; implemented, but for `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
 
 ### Later foundations
 
@@ -188,11 +190,11 @@ when each release is planned, except where the plan already fixes them.
 | Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities (implemented in `real_sets` and the command entry, [contract](components/real-sets/contract.md)), 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, evaluation target trait, numeric result types, and one precision driver (`numerical`; implemented, [contract](components/numerical/contract.md)) | 0.3 | A2 for inclusion (kernel); A1 for the evaluation framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
-| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and the first part of controlled iteration (iterators without a function as values, with their constructors, equality and display; the check of the forecast and that of the positions of an enumeration are crate-internal) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented); the rest of controlled iteration (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the list of names that `session-vars` returns (implemented in the command entry); the collection commands, 0.3 |
-| Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3, 0.3 |
+| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and controlled iteration without a function (ranges, counts, repeated values, lists, zips and enumerations as values, with their checked construction, equality, display, steps and materialization) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented); the iterators over user functions (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the list of names that `session-vars` returns (implemented in the command entry); the collection commands, 0.3 |
+| Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT and positive normalization, proved for 10 functions under the formal targets `binary64-eft` and `binary64-positive-normalization`, with the behaviour of the primitives as a premise for the EFT functions; directed/interval and double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, `digest`, crate-internal; implemented for every value kind of the library but the collections and `iterator`, which are planned, [contract](components/encoding/contract.md)) | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
-| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation returns, with `session-set`, `session-get`, `session-vars` and `session-clear`; the other operations and the session-scoped assumptions planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
+| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation without a session returns, with `session-set`, `session-get`, `session-vars` and `session-clear`; the session-scoped assumptions with `assume` and `assumptions`, and `fn` and `call`, planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
 | User functions and programs (`program`; planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
 | Dependency extraction and pure-computation cache keys (`dependencies`, `encoding`; planned, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
 | Standalone interactive REPL (`repl/Cargo.toml`; planned, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
@@ -1333,17 +1335,27 @@ the [fallback line](#the-fallback-line) and the
 [contract of the command entry](components/command/contract.md) and the
 [output lines](semantics.md#output-lines) state them: a request has an
 operand table, an answer is an `Answer`, and an error has its entry frame.
-The operations of this release read no role of the table, every answer is
-a term, and no operation adds a nested frame. The extension of the grammar,
-the start symbols by role, the roles of the planned operations and their
-nested categories are planned for release 0.2 and not implemented: the
-grammar of this release reads only values. The rules below are those that
-the parser, the command entry and the operations of release 0.2 follow; the
-[input syntax](semantics.md) and the contracts of the other components write
-out the planned parts when they land. The commands named
-here other than `eval`, `expand` and `diff` are planned commands of that
-release. An input that 0.1 accepts reads the same, and the kinds of lines
-that 0.1 writes keep their fields.
+Each operation reads the roles of its signature, and its answer is a variant
+of `Answer`; the
+[operation index](components/command/contract.md#the-dispatch-table) gives both.
+The operations `alg-at`, `rel-and`, `rel-or`, `rel-not`, `contains` and
+`field-value`, and `session-set` when it runs one of them, enter the four
+nested categories that the contract lists with
+[the fallback line](components/command/contract.md#the-fallback-line).
+The [input syntax](semantics.md#grammar) states the start symbols of the
+grammar, and among its
+[extensions of release 0.3](semantics.md#release-03-grammar-extensions-planned)
+`literal_input`, which reads the literals of the collection values and which no
+operation uses yet. The command entry itself reads the roles that hold no text
+of the grammar, such as `variables`, `property`, `monomial_order`, the `bits`
+and `rounding` of the numerical operations and the `name` of the session
+operations, and it splits a `binding` at its `=`, as its contract and the
+contracts of the components state. The rules below are those that the parser,
+the command entry and the operations of release 0.2 follow; the
+[input syntax](semantics.md) and the contracts of the components write them
+out. The commands named here are implemented and stand in the dispatch table.
+An input that 0.1 accepts reads the same, and the kinds of lines that 0.1
+writes keep their fields.
 
 ### One grammar, read by role
 
@@ -1513,11 +1525,13 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   same canonical form. Input that 0.1 rejects may give a value or another
   error: `sin(x)` fails with `Unsupported` in 0.1, and in 0.2 it is a call
   that holds a free symbol, so `eval` of it fails with `UnknownSymbol`.
-- **Notation kept free.** The grammar takes no brackets, no braces, no
-  quotes and no `:` in a value position, which stay free for the collection
-  values of 0.3 and for the notation of matrices and vectors. It has no
-  `..`, no juxtaposition, no infix keywords and no word for infinity or for
-  the empty set, such as `inf` or `empty`.
+- **Notation kept free.** Under the start symbols of 0.2, the grammar takes
+  no brackets, no braces, no quotes and no `:` in a value position. The
+  [literals](components/syntax/contract.md#collection-and-string-literals) of
+  the collection values use them since 0.3, under a start symbol of their own,
+  and elsewhere they stay free for the notation of matrices and vectors. The
+  grammar has no `..`, no juxtaposition, no infix keywords and no word for
+  infinity or for the empty set, such as `inf` or `empty`.
 - **Rules for later releases.** Five rules keep later releases within the
   same grammar:
   1. a new constant takes only a reserved name or a spelling that is an
@@ -1587,7 +1601,9 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   `max_input_bytes`; scopes on `max_storage_bytes`; and the frames that
   operations open on `max_frames`.
 - **The command-line program** of 0.2 reaches only the operations that read
-  no more than the variable and the input.
+  no more than the variable and the input. That of 0.3 gives the operands by
+  role with `--operand` in argument mode and in the fifth field of a line in
+  line mode.
 
 ### The order of the checks
 
@@ -1648,8 +1664,10 @@ failure:
 ### Answers and output lines
 
 - **The outcome.** `Outcome` stays a struct with private fields that only
-  `execute` builds; its version accessors and the signatures of `execute`
-  and `serialize` stay as they are. `result()` returns
+  `execute` and `Session::execute` build; its accessors of the three versions
+  of the request and the signatures of `execute` and `serialize` stay as they
+  are. In 0.3 it gains `committed_context_version()`, which gives the new
+  version of the session when the request committed. `result()` returns
   `&Result<Settled<Answer>>`, and `into_result()` returns the same result
   by value.
 - **Answers.** `Answer` is a `#[non_exhaustive]` enum with one variant for
@@ -1678,15 +1696,17 @@ field order and bytes of each released kind do not change; new information
 comes as a new kind of line or as a trailing field added to a value kind that
 no tagged release has written yet, and that value kind always carries the
 trailing field thereafter. An `answer` line's number of fields is fixed
-jointly by the line kind and field 5 (the value kind):
+jointly by the line kind and field 5 (the value kind), and a `committed`
+line's by the line kind and field 6 (the value kind):
 
 | Kind | Fields | Written for |
 | --- | --- | --- |
-| `value` | 5, as in 0.1: `value`, the three versions and the display of the term | an answer `Answer::Term` |
+| `value` | 5, as in 0.1: `value`, the three versions and the display of the term | an answer `Answer::Term` of a request that does not commit |
 | `state` | 5, as in 0.1: `state`, the three versions and the name of the state | a state |
 | `error` | 11, as in 0.1: `error`, the three versions, the kind, the span, the limit, the scope, the allowed value, the amount and the message | an error without a location, or whose location is the operand 0 with no nested frame |
-| `answer` | 8 for every non-term value kind other than `real-ball` and `complex-ball` unless the table of value kinds gives another number: `answer`, the three versions, KIND, TEXT, CONDITION and ASSUMPTIONS; 9 unconditionally for `real-ball` and `complex-ball`, appending field 9 (the display-only trailing decimal approximation) | an answer of every value kind other than a term |
+| `answer` | 8 for every non-term value kind other than `real-ball` and `complex-ball` unless the table of value kinds gives another number: `answer`, the three versions, KIND, TEXT, CONDITION and ASSUMPTIONS; 9 unconditionally for `real-ball` and `complex-ball`, appending field 9 (the display-only trailing decimal approximation) | an answer of every value kind other than a term, of a request that does not commit |
 | `error-at` | 12: `error-at`, fields 2 to 11 as in an `error` line, and LOCATION | every other error |
+| `committed` | 9: `committed`, the three versions of the request, the new version of the session, KIND, TEXT, CONDITION and ASSUMPTIONS; 10 unconditionally for `real-ball` and `complex-ball`, appending field 10 (the display-only trailing decimal approximation) | the answer of a request that commits in a session |
 
 - **The `answer` line.** KIND is the name of the value kind in
   [the table of value kinds](#the-table-of-value-kinds): lowercase ASCII
@@ -1784,9 +1804,10 @@ it; the name differs from that of `kalyx::context::Frame`, the token that
   change.
 - **The span.** `span()` keeps its signature and counts bytes of the text of
   the operand that the innermost frame names; with no frame, or with only
-  the entry frame of the index 0, that text is the input, as in 0.1. The
-  command-line program of 0.3, whose spans count bytes of a whole line,
-  converts them from the index and the offset.
+  the entry frame of the index 0, that text is the input, as in 0.1. Result
+  lines hold that span. Only in the diagnostics of line mode, on standard
+  error, does the command-line program of 0.3 count bytes of the whole line,
+  which it converts from the index and the offset.
 
 ### The fallback line
 
@@ -2264,10 +2285,11 @@ the contract of the command entry defines together with krepi: its
 maps them to `cancelled` and `resource_exhausted`, and the contract states
 the terminal state of a job of several requests.
 
-A value of any variant of `Answer` has a `value` line for a term and an
-[`answer` line](#answers-and-output-lines) otherwise, and an error has an
-`error` or `error-at` line; these lines are implemented across the value kinds
-of [the table of value kinds](semantics.md#value-kinds). The classes take in what later releases add: a new
+A value of any variant of `Answer` has a `committed` line when its request
+commits in a session, and otherwise a `value` line for a term and an
+[`answer` line](#answers-and-output-lines) for every other kind, and an error
+has an `error` or `error-at` line; these lines are implemented across the value
+kinds of [the table of value kinds](semantics.md#value-kinds). The classes take in what later releases add: a new
 variant of `Answer` or of `MathState`, and a new `FaultKind` of the class
 `Input` or `Internal`, fall into an existing class and leave Table 1 as it is;
 Table 1 changes only for a new request failure (a new kind of the class

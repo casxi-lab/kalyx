@@ -1,19 +1,25 @@
 //! Tests of iterators: the stages that the constructors store, their refusals,
-//! the costs and the forecasts, the equality, the display and the release of
-//! nested iterators, and the resource bounds of each. The arithmetic of
-//! enumerations is tested in `enumeration`.
+//! the costs and the forecasts, the steps and the list of the elements, the
+//! equality, the display, the depth and the release of nested iterators, and the
+//! resource bounds of each. The arithmetic of enumerations is tested in
+//! `enumeration`.
 
 use std::rc::Rc;
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::enumeration::EnumerationKind;
-use super::graph::with_work_peak;
-use super::{IteratorForecast, IteratorValue, Node, Stage, admit_stage, grow, zip_forecast};
+use super::driver::{Calls, Cursor, Poll, with_calls};
+use super::enumeration::{EnumerationKind, advance};
+use super::graph::{check_depth, with_work_peak};
+use super::{
+    IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue, Node, Stage, admit_stage, grow,
+    zip_forecast,
+};
 use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::term::Term;
+use crate::test_support::{Sequence, case};
 use crate::value::{List, Map, MapKey, Record, Text, Tuple, Value};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Result, Truth,
@@ -189,16 +195,19 @@ fn exactly(count: u64) -> IteratorForecast {
 type Construct = Box<dyn Fn(&mut Context) -> Result<IteratorValue>>;
 
 /// One input of each constructor, and a range whose forecast takes two bytes,
-/// with the stage that it stores, its forecast, the cost of the whole iterator
-/// and the work of its construction. The work is worked out by hand: one unit
-/// for the call, the nodes and the bytes of the iterator, and what the comment
-/// at the row adds.
+/// with the stage that it stores, its forecast, the cost of the whole iterator,
+/// the work of its construction and the number of its charges. The work is
+/// worked out by hand: one unit for the call, the nodes and the bytes of the
+/// iterator, and what the comment at the row adds. The charges are the units but
+/// that a product of two numbers, a copy of positions and the cost of the
+/// iterator are one charge each.
 fn inputs() -> Vec<(
     &'static str,
     Construct,
     &'static str,
     IteratorForecast,
     Storage,
+    u64,
     u64,
 )> {
     // The sources are made here, so that a request pays for its iterator only.
@@ -219,6 +228,7 @@ fn inputs() -> Vec<(
             Storage::new(5, 24 + 1 + 3 * 7),
             // A comparison, two differences, two absolute values, a quotient.
             1 + 6 + (5 + 46),
+            1 + 6 + 1,
         ),
         (
             "range(0, 256, 1)",
@@ -227,6 +237,7 @@ fn inputs() -> Vec<(
             exactly(256),
             Storage::new(5, 24 + 2 + 4 + 13 + 5),
             1 + 6 + (5 + 48),
+            1 + 6 + 1,
         ),
         (
             "counter(0, 1)",
@@ -235,6 +246,7 @@ fn inputs() -> Vec<(
             IteratorForecast::Never,
             Storage::new(4, 24 + 4 + 5),
             1 + (4 + 33),
+            1 + 1,
         ),
         (
             "repeat(list(1, 2))",
@@ -243,6 +255,7 @@ fn inputs() -> Vec<(
             IteratorForecast::Never,
             Storage::new(2 + 3, 24 + 8 + 5 + 6),
             1 + (5 + 43),
+            1 + 1,
         ),
         (
             "list(list(1, 2, 3))",
@@ -251,6 +264,7 @@ fn inputs() -> Vec<(
             exactly(3),
             Storage::new(2 + 4, 24 + 1 + 8 + 5 + 6 + 6),
             1 + (6 + 50),
+            1 + 1,
         ),
         (
             "zip(range(0, 3, 1), list(1, 2, 3))",
@@ -260,6 +274,7 @@ fn inputs() -> Vec<(
             Storage::new(2 + 4 + 5, 24 + 1 + (17 + 4 + 6 + 5) + (17 + 25)),
             // A comparison of the forecasts and a copy of the smaller one.
             1 + (1 + 1) + (11 + 99),
+            1 + 2 + 1,
         ),
         (
             "product(2 elements, 3 elements)",
@@ -271,6 +286,7 @@ fn inputs() -> Vec<(
             // read the lengths, add the costs and copy the sources; the count
             // and the first positions as in `enumeration`.
             1 + 4 * 2 + (1 + 3 + 3 + 2) + (1 + 3 + 18 + 3) + (9 + 101),
+            1 + 4 * 2 + (1 + 3 + 3 + 2) + (1 + 3 + 1 + 3) + 1,
         ),
         (
             "permutations(4 elements, 2)",
@@ -280,6 +296,7 @@ fn inputs() -> Vec<(
             Storage::new(2 + 5, 24 + 1 + 3 * 8 + 25 + 7),
             // One source in three loops, the count and the first positions.
             1 + 3 + (1 + 3 + 2) + (1 + 18 + 3) + (7 + 81),
+            1 + 3 + (1 + 3 + 2) + (1 + 1 + 3) + 1,
         ),
         (
             "combinations(5 elements, 2)",
@@ -290,13 +307,14 @@ fn inputs() -> Vec<(
             // As for the permutations, with two steps of the greatest common
             // divisor, a quotient and a product for each factor of the count.
             1 + 3 + (1 + 3 + 2 * 4) + (1 + 18 + 3) + (8 + 88),
+            1 + 3 + (1 + 3 + 2 * 4) + (1 + 1 + 3) + 1,
         ),
     ]
 }
 
 #[test]
 fn constructors_store_the_first_state_with_its_forecast_and_cost() {
-    for (label, construct, stage, forecast, storage, _) in inputs() {
+    for (label, construct, stage, forecast, storage, ..) in inputs() {
         let iterator = construct(&mut wide()).unwrap();
         assert_eq!(stored(&iterator), stage, "{label}");
         assert_eq!(iterator.forecast(), &forecast, "{label}");
@@ -493,8 +511,12 @@ fn beside<T>(run: impl Fn(&mut Context) -> Result<T>, context: &mut Context) -> 
 
 /// `run` passes with exactly the work `work` and names the limit when it has
 /// one unit less; cancelled at any of its charges, or past its deadline, it
-/// returns the error alone.
-fn needs_work<T: std::fmt::Debug>(label: &str, work: u64, run: impl Fn(&mut Context) -> Result<T>) {
+/// returns the error alone. The answer is the number of the charges.
+fn needs_work<T: std::fmt::Debug>(
+    label: &str,
+    work: u64,
+    run: impl Fn(&mut Context) -> Result<T>,
+) -> u64 {
     let readings = Arc::new(AtomicU64::new(0));
     let cancelling = |at| {
         let probe = CancelAt {
@@ -525,10 +547,11 @@ fn needs_work<T: std::fmt::Debug>(label: &str, work: u64, run: impl Fn(&mut Cont
             .with_deadline(1);
     let error = beside(&run, &mut expired).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::DeadlineExceeded, "{label}");
+    charges
 }
 
-/// `run` passes beside `HELD` with exactly the storage `storage` of its result
-/// and names the limit when it has one node or one byte less.
+/// `run` passes beside `HELD` with exactly the storage `storage`, the most that
+/// it holds at a time, and names the limit when it has one node or one byte less.
 fn needs_storage<T: std::fmt::Debug>(
     label: &str,
     storage: Storage,
@@ -550,16 +573,418 @@ fn needs_storage<T: std::fmt::Debug>(
     }
 }
 
-/// Every constructor passes with exactly the work and the storage of its row
-/// and names the limit when it has one unit less. A failure leaves the
-/// arguments as they were, so the last run stores the same stage.
+/// Every constructor, step and list of elements passes with exactly the work and
+/// the storage of its row and names the limit when it has one unit less. A
+/// failure leaves its iterator as it was: it equals one that was made apart.
 #[test]
-fn iterators_are_built_within_their_exact_bounds() {
-    for (label, construct, stage, _, storage, work) in inputs() {
-        needs_work(label, work, &construct);
+fn iterators_are_built_and_stepped_within_their_exact_bounds() {
+    for (label, construct, stage, _, storage, work, charges) in inputs() {
+        assert_eq!(needs_work(label, work, &construct), charges, "{label}");
         needs_storage(label, storage, &construct);
         assert_eq!(stored(&construct(&mut wide()).unwrap()), stage, "{label}");
     }
+    for (label, make, before, [work, charges], storage, outcome) in steps() {
+        let label = format!("{label}, step {}", before + 1);
+        let iterator = after(&make(), before);
+        let run = |c: &mut Context| step(&iterator, c);
+        assert_eq!(needs_work(&label, work, run), charges, "{label}");
+        needs_storage(&label, storage, run);
+        same_state(&label, &iterator, &after(&make(), before));
+        let advance = step(&iterator, &mut wide()).unwrap();
+        assert_eq!(shown(&advance.outcome), outcome, "{label}");
+    }
+    for (label, make, [work, charges], storage, elements) in lists() {
+        let iterator = make();
+        let run = |c: &mut Context| materialize(&iterator, c);
+        assert_eq!(needs_work(label, work, run), charges, "{label}");
+        needs_storage(label, storage, run);
+        same_state(label, &iterator, &make());
+        // Another holder of the iterator changes neither.
+        let held = iterator.clone();
+        let mut context = wide();
+        let list = materialize(&iterator, &mut context).unwrap();
+        assert_eq!(context.work_used(), work, "{label}");
+        assert_eq!(list.display(&mut context).unwrap(), elements, "{label}");
+        same_state(label, &held, &make());
+    }
+}
+
+/// An iterator that every call builds anew.
+type Make = Box<dyn Fn() -> IteratorValue>;
+
+/// A label, an iterator, the steps before, the work and the charges, the most
+/// that is held at a time, and the outcome.
+type StepBounds = (&'static str, Make, usize, [u64; 2], Storage, &'static str);
+
+/// As [`StepBounds`], for the list of all elements.
+type ListBounds = (&'static str, Make, [u64; 2], Storage, &'static str);
+
+/// The steps with exact bounds, all worked out by hand. A step is one unit, two
+/// for each stage on its path, the work of the leaf, and for each `zip` on the
+/// path its new forecast, its own cost and the pair that it completes. A stage
+/// costs (1, 16) itself, with the bytes of its forecast and its integers and
+/// positions, and is charged both numbers. A number n costs one node and its
+/// bits and four bytes: 4 for 0, 5 for 1, 6 for 2 and 3, 7 for 4 to 7, 8 for 8
+/// to 15 and 9 for 16. The charges follow the same sum with one for every copy.
+fn steps() -> Vec<StepBounds> {
+    let zips = || -> Make {
+        Box::new(|| {
+            let pairs = zip(&range(0, 2, 1), &elements(&first(3)));
+            zip(&zip(&pairs, &counter(0, 1)), &repeat(&text("é")))
+        })
+    };
+    let zips_label = "zip(zip(zip(range, list), counter), repeat)";
+    vec![
+        (
+            "range(-5, 5, 4)",
+            Box::new(|| range(-5, 5, 4)),
+            0,
+            [
+                // Before the end? -5 as a value, -1 and before the end, one
+                // element less, and the stage with -1, 5 and 4.
+                1 + 2 + 1 + ((1 + 7) + 2) + 2 + 1 + (4 + 17 + 5 + 7 + 7),
+                1 + 2 + 1 + 3 + 2 + 1 + 1,
+            ],
+            // The iterator before the step, and -5.
+            Storage::new(5 + 1, 46 + 7),
+            "-5",
+        ),
+        (
+            zips_label,
+            zips(),
+            0,
+            [
+                // The range as above, with 0, then 1, 2 and 1.
+                1 + 2 * 4
+                    + (1 + ((1 + 4) + 2) + 2 + 1 + (4 + 17 + 5 + 6 + 5))
+                    // The left side with 0 that waits, 2, beside 3.
+                    + ((1 + 1 + 1) + 18)
+                    + 2 * (1 + 18),
+                1 + 2 * 4 + (1 + 3 + 2 + 1 + 1) + (3 + 1) + 2 * (1 + 1),
+            ],
+            // The iterator (18, 184), one byte more for the 1 of the range, and 0:
+            // (1, 8), three zips (1, 17), the range (4, 17 + 15), the list
+            // (1 + 4, 17 + 25), the counter (3, 16 + 9) and the string (2, 16 + 10).
+            Storage::new(18 + 1, 184 + 1 + 4),
+            "skip",
+        ),
+        (
+            zips_label,
+            zips(),
+            1,
+            [
+                1 + 2 * 4
+                    // Reads the 1 of the list, and has one element less.
+                    + ((1 + 2 + (1 + 5)) + 1 + 18)
+                    // tuple(0, 1): two parts, the copy, and the walk of its cost.
+                    + ((2 + (3 + 17) + 3 + 1) + (1 + 1) + 18)
+                    + ((1 + 1) + 18)
+                    + (1 + 18),
+                1 + 2 * 4 + (1 + 2 + 1 + 1 + 1) + (2 + 1 + 3 + 1 + 2 + 1) + (2 + 1) + 2,
+            ],
+            // Without the 0 that waited, and with tuple(0, 1).
+            Storage::new(18 + 3, 185 + 17),
+            "skip",
+        ),
+        (
+            zips_label,
+            zips(),
+            2,
+            [
+                1 + 2 * 3
+                    // 0 as a value, 1, and the stage with 1 and 1.
+                    + (((1 + 4) + 2) + 1 + (3 + 16 + 5 + 5))
+                    // tuple(tuple(0, 1), 0): the copy of the inner tuple takes 3
+                    // steps, and the walk of the cost 3 for each tuple.
+                    + ((2 + (5 + 29) + 3 + 6 + 1) + 1 + 18)
+                    + ((1 + 1) + 18),
+                1 + 2 * 3 + (3 + 1 + 1) + (2 + 1 + 3 + 6 + 1 + 1 + 1) + (2 + 1),
+            ],
+            // One byte more for the 1 of the counter, and the nested tuple.
+            Storage::new(18 + 5, 186 + 29),
+            "skip",
+        ),
+        (
+            zips_label,
+            zips(),
+            3,
+            [
+                1 + 2 * 2
+                    + ((1 + 10) + 17)
+                    // tuple(tuple(tuple(0, 1), 0), "é"): as before, one tuple more.
+                    + ((2 + (7 + 47) + 6 + 9 + 1) + 1 + 18),
+                1 + 2 * 2 + (1 + 1) + (2 + 1 + 6 + 9 + 1 + 1 + 1),
+            ],
+            Storage::new(18 + 7, 186 + 47),
+            "tuple(tuple(tuple(0, 1), 0), \"é\")",
+        ),
+        (
+            "zip(list, zip(counter, repeat))",
+            Box::new(|| {
+                let inner = zip(&counter(0, 1), &repeat(&text("é")));
+                zip(&elements(&first(3)), &inner)
+            }),
+            2,
+            [
+                1 + 2 * 3
+                    + ((1 + 10) + 17)
+                    // tuple(0, "é") in the inner zip, whose forecast has no byte.
+                    + ((2 + (3 + 22) + 3 + 1) + 17)
+                    // tuple(1, tuple(0, "é")) in the outer one: the copy of the
+                    // inner tuple, and the walk of the cost of both.
+                    + ((2 + (5 + 35) + 3 + 6 + 1) + 1 + 18),
+                1 + 2 * 3 + (1 + 1) + (2 + 1 + 3 + 1 + 1 + 1) + (2 + 1 + 3 + 6 + 1 + 1 + 1),
+            ],
+            // The iterator without the 1 and the 0 that waited, and the outer
+            // tuple: (1, 8), two zips (1, 17) and (1, 16), the list
+            // (1 + 4, 17 + 25), the counter (3, 16 + 10) and the string
+            // (2, 16 + 10). Before the step it is (15, 144), and at the inner
+            // tuple (14, 140) beside (3, 22).
+            Storage::new(13 + 5, 135 + 35),
+            "tuple(1, tuple(0, \"é\"))",
+        ),
+        (
+            "permutations(3 elements, 3)",
+            Box::new(|| permutations(&first(3), 3)),
+            5,
+            [
+                // One source, and the empty tuple with 3, 2 and 1: two steps for
+                // the cost of each, its copy and two steps for the copy.
+                1 + 2
+                    + 1
+                    + (9 + 3 * 4 + (7 + 7 + 6) + (4 + 1))
+                    // The next positions after [2, 1, 0]: they are valid, by one
+                    // unit for each, one at the end, and 1 + 2 + 3 for those
+                    // before each; a copy; and none is free at the last place, by
+                    // 1 and 2 before the first candidate, 1 and 1 before the
+                    // second and 1 at the end, nor at the others.
+                    + (1 + (4 + 6) + (3 + 24) + ((1 + 3 + 2 + 1) + (1 + 2 + 1) + (1 + 1) + 1))
+                    // No element is left, so the forecast has no byte.
+                    + 1
+                    + (1 + 16 + 8 * 4),
+                1 + 2 + 1 + (1 + 3 * 5 + 5) + (1 + 10 + 1 + 14) + 1 + 1,
+            ],
+            // The iterator (6, 82), the tuple, and the copy of the positions.
+            Storage::new(6 + 4 + 1, 82 + 25 + 24),
+            "tuple(3, 2, 1)",
+        ),
+    ]
+}
+
+/// The lists of all elements with exact bounds. As [`steps`], without the first
+/// unit of each step, and with one unit for the call, the empty list, the copy of
+/// each element into the list and the walk of the cost of the result.
+fn lists() -> Vec<ListBounds> {
+    let list_of_lists = list_of(&[first(2), list(&[3]), list(&[])]);
+    let five = first(5);
+    vec![
+        (
+            "range(0, 16)",
+            Box::new(|| range(0, 16, 1)),
+            [
+                1 + 9
+                    // For each integer 2 + 1 + 3 + 2 + 1 beside its bytes, then
+                    // the stage: (4, 16) with 16 and 1, the byte of 15 forecasts
+                    // and the bytes of the next integer.
+                    + (16 * 9 + 113 + 16 * (20 + 9 + 5) + 15 + (113 - 4 + 9))
+                    + (16 + 113)
+                    // The end, and the walk of the result.
+                    + (2 + 1)
+                    + (17 + 1),
+                2 + 16 * (2 + 1 + 3 + 2 + 1 + 1) + 16 + 3 + 18,
+            ],
+            // The integers have 4 + 5 + 2 * 6 + 4 * 7 + 8 * 8 = 113 bytes. The
+            // list of all of them, and the iterator at its end.
+            Storage::new(17 + 5, (8 + 113) + (24 + 9 + 9 + 5)),
+            "list(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)",
+        ),
+        (
+            "list(list(1, 2), list(3), list())",
+            Box::new(move || elements(&list_of_lists)),
+            [
+                // A list of n elements is read by 1, n + 3 for its cost, its
+                // copy, n + 1 for the copy and n + 2 for the value, and copied
+                // again by its cost and n + 1.
+                1 + 9
+                    + (2 + (1 + 5 + (3 + 19) + 3 + 4) + 1 + 18 + (22 + 3))
+                    + (2 + (1 + 4 + (2 + 14) + 2 + 3) + 1 + 18 + (16 + 2))
+                    + (2 + (1 + 3 + (1 + 8) + 1 + 2) + 1 + 17 + (9 + 1))
+                    + 2
+                    + (4 + 3 + 2 + 1 + 1),
+                2 + (2 + (1 + 5 + 1 + 3 + 4) + 2 + (1 + 3))
+                    + (2 + (1 + 4 + 1 + 2 + 3) + 2 + (1 + 2))
+                    + (2 + (1 + 3 + 1 + 1 + 2) + 2 + (1 + 1))
+                    + 2
+                    + 11,
+            ],
+            // The first two lists in the result, the iterator, and the last list.
+            Storage::new(6 + 9 + 1, (8 + 19 + 14) + (24 + 1 + 49) + 8),
+            "list(list(1, 2), list(3), list())",
+        ),
+        (
+            "zip(range(0, 4), list(1, 2, 3, 4))",
+            Box::new(|| zip(&range(0, 4, 1), &elements(&first(4)))),
+            [
+                1 + 9
+                    // The left side: 4 for the path; the range as above, with 4
+                    // and 1 and three forecasts of one byte; and the zip, whose
+                    // forecast adds the element that waits.
+                    + 4 * (4 + 1 + 3 + 2 + 1 + (20 + 7 + 5))
+                    + (4 + 5 + 6 + 6)
+                    + (5 + 6 + 6 + 7)
+                    + 3
+                    + 4 * (3 + 18)
+                    // The right side: the element m, the pair (n, m) and the zip.
+                    + 4 * (4 + 1 + 2 + 1 + 1 + 17)
+                    + (5 + 6 + 6 + 7)
+                    + 3
+                    + 4 * (2 + (3 + 8) + 3 + 1)
+                    + (9 + 11 + 12 + 13)
+                    + 4 * (1 + 17)
+                    + 2 * 3
+                    // The pairs in the list, the end of the range, and the walk.
+                    + (4 * (11 + 3) + (9 + 11 + 12 + 13))
+                    + (4 + 1)
+                    + (5 + 4 * 3 + 1),
+                2 + 4 * (4 + (1 + 3 + 2 + 1 + 1) + (3 + 1))
+                    + 4 * (4 + (1 + 2 + 1 + 1 + 1) + (2 + 1 + 3 + 1) + 2 + 1)
+                    + 4 * (1 + 3)
+                    + 5
+                    + 18,
+            ],
+            // Three pairs in the list; the iterator at the end of both sides,
+            // without a byte in their forecasts and one in its own; the last pair.
+            Storage::new(
+                10 + 12 + 3,
+                (8 + 17 + 19 + 20) + (24 + 1 + (16 + 7 + 7 + 5) + (16 + 32)) + 21,
+            ),
+            "list(tuple(0, 1), tuple(1, 2), tuple(2, 3), tuple(3, 4))",
+        ),
+        (
+            "product(2 elements, 3 elements)",
+            Box::new(|| product(&[first(2), first(3)])),
+            [
+                1 + 9
+                    // The path, two sources, and the tuple of two numbers.
+                    + 6 * (2 + 2 + (9 + 2 * (2 + 1 + 2) + 4))
+                    + (10 + 11 + 11 + 11 + 12 + 12)
+                    // The next positions: no empty source, valid positions, the
+                    // copy, 1, 1, 2, 1, 1 and 3 steps, and five copies back.
+                    + (6 * (1 + 3 + 3 + 18) + 9 + 5 * 18)
+                    + 6 * (1 + (1 + 16 + 32))
+                    + 5
+                    + (6 * (11 + 3) + 67)
+                    + 2
+                    + (7 + 6 * 3 + 1),
+                2 + 6 * (2 + 1 + (1 + 2 * 5 + 4) + (1 + 3 + 3 + 1) + 2 + (1 + 3)) + 9 + 5 + 2 + 26,
+            ],
+            // Five tuples in the list, the iterator, the last tuple, and the
+            // copy of its positions.
+            Storage::new(16 + 9 + 3 + 1, (8 + 5 * 8 + 55) + 101 + 20 + 16),
+            "list(tuple(1, 1), tuple(1, 2), tuple(1, 3), tuple(2, 1), tuple(2, 2), tuple(2, 3))",
+        ),
+        (
+            "permutations(4 elements, 2)",
+            Box::new(|| permutations(&first(4), 2)),
+            [
+                1 + 9
+                    // Every number is in six tuples: 6 * (5 + 6 + 6 + 7) bytes.
+                    + 12 * (2 + 1 + (9 + 2 * (2 + 1 + 2) + 4))
+                    + 144
+                    // The next positions: 3 + 3 to find them valid, the copy, the
+                    // search, and eleven copies back. The search takes 5 units
+                    // when the next position is free, 2 more when it is the first
+                    // one, 10 with a new first position, and 7 at the end.
+                    + (12 * (1 + 6 + 18) + (6 * 5 + 2 * 7 + 3 * 10 + 7) + 11 * 18)
+                    + 12 * (1 + (1 + 16 + 24))
+                    + 11
+                    + (12 * (11 + 3) + 144)
+                    + 2
+                    + (13 + 12 * 3 + 1),
+                2 + 12 * (2 + 1 + (1 + 2 * 5 + 4) + (1 + 6 + 1) + 2 + (1 + 3)) + 81 + 11 + 2 + 50,
+            ],
+            // As for the product; the last tuple has the numbers 4 and 3.
+            Storage::new(34 + 7 + 3 + 1, (8 + 11 * 8 + 144 - 13) + 81 + 21 + 16),
+            "list(tuple(1, 2), tuple(1, 3), tuple(1, 4), tuple(2, 1), tuple(2, 3), tuple(2, 4), \
+             tuple(3, 1), tuple(3, 2), tuple(3, 4), tuple(4, 1), tuple(4, 2), tuple(4, 3))",
+        ),
+        (
+            "combinations(5 elements, 2)",
+            Box::new(move || combinations(&five, 2)),
+            [
+                1 + 9
+                    // Every number is in four tuples: 4 * (5 + 6 + 6 + 7 + 7).
+                    + 10 * (2 + 1 + (9 + 2 * (2 + 1 + 2) + 4))
+                    + 124
+                    // The search takes 2 units when the last position moves, 4
+                    // when the first one does, and 3 at the end.
+                    + (10 * (1 + 3 + 18) + (6 * 2 + 3 * 4 + 3) + 9 * 18)
+                    + 10 * (1 + (1 + 16 + 24))
+                    + 9
+                    + (10 * (11 + 3) + 124)
+                    + 2
+                    + (11 + 10 * 3 + 1),
+                2 + 10 * (2 + 1 + (1 + 2 * 5 + 4) + (1 + 3 + 1) + 2 + (1 + 3)) + 27 + 9 + 2 + 42,
+            ],
+            // The last tuple has the numbers 4 and 5.
+            Storage::new(28 + 8 + 3 + 1, (8 + 9 * 8 + 124 - 14) + 88 + 22 + 16),
+            "list(tuple(1, 2), tuple(1, 3), tuple(1, 4), tuple(1, 5), tuple(2, 3), tuple(2, 4), \
+             tuple(2, 5), tuple(3, 4), tuple(3, 5), tuple(4, 5))",
+        ),
+    ]
+}
+
+/// One step by the public operation.
+fn step(iterator: &IteratorValue, context: &mut Context) -> Result<IteratorAdvance> {
+    Ok(iterator.step(context)?.into_value().expect("a value"))
+}
+
+/// All elements by the public operation.
+fn materialize(iterator: &IteratorValue, context: &mut Context) -> Result<Value> {
+    Ok(iterator
+        .materialize(context)?
+        .into_value()
+        .expect("a value"))
+}
+
+/// `iterator` after `count` steps.
+fn after(iterator: &IteratorValue, count: usize) -> IteratorValue {
+    let mut iterator = iterator.clone();
+    for _ in 0..count {
+        iterator = step(&iterator, &mut wide()).unwrap().next;
+    }
+    iterator
+}
+
+/// `iterator` after `count` polls of one cursor, which moves the nodes that it
+/// holds alone, and the work of these.
+fn driven(iterator: &IteratorValue, count: usize) -> (IteratorValue, u64) {
+    let mut context = wide();
+    let mut cursor = Cursor::new(iterator);
+    for _ in 0..count {
+        let (next, Poll::Complete(_)) = cursor.poll(&mut context).unwrap();
+        cursor = next;
+    }
+    assert_eq!(context.retained(), Storage::ZERO);
+    (cursor.finish(), context.work_used())
+}
+
+fn shown(outcome: &IteratorStep) -> String {
+    match outcome {
+        IteratorStep::Done => "done".to_owned(),
+        IteratorStep::Skip => "skip".to_owned(),
+        IteratorStep::Yield(value) => value.display(&mut wide()).unwrap(),
+    }
+}
+
+/// Two iterators that were made apart have equal stored forms, costs and
+/// forecasts, and the costs follow the formula.
+fn same_state(label: &str, left: &IteratorValue, right: &IteratorValue) {
+    assert!(left.equals(right, &mut wide()).unwrap(), "{label}");
+    assert_eq!(left.storage(), right.storage(), "{label}");
+    assert_eq!(left.forecast(), right.forecast(), "{label}");
+    let computed = formula(&left.root).saturating_add(Storage::new(1, 8));
+    assert_eq!(left.storage(), computed, "{label}");
 }
 
 /// `iterator`, whose root nothing else holds, with its stage changed to a
@@ -600,6 +1025,1135 @@ fn permutations(source: &Value, k: usize) -> IteratorValue {
 
 fn combinations(source: &Value, k: usize) -> IteratorValue {
     IteratorValue::combinations(source, k, &mut wide()).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// Steps
+
+/// The elements of `iterator` in a list, one step after another; the list that
+/// `materialize` makes is the same.
+fn run_through(iterator: &IteratorValue) -> Value {
+    let mut items = Vec::new();
+    let mut state = iterator.clone();
+    loop {
+        assert!(items.len() < 1_000, "{}", stored_name(&state));
+        let advance = step(&state, &mut wide()).unwrap();
+        state = advance.next;
+        match advance.outcome {
+            IteratorStep::Done => break,
+            IteratorStep::Skip => {}
+            IteratorStep::Yield(value) => items.push(value),
+        }
+    }
+    let stepped = list_of(&items);
+    let whole = materialize(iterator, &mut wide()).unwrap();
+    assert!(whole.stored_eq(&stepped, &mut wide()).unwrap());
+    assert_eq!(whole.storage(), stepped.storage());
+    whole
+}
+
+fn pairs_of(pairs: &[&[i64]]) -> Value {
+    let tuple = |items: &&[i64]| {
+        let items: Vec<Value> = items.iter().map(|n| number(*n)).collect();
+        tuple_of(&items)
+    };
+    list_of(&pairs.iter().map(tuple).collect::<Vec<_>>())
+}
+
+fn same_value(label: &str, value: &Value, expected: &Value) {
+    let same = value.stored_eq(expected, &mut wide()).unwrap();
+    let shown = value.display(&mut wide()).unwrap();
+    assert!(same, "{label}: {shown}");
+}
+
+#[test]
+fn signed_big_ranges_have_exact_remaining_forecasts_and_no_sentinel_overflow() {
+    for (start, end, by, elements) in [
+        (0, 7, 3, "(0 3 6)"),
+        (5, 0, -2, "(5 3 1)"),
+        (0, 0, 1, "()"),
+        (0, 5, -1, "()"),
+        (-5, 5, 4, "(-5 -1 3)"),
+    ] {
+        assert_eq!(numbers(&run_through(&range(start, end, by))), elements);
+    }
+
+    // 6 lies past the end and has three bits, but the end is stored in its
+    // place, and no integer that is not yielded is checked.
+    let limits = |bits| roomy().with_max_integer_bits(bits);
+    let list = materialize(&range(0, 4, 3), &mut tight(limits(3))).unwrap();
+    assert_eq!(numbers(&list), "(0 3)");
+    let mut context = tight(limits(2));
+    let exact = IteratorValue::range(integer(0), integer(3), integer(1), &mut context).unwrap();
+    assert_eq!(
+        numbers(&materialize(&exact, &mut context).unwrap()),
+        "(0 1 2)"
+    );
+    assert_eq!(stored(&after(&range(0, 4, 3), 1)), "range 3 4 3");
+    assert_eq!(stored(&after(&range(0, 4, 3), 2)), "range 4 4 3");
+    assert_eq!(stored(&after(&range(5, 0, -2), 3)), "range 0 0 -2");
+
+    let large = integer(1).shl_bits(100);
+    let bounds = (large.clone().negated(), large.clone());
+    let range = IteratorValue::range(bounds.0, bounds.1, large.clone(), &mut wide()).unwrap();
+    assert_eq!(range.forecast(), &exactly(2));
+    let first = step(&range, &mut wide()).unwrap();
+    assert_eq!(shown(&first.outcome), large.clone().negated().to_string());
+    assert_eq!(first.next.forecast(), &exactly(1));
+    assert_eq!(range.forecast(), &exactly(2));
+    let second = step(&first.next, &mut wide()).unwrap();
+    assert_eq!(shown(&second.outcome), "0");
+    assert_eq!(second.next.forecast(), &exactly(0));
+    assert_eq!(
+        stored(&second.next),
+        format!("range {large} {large} {large}")
+    );
+    assert_eq!(
+        shown(&step(&second.next, &mut wide()).unwrap().outcome),
+        "done"
+    );
+
+    let zero = IteratorValue::range(integer(0), integer(1), integer(0), &mut wide());
+    let kind = zero.unwrap_err().kind();
+    assert_eq!(kind, ErrorKind::Fault(FaultKind::InvalidInterval));
+}
+
+#[test]
+fn positional_enumerations_match_independent_fixed_oracles() {
+    let triple = first(3);
+    let expected: [(IteratorValue, &[&[i64]]); 9] = [
+        (
+            product(&[list(&[0, 1]), list(&[0, 1])]),
+            &[&[0, 0], &[0, 1], &[1, 0], &[1, 1]],
+        ),
+        (
+            product(&[list(&[4, 5]), list(&[7]), list(&[1, 2])]),
+            &[&[4, 7, 1], &[4, 7, 2], &[5, 7, 1], &[5, 7, 2]],
+        ),
+        (combinations(&triple, 2), &[&[1, 2], &[1, 3], &[2, 3]]),
+        (
+            permutations(&triple, 2),
+            &[&[1, 2], &[1, 3], &[2, 1], &[2, 3], &[3, 1], &[3, 2]],
+        ),
+        // Equal elements at two positions are two choices.
+        (permutations(&list(&[1, 1]), 2), &[&[1, 1], &[1, 1]]),
+        (product(&[]), &[&[]]),
+        (combinations(&first(0), 0), &[&[]]),
+        (permutations(&first(0), 0), &[&[]]),
+        (product(&[first(0), first(1)]), &[]),
+    ];
+    for (iterator, tuples) in expected {
+        let label = stored(&iterator);
+        assert_eq!(iterator.forecast(), &exactly(tuples.len() as u64));
+        same_value(&label, &run_through(&iterator), &pairs_of(tuples));
+    }
+}
+
+#[test]
+fn huge_natural_choice_counts_are_empty_instead_of_word_conversion_errors() {
+    let source = first(1);
+    for iterator in [
+        permutations(&source, usize::MAX),
+        combinations(&source, usize::MAX),
+    ] {
+        assert_eq!(iterator.forecast(), &exactly(0));
+        assert_eq!(numbers(&run_through(&iterator)), "()");
+    }
+    let sources = vec![first(0); 40];
+    let mut context = tight(roomy().with_max_storage_bytes(100));
+    let product = IteratorValue::product(&sources, &mut context).unwrap();
+    assert_eq!(product.forecast(), &exactly(0));
+    assert_eq!(numbers(&materialize(&product, &mut context).unwrap()), "()");
+}
+
+/// The elements keep their containers, down to the keys, whichever stage yields
+/// them. The records and the maps differ in their keys only.
+#[test]
+fn elements_keep_the_containers_and_keys_that_they_hold() {
+    let one = number(1);
+    let deep = |key: &str, n| {
+        let inside = list_of(&[tuple_of(&[map_of(n, &record_of(key, &text("é")))])]);
+        record_of(key, &tuple_of(&[inside, valued(repeat(&one))]))
+    };
+    let make = || {
+        [
+            record_of("a", &one),
+            record_of("b", &one),
+            map_of(1, &one),
+            map_of(2, &one),
+            deep("a", 1),
+            deep("b", 2),
+            map_of(1, &list_of(&[deep("a", 2)])),
+            text("é"),
+        ]
+    };
+    let (items, again) = (make(), make());
+    let source = list_of(&items);
+    same_value("a list", &run_through(&elements(&source)), &list_of(&again));
+    let indexed = |n: usize| tuple_of(&[number(n as i64), again[n].clone()]);
+    let expected: Vec<Value> = (0..again.len()).map(indexed).collect();
+    let pairs = zip(&range(0, 8, 1), &elements(&source));
+    same_value("a zip", &run_through(&pairs), &list_of(&expected));
+    let choices = |k: usize| -> Vec<Value> {
+        let count = again.len().pow(k as u32);
+        let at = |n: usize| {
+            (0..k)
+                .rev()
+                .map(move |place| n / 8_usize.pow(place as u32) % 8)
+        };
+        let tuple = |n| tuple_of(&at(n).map(|i| again[i].clone()).collect::<Vec<_>>());
+        (0..count).map(tuple).collect()
+    };
+    let both = product(&[source.clone(), source.clone()]);
+    same_value("a product", &run_through(&both), &list_of(&choices(2)));
+    let single = permutations(&source, 1);
+    same_value("choices", &run_through(&single), &list_of(&choices(1)));
+    for (item, expected) in items.iter().zip(&again) {
+        let advance = step(&repeat(item), &mut wide()).unwrap();
+        let IteratorStep::Yield(value) = advance.outcome else {
+            panic!("a repeated value never ends");
+        };
+        same_value("a repeated value", &value, expected);
+        same_state("a repeated value", &advance.next, &repeat(expected));
+    }
+}
+
+#[test]
+fn zip_takes_three_steps_and_ends_with_the_input_it_consults() {
+    let steps = |iterator: &IteratorValue, count: usize| -> Vec<String> {
+        let outcome = |n| shown(&step(&after(iterator, n), &mut wide()).unwrap().outcome);
+        (0..count).map(outcome).collect()
+    };
+    let ones = zip(&elements(&list(&[1])), &elements(&list(&[7])));
+    assert_eq!(steps(&ones, 4), ["skip", "tuple(1, 7)", "done", "done"]);
+    // The first step asks the left side only, and the pair is still to come.
+    let state = after(&ones, 1);
+    assert_eq!(stored(&state), "zip [list (1) at 1] [list (7) at 0], true");
+    assert_eq!(state.forecast(), &exactly(1));
+
+    let always = repeat(&number(9));
+    let empty = range(0, 0, 1);
+    assert_eq!(steps(&zip(&empty, &always), 1), ["done"]);
+    assert_eq!(steps(&zip(&always, &empty), 2), ["skip", "done"]);
+    for pairs in [zip(&empty, &always), zip(&always, &empty)] {
+        assert_eq!(numbers(&run_through(&pairs)), "()");
+    }
+
+    // The element that waits counts to the left side: 255 are left there, and
+    // the forecast stays at 256 with its two bytes. The stage costs (1, 18), the
+    // left range (1, 17) with 1 (1, 5), 256 (1, 13) and 1 (1, 5), the right one
+    // (1, 18) with 0 (1, 4), 256 and 1, and the 0 that waits (1, 4).
+    let long = range(0, 256, 1);
+    let state = after(&zip(&long, &long), 1);
+    assert_eq!(state.forecast(), &exactly(256));
+    let sides = Storage::new(4 + 4, (17 + 23) + (18 + 22));
+    let whole = Storage::new(1 + 1 + sides.nodes + 1, 8 + 18 + sides.bytes + 4);
+    assert_eq!(state.storage(), whole);
+    assert_eq!(
+        formula(&state.root).saturating_add(Storage::new(1, 8)),
+        whole
+    );
+
+    // Two sides that are one node move apart.
+    let side = range(0, 2, 1);
+    let twice = zip(&side, &side);
+    let expected = pairs_of(&[&[0, 0], &[1, 1]]);
+    same_value("one node", &run_through(&twice), &expected);
+    assert_eq!(stored(&side), "range 0 2 1");
+}
+
+/// A step that goes on computes the cost of each node on its path once, and one
+/// that ends the iterator computes none; no other node is read.
+#[test]
+fn a_step_computes_the_cost_of_the_nodes_on_its_path_only() {
+    let pairs = zip(&elements(&first(1)), &range(0, 2, 1));
+    let nested = zip(&zip(&pairs, &counter(0, 1)), &repeat(&number(1)));
+    let calls = |iterator: &IteratorValue| {
+        let ((), calls) = with_calls(|| drop(step(iterator, &mut wide()).unwrap()));
+        (calls.nodes, calls.elements)
+    };
+    let found: Vec<_> = (0..5).map(|n| calls(&after(&nested, n))).collect();
+    assert_eq!(found, [(4, 1), (4, 0), (3, 0), (2, 0), (0, 0)]);
+}
+
+/// The last of the steps for one element completes a pair at every `zip` whose
+/// left element waits: at all of them when they nest through the right sides,
+/// and at the outermost one alone through the left sides.
+#[test]
+fn one_step_completes_a_pair_at_every_zip_whose_left_element_waits() {
+    let count = counter(0, 1);
+    for d in [1, 2, 50, 100] {
+        let (mut left, mut right) = (count.clone(), count.clone());
+        for _ in 0..d {
+            left = zip(&left, &count);
+            right = zip(&count, &right);
+        }
+        // By hand, for the call, the path, the 0 of the leaf with 2 + 5 units,
+        // the next integer, the counter (3, 16 + 5 + 5) and each zip (1, 16) on
+        // the path. The tuple around j zeros and one more costs
+        // (2j + 1, 12j + 4); its pair takes 2, that cost, 3(j - 1) for the copy of
+        // the inner one, 3j for the walk and 1, which is 20j + 5.
+        let pair = |j: u64| 2 + (2 * j + 1 + 12 * j + 4) + 3 * (j - 1) + 3 * j + 1;
+        let leaf = 7 + 1 + 29;
+        let once = 1 + 2 * 2 + leaf + 17 + pair(d);
+        let all = 1 + 2 * (d + 1) + leaf + 17 * d + (1..=d).map(pair).sum::<u64>();
+        assert_eq!((once, all), (20 * d + 64, 10 * d * d + 34 * d + 40));
+        for (iterator, work) in [(left, once), (right, all)] {
+            let last = after(&iterator, d as usize);
+            let mut context = wide();
+            let advance = step(&last, &mut context).unwrap();
+            assert!(matches!(advance.outcome, IteratorStep::Yield(_)), "{d}");
+            assert_eq!(context.work_used(), work, "{d}");
+        }
+    }
+}
+
+#[test]
+fn a_forecast_rejects_before_the_first_step() {
+    let cancelled = CancelFlag::new();
+    cancelled.cancel();
+    let expired = |limits| {
+        let probe = Box::new(CancelFlag::new());
+        Context::with_observers(limits, Box::new(Ticks(5)), probe).with_deadline(1)
+    };
+    let nodes = roomy().with_max_nodes(HELD.nodes + 5);
+    let bytes = roomy().with_max_storage_bytes(HELD.bytes + 7);
+    for (iterator, limits, field) in [
+        (range(0, 5, 1), nodes, LimitField::Nodes),
+        (range(0, 5, 1), bytes, LimitField::StorageBytes),
+        (counter(0, 1), roomy(), LimitField::Nodes),
+        (repeat(&number(1)), roomy(), LimitField::Nodes),
+        (
+            zip(&counter(0, 1), &counter(0, 1)),
+            roomy(),
+            LimitField::Nodes,
+        ),
+    ] {
+        let contexts = [
+            tight(limits),
+            Context::new(limits, cancelled.clone()),
+            expired(limits),
+        ];
+        for mut context in contexts {
+            let run = |c: &mut Context| materialize(&iterator, c);
+            let error = beside(run, &mut context).unwrap_err();
+            assert_eq!(limit_of(&error), field, "{}", stored_name(&iterator));
+            assert_eq!(context.work_used(), 0);
+        }
+    }
+}
+
+fn stored_name(iterator: &IteratorValue) -> String {
+    iterator.format_display(&mut wide()).unwrap()
+}
+
+#[test]
+fn a_counter_reports_the_integer_limit_only_at_the_step_that_needs_it() {
+    let limits = roomy().with_max_integer_bits(3);
+    for (iterator, elements) in [
+        (counter(5, 1), ["5", "6", "7"]),
+        (counter(-1, -3), ["-1", "-4", "-7"]),
+    ] {
+        let mut state = iterator;
+        for element in elements {
+            let advance = step(&state, &mut tight(limits)).unwrap();
+            assert_eq!(shown(&advance.outcome), element);
+            state = advance.next;
+        }
+        // The state holds the next integer, of four bits, and the step that would
+        // yield it fails and changes nothing.
+        let before = stored(&state);
+        for _ in 0..2 {
+            let mut context = tight(limits);
+            let error = beside(|c| step(&state, c), &mut context).unwrap_err();
+            assert_eq!(limit_of(&error), LimitField::IntegerBits);
+            assert_eq!(stored(&state), before);
+        }
+        assert!(step(&state, &mut wide()).is_ok());
+    }
+}
+
+/// A finished iterator keeps what it goes through, and so does one cursor that
+/// is polled again: neither changes any more.
+#[test]
+fn finished_iterators_stay_finished_and_keep_their_stage() {
+    let short = || range(0, 1, 1);
+    let long = || range(0, 2, 1);
+    let one_or_two = || product(&[first(1), first(2)]);
+    type Make<'a> = &'a dyn Fn() -> IteratorValue;
+    let cases: [(Make, usize, &str); 12] = [
+        (&long, 2, "range 2 2 1"),
+        (&|| range(1, 0, 1), 0, "range 1 0 1"),
+        (&|| elements(&first(2)), 2, "list (1 2) at 2"),
+        (&|| elements(&first(0)), 0, "list () at 0"),
+        (
+            &one_or_two,
+            2,
+            "product [(1) (1 2)] [1, 2], 0 at [0, 1], true",
+        ),
+        (&|| product(&[]), 1, "product [] [], 0 at [], true"),
+        (
+            &|| permutations(&first(2), 2),
+            2,
+            "permutation [(1 2)] [2], 2 at [1, 0], true",
+        ),
+        (
+            &|| combinations(&first(3), 2),
+            3,
+            "combination [(1 2 3)] [3], 2 at [1, 2], true",
+        ),
+        (
+            &|| zip(&short(), &long()),
+            2,
+            "zip [range 1 1 1] [range 1 2 1], false",
+        ),
+        // The left side has one element more, which waits for good.
+        (
+            &|| zip(&long(), &short()),
+            3,
+            "zip [range 2 2 1] [range 1 1 1], true",
+        ),
+        (
+            &|| zip(&zip(&long(), &short()), &counter(0, 1)),
+            4,
+            "zip [zip [range 2 2 1] [range 1 1 1], true] [count 1 1], false",
+        ),
+        (
+            &|| zip(&counter(0, 1), &zip(&long(), &short())),
+            5,
+            "zip [count 2 1] [zip [range 2 2 1] [range 1 1 1], true], true",
+        ),
+    ];
+    for (make, count, state) in cases {
+        let last = after(&make(), count);
+        assert_eq!(stored(&last), state);
+        assert_eq!(last.forecast(), &exactly(0), "{state}");
+        let done = step(&last, &mut wide()).unwrap();
+        assert_eq!(shown(&done.outcome), "done", "{state}");
+        // The step holds the iterator, although it changes nothing.
+        needs_storage(state, last.storage(), |c| step(&last, c));
+        for finished in [
+            done.next,
+            after(&make(), count + 2),
+            driven(&make(), count).0,
+            driven(&make(), count + 1).0,
+            driven(&make(), count + 2).0,
+        ] {
+            assert_eq!(stored(&finished), state);
+            same_state(state, &finished, &last);
+        }
+    }
+}
+
+/// A step works on the nodes in place when nothing else holds them, and the
+/// work is the same.
+#[test]
+fn the_work_of_a_step_does_not_depend_on_other_holders() {
+    let tuples = || permutations(&first(3), 2);
+    let cases: [(&dyn Fn() -> IteratorValue, usize); 7] = [
+        (&|| range(-5, 5, 4), 4),
+        (&|| counter(0, 7), 9),
+        (&|| repeat(&text("é")), 3),
+        (&|| elements(&first(3)), 4),
+        (&tuples, 7),
+        (&|| product(&[first(2), first(2)]), 5),
+        (&|| zip(&zip(&tuples(), &counter(0, 1)), &tuples()), 26),
+    ];
+    for (make, count) in cases {
+        let mut work = 0;
+        for n in 0..count {
+            let mut context = wide();
+            step(&after(&make(), n), &mut context).unwrap();
+            // The unit of the call is not one of the cursor.
+            work += context.work_used() - 1;
+        }
+        let (state, alone) = driven(&make(), count);
+        let label = stored_name(&state);
+        assert_eq!(alone, work, "{label}");
+        same_state(&label, &state, &after(&make(), count));
+    }
+}
+
+#[test]
+fn cancellation_deadline_and_stricter_receiving_limits_cover_retained_inputs() {
+    let iterator = range(0, 2, 1);
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let mut context = Context::new(roomy(), flag);
+    let error = step(&iterator, &mut context).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Cancelled);
+    assert_eq!(context.work_used(), 0);
+    let probe = Box::new(CancelFlag::new());
+    let mut context = Context::with_observers(roomy(), Box::new(Ticks(5)), probe).with_deadline(1);
+    let error = step(&iterator, &mut context).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::DeadlineExceeded);
+    assert_eq!(context.work_used(), 0);
+    same_state("no step", &iterator, &range(0, 2, 1));
+
+    // The receiver allows one bit: the step that yields 0 passes, although the
+    // iterator holds 3 and 4, and the step that yields 3 fails.
+    let retained = range(0, 4, 3);
+    let limits = roomy().with_max_integer_bits(1);
+    let first = step(&retained, &mut tight(limits)).unwrap();
+    assert_eq!(shown(&first.outcome), "0");
+    for error in [
+        step(&first.next, &mut tight(limits)).unwrap_err(),
+        materialize(&retained, &mut tight(limits)).unwrap_err(),
+    ] {
+        assert_eq!(limit_of(&error), LimitField::IntegerBits);
+    }
+    same_state("stricter bits", &first.next, &after(&range(0, 4, 3), 1));
+
+    let readings = Arc::new(AtomicU64::new(0));
+    let probe = Box::new(CancelAt { readings, at: 5 });
+    let mut context = Context::with_observers(roomy(), Box::new(Ticks(0)), probe);
+    let error = beside(|c| materialize(&iterator, c), &mut context).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Cancelled);
+    assert!(context.work_used() > 0);
+    same_state("cancelled", &iterator, &range(0, 2, 1));
+}
+
+#[test]
+fn accumulator_admission_includes_the_live_cursor_before_append() {
+    let iterator = elements(&first(2));
+    let cursor = iterator.storage();
+    assert_eq!(cursor, Storage::new(5, 24 + 1 + 19));
+    // The list with the first element, and with both.
+    let (one, two) = (Storage::new(2, 8 + 5), Storage::new(3, 8 + 5 + 6));
+    let refused = |nodes, bytes| {
+        let limits = roomy().with_max_nodes(nodes).with_max_storage_bytes(bytes);
+        let error = materialize(&iterator, &mut tight(limits)).unwrap_err();
+        limit_of(&error)
+    };
+    // The cursor fits beside the first list, and each list fits by itself; the
+    // cursor and the second list do not fit together.
+    let nodes = cursor.nodes + one.nodes;
+    let bytes = cursor.bytes + two.bytes;
+    assert!(two.nodes <= nodes);
+    assert_eq!(refused(nodes, bytes), LimitField::Nodes);
+    assert_eq!(refused(nodes + 1, bytes - 1), LimitField::StorageBytes);
+    let limits = roomy()
+        .with_max_nodes(nodes + 1)
+        .with_max_storage_bytes(bytes);
+    let list = materialize(&iterator, &mut tight(limits)).unwrap();
+    assert_eq!(numbers(&list), "(1 2)");
+    same_state("refused", &iterator, &elements(&first(2)));
+
+    // The empty list counts from the first step on: beside the cursor alone, and
+    // beside one that holds a byte more than after its only element.
+    for (count, storage) in [
+        (0, Storage::new(1 + 3, 8 + 24 + 8)),
+        (1, Storage::new(1 + 4 + 1, 8 + (24 + 1 + 13) + 5)),
+    ] {
+        let iterator = elements(&first(count));
+        needs_storage("a short list", storage, |c| materialize(&iterator, c));
+    }
+}
+
+/// A value that does not fit is refused before its copy is charged: the work is
+/// that of the call, of the way to the leaf and of reading what is refused.
+#[test]
+fn values_beyond_a_limit_are_refused_before_their_charge() {
+    let nodes = |nodes| roomy().with_max_nodes(nodes);
+    let choices = permutations(&first(3), 3);
+    for (iterator, limits, field, work) in [
+        (
+            counter(4, 1),
+            roomy().with_max_integer_bits(2),
+            LimitField::IntegerBits,
+            2,
+        ),
+        (counter(0, 1), nodes(4), LimitField::Nodes, 2),
+        (repeat(&number(1)), nodes(3), LimitField::Nodes, 2),
+        // The access of the element and two steps for its cost.
+        (elements(&first(1)), nodes(4), LimitField::Nodes, 2 + 3),
+        // One source; then the empty tuple with its (1, 8), and two steps for the
+        // cost of the first element, which fits by itself and not in the tuple.
+        (choices.clone(), nodes(6), LimitField::Nodes, 2 + 1),
+        (choices, nodes(7), LimitField::Nodes, 2 + 1 + 9 + 2),
+    ] {
+        let mut context = tight(limits);
+        let error = step(&iterator, &mut context).unwrap_err();
+        assert_eq!(limit_of(&error), field, "{}", stored_name(&iterator));
+        assert_eq!(context.work_used(), work, "{}", stored_name(&iterator));
+        assert_eq!(context.retained(), Storage::ZERO);
+    }
+}
+
+#[test]
+fn existing_iterator_measurement_does_not_recount_frames_but_copy_reserves_pending() {
+    let limits = roomy().with_max_nodes(100);
+    let iterator = range(0, 2, 1);
+    let framed = || {
+        let mut context = tight(limits);
+        let frame = context.enter_frame().unwrap();
+        context.set_frame_cost(&frame, Storage::new(96, 0)).unwrap();
+        context
+    };
+    let reserved = || {
+        let mut context = tight(limits);
+        let _ = context.reserve(Storage::new(96, 8)).unwrap();
+        context
+    };
+    for (mut context, frames) in [(framed(), 1), (reserved(), 0)] {
+        let (work, retained) = (context.work_used(), context.retained());
+        assert_eq!(iterator.storage(), Storage::new(5, 40));
+        assert_eq!(iterator.forecast(), &exactly(2));
+        assert_eq!(context.work_used(), work);
+        for error in [
+            step(&iterator, &mut context).unwrap_err(),
+            materialize(&iterator, &mut context).unwrap_err(),
+        ] {
+            assert_eq!(limit_of(&error), LimitField::Nodes);
+            assert_eq!(context.retained(), retained);
+            assert_eq!(context.open_frames(), frames);
+        }
+    }
+    // The step needs (6, 45): the iterator after it, whose next integer has one
+    // bit more, and the integer that it yields.
+    let mut context = tight(limits.with_max_nodes(96 + 6));
+    let _ = context.reserve(Storage::new(96, 8)).unwrap();
+    let advance = step(&iterator, &mut context).unwrap();
+    assert_eq!(shown(&advance.outcome), "0");
+    assert_eq!(advance.next.storage(), Storage::new(5, 41));
+    let run = |c: &mut Context| step(&iterator, c);
+    needs_storage("a range", Storage::new(6, 45), run);
+}
+
+/// The limits stop the collection also when the work has none, element by
+/// element: the forecast passes, since it counts one node for each of the 16
+/// pairs. A string of 40 bytes costs (1, 48), so the iterator costs
+/// `(12, 24 + 1 + 32 + 2 * 200)`, and the list with n pairs `(1 + 3n, 8 + 104n)`.
+#[test]
+fn storage_limits_hold_without_a_work_limit() {
+    let source = list_of(&vec![text(&"0123456789".repeat(4)); 4]);
+    let pairs = product(&[source.clone(), source]);
+    assert_eq!(pairs.storage(), Storage::new(12, 457));
+    for (nodes, bytes, field) in [
+        (40, 1_000_000, LimitField::Nodes),
+        (1_000, 1_000, LimitField::StorageBytes),
+    ] {
+        let limits = Limits::new()
+            .with_max_work(u64::MAX)
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes);
+        let mut context = tight(limits);
+        pairs.preflight(&context).unwrap();
+        let error = materialize(&pairs, &mut context).unwrap_err();
+        assert_eq!(limit_of(&error), field);
+        assert!(context.work_used() > 0);
+        assert_eq!(context.retained(), Storage::ZERO);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Growth
+
+/// `larger` is at most two and a half times `smaller`.
+fn grows_with_the_steps(smaller: u64, larger: u64) {
+    assert!(2 * larger <= 5 * smaller, "{smaller}, {larger}");
+}
+
+fn truths(length: usize) -> Value {
+    list_of(&vec![truth(true); length])
+}
+
+#[test]
+fn doubling_a_list_multiplies_the_cost_calls_of_its_materialization_by_at_most_two_and_a_half() {
+    let [smaller, larger] = [1_024, 2_048].map(|length| {
+        let iterator = elements(&truths(length));
+        let mut context = wide();
+        let (list, calls) = with_calls(|| materialize(&iterator, &mut context).unwrap());
+        assert_eq!(list.as_list().unwrap().len(), length);
+        // One cost of a node and one element for each step but the last.
+        let (nodes, elements) = (length as u64, length as u64);
+        assert_eq!(calls, Calls { nodes, elements });
+        (calls, context.work_used())
+    });
+    grows_with_the_steps(smaller.0.nodes, larger.0.nodes);
+    grows_with_the_steps(smaller.0.elements, larger.0.elements);
+    grows_with_the_steps(smaller.1, larger.1);
+}
+
+#[test]
+fn doubling_the_steps_multiplies_the_cost_calls_by_at_most_two_and_a_half() {
+    let [smaller, larger] = [1_024, 2_048].map(|steps| {
+        let mut iterator = elements(&truths(2 * steps));
+        let mut context = wide();
+        let ((), calls) = with_calls(|| {
+            for _ in 0..steps {
+                iterator = step(&iterator, &mut context).unwrap().next;
+            }
+        });
+        let (nodes, elements) = (steps as u64, steps as u64);
+        assert_eq!(calls, Calls { nodes, elements });
+        (calls, context.work_used())
+    });
+    grows_with_the_steps(smaller.0.nodes, larger.0.nodes);
+    grows_with_the_steps(smaller.0.elements, larger.0.elements);
+    grows_with_the_steps(smaller.1, larger.1);
+
+    // The work of a step does not depend on the length of the list: the call, the
+    // path, the element with its copy (1, 1), one element less, and the stage
+    // (1, 16) with a forecast of two bytes.
+    for length in [1_025, 2_047] {
+        let mut context = wide();
+        step(&elements(&truths(length)), &mut context).unwrap();
+        let work = 1 + 2 + (1 + 2 + (1 + 1)) + 1 + (1 + 16 + 2);
+        assert_eq!(context.work_used(), work, "{length}");
+    }
+}
+
+/// The charges of the worst move of `k` positions below `n`: all but the first
+/// have no next value, so each place is searched, and then the first one moves
+/// and all others are chosen again.
+fn worst_move(n: usize, k: usize) -> u64 {
+    let readings = Arc::new(AtomicU64::new(0));
+    let probe = Box::new(CancelAt {
+        readings: Arc::clone(&readings),
+        at: u64::MAX,
+    });
+    let mut context = Context::with_observers(roomy(), Box::new(Ticks(0)), probe);
+    let mut positions: Vec<usize> = (n - k + 1..n).chain([0]).rev().collect();
+    let kind = EnumerationKind::Permutation;
+    assert!(advance(kind, &[n], k, &mut positions, &mut context).unwrap());
+    assert_eq!(positions[0], 1);
+    readings.load(Ordering::Relaxed)
+}
+
+/// The numbers come from a separate model of the algorithm.
+#[test]
+fn the_work_of_a_permutation_step_is_cubic_in_its_positions_only() {
+    let whole = [16, 32, 64].map(|n| worst_move(n, n));
+    assert_eq!(whole, [1_923, 13_059, 95_747]);
+    assert!(whole[1] <= 8 * whole[0] && whole[2] <= 8 * whole[1]);
+    for n in [256, 512, 1_024] {
+        assert_eq!(worst_move(n, 8), 323, "{n}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Random requests
+
+/// An independent model of an iterator: what it yields, by plain integers and
+/// indices. The choices of an enumeration are all made at once.
+#[derive(Clone)]
+enum Model {
+    Range { next: i64, end: i64, step: i64 },
+    Count { next: i64, step: i64 },
+    Repeat(Value),
+    Items { items: Vec<Value>, next: usize },
+    Zip(Box<Model>, Box<Model>, Option<Value>),
+}
+
+impl Model {
+    fn step(&mut self) -> IteratorStep {
+        match self {
+            Self::Range { next, end, step } => {
+                if (*step > 0 && *next >= *end) || (*step < 0 && *next <= *end) {
+                    return IteratorStep::Done;
+                }
+                *next += *step;
+                IteratorStep::Yield(number(*next - *step))
+            }
+            Self::Count { next, step } => {
+                *next += *step;
+                IteratorStep::Yield(number(*next - *step))
+            }
+            Self::Repeat(value) => IteratorStep::Yield(value.clone()),
+            Self::Items { items, next } => match items.get(*next) {
+                None => IteratorStep::Done,
+                Some(value) => {
+                    *next += 1;
+                    IteratorStep::Yield(value.clone())
+                }
+            },
+            Self::Zip(left, right, pending) => match pending.take() {
+                None => match left.step() {
+                    IteratorStep::Yield(value) => {
+                        *pending = Some(value);
+                        IteratorStep::Skip
+                    }
+                    outcome => outcome,
+                },
+                Some(first) => match right.step() {
+                    IteratorStep::Yield(value) => IteratorStep::Yield(tuple_of(&[first, value])),
+                    outcome => {
+                        *pending = Some(first);
+                        outcome
+                    }
+                },
+            },
+        }
+    }
+
+    fn ends(&self) -> bool {
+        match self {
+            Self::Range { .. } | Self::Items { .. } => true,
+            Self::Count { .. } | Self::Repeat(_) => false,
+            Self::Zip(left, right, _) => left.ends() || right.ends(),
+        }
+    }
+
+    /// The elements to come, and the steps up to and including the one that ends
+    /// the model.
+    fn rest(&self) -> (Vec<Value>, usize) {
+        let mut model = self.clone();
+        let mut items = Vec::new();
+        let mut steps = 1;
+        loop {
+            match model.step() {
+                IteratorStep::Done => return (items, steps),
+                IteratorStep::Skip => {}
+                IteratorStep::Yield(value) => items.push(value),
+            }
+            steps += 1;
+        }
+    }
+
+    fn forecast(&self) -> IteratorForecast {
+        if self.ends() {
+            exactly(self.rest().0.len() as u64)
+        } else {
+            IteratorForecast::Never
+        }
+    }
+}
+
+fn random_value(sequence: &mut Sequence, depth: usize) -> Value {
+    let kinds = if depth == 0 { 4 } else { 9 };
+    match sequence.index(kinds) {
+        0 => number(sequence.next_in(-9, 300)),
+        1 => truth(sequence.index(2) == 0),
+        2 => text(sequence.pick(&["", "a", "é"])),
+        3 => list_of(&[]),
+        kind @ (4 | 5) => {
+            let length = sequence.index(3);
+            let items: Vec<Value> = (0..length)
+                .map(|_| random_value(sequence, depth - 1))
+                .collect();
+            if kind == 4 {
+                list_of(&items)
+            } else {
+                tuple_of(&items)
+            }
+        }
+        6 => {
+            let key = *sequence.pick(&["a", "b"]);
+            record_of(key, &random_value(sequence, depth - 1))
+        }
+        7 => {
+            let key = *sequence.pick(&[1, 2]);
+            map_of(key, &random_value(sequence, depth - 1))
+        }
+        _ => valued(repeat(&random_value(sequence, depth - 1))),
+    }
+}
+
+/// An iterator made by the constructor that `kind` counts, with its model; a zip
+/// has at most `depth` stages above its leaves.
+fn random_iterator(sequence: &mut Sequence, kind: usize, depth: usize) -> (IteratorValue, Model) {
+    let source = |sequence: &mut Sequence, most: usize| -> Vec<Value> {
+        let length = sequence.index(most + 1);
+        (0..length).map(|_| random_value(sequence, 2)).collect()
+    };
+    // All choices of one position below each width that `keep` takes, by
+    // counting.
+    let choices = |sources: &[&[Value]], keep: fn(&[usize]) -> bool| {
+        let count: usize = sources.iter().map(|source| source.len()).product();
+        let mut items = Vec::new();
+        for mut index in 0..count {
+            let mut positions = Vec::new();
+            for source in sources.iter().rev() {
+                positions.insert(0, index % source.len());
+                index /= source.len();
+            }
+            if keep(&positions) {
+                let chosen = positions.iter().zip(sources);
+                let tuple: Vec<Value> = chosen.map(|(at, from)| from[*at].clone()).collect();
+                items.push(tuple_of(&tuple));
+            }
+        }
+        Model::Items { items, next: 0 }
+    };
+    let step = |sequence: &mut Sequence| *sequence.pick(&[-7, -3, -1, 1, 2, 5]);
+    match kind {
+        0 => {
+            let (start, by) = (sequence.next_in(-9, 300), step(sequence));
+            let end = start + sequence.next_in(-2, 7) * by + sequence.next_in(-1, 1);
+            let model = Model::Range {
+                next: start,
+                end,
+                step: by,
+            };
+            (range(start, end, by), model)
+        }
+        1 => {
+            let (start, by) = (sequence.next_in(-9, 300), step(sequence));
+            let model = Model::Count {
+                next: start,
+                step: by,
+            };
+            (counter(start, by), model)
+        }
+        2 => {
+            let value = random_value(sequence, 2);
+            (repeat(&value), Model::Repeat(value))
+        }
+        3 => {
+            let items = source(sequence, 6);
+            (elements(&list_of(&items)), Model::Items { items, next: 0 })
+        }
+        4 => {
+            let count = sequence.index(4);
+            let sources: Vec<Vec<Value>> = (0..count).map(|_| source(sequence, 3)).collect();
+            let lists: Vec<Value> = sources.iter().map(|items| list_of(items)).collect();
+            let slices: Vec<&[Value]> = sources.iter().map(Vec::as_slice).collect();
+            (product(&lists), choices(&slices, |_| true))
+        }
+        5 | 6 => {
+            let items = source(sequence, 4);
+            let k = sequence.index(4);
+            let sources = vec![items.as_slice(); k];
+            if kind == 5 {
+                let distinct = |positions: &[usize]| {
+                    let places = 0..positions.len();
+                    places
+                        .into_iter()
+                        .all(|i| !positions[..i].contains(&positions[i]))
+                };
+                (
+                    permutations(&list_of(&items), k),
+                    choices(&sources, distinct),
+                )
+            } else {
+                let increasing =
+                    |positions: &[usize]| positions.windows(2).all(|pair| pair[0] < pair[1]);
+                (
+                    combinations(&list_of(&items), k),
+                    choices(&sources, increasing),
+                )
+            }
+        }
+        _ => {
+            let kinds = if depth <= 1 { 7 } else { 8 };
+            let kind = sequence.index(kinds);
+            let (left, left_model) = random_iterator(sequence, kind, depth - 1);
+            let (right, right_model) = if sequence.index(4) == 0 {
+                (left.clone(), left_model.clone())
+            } else {
+                let kind = sequence.index(kinds);
+                random_iterator(sequence, kind, depth - 1)
+            };
+            let model = Model::Zip(Box::new(left_model), Box::new(right_model), None);
+            (zip(&left, &right), model)
+        }
+    }
+}
+
+/// Compares every step of an iterator with its model: the outcome, the forecast,
+/// and the cost by its formula. An iterator that ends is stepped to its end and
+/// gives the same list at once, and one cursor reaches the same state with the
+/// same work. Then the request runs under a limit or a cancellation at random,
+/// where it ends with the same result or with the error of what stopped it, and
+/// leaves its iterator equal to one that was made apart.
+#[test]
+fn random_requests_end_with_their_value_or_a_listed_error() {
+    let mut sequence = Sequence::new(0xC011_0049);
+    // Values, elements, refused forecasts, work, nodes, bytes, cancellations.
+    let mut ends = [0_u32; 7];
+    for index in 0..256_u64 {
+        let draw = sequence.next_in(0, 99) as u64;
+        case(format!("request {index}"), || {
+            let make = || random_iterator(&mut Sequence::new(index), index as usize % 8, 3);
+            let (iterator, mut model) = make();
+            let (expected, count) = if model.ends() {
+                let (items, count) = model.rest();
+                (Some(items), count)
+            } else {
+                (None, 12)
+            };
+            let mut state = iterator.clone();
+            let mut work = 0;
+            for _ in 0..count {
+                let mut context = wide();
+                let advance = beside(|c| step(&state, c), &mut context).unwrap();
+                work += context.work_used() - 1;
+                state = advance.next;
+                match (&advance.outcome, &model.step()) {
+                    (IteratorStep::Yield(value), IteratorStep::Yield(expected)) => {
+                        same_value("an element", value, expected);
+                        ends[1] += 1;
+                    }
+                    (outcome, expected) => assert_eq!(shown(outcome), shown(expected)),
+                }
+                assert_eq!(state.forecast(), &model.forecast());
+                let cost = formula(&state.root).saturating_add(Storage::new(1, 8));
+                assert_eq!(state.storage(), cost);
+            }
+            let (same, alone) = driven(&iterator, count);
+            same_state("one cursor", &same, &state);
+            assert_eq!(alone, work);
+
+            // An iterator without an end is refused, and its request is a step.
+            let run = |c: &mut Context| match &expected {
+                Some(_) => Ok(Some(materialize(&iterator, c)?)),
+                None => match step(&iterator, c)?.outcome {
+                    IteratorStep::Yield(value) => Ok(Some(value)),
+                    _ => Ok(None),
+                },
+            };
+            let readings = Arc::new(AtomicU64::new(0));
+            let cancelling = |at| {
+                readings.store(0, Ordering::Relaxed);
+                let readings = Arc::clone(&readings);
+                let probe = Box::new(CancelAt { readings, at });
+                Context::with_observers(roomy(), Box::new(Ticks(0)), probe)
+            };
+            let mut context = cancelling(u64::MAX);
+            let whole = beside(run, &mut context).unwrap();
+            let charges = readings.load(Ordering::Relaxed);
+            if let Some(items) = &expected {
+                same_value("the list", whole.as_ref().unwrap(), &list_of(items));
+            } else {
+                let mut context = wide();
+                let error = materialize(&iterator, &mut context).unwrap_err();
+                assert_eq!(limit_of(&error), LimitField::Nodes);
+                assert_eq!(context.work_used(), 0);
+                ends[2] += 1;
+            }
+
+            let part = |whole: u64| whole * draw / 80;
+            let result_cost = whole.as_ref().map_or(Storage::ZERO, StorageCost::storage);
+            let cost = iterator.storage().saturating_add(result_cost);
+            let (nodes, bytes) = (HELD.nodes + part(cost.nodes), HELD.bytes + part(cost.bytes));
+            let (end, mut context) = match index / 8 % 4 {
+                0 => (3, tight(roomy().with_max_work(part(context.work_used())))),
+                1 => (4, tight(roomy().with_max_nodes(nodes))),
+                2 => (5, tight(roomy().with_max_storage_bytes(bytes))),
+                _ => (6, cancelling(1 + part(charges))),
+            };
+            match beside(run, &mut context) {
+                Ok(value) => {
+                    ends[0] += 1;
+                    match (&value, &whole) {
+                        (Some(value), Some(whole)) => same_value("the result", value, whole),
+                        _ => assert!(value.is_none() && whole.is_none()),
+                    }
+                }
+                Err(error) => {
+                    ends[end] += 1;
+                    let field = [
+                        LimitField::Work,
+                        LimitField::Nodes,
+                        LimitField::StorageBytes,
+                    ];
+                    match field.get(end - 3) {
+                        Some(field) => assert_eq!(limit_of(&error), *field),
+                        None => assert_eq!(error.kind(), ErrorKind::Cancelled),
+                    }
+                }
+            }
+            same_state("after the request", &iterator, &make().0);
+        });
+    }
+    assert!(ends.iter().all(|count| *count >= 20), "{ends:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Depth
+
+/// The levels that each way of [`CHAINS`] adds, counted by hand: one for each
+/// stage and one for each container.
+const LEVELS: [u64; 11] = [2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 6];
+
+/// `value` has exactly `levels` levels: they are admitted, and one less is
+/// refused.
+fn has_levels(label: &str, value: &Value, levels: u64) {
+    let check = |most| check_depth(value, &mut tight(roomy().with_max_depth(most)));
+    check(levels).unwrap_or_else(|error| panic!("{label}: {error}"));
+    if levels > 0 {
+        let error = check(levels - 1).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::Depth, "{label}");
+    }
+}
+
+/// Four levels around a string: a list, a stage, a tuple and a record.
+fn four_levels() -> Value {
+    let inner = tuple_of(&[record_of("a", &text("é"))]);
+    list_of(&[valued(repeat(&inner))])
+}
+
+#[test]
+fn a_value_of_exactly_max_depth_levels_is_admitted() {
+    let mut context = tight(roomy().with_max_depth(4));
+    check_depth(&four_levels(), &mut context).unwrap();
+    // Two steps for the value alone and two for each container with one element,
+    // one for the stage and two for its value.
+    assert_eq!(context.work_used(), 2 + 2 + (1 + 2) + 2 + 2);
+
+    has_levels("a string", &text("é"), 0);
+    has_levels("a number", &number(1), 0);
+    has_levels("the empty list", &list_of(&[]), 1);
+    has_levels("a range", &valued(range(0, 1, 1)), 1);
+    has_levels("a count", &valued(counter(0, 1)), 1);
+    has_levels("four levels", &four_levels(), 4);
+    // The deepest part decides, wherever it is.
+    let parts = [number(1), four_levels(), text("é"), list_of(&[])];
+    has_levels("side by side", &list_of(&parts), 5);
+    let sources = [first(1), list_of(&[four_levels()]), first(2)];
+    has_levels("a source", &valued(product(&sources)), 6);
+    for ((label, _, wrap), levels) in CHAINS.into_iter().zip(LEVELS) {
+        for depth in 1..=3 {
+            let label = format!("{label}, depth {depth}");
+            // The value that is wrapped has a stage around a number.
+            let value = nested(wrap, depth, 7);
+            has_levels(&label, &value, 1 + depth as u64 * levels);
+        }
+    }
+}
+
+#[test]
+fn one_level_beyond_max_depth_is_refused() {
+    let limits = roomy().with_max_depth(4);
+    let context = &mut tight(limits);
+    let deeper = list_of(&[four_levels()]);
+    let error = check_depth(&deeper, context).unwrap_err();
+    assert_eq!(limit_of(&error), LimitField::Depth);
+
+    // Neither a constructor nor a step reads the depth of what an iterator
+    // holds.
+    let iterator = IteratorValue::list(&deeper, context).unwrap();
+    let zip = iterator.zip(&iterator, context).unwrap();
+    assert!(step(&zip, context).is_ok());
+    let list = materialize(&iterator, context).unwrap();
+    same_value("the elements", &list, &deeper);
+    let tuples = IteratorValue::permutations(&deeper, 1, context).unwrap();
+    let tuples = materialize(&tuples, context).unwrap();
+    same_value(
+        "the choices",
+        &tuples,
+        &list_of(&[tuple_of(&[four_levels()])]),
+    );
+
+    // What a step makes is checked by its own constructor: an integer is a term
+    // of depth 1, and an element that is read or repeated is not looked into.
+    for integers in [range(0, 1, 1), counter(0, 1)] {
+        let error = step(&integers, &mut tight(roomy().with_max_depth(0))).unwrap_err();
+        assert_eq!(limit_of(&error), LimitField::Depth);
+        assert!(step(&integers, &mut tight(roomy().with_max_depth(1))).is_ok());
+    }
+    for values in [elements(&deeper), repeat(&deeper)] {
+        assert!(step(&values, &mut tight(roomy().with_max_depth(0))).is_ok());
+    }
+
+    // The walk ends at the first level beyond the limit: the value, then a step
+    // for each stage and one for its value, up to the fifth stage.
+    let deep = nested(CHAINS[1].2, 1_000, 7);
+    let context = &mut tight(limits);
+    let error = check_depth(&deep, context).unwrap_err();
+    assert_eq!(limit_of(&error), LimitField::Depth);
+    assert_eq!(context.work_used(), 1 + 2 * 4 + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1155,6 +2709,9 @@ fn iterator_worklists_follow_depth_instead_of_sibling_width() {
             let (equal, peak) = compared(&left, &other);
             assert!(!equal && peak <= 8, "{width} {label}, unequal peak {peak}");
             for value in [left, right, other] {
+                let context = &mut wide();
+                let (result, peak) = with_work_peak(|| check_depth(&value, context));
+                assert!(result.is_ok() && peak <= 8, "{width} {label}, depth {peak}");
                 let peak = dropped(value);
                 assert!(peak <= 8, "{width} {label}, release peak {peak}");
             }
@@ -1256,6 +2813,77 @@ fn iterator_leaf_fallback_keeps_deep_mixed_captures_on_a_fixed_stack() {
         assert_eq!(left.equal(&right, context).unwrap(), Truth::True);
         assert_eq!(left.equal(&unequal, context).unwrap(), Truth::Unknown);
         drop((left, right, unequal, shared));
+    });
+}
+
+/// Builds, steps, compares, copies, displays and releases a chain on a small
+/// stack. `make` builds it anew by every call, and `outcome` is that of the first
+/// step.
+fn passes_every_operation(make: impl Fn() -> IteratorValue, outcome: &str) {
+    let (iterator, again) = (make(), make());
+    let advance = step(&iterator, &mut wide()).unwrap();
+    assert_eq!(advance.outcome.name(), outcome);
+    let other = step(&again, &mut wide()).unwrap();
+    assert!(advance.next.equals(&other.next, &mut wide()).unwrap());
+    // The step has left the chain as it was.
+    assert!(iterator.equals(&make(), &mut wide()).unwrap());
+    let copy = iterator.clone();
+    drop((iterator, advance));
+    let (value, again) = (valued(copy), valued(again));
+    assert!(value.stored_eq(&again, &mut wide()).unwrap());
+    let copy = value.clone_checked(&mut wide()).unwrap();
+    assert!(copy.display(&mut wide()).unwrap().starts_with("iterator("));
+    assert!(check_depth(&copy, &mut wide()).is_err());
+    drop((value, again, other));
+    drop(copy);
+}
+
+impl IteratorStep {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Skip => "skip",
+            Self::Yield(value) => value.kind_name(),
+        }
+    }
+}
+
+#[test]
+fn a_hundred_thousand_nested_zips_use_a_fixed_stack() {
+    on_small_stack(|| {
+        let chain = |end| {
+            let side = counter(0, 1);
+            let mut iterator = range(0, end, 1);
+            for _ in 0..100_000 {
+                iterator = zip(&iterator, &side);
+            }
+            iterator
+        };
+        passes_every_operation(|| chain(0), "done");
+        passes_every_operation(|| chain(1), "skip");
+        let list = materialize(&chain(0), &mut wide()).unwrap();
+        assert_eq!(numbers(&list), "()");
+    });
+}
+
+#[test]
+fn a_hundred_thousand_alternating_lists_and_iterators_use_a_fixed_stack() {
+    on_small_stack(|| {
+        // Every turn adds a list and an iterator.
+        let chain = || {
+            let mut iterator = repeat(&number(7));
+            for _ in 0..50_000 {
+                iterator = repeat(&list_of(&[valued(iterator)]));
+            }
+            iterator
+        };
+        passes_every_operation(chain, "list");
+        let whole = list_of(&[valued(chain())]);
+        let list = materialize(&elements(&whole), &mut wide()).unwrap();
+        assert!(
+            list.stored_eq(&list_of(&[valued(chain())]), &mut wide())
+                .unwrap()
+        );
     });
 }
 

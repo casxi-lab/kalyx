@@ -57,7 +57,7 @@ use kalyx::algebra::factor_univariate;
 use kalyx::binary64::Binary64;
 use kalyx::coefficient::{Integers, NumberField, PrimeField, Rationals, ResidueRing};
 use kalyx::command::serialize;
-use kalyx::context::{CancelFlag, StorageCost};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::numerical::{
     ComplexBall, ComplexBallTarget, ComplexKernel, EvalTarget, NumericMethod, NumericResult,
@@ -67,7 +67,8 @@ use kalyx::numerical::{
 use kalyx::polynomial::PolynomialRing;
 use kalyx::session::Session;
 use kalyx::value::{
-    Binary64Value, ErasedPolynomial, List, Map, MapKey, Record, Text, Tuple, Value, truth_from_bool,
+    Binary64Value, ErasedPolynomial, IteratorForecast, IteratorValue, List, Map, MapKey, Record,
+    Text, Tuple, Value, truth_from_bool,
 };
 use kalyx::{
     Context, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled, Truth,
@@ -1001,7 +1002,166 @@ fn collection_case(
     }
 }
 
-fn value_model_cases() -> [NumericCase; 9] {
+/// One iterator by each constructor.
+fn iterators(context: &mut Context) -> kalyx::Result<[IteratorValue; 8]> {
+    let integer = |n: i64| Integer::from(n);
+    let list = list_value(context)?;
+    let range = IteratorValue::range(integer(0), integer(5), integer(2), context)?;
+    let count = IteratorValue::counter(integer(0), integer(1), context)?;
+    Ok([
+        range.zip(&count, context)?,
+        range,
+        count,
+        IteratorValue::repeat(&list, context)?,
+        IteratorValue::list(&list, context)?,
+        IteratorValue::product(&[list.clone(), list.clone()], context)?,
+        IteratorValue::permutations(&list, 2, context)?,
+        IteratorValue::combinations(&list, 2, context)?,
+    ])
+}
+
+/// The iterator after one step.
+fn stepped(iterator: &IteratorValue, context: &mut Context) -> kalyx::Result<IteratorValue> {
+    match iterator.step(context)? {
+        Settled::Value(advance) => Ok(advance.next),
+        _ => Ok(iterator.clone()),
+    }
+}
+
+/// The result of an iterator case: `ok` with its summary when `run` answers
+/// true.
+fn iterator_result(
+    run: impl FnOnce() -> kalyx::Result<(bool, String)>,
+) -> (&'static str, Option<Vec<u8>>) {
+    match run() {
+        Ok((true, summary)) => ("ok", Some(summary.into_bytes())),
+        Ok((false, _)) => ("mismatch", None),
+        Err(_) => ("error", None),
+    }
+}
+
+/// Steps an iterator of each constructor, copies it, compares it with one made
+/// apart, displays it, and makes the list of its elements, which an iterator that
+/// never ends refuses.
+fn value_iterator(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    iterator_result(|| {
+        let mut passed = true;
+        let mut summary = String::new();
+        for (iterator, other) in iterators(context)?.iter().zip(&iterators(context)?) {
+            let next = Value::from_iterator(stepped(iterator, context)?, context)?;
+            let other = Value::from_iterator(stepped(other, context)?, context)?;
+            let copy = next.clone_checked(context)?;
+            passed &= copy.equal(&other, context)? == Truth::True;
+            passed &= copy.stored_eq(&other, context)?;
+            summary.push_str(&next.display(context)?);
+            let list = iterator.materialize(context);
+            passed &= list.is_err() == (iterator.forecast() == &IteratorForecast::Never);
+            if let Ok(Settled::Value(list)) = list {
+                summary.push_str(&list.display(context)?);
+            }
+        }
+        Ok((passed, summary))
+    })
+}
+
+/// Steps, copies, compares, displays and releases 1,000 zips inside each other,
+/// and 1,000 levels of lists and iterators in turn.
+fn value_iterator_nested(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let zips = |context: &mut Context| -> kalyx::Result<IteratorValue> {
+        let integer = |n: i64| Integer::from(n);
+        let count = IteratorValue::counter(integer(0), integer(1), context)?;
+        let mut iterator = count.clone();
+        for _ in 0..1_000 {
+            iterator = iterator.zip(&count, context)?;
+        }
+        Ok(iterator)
+    };
+    let turns = |context: &mut Context| -> kalyx::Result<IteratorValue> {
+        let mut iterator = IteratorValue::repeat(&text_value(context)?, context)?;
+        for _ in 0..500 {
+            let value = Value::from_iterator(iterator, context)?;
+            let list = Value::from_list(List::from_values(&[value], context)?, context)?;
+            iterator = IteratorValue::repeat(&list, context)?;
+        }
+        Ok(iterator)
+    };
+    type Make<'a> = &'a dyn Fn(&mut Context) -> kalyx::Result<IteratorValue>;
+    let makes: [Make; 2] = [&zips, &turns];
+    iterator_result(|| {
+        let mut passed = true;
+        let mut summary = String::new();
+        for make in makes {
+            let next = Value::from_iterator(stepped(&make(context)?, context)?, context)?;
+            let other = Value::from_iterator(stepped(&make(context)?, context)?, context)?;
+            let copy = next.clone_checked(context)?;
+            passed &= copy.stored_eq(&other, context)?;
+            summary.push_str(&copy.display(context)?);
+        }
+        Ok((passed, summary))
+    })
+}
+
+/// A clock that stands still.
+#[derive(Clone)]
+struct Still;
+
+impl Clock for Still {
+    fn now(&mut self) -> u64 {
+        0
+    }
+
+    fn fork(&self) -> Box<dyn Clock> {
+        Box::new(self.clone())
+    }
+}
+
+/// A probe that reports cancellation once it has been read this often.
+#[derive(Clone)]
+struct CancelAfter(u64);
+
+impl CancelProbe for CancelAfter {
+    fn is_cancelled(&mut self) -> bool {
+        self.0 = self.0.saturating_sub(1);
+        self.0 == 0
+    }
+
+    fn fork(&self) -> Box<dyn CancelProbe> {
+        Box::new(self.clone())
+    }
+}
+
+/// Lets the lists of the elements that have an end fail on the way, by a
+/// cancellation and at a limit of the work and of the nodes.
+fn value_iterator_refused(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    iterator_result(|| {
+        let mut passed = true;
+        let mut summary = String::new();
+        for iterator in &iterators(context)? {
+            if iterator.forecast() == &IteratorForecast::Never {
+                continue;
+            }
+            let mut whole = Context::new(Limits::new(), CancelFlag::new());
+            iterator.materialize(&mut whole).map(drop)?;
+            let probe = Box::new(CancelAfter(40));
+            let work = Limits::new().with_max_work(whole.work_used() - 1);
+            let nodes = Limits::new().with_max_nodes(iterator.storage().nodes + 3);
+            for mut context in [
+                Context::with_observers(Limits::new(), Box::new(Still), probe),
+                Context::new(work, CancelFlag::new()),
+                Context::new(nodes, CancelFlag::new()),
+            ] {
+                match iterator.materialize(&mut context) {
+                    Ok(_) => passed = false,
+                    Err(error) => summary.push_str(&format!("{:?} ", error.kind())),
+                }
+                passed &= context.work_used() > 0;
+            }
+        }
+        Ok((passed, summary))
+    })
+}
+
+fn value_model_cases() -> [NumericCase; 12] {
     let limits = Limits::new().with_max_work(5_000_000);
     [
         NumericCase {
@@ -1057,6 +1217,25 @@ fn value_model_cases() -> [NumericCase; 9] {
             expected: "ok",
             limits,
             job: |context| collection_case(context, map_value),
+        },
+        NumericCase {
+            id: "value_iterator",
+            expected: "ok",
+            limits,
+            job: value_iterator,
+        },
+        NumericCase {
+            id: "value_iterator_nested",
+            expected: "ok",
+            // Every level is charged the cost of all levels below it.
+            limits: limits.with_max_work(100_000_000),
+            job: value_iterator_nested,
+        },
+        NumericCase {
+            id: "value_iterator_refused",
+            expected: "ok",
+            limits,
+            job: value_iterator_refused,
         },
     ]
 }
