@@ -869,9 +869,10 @@ canonical terms, never by this text.
 `factorization`, `partial-fractions`, `rational-function`, `query`,
 `multivariate-ring`, `multivariate-polynomial`, `multivariate-division`,
 `multivariate-factorization`, `series`, `real-algebraic`, `complex-algebraic`,
-`complex-roots`, `real-set`, `relation`, `number-field`, `field-element`, and
-kinds that later releases add) are written with an `answer` line. The fields
-after the versions:
+`complex-roots`, `real-set`, `relation`, `number-field`, `field-element`,
+`precision`, `real-ball`, `complex-ball`, `rounded-real`, `list`, and kinds that
+later releases add) are written with an `answer` line when their request does
+not commit. The fields after the versions:
 
 | Field | Bytes |
 | --- | --- |
@@ -1032,18 +1033,31 @@ and in fields 5 to 11 of an `error-at` line:
   is the text of the operand that the innermost frame of the location names.
   The errors of the parser, including the errors of the terms that it
   builds, have the spans that its [contract](components/syntax/contract.md#spans)
-  states. An error that has no single range of an operand has the span `-`:
-  settings other than the default, an unknown operation, an entry of the
-  operand table with an unknown role, a second entry of a role that is not
-  repeatable, a missing required role, a variable that is not a symbol
-  name or is reserved, a byte sum of a nonempty operand table over
-  `max_input_bytes`, the request failures of the charges of the entries of
-  the table, of the required roles and of the variable, and every error of
-  the work on a term after it is read, such as `UnknownSymbol`,
-  `NotPolynomial` and the request failures of its charges, since a term has
-  no span. The
+  states, and the errors of building the function value of an operand from its
+  text, as `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and
+  `approx` do, have [spans](components/functions/contract.md#fex-r08) as well.
+  An error that has no single range of an operand has the span `-`. The table
+  groups these errors by the part of the request; the
   [order of a request](components/command/contract.md#the-request-and-its-order)
-  states where each of these errors arises.
+  decides which of several is reported:
+
+  | Part of the request | Errors with the span `-` |
+  | --- | --- |
+  | Settings and operation | settings other than the default; an unknown operation; an operation that needs a session, in the stateless entry |
+  | Context version, in a session | a version that is not that of the session |
+  | Operand table | an entry with an unknown role; a second entry of a role that is not repeatable; an operation that `session-set` does not run; a missing required role |
+  | Variable | a variable that is not a symbol name or is reserved |
+  | Byte sum | with a nonempty operand table, a sum over `max_input_bytes` |
+  | Operands | a name that a session cannot bind, and for `session-get` a name that it does not bind; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; an error of replacing the bound names of an operand by their stored terms |
+  | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value, or the answer of `session-vars` or `session-clear`, exceeds |
+  | Commit, in a session | a version that cannot advance; bindings that exceed `max_nodes` or `max_storage_bytes` |
+
+  The request failure of a charge has the span `-` as well, unless the parser
+  or the building of a function value from text charges. This holds for the
+  charge of the context version, of an entry of the table, of a required role,
+  of the variable, of the name of a binding, of an operand that the command
+  entry reads itself, such as `variables`, and of the work on a value. An
+  `Internal` error of the command entry has the span `-` too.
 - **Limits.** The limit, the scope, the allowed value and the amount are
   those of the `LimitExceeded` record of the error.
 - **Messages.** The message is text for people. Its bytes depend only on the
@@ -1214,7 +1228,7 @@ the encoding of the five collection kinds and of `iterator` is planned.
 | `condition` | a shape in a term, `TermKind::Condition` | [term core](components/terms/contract.md) | `answer` (`CONDITION` column and `piecewise` first argument) | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | [encoding](components/encoding/contract.md) |
 | `truth` | a sub-value of `Answer::Query`, `Truth` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text prefix) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `evidence` | a sub-value of `Answer::Query`, `Evidence` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text `evidence` part) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
-| `text` | a value-model collection value, `Text` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::text_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
+| `text` | a value-model collection value, `Text` | [value model](components/value/contract.md#collection-values) | `answer` (the elements of the `list` of `session-vars`) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::text_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
 | `list` | the answer `Answer::List` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::list_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
 | `tuple` | a value-model collection value, `Tuple` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::tuple_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |
 | `record` | a value-model collection value, `Record` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::record_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | release 0.3, planned |

@@ -564,7 +564,7 @@ pub(super) fn cost_range<A: Atom>(
     not(test),
     expect(
         dead_code,
-        reason = "the session environment of release 0.3 revalidates its bindings with it"
+        reason = "only the tests call it: a session never checks again the values that it holds"
     )
 )]
 pub(super) fn check_items<A: Atom>(items: &[Tree<A>], context: &mut Context) -> Result<()> {

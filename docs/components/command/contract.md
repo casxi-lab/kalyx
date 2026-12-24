@@ -201,7 +201,8 @@ outcome, the only output format of the library; how a request is charged
 and bounded, its deadline and cancellation, and how its outcome maps to the
 states of a job of krepi, the casξ operating system; the list of the
 public names of the crate root and the allocation check. It applies to the
-module `src/command.rs` with its submodules in `src/command/`, to
+module `src/command.rs` with its submodules in `src/command/`, to `Session`
+in `src/session.rs` as far as this contract states it, to
 `api/root-names.txt` and to the allocation check in `checks/allocation/`.
 What each operation reads, its steps, its result and the order of its
 errors are stated in the contract of its component, which the
@@ -230,23 +231,25 @@ has no row for it. Its first callers are the command-line program,
 `src/main.rs`, and the calculator job of krepi, built from a pinned commit of
 the library.
 
-The dispatch table holds 72 operations, and its
+The dispatch table holds 73 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
 - 48 operations read roles of the operand table. 42 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs` and
-  `session-clear` read only roles that a request may leave out. The other 24
+  `session-clear` read only roles that a request may leave out. The other 25
   operations read no role, so every entry of their table is an unknown role.
-- 17 operations return only terms, which are written as `value` lines, or as
-  `committed` lines when the request commits. The other 55 return values of
-  other kinds, written as `answer` lines. `factor`, `apart` and `approx` may
-  also return a state, written as a `state` line, and so may `session-set`
-  when it runs one of them.
+- 15 operations return only terms, written as `value` lines. `session-set`
+  returns the value of the operation that it runs, and `session-get` the bound
+  value, each a term or a value of another kind. The other 56 return values of
+  other kinds, written as `answer` lines. The value of a request that commits,
+  of whatever kind, is written as a `committed` line instead. `factor`, `apart`
+  and `approx` may also return a state, written as a `state` line, and so may
+  `session-set` when it runs one of them.
 - `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
   enter a nested category of [the fallback line](#the-fallback-line), and so
   does `session-set` when it runs one of them.
-- `session-set`, `session-get` and `session-clear` run only through
-  `Session::execute`.
+- `session-set`, `session-get`, `session-vars` and `session-clear` run only
+  through `Session::execute`.
 
 User functions, the fifth field of line mode and the interactive REPL are not
 implemented yet, and sessions only in part;
@@ -257,10 +260,11 @@ implemented yet, and sessions only in part;
 - **Included.** The request, with its operation, variable, input, operand
   table, versions and settings; the entries `execute` and
   `Session::execute`, step 2b context-version verification with
-  `FaultKind::StaleEnvironment`, version overflow before commit, and the
-  order of the checks of a request; the dispatch table with the signatures
-  of its operations, the operation index, and the closed set of
-  session-only and mutating operations; the outcome, which
+  `FaultKind::StaleEnvironment`, the two checks of step 9 before a commit
+  (the version, then the session storage pool), and the order of the checks
+  of a request; the dispatch table with the signatures of its operations, the
+  operation index, and the closed set of session-only and mutating
+  operations; the outcome, which
   echoes the versions of its request, reports
   `committed_context_version()` on atomic session commits, and holds its
   answer, state or error, with the entry frame of an error; `serialize`,
@@ -378,8 +382,9 @@ re-exports.
   `kalyx::coefficient::NumberField`, `Answer::FieldElement` of a
   `kalyx::real_roots::FieldElement`, `Answer::Precision` of a
   `kalyx::numerical::Precision`, `Answer::RealBall` of a `RealBallAnswer`,
-  `Answer::ComplexBall` of a `ComplexBallAnswer`, and `Answer::RoundedReal` of
-  a `kalyx::numerical::RoundedReal`.
+  `Answer::ComplexBall` of a `ComplexBallAnswer`, `Answer::RoundedReal` of
+  a `kalyx::numerical::RoundedReal`, and `Answer::List` of a
+  `kalyx::value::Value` of the kind `list`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
   `complex-equal`, and `contains`),
@@ -701,7 +706,7 @@ one cannot run. The message of an unknown
 operation lists the operations of the table. The operation index below has
 one row for each operation of the table, in its order: the name, the
 contract of its component, its signature, which gives its roles and so its
-number of operands, the variant of `Answer` that it returns and the version
+number of operands, the `Answer` that it returns and the version
 in which it first appears. What the operation reads, its steps, its result
 and the order of its errors are stated in the contract that the row links,
 and the test `the_dispatch_table_holds_all_seventy_three_operations` in
@@ -779,8 +784,8 @@ message of an unknown operation are those of the table.
 | `ball` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | roles `real_lower` and `real_upper`, required, read with `input`; optional paired roles `imag_lower` and `imag_upper`, read with `input` (arities 3, 5); `input`, required (`bits`) | `Answer::RealBall` or `Answer::ComplexBall` | `v0.3.0` |
 | `round` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `bits`, required; role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); `input`, required, read with `input` (arity 3) | `Answer::RoundedReal` | `v0.3.0` |
 | `approx` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `precision`, required (`bits` or `precision` display grammar); role `scope`, required (`-` or `scope_input`); role `binding`, repeatable (`NAME = EXPR` or ball literal); `input`, required, read with `input` (arity >= 3) | `Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State` | `v0.3.0` |
-| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session; the roles of that operation; `input`, required, read as that operation reads it, and ignored when that operation does not read it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
-| `session-get` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; `session only` | `Answer::Term` | `v0.3.0` |
+| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session; the roles of that operation; `input`, required, read as that operation reads it, and ignored when that operation does not read it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | the result of the operation that it runs, an `Answer` or `Settled::State` | `v0.3.0` |
+| `session-get` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; `session only` | the `Answer` of the bound value | `v0.3.0` |
 | `session-vars` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | roles of the table: none; `session only` | `Answer::List` | `v0.3.0` |
 | `session-clear` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, optional, a symbol name; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
 
@@ -826,13 +831,15 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::Series`, `Answer::RealAlgebraic`, `Answer::ComplexAlgebraic`,
 `Answer::ComplexRoots`, `Answer::RealSet`, `Answer::RealRelation`,
 `Answer::NumberField`, `Answer::FieldElement`, `Answer::Precision`,
-`Answer::RealBall`, `Answer::ComplexBall` or `Answer::RoundedReal`;
+`Answer::RealBall`, `Answer::ComplexBall`, `Answer::RoundedReal` or
+`Answer::List`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,
 `MathState::Undecided`, `MathState::IterationLimit`, or
 `MathState::NotApplicable` (emitted as a 5-field `state` line) when certified
-enclosure evaluation does not converge.
+enclosure evaluation does not converge; `session-set` returns the state of the
+operation that it runs when that operation ends in one.
 `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: `eval` and `expand` read their input with `parse`, so
@@ -1628,8 +1635,9 @@ keeps such macros out of the crate root.
 ### The allocation check
 
 A request leaves no memory behind: run 100 times, every case of the answer
-vectors and a request with an operand table return the live bytes of the
-process to their baseline after every run.
+vectors, a request with an operand table, and the number-field, numerical,
+value-model and session cases return the live bytes of the process to their
+baseline after every run.
 
 - **The check.** `checks/allocation/` is a Rust package of its own, a
   workspace outside the kalyx package that depends on it by path, since the
@@ -1638,14 +1646,23 @@ process to their baseline after every run.
   the system allocator and counts the bytes of the blocks that it hands out
   and takes back. It embeds `vectors/r02.tsv` when it is built and reads its
   58 cases with the limits of each, and builds their requests, with one
-  more case: `eval` of `1` with the entry of the role `scope` and the text
-  `x: real`, a role that `eval` does not read, so that the request fails
-  with `Unsupported` with the entry frame of the index 1 and publishes an
-  `error-at` line. The live bytes after that are the baseline. Each of 100
-  runs of each case creates a context with the limits of the case, executes
-  the request, publishes the line of its outcome as a host does, by the
-  [fallback step](#the-fallback-line) for an error whose line does not fit
-  the context of its request, and drops them. Every run must leave the live
+  more case of a request with an operand table: `eval` of `1` with the entry of
+  the role `scope` and the text `x: real`, a role that `eval` does not read, so
+  that the request fails with `Unsupported` with the entry frame of the index 1
+  and publishes an `error-at` line. It also builds cases of the number fields,
+  the numerical operations, the numerical kernel and the value model, and three
+  sequences of requests, each run in a new session with a context for every
+  request: one that assigns, replaces and reads values, lists their names,
+  exceeds a limit and clears them, one whose `committed` line does not fit its
+  limits, and one whose first commit does not. It then tests its own measurement
+  and allocates the room in which it records the runs, and the live bytes after
+  that are the baseline. Each case then runs 100 times. A run of a case with one
+  request creates a context with the limits of the case, executes the request,
+  publishes the line of its outcome as a host does, by the
+  [fallback step](#the-fallback-line) for an error whose line does not fit the
+  context of its request, and drops them. A run of any other case takes steps
+  of its own, and a summary of its results, or the lines of its session, stands
+  for the line. Every run must leave the live
   bytes at the baseline, 0 bytes above it, end with the result kind of its
   case and publish a line, the same line as the first run of its case. The
   program prints nothing before the last run, since the first print keeps a
@@ -1730,7 +1747,13 @@ their charges, except that a session-only operation fails at step 2.
   `one_context_accumulates_the_work_of_every_step`,
   `the_charge_of_the_variable_fails_as_a_resource_limit` and
   `an_outcome_has_no_line_under_its_own_context_when_too_little_is_left`,
-  which fix the work of requests without a table.
+  which fix the work of requests without a table; and in
+  `src/session/tests.rs`, for step 2,
+  `stateless_execute_refuses_session_operations`; for step 2b,
+  `an_old_context_version_is_stale`, `a_future_context_version_is_stale` and
+  `the_charge_of_the_version_check_fails_first`; and for step 9,
+  `a_version_at_the_maximum_fails_as_internal_before_storage`, with the order of
+  its two checks, and `assignment_storage_is_exact_at_max_storage_bytes`.
 
 ### CMD-R03
 
@@ -1762,7 +1785,10 @@ dispatch table are registered by name in one table and do what the contracts of
 the [operation index](#the-dispatch-table) state; an unknown operation fails
 with `Unsupported` before any work.
 
-- **Implemented here.** `src/command/dispatch.rs`.
+- **Implemented here.** The table in `src/command/dispatch.rs`, and the
+  operations in that file, in `src/command/multivariate.rs`, in
+  `src/command/numerical.rs` and, with the conversions of
+  `src/command/values.rs`, in `src/command/session.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
   `expand_gives_the_polynomial_of_the_input_as_a_term`,
   `diff_gives_the_derivative_by_the_variable`, and
@@ -1786,7 +1812,13 @@ with `Unsupported` before any work.
   `command_entry_negative_examples_for_all_six_real_algebraic_commands`,
   `all_11_complex_commands_have_positive_and_negative_cases`, and
   `all_eleven_real_set_commands_positive_and_negative_cases` in
-  `tests/command.rs`.
+  `tests/command.rs`; and, for the four session operations, in
+  `src/session/tests.rs` `typed_values_are_stored_at_their_own_cost`,
+  `session_set_wraps_no_session_operation`, `session_get_reads_one_binding`,
+  `session_get_refuses_an_unbound_name`,
+  `session_vars_lists_names_in_byte_order`, `session_vars_reads_no_role`,
+  `session_clear_removes_one_binding` and
+  `session_clear_refuses_an_invalid_name`.
 
 ### CMD-R05
 
@@ -1841,7 +1873,11 @@ and the table of value kinds has a row for every variant of `Answer`.
   the shape of every line of the property test and of the replay of the
   vectors; and `the_display_of_a_value_is_charged_to_the_context_of_the_line`,
   which checks the work and `max_integer_bits` of the display under the
-  context of the line.
+  context of the line; and, for the `committed` line, in `src/session/tests.rs`
+  `a_committed_term_has_nine_fields`, `a_committed_ball_has_ten_fields` and
+  `typed_values_are_stored_at_their_own_cost`, which compares the fields after
+  the versions with those of the `answer` line of the same value for every kind
+  but `term` and `list`.
 
 ### CMD-R08
 
@@ -1871,14 +1907,17 @@ the same canonical term, so its value has the same line; and a result
 depends on the order of the operand table only through the indices and the
 order of a repeatable role.
 
-- **Implemented here.** `execute` and `serialize`.
+- **Implemented here.** `execute`, `Session::execute` and `serialize`.
 - **Evidence.** `the_same_outcome_is_written_as_the_same_bytes`, a property
   test of 1,000 cases from the fixed seed `0x5EED_0000_0000_0201`, with
   requests with an operand table and sums and products in both orders of
   their operands, whose values have the same line and whose errors, unless
   one order exhausts `max_work`, the same kind, and the same line when
-  neither has a span; and `operands_are_read_in_the_order_of_the_signature`
-  in `src/command/tests.rs`.
+  neither has a span; `operands_are_read_in_the_order_of_the_signature`
+  in `src/command/tests.rs`; and, for a session,
+  `the_same_requests_give_the_same_lines` in `src/session/tests.rs`, which runs
+  one random session of 40 requests twice and compares their work, outcomes,
+  lines and versions.
 
 ### CMD-R10
 
@@ -1889,7 +1928,10 @@ names, and an `error-at` line writes the frames as its location.
 
 - **Implemented here.** `at_operand` and `in_operand` in
   `src/command/operands.rs`, the operations in `src/command/dispatch.rs`,
-  and the location in `src/command/line.rs`; the frames themselves in the
+  `src/command/multivariate.rs`, `src/command/numerical.rs` and
+  `src/command/session.rs`, the reading of a `binding` in
+  `src/command/bindings.rs`, and the location in `src/command/line.rs`; the
+  frames themselves in the
   [errors](../errors/contract.md#cause-frames).
 - **Evidence.** `the_entry_frame_names_the_operation_and_the_operand`;
   `errors_outside_the_operands_have_no_frame`, in `tests/command.rs` and in
@@ -1898,8 +1940,10 @@ names, and an `error-at` line writes the frames as its location.
   `tests/command.rs`, exercising the live `alg-at` nested `algebraic-evaluation`
   category and `0>algebraic-evaluation#0` location; in `src/command/tests.rs`
   `every_nested_category_writes_its_frame_in_the_location`, one example of
-  each nested category; and `causal_frames_are_records_without_charges` in
-  `src/error.rs`.
+  each nested category;
+  `session_set_enters_the_nested_categories_of_the_operation_it_runs` in
+  `src/session/tests.rs`, for the entry frame of `session-set`; and
+  `causal_frames_are_records_without_charges` in `src/error.rs`.
 
 ### CMD-R11
 
@@ -1908,13 +1952,17 @@ cancellation of its context at its charge points, a request after a
 cancellation does no work, and a line cancelled at any of its charge points
 gives no bytes.
 
-- **Implemented here.** The charge points of the steps of `execute` and of
-  `serialize`.
+- **Implemented here.** The charge points of the steps of `execute`, of
+  `Session::execute` and of `serialize`.
 - **Evidence.** `cancellation_is_observed_at_the_next_charge_point`, at every
   poll of a request and of a value, an error and an `error-at` line;
   `a_cancellation_at_any_charge_point_writes_a_whole_line_or_nothing` in
-  `src/command/tests.rs`, with a fake clock and an injected probe, for the
-  six kinds of lines; `representative_lines_cancelled_at_every_charge_point_leave_nothing`,
+  `src/command/tests.rs`, with a fake clock and an injected probe, for
+  every kind of line but `committed`, and
+  `a_cancelled_committed_line_leaves_the_commit` in `src/session/tests.rs`, for
+  the `committed` line, whose commit stays; `representative_requests_roll_back`
+  in the same file, for the requests and the methods of a session;
+  `representative_lines_cancelled_at_every_charge_point_leave_nothing`,
   in `tests/command.rs` and in `src/command/tests.rs`;
   `a_flag_cancelled_between_two_requests_stops_the_second`;
   `a_request_that_fails_before_its_first_charge_reports_its_own_error`, for
@@ -2037,8 +2085,8 @@ value, a state or an error of a kind that a request without a deadline or a
 cancellation may end with, and every error has its fallback line with at most
 $d$ nested frames.
 
-- **Implemented here.** `execute` and `serialize`, with the components below
-  them.
+- **Implemented here.** `execute`, `Session::execute` and `serialize`, with the
+  components below them.
 - **Evidence.** `ten_thousand_random_requests_never_panic`,
   `random_requests_include_alg_at_with_bounded_nested_frames`,
   `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`,
@@ -2062,10 +2110,14 @@ $d$ nested frames.
   `f-series` requests, 1,000 seeded random real algebraic requests across all
   six operations, 1,000 seeded random `subs`, `f-subs`, and `at` requests,
   1,000 seeded random real-set and inequality requests across all eleven
-  operations, and 1,000 seeded random number-field requests across
-  `number-field`, `field-element`, and `field-value` on a 2 MiB stack; each error
-  is also written under `Context::new(Limits::new(), CancelFlag::new())`, and
-  a failing request is reported with its index and the seed.
+  operations, 1,000 seeded random number-field requests across
+  `number-field`, `field-element`, and `field-value` on a 2 MiB stack, and, in
+  `random_sessions_do_not_panic` of `src/session/tests.rs`, 256 sessions of 40
+  requests each from fixed seeds, with the four session operations, in which
+  `session-set` enters every nested category; each error
+  is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
+  a failing request is reported with its index and the seed, and a panic in one
+  of the random sessions with the index and the seed of that session.
 
 ### CMD-R17
 
@@ -2152,8 +2204,9 @@ baseline.
    by kind and limit, never by text, and one negative case of a corrupted
    expectation.
 6. **Names of the crate root.** One positive and one negative case.
-7. **Allocation.** 100 runs of every case of `vectors/r02.tsv` and of the
-   request with an operand table under the counting allocator.
+7. **Allocation.** 100 runs of every case of `vectors/r02.tsv`, of the
+   request with an operand table and of the number-field, numerical,
+   value-model and session cases under the counting allocator.
 8. **Host fixtures and random requests.** One test for each of the four
    fixtures planned for krepi's worker, and 10,000 random requests from a
    fixed seed in four categories of fixed counts, each error with its
@@ -2196,9 +2249,8 @@ registered, and none of its code has been extracted.
 
 ## Current deviations
 
-The first two groups below change what a caller sees: the parts that are not
-implemented yet, and the span in the display text of a precision. The group
-after them does not.
+The two groups below change what a caller sees: the parts that are not
+implemented yet, and the span in the display text of a precision.
 
 Four parts of this contract are planned for release 0.3 and not implemented
 yet, the first of them only in part:
@@ -2206,17 +2258,14 @@ yet, the first of them only in part:
 - **Sessions.** `kalyx::session::Session` has all its methods, and steps 2b and
   9 of [the request and its order](#the-request-and-its-order),
   `committed_context_version()` and the `committed` line are implemented, for
-  bindings that hold a term. Three things are missing:
-  - `session-vars`, `assume`, `assumptions`, `fn` and `call`, five of the eight
+  bindings of every kind of value that an operation without a session returns.
+  Two things are missing:
+  - `assume`, `assumptions`, `fn` and `call`, four of the eight
     session-only operations of [the dispatch table](#the-dispatch-table). A
     request that names one, through either entry, fails at step 2 as every
     unknown operation does, with `Fault(Unsupported)` and, through `execute`,
     the message that lists the operations of the table instead of the fixed
     text of step 2.
-  - Bindings of the other kinds of values. `session-set` of an operation that
-    gives another kind fails with `Fault(Unsupported)` at the operand 0 and
-    commits nothing, so every `committed` line has the kind `term` and 9
-    fields, and none has the 10 fields of a `real-ball` or `complex-ball`.
   - Session-scoped assumptions. A session holds none, so only its bindings
     count against `max_nodes` and `max_storage_bytes` and are checked in
     step 9.
@@ -2243,17 +2292,8 @@ One rule is not followed everywhere by the code:
   `bits: 53; rounding: nearest; abs: 1/0; rel: 0; guards: 8..16; iterations: 9`
   the division by zero has the span `0..3` and not `34..37`.
 
-One rule is not followed everywhere by the tests:
-
-- **The `committed` line.** [CMD-R11](#cmd-r11) and the fourth
-  [testing obligation](#testing-obligations) ask for a cancellation at every
-  charge point of each kind of line. The test covers the five other kinds. The
-  tests of the sessions check the fields of a `committed` line and a line that
-  does not fit its limits, and none cancels one.
-
 The deviations that [the fallback line](#the-fallback-line) asks for here are
 the examples and the generated requests that an operation entering a listed
-category lacks. `session-set`, which enters the categories through the six
-operations of the list, lacks both, and they are due before the tag `v0.3.0`,
-as that section states. For the six operations themselves, the answer is None:
-each of them has both.
+category lacks. For the six operations of the list, and for `session-set`,
+which enters the categories through them, the answer is None: each of them has
+both.
