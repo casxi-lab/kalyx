@@ -12,7 +12,6 @@ What the steps of leaf stages need (`LeafStage.advance`):
 * the elements that positions choose come from the sources of the enumeration, and a function
   on the values can be applied before or after the choice;
 * a legal state stays legal (`legal_advance`);
-* an integer is its own canonical form;
 * the count of a range is zero when it has passed its stop, and otherwise one more than the
   count after a step.
 
@@ -68,10 +67,6 @@ private theorem legal_advance {s : LeafStage DataValue} (h : s.legal = true) :
         simp only [LeafStage.advance, ho, List.tail_cons, LeafStage.legal, Bool.and_eq_true]
         exact ⟨⟨h.1.1, (onward_next ho).1⟩, rfl⟩
 
-private theorem ofInt_canonical (z : Int) :
-    (Part1Value.number (RawFraction.mk z 1 Nat.one_pos)).Canonical :=
-  Nat.coprime_one_right _
-
 /-! ## Canonical forms -/
 
 private theorem chosen_map (f : DataValue -> DataValue) (kind : EnumKind)
@@ -84,10 +79,6 @@ private theorem chosen_map (f : DataValue -> DataValue) (kind : EnumKind)
   rw [ha, chosen, chosen, List.zip_map_left, List.filterMap_map, List.map_filterMap]
   refine congrArg (fun g => List.filterMap g _) (funext fun p => ?_)
   simp
-
-private theorem canonicalize_ofInt (z : Int) : (DataValue.ofInt z).canonicalize = .ofInt z :=
-  (canonicalize_atom _).trans
-    (congrArg DataValue.atom (part1Value_canonicalize_eq_self _ (ofInt_canonical z)))
 
 /-! ## Forecasts -/
 

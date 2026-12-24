@@ -67,9 +67,26 @@ def StepOutcome.isYield : StepOutcome -> Bool
   | .yields _ => true
   | .skips | .done | .stops => false
 
-/-- An integer as a value. -/
+/-- The payload of the `term` that is the integer `z`: one node, the shape byte `0x17` of a
+number and then the fraction of `z` over 1. -/
+def integerTerm (z : Int) : List UInt8 :=
+  (0x17 :: encodeFraction (RawFraction.mk z 1 Nat.one_pos)).map UInt8.ofNat
+
+/-- An integer as a range or a count yields it: a `term`, not a `number`. -/
 def DataValue.ofInt (z : Int) : DataValue :=
-  .atom (.number (RawFraction.mk z 1 Nat.one_pos))
+  .atom (.structured .term (integerTerm z))
+
+/-- The library can hold every integer that a range or a count yields: `M` accepts the bytes
+`integerTerm z` as the payload of a `term` for every `z`. The payload of a `term` is opaque to
+this specification, so not every `M` does, and what a step yields could then not be decoded.
+
+The codec of the library is expected to: they are the bytes that the contract gives a number
+(`docs/components/encoding/contract.md#term-nodes`), which `write_term` in
+`src/encoding/terms.rs` writes for the term that `integer_value` in
+`src/value/collection/iteration/driver.rs` makes, and `read_part` there reads. No proof here
+covers that code. -/
+def Reval.AcceptsIntegers (M : Reval) : Prop :=
+  forall z : Int, M.accept (.structured .term) (integerTerm z) = true
 
 /-- Whether the next integer of a range has reached or passed the stop. -/
 def rangePassed (next stop step : Int) : Bool :=

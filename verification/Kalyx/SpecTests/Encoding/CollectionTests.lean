@@ -35,7 +35,9 @@ end
 /-! ## Fixtures -/
 
 meta def big : Limits := limitsGenerous 4096
-meta def num (z : Int) : DataValue := .ofInt z
+meta def num (z : Int) : DataValue := .atom (.number (RawFraction.mk z 1 Nat.one_pos))
+/-- An integer as a range or a count yields it, which is a `term`. -/
+meta def given (z : Int) : DataValue := .ofInt z
 meta def nums (zs : List Int) : List DataValue := zs.map num
 meta def halfV : DataValue := .atom (.number half)
 meta def yes : DataValue := .atom (.truth .true)
@@ -190,9 +192,22 @@ meta def zipLists : Stage DataValue :=
 -- A `zip` whose left side is longer is done with a pending value.
 #guard
   let s := zipOf (.leaf (.range 0 3 1)) (.leaf (.range 0 1 1))
-  s.outcomes noResults 4 == [.skips, .yields (.tuple (nums [0, 0])), .skips, .done] &&
-    stepped 4 s == .iterator (.zip (.leaf (.range 2 3 1)) (.leaf (.range 1 1 1)) (some (num 1))) &&
+  s.outcomes noResults 4 == [.skips, .yields (.tuple [given 0, given 0]), .skips, .done] &&
+    stepped 4 s ==
+      .iterator (.zip (.leaf (.range 2 3 1)) (.leaf (.range 1 1 1)) (some (given 1))) &&
     left (stepped 4 s) == some 0 && keeps big (stepped 4 s)
+
+-- An integer that a range has yielded waits in a `zip` as a `term`: 0, and -300.
+#guard
+  let waiting (next stop step : Int) := stepped 1 (zipOf (.leaf (.range next stop step))
+    (.leaf (.count 0 1)))
+  (waiting 0 2 1).encode == [0x01, 0x49, 0x03, 0xFF, 0x01, 0x00, 0x01, 0xFF, 0x00, 0x02, 0xFF,
+      0x00, 0x01, 0xFF, 0x02, 0x00, 0xFF, 0x00, 0x01, 0xFF, 0x03, 0xFF, 0x01, 0xFF, 0x01,
+      0x00, 0x05, 0xFF, 0x17, 0x00, 0xFF, 0x01, 0xFF] && costs (waiting 0 2 1) 16 96 6 &&
+    (waiting (-300) 0 100).encode == [0x01, 0x49, 0x03, 0xFF, 0x01, 0x01, 0xC8, 0xFF, 0x00, 0xFF,
+      0x00, 0x64, 0xFF, 0x02, 0x00, 0xFF, 0x00, 0x01, 0xFF, 0x03, 0xFF, 0x01, 0xFF, 0x01,
+      0x00, 0x07, 0xFF, 0x17, 0x01, 0x2D, 0x01, 0xFF, 0x01, 0xFF] &&
+    costs (waiting (-300) 0 100) 18 109 8
 
 meta def zipNested : Stage DataValue :=
   zipOf (zipOf (.leaf (.range 0 3 1)) (.leaf (.count 0 1))) (.leaf (.repeats (str "a")))

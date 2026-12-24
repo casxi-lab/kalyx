@@ -378,12 +378,14 @@ meta def captured : DataValue := .function (plusA halfV)
 #guard refused (.list [.function (func "sin" [] (lit 1))]) &&
   refused (.list [.function (func "f" [] (var "pi"))])
 
--- A captured name is compared with `maxInputBytes`.
+-- A captured name is compared with `maxInputBytes`, and so are a key of a record, a key of a
+-- map and a text.
 #guard
-  let v := DataValue.function
-    (func "f" [] (lit 1) [(ident (String.ofList (List.replicate 300 'a')), yes)])
-  v.checkFields strict (wireLimits { big with maxInputBytes := 256 }) == some .inputBytes &&
-    v.checkFields strict (wireLimits { big with maxInputBytes := 300 }) == none
+  let long := String.ofList (List.replicate 300 'a')
+  [.function (func "f" [] (lit 1) [(ident long, yes)]), .record [(ident long, yes)],
+      .map [(.text long, yes)], str long].all fun v : DataValue =>
+    v.checkFields strict (wireLimits { big with maxInputBytes := 256 }) == some .inputBytes &&
+      v.checkFields strict (wireLimits { big with maxInputBytes := 300 }) == none
 
 /-! ## What is checked first -/
 
@@ -526,28 +528,32 @@ meta def mapBytes (f : List Byte) : List Byte :=
     refused (v ["b", "a"]) && keeps big (v ["a", "b"]) &&
       (v ["b", "a"]).encode == (v ["a", "b"]).encode
 
-/-- The function that squares integers. -/
-meta def squares : Applying := fun _ v =>
-  match v with
-  | .atom (.number q) => some (num (q.num * q.num))
-  | _ => none
-/-- A predicate from the truth value that it has for each integer. -/
+-- Whether a tree has no `filter`, also below another stage.
+#guard
+  (zipOf (mapped (upTo 2)) naturals).filterless && !(filtered naturals).filterless &&
+    !(zipOf naturals (mapped (filtered (upTo 2)))).filterless && !(zipOf (filtered naturals)
+      naturals).filterless
+
+/-- The integer below 100 that a range or a count has yielded. -/
+meta def yielded (v : DataValue) : Option Int :=
+  ((List.range 100).map Int.ofNat).find? fun z => v == given z
+/-- The function that squares these integers. -/
+meta def squares : Applying := fun _ v => (yielded v).map fun z => given (z * z)
+/-- A predicate from the truth value that it has for each of them. -/
 meta def holds (p : Int -> Truth) : Applying := fun _ v =>
-  match v with
-  | .atom (.number q) => some (.atom (.truth (p q.num)))
-  | _ => none
+  (yielded v).map fun z => .atom (.truth (p z))
 #guard
   let s := mapped (upTo 2)
-  s.outcomes squares 3 == [.yields (num 0), .yields (num 1), .done] &&
+  s.outcomes squares 3 == [.yields (given 0), .yields (given 1), .done] &&
     match read (DataValue.iterator (s.after squares 1)).encode with
-    | .ok (.iterator t) => t.outcomes squares 2 == [.yields (num 1), .done]
+    | .ok (.iterator t) => t.outcomes squares 2 == [.yields (given 1), .done]
     | _ => false
 #guard
   let s := filtered (upTo 2)
   let decided := holds fun z => if z = 0 then .false else .true
   let undecided := holds fun z => if z = 0 then .unknown else .true
-  s.outcomes decided 3 == [.skips, .yields (num 1), .done] &&
-    s.outcomes (holds fun _ => .true) 3 == [.yields (num 0), .yields (num 1), .done] &&
+  s.outcomes decided 3 == [.skips, .yields (given 1), .done] &&
+    s.outcomes (holds fun _ => .true) 3 == [.yields (given 0), .yields (given 1), .done] &&
     s.outcomes undecided 2 == [.stops, .stops] &&
     DataValue.iterator (s.after undecided 1) == .iterator s &&
     (mapped (upTo 2)).outcomes noResults 1 == [.stops] &&
@@ -616,5 +622,19 @@ meta def out {A : Type} (work : Nat) : EncOutcome A :=
     store 5 n == .resourceLimit .outputBytes && store 4 (n + 1) == out 4 &&
     decode n == .value v && decode (n - 1) == out (n - 1) &&
     load (n + 1) == .value (.verifiable, v) && load n == out n
+-- The state afterwards: the work of the charges that succeeded, and nothing else has changed.
+#guard composites.all fun v =>
+  let encoding : Schedule DataValue := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
+  let storing : Schedule StoredValue := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
+  let decoding : Schedule (List Byte) := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
+  let x := StoredValue.mk .verifiable v
+  [(5, 5), (4, 2)].all fun (limit, used) =>
+    let s := CoreState.initial { Kalyx.Spec.Context.Limits.default with maxWork := limit } false
+    let states := [(v.encodeIn strict (v.cost strict) encoding s fun _ => quietObs).2,
+      (x.encodeIn strict (v.cost strict) storing s fun _ => quietObs).2,
+      (DataValue.decodeIn strict commands decoding s (fun _ => quietObs) v.encode).2,
+      (StoredValue.decodeIn strict commands decoding s (fun _ => quietObs) (fun _ => true)
+        x.encode).2]
+    states.all (. == { s with work := used })
 
 end Kalyx.SpecTests.Encoding.Programs
