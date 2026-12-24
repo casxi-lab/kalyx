@@ -109,6 +109,14 @@
       ],
       "modules": [],
       "budget": 900
+    },
+    {
+      "name": "collections",
+      "components": [
+        "CollectionTreeText"
+      ],
+      "modules": [],
+      "budget": 900
     }
   ]
 }
