@@ -899,8 +899,9 @@ intervals, `binary64-interval`, with 45 source mutants
 (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/targets.json`).
 kalyx divides it into two targets, so that each has at most 30 mutants:
 
-- `binary64-directed`: the bit operations and the neighbours that both use, and
-  the directed helpers, with 16 functions and 21 mutants;
+- `binary64-directed`: nine of the bit operations and neighbours that directed
+  rounding or the intervals use, and the directed helpers, with 16 functions and
+  21 mutants;
 - `binary64-interval`: the stored intervals, with 16 functions and 24 mutants.
 
 Both targets are registered in `verification/targets.json` as planned. Their
