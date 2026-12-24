@@ -59,7 +59,7 @@ def Ball.enclose (s : Ball) (t : Rat) (ht : 0 <= t) (r : Remainder) : Ball :=
 
 /-- Stop threshold `2 ^ (-(bits) - 4)` of a series at working precision `bits`. -/
 def threshold (bits : Nat) : Rat :=
-  (2 : Rat) ^ (-(bits : Int) - 3)
+  (2 : Rat) ^ (-(bits : Int) - 4)
 
 /-- Stop rule (`small` in `src/numerical/summer.rs`): holds when the tail
 bound `q` is at most `threshold bits` (inclusive `<=`, not strict `<`). -/
@@ -72,7 +72,7 @@ stops at the first step with `tail n <= t`, or settles to
 `Outcome.state KernelState.iterationLimit` when `fuel` reaches `0`. -/
 def summation (tail : Nat -> Rat) (t : Rat) : Nat -> Nat -> Outcome Nat
   | 0, _ => .state .iterationLimit
-  | fuel + 1, n => if tail n <= t then .ok n else summation tail t fuel (n + 1)
+  | fuel + 1, n => if tail n < t then .ok n else summation tail t fuel (n + 1)
 
 /-- Series summation at `bits` with caller iteration bound `maximum : Nat`,
 accepted verbatim with no node-limit or implementation-constant cap. A bound
