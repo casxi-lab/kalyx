@@ -14,15 +14,15 @@ One theorem for each registered statement of
 
 A walk is a loop over a stack. For each loop, small theorems say what its body returns in
 one situation, a definition says what is left to do with a stack according to the
-specification, and an induction on the steps that are left joins the two. The theorem of a
-statement unfolds the generated code itself where the statement is about the order of a
-charge and its work, or about the step that moves a walk on:
+specification, and an induction on the steps that are left joins the two. In three places
+the theorem of a statement unfolds the body of a loop itself:
 
 - `copyItemsRefines` for a first charge that fails;
 - `sameKeysRefines` for two keys that compare equal;
 - `equalWalkRefines` for two atoms whose comparison is unknown.
 
-The inductions take the last two as assumptions about every state of the walk, and the
+The other clauses on a loop that stops use the theorems on its body. The inductions take
+the steps at the last two places as assumptions about every state of the walk, and the
 theorems of the statements prove these assumptions. The functions that the extraction leaves
 without a definition enter only through the premises of the statements. Mathlib is imported
 so that the gate counts the heartbeats of each theorem.
