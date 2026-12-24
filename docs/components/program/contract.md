@@ -207,12 +207,24 @@ of a local function only as far as they are free in the whole unit that holds it
     time (captured by freeze if bound, or free symbol otherwise).
   - A delayed function (`fn f(x) := { ... }`) binds `f` to itself inside its
     block body, supporting bounded recursion up to `Limits::max_frames`.
-- **Storage and depth accounting.** Every captured `Value` contributes its
+- **Storage accounting.** A `user-function` with $k$ parameters costs
+  $(1 + k, 8 + \ell)$, where $\ell$ is the number of bytes of its name and its
+  parameters, and the cost of its body. Every captured `Value` contributes its
   cached `Storage` plus key bytes to the `user-function`'s cached `Storage`,
-  checked via `Context::check_storage` before admission and session commit.
-  Nested closure capture layers count toward `Limits::max_depth` at the wire
-  encoding/decoding boundary. The depth and the nodes of the definition alone,
-  without its captures, are checked before, when it is compiled, as
+  checked via `Context::check_storage` before admission and session commit. A
+  `program` costs $(1, 8)$ and the cost of its block. The cost of a body or a block
+  is the sum of the costs of its nodes, which the
+  [table of the syntax](../encoding/contract.md#syntax-of-functions-and-programs)
+  states.
+- **Depth accounting.** A `user-function` counts one level more toward
+  `Limits::max_depth` than the deepest of its body and its captured values, so
+  nested closure capture layers count, and a `program` has the depth of its block.
+  In a body or a block every expression, condition, block and local `fn` is a level,
+  and the other statements are none. The limit is enforced at the wire
+  encoding/decoding boundary, whose contract has the
+  [rule in full](../encoding/contract.md#receiving-checks-limits-and-error-mapping).
+  The depth and the nodes of the definition alone, without its captures, are checked
+  before, when it is compiled, as
   [syntax](../syntax/contract.md#limits-and-their-measures) states.
 
 ## Program blocks and control flow
@@ -284,7 +296,10 @@ stack (zero native recursion):
     `frozen_captures` sorted in strictly ascending UTF-8 key order
     ([encoding](../encoding/contract.md#composite-iterators-user-functions-and-programs)).
     Duplicate parameters, unsorted or duplicate capture keys, or malformed AST
-    nodes fail decoding with `FaultKind::InvalidEncoding`.
+    nodes fail decoding with `FaultKind::InvalidEncoding`, and so does a name that
+    the [definition rules](#definition-rules-and-built-in-shadowing-prohibitions)
+    exclude. Decoding does not check which names are captured: a capture that the
+    body does not read is accepted and changes nothing in a call.
 - **`program` (wire tag `0x4B`).**
   - Canonical display: `program { <stmts> }` formatted canonically from the
     compiled AST.
@@ -355,11 +370,11 @@ upgrade to tier A3 planned, so their files, `src/program.rs`,
 `src/program/compile.rs` and `src/program/free.rs`, are no proof targets and
 this contract has no `paths` block. The provable subset of Rust is not required
 of them: the compiler and the walk for the free names pass closures to the
-adapters of iterators. Program and user-function evaluation is
-planned for the same tier, while the canonical binary encodings of
-`user-function` (`0x4A`) and `program` (`0x4B`) are planned to be specified at
-tier A2 alongside [stable value encoding and
-digests](../encoding/contract.md#extractability).
+adapters of iterators. Program and user-function evaluation is planned for the
+same tier, while the canonical binary encodings of `user-function` (`0x4A`) and
+`program` (`0x4B`) are part of the tier A2 specification of [stable value
+encoding and digests](../encoding/contract.md#extractability), and no code
+writes or reads them yet.
 
 ## Current deviations
 
