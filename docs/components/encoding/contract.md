@@ -432,9 +432,9 @@ of the keys of a map](../value/contract.md#storage-cost-formulas).
   operands stand in the order of the source. A value is a child node, and a word is an
   identifier in the own data, which no condition compares with the built-in or the
   reserved names. Which commands a program may run, with how many operands and with
-  which words at which position, is an open table that the
-  [syntax](../syntax/contract.md) contract is to state (planned). A further command
-  changes no bytes.
+  which words at which position, is an open table, which the [syntax
+  contract](../syntax/contract.md#commands-that-a-program-may-run) states. A further
+  command changes no bytes.
 - **The built-in names are a part of this format.** They are the 38 names of the [five
   categories](../program/contract.md#definition-rules-and-built-in-shadowing-prohibitions)
   that a user function cannot have, and the reserved ones among them are `pi`, `i` and
