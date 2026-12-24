@@ -395,10 +395,11 @@ scope, the allowed value and the amount.
 ### Bounds set by a machine width
 
 A bound that a machine width imposes is reported as the field or parameter
-that dominates it, with `allowed` its effective value. The caps on the number
-and the size of the primes of `gcd`, of `mgcd` and of the choice of a prime in
-`factor`, which no field dominates, are reported as `max_work`, with `allowed`
-the cap. Any other bound
+that dominates it, with `allowed` its effective value. The caps on the primes
+of the modular algorithms for greatest common divisors and of the choice of a
+prime in a factorization, which no field dominates, are reported as `max_work`,
+with `allowed` the cap, by every operation that runs one of them, such as
+`gcd`, `mgcd`, `factor`, `squarefree` and `roots`. Any other bound
 that no field or parameter dominates is never a `ResourceLimit`: a method that
 gives up returns the state `NotApplicable`, as the
 [irreducibility check](../algebra/contract.md#alg-r09) of a factor of degree 5

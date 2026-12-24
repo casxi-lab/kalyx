@@ -203,14 +203,16 @@ bound; **Fixed bounds** after
 of the command entry lists these.
 
 A bound that a machine width imposes is written as the field or parameter
-that dominates it. The caps on the number and the size of the primes of `gcd`,
-of `mgcd` and of the choice of a prime in `factor`, which no field dominates,
-are written as `max_work`. Any other bound that no field or parameter dominates
-is not reported as `ResourceLimit`: a method that gives up returns the state
-`MathState::NotApplicable`, as the irreducibility check of a factor of degree 5
-does when it runs out of primes, and an unreachable counter overflow is an
-`Internal` error. So a larger value of the named field or parameter usually
-lifts a `ResourceLimit` error; it does not lift a
+that dominates it. The caps on the primes of the modular algorithms for
+greatest common divisors and of the choice of a prime in a factorization, which
+no field dominates, are written as `max_work`, by every operation that runs one
+of them, such as `gcd`, `mgcd`, `factor`, `squarefree` and `roots`. Any other
+bound that no field or parameter dominates is not reported as `ResourceLimit`:
+a method that gives up returns the state `MathState::NotApplicable`, as the
+irreducibility check of a factor of degree 5 does when it runs out of primes,
+and an unreachable counter overflow is an `Internal` error. So a larger value of
+the named field or parameter usually lifts a `ResourceLimit` error; it does not
+lift a
 [fixed bound](../components/command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
 of the library or an amount that does not fit in a `u64`.
 

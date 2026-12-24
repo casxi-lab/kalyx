@@ -1556,8 +1556,8 @@ impl Outcome {
 ///   with a span into that operand: that of the syntax node that was being
 ///   built, such as `Fault(OutsideDomain)` for `log(0)` in `fexpr`; that of the
 ///   exponent with its parentheses for an exponent that is not an integer or
-///   exceeds `max_exponent`; or that of the whole text for the steps after the
-///   last node;
+///   exceeds `max_exponent`; or that of the whole expression for the steps
+///   after the last node;
 /// - `Fault(UnknownSymbol)` when the input of `eval` holds a free symbol, and
 ///   the errors of expansion, the algebraic algorithm (such as
 ///   `Fault(DivisionByZero)` for a zero divisor in `divrem`), and conversion

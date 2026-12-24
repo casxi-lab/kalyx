@@ -2288,10 +2288,11 @@ constructor, and derives `PartialEq` and `Eq`.
   `allowed` its effective value; a machine width that nothing dominates is
   never a `ResourceLimit`
   ([convention 6](conventions/public-api.md#6-no-hidden-caps)). The fixed
-  bounds on the number and the size of the primes of `gcd`, of `mgcd` and of
-  the choice of a prime in `factor` are reported as `max_work`, with `allowed`
-  the bound; the irreducibility check of a factor of degree 5 returns the
-  state `NotApplicable` when it runs out of primes.
+  bounds on the primes of the modular algorithms for greatest common divisors
+  and of the choice of a prime in a factorization are reported as `max_work`,
+  with `allowed` the bound, by every operation that runs one of them; the
+  irreducibility check of a factor of degree 5 returns the state
+  `NotApplicable` when it runs out of primes.
 - `amount` is `Used` (the total at the failed check), `Required` (the exact
   amount needed) or `Bound` (a reliable upper estimate beyond `allowed`,
   saturated at `u64::MAX`).
