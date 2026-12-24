@@ -240,13 +240,16 @@ enum SyntaxStep {
     ElementDone(SyntaxFieldElementNode),
 }
 
-/// The state of the parser: the mode and the position of the lexer, the nodes
-/// so far, the stack of open constructs, the count of syntax nodes and, for
-/// `binding_input`, `set_input`, `field_input`, or `element_input`, its
-/// top-level payload.
+/// The state of the parser: the mode and the position of the lexer, whether
+/// operands may be literals that are no terms, the nodes so far, the stack of
+/// open constructs, the count of syntax nodes and, for `binding_input`,
+/// `set_input`, `field_input`, or `element_input`, its top-level payload.
 struct SyntaxParser {
     mode: LexMode,
     position: usize,
+    /// Whether an operand may be a truth value, a string or a collection, and
+    /// a parenthesis may open a tuple.
+    literals: bool,
     nodes: Vec<SyntaxNode>,
     frames: Vec<SyntaxFrame>,
     count: u64,
@@ -384,6 +387,7 @@ fn read_tokens_from(
     let mut parser = SyntaxParser {
         mode,
         position: 0,
+        literals: matches!(mode, LexMode::Extended),
         nodes: Vec::new(),
         frames: Vec::new(),
         count: 0,
@@ -873,21 +877,20 @@ fn operand(
             });
             Ok(SyntaxStep::Operand(inner))
         }
-        SyntaxTokenKind::Open => match parser.mode {
-            LexMode::Core | LexMode::Scope => {
-                let inner = deeper(level, token.range, context)?;
-                parser.frames.push(SyntaxFrame::Group {
-                    open: token.range.start,
-                    level,
-                });
-                Ok(SyntaxStep::Operand(inner))
-            }
-            LexMode::Extended => open_collection(parser, token, level, context),
-        },
-        SyntaxTokenKind::OpenBracket | SyntaxTokenKind::OpenBrace => {
+        SyntaxTokenKind::Open if !parser.literals => {
+            let inner = deeper(level, token.range, context)?;
+            parser.frames.push(SyntaxFrame::Group {
+                open: token.range.start,
+                level,
+            });
+            Ok(SyntaxStep::Operand(inner))
+        }
+        SyntaxTokenKind::Open | SyntaxTokenKind::OpenBracket | SyntaxTokenKind::OpenBrace
+            if parser.literals =>
+        {
             open_collection(parser, token, level, context)
         }
-        SyntaxTokenKind::Text => {
+        SyntaxTokenKind::Text if parser.literals => {
             let text = string_text(source, token.range)?;
             let shape = SyntaxShape::Literal(SyntaxLiteral::Text(text));
             let part = parser.node(shape, token.range, level, context)?;
@@ -900,15 +903,17 @@ fn operand(
             Ok(SyntaxStep::Operator(part))
         }
         SyntaxTokenKind::Identifier => identifier(source, parser, token, level, context),
-        _ => Err(syntax(token.range, operand_starts(parser.mode))),
+        _ => Err(syntax(token.range, operand_starts(parser.literals))),
     }
 }
 
-/// The message of the error of a token that starts no operand in `mode`.
-const fn operand_starts(mode: LexMode) -> &'static str {
-    match mode {
-        LexMode::Core | LexMode::Scope => "expected a number, an identifier, `-` or `(`",
-        LexMode::Extended => "expected a number, an identifier, a string, `-`, `(`, `[` or `{`",
+/// The message of the error of a token that starts no operand, where
+/// `literals` says whether an operand may be a string or a collection.
+const fn operand_starts(literals: bool) -> &'static str {
+    if literals {
+        "expected a number, an identifier, a string, `-`, `(`, `[` or `{`"
+    } else {
+        "expected a number, an identifier, `-` or `(`"
     }
 }
 
@@ -923,13 +928,13 @@ fn identifier(
     let name = text_at(source, token.range)?;
     let next = parser.token(source, context)?;
     if matches!(next.kind, SyntaxTokenKind::Open) {
-        let head = match value_head(name, parser.mode) {
+        let head = match value_head(parser, name) {
             Some(head) => head,
             None => return Err(syntax(token.range, "unknown function")),
         };
         return open_head(parser, head, token.range, next.range, level, context);
     }
-    let shape = identifier_shape(name, parser.mode);
+    let shape = identifier_shape(name, parser.literals);
     let part = parser.node(shape, token.range, level, context)?;
     Ok(SyntaxStep::Follow(part, next))
 }
@@ -989,12 +994,13 @@ fn condition_identifier(
         return condition_call(parser, name, token.range, next.range, level, context);
     }
     parser.frames.push(SyntaxFrame::ComparisonLeft { level });
-    let shape = identifier_shape(name, parser.mode);
+    let shape = identifier_shape(name, parser.literals);
     let part = parser.node(shape, token.range, level, context)?;
     Ok(SyntaxStep::Follow(part, next))
 }
 
-/// Resolves an identifier followed by `(` at the start of a condition.
+/// Resolves an identifier followed by `(` at the start of a condition: first
+/// the heads of conditions, then those of value calls.
 fn condition_call(
     parser: &mut SyntaxParser,
     name: &str,
@@ -1003,45 +1009,47 @@ fn condition_call(
     level: u64,
     context: &mut Context,
 ) -> Result<SyntaxStep> {
+    if let Some(kind) = condition_call_kind(name, head) {
+        return open_call(parser, kind, head, open, level, context);
+    }
+    if let Some(found) = value_head(parser, name) {
+        parser.frames.push(SyntaxFrame::ComparisonLeft { level });
+        return open_head(parser, found, head, open, level, context);
+    }
+    if name.starts_with("is_") {
+        return Err(syntax(head, "unknown property predicate"));
+    }
+    Err(syntax(head, "unknown function or condition head"))
+}
+
+/// The call kind of `name`, over the range `head`, as the head of a condition:
+/// a connective, `defined` or one of the property predicates.
+fn condition_call_kind(name: &str, head: SyntaxRange) -> Option<SyntaxCallKind> {
     match name {
-        "not" => open_call(parser, SyntaxCallKind::Not, head, open, level, context),
-        "and" => open_call(parser, SyntaxCallKind::And, head, open, level, context),
-        "or" => open_call(parser, SyntaxCallKind::Or, head, open, level, context),
-        "defined" => open_call(parser, SyntaxCallKind::Defined, head, open, level, context),
-        _ => {
-            if let Some(suffix) = name.strip_prefix("is_") {
-                if suffix.parse::<Property>().is_ok() {
-                    let property = SyntaxRange::new(head.start.saturating_add(3), head.end);
-                    return open_call(
-                        parser,
-                        SyntaxCallKind::Predicate(property),
-                        head,
-                        open,
-                        level,
-                        context,
-                    );
-                }
-                return Err(syntax(head, "unknown property predicate"));
+        "not" => Some(SyntaxCallKind::Not),
+        "and" => Some(SyntaxCallKind::And),
+        "or" => Some(SyntaxCallKind::Or),
+        "defined" => Some(SyntaxCallKind::Defined),
+        _ => match name.strip_prefix("is_") {
+            Some(suffix) if suffix.parse::<Property>().is_ok() => {
+                let property = SyntaxRange::new(head.start.saturating_add(3), head.end);
+                Some(SyntaxCallKind::Predicate(property))
             }
-            if let Some(found) = value_head(name, parser.mode) {
-                parser.frames.push(SyntaxFrame::ComparisonLeft { level });
-                return open_head(parser, found, head, open, level, context);
-            }
-            Err(syntax(head, "unknown function or condition head"))
-        }
+            _ => None,
+        },
     }
 }
 
-/// What the head `name` of a call in value position opens under `mode`, or
-/// `None` for an unknown head. Every head in value position is looked up here:
-/// first the calls, then, in [`LexMode::Extended`], the constructors of the
+/// What the head `name` of a call in value position opens, or `None` for an
+/// unknown head. Every head in value position is looked up here: first the
+/// calls, then, where an operand may be a collection, the constructors of the
 /// collection literals.
-fn value_head(name: &str, mode: LexMode) -> Option<SyntaxHead> {
+fn value_head(parser: &SyntaxParser, name: &str) -> Option<SyntaxHead> {
     if let Some(kind) = value_call_kind(name) {
         return Some(SyntaxHead::Call(kind));
     }
-    match (mode, constructor_kind(name)) {
-        (LexMode::Extended, Some(kind)) => Some(SyntaxHead::Collection(kind)),
+    match constructor_kind(name) {
+        Some(kind) if parser.literals => Some(SyntaxHead::Collection(kind)),
         _ => None,
     }
 }
@@ -1081,13 +1089,14 @@ fn value_call_kind(name: &str) -> Option<SyntaxCallKind> {
 }
 
 /// The leaf shape of a bare identifier (not followed by `(`) in value position;
-/// `true` and `false` are truth values only in [`LexMode::Extended`].
-fn identifier_shape(name: &str, mode: LexMode) -> SyntaxShape {
-    match (name, mode) {
+/// `true` and `false` are truth values only where `literals` says that an
+/// operand may be a literal.
+fn identifier_shape(name: &str, literals: bool) -> SyntaxShape {
+    match (name, literals) {
         ("pi" | "i", _) => SyntaxShape::Constant,
         ("undefined", _) => SyntaxShape::Undefined,
-        ("true", LexMode::Extended) => SyntaxShape::Literal(SyntaxLiteral::Truth(true)),
-        ("false", LexMode::Extended) => SyntaxShape::Literal(SyntaxLiteral::Truth(false)),
+        ("true", true) => SyntaxShape::Literal(SyntaxLiteral::Truth(true)),
+        ("false", true) => SyntaxShape::Literal(SyntaxLiteral::Truth(false)),
         _ => SyntaxShape::Symbol,
     }
 }
