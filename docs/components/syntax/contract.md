@@ -1852,9 +1852,15 @@ reads it so.
   `a_long_conjunction_has_depth_one_and_needs_a_small_stack`, and, in
   `src/syntax/tests.rs`, in `a_scope_with_negations_needs_exactly_its_limits`;
   the operations, in `tests/command.rs`, in
-  `negated_scopes_reach_every_operation_with_a_scope`; and the line of a scope
+  `negated_scopes_reach_every_operation_with_a_scope`; the line of a scope
   without signs that does not read, in `tests/cli.rs`, in
-  `a_broken_scope_without_signs_keeps_its_line`.
+  `a_broken_scope_without_signs_keeps_its_line`; and, in
+  `tests/syntax_properties.rs`, the scopes without signs in
+  `scopes_without_conjunction_and_negation_are_unchanged`, and those with signs
+  in `scope_examples_have_their_masks_spans_and_work`,
+  `scopes_of_up_to_three_facts_read_as_their_facts_and_read_back` and
+  `seeded_10000_random_syntax_inputs_never_panic`, the last two against the model
+  that `the_scope_model_reads_the_examples` checks.
 
 ### Terms in the place of nodes
 
@@ -2060,6 +2066,7 @@ has facts through `parse_scope`, into the same scope.
   `mask_basis_covers_every_constructible_six_class_mask_exactly` for a scope
   with each of the 26 masks, and `format_scope_orders_names_and_signs`; and, in
   `tests/syntax_properties.rs`,
+  `scopes_of_up_to_three_facts_read_as_their_facts_and_read_back`,
   `display_text_reads_back_as_the_same_term`,
   `seeded_1000_displayed_terms_and_conditions_parse_back_equal`,
   `seeded_1000_real_algebraic_and_term_constants_display_parse_roundtrip`,
@@ -2155,9 +2162,11 @@ Every input gives a value, a compiled unit or an error of the kinds that
      syntax, among them characters outside ASCII; each gives a term, a
      `Syntax` error or a `ResourceLimit`, and none panics;
    - 10,000 inputs over the full alphabet of the grammar (including calls,
-     comparisons, commas, `=`, `:`, `!`) with the same extra characters; none
-     panics, and each gives a value or an error of a kind that
-     [errors](#errors) list;
+     comparisons, commas, `=`, `:`, `&`, `!`) with the same extra characters;
+     none panics, and each gives a value or an error of a kind that
+     [errors](#errors) list; the inputs of `parse_scope` have `&` and `!` in and
+     out of place, and each has the result, the span and the work of a model of
+     the grammar of scopes;
    - 1,000 round trips: random canonical value terms (including constants,
      registered calls and formal calls) and condition terms displayed and
      parsed back through `parse` / `parse_condition` equal the original term
@@ -2264,7 +2273,11 @@ Every input gives a value, a compiled unit or an error of the kinds that
     each, and is cancelled at every charge. A fact with 10,000 properties is read
     on a small stack with a `max_depth` of 1. Every operation with a `scope`
     operand takes a scope with negations, and a scope without signs that does not
-    read has the error line that it had before there were signs.
+    read has the error line that it had before there were signs. Of all 597,871
+    texts of up to six of nine pieces, none with `&` or `!`, digests taken before
+    there were signs pin the scope, or the span of the error, and the work. Every
+    list of one to three facts over two symbols, with and without `!`, is read as
+    its facts, and each different scope is written and read back.
 15. **Terms in the place of nodes.** A symbol in its own place changes neither
     the result nor the work, but for the charge of making the symbol. A term in
     the place of a name gives the result of the input with the term written there
