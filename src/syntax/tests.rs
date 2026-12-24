@@ -38,7 +38,9 @@ fn cond_tree(source: &str) -> SyntaxTree {
     read_condition(source, &mut context()).unwrap()
 }
 
-pub(super) fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
+/// How many nodes of `nodes` hold each of them, after the check that every
+/// node comes after those that it holds.
+pub(super) fn held_nodes(label: &str, nodes: &[super::tree::SyntaxNode]) -> Vec<u32> {
     let mut held = vec![0_u32; nodes.len()];
     for (index, node) in nodes.iter().enumerate() {
         let operands: Vec<usize> = match &node.shape {
@@ -58,6 +60,7 @@ pub(super) fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
                 operands.iter().map(|operand| operand.node).collect()
             }
             SyntaxShape::Call { arguments, .. }
+            | SyntaxShape::UserCall { arguments, .. }
             | SyntaxShape::And(arguments)
             | SyntaxShape::Or(arguments)
             | SyntaxShape::Literal(
@@ -89,6 +92,11 @@ pub(super) fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
             held[operand] += 1;
         }
     }
+    held
+}
+
+pub(super) fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
+    let held = held_nodes(label, nodes);
     let root = nodes.len() - 1;
     for (index, count) in held.iter().enumerate() {
         assert_eq!(*count, u32::from(index != root), "{label}");
