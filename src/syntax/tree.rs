@@ -241,14 +241,18 @@ pub(super) struct SyntaxBindingTree {
     pub(super) tree: SyntaxTree,
 }
 
-/// One parsed fact `name: property` of an assumption scope.
+/// One property of a symbol in an assumption scope. A fact that joins several
+/// with `&`, as `name: property & !property`, gives one of these for each.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SyntaxFact {
     /// The range of the symbol name.
     pub(super) name: SyntaxRange,
     /// The validated mathematical property.
     pub(super) property: Property,
-    /// The range of the whole fact `name: property`.
+    /// Whether the property holds, which it does not after a `!`.
+    pub(super) holds: bool,
+    /// The range from the start of the symbol name to the end of the property,
+    /// with the earlier properties of the same fact between them.
     pub(super) range: SyntaxRange,
 }
 

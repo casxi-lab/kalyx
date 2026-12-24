@@ -10,8 +10,9 @@
 //! condition (`true`, `false`, comparisons, `is_<property>`, `defined`, `not`,
 //! `and`, `or`) into a canonical rank-7 condition [`Term`]. [`parse_binding`]
 //! reads a binding `identifier = expression`, [`parse_scope`] reads a
-//! comma-separated assumption scope `identifier: property, ...` into an
-//! [`Assumptions`] value, [`parse_real_set`] reads a real interval or finite
+//! comma-separated assumption scope `identifier: property, ...`, where `&`
+//! joins properties and `!` negates one, into an [`Assumptions`] value,
+//! [`parse_real_set`] reads a real interval or finite
 //! union (`reals()`, `union(...)`, `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`,
 //! `Ioi`, `Iio`) into a canonical [`RealSet`], [`parse_number_field`] reads an
 //! embedded number field `field(p, k)` into a [`NumberField`],
@@ -219,16 +220,22 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 /// `source` is read in the `scope_input` grammar of `docs/semantics.md`: one
 /// or more comma-separated facts `identifier: property`, where each property
 /// is one of the nine mathematical property names of [`crate::assumptions::Property`].
+/// A `!` before a property states that it does not hold, and `&` joins the
+/// properties of one fact, so `x: real & !integer` is the same scope as
+/// `x: real, x: !integer`. The properties are applied from left to right.
 /// Of the public functions of this module, only this one, [`parse_literal`],
 /// [`parse_user_function`], [`parse_program`] and [`parse_call`] read a `:`.
 ///
 /// # Errors
 ///
-/// - `Fault(Syntax)` for empty input, trailing commas, missing `:`, unknown
-///   property names, or unexpected tokens;
+/// - `Fault(Syntax)` for empty input, trailing commas, missing `:`, missing or
+///   unknown property names, a second `!` before a property, or unexpected
+///   tokens;
 /// - `Fault(Unsupported)` for a reserved symbol name (`pi`, `i`, `undefined`);
-/// - `Fault(ContradictoryAssumptions)` when two facts for the same symbol
-///   contradict each other, carrying the span of the contradicting fact;
+/// - `Fault(ContradictoryAssumptions)` when no number has all the properties of
+///   a symbol, as in `x: positive, x: negative` and `x: !complex`, carrying the
+///   span from the start of the fact to the end of the first property that
+///   leaves none;
 /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
 pub fn parse_scope(source: &str, context: &mut Context) -> Result<Assumptions> {
     let facts = parser::read_scope(source, context)?;
@@ -676,6 +683,12 @@ pub fn parse_call(
 /// Parses `source` under `input` into a postorder syntax tree without building terms.
 pub(crate) fn read_tree(source: &str, context: &mut Context) -> Result<tree::SyntaxTree> {
     parser::read(source, context)
+}
+
+/// Parses `source` under `condition_input` into a postorder syntax tree without building terms.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
+pub(crate) fn read_condition_tree(source: &str, context: &mut Context) -> Result<SyntaxTree> {
+    parser::read_condition(source, context)
 }
 
 /// Reads `source` under `input`, where it may call the user functions of

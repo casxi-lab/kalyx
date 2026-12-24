@@ -6163,6 +6163,111 @@ fn factorization_and_rational_value_kinds_display_and_parse_back() {
 // ---------------------------------------------------------------------------
 // Scoped refinement and assumption query commands (`f-refine`, `ask`, `f-ask`)
 
+// Every operation with the role `scope` takes negated properties. The seven
+// that answer with a scope write it so that it reads back, and `approx` holds
+// its bindings to it.
+#[test]
+fn negated_scopes_reach_every_operation_with_a_scope() {
+    let request = |operation: &str, input: &str, scope: &str, roles: &[(&str, &str)]| {
+        let variable = if matches!(operation, "f-diff" | "f-series") {
+            "x"
+        } else {
+            ""
+        };
+        roles.iter().fold(
+            Request::new(operation, variable, input).with_operand("scope", scope),
+            |request, (role, text)| request.with_operand(*role, *text),
+        )
+    };
+    let c = &mut context(Limits::new());
+    for (operation, input, scope, roles, answer, written) in [
+        (
+            "fexpr",
+            "x + 1",
+            "x: complex&!real",
+            &[][..],
+            "1 + x",
+            "x: !real",
+        ),
+        (
+            "f-refine",
+            "sqrt(x^2)",
+            "x: !integer & positive",
+            &[],
+            "x",
+            "x: positive, x: !integer",
+        ),
+        (
+            "ask",
+            "x",
+            "x: real&!integer",
+            &[("property", "integer")],
+            "false; evidence: refuted",
+            "x: real, x: !integer",
+        ),
+        (
+            "f-ask",
+            "log(x)",
+            "x: positive&!integer",
+            &[("property", "real")],
+            "true; evidence: proved",
+            "x: positive, x: !integer",
+        ),
+        (
+            "f-diff",
+            "x^2*y",
+            "y: negative&!integer, x: !real",
+            &[],
+            "2*x*y",
+            "x: !real, y: negative, y: !integer",
+        ),
+        (
+            "f-series",
+            "x*y",
+            "y: !nonnegative",
+            &[("center", "0"), ("order", "2")],
+            "series(x, center: 0, order: 2; coefficients: [1: y]; O((x-(0))^2))",
+            "y: !nonnegative",
+        ),
+        (
+            "f-subs",
+            "x + y",
+            "x: real&!integer, y: !positive&!negative",
+            &[("binding", "x = 1/2")],
+            "1/2 + y",
+            "y: !positive, y: !negative",
+        ),
+    ] {
+        let (outcome, _) = run(&request(operation, input, scope, roles), Limits::new());
+        let line = line(&outcome);
+        let columns = fields(&line);
+        assert_eq!(columns[5], answer, "{operation}");
+        assert_eq!(columns[7], written, "{operation}");
+        let read_back = parse_scope(columns[7], c).unwrap();
+        let mut expected = parse_scope(scope, c).unwrap();
+        if operation == "f-subs" {
+            // The name that the binding replaces is out of the scope.
+            expected = parse_scope("y: !positive&!negative", c).unwrap();
+        }
+        assert_eq!(read_back, expected, "{operation}");
+    }
+
+    let approx = |scope: &str, binding: &str| {
+        let roles = [("precision", "32"), ("binding", binding)];
+        run(&request("approx", "sin(x)", scope, &roles), Limits::new()).0
+    };
+    assert!(approx("x: positive&!integer", "x=1/2").result().is_ok());
+    for (scope, binding) in [
+        ("x: !integer", "x=2"),
+        ("x: positive&!integer", "x=-1/2"),
+        ("x: !real", "x=1/2"),
+    ] {
+        let outcome = approx(scope, binding);
+        let kind = error(&outcome).kind();
+        assert_eq!(kind, ErrorKind::Fault(FaultKind::OutsideDomain), "{scope}");
+    }
+}
+
 fn query_value(outcome: &Outcome) -> &QueryAnswer {
     match outcome.result() {
         Ok(Settled::Value(Answer::Query(q))) => q,
