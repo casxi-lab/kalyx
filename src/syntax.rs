@@ -225,6 +225,7 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 /// `x: real, x: !integer`. The properties are applied from left to right.
 /// Of the public functions of this module, only this one, [`parse_literal`],
 /// [`parse_user_function`], [`parse_program`] and [`parse_call`] read a `:`.
+/// This one alone reads `&` and a `!` that no `=` follows; `!=` is one token.
 ///
 /// # Errors
 ///

@@ -849,6 +849,7 @@ fn read_with_f(source: &str, context: &mut Context) -> Result<SyntaxTree> {
 // The nodes of the branch that is not selected, and those after an error, are
 // not built, with or without a term in their place. A `piecewise` leaves the
 // tree before its condition is built, and a node that has no term never does.
+// Every node that is still in the tree afterwards can take a term, once.
 #[test]
 fn is_built_tells_the_nodes_that_were_reached() {
     type Read = fn(&str, &mut Context) -> Result<SyntaxTree>;
@@ -869,6 +870,7 @@ fn is_built_tells_the_nodes_that_were_reached() {
         ("true + 1", "000"),
         ("\"a\" + 1", "000"),
         ("[x] + 1", "0000"),
+        ("[1] + 2", "0000"),
     ]
     .map(|(source, expected)| (read_literal as Read, source, expected));
     for (read, source, expected) in expressions.into_iter().chain(literals) {
@@ -880,7 +882,7 @@ fn is_built_tells_the_nodes_that_were_reached() {
             let mut terms = SyntaxTerms::new(tree);
             assert!((0..count).all(|index| !terms.is_built(index)), "{source}");
             if with_terms {
-                for (index, name) in names {
+                for &(index, name) in &names {
                     terms.place(index, Term::symbol(name, c).unwrap()).unwrap();
                     assert!(!terms.is_built(index), "{source}");
                 }
@@ -891,6 +893,13 @@ fn is_built_tells_the_nodes_that_were_reached() {
                 .collect();
             assert_eq!(built, expected, "{source}");
             assert!(!terms.is_built(count) && !terms.is_built(usize::MAX));
+            let one = parse("1", &mut context()).unwrap();
+            for index in 0..count {
+                let has_term = with_terms && names.iter().any(|&(name, _)| name == index);
+                let free = !terms.is_built(index) && !has_term;
+                let placed = terms.place(index, one.clone());
+                assert_eq!(placed.is_ok(), free, "{source}: node {index}");
+            }
         }
     }
 }
