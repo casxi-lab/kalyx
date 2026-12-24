@@ -1048,7 +1048,7 @@ fn every_production_has_two_examples_of_each_sort() {
 // The places of the words of programs
 
 /// Words where they are names, or words of a program in a place of their own.
-const PLACES: [Read; 26] = [
+const PLACES: [Read; 30] = [
     (
         Program,
         NONE,
@@ -1106,6 +1106,24 @@ const PLACES: [Read; 26] = [
     (
         Program,
         NONE,
+        "{ if x + y then { 1 } else { 2 } }",
+        "block 0..34 [if value 2..32 [sum 5..10 [symbol x 5..6, + symbol y 9..10], block 16..21 [value 18..19 [number 1 18..19]], block 27..32 [value 29..30 [number 2 29..30]]]]",
+    ),
+    (
+        Program,
+        NONE,
+        "{ if sin(x) then { 1 } else { 2 } }",
+        "block 0..35 [if value 2..33 [call sin 5..11 [symbol x 9..10], block 17..22 [value 19..20 [number 1 19..20]], block 28..33 [value 30..31 [number 2 30..31]]]]",
+    ),
+    (
+        Program,
+        NONE,
+        "{ if (true) then { 1 } else { 2 } }",
+        "block 0..35 [if value 2..33 [truth true 6..10, block 17..22 [value 19..20 [number 1 19..20]], block 28..33 [value 30..31 [number 2 30..31]]]]",
+    ),
+    (
+        Program,
+        NONE,
         "{ if (true) == x then { 1 } else { 2 } }",
         "block 0..40 [if cond 2..38 [comparison 5..16 [truth true 6..10, symbol x 15..16], block 22..27 [value 24..25 [number 1 24..25]], block 33..38 [value 35..36 [number 2 35..36]]]]",
     ),
@@ -1126,6 +1144,12 @@ const PLACES: [Read; 26] = [
         NONE,
         "fn f(x) = true",
         "fn f(x) 0..14 = [symbol true 10..14]",
+    ),
+    (
+        Function,
+        NONE,
+        "fn f(then) = then",
+        "fn f(then) 0..17 = [symbol then 13..17]",
     ),
     (
         Program,
@@ -1516,7 +1540,8 @@ fn a_hyphen_joins_a_letter_or_a_digit_to_the_name_of_a_command() {
 
 // A start symbol begins with its word, or its block, and ends with the input.
 // Every token that stands for an operand in a program stands for none in an
-// immediate body, where a bracket out of place is a syntax error as well.
+// immediate body, where a bracket out of place is a syntax error as well. An
+// input may also end where the parser looks past `call` or `run`.
 #[test]
 fn the_start_symbols_and_the_immediate_body_refuse_what_they_do_not_read() {
     check_refused(&[
@@ -1558,8 +1583,19 @@ fn the_start_symbols_and_the_immediate_body_refuse_what_they_do_not_read() {
             29,
         ),
         (Program, NONE, "{ call a-b(1) }", Syntax, 7, 8),
+        (Program, NONE, "{ call", Syntax, 6, 6),
+        (Program, NONE, "{ run iter-range", Syntax, 6, 10),
         (Program, NONE, "{ for 1 in l do { 1 } }", Syntax, 6, 7),
         (Program, NONE, "{ for x in l; 1 }", Syntax, 12, 13),
+        (Program, NONE, "{ for x in l, { 1 } }", Syntax, 12, 13),
+        (
+            Program,
+            NONE,
+            "{ for x in call f(1) { 1 } }",
+            Syntax,
+            21,
+            22,
+        ),
         (
             Program,
             NONE,
@@ -1723,7 +1759,7 @@ fn a_parameter_has_a_name_of_its_own() {
 // The table of user functions
 
 /// Calls that the table or the names around them decide.
-const LOOKED_UP: [Read; 19] = [
+const LOOKED_UP: [Read; 23] = [
     (
         Expression,
         &[("sin", 2)],
@@ -1741,6 +1777,12 @@ const LOOKED_UP: [Read; 19] = [
         &[("is_prime", 1)],
         "{ if is_prime(x) then { 1 } else { 2 } }",
         "block 0..40 [if value 2..38 [user is_prime 5..16 [symbol x 14..15], block 22..27 [value 24..25 [number 1 24..25]], block 33..38 [value 35..36 [number 2 35..36]]]]",
+    ),
+    (
+        Call,
+        &[("f", 2)],
+        "call f(1, 2)",
+        "call form f 0..12 [number 1 7..8, number 2 10..11]",
     ),
     (
         Call,
@@ -1771,6 +1813,12 @@ const LOOKED_UP: [Read; 19] = [
         &[("let", 1)],
         "let(1)",
         "user let 0..6 [number 1 4..5]",
+    ),
+    (
+        Expression,
+        &[("union", 1)],
+        "union(1)",
+        "user union 0..8 [number 1 6..7]",
     ),
     (
         Program,
@@ -1825,7 +1873,8 @@ const LOOKED_UP: [Read; 19] = [
         "fn f(x) 0..27 := [block 11..27 [value 13..25 [call form f 13..25 [number 1 20..21, number 2 23..24]]]]",
     ),
     // The names that a substitution binds, the variable of a derivative and
-    // that of the polynomial of a root hide no function.
+    // that of the polynomial of a root hide no function, neither before nor
+    // after the place that names them.
     (
         Expression,
         &[("f", 1)],
@@ -1843,6 +1892,18 @@ const LOOKED_UP: [Read; 19] = [
         &[("f", 1)],
         "root(f(f), 1)",
         "root 0..13 [user f 5..9 [symbol f 7..8], number 1 11..12]",
+    ),
+    (
+        Expression,
+        &[("f", 1)],
+        "substitute(x, f = 1, y = f(2))",
+        "substitute 0..30 [symbol x 11..12, number 1 18..19, user f 25..29 [number 2 27..28]]",
+    ),
+    (
+        Expression,
+        &[("f", 1)],
+        "derivative(x, f, f(1))",
+        "derivative 0..22 [symbol x 11..12, user f 17..21 [number 1 19..20]]",
     ),
 ];
 
@@ -2551,6 +2612,7 @@ fn a_node_a_level_or_a_name_is_checked_at_its_token() {
         (Program, "{ run col-len(x) $", 1, 2, 16),
         (Program, "{ run col-field(r, x $", 1, 19, 20),
         (Program, "{ return 1; 2 }", 1, 2, 10),
+        (Function, "fn f(x, y) = 1", 1, 8, 9),
     ] {
         let expected = LimitAmount::Required(allowed + 1);
         assert_eq!(
@@ -2559,6 +2621,15 @@ fn a_node_a_level_or_a_name_is_checked_at_its_token() {
             "{source}"
         );
     }
+    // `{` and `run` charge 5, and the name of the command 11 more at its span.
+    assert_eq!(
+        exceeded(
+            Program,
+            "{ run iter-range(0, 3) }",
+            Limits::new().with_max_work(15)
+        ),
+        (LimitField::Work, LimitAmount::Required(16), 6, 16)
+    );
     let (depth, all) = (Limits::new().with_max_depth(2), Limits::new());
     for (start, source, limits, kind, from, to) in [
         (Program, "{ let x = 1, 2 }", nodes(1), Syntax, 11, 12),
