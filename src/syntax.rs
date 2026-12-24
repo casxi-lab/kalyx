@@ -496,8 +496,10 @@ pub fn parse_with_calls(
     context: &mut Context,
 ) -> Result<CompiledExpr> {
     let mark = context.mark();
-    let result = read_tree_with_calls(source, user_calls, context)
-        .and_then(|tree| CompiledExpr::from_tree(source, tree, context));
+    let result = match read_tree_with_calls(source, user_calls, context) {
+        Ok(tree) => CompiledExpr::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
     context.restore(mark);
     result
 }
@@ -548,8 +550,10 @@ pub fn parse_user_function(
     context: &mut Context,
 ) -> Result<CompiledFunction> {
     let mark = context.mark();
-    let result = read_user_function_tree(source, user_calls, context)
-        .and_then(|tree| CompiledFunction::from_tree(source, tree, context));
+    let result = match read_user_function_tree(source, user_calls, context) {
+        Ok(tree) => CompiledFunction::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
     context.restore(mark);
     result
 }
@@ -605,8 +609,10 @@ pub fn parse_program(
     context: &mut Context,
 ) -> Result<CompiledProgram> {
     let mark = context.mark();
-    let result = read_program_tree(source, user_calls, context)
-        .and_then(|tree| CompiledProgram::from_tree(source, tree, context));
+    let result = match read_program_tree(source, user_calls, context) {
+        Ok(tree) => CompiledProgram::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
     context.restore(mark);
     result
 }
@@ -653,8 +659,10 @@ pub fn parse_call(
     context: &mut Context,
 ) -> Result<CompiledCall> {
     let mark = context.mark();
-    let result = read_call_tree(source, user_calls, context)
-        .and_then(|tree| CompiledCall::from_tree(source, tree, context));
+    let result = match read_call_tree(source, user_calls, context) {
+        Ok(tree) => CompiledCall::from_tree(source, tree, context),
+        Err(error) => Err(error),
+    };
     context.restore(mark);
     result
 }
