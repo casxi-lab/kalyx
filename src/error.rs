@@ -318,8 +318,7 @@ impl Error {
     /// The request failure of an exhausted limit, reported by the request
     /// context at the check that failed, with the span that its caller gave.
     pub(crate) fn resource_limit(exceeded: LimitExceeded, span: Option<Span>) -> Self {
-        let mut message = String::from("resource limit exceeded: ");
-        message.push_str(exceeded.id().name());
+        let message = limit_message(exceeded.id());
         Self {
             cause: ErrorCause::ResourceLimit(exceeded),
             span,
@@ -334,7 +333,7 @@ impl Error {
         Self {
             cause: ErrorCause::Cancelled,
             span,
-            message: String::from("computation cancelled"),
+            message: text("computation cancelled"),
             frames: Box::new([]),
         }
     }
@@ -345,7 +344,7 @@ impl Error {
         Self {
             cause: ErrorCause::DeadlineExceeded,
             span,
-            message: String::from("deadline exceeded"),
+            message: text("deadline exceeded"),
             frames: Box::new([]),
         }
     }
@@ -480,6 +479,21 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// An owned copy of `source`: the message of a request failure, or the name
+/// of a request parameter. The proof target planned for the accounting core of
+/// the request context is to cut this function and [`limit_message`].
+pub(crate) fn text(source: &str) -> String {
+    String::from(source)
+}
+
+/// The message of an exhausted limit: a fixed text, then the name of the
+/// limit.
+fn limit_message(limit: &LimitId) -> String {
+    let mut message = String::from("resource limit exceeded: ");
+    message.push_str(limit.name());
+    message
+}
 
 /// The limit that a [`ErrorKind::ResourceLimit`] error exceeded.
 ///

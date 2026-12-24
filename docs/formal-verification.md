@@ -53,13 +53,13 @@ the term core, of the polynomials and of the multivariate polynomials with
 their statements, replays and the theorems of their statements, whose state
 `verification/statements.json` records (304 proved statements and 20 planned
 ones, about the refinement of the series summer and the series kernels).
-`verification/open.json` holds 57 open obligations, in the
-contracts of four of the five carried A3 target components (35 targeted at
-release `0.3` and 22 deferred to release `0.4`); `cargo xtask formal check`
+`verification/open.json` holds 56 open obligations, in the
+contracts of four of the five carried A3 target components (32 targeted at
+release `0.3` and 24 deferred to release `0.4`); `cargo xtask formal check`
 checks those tables, `open.json` (up to stage `0.4`), the A3 coverage ratchet
 (`inventory::RATCHET`), and the target, lane, shard, waiver, axiom,
 derived-item and survivor registries, passing with 0 problems (17 files, 206
-functions, 299 derived, 57 open). A2-only modules stay in the contract `paths`
+functions, 299 derived, 56 open). A2-only modules stay in the contract `paths`
 module list and the `subset` check without per-function inventory coverage or
 `open.json` entries. The `formal` step of `cargo xtask check` runs `cargo xtask
 formal check` and replays the vector fixture in the pinned image. Five of
@@ -96,12 +96,12 @@ and unclosed.
 | Repository checks and guard, answer vectors, command-line program (`src/main.rs`), exact numbers (`src/number.rs`, excluding the integer kernel), formal verification tooling (`xtask/src/formal/`, `verification/`) | A0 (tested) | None (no A3 upgrade) |
 | Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`, including `Guarantee`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None (no A3 target; Chinese remaindering in `number` is planned for A2 in release `0.4`) |
 | Errors and result states (`error`) | A3 (implementation proved) for the result-state core: 4 functions under the formal target `result-states`, with 13 proved statements in `Kalyx.Proofs.ResultStates.*` (7 about the specification, 6 of the refinement); A1 (tested with a written contract) for the rest | None (no open obligation; [errors contract](components/errors/contract.md#open-obligations)) |
-| Context and limits (`context`) | A1 (tested with a written contract) | A3 planned for the accounting core: 48 open entries (33 at `0.3`, 15 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
+| Context and limits (`context`) | A1 (tested with a written contract) | A3 planned for the accounting core: 47 open entries (31 at `0.3`, 16 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
 | Function registry (`registry`) | A1 (tested with a written contract) | A3 planned for the registry core: 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
 | Coefficient-field interface and fields (`coefficient`) | A2 (specification checked; 28 proved statements in `Kalyx.Proofs.Fields`); A3 (implementation proved) for the 6 functions of the `u32` prime-field core, under the formal target `prime-field` | 7 open entries for the rest of the prime fields, all deferred to `0.4` ([numbers contract](components/numbers/contract.md#open-obligations)) |
 | Term core and canonical forms (`term`) | A2 (specification checked; 42 proved statements in `Kalyx.Proofs.Terms.*`) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked; 58 proved statements in `Kalyx.Proofs.Polynomials.*`) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest | None (no A3 target) |
-| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked; 30 proved statements in `Kalyx.Proofs.Multivariate.*`); A3 (implementation proved) for the 13 functions of the monomial-order comparison core, under the formal target `monomial-orders` | 1 open entry at `0.3`, `MonomialOrder::fmt`, outside the comparison core ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
+| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked; 30 proved statements in `Kalyx.Proofs.Multivariate.*`); A3 (implementation proved) for the 13 functions of the monomial-order comparison core, under the formal target `monomial-orders` | 1 open entry, deferred to `0.4`: `MonomialOrder::fmt`, outside the comparison core ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
 | Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer and the series kernels (`series-summer` and `series-kernels`, registered as planned; [numerical contract](components/numerical/contract.md#refinement-of-the-series-summer-and-the-series-kernels)) |
 | binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` and `primitive.rs`, checked by `subset`; a proof target cuts the functions of `primitive.rs` that its code calls); A3 (implementation proved) for 10 functions, 9 under the formal target `binary64-eft`, where the behaviour of the four primitives that `two_sum` and `two_product` call is a premise and not proved, and 1 under `binary64-positive-normalization`; A1 (tested with a written contract) overall; remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores in five targets (`binary64-eft` and `binary64-positive-normalization`, formal; `binary64-directed`, `binary64-interval` and `binary64-double-double`, not yet registered; [binary64 contract](components/binary64/contract.md)) |
 | Value model, collection values and controlled iteration (`value`) | Value model, collection values with their operations, display and literals, and iterators without a function as values implemented (`src/value.rs`, `src/value/`); the steps of iterators planned | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (not yet registered; [value contract](components/value/contract.md)) |
@@ -113,27 +113,28 @@ and planned foundations beyond release `0.3`.
 
 ### Open obligations and target releases
 
-`verification/open.json` holds **57** open obligations, in the contracts of four
+`verification/open.json` holds **56** open obligations, in the contracts of four
 of the five carried A3 target components (`cargo xtask formal check` reports
-`17 files, 206 functions, 299 derived, 57 open` and `0 problems`):
-**35** targeted at release `0.3` and **22** deferred to release `0.4`.
+`17 files, 206 functions, 299 derived, 56 open` and `0 problems`):
+**32** targeted at release `0.3` and **24** deferred to release `0.4`.
 
 | Contract | Total | Stage `0.3` | Stage `0.4` | Scope breakdown |
 | --- | --- | --- | --- | --- |
 | [numbers/contract.md](components/numbers/contract.md#open-obligations) | 7 | 0 | 7 | `0.3`: none; the formal target `prime-field` closed the 6 `u32` prime-field core functions in `src/coefficient/prime.rs` (`PrimeField::add`, `sub`, `mul`, `inverse`, `modulus`, `PrimeResidue::value`). `0.4`: `src/coefficient/prime` (charging trait implementations; precondition checks and `from_integer` library-model differential checking) and 6 `num-bigint` constructor/primality functions in `src/coefficient/prime.rs` (`PrimeField::new`, `not_prime`, `integer`, `passes_every_base`, `passes_base`, `squares_reach`) |
-| [context/contract.md](components/context/contract.md#open-obligations) | 48 | 33 | 15 | `0.3`: 31 accounting-core functions in `src/context.rs` plus `Context::fmt` and `clone_guard::not_clone` (pending accounting-core registration and disposition). `0.4`: 13 frame-table functions (`Vec::truncate` library-model differential checking) and 2 observer-adapter constructors (`Context::new`, `Context::with_observers`, `Box<dyn Clock>` / `Box<dyn CancelProbe>` boundary unsupported by the pinned extractor) |
+| [context/contract.md](components/context/contract.md#open-obligations) | 47 | 31 | 16 | `0.3`: 31 accounting-core functions in `src/context.rs` (pending accounting-core registration). `0.4`: 13 frame-table functions (`Vec::truncate` library-model differential checking), 2 observer-adapter constructors (`Context::new`, `Context::with_observers`, `Box<dyn Clock>` / `Box<dyn CancelProbe>` boundary unsupported by the pinned extractor) and `Context::fmt` (the trait object `&dyn Debug` of `DebugStruct::field`, unsupported likewise) |
 | [errors/contract.md](components/errors/contract.md#open-obligations) | 0 | 0 | 0 | None; the formal target `result-states` closed the 4 functions of the result-state core (`src/error.rs#Cap::message`, `Halt::from`, `evaluation_stop`, `settle`) |
-| [multivariate/contract.md](components/multivariate/contract.md#open-obligations) | 1 | 1 | 0 | `0.3`: `src/multivariate/order.rs#MonomialOrder::fmt`, outside the comparison core that the formal target `monomial-orders` proves |
+| [multivariate/contract.md](components/multivariate/contract.md#open-obligations) | 1 | 0 | 1 | `0.4`: `src/multivariate/order.rs#MonomialOrder::fmt`, outside the comparison core that the formal target `monomial-orders` proves |
 | [registry/contract.md](components/registry/contract.md#open-obligations) | 1 | 1 | 0 | `0.3`: function registry core (`src/registry.rs`) |
-| **Total** | **57** | **35** | **22** | Four of the five carried A3 target components; `inventory::RATCHET` lists the code of all five, and of the binary64 and series targets |
+| **Total** | **56** | **32** | **24** | Four of the five carried A3 target components; `inventory::RATCHET` lists the code of all five, and of the binary64 and series targets |
 
 - `docs/components/numbers/contract.md` and
   `docs/components/context/contract.md` record updated per-group release `0.3`
-  and `0.4` carriers matching the synchronized gate. The contracts of
-  `multivariate` and `registry` keep one entry each at stage `0.3`:
-  `MonomialOrder::fmt`, which is outside the comparison core of the formal
-  target `monomial-orders`, and `src/registry.rs`, until a proof target of the
-  function registry is registered. The `errors` contract has none left.
+  and `0.4` carriers matching the synchronized gate. The contract of
+  `registry` keeps one entry at stage `0.3`, `src/registry.rs`, until a proof
+  target of the function registry is registered. The contract of
+  `multivariate` keeps one at stage `0.4`, `MonomialOrder::fmt`, which is
+  outside the comparison core of the formal target `monomial-orders`. The
+  `errors` contract has none left.
 - Of the A3 targets that are new in release `0.3`, `binary64-eft` and
   `binary64-positive-normalization` are formal targets of
   `verification/targets.json`, whose `proves` and `unclosed` lists account for
@@ -183,12 +184,12 @@ and expanded open-obligation counts are in
 | Repository checks and guard, answer vectors, command-line program, exact numbers (`src/number.rs`, excluding the integer kernel), formal verification tooling (`xtask/src/formal/`, `verification/`) | A0 (tested) | None |
 | Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None |
 | Errors and result states (`error`) | A1 (tested with a written contract) | Originally 4 open entries for the result-state core (`src/error.rs#Cap::message`, `src/error.rs#Halt::from`, `src/error.rs#evaluation_stop`, `src/error.rs#settle`); closed in 0.3 by the formal target `result-states` ([errors contract](components/errors/contract.md#open-obligations)) |
-| Context and limits (`context`) | A1 (tested with a written contract) | Originally 1 coarse entry (`src/context.rs`) in 0.2; expanded in 0.3 to 48 open entries in `verification/open.json` (33 at `0.3`, 15 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
+| Context and limits (`context`) | A1 (tested with a written contract) | Originally 1 coarse entry (`src/context.rs`) in 0.2; expanded in 0.3 to 47 open entries in `verification/open.json` (31 at `0.3`, 16 deferred to `0.4`; [context contract](components/context/contract.md#open-obligations)) |
 | Function registry (`registry`) | A1 (tested with a written contract) | 1 open entry in `verification/open.json` (`src/registry.rs`), stage `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
 | Coefficient-field interface and fields (`coefficient`) | A2 (specification checked) | Originally 2 coarse entries (`src/coefficient/prime.rs`, `src/coefficient/prime`) in 0.2; expanded in 0.3 to 13 open entries in `verification/open.json` (6 at `0.3`, 7 deferred to `0.4`; [numbers contract](components/numbers/contract.md#open-obligations)) |
 | Term core and canonical forms (`term`) | A2 (specification checked) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked) | None (no A3 target) |
-| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs`), stage `0.3` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
+| Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked) | 1 open entry in `verification/open.json` for monomial orders (`src/multivariate/order.rs#MonomialOrder::fmt`), stage `0.4` ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
 | Sharded proof gate (gate capability, no component contract) | Not yet in place | CLOSED in release `0.3` at merge commit `bb92faaa3e0562d9d16b1271437b1a03e7145075` (tree-identical to commit `7518c5ac5fd705a0965f11dc0225d41a8046e256` checked by hosted four-lane `full-check` run `50405118929`, `VERIFIED`, 315 units, 0 problems): the four component lanes (`fields`, `terms`, `polynomials`, `multivariate`), `qualification`, `formal merge`, axioms, `leanchecker`, and comparator checks were verified in that run; tooling for target sharding, per-target budgets, trusted-base classification, waivers, mutants, and the `REQUIRED`-mode pull-request gate workflow is ported (no proof target is registered yet) |
 
 - **Registered statements.** `verification/statements.json` registers 155
@@ -253,7 +254,7 @@ and expanded open-obligation counts are in
 | `verification/shards.json` | Schema-1 shard measurement record, with an entry for each measured part of the gate (the qualification, a component lane or a part of a proof target): its wall time, disk peak and cgroup memory peak, and the hosted run and the commit they come from |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
 | `verification/statements.json` | The statement hash (`f572f61c2611898e4e385df9910f7715d69b7e78`) and the 304 proved and 20 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
-| `verification/open.json` | The 57 open obligations (35 at stage `0.3`, 22 at stage `0.4`) that the contracts of four of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
+| `verification/open.json` | The 56 open obligations (32 at stage `0.3`, 24 at stage `0.4`) that the contracts of four of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
 | `verification/mutants/` | The lists of the source mutants that `cargo xtask formal mutants` generated for a formal target on `main`, one file for each target, with the counts, the run, and a class and a reason for each survivor. `result-states` has no list, since its functions hold nothing that the tool edits. `formal check` names the functions with a survivor of the class `no-theorem`; what this means for `binary64-eft` is in the [binary64 contract](components/binary64/contract.md#generated-source-mutants-of-the-formal-targets) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |
@@ -883,9 +884,9 @@ states. Two of the design rules are met as follows:
   states, and a proof of it will need models of `Vec` and `Box`.
 - **Rule 8, no interior mutability.** The `AtomicBool` of the cancellation
   flag `CancelFlag` is the only atomic or cell type in the non-test code of
-  the library. It lies in the observer adapter `src/context/observer.rs`,
-  which is not in the module list and which the extraction is to cut; the
-  `subset` step checks that the files of the module list use none.
+  the library. It lies in `src/context/defaults.rs`, which holds the default
+  clock and probe, is not in the module list, and is reached by no proof
+  target; the `subset` step checks that the files of the module list use none.
 
 ## Limitations
 
