@@ -668,11 +668,13 @@ no `static mut`.
 
 `src/binary64/primitive.rs` is in the module list below and is cut during
 extraction: Charon and Aeneas do not translate raw `f64` arithmetic. A proof
-target registers each primitive that its code calls as an `opaque` cut and as an
-`unclosed` function in `verification/targets.json`, and the generated code
-declares it over `Binary64` without a body. The behaviour of a primitive enters
-the refinement statements as a hypothesis (never a Lean axiom): it returns for
-all operands, and its result decodes to the datum that a provider meeting
+target whose code calls a primitive directly registers it as an `opaque` cut and
+as an `unclosed` function in `verification/targets.json`, and the generated code
+declares it over `Binary64` without a body. `binary64-directed`, whose code
+reaches the primitives and `two_sum` through six private functions, is cut at
+those instead, as described below. The behaviour of a primitive enters the
+refinement statements as a hypothesis (never a Lean axiom): it returns for all
+operands, and its result decodes to the datum that a provider meeting
 `Kalyx.Spec.Binary64.Primitives.Refines` gives. For `add`, `sub`, `mul` and
 `fma`, which the error-free transformations call,
 `Kalyx.Statements.Binary64.EftCode` states these hypotheses. They constrain
@@ -685,19 +687,18 @@ the root of Lean, which
 [rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)
 excludes. The two
 [planned targets](#planned-refinement-targets-for-directed-rounding-and-intervals)
-for directed rounding and for the intervals are therefore to be cut at
-functions that no other target cuts:
+for directed rounding and for the intervals are therefore cut at functions that
+no other target cuts:
 
 - `src/binary64/directed.rs` reaches the primitives and `two_sum` only through
   six private functions: `nearest_add`, `nearest_mul`, `nearest_div`,
   `nearest_sqrt`, `nearest_fma` and `sum_and_error`. Each is one call of the
   operation that it stands for, with the same operands in the same order.
-  `binary64-directed` is to cut these six.
+  `binary64-directed` cuts these six.
 - `src/binary64/interval.rs` builds the texts of its faults only in the private
   function `text`, which is one call of `String::from`; the kind of a fault and
-  its missing span stay in the code to be translated. `binary64-interval` is to
-  cut `text` and the five directed helpers `add`, `sub`, `mul`, `div` and
-  `sqrt`.
+  its missing span stay in the translated code. `binary64-interval` cuts `text`
+  and the five directed helpers `add`, `sub`, `mul`, `div` and `sqrt`.
 
 That each of the seven private functions makes only the call stated is
 established by review, not by a proof.
@@ -706,7 +707,7 @@ established by review, not by a proof.
 
 Every formal specification and refinement statement over the binary64 scalar
 path enters hardware floating-point behaviour solely through explicit
-hypotheses (zero Lean axioms), in two layers:
+hypotheses (zero Lean axioms), in three layers:
 
 - **The specification.** A statement that speaks of the primitive operations
   takes a provider of the six operations on 64-bit patterns and assumes nothing
@@ -716,23 +717,30 @@ hypotheses (zero Lean axioms), in two layers:
   `DeliversSub`, `DeliversMul` or `DeliversFma` of
   `Kalyx.Statements.Binary64.EftCode`: the operation returns for all operands,
   and its result decodes to the same datum as the result of the provider, which
-  meets `Primitives.Refines`, on the same operands. Only the statements about
-  `two_sum` (`add` and `sub`) and `two_product` (`mul` and `fma`) have these
-  premises: `TwoSumRefines`, `TwoProductRefines`, the clauses of
-  `TwoSumExactHolds` and `TwoProductExactHolds` about the code, and the 4
-  vectors of the two functions in `EftVectorWitnesses`. The refinement
+  meets `Primitives.Refines`, on the same operands. Of the statements about
+  `binary64-eft`, only those about `two_sum` (`add` and `sub`) and `two_product`
+  (`mul` and `fma`) have these premises: `TwoSumRefines`, `TwoProductRefines`,
+  the clauses of `TwoSumExactHolds` and `TwoProductExactHolds` about the code,
+  and the 4 vectors of the two functions in `EftVectorWitnesses`. The refinement
   statements about the bit operations, the comparisons, the neighbours and the
   normalization have no premise on a primitive. `PremisesSatisfiable` proves
   that such premises can be met together.
+- **Directed rounding and the intervals.** The planned statements about
+  `src/binary64/directed.rs` and `src/binary64/interval.rs` assume the behaviour
+  of the twelve functions at which their targets are cut;
+  [Hypotheses of the two planned targets](#hypotheses-of-the-two-planned-targets)
+  lists each one. Eleven of them compute with binary64; the twelfth, `text`,
+  copies a message and concerns no arithmetic.
 
-The generated code declares the four primitives as constants without a body
-(in Lean an `axiom` whose type is that of a function), so the axiom audit lists
-those that the code calls among the axioms of each theorem about `two_sum` or
-`two_product`. These declarations assert no property. Since they have the form
-of functions, equal operands give equal bits, which Rust does not promise for a
-NaN result; no statement speaks of the bits of a NaN that a primitive returns.
-Everything else that is assumed about the behaviour of the primitives is a
-hypothesis.
+The generated code of `binary64-eft` declares the four primitives as constants
+without a body (in Lean an `axiom` whose type is that of a function), so the
+axiom audit lists those that the code calls among the axioms of each theorem
+about `two_sum` or `two_product`. These declarations assert no property. Since
+they have the form of functions, equal operands give equal bits, which Rust does
+not promise for a NaN result; no statement speaks of the bits of a NaN that a
+primitive returns. Everything else that is assumed about the behaviour of the
+primitives is a hypothesis. The same holds for the twelve functions at which the
+two planned targets are cut.
 
 `Primitives.Refines` states three primitive assumptions:
 
@@ -767,7 +775,10 @@ embedded directly in `Primitives.Refines` (`PrimitiveRefinementBoundary`):
   under `Primitives.Refines`.
 
 Because extraction cuts the functions of `src/binary64/primitive.rs`, no proof
-can reject an edit of their bodies, and no target registers a mutant there.
+can reject an edit of their bodies, and no target registers a mutant there. The
+same holds for the seven private functions that the planned targets cut: review
+and the tests check the bodies of the six in `directed.rs`, and review alone that
+of `text` in `interval.rs`, since no test reads the message of its faults.
 Hardware conformance to these three assumptions and rejection of these three
 faults are verified by the exact-rational oracle tests, explicit negative tests
 in `src/binary64/tests.rs` and `tests/binary64.rs`, and the `kalyx-symbols`
@@ -887,18 +898,23 @@ kalyx divides it into two targets, so that each has at most 30 mutants:
   the directed helpers, with 16 functions and 21 mutants;
 - `binary64-interval`: the stored intervals, with 16 functions and 24 mutants.
 
-Each mutant in the tables below is one edit of the source that a proof of its
-target must reject. Neither target is registered in `verification/targets.json`
-yet: the tables below state what each target is to hold, and none of the mutants
-in them has been run as a mutant of its target. The 9 functions of
-`src/binary64.rs` in the first table are already proved to agree with the
-specification: they are covered by `BitOperationsRefine`, `ComparisonsRefine`
-and `NeighboursRefine`, whose theorems belong to the formal target
-`binary64-eft`. That target lists them as `unclosed`, so they are not among the
-10 functions at tier A3: closing them in the inventory, with their mutants in
-the second table, is left to `binary64-directed`. Two other mutants, one of
-`next_up` and one of `next_down`, already belong to `binary64-eft`. No other
-function in the tables is proved.
+Both targets are registered in `verification/targets.json` as planned. Their
+statements, in `verification/Kalyx/Statements/Binary64Directed/` and
+`verification/Kalyx/Statements/Binary64Interval/`, are registered too, but the
+theorem of each is still `sorry`, so none of them is proved. Each mutant in the
+tables below is one edit of the source that a proof of its target must reject;
+the gate runs them once the target is formal, and none has been run yet as a
+mutant of its target.
+
+The 9 functions of `src/binary64.rs` in the first table are already proved to
+agree with the specification: they are covered by `BitOperationsRefine`,
+`ComparisonsRefine` and `NeighboursRefine`, whose theorems belong to the formal
+target `binary64-eft`. That target lists them as `unclosed`, so they are not
+among the 10 functions at tier A3; `binary64-directed` lists them in `proves`,
+with their mutants in the second table, and they count as A3 once that target is
+formal. Two other mutants, one of `next_up` and one of `next_down`, already
+belong to `binary64-eft`. No other function in the two tables of functions is
+proved.
 
 Functions of `binary64-directed`:
 
@@ -920,6 +936,10 @@ Functions of `binary64-directed`:
 | `mul` | `src/binary64/directed.rs` |
 | `div` | `src/binary64/directed.rs` |
 | `sqrt` | `src/binary64/directed.rs` |
+
+`binary64-directed` lists the six functions at which it is cut, `nearest_add`,
+`nearest_mul`, `nearest_div`, `nearest_sqrt`, `nearest_fma` and `sum_and_error`,
+as `unclosed`. It translates no function that is not in the table.
 
 Mutants of `binary64-directed`:
 
@@ -968,6 +988,15 @@ Functions of `binary64-interval`:
 | `Binary64Interval::divide` | `src/binary64/interval.rs` |
 | `Binary64Interval::sqrt` | `src/binary64/interval.rs` |
 
+`binary64-interval` lists as `unclosed` the six functions at which it is cut,
+`text` and `add`, `sub`, `mul`, `div` and `sqrt` of `src/binary64/directed.rs`,
+and eight functions that it translates. Seven are functions of
+`src/binary64.rs`: `sign_bit`, `is_nan`, `is_infinite`, `is_zero`, `negate`,
+`less` and `equal`. `binary64-eft` covers them with proved statements and lists
+`equal` in `proves`; `binary64-directed` lists the other six in `proves`. Here
+each has a planned statement about the translation of this target. The eighth is
+`Error::new` of `src/error.rs`, which has no statement of its own.
+
 Mutants of `binary64-interval`, with the methods of `Binary64Interval` named
 without the type:
 
@@ -987,21 +1016,80 @@ without the type:
 | `crossing-sqrt-gives-value` | `src/binary64/interval.rs` | `sqrt` |
 | `negative-sqrt-is-undecided` | `src/binary64/interval.rs` | `sqrt` |
 | `quotient-by-rounded-reciprocal` | `src/binary64/interval.rs` | `divide` |
-| `outcome-reciprocal-zero-undecided` | `src/binary64/interval.rs` | `reciprocal` |
-| `outcome-reciprocal-crossing-value` | `src/binary64/interval.rs` | `reciprocal` |
+| `outcome-reciprocal-zero-value` | `src/binary64/interval.rs` | `reciprocal` |
+| `outcome-reciprocal-crossing-error` | `src/binary64/interval.rs` | `reciprocal` |
 | `outcome-division-zero-undecided` | `src/binary64/interval.rs` | `divide` |
 | `outcome-division-crossing-error` | `src/binary64/interval.rs` | `divide` |
 | `outcome-sqrt-crossing-error` | `src/binary64/interval.rs` | `sqrt` |
-| `outcome-sqrt-negative-undecided` | `src/binary64/interval.rs` | `sqrt` |
+| `outcome-sqrt-zero-upper-error` | `src/binary64/interval.rs` | `sqrt` |
 | `reversed-pair-accepted` | `src/binary64/interval.rs` | `new` |
 | `reciprocal-lower-rounded-up` | `src/binary64/interval.rs` | `reciprocal` |
 | `division-upper-rounded-down` | `src/binary64/interval.rs` | `divide` |
 | `sqrt-upper-rounded-down` | `src/binary64/interval.rs` | `sqrt` |
 
-Three of these mutants make the same edit as an earlier one of the table:
-`outcome-reciprocal-zero-undecided` as `zero-reciprocal-is-undecided`,
-`outcome-reciprocal-crossing-value` as `straddling-reciprocal-gives-value`, and
-`outcome-sqrt-negative-undecided` as `negative-sqrt-is-undecided`.
+Three mutants of the earlier target made the same edit as another one of its
+table; `outcome-reciprocal-zero-value`, `outcome-reciprocal-crossing-error` and
+`outcome-sqrt-zero-upper-error` stand in their place.
+
+### Hypotheses of the two planned targets
+
+The generated code declares the twelve functions below without a body. What the
+statements of a target need of them, they take as hypotheses, which
+`Kalyx.Statements.Binary64Directed.Code` and
+`Kalyx.Statements.Binary64Interval.Code` define. None is a Lean axiom, and none
+is proved in Lean of the functions of Rust. The two modules use some names for
+different hypotheses: `DeliversAdd` is about the sum rounded to nearest in the
+first and about the directed sum in the second. In the table, $P$ is the
+provider of the six operations for which a statement speaks, and the third
+column names the statements that take the hypothesis.
+
+| Target | Function | Hypothesis and the statements that take it | What it says | What supports it |
+| --- | --- | --- | --- | --- |
+| `binary64-directed` | `nearest_add` | `DeliversAdd`: `AddRefines`, `SubRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.add`, the sum rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::add` |
+| `binary64-directed` | `nearest_mul` | `DeliversMul`: `MulRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.mul`, the product rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::mul` |
+| `binary64-directed` | `nearest_div` | `DeliversDiv`: `DivRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.div`, the quotient rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::div` |
+| `binary64-directed` | `nearest_sqrt` | `DeliversSqrt`: `SqrtRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.sqrt`, the square root rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::sqrt` |
+| `binary64-directed` | `nearest_fma` | `DeliversFma`: `MulRefines`, `DivRefines`, `SqrtRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.fma`, $a b + c$ rounded once to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::fma` |
+| `binary64-directed` | `sum_and_error` | `DeliversTwoSum`: `AddRefines`, `SubRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the two results decode to the TwoSum of the operands, the rounded sum and its error. That TwoSum is exact is no part of it | `TwoSumRefines` of `binary64-eft`, proved under its hypotheses on `add` and `sub`. Review: it is one call of `two_sum` |
+| `binary64-interval` | `directed::add` | `DeliversAdd`: `IntervalAddRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedAdd`, the corner where the error of `two_sum` is not finite included | `AddRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
+| `binary64-interval` | `directed::sub` | `DeliversSub`: `IntervalSubtractRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedSub`, the corner where the error of `two_sum` is not finite included | `SubRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
+| `binary64-interval` | `directed::mul` | `DeliversMul`: `ProductRefines`, `IntervalMultiplyRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedMul` | `MulRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
+| `binary64-interval` | `directed::div` | `DeliversDiv`: `IntervalReciprocalRefines`, `IntervalDivideRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedDiv` | `DivRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
+| `binary64-interval` | `directed::sqrt` | `DeliversSqrt`: `IntervalSqrtRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedSqrt` | `SqrtRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
+| `binary64-interval` | `text` | `TextReturns`: `NewRefines`, `IntervalReciprocalRefines`, `IntervalDivideRefines`, `IntervalSqrtRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for every message; what it returns is not said | `String::from` of the standard library. Review: it is one call of it |
+
+1. A hypothesis that names an operation of `P` is taken for the same provider
+   `P` as the conclusion; `DeliversTwoSum` and `TextReturns` name none. The
+   docstring of a statement and the `reason` of a cut in
+   `verification/targets.json` say which theorem takes which hypothesis. The
+   refinement statements of the five directed helpers, `DirectedCodeRoundings`,
+   `IntervalCodeInclusion`, `IntervalCodeEndpoints` and the vectors of the
+   functions that reach a cut function other than `text` also take `P.Refines`,
+   which is the hypothesis `Primitives.Refines` above. The refinement statements
+   of `binary64-interval` do not take it: those that name `P` are stated for
+   every `P` whose directed operations the cut functions deliver.
+2. The five hypotheses on the directed helpers are what `AddRefines`,
+   `SubRefines`, `MulRefines`, `DivRefines` and `SqrtRefines` state for the same
+   `P`. They state it under `Primitives.Refines` and the hypotheses of the first
+   six rows, on which these five therefore rest as well. Until
+   `binary64-directed` is formal, these conclusions are themselves not proved.
+   Each target translates the code on its own, so no theorem joins the two; that
+   the texts agree is checked by review. The same holds for `DeliversTwoSum` and
+   the proved statement `TwoSumRefines` of `binary64-eft`, whose hypotheses are
+   on `add` and `sub` of the primitive module.
+3. Nothing is assumed or stated about the bits of a NaN that a cut function
+   returns.
+4. Where the rounded sum of finite operands is finite and the error of `two_sum`
+   is not, `add` and `sub` return the two neighbours of the rounded sum, which
+   `AddRefines` and `SubRefines` state; as roundings of the exact sum,
+   `DirectedCodeRoundings` and `IntervalCodeInclusion` state only that it lies
+   between them.
+5. The kind of a fault, and that it has no span and no cause frame, is stated
+   and follows from the translated `Error::new`. Its message is not stated,
+   because `text` is assumed only to return.
+6. `DirectedPremisesSatisfiable` and `IntervalPremisesSatisfiable` state that
+   the hypotheses can be met together and that each excludes some wrong
+   function; they do not show that the functions of Rust meet them.
 
 ## Not yet
 
