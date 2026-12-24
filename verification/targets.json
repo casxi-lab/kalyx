@@ -1892,6 +1892,24 @@
           "fails": [
             "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
           ]
+        },
+        {
+          "name": "probe-exp-remainder-test-true",
+          "file": "src/numerical/elementary.rs",
+          "find": "if rem.is_zero() {",
+          "replace": "if true {",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
+          ]
+        },
+        {
+          "name": "probe-exp-remainder-test-false",
+          "file": "src/numerical/elementary.rs",
+          "find": "if rem.is_zero() {",
+          "replace": "if false {",
+          "fails": [
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
+          ]
         }
       ]
     },
