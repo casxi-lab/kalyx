@@ -677,8 +677,8 @@ in which nothing else is retained.
   stored together.
 - **Pair check.** The crate-internal
   `require_same_parent(left, right, context)` is the check that
-  `FieldElement` calls before it combines the elements of two such pairs. It
-  returns `Ok(())`
+  `FieldElement` calls before it compares or combines the elements of two such
+  pairs. It returns `Ok(())`
   when `left.same_parent(right, context)` is `true` and fails with
   `Fault(VariableMismatch)`, without a span, when it is `false`; its checks
   and charges are those of `same_parent`, which charges nothing for

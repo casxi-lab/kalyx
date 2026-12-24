@@ -30,8 +30,9 @@ library that compute: they return the faults `DivisionByZero`, `Syntax` and
 `Internal` and the request failures of the context, and the integer kernel,
 the prime fields and the residue rings of the exact numbers return
 `OutsideDomain` as well. The crate-internal pair check of the coefficient
-fields returns `VariableMismatch`; the comparison and the arithmetic of number
-field elements (`kalyx::real_roots::FieldElement`) call it. Three other types
+fields returns `VariableMismatch`; the methods `equals`, `add`, `subtract`,
+`multiply` and `divide` of a number field element
+(`kalyx::real_roots::FieldElement`) call it. Three other types
 return `VariableMismatch` from a check of their own: an erased polynomial
 (`kalyx::value::ErasedPolynomial`) in its parent check, sum, difference and
 product, a real relation (`kalyx::real_sets::RealRelation`) in its conjunction
@@ -393,8 +394,9 @@ scope, the allowed value and the amount.
 
 A bound that a machine width imposes is reported as the field or parameter
 that dominates it, with `allowed` its effective value. The caps on the number
-and the size of the primes of the modular algorithms, which no field
-dominates, are reported as `max_work`, with `allowed` the cap. Any other bound
+and the size of the primes of `gcd`, of `mgcd` and of the choice of a prime in
+`factor`, which no field dominates, are reported as `max_work`, with `allowed`
+the cap. Any other bound
 that no field or parameter dominates is never a `ResourceLimit`: a method that
 gives up returns the state `NotApplicable`, as the
 [irreducibility check](../algebra/contract.md#alg-r09) of a factor of degree 5

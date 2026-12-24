@@ -563,8 +563,11 @@ the order of the table, and the first error ends the request:
   - **Checks.** They follow the reading of every operand. Their errors are at
     the operand 0, not at the operand of a role, and have no span. First,
     `bits == 0` fails with `FaultKind::OutsideDomain`, and `bits` above
-    `max_integer_bits` with `ResourceLimit`. Second, a negative tolerance or two
-    zero tolerances fail with `FaultKind::OutsideDomain`. Third,
+    `max_integer_bits` with `ResourceLimit`. The value is then built with the
+    default tolerances, also when the roles give others, so a large `bits` can
+    fail here with `ResourceLimit` for `max_work` or `max_storage_bytes`.
+    Second, a negative tolerance or two zero tolerances fail with
+    `FaultKind::OutsideDomain`. Third,
     `initial_guard_bits > max_guard_bits` fails with
     `FaultKind::OutsideDomain`. Fourth, `bits + max_guard_bits` above
     `max_integer_bits` fails with `ResourceLimit`. Whatever the limit, the sum
@@ -624,8 +627,9 @@ the order of the table, and the first error ends the request:
     an empty one included, comes before the errors of the roles, and an error of
     its value, such as a division by zero, after them, as
     [the order of reading](../command/contract.md#the-order-of-reading) states.
-    Both are at the operand 0. An error of the parser has its span, and an error
-    of the replacement of a name that the session binds has none.
+    Both are at the operand 0. An error of the parser or of building the
+    function value has its span, and an error of the replacement of a name that
+    the session binds has none.
   - **Errors.** The sections below state those of the roles and those of the
     evaluation.
 
@@ -683,14 +687,18 @@ that applies gives the span:
 Then the right side is read. Its first characters decide what it is:
 
 - **A real ball** starts with `[` and has the form `[lo, hi]`.
-- **A complex ball** starts with `(` and then `[`, with or without whitespace
-  between them, and has the form `([re_lo, re_hi], [im_lo, im_hi])`. Its real
-  part is read and checked before its imaginary part.
+- **A complex ball** starts with `(` and then `[`, with or without Unicode
+  whitespace between them, and has the form `([re_lo, re_hi], [im_lo, im_hi])`.
+  Its real part is read and checked before its imaginary part.
 - **An expression** is any other text. It is read as a function expression, in
   which the names that the session binds are replaced. Its errors keep their
   kind, such as `FaultKind::Syntax` for `x = 1+` and `FaultKind::DivisionByZero`
-  for `x = 1/0`. Those of the parser have a span, and those of the replacement
-  have none.
+  for `x = 1/0`. Those of the parser and of building the function value have a
+  span, and those of the replacement have none.
+
+In a ball, ASCII whitespace is free beside a bracket, a parenthesis and a comma,
+and no other whitespace is: with a no-break space between `(` and `[`, the text
+is a complex ball whose real part has the wrong form.
 
 A ball of the wrong form, such as one with an empty end point, fails with
 `FaultKind::InvalidBinding`. The span is the whole right side, or only the wrong

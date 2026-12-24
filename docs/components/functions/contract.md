@@ -221,7 +221,9 @@ evaluates `c` first:
 - If an erased `undefined` branch occurred inside the operand of a formal
   `derivative` ($n \ge 1$), the target of `substitute`, or the operand of
   `defined`, building fails with `FaultKind::OutsideDomain` rather than
-  silently discarding the branch guard.
+  silently discarding the branch guard. A branch erased in an operand of an
+  `and` that reduces to `false`, or of an `or` that reduces to `true`, does not
+  count.
 - Equal-branch `piecewise` collapse is deferred inside opaque formal operands
   (the operand of `derivative`, the target of `substitute`, and the operand of
   `defined`) so $D_c$ is not silently erased when the enclosing node keeps only

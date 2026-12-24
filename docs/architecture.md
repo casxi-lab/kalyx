@@ -1047,6 +1047,8 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
   parents with `same_parent` before it combines the elements, and fails with
   `VariableMismatch` when they differ; that of `FieldElement` calls the
   crate-internal pair check `require_same_parent` of `src/coefficient.rs`.
+  `FieldElement::equals` calls it as well and fails in the same way, while
+  `ErasedPolynomial::equals` gives `false` for two different parents.
   The conversions between terms and polynomials take the ring as their
   receiver, and `expand` and `diff` convert their polynomial back to a term
   with the ring that built it. The fault kind `VariableMismatch` was appended

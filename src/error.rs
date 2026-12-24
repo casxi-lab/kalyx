@@ -130,8 +130,8 @@ pub enum FaultKind {
     /// Values that must belong to the same parent structure belong to
     /// different ones: two parents stored with their elements differ, such
     /// as the prime fields of two different moduli, or two variables differ.
-    /// The comparison and the arithmetic of two
-    /// [`FieldElement`](crate::real_roots::FieldElement)s report it, and so
+    /// The methods `equals`, `add`, `subtract`, `multiply` and `divide` of a
+    /// [`FieldElement`](crate::real_roots::FieldElement) report it, and so
     /// do the parent check, the sum, the difference and the product of two
     /// [`ErasedPolynomial`](crate::value::ErasedPolynomial)s, the conjunction
     /// and the disjunction of two
