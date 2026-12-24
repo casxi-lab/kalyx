@@ -87,6 +87,12 @@ holds four logical fields:
 - `fork_path: Vec<u64>` (fork label path from the root stream; `[]` for a root
   stream; length bounded by `Limits::max_depth` and storage limits).
 
+A `random-stream` with $p$ labels in its path costs $(1, 48 + 8 p)$: one node, 32
+bytes for the key, and 8 bytes each for the counter, the path and every label.
+Its depth as a value is 0. The length of the path is compared with
+`Limits::max_depth` by itself, in `fork` and in wire encoding and decoding, and adds
+nothing to the depth of a value that holds the stream.
+
 The Rust library module `kalyx::random` also exposes:
 
 ```rust
@@ -158,10 +164,17 @@ advanced stream, the number of 64-byte blocks consumed, and the sampled value.
   and receiving limit checks of
   [stable value encoding and digests](../encoding/contract.md#wire-format-and-primitives),
   the `random-stream` payload encodes:
-  `alg_code (u8) || key ([u8; 32]) || counter (u64) || path_len || path[0..len]`,
-  where `alg_code = 0x01` identifies `RandomAlgorithm::ChaCha20`. Any unknown
-  algorithm code or malformed payload fails decoding with
-  `FaultKind::InvalidEncoding`.
+  `alg_code (u8) || key ([u8; 32]) || counter || path_len || path[0..len]`,
+  where `alg_code = 0x01` identifies `RandomAlgorithm::ChaCha20`, and the counter, the
+  length and every label are unsigned integers of the carrier primitives, base-255
+  varints and not eight bytes each. Any unknown algorithm code or malformed payload
+  fails decoding with `FaultKind::InvalidEncoding`.
+  - **Bounds.** A counter or a label above `2^64 - 1` fails with
+    `ErrorKind::ResourceLimit` naming `LimitField::IntegerBits`. This is the width of
+    their type, and `max_integer_bits` is not compared with them. A path longer than
+    `max_depth` fails with `LimitField::Depth` before its labels are read.
+  - **Key and path.** Decoding does not check that the key is the one that the path
+    gives, since neither the seed nor the parent stream is a part of the value.
 
 ## Sampling and permutation algorithms
 
