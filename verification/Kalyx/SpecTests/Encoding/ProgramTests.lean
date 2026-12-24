@@ -293,7 +293,7 @@ meta def field (r w : String) : SyntaxTree := run "col-field" [.value, word w] [
   let v := only (run "list" [] [])
   DataValue.decode strict [row "list" none] big v.encode == .ok v
 -- An identifier, and parts of a hyphen and at least one letter, digit or underscore.
-#guard ["a-1-b_c", "a1", "a-b1", "a-_b", "_x", "Ab", "a-B"].all validCommand
+#guard ["a-1-b_c", "a1", "a-b1", "a-_b", "_x", "Ab", "a-B", "aB", "a-bC"].all validCommand
 -- The spelling is checked where it is read, before the limits of what follows.
 #guard
   let program (name : String) (operands : List Byte) :=
@@ -303,8 +303,8 @@ meta def field (r w : String) : SyntaxTree := run "col-field" [.value, word w] [
   let words (s : String) := 0x01 :: encodeText s.toList
   ["col-len", "a-1-b", "a_"].all (fun s => program s one == .error (.resourceLimit .integerBits)) &&
     program "f" (words "a") == .error (.resourceLimit .integerBits) &&
-    ["col-", "-len", "col--len", "1col", "", "a b", "a.b", "a\u00E9", "a-b.c", "a-.b"].all
-      (fun s => program s one == .error .invalid) &&
+    ["col-", "-len", "col--len", "1col", "", "a b", "a.b", "a\u00E9", "a-b.c", "a-.b", ".a", " a",
+      "\u00E9a"].all (fun s => program s one == .error .invalid) &&
     program "f" (0x02 :: (lit 1).encode) == .error .invalid &&
     ["1a", "", "a-b"].all fun s => program "f" (words s) == .error .invalid
 -- Words are data, and `run` is a name like others.
@@ -903,6 +903,54 @@ meta def ends (L : Limits) (held : Storage) (v : DataValue) (f : Option LimitFie
   fun v : DataValue =>
     let input (n : Nat) := ends { big with maxInputBytes := n } (v.cost strict) v
     input 5 none && input 4 (some .inputBytes)
+
+/-- Whether the first field of each value that exceeds its limit does so with `f`, when a text or
+a name may have 4 bytes and an integer 64 bits. -/
+meta def firstIs (f : LimitField) (vs : List DataValue) (depth : Nat := 4096) : Bool :=
+  let limits := { big with maxInputBytes := 4, maxIntegerBits := 64, maxDepth := depth }
+  vs.all fun v => v.checkFields strict (wireLimits limits) == some f
+meta def text5 : DataValue := str "abcde"
+meta def num65 : DataValue := num (2 ^ 64)
+meta def lit65 : SyntaxTree := lit (2 ^ 64)
+-- The parts of a container are compared in their order, and a name or a key before its value.
+#guard firstIs .inputBytes [.tuple [text5, num65], .record [(ident "abcde", num65)],
+    .record [(idB, text5), (idA, num65)], .map [(.text "abcde", num65)],
+    .map [(.bool true, text5), (.integer 1, num65)]] &&
+  firstIs .integerBits [.map [(.integer (2 ^ 64), text5)]]
+-- A function has its names first, then its body, and then its captures like the parts of a record.
+#guard
+  let f := func "f" [] lit65 [(idA, text5)]
+  firstIs .inputBytes [.function (func "abcde" [] lit65), .function (func "f" ["abcde"] lit65),
+      .function (func "f" [] (lit 1) [(ident "abcde", num65)]),
+      .function (func "f" [] (lit 1) [(idB, text5), (idA, num65)])] &&
+    firstIs .integerBits [.function f, .iterator (.apply .map (upTo 2) f)]
+-- A node has its own data first, also the keys of a map literal, and then its child nodes in
+-- their order. The names and the texts of a program are compared as well.
+#guard
+  let keys (ks : List MapKey) := only (.node (.map ks) [lit 1, lit 1])
+  firstIs .inputBytes [prog [letIn "abcde" lit65], only (add (var "abcde") lit65),
+      keys [.text "abcde", .integer (2 ^ 64)], prog [letIn "abcde" (lit 1)],
+      only (leaf (.text "abcde".toList))] &&
+    firstIs .integerBits [only (add lit65 (var "abcde")), keys [.integer (2 ^ 64), .text "abcde"]]
+-- A `zip` has its left side first, then its right side, and then its pending value; a `map` its
+-- source and then its function; and an enumeration its sources in their order.
+#guard
+  let texts := Stage.leaf (.repeats text5)
+  let nums65 := Stage.leaf (.repeats num65)
+  firstIs .inputBytes (List.map DataValue.iterator [zipOf texts nums65,
+      .zip naturals texts (some num65), .apply .map texts (func "f" [] lit65),
+      .leaf (.enumeration .product [[text5], [num65]] 0 [0, 0] false)]) &&
+    firstIs .integerBits [.iterator (zipOf nums65 texts)]
+-- No depth is compared between the fields, neither the one of an atom nor that of syntax.
+#guard firstIs .inputBytes [.list [num 5, text5]] 0 &&
+  firstIs .integerBits [only lit65, .function (func "f" [] lit65)] 1
+-- A text is as long as its UTF-8 bytes, which are 4 for these two characters.
+#guard [3, 4].map (fun n => (str "\u00E9\u00E9").checkFields strict
+  (wireLimits { big with maxInputBytes := n })) == [some .inputBytes, none]
+-- A function has a spelling of its own also when it is refused.
+#guard [capturing ["b", "a"], func "f" ["x", "x"] (lit 1), func "f" [] (leaf (.list 0))].all
+  fun f => [.function f, .iterator (.apply .map (upTo 2) f)].all fun v : DataValue =>
+    decide v.Spelled && refused v
 
 -- `AcceptsIntegers` asks for the integers only: this parameter accepts no other payload.
 open Classical in
