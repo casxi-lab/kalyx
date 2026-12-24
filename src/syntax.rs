@@ -451,6 +451,12 @@ pub(crate) fn read_tree(source: &str, context: &mut Context) -> Result<tree::Syn
     parser::read(source, context)
 }
 
+/// Parses `source` under `condition_input` into a postorder syntax tree without building terms.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
+pub(crate) fn read_condition_tree(source: &str, context: &mut Context) -> Result<SyntaxTree> {
+    parser::read_condition(source, context)
+}
+
 /// Reads `source` under `input`, where it may call the user functions of
 /// `calls`, into a postorder syntax tree without building terms.
 #[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
