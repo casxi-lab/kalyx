@@ -254,6 +254,17 @@ meta def zipNested : Stage DataValue :=
     over { big with maxNodes := 4 } (range 0 2 1) .nodes &&
     over { big with maxNodes := 9, maxDepth := 1 } both .depth &&
     over { big with maxNodes := 9 } both .nodes
+-- It checks its children before both: a `zip` that names other ones than the two stages before
+-- it is refused where a right one would need one node or one level more.
+#guard
+  let r : StageRow DataValue := .leaf (.range 0 2 1)
+  let short : List (Prod Limits LimitField) :=
+    [({ big with maxNodes := 9 }, .nodes), ({ big with maxDepth := 1 }, .depth)]
+  short.all fun (limits, field) =>
+    let table (left right : Nat) := DataValue.decode strict commands limits
+      (encodeTable [r, r, .zip left right none])
+    table 0 1 == .error (.resourceLimit field) &&
+      [table 1 0, table 0 0, table 1 1].all (. == .error .invalid)
 
 /-! ## Enumerations -/
 
@@ -309,6 +320,13 @@ meta def product (at_ : List Nat) (done : Bool) : DataValue :=
   left (enum .combination [[1, 2, 3, 4]] 3 [0, 1, 2] false) == some 4
 -- Codes behind the last kind; with the code 0 these bytes are the empty product above.
 #guard [0x03, 0xC0, 0xFF].all fun kind => bad [0x49, 0x01, 0xFF, 0x04, kind, 0xFF, 0xFF, 0x00]
+-- The values inside are charged before the state of their stage is checked, and the stage after
+-- that: the envelope and the source `[1]` cost 3 nodes, and none is left for the stage.
+#guard [iter (.cursor (nums [1]) 2), enum .product [[1]] 1 [0] false,
+    enum .product [[1]] 0 [1] false, enum .permutation [[1]] 0 [] false].all fun v =>
+  let next (nodes : Nat) := DataValue.decode strict commands { big with maxNodes := nodes }
+    (version :: v.encodeBody)
+  next 2 == .error (.resourceLimit .nodes) && next 3 == .error .invalid
 
 -- Which states have a spelling: all but an enumeration with a wrong number of positions.
 #guard

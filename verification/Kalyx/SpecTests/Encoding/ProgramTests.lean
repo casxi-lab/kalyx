@@ -420,6 +420,120 @@ meta def under (limits : Limits) (bytes : String) : Option Rejection :=
     under { big with maxDepth := depth } ("01 4b 01 ff 1d 01 ff 66 " ++ rest)
   body 1 "02" == some .invalid && body 1 "00 ff 23" == some (.resourceLimit .depth) &&
     body 2 "00 ff 23" == some .invalid
+/-- A function in a `map` behind a count. What stands before it costs 33 bytes and a level. -/
+meta def inStage (f : String) : String := "01 49 02 ff 02 00 ff 00 01 ff 05 ff " ++ f
+-- What adds a level compares it before it reads on: a block, a function as a value and in a
+-- stage, and a list and a number inside a list. Each input goes on with something wrong.
+#guard [("01 4b 01 ff 1d 01 ff 66 01 ff ff", 2), ("01 4a 01 ff 66 01 ff ff", 1), ("01 4a ff", 0),
+    (inStage "ff", 1), ("01 45 01 ff 45 00 ff", 1), ("01 45 02 ff 17 00 01 ff 01 ff c4", 1)].all
+  fun (input, depth) =>
+    under { big with maxDepth := depth } input == some (.resourceLimit .depth) &&
+      under { big with maxDepth := depth + 1 } input == some .invalid
+-- What stands before a part is charged before the part is read. Each input ends with a wrong
+-- part, which is reported when the bytes next to it are there, and with one byte less the cost: a
+-- number of parts, a value, an entry, a stage, a node, a statement, a body, or a byte too many.
+#guard
+  let functions := [("01 ff 66 00 ff 23", 9), ("01 ff 66 00 ff 02 00 ff", 18),
+    ("01 ff 66 00 ff 02 01 ff 01 ff 61 c4", 19), ("01 ff 66 00 ff 02 02 ff 01 ff 61 44 ff ff", 27)]
+  let others := [("01 45 00 ff", 8), ("01 46 00 ff", 8), ("01 47 00 ff", 8), ("01 48 00 ff", 8),
+    ("01 49 00 ff", 8), ("01 4b 00 ff", 8), ("01 45 02 ff 44 ff c4", 16),
+    ("01 46 02 ff 44 ff c4", 16), ("01 47 02 ff 01 ff 61 44 ff ff", 17),
+    ("01 48 02 ff 00 00 44 ff 03", 17), ("01 49 01 ff 04 00 02 ff 45 ff 46", 16),
+    ("01 49 02 ff 07 44 ff 08", 32), ("01 4b 01 ff 1b 10 02 ff 02 23", 25),
+    ("01 4b 02 ff 1b 02 23", 17), ("01 47 01 ff 01 ff 61 c4", 9), ("01 48 01 ff 00 00 c4", 9),
+    ("01 4b 01 ff 1d 01 ff 66 00 ff 23", 17), ("01 44 ff 00", 8), ("01 4b 01 ff 1b 02 00", 17),
+    ("01 49 01 ff 02 00 ff 00 01 ff 00", 33), ("01 4a 01 ff 66 00 ff 02 ff 00", 18)]
+  (others ++ functions.map (fun f => ("01 4a " ++ f.1, f.2)) ++
+      functions.map (fun f => (inStage f.1, f.2 + 33))).all fun (input, bytes) =>
+    under { big with maxStorageBytes := bytes - 1 } input == some (.resourceLimit .storageBytes) &&
+      under { big with maxStorageBytes := bytes } input == some .invalid
+-- It is also charged before the depth of the part is compared, and a value of the first part
+-- before its own depth is: here a level is missing as well.
+#guard [("01 4a 01 ff 66 00 ff 02", 1, 9), ("01 4b 01 ff 1d 01 ff 66 00 ff 02", 1, 17),
+    ("01 4b 01 ff 1b 10 01 ff 02", 2, 16), ("01 45 01 ff 45 ff", 1, 8),
+    ("01 47 01 ff 01 ff 61 45 ff", 1, 9), ("01 45 01 ff 17 00 01 ff 01 ff", 1, 13)].all
+  fun (input, depth, n) =>
+    let next (bytes : Nat) := under { big with maxDepth := depth, maxStorageBytes := bytes } input
+    next (n - 1) == some (.resourceLimit .storageBytes) && next n == some (.resourceLimit .depth)
+/-- Behind the key `a` an entry compares its own key and then charges it. `head` ends with the
+length of this key and has cost `bytes`: `Z` and `a` are refused, and `b` is a byte too much. -/
+meta def comparesFirst (head : String) (bytes : Nat) : Bool :=
+  let next (k : String) := under { big with maxStorageBytes := bytes } s!"{head} {k} 44 ff"
+  next "5a" == some .invalid && next "61" == some .invalid &&
+    next "62" == some (.resourceLimit .storageBytes)
+-- The entries of a record and of a map, and the captures of a function.
+#guard comparesFirst "01 47 02 ff 01 ff 61 44 ff 01 ff" 17 &&
+  comparesFirst "01 48 02 ff 02 01 ff 61 44 ff 02 01 ff" 17
+#guard
+  let function := "01 ff 66 00 ff 02 02 ff 01 ff 61 44 ff 01 ff"
+  comparesFirst ("01 4a " ++ function) 27 && comparesFirst (inStage function) 60
+-- The tag of a value inside another one comes first, then its depth, then its cost: no level is
+-- left for it, and one byte less than a list or an empty text costs.
+#guard [("45 01 ff", 8), ("46 01 ff", 8), ("47 01 ff 01 ff 61", 9), ("48 01 ff 00 00", 9),
+    ("49 01 ff 07", 8), ("49 03 ff 02 00 ff 00 01 ff 02 00 ff 00 01 ff 03 ff 01 ff 01", 58)].all
+  fun (head, bytes) =>
+    let next (value : String) := under { big with maxDepth := 1, maxStorageBytes := bytes + 7 }
+      ("01 " ++ head ++ " " ++ value)
+    next "c0" == some .unsupported && next "c4" == some .invalid &&
+      next "45 ff" == some (.resourceLimit .depth) &&
+      next "44 ff" == some (.resourceLimit .storageBytes)
+-- So does the code of the body of a function, for which no level is left either.
+#guard under { big with maxDepth := 1 } "01 4a 01 ff 66 00 ff 23" == some .invalid
+-- A charge compares the nodes before the bytes.
+#guard under { big with maxNodes := 0, maxStorageBytes := 7 } "01 45 ff" ==
+  some (.resourceLimit .nodes)
+-- The cost of a node is charged in one step after all its own data: no byte is left for what
+-- comes first in them, and the last of them is wrong or right.
+#guard [("06 02 ff", "02", "00", 8), ("08 01 ff 66", "00 ff", "ff", 8),
+    ("0b 02 ff 01 ff 61 01 ff", "31", "62", 8), ("12 02 ff 01 ff 61 01 ff", "31", "62", 16),
+    ("13 02 ff 00 00", "03", "00 01", 16), ("22 01 ff 66 01 ff 01 01 ff", "31", "61", 8)].all
+  fun (head, wrong, right, bytes) =>
+    let next (last : String) := under { big with maxStorageBytes := bytes }
+      ("01 4b 01 ff 1b " ++ head ++ " " ++ last)
+    next wrong == some .invalid && next right == some (.resourceLimit .storageBytes)
+-- One operand is too few, but more than the nodes that are left is reported before.
+#guard [("06", 3), ("07", 3), ("09 19", 4), ("09 1a", 4)].all fun (code, used) =>
+  let next (n : Nat) := under { big with maxNodes := n } ("01 4b 01 ff 1b " ++ code ++ " 01 ff")
+  next used == some (.resourceLimit .nodes) && next (used + 1) == some .invalid
+-- A wrong field fails where it is read, before a later one exceeds a limit: the integer 510, of 9
+-- bits, or a number of parts, one more than the nodes that are left. Next to it stands a right one.
+#guard
+  let count := "02 00 ff 00 01 ff"
+  let stage := "02 00 00 02 ff 00 01 ff"
+  let node := "00 00 02 ff 01 ff"
+  let value := "17 " ++ node
+  [("01 49 01 ff 04", "03", "00", "10 10 ff"), ("01 49 02 ff 00 45 ff", "01 ff", "ff", stage),
+    ("01 49 01 ff 01", "01 ff", "00 ff", "00 00 02 ff 00 01 ff"),
+    ("01 49 02 ff 01 00 ff 00 02 ff 00", "ff", "01 ff", stage),
+    ("01 49 04 ff " ++ count ++ " " ++ count ++ " 03", "01 ff ff 00", "ff 01 ff 00", stage),
+    ("01 49 02 ff " ++ count ++ " 06", "02 ff", "01 ff", "01 ff 66 00 ff " ++ node),
+    ("01 45 02 ff 44 01 ff", "c3", "61", value), ("01 47 01 ff 01 ff", "31", "61", value),
+    ("01 48 01 ff 02 01 ff", "c3", "61", value), ("01 4a 01 ff", "31", "66", "00 11 10 ff"),
+    ("01 4a 01 ff 66", "02", "00", "11 10 ff"), ("01 4a 01 ff 66 00 01 ff 01 ff", "31", "78", node),
+    ("01 4a 01 ff 66 00 ff 02 01 ff 01 ff", "31", "61", value),
+    ("01 4b 01 ff 1c 01 ff", "31", "78", node), ("01 4b 01 ff 1d 01 ff 66", "02", "00", "0f 10 ff"),
+    ("01 4b 01 ff 1b 08 01 ff", "31", "66", "0e 10 ff"), ("01 4b 01 ff 20 15", "06", "00", node),
+    ("01 4b 01 ff 1b 10 02 ff 00 02 ff", "02 ff", "01 ff", node),
+    ("01 4b 01 ff 1b 10 02 ff 0f 01 ff", "c3", "61", node),
+    ("01 4b 01 ff 1b 09 19", "01 ff", "02 ff", "16 00 " ++ node),
+    ("01 4b 02 ff 1d 01 ff 66 01 ff", "ff", "01 ff 1b 02", "1b " ++ node)].all
+  fun (head, wrong, right, rest) =>
+    let next (field : String) := under { big with maxIntegerBits := 8 } s!"{head} {field} {rest}"
+    next wrong == some .invalid && (next right).any Rejection.isResourceLimit
+-- In the syntax, an integer of 9 bits is compared before the next field, which is wrong here, and
+-- the length of a name or a text before its bytes, which are missing.
+#guard ["00 00 02 ff 00 ff", "13 02 ff 01 00 00 02 ff 03"].all fun own =>
+  let next (bits : Nat) := under { big with maxIntegerBits := bits } ("01 4b 01 ff 1b " ++ own)
+  next 8 == some (.resourceLimit .integerBits) && next 9 == some .invalid
+#guard ["1b 03", "1b 08", "1b 0a", "1b 0b 01 ff", "1b 0f", "1b 12 01 ff", "1b 13 01 ff 02", "1b 21",
+    "1b 22", "1b 22 01 ff 66 01 ff 01", "1c", "1d", "1d 01 ff 66 00 01 ff", "1e"].all fun s =>
+  let next (length : String) :=
+    under { big with maxInputBytes := 20 } ("01 4b 01 ff " ++ s ++ " " ++ length ++ " ff")
+  next "14" == some .invalid && next "15" == some (.resourceLimit .inputBytes)
+-- What the library cannot hold comes last, here a function `sin` before a reserved tag.
+#guard
+  let next (value : String) := under big ("01 4a 03 ff 73 69 6e 00 ff 02 01 ff 01 ff 61 " ++ value)
+  next "c0" == some .unsupported && next "45 ff" == some .invalid
 -- Depth before the own data, these before their cost, and the cost before the children; the
 -- depth of a function before its name, and the name of a capture before its value.
 #guard
@@ -478,6 +592,9 @@ meta def stream (counter : Nat) (path : List Nat) (bytes : String) (nodes size :
   let v := streamAt 0 [2 ^ 64]
   over { big with maxStorageBytes := 55 } v .storageBytes &&
     over { big with maxStorageBytes := 56 } v .integerBits
+-- The counter is read before that: one byte is missing here as well.
+#guard over { big with maxStorageBytes := 47 } (streamAt (2 ^ 64) []) .integerBits &&
+  over { big with maxStorageBytes := 47 } (streamAt 0 []) .storageBytes
 #guard
   let body (algorithm : Byte) (key : List UInt8) (rest : List Byte) :=
     0x4D :: algorithm :: key.map UInt8.toNat ++ rest
@@ -532,6 +649,12 @@ meta def filtered (s : Stage DataValue) : Stage DataValue := .apply .filter s sq
   let table (i : Nat) := rejection (DataValue.decode strict commands { big with maxNodes := 9 }
     (encodeTable [r, r, .apply .map i sq]))
   table 3 == some .invalid && [0, 1, 2].all fun i => table i == some (.resourceLimit .nodes)
+-- After the function the source is checked, and then the stage is charged: 10 nodes are too few
+-- for the stage alone.
+#guard
+  let table (i : Nat) := rejection (DataValue.decode strict commands { big with maxNodes := 10 }
+    (encodeTable [.leaf (.range 0 2 1), .apply .map i sq]))
+  table 0 == some (.resourceLimit .nodes) && table 1 == some .invalid
 meta def capturing (names : List String) : Func DataValue :=
   func "f" [] (lit 1) (names.map fun x => (ident x, yes))
 meta def capturingBytes (names : List String) : List Byte :=
@@ -627,6 +750,15 @@ meta def composites : List DataValue := [str "a", .list pair, .tuple pair,
 /-- The outcome when the last charge needs one unit of work more than `work`. -/
 meta def out {A : Type} (work : Nat) : EncOutcome A :=
   .contextFailure (Kalyx.Spec.Context.fieldExceeded .work work (.required (work + 1)))
+-- Encoding compares the integers, the depth and the cost before the length of the output.
+#guard
+  let v := DataValue.list [num 5]
+  let encode (bits depth nodes bytes output : Nat) :=
+    rejection (v.encodeChecked strict (v.cost strict) { big with maxIntegerBits := bits,
+      maxDepth := depth, maxNodes := nodes, maxStorageBytes := bytes, maxOutputBytes := output })
+  let fields : List LimitField := [.integerBits, .depth, .nodes, .storageBytes, .outputBytes]
+  encode 3 2 2 15 10 == none && [encode 2 2 2 15 9, encode 3 1 2 15 9, encode 3 2 1 15 9,
+    encode 3 2 2 14 9, encode 3 2 2 15 9] == fields.map fun f => some (Rejection.resourceLimit f)
 #guard composites.all fun v =>
   let encoding : Schedule DataValue := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
   let storing : Schedule StoredValue := Schedule.mk (fun _ _ => [2, 3]) (fun _ _ _ => rfl)
