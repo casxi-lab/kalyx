@@ -1328,7 +1328,7 @@ jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
                 r#"the lane formal is run by ["package", "formal"]"#
             ]
         );
-        // A command that runs every lane, and one that hides its failure.
+        // A command that runs every lane, and one with more after it.
         let command = "--lanes package --receipt artifacts/check-receipt.json";
         for to in [
             "--receipt artifacts/check-receipt.json".to_string(),
