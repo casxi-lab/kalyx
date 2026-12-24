@@ -48,11 +48,11 @@ yet, returns `InvalidEncoding` for bytes that are not canonical and
 A slice of a value (`Value::slice`) whose start lies after its end and the
 constructors of an [iterator](../value/contract.md#iterators) with a step of
 zero (`IteratorValue::range` and `IteratorValue::counter`) return
-`InvalidInterval`. The check of the positions of an enumeration, which no
-public operation calls yet, returns `DimensionMismatch` for lengths and
-positions that do not match. The constructors of iterators make no such
-enumeration, so `DimensionMismatch` comes only from the check itself, called on
-such a state.
+`InvalidInterval`. The check of the positions of an enumeration, which every
+[step](../value/contract.md#steps-and-materialization) that moves them calls,
+returns `DimensionMismatch` for lengths and positions that do not match. The
+constructors of iterators make no such enumeration and a step leaves none, so
+`DimensionMismatch` comes only from the check itself, called on such a state.
 The [session environment](../session/contract.md) returns `StaleEnvironment`
 for a request, or a call of one of its typed methods, that names another
 version of the session.
