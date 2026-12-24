@@ -89,7 +89,7 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 /// `ResourceLimit` naming `max_output_bytes` when the line does not fit the
 /// output that the request has left, or `max_work` when its charges do not
 /// fit the work; `Cancelled` and `DeadlineExceeded` at a charge point; and
-/// the errors of the display of a term, such as `ResourceLimit` naming
+/// the errors of the display of a value, such as `ResourceLimit` naming
 /// `max_integer_bits` for a number beyond that limit of `context`.
 pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
     match &outcome.result {

@@ -343,8 +343,8 @@ pub struct Request {
     /// which operations read it, and `session-set` reads it when the operation
     /// that it runs does.
     pub variable: String,
-    /// The input text, in the input syntax of `docs/semantics.md`: the
-    /// operand of index 0.
+    /// The input text, in the input syntax of `docs/semantics.md`, or a number
+    /// of bits for `precision` and `ball`: the operand of index 0.
     pub input: String,
     /// The operand table: the operands after the input, in their order, so
     /// that the entry `operands[k-1]` is the operand of index `k`. Empty for
