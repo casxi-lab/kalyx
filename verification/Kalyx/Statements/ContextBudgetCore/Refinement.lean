@@ -10,11 +10,12 @@ What the extracted functions of `KalyxGen.ContextBudgetCore` compute, in the ter
 `Kalyx.Statements.ContextBudgetCore.Representation`. Every statement speaks of every
 context, also of one that is over its limits, except `CoreInvariantHolds`.
 
-The premises stand only in the clauses that say that a call returns. A function that
-reads the clock or the probe has a clause of its own without a premise, which says that a
-call that returns has the result and the state of the specification, so it speaks of a
-clock or a probe that does not always return as well. For a function that only builds an
-error, the premise about the texts is needed only when the call fails.
+The premises stand only in the clauses that say that a call returns. For a function of the
+context that reads the clock or the probe, another clause takes no premise and says that
+every call that returns has the result and the state of the specification, so it speaks of
+a clock or a probe that does not always return as well; for `charge_at` that clause is in
+`ChargeLawsHold`. A function that only builds an error needs the premise about the texts
+only when the call fails.
 -/
 
 @[expose] public section
@@ -48,10 +49,11 @@ def ReadingsRefine : Prop :=
 
 /-! ## The errors -/
 
-/-- The constructors of the request failures return normally with an error of the
-failure that they are named after, the given span and no cause frames. `field_exceeded`
-reports the given field without a scope, and `retained_exceeded` reports one of the two
-retained totals with the given scope.
+/-- A record of an exceeded limit holds the four given parts, and `id` reads its limit.
+Under the premise about the texts, the constructors of the request failures return normally
+with an error of the failure that they are named after, the given span and no cause frames.
+`field_exceeded` reports the given field without a scope, and `retained_exceeded` reports
+one of the two retained totals with the given scope.
 
 It rejects another cause, field, scope, limit or amount, a dropped span and a cause
 frame. The message is not said. -/
@@ -367,13 +369,13 @@ def ChargeLawsHold : Prop :=
 
 /-! ## Storage checks -/
 
-/-- `fit` returns normally the exact sum of three amounts, or by how much it is over the
-limit. `admit`, `check_storage_at` and `check_storage` return normally for every context
-with the results of the specification: the frame costs, the reserved temporaries and the
-given cost are added exactly, the nodes are checked before the bytes, a sum that does not
-fit in a `u64` is over every limit and is reported with `u64::MAX` as a bound, and the
-error has the given scope and span. Only a cost that does not fit takes the premise about
-the texts.
+/-- `fit` returns normally, for every three amounts, their exact sum when it is within the
+limit, and otherwise the amount that was needed. `admit`, `check_storage_at` and
+`check_storage` return normally for every context with the results of the specification: the
+frame costs, the reserved temporaries and the given cost are added exactly, the nodes are
+checked before the bytes, a sum that does not fit in a `u64` is over every limit and is
+reported with `u64::MAX` as a bound, and the error has the given scope and span. Only a cost
+that does not fit takes the premise about the texts.
 
 It rejects a sum that saturates, one that leaves out the frames or the temporaries, and
 one that checks the bytes first. -/

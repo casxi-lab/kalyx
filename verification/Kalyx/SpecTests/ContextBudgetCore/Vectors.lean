@@ -7,8 +7,9 @@ public meta import Kalyx.Statements.ContextBudgetCore.Refinement
 /-!
 # Accounting core of the request context: the frozen vectors, run
 
-The tables of `Kalyx.Statements.ContextBudgetCore.Vectors`, checked when this module is
-built, so that they are checked whether `ContextVectorWitnesses` is proved yet or not.
+The 44 vectors of `Kalyx.Statements.ContextBudgetCore.VectorWitnesses`, checked when this
+module is built, so that they are checked whether `ContextVectorWitnesses` is proved yet or
+not. The tables are taken from there, and the vectors outside a table are written out again.
 `overrun_bound` and `lower` run through the extracted functions and through those of the
 specification. The others take a context, whose handles have no value that can be written
 out, or build a message, so they run through the specification only. The last section

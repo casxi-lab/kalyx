@@ -5,10 +5,10 @@ public import Kalyx.Statements.ContextBudgetCore.Representation
 /-!
 # Accounting core of the request context: the frozen vectors
 
-44 inputs of the extracted functions with their written-out results, in one table for
-each kind of call. `ContextVectorWitnesses` says that the extracted functions give these
-results, and `Kalyx.SpecTests.ContextBudgetCore.Vectors` runs the same tables through the
-specification.
+44 inputs of the extracted functions with their written-out results. Most are in the tables
+below, and the others stand in `ContextVectorWitnesses`, which says that the extracted
+functions give these results. `Kalyx.SpecTests.ContextBudgetCore.Vectors` runs all of them
+through the specification.
 
 A context holds the handles of its clock and of its probe, which are declared types
 without content, so no context can be written out and no call that takes one can be run.
