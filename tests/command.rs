@@ -6176,7 +6176,7 @@ fn negated_scopes_reach_every_operation_with_a_scope() {
         };
         roles.iter().fold(
             Request::new(operation, variable, input).with_operand("scope", scope),
-            |request, (role, text)| request.with_operand(*role, *text),
+            |request, (role, text)| request.with_operand(role, text),
         )
     };
     let c = &mut context(Limits::new());
