@@ -348,6 +348,9 @@ The rules of direct extraction on the compiled units are tested in
   `a_variable_hides_symbols_and_no_functions`.
 - The order of the names in
   `names_are_distinct_and_in_the_order_of_their_bytes`.
+- A unit that the compiler does not make, one that lacks the nodes that it names,
+  fails with `Fault(Internal)` in
+  `a_unit_without_the_nodes_that_it_names_is_an_internal_fault`.
 - The charges, `max_work` and the cancellation at each charge in
   `the_walk_charges_one_unit_for_every_node_that_it_visits`, the limits of the
   names in `the_names_are_checked_against_the_limits_of_a_value`, and units of
