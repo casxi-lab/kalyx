@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "4309a800b3c78de803569a8e748d16d055d51592",
+  "hash": "07899a816de7c0be5534be3404a1fb1c423e837b",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -1318,9 +1318,9 @@
     },
     {
       "name": "Kalyx.Statements.Context.ChargeLawsBudgetMonotonicity",
-      "theorem": "Kalyx.Proofs.Context.Core.chargeLawsBudgetMonotonicity",
-      "module": "Kalyx.Proofs.Context.Core",
-      "state": "proved"
+      "theorem": "Kalyx.Proofs.Context.Budget.chargeLawsBudgetMonotonicity",
+      "module": "Kalyx.Proofs.Context.Budget",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Context.ChargeLawsSequence",
@@ -1357,6 +1357,120 @@
       "theorem": "Kalyx.Proofs.Context.Frames.frameInvariantsPreserved",
       "module": "Kalyx.Proofs.Context.Frames",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ContextAbstractionFaithful",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Representation",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.PremisesSatisfiable",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Representation",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ReadingsRefine",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Basics",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ErrorConstructorsRefine",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Basics",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.StorageArithmeticRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Basics",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.AccessorsRefine",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Basics",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.OverrunBoundRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Basics",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.DeadlineRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Basics",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.PollRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Charging",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.WorkAdmissionRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Charging",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ChargeRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Charging",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ChargeOutputRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Charging",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.StorageAdmissionRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Admission",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ChecksRefine",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Admission",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.CheckParameterRefines",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Admission",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ReservationsRefine",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Admission",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ChargeLawsHold",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Laws",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.CoreInvariantHolds",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds",
+      "module": "Kalyx.Proofs.ContextBudgetCore.Laws",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.ContextBudgetCore.ContextVectorWitnesses",
+      "theorem": "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses",
+      "module": "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Binary64.FormatRepresentation",
