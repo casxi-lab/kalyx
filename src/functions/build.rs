@@ -546,6 +546,7 @@ fn push_syntax_children(
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }
@@ -947,6 +948,7 @@ fn finish_syntax_node(
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }

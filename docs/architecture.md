@@ -166,7 +166,7 @@ exceptions are listed here:
 | Context and limits (`Context`, `Limits`; implemented, [contract](components/context/contract.md)) | A1 | 0.3 (OPEN: proof tools not yet in place), for the charging core; the frame table also needs proof models of `Vec` and `Box` | exact numbers and the coefficient-field trait over $\mathbb{Q}$, then the term core, the parser and the command entry, in 0.1 |
 | Exact numbers and the coefficient-field trait over $\mathbb{Q}$ (`number`, `coefficient`; implemented, [contract](components/numbers/contract.md)) | A2 (specification checked) for the coefficient-field interface; A0 for the exact numbers | none | the term core and the polynomials over $\mathbb{Q}$, in 0.1 |
 | Term core and canonical forms (`term`; implemented, [contract](components/terms/contract.md)) | A2 (specification checked) for canonical forms; A1 for the rest | none | the parser and the command entry, in 0.1 |
-| Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md)) | A1 | none | the command entry, in 0.1 |
+| Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md); [programs and user functions](components/syntax/contract.md#programs-and-user-functions) up to the syntax tree and inside the crate, with their public entry points planned for 0.3) | A1 | none | the command entry, in 0.1 |
 | Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
 | Command-line program (`src/main.rs`; implemented, but for `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
@@ -1350,7 +1350,7 @@ nested categories that the contract lists with
 [the fallback line](components/command/contract.md#the-fallback-line).
 The [input syntax](semantics.md#grammar) states the start symbols of the
 grammar, and among its
-[extensions of release 0.3](semantics.md#release-03-grammar-extensions-planned)
+[extensions of release 0.3](semantics.md#release-03-grammar-extensions)
 `literal_input`, which reads the literals of the collection values and which no
 operation uses yet. The command entry itself reads the roles that hold no text
 of the grammar, such as `variables`, `property`, `monomial_order`, the `bits`
@@ -1534,10 +1534,12 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
 - **Notation kept free.** Under the start symbols of 0.2, the grammar takes
   no brackets, no braces, no quotes and no `:` in a value position. The
   [literals](components/syntax/contract.md#collection-and-string-literals) of
-  the collection values use them since 0.3, under a start symbol of their own,
-  and elsewhere they stay free for the notation of matrices and vectors. The
-  grammar has no `..`, no juxtaposition, no infix keywords and no word for
-  infinity or for the empty set, such as `inf` or `empty`.
+  the collection values use them since 0.3, and so do
+  [programs and user functions](components/syntax/contract.md#programs-and-user-functions),
+  under start symbols of their own, and elsewhere they stay free for the
+  notation of matrices and vectors. The grammar has no `..`, no juxtaposition,
+  no infix keywords and no word for infinity or for the empty set, such as
+  `inf` or `empty`.
 - **Rules for later releases.** Five rules keep later releases within the
   same grammar:
   1. a new constant takes only a reserved name or a spelling that is an
