@@ -1010,9 +1010,9 @@ examples, 44 and 42 together, and each negative example names its error kind:
 | `map_key` | (1) `true`; (2) `-7`; (3) `"key"` | (1) `map(unknown: 1)` (`Syntax`: `unknown` rejected); (2) `map(1.5: 1)` (`Syntax`: non-integer numeric key); (3) `map(x: 1)` (`Syntax`: bare symbol key) |
 
 The second positive example of `lit_call` needs a table of user functions, as
-the [entry points with a table](#entry-points-with-a-table) take one: `{ f(1,
-2) }` is a program with a call of `f`. `parse_literal` takes no table, so `f`
-is an unknown head there, and `f(1, 2)` fails with `Syntax` at `f`. The
+the [entry points with a table](#entry-points-with-a-table) take one:
+`{ f(1, 2) }` is a program with a call of `f`. `parse_literal` takes no table,
+so `f` is an unknown head there, and `f(1, 2)` fails with `Syntax` at `f`. The
 positive examples of entries and keys are the contents of a constructor,
 `record(...)` or `map(...)`, and those of keys have a value after them there.
 
