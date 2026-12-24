@@ -167,7 +167,7 @@ exceptions are listed here:
 | Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md); [programs and user functions](components/syntax/contract.md#programs-and-user-functions) up to the syntax tree and inside the crate, with their public entry points planned for 0.3) | A1 | none | the command entry, in 0.1 |
 | Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
-| Command-line program (`src/main.rs`; implemented, but for the fifth field of line mode, the whole-line spans in diagnostics and `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
+| Command-line program (`src/main.rs`; implemented, but for `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
 
 ### Later foundations
 
@@ -1587,7 +1587,9 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   `max_input_bytes`; scopes on `max_storage_bytes`; and the frames that
   operations open on `max_frames`.
 - **The command-line program** of 0.2 reaches only the operations that read
-  no more than the variable and the input.
+  no more than the variable and the input. That of 0.3 gives the operands by
+  role with `--operand` in argument mode and in the fifth field of a line in
+  line mode.
 
 ### The order of the checks
 
@@ -1784,9 +1786,10 @@ it; the name differs from that of `kalyx::context::Frame`, the token that
   change.
 - **The span.** `span()` keeps its signature and counts bytes of the text of
   the operand that the innermost frame names; with no frame, or with only
-  the entry frame of the index 0, that text is the input, as in 0.1. The
-  command-line program of 0.3, whose spans count bytes of a whole line,
-  converts them from the index and the offset.
+  the entry frame of the index 0, that text is the input, as in 0.1. Result
+  lines hold that span. Only in the diagnostics of line mode, on standard
+  error, does the command-line program of 0.3 count bytes of the whole line,
+  which it converts from the index and the offset.
 
 ### The fallback line
 
