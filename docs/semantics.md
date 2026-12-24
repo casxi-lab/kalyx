@@ -340,8 +340,10 @@ entry points that read them, and the
 [compiled units](components/program/contract.md#span-free-compiled-ast) that
 these return.
 
-Release 0.3 extends the input grammar additively without altering any release
-0.1 or 0.2 production, entry-point signature, or canonical form. The
+Release 0.3 extends the input grammar additively. Of the release 0.1 and 0.2
+productions, it extends only `scope_input` and `fact`, and `value_call` for the
+readers that take a `UserCallTable`; the other productions, the entry-point
+signatures and the canonical forms are unchanged. The
 extensions change neither the behavior nor the error spans nor the work charges
 of the six non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
 `parse_real_set`, `parse_number_field`, and `parse_field_element`).
@@ -502,9 +504,9 @@ where they are the name in an operand of the role `binding`, as
   empty. Together, `&` and `!` cover all 26 constructible non-trivial masks of
   `Assumptions::mask_basis` (14 positive-intersection masks and 12
   negated-literal masks, such as mask 32 displayed canonically as `x: !real`,
-  to which `x: complex&!real` also parses), so that
-  [every scope has a text](components/assumptions/contract.md#text-of-a-scope)
-  that reads back as the same scope.
+  to which `x: complex&!real` also parses), so that every scope with facts has a
+  [text](components/assumptions/contract.md#text-of-a-scope) that reads back as
+  the same scope.
 - **Collection literals and canonical text display.** Lists, tuples, records,
   and maps accept both bracket shorthand and explicit constructors:
   - List: `[e1, ...]` / `[]` and `list(e1, ...)` / `list()`.

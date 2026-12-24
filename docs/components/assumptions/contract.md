@@ -116,8 +116,10 @@ Each `Property` variant denotes an exact union of these six witness classes:
 
 `Assumptions::format_scope`, crate-internal, writes a scope in the
 [grammar of scopes](../syntax/contract.md#grammar-of-scopes). The assumptions
-column of an [output line](../../semantics.md#output-lines) is this text, and
-`parse_scope` reads it back as an equal scope, under limits that admit it.
+column of an [output line](../../semantics.md#output-lines) is this text for a
+scope with facts, and `parse_scope` reads it back as an equal scope, under
+limits that admit it. A scope without facts, such as that of `x: complex`, has
+the empty text, which `parse_scope` does not read, and its column is `-`.
 
 - **Literals of a mask.** `Assumptions::mask_basis`, crate-internal, gives each
   of the 26 constructible masks one or two literals, properties that hold or do
@@ -144,7 +146,7 @@ column of an [output line](../../semantics.md#output-lines) is this text, and
   Each literal is a fact of its own, `name: property` or `name: !property`,
   never joined with `&`. The literals of a symbol without a `!` come before
   those with one, and each of the two sorts in the order of `Property::ALL`.
-  `, ` separates the facts, and a scope without facts has the empty text.
+  `, ` separates the facts.
 - **Charges and errors.** Every byte is charged through `Context::charge_output`
   before it is written, so a failure of `max_output_bytes` or `max_work`,
   cancellation and the deadline leave no partial text. `Fault(Internal)` is

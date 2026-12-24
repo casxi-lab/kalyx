@@ -310,9 +310,18 @@ and builds the term of a node by its index, has two methods for this:
   `term` has the span of its node in the input, as every operation has. The
   method fails with `Fault(Internal)`, without a span, when the tree has no such
   node, or when the node is built or has a term in its place already.
-- `is_built(index)` tells whether the node has had its turn, also when building
-  it failed. The nodes of a branch that `piecewise` does not select, those below
-  a node with a term in its place, and those after a failure have not.
+- `is_built(index)` tells whether the node has left the tree, whatever fails
+  afterwards. A leaf and a node with a term in its place leave it when their
+  turn comes, before their charge, a `piecewise` before its condition is built,
+  every other node once all its operands are built, and an
+  [element](#terms-in-literals) that is a literal when it is given out. The
+  nodes that the building does not come to stay: those of a branch that
+  `piecewise` does not select, those below a node with a term in its place, and
+  those after a failure. A truth value, a string, a collection and a call of a
+  user function stay as well when a term comes to them, which then fails there.
+  So `f(x) + 1` fails at the call of the user function `f` with no node built,
+  and `piecewise(1/0 > 0, x, y)` at the division with the `piecewise` built, but
+  not the comparison.
 
 Nothing outside the tests calls `read_condition_tree`, `place` and `is_built`
 yet.
@@ -957,8 +966,9 @@ charges of building and the same errors at their places in the source, unless
 an operand in it is named `true` or `false`: `parse` reads such an operand as
 a symbol, so `true + 1` has a term there, while here it is a truth value. A
 truth value, a string or a collection that is itself an element is given out
-as it was read, without a charge. Each node is given out or built at most
-once.
+as it was read, without a charge, unless a term stands
+[in its place](#terms-in-the-place-of-syntax-nodes). Each node is given out or
+built at most once.
 
 A truth value, a string and a collection are no terms, so none of them is an
 operand of an expression, an argument of a call, a side of a comparison or
@@ -1489,8 +1499,8 @@ prop_lit        = [ "!" ] , property_name ;
 - **Contradictions.** Contradictory conjunctions (`x: real&!real`) fail during
   building with `Fault(ContradictoryAssumptions)`, as contradictory facts do. So
   does `x: !complex` by itself, since every number is complex.
-- **Every scope has a text.** `&` and unary `!` cover all 26 constructible
-  non-trivial six-class masks in `Assumptions::mask_basis`: 14
+- **Every scope with facts has a text.** `&` and unary `!` cover all 26
+  constructible non-trivial six-class masks in `Assumptions::mask_basis`: 14
   positive-intersection masks plus 12 negated-literal masks. The
   [text of a scope](../assumptions/contract.md#text-of-a-scope), which an
   [output line](../../semantics.md#output-lines) has in its assumptions column,
@@ -1520,9 +1530,10 @@ positive and 66 negative examples, at least 2 of each for every production.
 
 ## Compatibility and reserved notation
 
-None of the release 0.1 or 0.2 productions, entry-point signatures, or
-canonical forms are changed; the extensions change neither the results nor the
-error spans nor the work charges of the six non-scope entry points (`parse`,
+Of the release 0.1 and 0.2 productions, release 0.3 extends only `scope_input`
+and `fact`. The other productions, the entry-point signatures and the canonical
+forms are unchanged; the extensions change neither the results nor the error
+spans nor the work charges of the six non-scope entry points (`parse`,
 `parse_condition`, `parse_binding`, `parse_real_set`, `parse_number_field`, and
 `parse_field_element`).
 
@@ -1609,7 +1620,7 @@ are in `tests/syntax.rs` unless the entry names `src/syntax/tests.rs`,
 `src/syntax/literal_tests.rs`, `src/syntax/program_tests.rs`,
 `src/syntax/keyword_tests.rs`, `src/program/tests.rs`,
 `src/assumptions/tests.rs`, `src/error.rs`, `src/term/exponent.rs`,
-`src/value/collection/literal/tests.rs`, `tests/command.rs`,
+`src/value/collection/literal/tests.rs`, `tests/cli.rs`, `tests/command.rs`,
 `tests/literals.rs`, `tests/literal_properties.rs`, `tests/syntax_corpus.rs` or
 `tests/syntax_properties.rs`.
 
@@ -1839,8 +1850,10 @@ reads it so.
   `cancellation_at_every_charge_point_across_entry_points` and
   `a_long_conjunction_has_depth_one_and_needs_a_small_stack`, and, in
   `src/syntax/tests.rs`, in `a_scope_with_negations_needs_exactly_its_limits`;
-  and the operations, in `tests/command.rs`, in
-  `negated_scopes_reach_every_operation_with_a_scope`.
+  the operations, in `tests/command.rs`, in
+  `negated_scopes_reach_every_operation_with_a_scope`; and the line of a scope
+  without signs that does not read, in `tests/cli.rs`, in
+  `a_broken_scope_without_signs_keeps_its_line`.
 
 ### Terms in the place of nodes
 
@@ -1861,7 +1874,8 @@ the place of the name.
   `is_built_tells_the_nodes_that_were_reached`,
   `a_term_has_no_place_at_a_missing_a_built_or_a_replaced_node`,
   `a_term_in_the_place_of_a_node_charges_that_node`,
-  `a_term_can_stand_in_the_place_of_an_element` and
+  `a_term_can_stand_in_the_place_of_an_element`,
+  `a_term_can_stand_in_the_place_of_a_user_call` and
   `ten_thousand_levels_with_a_term_in_place_need_a_small_stack`.
 
 ### Number literals
@@ -2030,8 +2044,8 @@ real set, and the display text of every embedded `NumberField` and
 `FieldElement` parses back through `parse_number_field` and
 `parse_field_element` into the same field or element, under limits that admit
 the text. So does the
-[text of an assumption scope](../assumptions/contract.md#text-of-a-scope)
-through `parse_scope`, into the same scope.
+[text of an assumption scope](../assumptions/contract.md#text-of-a-scope) that
+has facts through `parse_scope`, into the same scope.
 
 - **Implemented here.** The extended grammar covering named constants, real and
   complex algebraic constants (`root(p, k)` and `croot(p, k)`), registered
@@ -2248,13 +2262,15 @@ Every input gives a value, a compiled unit or an error of the kinds that
     storage bytes and the output bytes that it needs, fails with one less of
     each, and is cancelled at every charge. A fact with 10,000 properties is read
     on a small stack with a `max_depth` of 1. Every operation with a `scope`
-    operand takes a scope with negations.
+    operand takes a scope with negations, and a scope without signs that does not
+    read has the error line that it had before there were signs.
 15. **Terms in the place of nodes.** A symbol in its own place changes neither
     the result nor the work, but for the charge of making the symbol. A term in
     the place of a name gives the result of the input with the term written there
     in parentheses, in expressions and in conditions, and the term of any node
-    can stand in its place. The nodes that count as built, the three refusals of
-    a place, and the span of the charge are pinned, and a tree of 10,000 levels
+    can stand in its place, also that of the call of a user function, which has
+    no term of its own. The nodes that count as built, the three refusals of a
+    place, and the span of the charge are pinned, and a tree of 10,000 levels
     with a term at its bottom is built on a small stack.
 
 ## Extractability
