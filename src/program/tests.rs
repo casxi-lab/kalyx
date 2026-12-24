@@ -1039,7 +1039,7 @@ fn deep_units_are_compiled_compared_cloned_and_dropped_on_a_2_mib_stack() {
 #[test]
 fn the_default_depth_admits_127_blocks_and_126_commands() {
     on_a_small_stack(|| {
-        let blocks = |count| nested("{ for x in l do ", count - 1, "{ 1 }", " }");
+        let blocks = |count: usize| nested("{ for x in l do ", count - 1, "{ 1 }", " }");
         let commands = |count| format!("{{ {} }}", nested("run iter-list(", count, "x", ")"));
         for (admitted, rejected, last) in [
             (blocks(127), blocks(128), 127 * 16),
