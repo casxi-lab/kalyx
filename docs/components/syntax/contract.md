@@ -319,10 +319,10 @@ and builds the term of a node by its index, has two methods for this:
   `piecewise` does not select, those below a node with a term in its place, and
   those after a failure. A truth value, a string, a collection and a call of a
   user function stay as well when a term comes to them, which then fails there.
-  A node that stays can still take a term.
-  So `f(x) + 1` fails at the call of the user function `f` with no node built,
-  and `piecewise(1/0 > 0, x, y)` at the division with the `piecewise` built, but
-  not the comparison.
+  A node that stays, and has no term in its place yet, can still take one. So
+  `f(x) + 1` fails at the call of the user function `f` with no node built, and
+  `piecewise(1/0 > 0, x, y)` at the division with the `piecewise` built, but not
+  the comparison.
 
 Nothing outside the tests calls `read_condition_tree`, `place` and `is_built`
 yet.
