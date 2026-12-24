@@ -227,11 +227,12 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   evaluated during building (so `piecewise(true, 1, undefined)` yields `1`).
   None of the three is a symbol name: where a symbol name is required (the
   variable slot of `derivative`, a binding name in `binding_input` or
-  `substitute`, a symbol name in `scope_input`, or the name of a function, a
-  parameter, a `let` or a `for`), each fails with `Unsupported` and the span of
-  the name as soon as it is read. Calling any of them (`pi(x)`, `i(x)`,
-  `undefined(x)`) fails with `Syntax` at the name. Names that only resemble
-  them, such as `Pi`, `ii`, `pi2` or `undefined_`, are ordinary symbols.
+  `substitute`, a symbol name in `scope_input`, the name of a function, a
+  parameter, a `let` or a `for`, or the name after `call`), each fails with
+  `Unsupported` and the span of the name as soon as it is read. Calling any of
+  them (`pi(x)`, `i(x)`, `undefined(x)`) fails with `Syntax` at the name. Names
+  that only resemble them, such as `Pi`, `ii`, `pi2` or `undefined_`, are
+  ordinary symbols.
 - **Calls.** An identifier followed by `(`, with or without whitespace between
   them, is a call. In value position, the accepted heads are the eleven
   functions of the [function registry](components/registry/contract.md)
@@ -245,10 +246,12 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   2), `defined` (arity 1), and `is_<property>` (arity 1, where `<property>` is
   one of the nine lowercase property names of `kalyx::assumptions::Property`),
   while a value call head begins the left-hand side of a comparison. Any other
-  call head fails with `Syntax` and the span of the head name alone, unless the
-  reader takes a `UserCallTable` that holds it, as the readers of
+  call head fails with `Syntax` and the span of the head name alone, unless it
+  is that of a user function: the reader takes a `UserCallTable`, as those of
   [user functions, programs and calls](#extended-scope-masks-literals-strings-and-programs)
-  do. Empty argument lists and arity mismatches fail with `Syntax` over the
+  do, the table holds the name, the name is not built in, and no local name
+  hides it. Arity mismatches and empty argument lists, but for that of a user
+  function without parameters, fail with `Syntax` over the
   whole call; trailing commas fail with `Syntax` at `)`. Duplicate binding
   variables in `substitute` fail during reading with `Syntax` at the duplicate
   name.
@@ -289,8 +292,8 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   input to `parse`. Inside an expression, a word such as `eval`, `expand` or
   `diff` is an ordinary symbol, and `diff(x)` fails as an unknown call head
   with `Syntax` at `diff`. In a program, the word `run` starts a command, which
-  names one of the operations that
-  [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
+  names one of the
+  [commands that a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
 - **Other notation.** Unary plus, `**`, parenthesized conditions such as
   `(x > 0)`, chained comparisons such as `0 < x < 1`, bare `!`, `:` outside
   `scope_input`, `literal_input` and programs, brackets outside `literal_input`
@@ -524,25 +527,34 @@ states
   entry of the table under a built-in name changes nothing. A call `f(a, b)`
   needs the function in the table, with this number of arguments, each an
   `expression` in `input` and in the body of an immediate function and a
-  `lit_expr` in the rest of a program. A local name (a `let`, a `for`, a
-  parameter or a local function) hides the function of the same name
+  `lit_expr` in the rest of a program. A local name (that of a `let`, a `for`,
+  a parameter or a local function and, in its own body, that of a delayed
+  function) hides the function of the same name
   [in its scope](components/syntax/contract.md#calls-of-user-functions): the
-  call then fails with `Syntax` at the name, as an unknown head does. A call
+  call then fails with `Syntax` at the name, as an unknown head does. In the
+  body of an immediate function, the name of that function is still the one
+  outside, and the names that `substitute` binds and the variables of
+  `derivative`, `root` and `croot` hide no function. A call
   form `call f(a, b)` is read for every name that is not built in, since the
-  function may be a local one or a parameter, and its arguments are counted
-  during reading only when the table holds the function and no local name hides
-  it. An arity mismatch fails with `Syntax`, over the whole call for `f(a, b)`
-  and from the name to the `)` for a call form.
+  function may be a local one, a parameter or the delayed function itself, and
+  its arguments are counted during reading only when the table holds the
+  function and no local name hides it. An arity mismatch fails with `Syntax`,
+  over the whole call for `f(a, b)` and from the name to the `)` for a call
+  form.
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
-  [a program may run](components/syntax/contract.md#commands-that-a-program-may-run),
-  operations of the [command entry](components/command/contract.md). The list
-  of them states how their operands are written and registers no operation. The
-  operands are values of the program, but for two that are words and stand for
-  themselves: the field of `col-field` and the rounding mode of `precision`. A
-  name outside the list fails with `Unsupported` at the name, an operand that
-  is not the word asked for with `Syntax` at its first token, and a wrong
-  number of operands with `Syntax` from the name to the `)`. A call form and a
+  [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
+  Only `precision` and `approx` of them are operations of the
+  [command entry](components/command/contract.md) now, and the `iter-` and
+  `col-` commands are planned: the list states how the operands of a command
+  are written and registers no operation. The operands are values of the
+  program, but for two that are words and stand for themselves: the field of
+  `col-field` and the rounding mode of `precision`. A name outside the list
+  fails with `Unsupported` at the name. In the place of a word, a token that is
+  no word that the command takes fails with `Syntax`, and so
+  does, after the word, a token other than `,` and `)`, each at that token:
+  `run col-field(r, a + b)` fails at the `+`. A wrong number of operands fails
+  with `Syntax` from the name to the `)`. A call form and a
   command are the whole value: they are no operands of an operator or a
   comparison, stand in no parentheses and in no collection, and are arguments
   of nothing but call forms and commands.

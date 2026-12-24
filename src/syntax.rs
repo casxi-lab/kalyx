@@ -216,7 +216,7 @@ pub fn parse_binding(source: &str, context: &mut Context) -> Result<(String, Ter
 /// `source` is read in the `scope_input` grammar of `docs/semantics.md`: one
 /// or more comma-separated facts `identifier: property`, where each property
 /// is one of the nine mathematical property names of [`crate::assumptions::Property`].
-/// Only this grammar and that of [`parse_literal`] have `:`.
+/// Of the public functions, only this one and [`parse_literal`] read a `:`.
 ///
 /// # Errors
 ///

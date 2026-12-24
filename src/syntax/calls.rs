@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// changes nothing. Neither does an entry whose name is no identifier, which no
 /// input can call. The table holds and counts such entries like any other.
 ///
+/// No public function takes a table yet.
+///
 /// ```
 /// use kalyx::syntax::UserCallTable;
 ///
