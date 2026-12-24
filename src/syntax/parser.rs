@@ -477,28 +477,27 @@ fn read_tokens_with<'t>(
     Ok(parser)
 }
 
-/// Reads the comma-separated facts of `scope_input`.
+/// Reads the comma-separated facts of `scope_input` into one [`SyntaxFact`] for
+/// each of their properties.
 fn read_scope_facts(source: &str, context: &mut Context) -> Result<Vec<SyntaxFact>> {
     let mut position = 0;
-    let mut count: u64 = 0;
     let mut facts = Vec::new();
     let mut more = true;
     while more {
-        let (fact, has_next) = read_one_fact(source, &mut position, &mut count, context)?;
-        facts.push(fact);
-        more = has_next;
+        more = read_one_fact(source, &mut position, &mut facts, context)?;
     }
     Ok(facts)
 }
 
-/// Reads one `identifier : property` fact and its following `,` or end of
-/// input; returns the fact and whether another fact follows.
+/// Reads one fact, `identifier :` and its properties with `&` between them, and
+/// the `,` or end of input after it, and adds each property to `facts`; returns
+/// whether another fact follows.
 fn read_one_fact(
     source: &str,
     position: &mut usize,
-    count: &mut u64,
+    facts: &mut Vec<SyntaxFact>,
     context: &mut Context,
-) -> Result<(SyntaxFact, bool)> {
+) -> Result<bool> {
     let sym_tok = next_token(source, position, LexMode::Scope, context)?;
     if !matches!(sym_tok.kind, SyntaxTokenKind::Identifier) {
         return Err(syntax(sym_tok.range, "expected a symbol name"));
@@ -511,7 +510,44 @@ fn read_one_fact(
     if !matches!(colon_tok.kind, SyntaxTokenKind::Colon) {
         return Err(syntax(colon_tok.range, "expected `:`"));
     }
-    let prop_tok = next_token(source, position, LexMode::Scope, context)?;
+    let mut has_next = false;
+    let mut more = true;
+    while more {
+        let fact = read_property(source, position, sym_tok.range, facts.len(), context)?;
+        facts.push(fact);
+        let sep_tok = next_token(source, position, LexMode::Scope, context)?;
+        match sep_tok.kind {
+            SyntaxTokenKind::Ampersand => {}
+            SyntaxTokenKind::Comma => {
+                has_next = true;
+                more = false;
+            }
+            SyntaxTokenKind::End => more = false,
+            _ => {
+                return Err(syntax(
+                    sep_tok.range,
+                    "expected `,` or the end of the input",
+                ));
+            }
+        }
+    }
+    Ok(has_next)
+}
+
+/// Reads one property of the symbol at `name`, with the `!` in front of it if
+/// it has one, and completes its syntax node, which `count` nodes precede.
+fn read_property(
+    source: &str,
+    position: &mut usize,
+    name: SyntaxRange,
+    count: usize,
+    context: &mut Context,
+) -> Result<SyntaxFact> {
+    let mut prop_tok = next_token(source, position, LexMode::Scope, context)?;
+    let holds = !matches!(prop_tok.kind, SyntaxTokenKind::Bang);
+    if !holds {
+        prop_tok = next_token(source, position, LexMode::Scope, context)?;
+    }
     if !matches!(prop_tok.kind, SyntaxTokenKind::Identifier) {
         return Err(syntax(prop_tok.range, "expected a property name"));
     }
@@ -520,29 +556,16 @@ fn read_one_fact(
         Ok(property) => property,
         Err(_) => return Err(syntax(prop_tok.range, "unknown assumption property")),
     };
-    let fact_range = sym_tok.range.through(prop_tok.range);
-    let next_count = (*count).saturating_add(1);
-    context.check_storage_at(
-        Storage::new(next_count, 0),
-        LimitScope::Value,
-        fact_range.span(),
-    )?;
-    context.charge_at(NODE_CHARGE, fact_range.span())?;
-    *count = next_count;
-    let fact = SyntaxFact {
-        name: sym_tok.range,
+    let range = name.through(prop_tok.range);
+    let nodes = (count as u64).saturating_add(1);
+    context.check_storage_at(Storage::new(nodes, 0), LimitScope::Value, range.span())?;
+    context.charge_at(NODE_CHARGE, range.span())?;
+    Ok(SyntaxFact {
+        name,
         property,
-        range: fact_range,
-    };
-    let sep_tok = next_token(source, position, LexMode::Scope, context)?;
-    match sep_tok.kind {
-        SyntaxTokenKind::Comma => Ok((fact, true)),
-        SyntaxTokenKind::End => Ok((fact, false)),
-        _ => Err(syntax(
-            sep_tok.range,
-            "expected `,` or the end of the input",
-        )),
-    }
+        holds,
+        range,
+    })
 }
 
 /// Takes one step, and returns the next one, or `None` when the input is
@@ -1632,6 +1655,8 @@ fn follow(
         | SyntaxTokenKind::Text
         | SyntaxTokenKind::Assign
         | SyntaxTokenKind::Colon
+        | SyntaxTokenKind::Ampersand
+        | SyntaxTokenKind::Bang
         | SyntaxTokenKind::Define => Err(no_operator(token.range)),
         SyntaxTokenKind::Plus
         | SyntaxTokenKind::Minus
