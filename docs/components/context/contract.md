@@ -736,13 +736,15 @@ reading of the clock, one reading of the probe, the copy of a text into a
 `String`, and the text of an exceeded limit. A statement takes an assumption of
 the table as a hypothesis only in the clauses that say that a call returns. The
 checks of fields, parameters and storage costs, `admit_output` and `reserve`
-take the one about texts only for a call that fails. Every other clause that
-takes an assumption takes it for all calls, also for one that makes no reading
-or builds no text: a charge without a deadline reads no clock, and one that
-succeeds builds no text. The clock and the probe share one assumption, so where
-a function reads only the clock, as `with_timeout` does, the clause that it
-returns supposes that the probe returns as well. Each assumption says that the
-function returns normally and nothing about what it returns.
+take the one about texts only for a call that fails. So does
+`ContextVectorWitnesses`, which takes no assumption about the readings but
+supposes their answers. Every other clause that takes an assumption takes it
+for all calls, also for one that makes no reading or builds no text: a charge
+without a deadline reads no clock, and one that succeeds builds no text. The
+clock and the probe share one assumption, so where a function reads only the
+clock, as `with_timeout` does, the clause that it returns supposes that the
+probe returns as well. Each assumption says that the function returns normally
+and nothing about what it returns.
 
 | Function | Assumption | Reached by | Why the code meets it |
 | --- | --- | --- | --- |
