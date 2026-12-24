@@ -350,8 +350,10 @@ fn rb_08_complex_ball_power() {
     );
 }
 
-/// The work of two kernels, computed from the charging formulas of the
-/// contract and the order of the calls in the source, not taken from a run.
+/// The work of two kernels, not taken from a run: it is computed from the
+/// charging formulas of the contract. The order of the calls and the two
+/// quantities that the formulas do not define, `shifted_bits` and `guess`,
+/// are read from the source.
 #[test]
 fn kernel_work_equals_the_charging_formulas() {
     let c = &mut ample_ctx();

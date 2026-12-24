@@ -946,7 +946,10 @@ for both parts.
   `src/numerical/summer.rs`: `small`, `power_two`, `floor_log2`, `compare`,
   `magnitude`, `check_precision_bits`, `precision_bits` and the implementation
   of `SummationContext` for `Context`. Its extraction cuts 40 functions and the
-  type `Context`, and leaves `num_bigint::BigInt` without a definition.
+  type `Context`, and leaves `num_bigint::BigInt` without a definition. Its start
+  points also name `Integer::is_zero`, a function that is cut and not proved: the
+  statements name it and the code calls it once, so without this start point an
+  edit that removes the call would leave the statements without its declaration.
 
 The two extractions are separate, so no Lean theorem joins them: `sum_series` of
 `series-kernels`, at the types of the kernels, and the generic `sum_series` of
