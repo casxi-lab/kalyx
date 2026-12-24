@@ -100,6 +100,23 @@
       ],
       "modules": [],
       "budget": 600
+    },
+    {
+      "name": "series",
+      "components": [
+        "SeriesSummer",
+        "SeriesKernels"
+      ],
+      "modules": [],
+      "budget": 900
+    },
+    {
+      "name": "collections",
+      "components": [
+        "CollectionTreeText"
+      ],
+      "modules": [],
+      "budget": 900
     }
   ]
 }

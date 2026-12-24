@@ -530,9 +530,10 @@ does not name it, and the contract of its component says so at its rule:
   end and, as `IteratorValue::counter`, for a step that is not zero,
   `IteratorValue::product`, `IteratorValue::permutations` and
   `IteratorValue::combinations`, for choices by positions, in the lexicographic
-  order of the positions, and `Value::display`, for the bits of a number that it
-  checks against `max_integer_bits` and, for an iterator, the positions that
-  count from 0;
+  order of the positions, `IteratorValue::step`, for a step of a zip that asks
+  one side only, first the left one, and `Value::display`, for the bits of a
+  number that it checks against `max_integer_bits` and, for an iterator, the
+  positions that count from 0;
 - in the [parser](../components/syntax/contract.md), `parse`, for its
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;

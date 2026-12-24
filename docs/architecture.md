@@ -136,12 +136,12 @@ exceptions are listed here:
   producers now: the session environment returns
   `FaultKind::StaleEnvironment` for a request, or a call of one of its typed
   methods, that names another version of the session; the check of the
-  positions of an enumeration, which no public operation calls yet, returns
+  positions of an enumeration, which every step that moves them calls, returns
   `FaultKind::DimensionMismatch`; the value model returns
   `FaultKind::InvalidEncoding` for a binary64 bit pattern that is not finite,
   for an unassigned wire tag, for an extension kind whose wire tag is outside
   `0x60..=0xBF` and for registering a kind that is not an extension as one,
-  and the value encoding, which no public operation calls yet either, for
+  and the value encoding, which no public operation calls yet, for
   bytes that are not canonical; the value encoding returns
   `FaultKind::VerificationFailure` for a decoded value that fails a check of
   its receiver; and the results of the numerical kernel and the answers of
@@ -169,7 +169,7 @@ exceptions are listed here:
 | Parser (`syntax`; implemented, [contract](components/syntax/contract.md), grammar in [the input syntax](semantics.md)) | A1 | none | the command entry, in 0.1 |
 | Univariate polynomials over $\mathbb{Q}$ with expansion and differentiation (`polynomial`; implemented, [contract](components/polynomials/contract.md)) | A2 (specification checked) | none | the command entry (`expand`, `diff`), in 0.1 |
 | Command entry and output serialization (`command`; implemented, [contract](components/command/contract.md)) | A1 | none | the command-line program, in 0.1; the calculator job of krepi, built from a pinned 0.1 commit |
-| Command-line program (`src/main.rs`; implemented, but for the fifth field of line mode, the whole-line spans in diagnostics and `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
+| Command-line program (`src/main.rs`; implemented, but for `kalyx repl`, planned for 0.3, forms in [the command-line program](semantics.md#the-command-line-program), [contract](components/cli/contract.md)) | A0 | none | none: it is the top level |
 
 ### Later foundations
 
@@ -190,7 +190,7 @@ when each release is planned, except where the plan already fixes them.
 | Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities (implemented in `real_sets` and the command entry, [contract](components/real-sets/contract.md)), 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, evaluation target trait, numeric result types, and one precision driver (`numerical`; implemented, [contract](components/numerical/contract.md)) | 0.3 | A2 for inclusion (kernel); A1 for the evaluation framework; A3 upgrade in 0.3 for the series summer | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
-| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and the first part of controlled iteration (iterators without a function as values, with their constructors, equality and display; the check of the forecast and that of the positions of an enumeration are crate-internal) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented); the rest of controlled iteration (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the list of names that `session-vars` returns (implemented in the command entry); the collection commands, 0.3 |
+| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and controlled iteration without a function (ranges, counts, repeated values, lists, zips and enumerations as values, with their checked construction, equality, display, steps and materialization) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented); the iterators over user functions (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the list of names that `session-vars` returns (implemented in the command entry); the collection commands, 0.3 |
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT and positive normalization, proved for 10 functions under the formal targets `binary64-eft` and `binary64-positive-normalization`, with the behaviour of the primitives as a premise for the EFT functions; directed/interval and double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, `digest`, crate-internal; implemented for every value kind of the library but the collections and `iterator`, which are planned, [contract](components/encoding/contract.md)) | 0.3 | A2 | typed session values and the cache key of the command layer, 0.3 |
@@ -1601,7 +1601,9 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   `max_input_bytes`; scopes on `max_storage_bytes`; and the frames that
   operations open on `max_frames`.
 - **The command-line program** of 0.2 reaches only the operations that read
-  no more than the variable and the input.
+  no more than the variable and the input. That of 0.3 gives the operands by
+  role with `--operand` in argument mode and in the fifth field of a line in
+  line mode.
 
 ### The order of the checks
 
@@ -1802,9 +1804,10 @@ it; the name differs from that of `kalyx::context::Frame`, the token that
   change.
 - **The span.** `span()` keeps its signature and counts bytes of the text of
   the operand that the innermost frame names; with no frame, or with only
-  the entry frame of the index 0, that text is the input, as in 0.1. The
-  command-line program of 0.3, whose spans count bytes of a whole line,
-  converts them from the index and the offset.
+  the entry frame of the index 0, that text is the input, as in 0.1. Result
+  lines hold that span. Only in the diagnostics of line mode, on standard
+  error, does the command-line program of 0.3 count bytes of the whole line,
+  which it converts from the index and the offset.
 
 ### The fallback line
 
@@ -2053,10 +2056,12 @@ states.
   `CancelProbe::is_cancelled()` is polled first at every charge. Both traits
   keep a `fork()` method for later sub-budgets. The defaults are
   `MonotonicClock`, based on `std::time::Instant`, and `CancelFlag`, based on
-  `Arc<AtomicBool>`, held in an opaque `Observer` adapter. Tests use only a
-  fake clock and a fake probe; there are no test hooks inside charging. If the
-  proof tools cannot translate the boxed adapter, the context becomes generic
-  over its observer, and these rules stay the same.
+  `Arc<AtomicBool>`. The context holds the clock and the probe in an opaque
+  `Observer` adapter, each behind a handle that wraps the boxed trait object,
+  so that a proof target can cut the handles alone. Tests use only a fake clock
+  and a fake probe; there are no test hooks inside charging. If the proof tools
+  cannot translate the adapter with its handles cut, the context becomes
+  generic over its observer, and these rules stay the same.
 - **Bounded output.** `charge_output(bytes)` first checks the request's
   cumulative `max_output_bytes`, then charges one work unit per byte. A
   caller writes bytes only after all their charges succeed, so there is no

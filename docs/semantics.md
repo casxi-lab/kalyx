@@ -1217,10 +1217,12 @@ operation; an unrecognized operation name with 0 positional operands (such
 as `kalyx solve`) or more than 2 positional operands does not match any
 argument-mode form and is a usage error (status `2`). Whole-line byte spans
 appear only in standard-error diagnostics and interactive REPL prompts,
-never altering `serialize` result line bytes. Any other form is a usage
-error: an option other than these, a conflicting or malformed option, an
-operation with more than two positional operands, or an argument that is
-not UTF-8.
+never altering `serialize` result line bytes; the
+[command-line interface](components/cli/contract.md#places-in-the-whole-line)
+states which diagnostics of line mode have one and what it counts. Any other
+form is a usage error: an option other than these, a conflicting or malformed
+option, an operation with more than two positional operands, or an argument
+that is not UTF-8.
 
 **Line format.** Line mode stays stateless: every line executes through
 stateless `execute` with versions `0` (so session-only operations fail at
