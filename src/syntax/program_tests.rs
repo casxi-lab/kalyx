@@ -1583,6 +1583,14 @@ fn the_start_symbols_and_the_immediate_body_refuse_what_they_do_not_read() {
         (
             Program,
             NONE,
+            "{ if x then { 1 } do { 2 } }",
+            Syntax,
+            18,
+            20,
+        ),
+        (
+            Program,
+            NONE,
             "{ if (x then { 1 } else { 2 } }",
             Syntax,
             8,
@@ -2532,7 +2540,8 @@ fn a_statement_that_ends_with_a_block_is_complete_at_its_brace() {
 // before that token is refused for another reason; and the name of a function,
 // of a command or after `call` is checked before its `(`. The number of the
 // operands of a command, the word that it asks for and a repeated parameter are
-// checked before the node.
+// checked before the node. A `;` or a `do` that the innermost open construct
+// does not await is refused before the operation in front of it is a node.
 #[test]
 fn a_node_a_level_or_a_name_is_checked_at_its_token() {
     let nodes = |allowed| Limits::new().with_max_nodes(allowed);
@@ -2562,6 +2571,9 @@ fn a_node_a_level_or_a_name_is_checked_at_its_token() {
         (Program, "{ run col-len() }", nodes(0), Syntax, 6, 15),
         (Program, "{ run col-field(r, 1) }", nodes(1), Syntax, 19, 20),
         (Function, "fn f(x, x) = 1", nodes(1), InvalidBinding, 8, 9),
+        (Program, "{ if x + 1 do { 1 }", nodes(2), Syntax, 11, 13),
+        (Program, "{ run col-len(-x; 1) }", nodes(1), Syntax, 16, 17),
+        (Program, "{ [-x; 1] }", nodes(1), Syntax, 5, 6),
     ] {
         let context = &mut Context::new(limits, CancelFlag::new());
         let error = read_with(start, &table(NONE), source, context).unwrap_err();
