@@ -952,7 +952,10 @@ fn every_stage_counts_one_level_beside_the_values_in_it() {
         (counter(0, 1), 1),
         (zip(&counter(0, 1), &repeat(&inner)), 3),
         (waiting, 4),
-        (choices(EnumerationKind::Product, &[source.clone()], 0), 3),
+        (
+            choices(EnumerationKind::Product, std::slice::from_ref(&source), 0),
+            3,
+        ),
         (repeat(&inner), 2),
     ];
     for (stage, depth) in stages {
