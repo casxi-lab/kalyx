@@ -1,6 +1,7 @@
 //! The crate-internal pair check of the coefficient fields and the residue
-//! rings, tested directly, since no layer of the library calls it yet. The
-//! checks of the coefficient traits are in `tests/coefficient.rs`.
+//! rings, tested directly, since the library calls it only for the number
+//! fields of `FieldElement`. The checks of the coefficient traits are in
+//! `tests/coefficient.rs`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -33,6 +33,13 @@ pub enum IntervalOutcome {
     Undecided,
 }
 
+/// An owned copy of `message`, the text of a fault. It is the only function of
+/// this file that builds a string, so that a proof target can cut it and prove
+/// everything else about a fault.
+fn text(message: &str) -> String {
+    String::from(message)
+}
+
 fn positive_zero(value: Binary64) -> Binary64 {
     if is_zero(value) { ZERO } else { value }
 }
@@ -65,21 +72,21 @@ impl Binary64Interval {
             return Err(Error::new(
                 FaultKind::OutsideDomain,
                 None,
-                "binary64 interval endpoint is NaN",
+                text("binary64 interval endpoint is NaN"),
             ));
         }
         if less(upper, lower) {
             return Err(Error::new(
                 FaultKind::InvalidInterval,
                 None,
-                "binary64 lower endpoint exceeds upper endpoint",
+                text("binary64 lower endpoint exceeds upper endpoint"),
             ));
         }
         if (is_infinite(lower) && !sign_bit(lower)) || (is_infinite(upper) && sign_bit(upper)) {
             return Err(Error::new(
                 FaultKind::OutsideDomain,
                 None,
-                "binary64 interval has no finite member",
+                text("binary64 interval has no finite member"),
             ));
         }
         Ok(Self::endpoints(lower, upper))
@@ -179,7 +186,7 @@ impl Binary64Interval {
             ZeroTest::Zero => Err(Error::new(
                 FaultKind::DivisionByZero,
                 None,
-                "binary64 reciprocal of the zero point",
+                text("binary64 reciprocal of the zero point"),
             )),
             ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),
             ZeroTest::Nonzero => Ok(IntervalOutcome::Value(Self::endpoints(
@@ -196,7 +203,7 @@ impl Binary64Interval {
             ZeroTest::Zero => Err(Error::new(
                 FaultKind::DivisionByZero,
                 None,
-                "binary64 division by the zero point",
+                text("binary64 division by the zero point"),
             )),
             ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),
             ZeroTest::Nonzero => {
@@ -228,7 +235,7 @@ impl Binary64Interval {
             Err(Error::new(
                 FaultKind::OutsideDomain,
                 None,
-                "binary64 square root of a negative interval",
+                text("binary64 square root of a negative interval"),
             ))
         } else if less(self.lower, ZERO) {
             Ok(IntervalOutcome::Undecided)

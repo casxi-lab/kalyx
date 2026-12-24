@@ -7,10 +7,10 @@ public meta import Kalyx.Spec.Context.Frames
 
 Executable `#guard` checks over `Kalyx.Spec.Context.Core` and
 `Kalyx.Spec.Context.Frames`, exercising positive and negative scenarios across
-CTX-R01 through CTX-R08, rewritten CTX-R03 polling and `overrunBound`,
-`chargeOutput`, no-hidden-caps limit checks, scopes and priorities, temporary
-reservations, non-innermost frame costs, stale generation tokens, and
-`mark`/`restore` edge cases.
+CTX-R01 to CTX-R04, CTX-R07 and CTX-R08 and the frame accounting: rewritten
+CTX-R03 polling and `overrunBound`, `chargeOutput`, no-hidden-caps limit
+checks, scopes and priorities, temporary reservations, non-innermost frame
+costs, stale generation tokens, and `mark`/`restore` edge cases.
 -/
 
 namespace Kalyx.SpecTests.Context

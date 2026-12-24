@@ -91,8 +91,13 @@ probe behind the handles `ClockHandle` and `ProbeHandle`, each of which wraps
 one boxed trait object and forwards one call.
 
 Every charge point and check returns `Result<_>` with the library's `Error`.
-A request failure is built only here, through the crate-internal constructors
-of the errors component.
+Only this component builds `Cancelled` and `DeadlineExceeded`, and it builds
+most `ResourceLimit` errors, all through the crate-internal constructors of
+the errors component. The algebra modules build a `ResourceLimit` of their
+own for the caps on their primes, which are fixed bounds of the library, and
+for the size of a matrix that does not fit in a `u64`. The session rebuilds a
+`ResourceLimit` to add to its amount the storage of the bindings for which
+the limits had no room.
 
 ## Requirements
 
@@ -260,11 +265,17 @@ temporaries below zero.
 
 ### Requirements of the earlier implementation kept elsewhere
 
-- **CTX-R05, nested calculation commands,** is moved out. The command depth
-  of the earlier implementation, bounded by the smaller of its parse depth and
-  8, becomes a frame of the generic frame accounting below, bounded by
-  `max_frames`; nested commands themselves come with the session and command
-  layer and with user functions and programs, planned for 0.3.
+- **CTX-R05, nested calculation commands,** is not carried over: the earlier
+  implementation bounded the depth of commands by the smaller of its parse
+  depth and 8. Entering a nested operation, by a step of a
+  [nested category](../command/contract.md#the-fallback-line) or by
+  [`session-set`](../session/contract.md#roles-of-the-implemented-operations)
+  for the operation that it runs, opens no frame and does not count against
+  `max_frames`. That field bounds the frames that an operation opens in its
+  own steps or in the reading of its operands, the frames that the nested
+  steps open themselves among them, and the frames of user-function calls and
+  program blocks, which come with user functions and programs, planned for
+  0.3.
 - **CTX-R06, user-function frames,** is split. Its generic part is the frame
   accounting of this contract. The frame semantics of user functions come
   with user functions and programs, planned for 0.3, which rewrite its
@@ -280,9 +291,15 @@ temporaries below zero.
 
 ### Limits
 
-`Limits` has nine fields. Each bounds exactly one quantity, has a default and
-is applied as it is given: no code bounds a field by a constant, by another
-field or by a machine width that no field names.
+`Limits` has nine fields. Each bounds exactly one quantity and has a default,
+and the checkpoints of the context apply its value as it is given: no code
+bounds a field by another field. Some operations have a fixed bound of the
+library besides, such as a machine width, the order of a series, or the
+number and the size of primes. Some of these bounds are reported as a
+`ResourceLimit` that names a field and has the bound as its allowed value;
+**Fixed bounds** after
+[Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+of the command entry lists those.
 
 | Field | Bounds | Default |
 | --- | --- | --- |
@@ -315,8 +332,11 @@ of the error does not name it.
   one field is left for a future limit. A new limit is a new field with a
   default.
 - **Derived bounds.** The scale bounds of features are derived from the
-  fields, never written as constants, and are reported with the field they
-  derive from:
+  fields and are reported with the field they derive from. The exceptions are
+  the fixed bounds of the library, which are written as constants; those that
+  are reported with a field are listed under **Fixed bounds** after
+  [Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+  of the command entry. The derived bounds are:
   - degrees, orders and powers from `max_exponent`;
   - the number of terms, collection elements, matrix cells and temporary
     elements from `max_nodes`, at least one node per element: a count is
@@ -328,10 +348,14 @@ of the error does not name it.
     `max_storage_bytes`; the size of one value is a special case of the
     retained total;
   - the bits of a working precision from `max_integer_bits`;
-  - nested commands and user calls from `max_frames`.
-- **Parameters.** A bound that is none of these is an explicit parameter of
-  the request, checked by `check_parameter(name, allowed, value)` and
-  reported with `LimitId::Parameter(name)`. A size parameter without
+  - the frames that an operation opens in its own steps or in the reading of
+    its operands, and the frames of user-function calls and program blocks,
+    planned for 0.3, from `max_frames`. Entering a nested operation opens no
+    frame and does not count; the frames that the nested steps open
+    themselves do.
+- **Parameters.** A bound that is neither derived nor fixed is an explicit
+  parameter of the request, checked by `check_parameter(name, allowed, value)`
+  and reported with `LimitId::Parameter(name)`. A size parameter without
   elements, such as the dimensions of an empty matrix, is such a parameter.
   An iteration cap is a parameter of its method, and reaching it is a result
   state, not a limit.
@@ -497,10 +521,13 @@ operation:
   `Field(StorageBytes)` and the scope of the check; when both are exceeded it
   reports `Nodes`. The amount is the exact total that was needed, or
   `Bound(u64::MAX)` when it does not fit in a `u64`.
-- **Scope.** Exactly the two retained totals are reported with a scope: a
-  single private constructor builds every limit record with a scope, and it
-  takes one of those two fields. Work, output bytes, frames, the other fields
-  of `check` and parameters have no scope.
+- **Scope.** Exactly the two retained totals are reported with a scope. In
+  this component a single private function builds every limit record with a
+  scope, and it takes one of those two fields. Elsewhere, the algebra modules
+  build the records for the size of a matrix that does not fit in a `u64`,
+  with one of the same two fields and the scope `Temporary`, and the session
+  keeps the scope of a record that it rebuilds. Work, output bytes, frames, the
+  other fields of `check` and parameters have no scope.
 - **Bounded work.** `check_storage`, `reserve`, `set_frame_cost`, `mark`
   and `retained` take constant time, whatever the number of open frames.
   `leave_frame` and `restore` are the only loops: `leave_frame` takes one
@@ -655,34 +682,168 @@ The core uses `match` instead of combinators with closures and instead of
 own, checks before the first write, no mutable borrow of the frame table
 across a write to another field, and no interior mutability, which only the
 default flag in `src/context/defaults.rs` has. Three parts do not follow
-the subset's design rules and are left for the upgrade to tier A3: the frame
-table allocates at run time (a `Box<Vec<..>>`), which needs proof models of
-`Vec` and `Box`; every failure allocates, since the errors component builds
-each request failure with an owned message and `check_parameter` copies the
-parameter name into a `String`, through the functions `text` and
-`limit_message` of `src/error.rs`, which the extraction is to cut; and the
-clock and the probe are boxed trait objects, which the `Observer` of
-`src/context/observer.rs` holds behind the handles of `src/context/handle.rs`;
-the extraction is to cut the handles, not the `Observer`. No proof target is
-registered for this code yet.
+the subset's design rules. The frame table allocates at run time (a
+`Box<Vec<..>>`), which needs proof models of `Vec` and `Box`; its functions are
+[open obligations](#open-obligations). Every request failure allocates its
+text, and `check_parameter` copies the name of the parameter, through the
+functions `text` and `limit_message` of `src/error.rs`, which need a model of
+`String`. The clock and the probe are boxed trait objects, which the pinned
+tools do not translate; the `Observer` of `src/context/observer.rs` holds them
+behind the handles of `src/context/handle.rs`. The planned proof target of the
+accounting core cuts the two functions and the two handles, not the `Observer`;
+[its section](#refinement-of-the-accounting-core) states what it assumes of
+them.
 
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
-`cargo xtask formal check` inventories, holds the accounting core; the limits,
-the storage, the observer adapter, the handles and the default clock and flag
-below `src/context/` are not listed:
+`cargo xtask formal check` inventories, holds the accounting core, the limits,
+the storage costs, the observer adapter and the handles of the clock and the
+probe. Of the functions in the four files below `src/context/`, only those that
+the planned proof target proves or cuts are part of the tier A3 coverage
+ratchet. `src/context/defaults.rs`, with the default clock and the atomic flag,
+is not listed, and no proof target reaches it:
 
 ```paths
 src/context.rs
+src/context/handle.rs
+src/context/limits.rs
+src/context/observer.rs
+src/context/storage.rs
 ```
+
+### Refinement of the accounting core
+
+The target `context-budget-core` of `verification/targets.json` is about the
+accounting core as Charon and Aeneas translate it. It is planned: its statements
+and source mutants are registered, and no function of it is proved yet. The
+statements are in `verification/Kalyx/Statements/ContextBudgetCore/`. They
+compare the code with the specification
+[`verification/Kalyx/Spec/Context/Core.lean`](../../../verification/Kalyx/Spec/Context/Core.lean),
+which is written from the rules of this contract.
+
+**What it covers.** The 31 functions of `src/context.rs` that charge, poll, set
+a deadline, check a limit or a storage cost, reserve and release temporaries,
+read the accounting or give the overrun bound, and the 12 functions that they
+reach: `cancelled`, `reached` and `now` of `Observer`, `Limits::get`,
+`Storage::new`, `saturating_add` and `saturating_sub`, and in `src/error.rs`
+`Error::resource_limit`, `Error::cancelled`, `Error::deadline_exceeded`,
+`LimitExceeded::new` and `LimitExceeded::id`. The statements say of each
+function that, under the assumptions that they take, it returns normally, so it
+neither panics nor runs forever, and that its result and the context after it
+are those of the specification. For `with_timeout`, `charge_output` and the
+private steps that poll the deadline or admit work, a clause of its own takes no
+assumption and says the same of every call that returns. The laws of
+`ChargeLawsHold` and `CoreInvariantHolds` also speak of the calls that return.
+An error is compared by its kind, its span, its limit with the scope, the
+allowed value and the amount, and by having no cause frame. The span and the
+cause frames are not part of the specification: the span is the one that the
+call was given, or none. The specification has no place either for four parts of
+the context: the value of the deadline, the frame table, the number of the
+frames entered and the observer. The first three are said to be kept wherever a
+call does not set them. Of the observer the statements say which readings a call
+makes and which handles it leaves.
+
+| Statement | What it says |
+| --- | --- |
+| `ContextAbstractionFaithful` | Reading a `Context` as a state of the specification keeps the limits, the work, the output, whether a deadline is set, the polling credit, an observed expiry and the retained totals apart |
+| `PremisesSatisfiable` | The assumptions below can hold together |
+| `ReadingsRefine` | Each method of `Observer` makes one reading; a reading equal to the deadline reaches it |
+| `ErrorConstructorsRefine` | The errors of the context have the kind, the limit, the scope, the allowed value and the amount of the specification, the span that the constructor was given, and no cause frame |
+| `StorageArithmeticRefines`, `AccessorsRefine`, `OverrunBoundRefines` | `Storage::new`, the saturating sum and difference, `lower`, which takes the smaller amount of each component, and the derived equality of `Storage`; the readers of the context, `Reserved::cost` and `Limits::get`; `overrun_bound` and the two public constants |
+| `DeadlineRefines`, `PollRefines` | Setting a deadline; one polling step: cancellation, then the deadline, with the [schedule of the readings](#reading-the-clock) |
+| `WorkAdmissionRefines`, `ChargeRefines`, `ChargeOutputRefines` | The work check with its second reading; `charge` and `charge_at`; `charge_output` with the order of its checks |
+| `StorageAdmissionRefines`, `ChecksRefine`, `CheckParameterRefines` | The checks of storage costs, of the fields and of a request parameter |
+| `ReservationsRefine` | `reserve` and `release` |
+| `ChargeLawsHold` | `charge_at`, with every span, satisfies the laws of a charge that the specification states for other components |
+| `CoreInvariantHolds` | Every call of `charge_at`, `charge_output`, `reserve`, `release`, `with_deadline` and `with_timeout` that returns keeps the work, the output and the retained totals within the limits and the polling credit below its window |
+| `ContextVectorWitnesses` | The written-out results of 44 fixed inputs, for every context in the state that the input names; where such a call reads the clock or the probe, the answers of those readings are supposed. Lean cannot show that such a context exists, since the handles are declared types without content |
+
+**What it assumes.** The extraction leaves four functions without a body: one
+reading of the clock, one reading of the probe, the copy of a text into a
+`String`, and the text of an exceeded limit. A statement takes an assumption of
+the table as a hypothesis only in the clauses that say that a call returns. The
+checks of fields, parameters and storage costs, `admit_output` and `reserve`
+take the one about texts only for a call that fails. So does
+`ContextVectorWitnesses`, which takes no assumption about the readings but
+supposes their answers. Every other clause that takes an assumption takes it
+for all calls, also for one that makes no reading or builds no text: a charge
+without a deadline reads no clock, and one that succeeds builds no text. The
+clock and the probe share one assumption, so where a function reads only the
+clock, as `with_timeout` does, the clause that it returns supposes that the
+probe returns as well. Each assumption says that the function returns normally
+and nothing about what it returns.
+
+| Function | Assumption | Reached by | Why the code meets it |
+| --- | --- | --- | --- |
+| `ClockHandle::now` of `src/context/handle.rs` | `ReadingsReturn`: every call returns some `u64` and the handle after it | `Observer::reached`, `Observer::now` | It makes one call of `Clock::now`. `MonotonicClock::now` returns; a clock of the caller has to |
+| `ProbeHandle::cancelled` of `src/context/handle.rs` | `ReadingsReturn`: every call returns some truth value and the handle after it | `Observer::cancelled` | It makes one call of `CancelProbe::is_cancelled`. `CancelFlag::is_cancelled` returns; a probe of the caller has to |
+| `text` of `src/error.rs` | `TextReturns`: every call returns some `String` | `Error::cancelled`, `Error::deadline_exceeded`, `Context::check_parameter` | It only calls `String::from` of the standard library |
+| `limit_message` of `src/error.rs` | `TextReturns`: every call returns some `String` | `Error::resource_limit` | It only appends the name of the limit to a fixed text |
+
+- **The caller's own clock and probe.** `ReadingsReturn` also covers every
+  implementation of `Clock` and `CancelProbe` that a caller passes to
+  `Context::with_observers`. kalyx cannot check this, so the assumption is a
+  condition on the caller and not only on the code of kalyx. An implementation
+  that panics or does not return does not meet it. The statements then still
+  say, of every call of `charge`, `charge_at`, `charge_output` and
+  `with_timeout` that returns, that its result and the context after it are
+  those of the specification for the readings that it got.
+- **The probe before the clock.** The clock and the probe are two separate
+  values in the translated code. That the probe is polled first shows only in
+  what a cancelled charge does: it reads no clock and keeps the credit.
+- **The values of the readings.** Nothing is assumed of them: neither that the
+  clock never decreases nor that a cancelled probe stays cancelled. The
+  statements hold for whatever the calls return. The bound on the
+  [overrun](#reading-the-clock) of a sequence of charges is a statement about
+  the specification, `ClockScheduleAndOverrun`; the refinement is about one
+  charge.
+- **Readings as functions.** The translated code treats a reading as a function
+  of its handle, although the answer of a clock or of a shared flag changes
+  while a request runs. One run allows this: a context and its handles cannot be
+  cloned, no context calls `fork`, every reading takes the handle that the one
+  before it left, and nothing is assumed of the handles, so some functions give
+  the readings of that run. This is an argument about one run and no theorem.
+  The law `budget` of `ChargeLaws` compares a charge that succeeds with the same
+  charge under another work limit, made from the same handles. It says what the
+  second one does on the same readings, not that two charges that both take
+  place get the same readings.
+- **Texts and parameter names.** No statement says which message an error holds
+  or which name `LimitId::Parameter` carries. `CheckParameterRefines` says only
+  that this name is the `String` that `text` returned; that it is the name given
+  to `check_parameter` is tested
+  (`derived_limits_name_their_field_and_parameters_their_name`) and not stated.
+- **What satisfiability shows.** `PremisesSatisfiable` gives one choice of
+  functions that meets both assumptions together, so no statement holds for want
+  of such a choice. It does not show that the functions of Rust meet them. Nor
+  can Lean show that the declared types of the handles have an element, so it
+  cannot show that there is a context at all.
+- **Exhausted memory** has no model: the statements take for granted that the
+  allocation of a text succeeds.
+- **Not covered.** The functions of the frame table, among them `enter_frame`,
+  `set_frame_cost`, `mark` and `restore`, and so that `frames_total` is the sum
+  of the costs in the table; `Context::new` and `Context::with_observers`, and
+  so that a new context satisfies the invariant that `CoreInvariantHolds` says
+  is kept; `Context::fmt`; the default values and the `with_max_*` functions of
+  `Limits`; `MonotonicClock` and `CancelFlag` in `src/context/defaults.rs`; and
+  the public functions that read an error, `kind`, `span`, `frames`, `message`
+  and `exceeded` of `Error` and `scope`, `allowed` and `amount` of
+  `LimitExceeded`, since the statements look at the fields themselves. These
+  rest on the tests, and the functions of `src/context.rs` among them are
+  [open obligations](#open-obligations). Nor does a statement speak of the
+  running time of a call, such as the constant time of `check_storage`,
+  `reserve` and `retained` whatever the number of open frames.
 
 ## Open obligations
 
 The accounting core of `Context` is planned for tier A3 (implementation
-proved). Its 31 accounting-core functions in `src/context.rs` remain open for
-proof registration in release 0.3; the 13 frame-table functions are deferred to
-release 0.4 because library-model differential checking for `Vec::truncate` is
-not yet implemented in the proof gate; the two constructors `Context::new`
+proved). The 31 accounting-core functions in `src/context.rs` belong to the
+target `context-budget-core`, which is registered as planned
+([refinement](#refinement-of-the-accounting-core)); they remain open in release
+0.3 until their proofs are complete and the target is formal. The four functions
+that it cuts are assumptions of its statements and have no entry here. The 13
+frame-table functions are deferred to release 0.4 because library-model
+differential checking for `Vec::truncate` is not yet implemented in the proof
+gate; the two constructors `Context::new`
 and `Context::with_observers` are deferred to release 0.4 due to the dynamic
 trait object observer adapter boundary (`Box<dyn Clock>` and
 `Box<dyn CancelProbe>`), which the pinned extractor does not support; and

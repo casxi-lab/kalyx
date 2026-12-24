@@ -21,22 +21,31 @@ contract). Only the four functions of its result-state core, `settle`,
 (implementation proved), under the formal target `result-states` of
 `verification/targets.json`; [Requirements and
 statements](#requirements-and-statements) says what is proved and what is
-trusted. The request context, the only code that constructs request
-failures, returns them from its charge points and checks. The exact numbers
+trusted. Only code of the library constructs request failures. The request
+context returns them from its charge points and checks, and `Cancelled` and
+`DeadlineExceeded` come only from it; the algebra modules and the session
+construct `ResourceLimit` as well. The exact numbers
 (`kalyx::number` and `kalyx::coefficient`) are the first entries of the
 library that compute: they return the faults `DivisionByZero`, `Syntax` and
 `Internal` and the request failures of the context, and the integer kernel,
 the prime fields and the residue rings of the exact numbers return
 `OutsideDomain` as well. The crate-internal pair check of the coefficient
-fields returns `VariableMismatch`; the comparison and the arithmetic of number
-field elements (`kalyx::real_roots::FieldElement`) call it.
+fields returns `VariableMismatch`; the methods `equals`, `add`, `subtract`,
+`multiply` and `divide` of a number field element
+(`kalyx::real_roots::FieldElement`) call it. Three other types
+return `VariableMismatch` from a check of their own: an erased polynomial
+(`kalyx::value::ErasedPolynomial`) in its parent check, sum, difference and
+product, a real relation (`kalyx::real_sets::RealRelation`) in its conjunction
+and disjunction, and a factorization (`kalyx::algebra::Factorization`) in
+`recompose`. No operation of the dispatch table returns it.
 Real root isolation (`kalyx::real_roots`) returns `InvalidInterval` for
 reversed interval endpoints or a non-positive refinement width.
 The assumption system (`kalyx::assumptions`) returns
 `ContradictoryAssumptions` for inconsistent symbol facts or conflicting
 assumption scopes.
-Multivariate polynomial substitution (`msubs`) in the command entry returns
-`InvalidBinding` for a malformed or duplicate binding.
+The operations `msubs`, `subs`, `f-subs` and `approx` of the command entry
+return `InvalidBinding` for a binding that is malformed, binds a reserved name
+or binds a name a second time, and `approx` also for a malformed ball literal.
 The value model (`kalyx::value`) returns `InvalidEncoding` for a binary64 bit
 pattern that is not finite, for an unassigned wire tag that it resolves, for
 an extension kind whose wire tag is outside `0x60..=0xBF` and for registering
@@ -133,7 +142,10 @@ add cause frames and for methods with states:
   span `span` and keeps the span of an error that has one, and changes
   nothing else: the [parser](../syntax/contract.md#spans) gives each error of
   the term core, which carries no span, the span of the syntax node whose
-  term failed;
+  term failed, and the building of a
+  [function value](../functions/contract.md#fex-r08) from text gives the errors
+  of its steps that have no span the span of the syntax node that it was
+  building, or of the whole text for the steps after the last node;
 - `Error::with_span_offset(offset)`, which shifts an error's present span
   right by `offset` bytes (leaving a missing span as `None`) and changes
   nothing else, used when a sub-slice of an operand (such as the right-hand
@@ -173,7 +185,8 @@ request kind and never turns an error into the state of a cap.
   boundaries `settle` and `evaluation_stop` turn a stop into a state and keep
   every error with its kind, span, cause frames, exceeded limit and message.
   Since `Error::new` cannot build a request failure, an error of a request
-  kind that a classification sees always comes from the request context.
+  kind that a classification sees is always a real request failure, built by
+  code of the library.
 - **Owned elsewhere.** The iterative methods with caps of their own, their
   inner caps (`Cap::ElementarySeries`), the public numerical evaluation
   framework, and the single precision-escalation driver are in place in the
@@ -258,8 +271,11 @@ requirement.
   refinement width, and since release 0.3 also a slice whose start lies after its
   end and an iteration in steps of zero, the assumption system added
   `ContradictoryAssumptions`, inconsistent facts or conflicting scopes for a
-  symbol, and multivariate polynomial substitution (`msubs`) added
-  `InvalidBinding`, a malformed or duplicate binding in a substitution request.
+  symbol, and the substitution operations of the command entry (`msubs`,
+  `subs` and `f-subs`) added `InvalidBinding`, a malformed or duplicate
+  binding, and since release 0.3 also such a binding of `approx`, an invalid
+  name to bind in the session, an invalid or duplicate name or key in the value
+  model, and a repeated key in a collection literal.
   Release 0.3 appended four kinds together, ahead of their first producers:
   `StaleEnvironment` (the context version of a request, or the
   `expected_version` of a typed method of `Session`, is not the current version
@@ -279,9 +295,15 @@ requirement.
   kind is `ResourceLimit`; the representation keeps the record inside that
   case, so no error has one without the other.
 - Programs act on `kind()`, `span()`, `frames()` and `exceeded()`. The
-  message is text for people, so `Error` implements neither `PartialEq`,
-  `Eq` nor `Hash`, and tests compare those parts, never the wording of the
-  message.
+  message is text for people, and its wording is not part of the interface, so
+  `Error` implements neither `PartialEq`, `Eq` nor `Hash`. Most tests compare
+  only those parts. The tests of the command entry and of the session also
+  check a part of some messages or their length, as **No message text** in the
+  [testing obligations of the command entry](../command/contract.md#testing-obligations)
+  lists; three tests, two of the multivariate algebra and one of the collection
+  values, compare messages with the fixed texts of the library; and tests of the
+  command-line program compare whole result lines and diagnostics, messages
+  included, with fixed texts.
 
 ### Constructing errors
 
@@ -290,9 +312,13 @@ requirement.
   `E0308` (mismatched types); the documentation of `Error::new` holds this
   call as a `compile_fail,E0308` test, next to the same call with a
   `FaultKind`, which compiles.
-- Only the request context constructs request failures, through
+- Only code of the library constructs request failures, through
   crate-internal constructors that take the span of the caller of the failed
-  check and build a fixed message.
+  check and build a fixed message. `Cancelled` and `DeadlineExceeded` come
+  only from the request context, `ResourceLimit` also from the algebra modules
+  and from the session. Code outside the library cannot construct a request
+  failure; it gets one from a public check of the context, such as
+  `Context::check`.
 - `LimitExceeded` has no public constructor.
 
 ### Limit identifiers
@@ -305,13 +331,17 @@ scope, the allowed value and the amount.
   `LimitField::name` gives the field name, such as `max_work`. A bound
   derived from a field names that field. `LimitId::Parameter(name)` names an
   explicit parameter of the request, with the name as an owned string.
-- **Allowed value.** The `u64` value of the limit that was in force.
+- **Allowed value.** The `u64` value of the limit that was in force, or, for a
+  fixed bound of the library, that bound, as **Bounds set by a machine width**
+  [below](#bounds-set-by-a-machine-width) states.
 - **Amount.** `LimitAmount::Used` is the total at the check that failed,
   `Required` the exact amount needed, and `Bound` a reliable upper estimate
   beyond the allowed value, `u64::MAX` when the amount does not fit.
 - **Scope.** For `Nodes` and `StorageBytes`, `scope()` says where the limit
-  was reached: `Value` (building or admitting a value), `Frame` (the cost of
-  an open frame) or `Temporary` (a reserved temporary). The frame limit and
+  was reached: `Value` (building or admitting a value, or checking what a
+  session would hold after a commit), `Frame` (the cost of an open frame) or
+  `Temporary` (a temporary of a computation, reserved or only checked). The
+  frame limit and
   the temporary limit are the same totals checked at two places, so they are
   told apart by the scope, not by the identifier. For every other field and
   for a parameter the scope is `None`; the number of open frames is the
@@ -365,11 +395,25 @@ scope, the allowed value and the amount.
 ### Bounds set by a machine width
 
 A bound that a machine width imposes is reported as the field or parameter
-that dominates it, with `allowed` its effective value. A bound that no field or
-parameter dominates is never a `ResourceLimit`: a method that gives up returns
-the state `NotApplicable`, and an unreachable counter overflow is an
-`Internal` error. So a `ResourceLimit` error can always be lifted by changing
-one named field or parameter. This rule does not follow
+that dominates it, with `allowed` its effective value. The caps on the primes
+of the modular algorithms for greatest common divisors and of the choice of a
+prime in a factorization, which no field dominates, are reported as `max_work`,
+with `allowed` the cap, by every operation that runs one of them, such as
+`gcd`, `mgcd`, `factor`, `squarefree` and `roots`. Any other bound
+that no field or parameter dominates is never a `ResourceLimit`: a method that
+gives up returns the state `NotApplicable`, as the
+[irreducibility check](../algebra/contract.md#alg-r09) of a factor of degree 5
+does when it runs out of primes, and an unreachable counter overflow is an
+`Internal` error.
+
+So a larger value of the named field or parameter usually lifts a
+`ResourceLimit` error. It does not when the bound is a fixed bound of the
+library, where `allowed` is the bound and not the value of the field, as
+**Fixed bounds** after
+[Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
+of the command entry states, nor when the amount does not fit in a `u64`.
+
+The rule on a machine width does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions):
 only the documentation says that `allowed` is then the effective value and
 not the value of the field, and the record does not name the width.
@@ -514,7 +558,7 @@ column, for their first producer:
 | `OutsideDomain` | `FaultKind::OutsideDomain`, a feature kind appended under the same name | the integer kernel of the exact numbers, 0.2 |
 | `VariableMismatch` | `FaultKind::VariableMismatch`, a feature kind appended under the same name | the pair check of the coefficient fields, 0.2 |
 | `ContradictoryAssumptions` | `FaultKind::ContradictoryAssumptions`, a feature kind appended under the same name | the assumption system (`kalyx::assumptions`), 0.2 |
-| `InvalidBinding` | `FaultKind::InvalidBinding`, a feature kind appended under the same name | multivariate polynomial substitution (`msubs`), 0.2 |
+| `InvalidBinding` | `FaultKind::InvalidBinding`, a feature kind appended under the same name | the substitution operations of the command entry, `msubs`, `subs` and `f-subs`, 0.2 |
 | `InvalidInterval` | `FaultKind::InvalidInterval`, a feature kind appended under the same name | real root isolation, and real sets and inequalities, 0.2; the slices and the iterators of the value model, 0.3 |
 | `StaleEnvironment` | `FaultKind::StaleEnvironment`, appended under the same name (class `Input`) | the check of the version in the session environment, 0.3 (implemented; `src/session/tests.rs::an_old_context_version_is_stale`) |
 | `DimensionMismatch` | `FaultKind::DimensionMismatch`, appended under the same name (class `Input`) | the check of the positions of an enumeration in controlled iteration, 0.3 (implemented; `src/value/collection/iteration/enumeration.rs::tests::malformed_enumeration_states_are_refused`) |
@@ -579,8 +623,8 @@ single-pass implementation might report first.
    `InvalidEncoding` and `VerificationFailure`.
    `tests/host_wildcard_compile.rs` verifies that host code matching only
    `Ok(_)`, `Err(e)` and `e.kind()` with a wildcard arm compiles unchanged.
-6. **No message text.** No test asserts the wording of a message of an
-   `Error`.
+6. **No message text.** No test of the component, in `tests/errors.rs` or in
+   `src/error.rs`, compares a message of an `Error` with a fixed text.
 7. **Cause frames.** `causal_frames_are_records_without_charges` in
    `src/error.rs` checks that every constructor gives an error without
    frames, that `with_outer_frame` puts its frame first and keeps the kind,
@@ -608,12 +652,20 @@ are registered as the formal target `result-states` of
 `verification/targets.json`, with the statements that
 [Requirements and statements](#requirements-and-statements) names.
 
-The texts of the three request failures are built by two small functions:
-`text` copies the fixed message of a cancelled request or of a passed
-deadline, and `limit_message` appends the name of a limit to its fixed text.
-The proof target that is planned for the accounting core of the
-[context](../context/contract.md#extractability) is to cut both functions, so
-that its theorems assume of them only that they return.
+The request context reaches other functions of this module: the constructors
+`Error::resource_limit`, `Error::cancelled`, `Error::deadline_exceeded` and
+`LimitExceeded::new`, and `LimitExceeded::id`. They belong to the target
+`context-budget-core`, which is registered as planned; the
+[context contract](../context/contract.md#refinement-of-the-accounting-core)
+states what its statements say and assume. Two small functions build the texts:
+`text` copies the fixed message of a cancelled request or of a passed deadline,
+and the name of a request parameter, and `limit_message` appends the name of a
+limit to its fixed text. That target cuts both and assumes only that they return
+normally, so none of its statements speaks of a message. Two targets may not
+both reach one external item
+([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)),
+and `result-states` reaches `String::from`. The lists of a target account for
+these functions, so they have no [open obligation](#open-obligations).
 
 The cause frames are written for the subset as well, and the qualification
 cases of the proof tooling cover part of their shapes. A frame stores its

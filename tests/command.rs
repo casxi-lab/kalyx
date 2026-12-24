@@ -45,6 +45,7 @@ use kalyx::real_sets::RealSet;
 use kalyx::session::Session;
 use kalyx::syntax::{parse, parse_condition, parse_real_set, parse_scope};
 use kalyx::term::{CallClass, Term, TermKind};
+use kalyx::value::{Value, find_kind};
 use kalyx::{
     Completeness, Context, Error, ErrorKind, Evidence, FaultKind, LimitAmount, LimitExceeded,
     LimitField, LimitId, LimitScope, Limits, Outcome, Request, Settled, Span, Truth, execute,
@@ -16820,4 +16821,42 @@ fn approx_six_representative_resource_boundary_inputs() {
     handle
         .join()
         .expect("approx RB 2 MiB stack thread panicked");
+}
+
+/// The check of a division does not add the list of the names of its ring, so
+/// one that fits the default limits without that list has a value and a line,
+/// as in release 0.2. The cost of a stored value adds the list.
+#[test]
+fn divisions_that_exceed_the_default_limits_with_their_names_have_a_line() {
+    // The remainder has 8,161 nodes, and the 51 names one each.
+    let names: Vec<String> = (0..51).map(|index| format!("x{index}")).collect();
+    let square = Request::new("mdiv", "", &format!("({} + 1)^2", names.join("+")))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    // The quotients and the remainder have 260,969 bytes, and the names 3,890.
+    let names: Vec<String> = (0..1000).map(|index| format!("x{index}")).collect();
+    let mut powers: Vec<String> = (1..67).rev().map(|power| format!("x0^{power}")).collect();
+    powers.push("1".to_owned());
+    let constants = Request::new("mdiv", "", &powers.join("+"))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    let constants = powers.iter().fold(constants, |request, power| {
+        request.with_operand("divisor", power)
+    });
+    for (request, field, required) in [
+        (square, LimitField::Nodes, 8_212),
+        (constants, LimitField::StorageBytes, 264_859),
+    ] {
+        let (outcome, mut c) = run(&request, Limits::new());
+        let Ok(Settled::Value(Answer::MultivariateDivision(division))) = outcome.result() else {
+            panic!("{field:?}: {:?}", outcome.result());
+        };
+        assert!(serialize(&outcome, &mut c).is_ok(), "{field:?}");
+        let kind = find_kind("multivariate-division").unwrap();
+        let error = Value::from_atom(kind, division.clone(), &mut c).unwrap_err();
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.id(), &LimitId::Field(field));
+        assert_eq!(exceeded.scope(), Some(LimitScope::Value), "{field:?}");
+        assert_eq!(exceeded.amount(), LimitAmount::Required(required));
+    }
 }
