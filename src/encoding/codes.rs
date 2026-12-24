@@ -4,12 +4,14 @@
 //! Each shared result type has a range of 16 codes of its own, so a code of
 //! one type is never read as a code of another. A code is never renumbered or
 //! reused, and an unassigned code is `Fault(InvalidEncoding)`. The codes of
-//! the fields of numerical values, which only these fields use, come last.
+//! the fields of numerical values, which only these fields use, come after them,
+//! and last the bytes that only the maps and the iterators use.
 
 use std::cmp::Ordering;
 
 use super::invalid;
 use crate::numerical::{NumericMethod, Rounding};
+use crate::value::EnumerationKind;
 use crate::{Completeness, Evidence, Guarantee, MathState, Result, Truth};
 
 /// The version byte, the first byte of every encoding.
@@ -17,6 +19,31 @@ pub(super) const VERSION: u8 = 0x01;
 
 /// The byte that ends a varint, whose digits are `0x00..=0xFE`.
 pub(super) const TERMINATOR: u8 = 0xFF;
+
+/// The tag of the kind `list`, the only one that can stand for a source.
+pub(super) const LIST_TAG: u8 = 0x45;
+
+/// The tag of a map key that is a truth value.
+pub(super) const BOOL_KEY: u8 = 0x00;
+/// The tag of a map key that is an integer.
+pub(super) const INTEGER_KEY: u8 = 0x01;
+/// The tag of a map key that is a string.
+pub(super) const TEXT_KEY: u8 = 0x02;
+
+/// The tag of a stage over the elements of a list.
+pub(super) const CURSOR_STAGE: u8 = 0x00;
+/// The tag of a stage over the integers up to an end.
+pub(super) const RANGE_STAGE: u8 = 0x01;
+/// The tag of a stage over integers without end.
+pub(super) const COUNT_STAGE: u8 = 0x02;
+/// The tag of a stage over the pairs of two stages.
+pub(super) const ZIP_STAGE: u8 = 0x03;
+/// The tag of a stage over the choices of positions.
+pub(super) const ENUMERATION_STAGE: u8 = 0x04;
+/// The tag of a stage that gives one value again and again. The two tags
+/// before it are those of the stages that apply a function, which the encoding
+/// does not cover yet.
+pub(super) const REPEAT_STAGE: u8 = 0x07;
 
 /// The class of a stored value, which says how far a receiver trusts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,5 +270,34 @@ pub(super) fn method_from_code(code: u8) -> Result<NumericMethod> {
         0x11 => Ok(NumericMethod::ComplexTan),
         0x12 => Ok(NumericMethod::ComplexPower),
         _ => Err(invalid("unassigned code of a numerical method")),
+    }
+}
+
+/// The truth value of the byte `code`, 0 for `false` and 1 for `true`: a map
+/// key, or whether something follows or has ended in a stage.
+pub(super) fn flag_from_code(code: u8) -> Result<bool> {
+    match code {
+        0x00 => Ok(false),
+        0x01 => Ok(true),
+        _ => Err(invalid("a flag is neither 0x00 nor 0x01")),
+    }
+}
+
+/// The code of what an enumeration chooses.
+pub(super) const fn enumeration_code(kind: EnumerationKind) -> u8 {
+    match kind {
+        EnumerationKind::Product => 0x00,
+        EnumerationKind::Permutation => 0x01,
+        EnumerationKind::Combination => 0x02,
+    }
+}
+
+/// What an enumeration of `code` chooses.
+pub(super) fn enumeration_from_code(code: u8) -> Result<EnumerationKind> {
+    match code {
+        0x00 => Ok(EnumerationKind::Product),
+        0x01 => Ok(EnumerationKind::Permutation),
+        0x02 => Ok(EnumerationKind::Combination),
+        _ => Err(invalid("unassigned code of an enumeration")),
     }
 }

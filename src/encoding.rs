@@ -19,11 +19,15 @@
 //! value takes its fields as they are, without rounding them again, and is kept
 //! only when a constructor could have given it.
 //!
-//! The encoding covers every kind of value but the collections and the
-//! iterators, which fail with [`FaultKind::Unsupported`] in both directions.
-//! The byte format, the table that maps the formal specification to these
-//! functions, and the error mapping are stated in the component contract,
-//! `docs/components/encoding/contract.md`.
+//! A collection or an iterator is read part by part, with an explicit stack,
+//! and each part is checked as it is read; the encoder first walks the value,
+//! which checks its fields and lists what to write, then checks the depth and
+//! the storage cost of the whole, and only then writes.
+//!
+//! The encoding covers every kind of the library; a kind that a caller has
+//! registered fails with [`FaultKind::Unsupported`]. The byte format, the table
+//! that maps the formal specification to these functions, and the error mapping
+//! are stated in the component contract, `docs/components/encoding/contract.md`.
 
 #![cfg_attr(
     not(test),
@@ -40,19 +44,24 @@ mod answers;
 #[cfg(test)]
 mod boundary_tests;
 mod codes;
+mod containers;
 mod fields;
+mod keys;
 mod multivariate;
 #[cfg(test)]
 mod numeric_tests;
 mod numerics;
 mod payload;
+mod pieces;
 #[cfg(test)]
 mod polynomial_tests;
 mod polynomials;
+mod positions;
 mod reader;
 mod results;
 mod root_lists;
 mod sets;
+mod stages;
 #[cfg(test)]
 mod term_boundary_tests;
 #[cfg(test)]
@@ -67,18 +76,21 @@ use crate::digest::sha256;
 use crate::number::Rational;
 use crate::term::Term;
 use crate::value::{
-    Binary64Value, ErasedPolynomial, KIND_BINARY64, KindDescriptor, Value,
+    AtomPayload, Binary64Value, ErasedPolynomial, KIND_BINARY64, KindDescriptor, Value,
     resolve_constructible_tag,
 };
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 use answers::{AnswerKind, answer_codes, read_answer, write_answer};
 use codes::{
-    StoredClass, VERSION, evidence_code, evidence_from_code, stored_class_from_code, truth_code,
-    truth_from_code,
+    LIST_TAG, StoredClass, VERSION, evidence_code, evidence_from_code, stored_class_from_code,
+    truth_code, truth_from_code,
 };
+use containers::read_nested;
+use fields::{AtomRead, Standing};
 use numerics::{NumericKind, read_numeric, write_numeric};
 use payload::{StructuredKind, read_payload, rebuild, write_payload};
+use pieces::{Piece, list_pieces, write_pieces};
 use polynomials::{check_polynomial, read_polynomial, write_polynomial};
 use reader::Reader;
 use results::{LeafKind, join_structured, read_leaf_value, split_structured, write_leaf};
@@ -106,6 +118,27 @@ pub(crate) trait ResultVerifier {
 /// The value kinds that the encoding covers.
 #[derive(Clone, Copy)]
 enum CoveredKind {
+    /// A string.
+    Text,
+    /// A kind whose values hold other values.
+    Nesting(NestingKind),
+    /// Any other kind.
+    Atom(AtomKind),
+}
+
+/// The kinds whose values hold other values.
+#[derive(Clone, Copy)]
+enum NestingKind {
+    List,
+    Tuple,
+    Record,
+    Map,
+    Iterator,
+}
+
+/// The kinds whose values hold no other value.
+#[derive(Clone, Copy)]
+enum AtomKind {
     Number,
     Binary64,
     /// The other kinds whose payload has no length.
@@ -198,98 +231,133 @@ fn write_encoding(
     context: &mut Context,
 ) -> Result<Writer> {
     let tag = value.descriptor().tag();
-    let payload = admitted_payload(value, context)?;
+    let pieces = match covered_kind(value.descriptor())? {
+        CoveredKind::Atom(atom) => vec![Piece::Atom(tag, admitted_payload(atom, value, context)?)],
+        CoveredKind::Text | CoveredKind::Nesting(_) => list_pieces(value, context)?,
+    };
     let mut writer = Writer::new();
     writer.byte(VERSION, context)?;
     if let Some(class) = class {
         writer.byte(class.code(), context)?;
     }
-    writer.byte(tag, context)?;
-    write_content(&payload, &mut writer, context)?;
+    write_pieces(&pieces, &mut writer, context)?;
     Ok(writer)
 }
 
 /// The kind that the encoding covers under the tag of `kind`.
 fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
     match kind.tag() {
-        0x00 => Ok(CoveredKind::Structured(StructuredKind::AnyShape)),
-        0x01 => Ok(CoveredKind::Structured(StructuredKind::Divrem)),
-        0x02 => Ok(CoveredKind::Structured(StructuredKind::Gcdex)),
-        0x03 => Ok(CoveredKind::Answer(AnswerKind::Squarefree)),
-        0x04 => Ok(CoveredKind::Answer(AnswerKind::RealRoots)),
-        0x05 => Ok(CoveredKind::Answer(AnswerKind::RootCount)),
-        0x06 => Ok(CoveredKind::Structured(StructuredKind::FunctionValue)),
-        0x07 => Ok(CoveredKind::Answer(AnswerKind::Factorization)),
-        0x08 => Ok(CoveredKind::Answer(AnswerKind::PartialFractions)),
-        0x09 => Ok(CoveredKind::Answer(AnswerKind::RationalFunction)),
-        0x0A => Ok(CoveredKind::Structured(StructuredKind::Query)),
-        0x0B => Ok(CoveredKind::Answer(AnswerKind::Ring)),
-        0x0C => Ok(CoveredKind::Answer(AnswerKind::FlatPolynomial)),
-        0x0D => Ok(CoveredKind::Answer(AnswerKind::Division)),
-        0x0E => Ok(CoveredKind::Answer(AnswerKind::FlatFactorization)),
-        0x0F => Ok(CoveredKind::Structured(StructuredKind::Series)),
-        0x10 => Ok(CoveredKind::Leaf(LeafKind::RealNumber)),
-        0x11 => Ok(CoveredKind::Leaf(LeafKind::ComplexNumber)),
-        0x12 => Ok(CoveredKind::Answer(AnswerKind::ComplexRoots)),
-        0x13 => Ok(CoveredKind::Answer(AnswerKind::RealSet)),
-        0x14 => Ok(CoveredKind::Answer(AnswerKind::Relation)),
-        0x15 => Ok(CoveredKind::Structured(StructuredKind::NumberField)),
-        0x16 => Ok(CoveredKind::Structured(StructuredKind::FieldElement)),
-        NUMBER_SHAPE => Ok(CoveredKind::Number),
+        0x44 => Ok(CoveredKind::Text),
+        LIST_TAG => Ok(CoveredKind::Nesting(NestingKind::List)),
+        0x46 => Ok(CoveredKind::Nesting(NestingKind::Tuple)),
+        0x47 => Ok(CoveredKind::Nesting(NestingKind::Record)),
+        0x48 => Ok(CoveredKind::Nesting(NestingKind::Map)),
+        0x49 => Ok(CoveredKind::Nesting(NestingKind::Iterator)),
+        tag => Ok(CoveredKind::Atom(atom_kind(tag)?)),
+    }
+}
+
+/// The kind without values inside that the encoding covers under `tag`.
+fn atom_kind(tag: u8) -> Result<AtomKind> {
+    match tag {
+        0x00 => Ok(AtomKind::Structured(StructuredKind::AnyShape)),
+        0x01 => Ok(AtomKind::Structured(StructuredKind::Divrem)),
+        0x02 => Ok(AtomKind::Structured(StructuredKind::Gcdex)),
+        0x03 => Ok(AtomKind::Answer(AnswerKind::Squarefree)),
+        0x04 => Ok(AtomKind::Answer(AnswerKind::RealRoots)),
+        0x05 => Ok(AtomKind::Answer(AnswerKind::RootCount)),
+        0x06 => Ok(AtomKind::Structured(StructuredKind::FunctionValue)),
+        0x07 => Ok(AtomKind::Answer(AnswerKind::Factorization)),
+        0x08 => Ok(AtomKind::Answer(AnswerKind::PartialFractions)),
+        0x09 => Ok(AtomKind::Answer(AnswerKind::RationalFunction)),
+        0x0A => Ok(AtomKind::Structured(StructuredKind::Query)),
+        0x0B => Ok(AtomKind::Answer(AnswerKind::Ring)),
+        0x0C => Ok(AtomKind::Answer(AnswerKind::FlatPolynomial)),
+        0x0D => Ok(AtomKind::Answer(AnswerKind::Division)),
+        0x0E => Ok(AtomKind::Answer(AnswerKind::FlatFactorization)),
+        0x0F => Ok(AtomKind::Structured(StructuredKind::Series)),
+        0x10 => Ok(AtomKind::Leaf(LeafKind::RealNumber)),
+        0x11 => Ok(AtomKind::Leaf(LeafKind::ComplexNumber)),
+        0x12 => Ok(AtomKind::Answer(AnswerKind::ComplexRoots)),
+        0x13 => Ok(AtomKind::Answer(AnswerKind::RealSet)),
+        0x14 => Ok(AtomKind::Answer(AnswerKind::Relation)),
+        0x15 => Ok(AtomKind::Structured(StructuredKind::NumberField)),
+        0x16 => Ok(AtomKind::Structured(StructuredKind::FieldElement)),
+        NUMBER_SHAPE => Ok(AtomKind::Number),
         shape @ (NAMED_SHAPE | REAL_ROOT_SHAPE | COMPLEX_ROOT_SHAPE | SYMBOL_SHAPE) => {
-            Ok(CoveredKind::Leaf(LeafKind::LeafShape(shape)))
+            Ok(AtomKind::Leaf(LeafKind::LeafShape(shape)))
         }
         shape @ (CALL_SHAPE | PIECEWISE_SHAPE | FORMAL_SHAPE | POWER_SHAPE | PRODUCT_SHAPE
-        | SUM_SHAPE | CONDITION_SHAPE) => {
-            Ok(CoveredKind::Structured(StructuredKind::OneShape(shape)))
-        }
-        0x23 => Ok(CoveredKind::Leaf(LeafKind::TruthCode)),
-        0x24 => Ok(CoveredKind::Leaf(LeafKind::EvidenceCode)),
-        0x40 => Ok(CoveredKind::Numeric(NumericKind::Precision)),
-        0x41 => Ok(CoveredKind::Numeric(NumericKind::RealBall)),
-        0x42 => Ok(CoveredKind::Numeric(NumericKind::ComplexBall)),
-        0x43 => Ok(CoveredKind::Numeric(NumericKind::RoundedReal)),
-        BINARY64_TAG => Ok(CoveredKind::Binary64),
-        0x4E => Ok(CoveredKind::Polynomial),
+        | SUM_SHAPE | CONDITION_SHAPE) => Ok(AtomKind::Structured(StructuredKind::OneShape(shape))),
+        0x23 => Ok(AtomKind::Leaf(LeafKind::TruthCode)),
+        0x24 => Ok(AtomKind::Leaf(LeafKind::EvidenceCode)),
+        0x40 => Ok(AtomKind::Numeric(NumericKind::Precision)),
+        0x41 => Ok(AtomKind::Numeric(NumericKind::RealBall)),
+        0x42 => Ok(AtomKind::Numeric(NumericKind::ComplexBall)),
+        0x43 => Ok(AtomKind::Numeric(NumericKind::RoundedReal)),
+        BINARY64_TAG => Ok(AtomKind::Binary64),
+        0x4E => Ok(AtomKind::Polynomial),
         _ => Err(Error::new(
             FaultKind::Unsupported,
             None,
-            "the encoding does not cover this value kind yet",
+            "the encoding does not cover this value kind",
         )),
     }
 }
 
-/// The content of `value` after the checks that the decoder will make, in the
-/// order in which it makes them, so that what is encoded under some limits is
-/// decoded under them too, as far as `max_input_bytes`, `max_work` and the
-/// limits of validating the value again allow. Charges nothing for a `number`,
-/// a `binary64`, a `truth` and an `evidence`, and one unit per term that is
-/// written for a `polynomial`, also for those of its ring and its coefficients;
-/// for the other kinds, the charges of writing the payload and one unit per byte
-/// for reading it once.
-fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Payload<'a>> {
-    let payload = match covered_kind(value.descriptor())? {
-        CoveredKind::Number => Payload::Number(admitted_number(value, context)?),
-        CoveredKind::Binary64 => match value.as_binary64() {
-            Some(scalar) => Payload::Binary64(scalar.to_bits()),
-            None => return Err(foreign_payload()),
+/// The content of `value`, a whole value of the kind `atom`, after the checks
+/// that the decoder will make, in the order in which it makes them, so that
+/// what is encoded under some limits is decoded under them too, as far as
+/// `max_input_bytes`, `max_work` and the limits of validating the value again
+/// allow. Charges as [`checked_payload`].
+fn admitted_payload<'a>(
+    atom: AtomKind,
+    value: &'a Value,
+    context: &mut Context,
+) -> Result<Payload<'a>> {
+    let (payload, depth) = checked_payload(atom, value, true, context)?;
+    context.check(LimitField::Depth, depth)?;
+    context.check_storage(value.storage(), LimitScope::Value)?;
+    Ok(payload)
+}
+
+/// The content of `value` of the kind `atom` and its depth, 0 without a term,
+/// after the checks of its fields. The depth and the storage cost are left to
+/// the caller; a payload with a length is checked against both by itself while
+/// it is read again. `is_whole` says that no other value stands around `value`.
+///
+/// Charges nothing for a `number`, a `binary64`, a `truth` and an `evidence`,
+/// and one unit per term that is written for a `polynomial`, also for those of
+/// its ring and its coefficients; for the other kinds, the charges of writing
+/// the payload and one unit per byte for reading it once.
+fn checked_payload<'a>(
+    atom: AtomKind,
+    value: &'a Value,
+    is_whole: bool,
+    context: &mut Context,
+) -> Result<(Payload<'a>, u64)> {
+    match atom {
+        AtomKind::Number => Ok((Payload::Number(checked_number(value, context)?), 1)),
+        AtomKind::Binary64 => match value.as_binary64() {
+            Some(scalar) => Ok((Payload::Binary64(scalar.to_bits()), 0)),
+            None => Err(foreign_payload()),
         },
-        CoveredKind::Leaf(kind) => match write_leaf(kind, value, context)? {
-            Some(bytes) => Payload::Leaf(bytes),
-            None => return Err(foreign_payload()),
+        AtomKind::Leaf(kind) => match write_leaf(kind, value, is_whole, context)? {
+            Some(bytes) => Ok((Payload::Leaf(bytes), kind.depth())),
+            None => Err(foreign_payload()),
         },
-        CoveredKind::Numeric(kind) => match write_numeric(kind, value, context)? {
-            Some(bytes) => Payload::Leaf(bytes),
-            None => return Err(foreign_payload()),
+        AtomKind::Numeric(kind) => match write_numeric(kind, value, context)? {
+            Some(bytes) => Ok((Payload::Leaf(bytes), 0)),
+            None => Err(foreign_payload()),
         },
-        CoveredKind::Polynomial => match value.downcast_atom::<ErasedPolynomial>() {
+        AtomKind::Polynomial => match value.downcast_atom::<ErasedPolynomial>() {
             Some(polynomial) => {
                 check_polynomial(polynomial, context)?;
-                Payload::Polynomial(polynomial)
+                Ok((Payload::Polynomial(polynomial), 0))
             }
-            None => return Err(foreign_payload()),
+            None => Err(foreign_payload()),
         },
-        CoveredKind::Structured(kind) => {
+        AtomKind::Structured(kind) => {
             let Some((fields, terms)) = split_structured(kind, value) else {
                 return Err(foreign_payload());
             };
@@ -300,22 +368,19 @@ fn admitted_payload<'a>(value: &'a Value, context: &mut Context) -> Result<Paylo
                 _ => Vec::new(),
             };
             match write_payload(kind, &fields, terms, context)? {
-                Some(bytes) => Payload::Structured(codes, bytes),
-                None => return Err(foreign_payload()),
+                Some((bytes, depth)) => Ok((Payload::Structured(codes, bytes), depth)),
+                None => Err(foreign_payload()),
             }
         }
-        CoveredKind::Answer(kind) => match write_answer(kind, value, context)? {
-            Some(bytes) => Payload::Structured(answer_codes(value), bytes),
-            None => return Err(foreign_payload()),
+        AtomKind::Answer(kind) => match write_answer(kind, value, context)? {
+            Some((bytes, depth)) => Ok((Payload::Structured(answer_codes(value), bytes), depth)),
+            None => Err(foreign_payload()),
         },
-    };
-    context.check_storage(value.storage(), LimitScope::Value)?;
-    Ok(payload)
+    }
 }
 
-/// The rational of a value of the kind `number`, after the checks of its bits
-/// and its depth.
-fn admitted_number<'a>(value: &'a Value, context: &Context) -> Result<&'a Rational> {
+/// The rational of a value of the kind `number`, after the checks of its bits.
+fn checked_number<'a>(value: &'a Value, context: &Context) -> Result<&'a Rational> {
     let term = match value.downcast_atom::<Term>() {
         Some(term) => term,
         None => return Err(foreign_payload()),
@@ -326,7 +391,6 @@ fn admitted_number<'a>(value: &'a Value, context: &Context) -> Result<&'a Ration
     };
     context.check(LimitField::IntegerBits, number.numerator().bits())?;
     context.check(LimitField::IntegerBits, number.denominator().bits())?;
-    context.check(LimitField::Depth, term.depth())?;
     Ok(number)
 }
 
@@ -364,8 +428,7 @@ fn write_content(payload: &Payload<'_>, writer: &mut Writer, context: &mut Conte
 /// # Errors
 ///
 /// `Fault(InvalidEncoding)` for bytes that are not the canonical encoding of
-/// a value; `Fault(Unsupported)` for a reserved tag and for a registered kind
-/// that the encoding does not cover; `ResourceLimit` naming the exceeded
+/// a value; `Fault(Unsupported)` for a reserved tag; `ResourceLimit` naming the exceeded
 /// field; and the request failures of the charges.
 pub(crate) fn decode_value(bytes: &[u8], context: &mut Context) -> Result<Value> {
     let mut reader = Reader::new(bytes);
@@ -444,43 +507,81 @@ fn read_value(mut reader: Reader<'_>, context: &mut Context) -> Result<Value> {
     let length = reader.input_length();
     context.check(LimitField::InputBytes, length)?;
     context.charge(length)?;
-    let value = match covered {
-        CoveredKind::Number => {
-            let number = reader.rational(context)?;
-            let term = Term::number(number, context)?;
-            Some(Value::from_atom(kind, term, context)?)
-        }
-        CoveredKind::Binary64 => {
-            let bits = reader.u64_big_endian()?;
-            let scalar = Binary64Value::from_bits(bits, context)?;
-            Some(Value::from_binary64(scalar, context)?)
-        }
-        CoveredKind::Leaf(leaf) => read_leaf_value(leaf, kind, &mut reader, context)?,
-        CoveredKind::Numeric(numeric) => read_numeric(numeric, kind, &mut reader, context)?,
-        CoveredKind::Polynomial => {
-            let fields = read_polynomial(&mut reader, context)?;
+    match covered {
+        CoveredKind::Atom(atom) => {
+            let read = read_atom(atom, kind, Standing::Alone, &mut reader, context)?;
             reader.finish()?;
-            let polynomial = accepted(fields.join(context)?)?;
-            return Value::from_atom(kind, polynomial, context);
+            accepted(read.value)
         }
-        CoveredKind::Structured(structured) => {
-            return read_structured(structured, kind, reader, context);
+        CoveredKind::Text | CoveredKind::Nesting(_) => {
+            accepted(read_nested(covered, reader, context)?)
         }
-        CoveredKind::Answer(answer) => read_answer(answer, kind, &mut reader, context)?,
-    };
-    reader.finish()?;
-    accepted(value)
+    }
 }
 
-/// Reads a payload that begins with its length, which ends the input of
-/// `reader`: the fields and their limits, the validation of the terms, the
-/// bytes after the payload, and last the conditions on the value.
+/// Reads the payload of a value of the kind `atom`, whose tag was read. A value
+/// that stands alone ends the input of `reader`, which some kinds check before
+/// they build the value. Inside another value, the storage cost is compared
+/// together with that of what was read before; the depth is only compared by
+/// itself, and the caller adds the levels around the value.
+///
+/// # Errors
+///
+/// `Fault(InvalidEncoding)` for a payload that cannot be read, apart from one
+/// with a length inside another value, as [`Standing::readable`] says;
+/// `ResourceLimit` for a field, the depth, the validation or the storage cost;
+/// `Fault(Internal)` for a broken invariant; and the request failures of the
+/// charges.
+fn read_atom(
+    atom: AtomKind,
+    kind: KindDescriptor,
+    standing: Standing,
+    reader: &mut Reader<'_>,
+    context: &mut Context,
+) -> Result<AtomRead> {
+    match atom {
+        AtomKind::Number => {
+            let number = reader.rational(context)?;
+            standing.admit(number.storage(), context)?;
+            let term = Term::number(number, context)?;
+            Ok(AtomRead::of(Value::from_atom(kind, term, context)?, 1))
+        }
+        AtomKind::Binary64 => {
+            let bits = reader.u64_big_endian()?;
+            let scalar = Binary64Value::from_bits(bits, context)?;
+            standing.admit(scalar.atom_storage(), context)?;
+            Ok(AtomRead::of(Value::from_binary64(scalar, context)?, 0))
+        }
+        AtomKind::Leaf(leaf) => read_leaf_value(leaf, kind, standing, reader, context),
+        AtomKind::Numeric(numeric) => read_numeric(numeric, kind, standing, reader, context),
+        AtomKind::Polynomial => {
+            let fields = read_polynomial(standing.held(), reader, context)?;
+            standing.finish(reader)?;
+            match fields.join(context)? {
+                Some(polynomial) => {
+                    let value = Value::from_atom(kind, polynomial, context)?;
+                    Ok(AtomRead::of(value, 0))
+                }
+                None => Ok(AtomRead::rejected(fields.cost, 0)),
+            }
+        }
+        AtomKind::Structured(structured) => {
+            read_structured(structured, kind, standing, reader, context)
+        }
+        AtomKind::Answer(answer) => read_answer(answer, kind, standing, reader, context),
+    }
+}
+
+/// Reads a payload that begins with its length: the fields and their limits,
+/// the validation of the terms, the bytes after the payload of a value that
+/// stands alone, and last the conditions on the value.
 fn read_structured(
     structured: StructuredKind,
     kind: KindDescriptor,
-    mut reader: Reader<'_>,
+    standing: Standing,
+    reader: &mut Reader<'_>,
     context: &mut Context,
-) -> Result<Value> {
+) -> Result<AtomRead> {
     let decision = match structured {
         StructuredKind::Query => Some((
             truth_from_code(reader.byte()?)?,
@@ -490,18 +591,26 @@ fn read_structured(
     };
     let length = reader.size(LimitField::InputBytes, context)?;
     let payload = reader.take(length)?;
-    let read = read_payload(structured, payload, context)?;
-    let terms = rebuild(&read.nodes, payload, context)?;
-    let mut fields = read.fields;
+    let read = read_payload(structured, payload, standing.held(), context)?;
+    let rejected = AtomRead::rejected(read.cost, read.depth);
+    let Some(parts) = standing.readable(read.fields)? else {
+        return Ok(rejected);
+    };
+    let terms = rebuild(&parts.nodes, payload, context)?;
+    let mut fields = parts.fields;
     fields.validate(context)?;
-    reader.finish()?;
+    standing.finish(reader)?;
     if let Some((truth, evidence)) = decision {
         fields.truth = truth;
         fields.evidence = evidence;
     }
-    accepted(match terms {
+    let value = match terms {
         Some(terms) => join_structured(structured, kind, fields, &terms, context)?,
         None => None,
+    };
+    Ok(match value {
+        Some(value) => AtomRead::of(value, read.depth),
+        None => rejected,
     })
 }
 

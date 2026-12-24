@@ -271,11 +271,7 @@ const LEAF_LEVELS: u64 = 0;
 ///
 /// `ResourceLimit` naming `max_depth`; otherwise the request failures of the
 /// charge.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the encoder of values will call it first")
-)]
-pub(super) fn check_depth(value: &Value, context: &mut Context) -> Result<()> {
+pub(crate) fn check_depth(value: &Value, context: &mut Context) -> Result<()> {
     let mut work = vec![Visit::Values(slice::from_ref(value), 0, 0)];
     while let Some(visit) = work.pop() {
         #[cfg(test)]

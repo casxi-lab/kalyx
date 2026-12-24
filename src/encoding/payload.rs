@@ -23,13 +23,11 @@ use crate::functions::MAX_SERIES_POWER;
 use crate::polynomial::ZERO_COST;
 use crate::real_roots::decoded_number_field;
 use crate::term::{CondShape, Term, TermPart};
-use crate::{
-    Context, Error, ErrorKind, Evidence, FaultKind, LimitField, LimitScope, Result, Truth,
-};
+use crate::{Context, Error, ErrorKind, Evidence, FaultKind, LimitField, Result, Truth};
 
 use super::fields::{
-    CostMeter, FieldParts, FieldReader, SparseTerms, add_constant_name, read_field, read_terms,
-    write_embedding, write_monic, write_terms,
+    CostMeter, FieldParts, FieldReader, PayloadRead, SparseTerms, add_constant_name, check_beside,
+    larger, read_field, read_terms, write_embedding, write_monic, write_terms,
 };
 use super::invalid;
 use super::reader::Reader;
@@ -219,9 +217,9 @@ impl PlainFields {
 // ---------------------------------------------------------------------------
 // Writing
 
-/// The payload of `kind` with these fields and terms, after the checks that a
-/// receiver makes while it reads the payload; `None` for a term of another
-/// shape than that of `kind`.
+/// The payload of `kind` with these fields and terms and its depth, after the
+/// checks that a receiver makes while it reads the payload; `None` for a term
+/// of another shape than that of `kind`.
 ///
 /// # Errors
 ///
@@ -233,7 +231,7 @@ pub(super) fn write_payload(
     fields: &PlainFields,
     mut terms: Vec<Term>,
     context: &mut Context,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<(Vec<u8>, u64)>> {
     let mut writer = Writer::payload();
     terms.reverse();
     let fits = match kind {
@@ -248,8 +246,9 @@ pub(super) fn write_payload(
     write_fields(kind, fields, &mut terms, &mut writer, context)?;
     let payload = writer.into_bytes();
     context.charge(payload.len() as u64)?;
-    read_payload(kind, &payload, context)?;
-    Ok(Some(payload))
+    let read = read_payload(kind, &payload, Storage::ZERO, context)?;
+    read.fields?;
+    Ok(Some((payload, read.depth)))
 }
 
 /// Takes the next one of `terms`, which are in the reverse order of the wire.
@@ -403,6 +402,8 @@ struct PayloadReader<'a> {
     reader: Reader<'a>,
     /// The storage cost of what was read.
     meter: CostMeter,
+    /// The deepest level of the nodes that were read.
+    depth: u64,
     /// The part of the cost that the scope added.
     scope_cost: Storage,
     /// The nodes still to come, the next ones last.
@@ -411,34 +412,54 @@ struct PayloadReader<'a> {
     fields: PlainFields,
 }
 
-/// The fields of the payload of `kind` whose bytes are `payload`, which the
-/// caller charged, one unit per byte.
+/// What the payload of `kind` whose bytes are `payload` holds. The caller
+/// charged the bytes, one unit for each, and `held` is the cost of what stands
+/// around the payload. The fields are `Fault(InvalidEncoding)` for bytes that
+/// are not such fields whatever the limits are.
 ///
 /// # Errors
 ///
-/// `Fault(InvalidEncoding)` for bytes that are not such fields whatever the
-/// limits are; `ResourceLimit` for a field, a depth or a storage cost above its
-/// limit, at the first one in the order of the wire; and the request failures
-/// of the charges.
+/// `ResourceLimit` for a field, a depth or a storage cost above its limit, at
+/// the first one in the order of the wire; and the request failures of the
+/// charges.
 pub(super) fn read_payload(
     kind: StructuredKind,
     payload: &[u8],
+    held: Storage,
     context: &mut Context,
-) -> Result<ReadPayload> {
-    context.check_storage(LEAST_COST, LimitScope::Value)?;
-    let mut state = PayloadReader::new(FieldReader {
+) -> Result<PayloadRead<ReadPayload>> {
+    let mut state = PayloadReader::new(started(payload, held, context)?);
+    let read = state.read_to_end(kind, context);
+    let read = state.position().finished(read)?;
+    Ok(PayloadRead {
+        fields: match read.fields {
+            Ok(()) => Ok(ReadPayload {
+                nodes: state.nodes,
+                fields: state.fields,
+            }),
+            Err(fault) => Err(fault),
+        },
+        cost: read.cost,
+        depth: read.depth,
+    })
+}
+
+/// The start of reading `payload` inside a value that costs `held` so far, after
+/// the check of the least cost.
+///
+/// # Errors
+///
+/// `ResourceLimit` for `max_nodes` or `max_storage_bytes`.
+pub(super) fn started<'a>(
+    payload: &'a [u8],
+    held: Storage,
+    context: &Context,
+) -> Result<FieldReader<'a>> {
+    check_beside(held, LEAST_COST, context)?;
+    Ok(FieldReader {
         reader: Reader::new(payload),
-        meter: CostMeter::comparing(),
-    });
-    if let StructuredKind::OneShape(shape) = kind {
-        state.read_node(shape, 1, context)?;
-        state.read_pending(context)?;
-    }
-    state.read_fields(payload_fields(kind), context)?;
-    state.reader.finish()?;
-    Ok(ReadPayload {
-        nodes: state.nodes,
-        fields: state.fields,
+        meter: CostMeter::comparing(held),
+        depth: 0,
     })
 }
 
@@ -447,15 +468,17 @@ pub(super) fn read_payload(
 ///
 /// # Errors
 ///
-/// As [`read_payload`].
+/// As the fields and the errors of [`read_payload`].
 pub(super) fn read_optional_condition(
-    state: FieldReader<'_>,
+    state: &mut FieldReader<'_>,
     context: &mut Context,
 ) -> Result<Vec<WireNode>> {
-    let mut state = PayloadReader::new(state);
-    state.read_field(PayloadField::OptionalCondition, context)?;
+    let mut condition = PayloadReader::new(*state);
+    let read = condition.read_field(PayloadField::OptionalCondition, context);
+    *state = condition.position();
+    read?;
     state.reader.finish()?;
-    Ok(state.nodes)
+    Ok(condition.nodes)
 }
 
 impl<'a> PayloadReader<'a> {
@@ -464,15 +487,35 @@ impl<'a> PayloadReader<'a> {
         Self {
             reader: state.reader,
             meter: state.meter,
+            depth: state.depth,
             scope_cost: Storage::ZERO,
             pending: Vec::new(),
             nodes: Vec::new(),
             fields: PlainFields::new(),
         }
     }
+
+    /// How far the reading has come.
+    const fn position(&self) -> FieldReader<'a> {
+        FieldReader {
+            reader: self.reader,
+            meter: self.meter,
+            depth: self.depth,
+        }
+    }
 }
 
 impl PayloadReader<'_> {
+    /// Reads the whole payload of `kind`.
+    fn read_to_end(&mut self, kind: StructuredKind, context: &mut Context) -> Result<()> {
+        if let StructuredKind::OneShape(shape) = kind {
+            self.read_node(shape, 1, context)?;
+            self.read_pending(context)?;
+        }
+        self.read_fields(payload_fields(kind), context)?;
+        self.reader.finish()
+    }
+
     /// Adds `cost` and checks the sum, the nodes before the bytes.
     fn add(&mut self, cost: Storage, context: &Context) -> Result<()> {
         self.meter.add(cost, context)
@@ -501,7 +544,7 @@ impl PayloadReader<'_> {
             }
             PayloadField::Scope => {
                 let before = self.meter.cost();
-                let count = self.reader.count(before.nodes, context)?;
+                let count = self.reader.count(self.meter.used_nodes(), context)?;
                 self.add(SCOPE_COST, context)?;
                 self.read_scope_entries(count, context)?;
                 self.scope_cost = self.meter.cost().saturating_sub(before);
@@ -657,11 +700,11 @@ impl PayloadReader<'_> {
     /// symbols and the order of a formal call lie one level below it.
     fn read_node(&mut self, shape: u8, level: u64, context: &mut Context) -> Result<()> {
         let start = self.reader.position();
-        let part = read_part(shape, self.meter.cost(), &mut self.reader, context)?;
-        context.check(
-            LimitField::Depth,
-            level.saturating_add(part.levels()).saturating_sub(1),
-        )?;
+        let used = self.meter.used_nodes();
+        let part = read_part(shape, used, &mut self.reader, context)?;
+        let deepest = level.saturating_add(part.levels()).saturating_sub(1);
+        context.check(LimitField::Depth, deepest)?;
+        self.depth = larger(self.depth, deepest);
         self.add(part.cost(), context)?;
         let below = level.saturating_add(1);
         match &part {
@@ -709,7 +752,7 @@ pub(super) fn read_leaf(
     context: &mut Context,
 ) -> Result<WireNode> {
     let start = reader.position();
-    let part = read_part(shape, Storage::ZERO, reader, context)?;
+    let part = read_part(shape, 0, reader, context)?;
     context.check(LimitField::Depth, part.levels())?;
     Ok(WireNode { part, start })
 }

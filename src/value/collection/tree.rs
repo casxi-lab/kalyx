@@ -30,7 +30,7 @@ use crate::{Context, LimitField, Result, Truth};
 /// `PartialEq` and `Eq` by hand, since derived implementations recurse; code
 /// therefore never moves children out of it by a pattern but borrows them or
 /// takes them with `take_children`.
-pub(super) enum Tree<A> {
+pub(crate) enum Tree<A> {
     Atom(A),
     Text(String),
     List(Vec<Tree<A>>),
@@ -142,7 +142,7 @@ pub(super) fn add_cost(a: Storage, b: Storage) -> CostSum {
 }
 
 /// The overhead of a container, one node and eight bytes.
-pub(super) const fn container() -> Storage {
+pub(crate) const fn container() -> Storage {
     Storage::new(1, 8)
 }
 
@@ -648,7 +648,7 @@ fn clone_keys<K: Key>(keys: &[K]) -> Vec<K> {
 }
 
 /// Compares keys only after charging an upper bound on the byte comparison.
-pub(super) fn compare_keys<K: Key>(a: &K, b: &K, context: &mut Context) -> Result<Ordering> {
+pub(crate) fn compare_keys<K: Key>(a: &K, b: &K, context: &mut Context) -> Result<Ordering> {
     let work = smaller(a.logical_bytes(), b.logical_bytes());
     charge(context, work.saturating_add(1))?;
     Ok(a.order(b))

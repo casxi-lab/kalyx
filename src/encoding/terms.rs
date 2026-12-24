@@ -9,7 +9,6 @@
 use std::str::FromStr;
 
 use crate::assumptions::Property;
-use crate::context::Storage;
 use crate::number::Rational;
 use crate::real_roots::RootIdentity;
 use crate::term::{CondShape, EXPONENT_WIDTH, NamedConstant, Relation, Term, TermPart};
@@ -212,8 +211,8 @@ pub(super) fn write_identity(
 // Reading
 
 /// Reads the own data of a node of the shape `shape`, whose shape byte has been
-/// read; `cost` is the cost of the payload so far, which bounds the count of
-/// its child nodes.
+/// read; `used` are the nodes of the value so far, which bound the count of its
+/// child nodes.
 ///
 /// # Errors
 ///
@@ -222,7 +221,7 @@ pub(super) fn write_identity(
 /// limit.
 pub(super) fn read_part(
     shape: u8,
-    cost: Storage,
+    used: u64,
     reader: &mut Reader<'_>,
     context: &mut Context,
 ) -> Result<TermPart> {
@@ -234,14 +233,14 @@ pub(super) fn read_part(
         SYMBOL_SHAPE => Ok(TermPart::Symbol(read_name(reader, context)?)),
         CALL_SHAPE => {
             let name = read_name(reader, context)?;
-            let arguments = read_count(1, cost, reader, context)?;
+            let arguments = read_count(1, used, reader, context)?;
             Ok(TermPart::Call(name, arguments))
         }
         PIECEWISE_SHAPE => Ok(TermPart::Piecewise),
         FORMAL_SHAPE => match reader.byte()? {
             DERIVATIVE_HEAD => read_derivative(reader, context),
             SUBSTITUTE_HEAD => {
-                let count = read_count(1, cost, reader, context)?;
+                let count = read_count(1, used, reader, context)?;
                 Ok(TermPart::Substitute(read_names(count, reader, context)?))
             }
             _ => Err(invalid("unassigned code of a formal call")),
@@ -249,18 +248,18 @@ pub(super) fn read_part(
         POWER_SHAPE => Ok(TermPart::Power(reader.exponent(EXPONENT_WIDTH, context)?)),
         PRODUCT_SHAPE => {
             let coefficient = reader.rational(context)?;
-            let factors = read_count(1, cost, reader, context)?;
+            let factors = read_count(1, used, reader, context)?;
             Ok(TermPart::Product(coefficient, factors))
         }
         SUM_SHAPE => {
             let constant = reader.rational(context)?;
-            let count = read_count(1, cost, reader, context)?;
+            let count = read_count(1, used, reader, context)?;
             Ok(TermPart::Sum(
                 constant,
                 read_rationals(count, reader, context)?,
             ))
         }
-        CONDITION_SHAPE => read_condition(cost, reader, context),
+        CONDITION_SHAPE => read_condition(used, reader, context),
         _ => Err(invalid("a byte that is no shape of a term")),
     }
 }
@@ -274,11 +273,11 @@ pub(super) fn read_name(reader: &mut Reader<'_>, context: &Context) -> Result<St
 /// one: at least `least` and at most the nodes that `max_nodes` leaves.
 fn read_count(
     least: usize,
-    cost: Storage,
+    used: u64,
     reader: &mut Reader<'_>,
     context: &Context,
 ) -> Result<usize> {
-    let count = reader.count(cost.nodes, context)?;
+    let count = reader.count(used, context)?;
     if count < least {
         return Err(invalid("a term has too few children for its shape"));
     }
@@ -336,11 +335,7 @@ fn read_rationals(
 }
 
 /// The form of a condition and what the form declares.
-fn read_condition(
-    cost: Storage,
-    reader: &mut Reader<'_>,
-    context: &mut Context,
-) -> Result<TermPart> {
+fn read_condition(used: u64, reader: &mut Reader<'_>, context: &mut Context) -> Result<TermPart> {
     let form = reader.byte()?;
     let shape = match form {
         FALSE_FORM => CondShape::Truth(false),
@@ -357,7 +352,7 @@ fn read_condition(
         _ => return Err(invalid("unassigned code of a condition")),
     };
     let operands = match form {
-        AND_FORM | OR_FORM => read_count(2, cost, reader, context)?,
+        AND_FORM | OR_FORM => read_count(2, used, reader, context)?,
         _ => 0,
     };
     Ok(TermPart::Condition(shape, operands))
@@ -384,7 +379,7 @@ pub(super) fn read_identity(
     };
     // The cost of a number has other parts, which are added after its root is
     // isolated, and the cost of a constant is that of one node.
-    let cost = &mut CostMeter::summing();
+    let cost = &mut CostMeter::summing(0);
     let mut minimal = read_terms(count, degree, true, cost, reader, context)?;
     minimal.degrees.push(degree);
     minimal.coefficients.push(Rational::from(1_i64));

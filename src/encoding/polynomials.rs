@@ -57,6 +57,8 @@ enum RingHeader {
 /// that fits the ring has items.
 pub(super) struct WirePolynomial {
     ring: RingHeader,
+    /// The storage cost of all fields.
+    pub(super) cost: Storage,
     variable: String,
     /// The degrees, in strictly ascending order.
     degrees: Vec<u64>,
@@ -141,9 +143,14 @@ fn check_terms(polynomial: &ErasedPolynomial, context: &mut Context) -> Result<(
 }
 
 /// Compares each of `degrees` and the coefficient at the same position with
-/// their limits, for the terms of a polynomial in the generator of a number
-/// field.
-fn check_rational_terms(
+/// their limits, for one work unit per term: the terms of a polynomial in the
+/// generator of a number field, or those of the minimal polynomial of a number.
+///
+/// # Errors
+///
+/// `ResourceLimit` for the first one above its limit, and the request failures
+/// of the charges.
+pub(super) fn check_rational_terms(
     degrees: &[u64],
     coefficients: &[Rational],
     context: &mut Context,
@@ -248,7 +255,8 @@ fn write_pairs(
 // Reading
 
 /// Reads the fields of a polynomial, which the caller charged, one unit per
-/// byte, and compares its storage cost with the limits as it grows.
+/// byte, and compares its storage cost, with the `held` of what stands around
+/// it, with the limits as it grows.
 ///
 /// # Errors
 ///
@@ -257,13 +265,15 @@ fn write_pairs(
 /// storage cost above its limit, at the first one in the order of the wire; and
 /// the request failures of the charges.
 pub(super) fn read_polynomial(
+    held: Storage,
     reader: &mut Reader<'_>,
     context: &mut Context,
 ) -> Result<WirePolynomial> {
-    let mut meter = CostMeter::comparing();
+    let mut meter = CostMeter::comparing(held);
     let ring = read_ring(&mut meter, reader, context)?;
     let mut polynomial = WirePolynomial {
         ring,
+        cost: Storage::ZERO,
         variable: read_name(reader, context)?,
         degrees: Vec::new(),
         rationals: Vec::new(),
@@ -283,6 +293,7 @@ pub(super) fn read_polynomial(
             meter.add(Storage::new(0, length), context)?;
         }
     }
+    polynomial.cost = meter.cost();
     Ok(polynomial)
 }
 
@@ -304,7 +315,7 @@ fn read_ring(
             Ok(RingHeader::PrimeField(modulus, field))
         }
         NUMBER_FIELD => {
-            let mut own = CostMeter::summing();
+            let mut own = CostMeter::summing(meter.used_nodes());
             let parts = read_field(&mut own, reader, context)?;
             let (minimal, degree) = (&parts.minimal, parts.degree());
             let field = decoded_number_field(
@@ -401,7 +412,7 @@ impl WirePolynomial {
                 if count == 0 {
                     return Err(invalid("a coefficient of a polynomial is 0"));
                 }
-                let mut own = CostMeter::summing();
+                let mut own = CostMeter::summing(used);
                 let element = read_terms(count, *degree, false, &mut own, reader, context)?;
                 add_constant_name(&element, &mut own, context)?;
                 self.elements.push(element);

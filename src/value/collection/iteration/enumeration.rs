@@ -18,7 +18,7 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 /// What an enumeration chooses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum EnumerationKind {
+pub(crate) enum EnumerationKind {
     /// One position of every source.
     Product,
     /// `k` distinct positions of one source, in any order.

@@ -12,16 +12,17 @@ use crate::command::{DivremAnswer, GcdexAnswer, QueryAnswer};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::number::Rational;
 use crate::real_roots::{ComplexAlgebraic, FieldElement, RealAlgebraic, RootIdentity};
-use crate::term::{CondShape, Term};
-use crate::value::{KindDescriptor, Value};
-use crate::{Context, Evidence, LimitScope, Result, Truth};
+use crate::term::{CondShape, Term, TermPart};
+use crate::value::{AtomPayload, KindDescriptor, Value};
+use crate::{Context, Evidence, LimitField, Result, Truth};
 
 use super::codes::{evidence_code, evidence_from_code, truth_code, truth_from_code};
-use super::fields::{FieldParts, SparseTerms};
+use super::fields::{AtomRead, FieldParts, SparseTerms, Standing, check_beside};
 use super::invalid;
 use super::payload::{PlainFields, StructuredKind, WireNode, broken, read_leaf, rebuild, settled};
+use super::polynomials::check_rational_terms;
 use super::reader::Reader;
-use super::terms::{read_identity, write_identity, write_shape};
+use super::terms::{read_identity, read_part, write_identity, write_shape};
 use super::writer::Writer;
 
 /// A kind whose payload has no length.
@@ -38,6 +39,16 @@ pub(super) enum LeafKind {
     /// A term without children of the shape with this byte, which is the tag of
     /// the kind.
     LeafShape(u8),
+}
+
+impl LeafKind {
+    /// The depth of a value of the kind, 0 for one that is no term.
+    pub(super) const fn depth(self) -> u64 {
+        match self {
+            Self::LeafShape(_) => 1,
+            Self::TruthCode | Self::EvidenceCode | Self::RealNumber | Self::ComplexNumber => 0,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -410,18 +421,21 @@ fn is_above(leading: Option<&LeadingTerm<'_>>, degree: i64) -> bool {
 // Kinds without a length
 
 /// The payload of `value`, or `None` when it is not of the kind `kind`. Makes
-/// the checks that a receiver makes while it reads the fields; the storage cost
-/// is left to the caller.
+/// the checks that a receiver makes while it reads the fields; the depth and
+/// the storage cost are left to the caller. For a value inside another one, the
+/// terms of a minimal polynomial are not compared with `max_nodes` either,
+/// which the cost of the whole value will be.
 ///
 /// # Errors
 ///
-/// `ResourceLimit` for a field or the depth, and for the isolation of all roots
-/// of the polynomial of a real irrational number of the kind
-/// `complex-algebraic`, whose index on the wire counts them all; and the
-/// request failures of the charges.
+/// `ResourceLimit` for a field, and for the isolation of all roots of the
+/// polynomial of a real irrational number of the kind `complex-algebraic`,
+/// whose index on the wire counts them all; and the request failures of the
+/// charges.
 pub(super) fn write_leaf(
     kind: LeafKind,
     value: &Value,
+    is_whole: bool,
     context: &mut Context,
 ) -> Result<Option<Vec<u8>>> {
     match kind {
@@ -434,7 +448,10 @@ pub(super) fn write_leaf(
             None => Ok(None),
         },
         LeafKind::RealNumber => match value.downcast_atom::<RealAlgebraic>() {
-            Some(number) => Ok(Some(write_number(&number.identity(context)?, context)?)),
+            Some(number) => {
+                let identity = number.identity(context)?;
+                Ok(Some(write_number(&identity, is_whole, context)?))
+            }
             None => Ok(None),
         },
         LeafKind::ComplexNumber => match value.downcast_atom::<ComplexAlgebraic>() {
@@ -442,9 +459,9 @@ pub(super) fn write_leaf(
                 let mut identity = number.identity(context)?;
                 // The fields are checked before the isolation. The index that
                 // it finds is below the degree, which has the same limit.
-                write_number(&identity, context)?;
+                write_number(&identity, is_whole, context)?;
                 identity.index = number.index_among_all_roots(context)?;
-                Ok(Some(write_number(&identity, context)?))
+                Ok(Some(write_number(&identity, is_whole, context)?))
             }
             None => Ok(None),
         },
@@ -456,7 +473,7 @@ pub(super) fn write_leaf(
                 }
                 let payload = writer.into_bytes();
                 context.charge(payload.len() as u64)?;
-                read_leaf(shape, &mut Reader::new(&payload), context)?;
+                read_part(shape, 0, &mut Reader::new(&payload), context)?;
                 Ok(Some(payload))
             }
             None => Ok(None),
@@ -464,19 +481,35 @@ pub(super) fn write_leaf(
     }
 }
 
-/// The fields of an algebraic number, after the checks of reading them.
-fn write_number(identity: &RootIdentity, context: &mut Context) -> Result<Vec<u8>> {
+/// The fields of an algebraic number, after the checks of reading them for a
+/// whole value, and of comparing each with its limit for one inside another.
+fn write_number(identity: &RootIdentity, is_whole: bool, context: &mut Context) -> Result<Vec<u8>> {
     let mut writer = Writer::scratch();
     write_identity(identity, &mut writer, context)?;
     let payload = writer.into_bytes();
-    context.charge(payload.len() as u64)?;
-    read_identity(Some(0), &mut Reader::new(&payload), context)?;
+    if is_whole {
+        context.charge(payload.len() as u64)?;
+        read_identity(Some(0), &mut Reader::new(&payload), context)?;
+    } else {
+        check_identity(identity, context)?;
+    }
     Ok(payload)
 }
 
-/// Reads the payload of `kind` and builds its value, or `None` when the fields
-/// can be read and the library has no such value. The storage cost is checked
-/// in both cases, for the second from the fields.
+/// Compares the degrees, the coefficients and the index of a number with their
+/// limits.
+fn check_identity(identity: &RootIdentity, context: &mut Context) -> Result<()> {
+    let lower = identity.degrees.len().saturating_sub(1);
+    if let Some(degree) = identity.degrees.last() {
+        context.check(LimitField::Exponent, *degree)?;
+    }
+    check_rational_terms(&identity.degrees[..lower], &identity.coefficients, context)?;
+    context.check(LimitField::Exponent, identity.index)
+}
+
+/// Reads the payload of `kind` and builds its value, or rejects it when the
+/// fields can be read and the library has no such value. The storage cost is
+/// checked in both cases, for the second from the fields.
 ///
 /// # Errors
 ///
@@ -486,61 +519,84 @@ fn write_number(identity: &RootIdentity, context: &mut Context) -> Result<Vec<u8
 pub(super) fn read_leaf_value(
     kind: LeafKind,
     descriptor: KindDescriptor,
+    standing: Standing,
     reader: &mut Reader<'_>,
     context: &mut Context,
-) -> Result<Option<Value>> {
+) -> Result<AtomRead> {
     match kind {
         LeafKind::TruthCode => {
             let truth = truth_from_code(reader.byte()?)?;
-            Ok(Some(Value::from_truth(truth, context)?))
+            Ok(AtomRead::of(Value::from_truth(truth, context)?, 0))
         }
         LeafKind::EvidenceCode => {
             let evidence = evidence_from_code(reader.byte()?)?;
-            Ok(Some(Value::from_atom(descriptor, evidence, context)?))
+            let value = Value::from_atom(descriptor, evidence, context)?;
+            Ok(AtomRead::of(value, 0))
         }
         LeafKind::RealNumber => {
-            let identity = read_identity(Some(0), reader, context)?;
+            let identity = read_identity(Some(standing.held().nodes), reader, context)?;
             match RealAlgebraic::from_identity(&identity, context)? {
-                Some(number) => Ok(Some(Value::from_atom(descriptor, number, context)?)),
-                None => rejected_number(&identity, context),
+                Some(number) => {
+                    standing.admit(number.atom_storage(), context)?;
+                    let value = Value::from_atom(descriptor, number, context)?;
+                    Ok(AtomRead::of(value, 0))
+                }
+                None => rejected_number(&identity, standing, context),
             }
         }
         LeafKind::ComplexNumber => {
-            let identity = read_identity(Some(0), reader, context)?;
+            let identity = read_identity(Some(standing.held().nodes), reader, context)?;
             match ComplexAlgebraic::from_identity(&identity, context)? {
-                Some(number) => Ok(Some(Value::from_atom(descriptor, number, context)?)),
-                None => rejected_number(&identity, context),
+                Some(number) => {
+                    standing.admit(number.atom_storage(), context)?;
+                    let value = Value::from_atom(descriptor, number, context)?;
+                    Ok(AtomRead::of(value, 0))
+                }
+                None => rejected_number(&identity, standing, context),
             }
         }
         LeafKind::LeafShape(shape) => {
             let node = read_leaf(shape, reader, context)?;
-            join_leaf(node, descriptor, reader.input(), context)
+            join_leaf(node, descriptor, standing, reader.input(), context)
         }
     }
 }
 
 /// Checks the storage cost of the fields of a number that does not exist.
-fn rejected_number(identity: &RootIdentity, context: &Context) -> Result<Option<Value>> {
-    context.check_storage(identity.storage(), LimitScope::Value)?;
-    Ok(None)
+fn rejected_number(
+    identity: &RootIdentity,
+    standing: Standing,
+    context: &Context,
+) -> Result<AtomRead> {
+    check_beside(standing.held(), identity.storage(), context)?;
+    Ok(AtomRead::rejected(identity.storage(), 0))
 }
 
 /// The value of a node without children, which was read from `input`.
 fn join_leaf(
     node: WireNode,
     descriptor: KindDescriptor,
+    standing: Standing,
     input: &[u8],
     context: &mut Context,
-) -> Result<Option<Value>> {
-    let cost = node.part.cost();
+) -> Result<AtomRead> {
+    let (cost, depth) = (node.part.cost(), node.part.levels());
+    if let TermPart::Symbol(_) | TermPart::Named(_) = node.part {
+        // No limit of validating the node again comes before that of its cost.
+        standing.admit(cost, context)?;
+    }
     match rebuild(&[node], input, context)? {
         Some(terms) => match terms.into_iter().next() {
-            Some(term) => Ok(Some(Value::from_atom(descriptor, term, context)?)),
+            Some(term) => {
+                standing.admit(cost, context)?;
+                let value = Value::from_atom(descriptor, term, context)?;
+                Ok(AtomRead::of(value, depth))
+            }
             None => Err(broken("a node without its term")),
         },
         None => {
-            context.check_storage(cost, LimitScope::Value)?;
-            Ok(None)
+            check_beside(standing.held(), cost, context)?;
+            Ok(AtomRead::rejected(cost, depth))
         }
     }
 }

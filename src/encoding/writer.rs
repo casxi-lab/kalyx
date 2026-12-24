@@ -178,8 +178,17 @@ impl Writer {
         if !is_identifier(name.as_bytes()) {
             return Err(not_an_identifier());
         }
-        self.size(name.len() as u64, context)?;
-        self.append(name.as_bytes(), context)
+        self.text(name, context)
+    }
+
+    /// A string: its length in bytes and its bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`natural`](Writer::natural).
+    pub(super) fn text(&mut self, text: &str, context: &mut Context) -> Result<()> {
+        self.size(text.len() as u64, context)?;
+        self.append(text.as_bytes(), context)
     }
 }
 

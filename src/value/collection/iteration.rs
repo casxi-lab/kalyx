@@ -37,7 +37,11 @@ use super::display::write_integer;
 use super::tree::container;
 use super::{List, Value, charge_copy, grow};
 use crate::value::polynomial::push_charged;
-use enumeration::{EnumerationKind, count_bytes, position_bytes};
+use enumeration::{count_bytes, position_bytes};
+
+pub(crate) use driver::own_cost;
+pub(crate) use enumeration::EnumerationKind;
+pub(crate) use graph::check_depth;
 
 pub use driver::{IteratorAdvance, IteratorStep};
 
@@ -91,15 +95,15 @@ pub enum IteratorForecast {
 /// ```
 #[derive(Clone)]
 pub struct IteratorValue {
-    root: Rc<Node>,
+    pub(crate) root: Rc<Node>,
 }
 
 /// One stage with what follows from it.
-struct Node {
-    stage: Stage,
+pub(crate) struct Node {
+    pub(crate) stage: Stage,
     /// The cost of the stage and of the stages and values below it.
-    cost: Storage,
-    forecast: IteratorForecast,
+    pub(crate) cost: Storage,
+    pub(crate) forecast: IteratorForecast,
 }
 
 impl Node {
@@ -127,7 +131,7 @@ impl Drop for Node {
 /// the state, and there is no stage for it. A copy shares the nodes and the
 /// values in it.
 #[derive(Clone)]
-enum Stage {
+pub(crate) enum Stage {
     /// The integers from `next` in steps of `step`, which is not zero, up to
     /// but excluding `end`.
     Range {
@@ -356,7 +360,7 @@ impl IteratorValue {
 
     /// The iterator with the root `stage`; the caller has checked and charged
     /// `cost` by [`admit_stage`].
-    fn new(stage: Stage, cost: Storage, forecast: IteratorForecast) -> Self {
+    pub(crate) fn new(stage: Stage, cost: Storage, forecast: IteratorForecast) -> Self {
         Self {
             root: Rc::new(Node {
                 stage,
@@ -508,7 +512,7 @@ fn check_step(step: &Integer, context: &Context) -> Result<()> {
 /// The number of integers from `start` in steps of `step`, which is not zero,
 /// before `end`: $\lceil \lvert e - s \rvert / \lvert d \rvert \rceil$ when
 /// the step leads towards the end, and zero otherwise.
-fn range_count(
+pub(crate) fn range_count(
     start: &Integer,
     end: &Integer,
     step: &Integer,
@@ -534,7 +538,7 @@ fn range_count(
 /// since the pairs end with the side that ends first. An element of the left
 /// side that is `pending` is no longer in `left` but still has a pair to come,
 /// so it counts there.
-fn zip_forecast(
+pub(crate) fn zip_forecast(
     left: &IteratorForecast,
     right: &IteratorForecast,
     pending: bool,

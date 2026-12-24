@@ -9,10 +9,11 @@
 use crate::context::{Storage, StorageCost};
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, added_cost};
-use crate::value::AtomPayload;
-use crate::{Context, LimitScope, Result};
+use crate::value::{AtomPayload, Value, grow};
+use crate::{Context, ErrorKind, FaultKind, Result};
 
 use super::invalid;
+use super::payload::LEAST_COST;
 use super::reader::Reader;
 use super::writer::Writer;
 
@@ -24,41 +25,170 @@ const NO_EMBEDDING: u8 = 0x00;
 /// The code before the index of an embedding.
 const EMBEDDED: u8 = 0x01;
 
+/// Where an atom that is read stands, which decides what its cost is compared
+/// with and what a fault of its payload ends.
+#[derive(Clone, Copy)]
+pub(super) enum Standing {
+    /// The atom is the whole value and ends the input.
+    Alone,
+    /// The atom stands inside a value of which this much was read before it.
+    Inside(Storage),
+}
+
+impl Standing {
+    /// The cost of what was read of the value before the atom.
+    pub(super) const fn held(self) -> Storage {
+        match self {
+            Self::Alone => Storage::ZERO,
+            Self::Inside(held) => held,
+        }
+    }
+
+    /// Compares the cost of an atom inside a value, with what was read before
+    /// it, before a constructor compares the cost by itself.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` for `max_nodes` or `max_storage_bytes`.
+    pub(super) fn admit(self, cost: Storage, context: &Context) -> Result<()> {
+        match self {
+            Self::Alone => Ok(()),
+            Self::Inside(held) => check_beside(held, cost, context),
+        }
+    }
+
+    /// Checks that nothing follows an atom that is the whole value.
+    ///
+    /// # Errors
+    ///
+    /// As [`Reader::finish`].
+    pub(super) fn finish(self, reader: &Reader<'_>) -> Result<()> {
+        match self {
+            Self::Alone => reader.finish(),
+            Self::Inside(_) => Ok(()),
+        }
+    }
+
+    /// The fields that `read` holds. A payload that cannot be read ends the
+    /// decoding of an atom that stands alone; inside a value it is `None`, an
+    /// atom that the library cannot hold, since the length says where the
+    /// parts after it begin.
+    ///
+    /// # Errors
+    ///
+    /// The fault of the payload of an atom that stands alone.
+    pub(super) fn readable<T>(self, read: Result<T>) -> Result<Option<T>> {
+        match (self, read) {
+            (_, Ok(fields)) => Ok(Some(fields)),
+            (Self::Alone, Err(fault)) => Err(fault),
+            (Self::Inside(_), Err(_)) => Ok(None),
+        }
+    }
+}
+
+/// Compares `cost` together with `held`, the cost of what stands around it.
+///
+/// # Errors
+///
+/// `ResourceLimit` for `max_nodes`, or else for `max_storage_bytes`.
+pub(super) fn check_beside(held: Storage, cost: Storage, context: &Context) -> Result<()> {
+    grow(held, cost, context)?;
+    Ok(())
+}
+
+/// The larger of two amounts.
+pub(super) const fn larger(a: u64, b: u64) -> u64 {
+    if a > b { a } else { b }
+}
+
+/// An atom that was read.
+pub(super) struct AtomRead {
+    /// The value, or `None` when its spelling is that of no value of the
+    /// library.
+    pub(super) value: Option<Value>,
+    /// The storage cost, for an atom without a value that of what was read.
+    pub(super) cost: Storage,
+    /// The depth of the terms in it, 0 without a term.
+    pub(super) depth: u64,
+}
+
+impl AtomRead {
+    /// The atom `value` of this depth.
+    pub(super) fn of(value: Value, depth: u64) -> Self {
+        Self {
+            cost: value.storage(),
+            value: Some(value),
+            depth,
+        }
+    }
+
+    /// An atom that the library cannot hold.
+    pub(super) const fn rejected(cost: Storage, depth: u64) -> Self {
+        Self {
+            value: None,
+            cost,
+            depth,
+        }
+    }
+}
+
+/// What the reading of a payload with a length has found.
+pub(super) struct PayloadRead<T> {
+    /// The fields, or the `Fault(InvalidEncoding)` of a payload that cannot be
+    /// read to its end.
+    pub(super) fields: Result<T>,
+    /// The cost of what was read, at least that of every value. It counts the
+    /// nodes that a count has declared also when not all of them were read, so
+    /// it is met by exactly the limits under which the reading gets as far.
+    pub(super) cost: Storage,
+    /// The deepest level of the nodes that were read.
+    pub(super) depth: u64,
+}
+
 /// The storage cost of what was read of a payload, which stops at `u64::MAX`.
 #[derive(Clone, Copy)]
 pub(super) struct CostMeter {
     cost: Storage,
+    /// The cost of what stands around the payload.
+    held: Storage,
     /// Whether the cost is compared with the limits as it grows; otherwise the
     /// caller adds the sum to another meter.
     compares: bool,
 }
 
 impl CostMeter {
-    /// A cost that is compared with the limits as it grows.
-    pub(super) const fn comparing() -> Self {
+    /// A cost that is compared with the limits as it grows, together with
+    /// `held`.
+    pub(super) const fn comparing(held: Storage) -> Self {
         Self {
             cost: Storage::ZERO,
+            held,
             compares: true,
         }
     }
 
-    /// A cost that is only summed.
-    pub(super) const fn summing() -> Self {
+    /// A cost that is only summed, in a value that has `used` nodes so far.
+    pub(super) const fn summing(used: u64) -> Self {
         Self {
             cost: Storage::ZERO,
+            held: Storage::new(used, 0),
             compares: false,
         }
     }
 
-    /// The cost so far.
+    /// The cost so far, without what stands around the payload.
     pub(super) const fn cost(&self) -> Storage {
         self.cost
     }
 
-    /// The nodes that a count leaves out of `max_nodes`: those of a cost that is
-    /// compared with it.
+    /// The nodes that a count leaves out of `max_nodes`: those around the
+    /// payload and those of a cost that is compared with it.
     pub(super) const fn used_nodes(&self) -> u64 {
-        if self.compares { self.cost.nodes } else { 0 }
+        if self.compares {
+            self.held.nodes.saturating_add(self.cost.nodes)
+        } else {
+            self.held.nodes
+        }
     }
 
     /// Adds `cost` and compares the sum, the nodes before the bytes.
@@ -69,21 +199,48 @@ impl CostMeter {
     pub(super) fn add(&mut self, cost: Storage, context: &Context) -> Result<()> {
         self.cost = self.cost.saturating_add(cost);
         if self.compares {
-            context.check_storage(self.cost, LimitScope::Value)
+            check_beside(self.held, self.cost, context)
         } else {
             Ok(())
         }
     }
 }
 
-/// The bytes of a payload from left to right and the storage cost of what was
-/// read, for the kinds that hold no term.
+/// The bytes of a payload from left to right and the storage cost and the depth
+/// of what was read, for the kinds that hold no term.
+#[derive(Clone, Copy)]
 pub(super) struct FieldReader<'a> {
     pub(super) reader: Reader<'a>,
     pub(super) meter: CostMeter,
+    /// The deepest level of the nodes that were read.
+    pub(super) depth: u64,
 }
 
 impl FieldReader<'_> {
+    /// What reading a payload has found, which ended with `read`.
+    ///
+    /// # Errors
+    ///
+    /// Those of `read` other than `Fault(InvalidEncoding)`.
+    pub(super) fn finished<T>(&self, read: Result<T>) -> Result<PayloadRead<T>> {
+        let fields = match read {
+            Err(error) if error.kind() != ErrorKind::Fault(FaultKind::InvalidEncoding) => {
+                return Err(error);
+            }
+            read => read,
+        };
+        let own = self.meter.cost();
+        // The nodes that a count declared include those around the payload.
+        let declared = self.reader.declared_nodes();
+        let declared = declared.saturating_sub(self.meter.held.nodes);
+        let nodes = larger(larger(own.nodes, declared), LEAST_COST.nodes);
+        Ok(PayloadRead {
+            fields,
+            cost: Storage::new(nodes, larger(own.bytes, LEAST_COST.bytes)),
+            depth: self.depth,
+        })
+    }
+
     /// Adds `cost` and checks the sum, the nodes before the bytes.
     ///
     /// # Errors

@@ -418,7 +418,7 @@ fn settle(
 
 /// The cost of a stage without the nodes and the values that it holds, in
 /// constant time.
-fn own_cost(stage: &Stage, forecast: &IteratorForecast) -> Storage {
+pub(crate) fn own_cost(stage: &Stage, forecast: &IteratorForecast) -> Storage {
     let own = STAGE.saturating_add(Storage::new(0, forecast_bytes(forecast)));
     match stage {
         Stage::Range { next, end, step } => own

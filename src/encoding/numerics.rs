@@ -8,14 +8,16 @@
 //! same checks in the same order.
 
 use crate::command::{ComplexBallAnswer, RealBallAnswer};
+use crate::context::Storage;
 use crate::numerical::{ComplexBall, Precision, RealBall, RoundedReal};
-use crate::value::{KindDescriptor, Value};
+use crate::value::{AtomPayload, KindDescriptor, Value};
 use crate::{Context, Guarantee, LimitField, Result};
 
 use super::codes::{
     guarantee_code, guarantee_from_code, method_code, method_from_code, ordering_code,
     ordering_from_code, rounding_code, rounding_from_code,
 };
+use super::fields::{AtomRead, Standing};
 use super::invalid;
 use super::reader::Reader;
 use super::writer::Writer;
@@ -51,6 +53,16 @@ impl NumericAtom {
                 answer.ball().real().is_rounded() && answer.ball().imaginary().is_rounded()
             }
             Self::Rounded(rounded) => rounded.is_attainable(),
+        }
+    }
+
+    /// The storage cost of the value.
+    fn storage(&self) -> Storage {
+        match self {
+            Self::Settings(precision) => precision.atom_storage(),
+            Self::Real(answer) => answer.atom_storage(),
+            Self::Complex(answer) => answer.atom_storage(),
+            Self::Rounded(rounded) => rounded.atom_storage(),
         }
     }
 
@@ -191,8 +203,8 @@ fn write_rounded_real(
 // ---------------------------------------------------------------------------
 // Reading
 
-/// Reads the payload of `kind` and builds its value, or `None` when the fields
-/// can be read and the library has no such value. The storage cost is checked
+/// Reads the payload of `kind` and builds its value, or rejects it when the
+/// fields can be read and the library has no such value. The storage cost is checked
 /// in both cases.
 ///
 /// # Errors
@@ -203,17 +215,18 @@ fn write_rounded_real(
 pub(super) fn read_numeric(
     kind: NumericKind,
     descriptor: KindDescriptor,
+    standing: Standing,
     reader: &mut Reader<'_>,
     context: &mut Context,
-) -> Result<Option<Value>> {
+) -> Result<AtomRead> {
     let atom = read_atom(kind, reader, context)?;
     let acceptable = atom.is_acceptable();
-    let value = atom.into_value(descriptor, context)?;
-    if acceptable {
-        Ok(Some(value))
-    } else {
-        Ok(None)
+    standing.admit(atom.storage(), context)?;
+    let mut read = AtomRead::of(atom.into_value(descriptor, context)?, 0);
+    if !acceptable {
+        read.value = None;
     }
+    Ok(read)
 }
 
 /// Reads the fields of `kind`.
