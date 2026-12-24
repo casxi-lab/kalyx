@@ -112,6 +112,44 @@ Each `Property` variant denotes an exact union of these six witness classes:
   - Whenever an intersection produces `0`, the operation fails with
     `FaultKind::ContradictoryAssumptions` (`ErrorClass::Input`, no span).
 
+### Text of a scope
+
+`Assumptions::format_scope`, crate-internal, writes a scope in the
+[grammar of scopes](../syntax/contract.md#grammar-of-scopes). The assumptions
+column of an [output line](../../semantics.md#output-lines) is this text, and
+`parse_scope` reads it back as an equal scope, under limits that admit it.
+
+- **Literals of a mask.** `Assumptions::mask_basis`, crate-internal, gives each
+  of the 26 constructible masks one or two literals, properties that hold or do
+  not hold, whose intersection is exactly the mask. 14 masks need only
+  properties that hold, and 12 need one or two that do not:
+
+  | Mask | Text for `x` | Mask | Text for `x` |
+  | --- | --- | --- | --- |
+  | `1` | `x: zero` | `2` | `x: integer, x: positive` |
+  | `3` | `x: integer, x: nonnegative` | `4` | `x: integer, x: negative` |
+  | `5` | `x: integer, x: nonpositive` | `6` | `x: integer, x: nonzero` |
+  | `7` | `x: integer` | `8` | `x: positive, x: !integer` |
+  | `10` | `x: positive` | `11` | `x: nonnegative` |
+  | `16` | `x: negative, x: !integer` | `20` | `x: negative` |
+  | `21` | `x: nonpositive` | `24` | `x: real, x: !integer` |
+  | `30` | `x: real, x: nonzero` | `31` | `x: real` |
+  | `32` | `x: !real` | `33` | `x: !positive, x: !negative` |
+  | `40` | `x: !integer, x: !negative` | `42` | `x: !nonpositive` |
+  | `43` | `x: !negative` | `48` | `x: !integer, x: !positive` |
+  | `52` | `x: !nonnegative` | `53` | `x: !positive` |
+  | `56` | `x: !integer` | `62` | `x: nonzero` |
+
+- **Order.** The symbols come in the order of storage, the bytes of their names.
+  Each literal is a fact of its own, `name: property` or `name: !property`,
+  never joined with `&`. The literals of a symbol without a `!` come before
+  those with one, and each of the two sorts in the order of `Property::ALL`.
+  `, ` separates the facts, and a scope without facts has the empty text.
+- **Charges and errors.** Every byte is charged through `Context::charge_output`
+  before it is written, so a failure of `max_output_bytes` or `max_work`,
+  cancellation and the deadline leave no partial text. `Fault(Internal)` is
+  possible only for a mask that no scope holds, which breaks an invariant.
+
 ### Storage cost and work charging
 
 - **Storage formula.** For an `Assumptions` value with `len` constrained
@@ -246,3 +284,13 @@ Each `Property` variant denotes an exact union of these six witness classes:
      deterministically without panicking while preserving inputs and
      `Context::retained()`, and queries a 2,500-deep nested call term on a
      2 MiB thread stack (`2,500` work units) without stack overflow.
+9. **Text of a scope.** In `src/assumptions/tests.rs`, the text of each of the 26
+   masks is pinned with the output bytes that it charges, and texts with positive
+   and with negated properties fail under a limit of one byte less
+   (`format_scope_covers_all_fourteen_masks_and_output_charging`,
+   `format_scope_writes_the_twelve_masks_with_a_negated_property`); the masks
+   that `with` can reach are computed, and the literals and the text of each
+   give it back (`mask_basis_covers_every_constructible_six_class_mask_exactly`);
+   the order of names and signs is pinned
+   (`format_scope_orders_names_and_signs`); and a mask that no scope holds fails
+   with `Fault(Internal)`.

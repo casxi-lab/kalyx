@@ -29,8 +29,9 @@ with per-production examples in the syntax contract: those of
 [collection and string literals](components/syntax/contract.md#collection-and-string-literals),
 which `parse_literal` reads, those of
 [programs and user functions](components/syntax/contract.md#programs-and-user-functions),
-which the last four entry points read, and
-[the planned ones](components/syntax/contract.md#planned-release-03-grammar-extensions).
+which the last four entry points read, and those of
+[assumption scopes](components/syntax/contract.md#assumption-scopes), which
+`parse_scope` reads.
 
 **Status.** The grammar of this release reads value expressions (numbers, the
 named constants `pi` and `i`, `undefined`, identifiers, calls of registered
@@ -39,7 +40,8 @@ real and complex algebraic literals `root(p, k)` and `croot(p, k)`, the binary
 operators `+`, `-`, `*`, `/` and `^`, parentheses and unary minus), conditions (`true`, `false`, comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`,
 property predicates `is_<property>`, `defined`, and the connectives `not`,
 `and` and `or`), bindings (`identifier = expression`), assumption scopes
-(`identifier: property, ...`), real sets (`reals()`, `union(...)`, and the
+(`identifier: property, ...`, where `&` joins properties of one symbol and `!`
+negates one), real sets (`reals()`, `union(...)`, and the
 eight interval constructors `Icc`, `Ico`, `Ioc`, `Ioo`, `Ici`, `Iic`, `Ioi`
 and `Iio`), embedded number fields (`field(p, k)`), self-contained
 number-field elements (`field_element(field(p, k), e)`), and literals (truth
@@ -121,7 +123,9 @@ property_head   = "is_" , property_name ;
 comparison      = expression , relation , expression ;
 relation        = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 
-fact            = identifier , ":" , property_name ;
+fact            = identifier , ":" , prop_conj ;
+prop_conj       = prop_lit , { "&" , prop_lit } ;
+prop_lit        = [ "!" ] , property_name ;
 property_name   = "complex" | "real" | "integer" | "positive" | "negative"
                 | "nonnegative" | "nonpositive" | "zero" | "nonzero" ;
 
@@ -195,17 +199,17 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   operator tokens of every start symbol are `+`, `-`, `*`, `/`, `^`, `(`, `)`,
   `,`, `=`, `==`, `!=`, `<`, `<=`, `>` and `>=`. Which other tokens there are
   depends on the lexical mode that the start symbol chooses: `scope_input` also
-  has `:`, and `literal_input`, `fn_input`, `program_input` and `call_input`
-  have `:`, `:=`, `;`, `[`, `]`, `{`, `}` and string literals, as the table of
+  has `:`, `&` and a `!` that no `=` follows, and `literal_input`, `fn_input`,
+  `program_input` and `call_input` have `:`, `:=`, `;`, `[`, `]`, `{`, `}` and
+  string literals, as the table of
   [lexical domains and reserved tokens](#lexical-domains-and-reserved-tokens)
   and the [lexical modes](components/syntax/contract.md#lexical-modes) of the
   contract state. The two-byte
-  operators `==`, `!=`, `<=` and `>=` are scanned greedily. A bare `!` not
-  followed by `=`, or any other character that starts no token of the mode
-  (such as a `:` in `input`, a vertical tab or, outside a string literal, any
-  character outside ASCII) is a
-  syntax error with the span of the whole character: `1+λ` fails at bytes 2 to
-  4.
+  operators `==`, `!=`, `<=` and `>=` are scanned greedily. Any character that
+  starts no token of the mode (such as a `:`, an `&` or a `!` without its `=` in
+  `input`, a vertical tab or, outside a string literal, any character outside
+  ASCII) is a syntax error with the span of the whole character: `1+λ` fails at
+  bytes 2 to 4.
 - **Number literals.** A number literal starts with a digit or a point, and
   the token runs over every ASCII letter, digit, `_` and point that follows
   without whitespace. The whole run is one literal, and in this release it
@@ -310,29 +314,28 @@ So `-2^2 + 2^3^2` is $-4 + 512 = 508$.
   a command and a `(` follow it, and starts a command, which names one of the
   [commands that a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
 - **Other notation.** Unary plus, `**`, parenthesized conditions such as
-  `(x > 0)`, chained comparisons such as `0 < x < 1`, bare `!`, `:` outside
-  `scope_input`, `literal_input`, programs, user functions and call forms,
-  brackets outside the last four of these, bracket interval notation such as
-  `[0, 1)`, bare `inf` or `empty` in `set_input`, and operators outside ASCII
-  are not part of the grammar and are syntax errors.
+  `(x > 0)`, chained comparisons such as `0 < x < 1`, `|`, `&` and a bare `!`
+  outside `scope_input`, `:` outside `scope_input`, `literal_input`, programs,
+  user functions and call forms, brackets outside the last four of these,
+  bracket interval notation such as `[0, 1)`, bare `inf` or `empty` in
+  `set_input`, and operators outside ASCII are not part of the grammar and are syntax errors.
 
 ### Release 0.3 grammar extensions
 
-Of the extensions of this section, `literal_input` with its entry point
-`parse_literal` is implemented, and so are the productions of user functions,
-programs, calls and commands with `UserCallTable`, the four entry points that
-read them, and the
+The extensions of this section are implemented: the signs of `scope_input`;
+`literal_input` with its entry point `parse_literal`; and the productions of
+user functions, programs, calls and commands with `UserCallTable`, the four
+entry points that read them, and the
 [compiled units](components/program/contract.md#span-free-compiled-ast) that
-these return. The extension of `scope_input` is planned.
+these return.
 
 Release 0.3 extends the input grammar additively without altering any release
 0.1 or 0.2 production, entry-point signature, or canonical form. The six
 non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
 `parse_real_set`, `parse_number_field`, and `parse_field_element`) keep their
 exact release 0.1 and 0.2 behavior, error spans, and work charges byte for
-byte. `parse_scope` is to accept conjunction (`&`) and negation (`!`) of
-property masks as well, and `kalyx::syntax` has five new strongly
-typed entry points (with `source` first and `context` last, and no new
+byte. `parse_scope` accepts conjunction (`&`) and negation (`!`) of property
+masks as well, and `kalyx::syntax` has five new strongly typed entry points (with `source` first and `context` last, and no new
 crate-root re-exports):
 
 - `parse_literal(source, context) -> Result<Value>` (`literal_input`)
@@ -346,10 +349,11 @@ crate-root re-exports):
 The productions below extend `scope_input` and `fact`, add `user_call` as an
 additive alternative of `value_call` for the readers that take a
 `UserCallTable`, and define the new release 0.3 start symbols and nonterminals
-alongside the release 0.1 and 0.2 grammar above:
+alongside the release 0.1 and 0.2 grammar. Those of scopes stand in the
+[grammar](#grammar) above as well:
 
 ```text
-(* Extended scope productions, planned: incremental & and unary ! *)
+(* Extended scope productions: & and unary ! *)
 scope_input     = fact , { "," , fact } ;
 fact            = identifier , ":" , prop_conj ;
 prop_conj       = prop_lit , { "&" , prop_lit } ;
@@ -420,15 +424,14 @@ operand_word    = identifier ;                   (* data, not a name *)
 
 #### Lexical domains and reserved tokens
 
-The lexer partitions token recognition into three modes so release 0.1 and 0.2
-entry points never observe new tokens:
+The lexer partitions token recognition into three modes so the release 0.1 and
+0.2 entry points other than `parse_scope` never observe new tokens:
 
 - `LexMode::Core`: used by `parse`, `parse_condition`, `parse_binding`,
   `parse_real_set`, `parse_number_field`, `parse_field_element`, and
   `parse_with_calls`. Recognizes only the release 0.1 and 0.2 token set.
-- `LexMode::Scope`: used by `parse_scope`. Recognizes `:`; the planned
-  extension of `scope_input` adds `&` and unary `!` for composite and negated
-  assumption masks.
+- `LexMode::Scope`: used by `parse_scope`. Recognizes `:`, and since release 0.3
+  `&` and unary `!` for composite and negated assumption masks.
 - `LexMode::Extended`: used by `parse_literal`, `parse_user_function`,
   `parse_program`, and `parse_call`. Recognizes `[`, `]`, `{`, `}`, `"`, `:`,
   `:=`, and `;` in addition to the core operators, and the name of a command as
@@ -443,7 +446,7 @@ entry points never observe new tokens:
 | `:=` | `Syntax` (at `:`) | `Extended` | Delayed function definition `fn f(x) := { ... }` only | Not enabled in `Scope` (`x: =` already fails); zero conflict |
 | `=` | `binding_input`, `substitute` | All modes | Binding only (`binding_input`, `substitute`, `fn f(x) = EXPR`, local `let x = e`); never an equation or assignment expression | Identical to releases 0.1 and 0.2 |
 | `;` | `Syntax` | `Extended` | Sole statement separator inside `block` (no empty statements, no trailing `;`; rejected inside `[...]`) | The 7 entry points of releases 0.1 and 0.2 still report `Syntax` |
-| `&`, bare `!` | `Syntax` (except `!=`) | `Scope` only (planned) | Composite and negated masks `complex&!real`, `!real` (rejects `!!real`) | All other entry points still report `Syntax` |
+| `&`, bare `!` | `Syntax` (except `!=`) | `Scope` only | Composite and negated masks `complex&!real`, `!real` (rejects `!!real`) | All other entry points still report `Syntax` |
 | The name of a command, such as `iter-range` | Several tokens: `iter`, `-`, `range` | `Extended`, only after the word `run` that starts a command | The `command_name` of a command, with every `-` that a letter, a digit or `_` follows, and with no whitespace in it | The eight entry points that take no table are unchanged; everywhere else, `-` is the operator |
 | `|` | `Syntax` | None (reserved) | Not accepted in release 0.3; reserved for future set-builder and pattern-alternation syntax | All entry points report `Syntax` |
 | `.` | Consumed by numbers | Unchanged | Release 0.3 does not accept `r.field`; dot-consumption rules for numbers stay unchanged | Byte-for-byte identical to releases 0.1 and 0.2 |
@@ -480,16 +483,17 @@ where they are the name in an operand of the role `binding`, as
 
 #### Extended scope masks, literals, strings, and programs
 
-- **Extended assumption scopes (`scope_input`, planned).** Each fact maps an
-  identifier to a non-empty `&`-separated conjunction of positive or negated
-  property names (`[ "!" ] , property_name`). Double negation (`!!real`) is a
+- **Extended assumption scopes (`scope_input`).** Each fact maps an identifier
+  to a non-empty `&`-separated conjunction of positive or negated property names
+  (`[ "!" ] , property_name`). Double negation (`!!real`) is a
   syntax error. Literals are applied left to right through `Assumptions::with`,
   failing with `ContradictoryAssumptions` when the resulting six-class mask is
   empty. Together, `&` and `!` cover all 26 constructible non-trivial masks of
   `Assumptions::mask_basis` (14 positive-intersection masks and 12
   negated-literal masks, such as mask 32 displayed canonically as `x: !real`,
-  to which `x: complex&!real` also parses), eliminating `Fault(Internal)` from
-  scope formatting and enabling canonical round-trip of `assumption-scope`.
+  to which `x: complex&!real` also parses), so that
+  [every scope has a text](components/assumptions/contract.md#text-of-a-scope)
+  that reads back as the same scope.
 - **Collection literals and canonical text display.** Lists, tuples, records,
   and maps accept both bracket shorthand and explicit constructors:
   - List: `[e1, ...]` / `[]` and `list(e1, ...)` / `list()`.
@@ -642,8 +646,7 @@ ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
   and negative examples of every production, for
   [literals](components/syntax/contract.md#collection-and-string-literals), for
   [programs and user functions](components/syntax/contract.md#programs-and-user-functions)
-  and for
-  [the planned extensions](components/syntax/contract.md#planned-release-03-grammar-extensions).
+  and for [assumption scopes](components/syntax/contract.md#assumption-scopes).
 
 ## From syntax to terms
 
@@ -683,7 +686,7 @@ states:
 | `defined(u)` | `Term::defined(&u)` |
 | `not(c)`, `and(c1, ...)`, `or(c1, ...)` | `Term::not`, `Term::and`, `Term::or` |
 | `x = v` (`binding_input`) | `(String::from(x), v)` |
-| `x1: p1, ...` (`scope_input`) | `Assumptions::new()` extended left to right by `with(xk, pk, true)` |
+| `x1: p1, ...` (`scope_input`) | `Assumptions::new()` extended left to right by `with(xk, pk, true)`, or by `with(xk, pk, false)` for `!pk`, once for each property that `&` joins |
 | `reals()` (`set_input`) | `RealSet::reals` |
 | `union()` / `union(I1, ...)` (`set_input`) | `RealSet::empty` folded left to right with `RealSet::union` over each interval |
 | `Icc`/`Ico`/`Ioc`/`Ioo(a, b)` (`set_input`) | evaluates `a` and `b` via `evaluate_algebraic_term` and builds `RealSet::interval` with matching closed/open finite endpoints |
@@ -830,9 +833,9 @@ of a call, the right-hand side of a binding `=` and the right-hand side of a
 comparison, so `1+2+3` has the depth 2, a tower `2^3^4` the depth 3,
 `union(Icc(0, 1))` the depth 3 and 127 nested parentheses around a number the
 depth 128; and each primary, unary minus, binary operator, call, variable
-slot, binding name and `=`, comparison, scope fact, set or interval
-constructor, and `field`/`field_element` constructor counts as a syntax node,
-while parentheses add none. Literals and programs have levels and nodes of
+slot, binding name and `=`, comparison, property of a scope fact, set or
+interval constructor, and `field`/`field_element` constructor counts as a syntax
+node, while parentheses add none. Literals and programs have levels and nodes of
 their own, which
 [the extensions of release 0.3](#extended-scope-masks-literals-strings-and-programs)
 sum up.
