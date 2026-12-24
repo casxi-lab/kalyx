@@ -1144,7 +1144,7 @@ fn on_a_small_stack(test: impl FnOnce() + Send + 'static) {
 fn deep_units_are_compiled_compared_cloned_and_dropped_on_a_2_mib_stack() {
     const DEPTH: usize = 20_000;
     on_a_small_stack(|| {
-        let commands = nested("run iter-list(", DEPTH, "1", ")");
+        let commands = nested("run iter-list(", DEPTH, "x", ")");
         for (entry, source, depth) in [
             (
                 Program,
@@ -1179,7 +1179,7 @@ fn deep_units_are_compiled_compared_cloned_and_dropped_on_a_2_mib_stack() {
             let start = &source[..source.len().min(40)];
             let copy = compiled.clone();
             assert!(copy == compiled, "{start}");
-            let place = source.rfind('1').unwrap();
+            let place = source.rfind(['1', 'x']).unwrap();
             let other = format!("{}3{}", &source[..place], &source[place + 1..]);
             let other = parse(entry, &other, &mut under(deep)).unwrap();
             assert!(other != compiled, "{start}");
