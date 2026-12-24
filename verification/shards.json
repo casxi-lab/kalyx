@@ -80,6 +80,30 @@
       "cgroup_memory_peak": 3534897152,
       "run_id": "51399923113",
       "commit": "382e28a754569292e1877daa3ecde198ec7db316"
+    },
+    {
+      "part": "target/series-summer/1",
+      "disk_peak": 479002624,
+      "seconds": 152.007,
+      "cgroup_memory_peak": 5414330368,
+      "run_id": "51517777041",
+      "commit": "8b5592dae03995ab3f56c38fb363f05b213a2081"
+    },
+    {
+      "part": "target/series-kernels/1",
+      "disk_peak": 2415009792,
+      "seconds": 504.363,
+      "cgroup_memory_peak": 7537827840,
+      "run_id": "51517777041",
+      "commit": "8b5592dae03995ab3f56c38fb363f05b213a2081"
+    },
+    {
+      "part": "lane/series",
+      "disk_peak": 371916800,
+      "seconds": 616.519,
+      "cgroup_memory_peak": 3440132096,
+      "run_id": "51517777041",
+      "commit": "8b5592dae03995ab3f56c38fb363f05b213a2081"
     }
   ]
 }

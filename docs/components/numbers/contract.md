@@ -2016,7 +2016,7 @@ The module list of the component, the files that the `subset` step of
 `cargo xtask formal check` inventories, holds the coefficient-field trait,
 the irreducibility certificates, the number fields, the prime fields, the
 integers, the residue rings and the maps, and the exact numbers of
-`src/number.rs`, whose functions the planned target
+`src/number.rs`, whose functions the formal target
 [`series-kernels`](../numerical/contract.md#refinement-of-the-series-summer-and-the-series-kernels)
 cuts and takes hypotheses about; the submodules of `src/number.rs` are not
 listed:

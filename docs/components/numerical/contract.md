@@ -9,9 +9,13 @@ component: the provable-subset numerical kernel (`src/numerical.rs`,
 types, and single precision-escalation driver (`src/numerical/framework.rs`,
 `src/numerical/result.rs`, and `src/numerical/driver.rs`). The
 [architecture](../../architecture.md#later-foundations) places the numerical
-kernel in release 0.3 at tier A2 for inclusion (with a planned tier A3 upgrade
-for the series summer and the series kernels) and the evaluation framework at
-tier A1, the
+kernel in release 0.3 at tier A2 for inclusion and the evaluation framework at
+tier A1. Only the series summer and the series kernels `exp`, `log`, `atan` and
+`pi` are at tier A3 (implementation proved), under
+[two formal targets](#refinement-of-the-series-summer-and-the-series-kernels).
+The proofs about these kernels assume the behaviour of the 40 functions that the
+extraction cuts; it is stated as
+[hypotheses](#hypotheses-about-the-cut-functions) and is not proved. The
 [context contract](../context/contract.md) states limits, storage accounting,
 and charging, the [errors contract](../errors/contract.md) states `Settled`,
 `MathState`, `Cap`, `Halt`, and `Run`, and the
@@ -503,7 +507,7 @@ releases without ambiguity:
 
 | Earlier open item | Target release | Disposition |
 | --- | --- | --- |
-| Nine uncovered obligations `(1)`-`(9)` | `0.3` / `0.5` / `0.6` | `(1)` `round_rational`/comparison rounding and `DyadicAt`, `(2)` `exp`/`log`/`atan` series and alternating preconditions, `(3)` `sin`/`cos` `2*pi` reduction, `[-1, 1]` clamping, and `tan` undecidedness, `(4)` complex reciprocal and complex branch enclosures, `(5)` two-component complex assessment and `correct_rounding`, and `(8)` elementary-kernel charging and bit clamping belong to release **0.3** (A2 inclusion specification, `series-summer` and `series-kernels` A3 refinement, and A1 evaluation tests). `(6)` `no_bracket` and root brackets belong to release **0.6** (`iterations`/`working_bits` echo is tested at tier A1 in 0.3). `(7)` binary-splitting budgets, `(8)` hypergeometric charging instantiations, and `(9)` hypergeometric/dispatch/shortcut clauses belong to release **0.5**. |
+| Nine uncovered obligations `(1)`-`(9)` | `0.3` / `0.5` / `0.6` | `(1)` `round_rational`/comparison rounding and `DyadicAt`, `(2)` `exp`/`log`/`atan` series and alternating preconditions, `(3)` `sin`/`cos` `2*pi` reduction, `[-1, 1]` clamping, and `tan` undecidedness, `(4)` complex reciprocal and complex branch enclosures, `(5)` two-component complex assessment and `correct_rounding`, and `(8)` elementary-kernel charging and bit clamping belong to release **0.3** (A2 inclusion specification, `series-summer` and `series-kernels` A3 refinement, and A1 evaluation tests). The A3 refinement is done: its statements are proved, those about the kernels under the [hypotheses about the cut functions](#hypotheses-about-the-cut-functions). `(6)` `no_bracket` and root brackets belong to release **0.6** (`iterations`/`working_bits` echo is tested at tier A1 in 0.3). `(7)` binary-splitting budgets, `(8)` hypergeometric charging instantiations, and `(9)` hypergeometric/dispatch/shortcut clauses belong to release **0.5**. |
 | Hypergeometric witness starting point (`N = 0`) and over-strong starting-point quantification | `0.5` | Deferred to the next specification revision when hypergeometric evaluation is ported; release 0.3 does not introduce hypergeometric specification modules. |
 | Hypergeometric evaluator model charging and final outward rounding | `0.5` | Modeled together with zero deviations when the hypergeometric evaluator is ported in release 0.5. |
 | Three framework-level mutants (`insufficient-precision-as-error`, `negative-tolerance-accepted`, `guard-sequence-not-increasing`) | `0.3` (tier A1) | Explicitly removed from the `series-summation` A3 mutant list (they belong to assessment, `Precision::with_tolerances`, and the guard-bit loop) and covered by three explicit tier A1 negative tests in the release 0.3 evaluation framework; re-attached to a proof target only if the framework is ever upgraded to tier A3. |
@@ -924,9 +928,12 @@ ported.
 ### Refinement of the series summer and the series kernels
 
 The tier A3 refinement of the series kernels is registered as two proof targets
-in `verification/targets.json`, both planned: their statements are registered,
-and no proof of them exists yet. The earlier implementation had one target,
-`series-summation`, for both parts.
+in `verification/targets.json`, both formal: the 5 statements of `series-summer`
+and the 15 of `series-kernels` are proved. All statements of `series-kernels`
+but `KernelPremisesSatisfiable` have
+[hypotheses about the cut functions](#hypotheses-about-the-cut-functions), which
+are not proved. The earlier implementation had one target, `series-summation`,
+for both parts.
 
 - `series-summer` covers `sum_series` and `sum_series_steps` of
   `src/numerical/summer.rs` for every series, enclosure, bound and context that
