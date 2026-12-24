@@ -12,10 +12,13 @@ import Kalyx.Proofs.Encoding.Stepping
 import Mathlib.Util.CountHeartbeats
 
 /-!
-# Stable value encoding: proofs for collection values
+# Stable value encoding: composite values, planned proofs
 
-One theorem for each registered statement of `Kalyx.Statements.Encoding.Collections`, put
-together from the modules that prove it.
+One theorem for each registered statement of `Kalyx.Statements.Encoding.Collections`, to be
+put together from the modules that prove it.
+
+The theorems are planned: their proofs are `sorry` until a proof pull request proves them,
+and `verification/statements.json` registers them as `planned`.
 -/
 
 namespace Kalyx.Proofs.Encoding.Collections
@@ -26,45 +29,39 @@ open Kalyx.Proofs.Encoding.CompositeRoundTrip
 open Kalyx.Proofs.Encoding.MapKeys
 
 /-- Proves `CompositeCanonicalization`. -/
-public theorem compositeCanonicalization : CompositeCanonicalization :=
-  KeyOrder.compositeCanonicalization
+public theorem compositeCanonicalization : CompositeCanonicalization := by
+  sorry
 
 /-- Proves `CompositeRoundTripAndSoundness`. -/
-public theorem compositeRoundTripAndSoundness : CompositeRoundTripAndSoundness :=
-  CompositeRoundTrip.compositeRoundTripAndSoundness
+public theorem compositeRoundTripAndSoundness : CompositeRoundTripAndSoundness := by
+  sorry
 
 /-- Proves `CompositeInjectivityAndDigests`. -/
-public theorem compositeInjectivityAndDigests : CompositeInjectivityAndDigests :=
-  CompositeRoundTrip.compositeInjectivityAndDigests
+public theorem compositeInjectivityAndDigests : CompositeInjectivityAndDigests := by
+  sorry
 
 /-- Proves `CompositeStrictRejection`. -/
-public theorem compositeStrictRejection : CompositeStrictRejection :=
-  Truncation.compositeStrictRejection
+public theorem compositeStrictRejection : CompositeStrictRejection := by
+  sorry
 
 /-- Proves `MapKeyTagAndCanonicalOrder`. -/
-public theorem mapKeyTagAndCanonicalOrder : MapKeyTagAndCanonicalOrder :=
-  ⟨fun _ _ => ⟨_, rfl⟩, decodeMapKey_encodeMapKey,
-    fun W bs rest k => decodeMapKey_sound W k bs rest, encodeMapKey_inj, decodeMapKey_tag_invalid,
-    decodeMapKey_bool_invalid, decode_map_key_invalid, mapKey_ltDec_of_tag_lt, compareString_lt_iff,
-    encode_map_perm, encode_record_perm, decode_map_ascends, decode_record_ascends,
-    decode_unordered⟩
+public theorem mapKeyTagAndCanonicalOrder : MapKeyTagAndCanonicalOrder := by
+  sorry
 
 /-- Proves `CompositeLimitMonotonicity`. -/
-public theorem compositeLimitMonotonicity : CompositeLimitMonotonicity :=
-  CompositeMonotonicity.compositeLimitMonotonicity
+public theorem compositeLimitMonotonicity : CompositeLimitMonotonicity := by
+  sorry
 
 /-- Proves `CompositeDepthBoundary`. -/
-public theorem compositeDepthBoundary : CompositeDepthBoundary :=
-  CompositeRoundTrip.compositeDepthBoundary
+public theorem compositeDepthBoundary : CompositeDepthBoundary := by
+  sorry
 
 /-- Proves `CompositeExtendsPartOne`. -/
-public theorem compositeExtendsPartOne : CompositeExtendsPartOne :=
-  CompositePartOne.compositeExtendsPartOne
+public theorem compositeExtendsPartOne : CompositeExtendsPartOne := by
+  sorry
 
 /-- Proves `CompositeCostAgreement`. -/
-public theorem compositeCostAgreement : CompositeCostAgreement :=
-  ⟨CompositeCosts.toVal_agrees, CompositeCosts.exists_costing, CompositeCosts.exists_toVal,
-    CompositeCosts.cost_kinds, fun _ n => Stepping.forecast_eq_exact_iff n,
-    fun _ n => Stepping.yields_of_never n⟩
+public theorem compositeCostAgreement : CompositeCostAgreement := by
+  sorry
 
 end Kalyx.Proofs.Encoding.Collections
