@@ -1038,10 +1038,12 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
   variable, as `&self`. A `Polynomial<K>` stores neither, and its type is
   opaque: polynomials are produced only by methods of their ring, and these
   methods assume that their arguments belong to `self`. Whether two parents
-  match is checked only where two values that store a parent together with
-  an element are compared or combined. A `FieldElement` is such a value, a
-  number field with its element, and so is an `ErasedPolynomial`, a
-  polynomial ring with its polynomial. Their arithmetic compares the two
+  match is checked only where two values that store a parent, alone or
+  together with an element, are compared, or where two values that store a
+  parent together with an element are combined. A `FieldElement` is a value of
+  the second form, a number field with its element, and so is an
+  `ErasedPolynomial`, a polynomial ring with its polynomial. Their arithmetic
+  compares the two
   parents with `same_parent` before it combines the elements, and fails with
   `VariableMismatch` when they differ; that of `FieldElement` calls the
   crate-internal pair check `require_same_parent` of `src/coefficient.rs`.
@@ -1934,11 +1936,13 @@ quantity.
 
 The scale limits of features are derived from these fields, except for some
 fixed bounds of the library, such as those on the order of a series and on
-the number and the size of primes. Such a bound is reported as a
-`ResourceLimit` that names a field, and no value of the field lifts it, as
+the number and the size of primes. Some of them are reported as a
+`ResourceLimit` that names a field, and no value of the field lifts these, as
 **Fixed bounds** after
 [Table 1](components/command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
-of the command entry states. The derived limits are:
+of the command entry states. The irreducibility check of a factor of degree 5
+ends in the state `NotApplicable` instead when it runs out of primes. The
+derived limits are:
 
 - degrees, orders and powers from `max_exponent`;
 - the number of terms, collection elements, matrix cells and temporary
@@ -2264,8 +2268,10 @@ constructor, and derives `PartialEq` and `Eq`.
   `allowed` its effective value; a machine width that nothing dominates is
   never a `ResourceLimit`
   ([convention 6](conventions/public-api.md#6-no-hidden-caps)). The fixed
-  bounds on the number and the size of the primes of the modular algorithms
-  are reported as `max_work`, with `allowed` the bound.
+  bounds on the number and the size of the primes of `gcd`, of `mgcd` and of
+  the choice of a prime in `factor` are reported as `max_work`, with `allowed`
+  the bound; the irreducibility check of a factor of degree 5 returns the
+  state `NotApplicable` when it runs out of primes.
 - `amount` is `Used` (the total at the failed check), `Required` (the exact
   amount needed) or `Bound` (a reliable upper estimate beyond `allowed`,
   saturated at `u64::MAX`).
@@ -2273,7 +2279,9 @@ constructor, and derives `PartialEq` and `Eq`.
   was hit: `Value` (building or admitting a value, or checking what a session
   would hold after a commit, through `check_storage`),
   `Frame` (the cost of a frame, through `set_frame_cost`) or `Temporary` (a
-  reserved temporary, through `reserve`). `LimitScope` is
+  temporary of a computation, reserved through `reserve` or only checked
+  through `check_storage` with this scope, or the size of a matrix that does
+  not fit in a `u64`). `LimitScope` is
   `#[non_exhaustive]`, and the scope is `None` for every other field; the
   frame count is the separate field `Frames`.
 

@@ -591,16 +591,20 @@ the order of the table, and the first error ends the request:
     [bound](../numbers/contract.md#checks-and-charges) on the bits of these
     exceeds `max_integer_bits`. Then reversed end points (`lower > upper`)
     propagate `FaultKind::InvalidInterval` from `RealBall::from_bounds`, and
-    last, end points whose rounding to `bits` needs a number of more than
-    `max_integer_bits` bits fail with `ResourceLimit`.
+    last, end points fail with `ResourceLimit` when a bound on the bits of a
+    number in their rounding to `bits` exceeds `max_integer_bits`.
 - **`round` (arity 3).** `input` holds a rational; required role `bits` holds a
   count; required role `rounding` holds a rounding. Returns
   `Answer::RoundedReal` via `round_rational`.
   - **Order.** `input`, `bits`, `rounding`.
   - **Checks.** They follow the reading of every operand. Their errors, those of
     `bits` too, are at the operand 0 and have no span: first those of `bits`, as
-    in `precision`, and then `ResourceLimit` for a rounding that needs a number
-    of more than `max_integer_bits` bits.
+    in `precision`; then `ResourceLimit` when a bound on the bits of a number
+    in the rounding exceeds `max_integer_bits`; and last `ResourceLimit` when
+    the comparison of the rounded value with `input`, which gives `relation`,
+    needs their cross products and the
+    [bound](../numbers/contract.md#checks-and-charges) on the bits of these
+    exceeds `max_integer_bits`.
 - **`approx` (arity >= 3).** `input` holds a function-value expression;
   required role `precision` holds a count of bits or the full `precision`
   display grammar
@@ -636,9 +640,9 @@ and any other text as a count. Every error is at the operand of the role.
 - **A display text** has the six parts of the [display](#display) of a
   precision, all of them, in that order and separated by `;`. It may differ
   from the display in three points. The four integers may have a leading `+` and
-  leading zeros. Any Unicode whitespace is free beside `;` and `..` and after a
-  colon, but none may stand before a colon. The numbers of `abs` and `rel` are
-  any rationals.
+  leading zeros. Any Unicode whitespace is free beside `;` and `..`, after a
+  colon and at the end of the text, but none may stand before a colon. The
+  numbers of `abs` and `rel` are any rationals.
 - **Errors of the form.** A text that is neither, such as one with a missing
   part, a wrong integer or a wrong rounding, fails with `FaultKind::Syntax`. The
   span is the whole text without the ASCII whitespace around it, or the empty
@@ -696,9 +700,9 @@ such as `rootn(8, 3)`. The end points are rationals. Once both are read,
 they are compared, which fails with `ResourceLimit` when it needs their cross
 products and the [bound](../numbers/contract.md#checks-and-charges) on the bits
 of these exceeds `max_integer_bits`. Then reversed end points fail with
-`FaultKind::InvalidInterval`, and last, end points whose rounding to the bits
-of `precision` needs a number of more than `max_integer_bits` bits with
-`ResourceLimit`. None of these errors has a span.
+`FaultKind::InvalidInterval`, and last, end points fail with `ResourceLimit`
+when a bound on the bits of a number in their rounding to the bits of
+`precision` exceeds `max_integer_bits`. None of these errors has a span.
 
 The bindings give the symbols their values:
 

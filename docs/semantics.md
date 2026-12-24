@@ -631,7 +631,9 @@ states:
   a `derivative` of order 1 or more, the target of a `substitute` or the
   operand of `defined`, as [FEX-R04](components/functions/contract.md#fex-r04)
   states, nor in the polynomial of `root` or `croot`: that call fails with
-  `OutsideDomain` and its whole span.
+  `OutsideDomain` and its whole span. A `piecewise` in an operand of an `and`
+  that reduces to `false`, or of an `or` that reduces to `true`, does not count
+  here.
 - **Exponents.** The exponent of a power is built after its base and before
   the power, so `(1/0)^(1/0)` fails at the division of its base. It must be a
   number that is an integer; otherwise the power fails with

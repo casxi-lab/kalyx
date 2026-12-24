@@ -381,8 +381,8 @@ they are encoded or hashed, and equality and ordering never use pointer
 identity. `Error` does not derive equality either, since it carries message
 text, whose wording is not part of the interface: errors are compared by their
 kind, span, cause frames and exceeded limit. The contract of the
-[errors](../components/errors/contract.md#request-failures-and-faults) states
-which tests check a message as well.
+[errors](../components/errors/contract.md#request-failures-and-faults) names
+the tests that check a message of the library against a text.
 
 **Counterexample in the earlier implementation.**
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/numerical/interval.rs:6-12`.

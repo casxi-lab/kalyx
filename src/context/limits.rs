@@ -10,9 +10,9 @@ use crate::LimitField;
 /// the request context apply a value as it is given: no code bounds a field
 /// by another field. Some operations have a fixed bound of the library
 /// besides, such as a machine width, the order of a series, or the number and
-/// the size of primes. An error of such a bound names a field and has the
-/// bound as its allowed value; "Fixed bounds" in
-/// `docs/components/command/contract.md` lists them. Each field corresponds
+/// the size of primes. Some of these bounds are reported as a `ResourceLimit`
+/// that names a field and has the bound as its allowed value; "Fixed bounds"
+/// in `docs/components/command/contract.md` lists those. Each field corresponds
 /// to one variant of [`LimitField`], which names it when it is exceeded.
 ///
 /// ```

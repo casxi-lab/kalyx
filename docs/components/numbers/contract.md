@@ -692,8 +692,9 @@ in which nothing else is retained.
   `src/coefficient/tests.rs`), and for `NumberField` distinct minimal
   polynomials fail with `VariableMismatch` before any zero-divisor check
   (`elements_of_different_number_fields_fail_with_variable_mismatch` in
-  `src/coefficient/tests.rs`). The comparison and the arithmetic of
-  `FieldElement` call the check, as the [scope](#scope) states.
+  `src/coefficient/tests.rs`). The methods `equals`, `add`, `subtract`,
+  `multiply` and `divide` of `FieldElement` call the check, as the
+  [scope](#scope) states.
 - **Charging.** Each element operation checks the sizes of its result before
   it works and charges for itself, with an amount that depends only on its
   operands.

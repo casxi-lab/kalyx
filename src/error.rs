@@ -67,7 +67,8 @@ impl Span {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// A limit of the request was exhausted; [`Error::exceeded`] names it.
+    /// A limit of the request, or a fixed bound of the library, was exceeded;
+    /// [`Error::exceeded`] names the field or the parameter.
     ResourceLimit,
     /// The request was cancelled.
     Cancelled,
@@ -368,7 +369,8 @@ impl Error {
     /// already has a span keeps it, so the innermost span is the one
     /// reported. The parser gives each error of the term core, which carries
     /// no span, the span of the syntax node whose term failed, and the building
-    /// of a function value from text does the same for the errors of its steps.
+    /// of a function value from text does the same for the errors of its steps,
+    /// with the span of the whole text for the steps after the last node.
     pub(crate) fn with_default_span(mut self, span: Option<Span>) -> Self {
         if self.span.is_none() {
             self.span = span;
@@ -683,7 +685,7 @@ pub enum LimitScope {
     Value,
     /// The cost of an open frame.
     Frame,
-    /// A reserved temporary.
+    /// A temporary of a computation, reserved or only checked.
     Temporary,
 }
 

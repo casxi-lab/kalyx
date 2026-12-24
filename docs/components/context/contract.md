@@ -295,10 +295,11 @@ temporaries below zero.
 and the checkpoints of the context apply its value as it is given: no code
 bounds a field by another field. Some operations have a fixed bound of the
 library besides, such as a machine width, the order of a series, or the
-number and the size of primes. An error of such a bound names a field and has
-the bound as its allowed value, as **Fixed bounds** after
+number and the size of primes. Some of these bounds are reported as a
+`ResourceLimit` that names a field and has the bound as its allowed value;
+**Fixed bounds** after
 [Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
-of the command entry states.
+of the command entry lists those.
 
 | Field | Bounds | Default |
 | --- | --- | --- |
@@ -332,8 +333,8 @@ of the error does not name it.
   default.
 - **Derived bounds.** The scale bounds of features are derived from the
   fields and are reported with the field they derive from. The exceptions are
-  the fixed bounds of the library, which are written as constants and listed
-  under **Fixed bounds** after
+  the fixed bounds of the library, which are written as constants; those that
+  are reported with a field are listed under **Fixed bounds** after
   [Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job)
   of the command entry. The derived bounds are:
   - degrees, orders and powers from `max_exponent`;

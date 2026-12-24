@@ -143,7 +143,8 @@ add cause frames and for methods with states:
   the term core, which carries no span, the span of the syntax node whose
   term failed, and the building of a
   [function value](../functions/contract.md#fex-r08) from text gives the errors
-  of its steps the span of the syntax node that it was building;
+  of its steps that have no span the span of the syntax node that it was
+  building, or of the whole text for the steps after the last node;
 - `Error::with_span_offset(offset)`, which shifts an error's present span
   right by `offset` bytes (leaving a missing span as `None`) and changes
   nothing else, used when a sub-slice of an operand (such as the right-hand
@@ -337,7 +338,8 @@ scope, the allowed value and the amount.
 - **Scope.** For `Nodes` and `StorageBytes`, `scope()` says where the limit
   was reached: `Value` (building or admitting a value, or checking what a
   session would hold after a commit), `Frame` (the cost of an open frame) or
-  `Temporary` (a reserved temporary). The frame limit and
+  `Temporary` (a temporary of a computation, reserved or only checked). The
+  frame limit and
   the temporary limit are the same totals checked at two places, so they are
   told apart by the scope, not by the identifier. For every other field and
   for a parameter the scope is `None`; the number of open frames is the

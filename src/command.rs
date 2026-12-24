@@ -195,7 +195,7 @@
 //! `Unsupported`. For an operation that reads the input, an input that is
 //! empty or holds only whitespace fails with `Syntax` at the end of the
 //! input; an operation that does not read it, such as `poly-ring`, ignores
-//! it. A required role that the table does not hold fails with `Syntax`,
+//! its text. A required role that the table does not hold fails with `Syntax`,
 //! without a span.
 //!
 //! ```
@@ -1553,8 +1553,11 @@ impl Outcome {
 ///   among them `Fault(Syntax)` with the empty span at the end of the operand
 ///   when it is missing, and `Fault(NonIntegerExponent)`;
 /// - the errors of building a function value from the text of an operand, each
-///   with the span of the syntax node that was being built, such as
-///   `Fault(OutsideDomain)` for `log(0)` in `fexpr`;
+///   with a span into that operand: that of the syntax node that was being
+///   built, such as `Fault(OutsideDomain)` for `log(0)` in `fexpr`; that of the
+///   exponent with its parentheses for an exponent that is not an integer or
+///   exceeds `max_exponent`; or that of the whole text for the steps after the
+///   last node;
 /// - `Fault(UnknownSymbol)` when the input of `eval` holds a free symbol, and
 ///   the errors of expansion, the algebraic algorithm (such as
 ///   `Fault(DivisionByZero)` for a zero divisor in `divrem`), and conversion

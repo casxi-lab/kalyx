@@ -428,9 +428,9 @@ pub trait CoefficientMap: sealed::Sealed {
 /// `Fault(VariableMismatch)` when they are not.
 ///
 /// [`FieldElement`](crate::real_roots::FieldElement), which stores a number
-/// field together with an element, calls it before it compares or combines two
-/// such pairs, so that elements of different fields never meet in its
-/// operations; the methods of the traits assume that their elements belong
+/// field together with an element, calls it in `equals`, `add`, `subtract`,
+/// `multiply` and `divide`, so that elements of different fields never meet in
+/// these; the methods of the traits assume that their elements belong
 /// to `self` and do not call it. Its checks and charges are those of
 /// `same_parent`, which for [`Rationals`] and [`PrimeField`] charges
 /// nothing.
