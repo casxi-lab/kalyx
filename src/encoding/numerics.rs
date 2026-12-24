@@ -204,8 +204,8 @@ fn write_rounded_real(
 // Reading
 
 /// Reads the payload of `kind` and builds its value, or rejects it when the
-/// fields can be read and the library has no such value. The storage cost is checked
-/// in both cases.
+/// fields can be read and the library has no such value. The storage cost is
+/// checked in both cases.
 ///
 /// # Errors
 ///

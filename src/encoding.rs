@@ -432,8 +432,8 @@ fn write_content(payload: &Payload<'_>, writer: &mut Writer, context: &mut Conte
 /// # Errors
 ///
 /// `Fault(InvalidEncoding)` for bytes that are not the canonical encoding of
-/// a value; `Fault(Unsupported)` for a reserved tag; `ResourceLimit` naming the exceeded
-/// field; and the request failures of the charges.
+/// a value; `Fault(Unsupported)` for a reserved tag; `ResourceLimit` naming the
+/// exceeded field; and the request failures of the charges.
 pub(crate) fn decode_value(bytes: &[u8], context: &mut Context) -> Result<Value> {
     let mut reader = Reader::new(bytes);
     read_version(&mut reader)?;

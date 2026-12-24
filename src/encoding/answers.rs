@@ -47,8 +47,8 @@ pub(super) enum AnswerKind {
 // Writing
 
 /// The payload of `value` after its length and its depth, or `None` when the
-/// value is not of the kind `kind`, after the checks that a receiver makes while it reads the
-/// payload.
+/// value is not of the kind `kind`, after the checks that a receiver makes while
+/// it reads the payload.
 ///
 /// # Errors
 ///

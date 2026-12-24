@@ -7,7 +7,8 @@
 //!
 //! The stages of an iterator may be shared, while its table writes each one
 //! wherever it stands. The table can therefore be far longer than the value is
-//! large in memory, and the charge of every step bounds the walk.
+//! large in memory, and the charge of every step bounds the walk. The pieces of a
+//! value above its storage limits are not kept.
 
 use super::codes::{
     COUNT_STAGE, CURSOR_STAGE, ENUMERATION_STAGE, RANGE_STAGE, REPEAT_STAGE, ZIP_STAGE,
@@ -78,8 +79,12 @@ struct RowTable {
 }
 
 /// The walk over a value.
-struct Walk<'a> {
-    pieces: Vec<Piece<'a>>,
+pub(super) struct Walk<'a> {
+    /// What is to be written, for a value that [`fits`](Self::fits).
+    pub(super) pieces: Vec<Piece<'a>>,
+    /// Whether the storage cost of the whole value meets its limits, which bounds
+    /// the number of the pieces. One that does not is only checked.
+    fits: bool,
     /// What is still to be visited, the next one last.
     work: Vec<Visit<'a>>,
     /// The tables of the open iterators, the innermost last.
@@ -101,16 +106,8 @@ struct Walk<'a> {
 /// where the walk meets it; `ResourceLimit` for the first field, or else for the
 /// depth, the nodes or the bytes; and the request failures of the charges.
 pub(super) fn list_pieces<'a>(value: &'a Value, context: &mut Context) -> Result<Vec<Piece<'a>>> {
-    let mut walk = Walk {
-        pieces: Vec::new(),
-        work: vec![Visit::Value(value, 0)],
-        tables: Vec::new(),
-        deepest: 0,
-    };
-    while let Some(visit) = walk.work.pop() {
-        context.charge(STEP_CHARGE)?;
-        walk.visit(visit, context)?;
-    }
+    let mut walk = Walk::new(value, context);
+    walk.run(context)?;
     check_depth(value, context)?;
     context.check(LimitField::Depth, walk.deepest)?;
     context.check_storage(value.storage(), LimitScope::Value)?;
@@ -118,6 +115,38 @@ pub(super) fn list_pieces<'a>(value: &'a Value, context: &mut Context) -> Result
 }
 
 impl<'a> Walk<'a> {
+    /// The walk over `value`, before its first step.
+    pub(super) fn new(value: &'a Value, context: &Context) -> Self {
+        let admitted = context.check_storage(value.storage(), LimitScope::Value);
+        Self {
+            pieces: Vec::new(),
+            fits: admitted.is_ok(),
+            work: vec![Visit::Value(value, 0)],
+            tables: Vec::new(),
+            deepest: 0,
+        }
+    }
+
+    /// Goes through the whole value.
+    ///
+    /// # Errors
+    ///
+    /// As [`list_pieces`], apart from the depth and the storage cost.
+    pub(super) fn run(&mut self, context: &mut Context) -> Result<()> {
+        while let Some(visit) = self.work.pop() {
+            context.charge(STEP_CHARGE)?;
+            self.visit(visit, context)?;
+        }
+        Ok(())
+    }
+
+    /// Lists `piece`.
+    fn add(&mut self, piece: Piece<'a>) {
+        if self.fits {
+            self.pieces.push(piece);
+        }
+    }
+
     fn visit(&mut self, visit: Visit<'a>, context: &mut Context) -> Result<()> {
         match visit {
             Visit::Value(value, around) => self.visit_value(value, around, context),
@@ -128,7 +157,7 @@ impl<'a> Walk<'a> {
                     Keys::Names(names) => self.add_text(&names[next], context)?,
                     Keys::Typed(keys) => {
                         check_key(&keys[next], context)?;
-                        self.pieces.push(Piece::Key(&keys[next]));
+                        self.add(Piece::Key(&keys[next]));
                     }
                 }
                 self.visit_tree(&values[next], around, context)
@@ -152,7 +181,7 @@ impl<'a> Walk<'a> {
             }
             Visit::TableEnd => self.end_table(),
             Visit::Behind(piece) => {
-                self.pieces.push(piece);
+                self.add(piece);
                 Ok(())
             }
         }
@@ -168,7 +197,7 @@ impl<'a> Walk<'a> {
         match tree {
             Tree::Atom(value) => return self.visit_value(value, around, context),
             Tree::Text(text) => {
-                self.pieces.push(Piece::Byte(KIND_TEXT.tag()));
+                self.add(Piece::Byte(KIND_TEXT.tag()));
                 self.add_text(text, context)?;
             }
             Tree::List(values) => self.open(KIND_LIST.tag(), values, Keys::None, around),
@@ -188,20 +217,20 @@ impl<'a> Walk<'a> {
         let tag = value.descriptor().tag();
         if let CoveredKind::Atom(atom) = covered_kind(value.descriptor())? {
             let (payload, depth) = checked_payload(atom, value, false, context)?;
-            self.pieces.push(Piece::Atom(tag, payload));
+            self.add(Piece::Atom(tag, payload));
             self.deepest = larger(self.deepest, around.saturating_add(depth));
         } else if let Some(iterator) = value.as_iterator() {
-            self.pieces.push(Piece::Byte(tag));
+            self.add(Piece::Byte(tag));
             self.tables.push(RowTable {
                 count: self.pieces.len(),
                 rows: 0,
                 roots: Vec::new(),
             });
-            self.pieces.push(Piece::Size(0));
+            self.add(Piece::Size(0));
             self.work.push(Visit::TableEnd);
             self.work.push(Visit::Stages(&iterator.root, around));
         } else if let Some(text) = value.as_text() {
-            self.pieces.push(Piece::Byte(tag));
+            self.add(Piece::Byte(tag));
             self.add_text(text.as_str(), context)?;
         } else if let Some(list) = value.as_list() {
             self.open(tag, &list.0, Keys::None, around);
@@ -219,8 +248,8 @@ impl<'a> Walk<'a> {
 
     /// Lists the start of a container, and leaves its values to be visited.
     fn open(&mut self, tag: u8, values: &'a [Tree<Value>], keys: Keys<'a>, around: u64) {
-        self.pieces.push(Piece::Byte(tag));
-        self.pieces.push(Piece::Size(values.len() as u64));
+        self.add(Piece::Byte(tag));
+        self.add(Piece::Size(values.len() as u64));
         let inside = around.saturating_add(1);
         self.work.push(Visit::Trees(values, keys, 0, inside));
     }
@@ -228,14 +257,14 @@ impl<'a> Walk<'a> {
     /// Lists a string or the name of a record entry.
     fn add_text(&mut self, text: &'a str, context: &Context) -> Result<()> {
         context.check(LimitField::InputBytes, text.len() as u64)?;
-        self.pieces.push(Piece::Text(text));
+        self.add(Piece::Text(text));
         Ok(())
     }
 
     /// Lists an integer of a stage.
     fn add_integer(&mut self, value: &'a Integer, context: &Context) -> Result<()> {
         context.check(LimitField::IntegerBits, value.bits())?;
-        self.pieces.push(Piece::Integer(value));
+        self.add(Piece::Integer(value));
         Ok(())
     }
 
@@ -243,28 +272,28 @@ impl<'a> Walk<'a> {
     fn visit_row(&mut self, stage: &'a Stage, inside: u64, context: &mut Context) -> Result<()> {
         match stage {
             Stage::List { source, position } => {
-                self.pieces.push(Piece::Byte(CURSOR_STAGE));
+                self.add(Piece::Byte(CURSOR_STAGE));
                 let position = Piece::Size(*position as u64);
                 self.work.push(Visit::Behind(position));
                 self.work.push(Visit::Value(source, inside));
             }
             Stage::Range { next, end, step } => {
-                self.pieces.push(Piece::Byte(RANGE_STAGE));
+                self.add(Piece::Byte(RANGE_STAGE));
                 self.add_integer(next, context)?;
                 self.add_integer(end, context)?;
                 self.add_integer(step, context)?;
             }
             Stage::Count { next, step } => {
-                self.pieces.push(Piece::Byte(COUNT_STAGE));
+                self.add(Piece::Byte(COUNT_STAGE));
                 self.add_integer(next, context)?;
                 self.add_integer(step, context)?;
             }
             Stage::Zip { pending, .. } => {
                 let (left, right) = self.table()?.sides()?;
-                self.pieces.push(Piece::Byte(ZIP_STAGE));
-                self.pieces.push(Piece::Size(left));
-                self.pieces.push(Piece::Size(right));
-                self.pieces.push(Piece::Byte(u8::from(pending.is_some())));
+                self.add(Piece::Byte(ZIP_STAGE));
+                self.add(Piece::Size(left));
+                self.add(Piece::Size(right));
+                self.add(Piece::Byte(u8::from(pending.is_some())));
                 if let Some(value) = pending {
                     self.work.push(Visit::Value(value, inside));
                 }
@@ -277,9 +306,9 @@ impl<'a> Walk<'a> {
                 done,
                 ..
             } => {
-                self.pieces.push(Piece::Byte(ENUMERATION_STAGE));
-                self.pieces.push(Piece::Byte(enumeration_code(*kind)));
-                self.pieces.push(Piece::Size(sources.len() as u64));
+                self.add(Piece::Byte(ENUMERATION_STAGE));
+                self.add(Piece::Byte(enumeration_code(*kind)));
+                self.add(Piece::Size(sources.len() as u64));
                 let done = Piece::Byte(u8::from(*done));
                 self.work.push(Visit::Behind(done));
                 self.work.push(Visit::Behind(Piece::Positions(positions)));
@@ -287,7 +316,7 @@ impl<'a> Walk<'a> {
                 self.work.push(Visit::Values(sources, 0, inside));
             }
             Stage::Repeat(value) => {
-                self.pieces.push(Piece::Byte(REPEAT_STAGE));
+                self.add(Piece::Byte(REPEAT_STAGE));
                 self.work.push(Visit::Value(value, inside));
             }
         }
@@ -307,7 +336,9 @@ impl<'a> Walk<'a> {
     fn end_table(&mut self) -> Result<()> {
         match self.tables.pop() {
             Some(table) => {
-                self.pieces[table.count] = Piece::Size(table.rows);
+                if self.fits {
+                    self.pieces[table.count] = Piece::Size(table.rows);
+                }
                 Ok(())
             }
             None => Err(broken("the end of a table that is not open")),
