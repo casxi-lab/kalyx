@@ -6,12 +6,15 @@
 //! values and the random ones are tested in
 //! [`collection_boundary_tests`](super::collection_boundary_tests).
 
+use super::answer_tests::rejected_examples;
 use super::boundary_tests::with_limit;
+use super::pieces::Walk;
 use super::positions::remaining_choices;
-use super::term_tests::{hex, term, value_of};
+use super::term_boundary_tests::{computes, depth_of};
+use super::term_tests::{KINDS, built, hex, term, value_of};
 use super::tests::{
-    assert_rejected, assert_same, context_with, decoded, default_context, encoded, exceeded_field,
-    fault, number,
+    assert_rejected, assert_same, binary64, context_with, decoded, default_context, encoded,
+    exceeded_field, fault, number,
 };
 use super::*;
 use crate::context::Storage;
@@ -779,6 +782,143 @@ fn an_atom_that_the_library_cannot_hold_is_rejected_after_everything_else() {
     }
 }
 
+/// A payload of each kind of terms, functions and number fields that has a length.
+/// Each can be read to its end, and no value has it.
+const HELD_BY_NO_VALUE: [&str; 15] = [
+    "00 05 FF 1B 02 FF 70 69",
+    "01 0E FF 18 00 1C 03 FF 73 69 6E 01 FF 1B 01 FF 78",
+    "02 14 FF 1B 01 FF 78 1B 01 FF 78 20 00 02 FF 01 FF 01 FF 1B 01 FF 78",
+    "06 07 FF 1B 01 FF 78 22 00 FF",
+    "0A 12 23 04 FF 01 22 00 FF",
+    "0F 14 FF 01 FF 78 02 FF 1B 01 FF 78 22 01 FF 17 00 FF 01 FF 00 22 00",
+    "15 0B FF 02 FF 01 FF FF 01 01 FF 01 FF 00",
+    "16 0C FF 02 FF 01 FF FF 01 01 FF 01 FF 00 FF",
+    "1C 0C FF 03 FF 73 69 6E 01 FF 17 00 FF 01 FF",
+    "1D 0A FF 22 01 1B 01 FF 78 1B 01 FF 79",
+    "1E 0B FF 00 02 FF 70 69 01 FF 1B 01 FF 78",
+    "1F 07 FF 00 01 FF 1B 01 FF 78",
+    "20 0B FF 00 01 FF 01 FF 01 FF 1B 01 FF 78",
+    "21 0F FF 00 FF 01 FF 01 FF 00 01 FF 01 FF 1B 01 FF 78",
+    "22 03 FF 05 22 01",
+];
+
+#[test]
+fn a_payload_of_every_kind_with_a_length_is_rejected_after_what_follows_it() {
+    // The rejected examples of the other kinds, without their version byte.
+    let examples = rejected_examples().into_iter();
+    let answers = examples.filter(|(_, _, exceeded)| exceeded.is_none());
+    let answers = answers.map(|(bytes, _, _)| &bytes[3..]);
+    let mut tags = [false; 256];
+    for atom in HELD_BY_NO_VALUE.into_iter().chain(answers) {
+        tags[usize::from(hex(atom)[0])] = true;
+        let read = |next: &[&str]| {
+            let elements = [&[atom][..], next].concat();
+            decode_value(&list_body(&elements), &mut default_context())
+        };
+        assert_eq!(fault(read(&[])), FaultKind::InvalidEncoding, "{atom}");
+        assert_eq!(fault(read(&[YES])), FaultKind::InvalidEncoding, "{atom}");
+        assert_eq!(fault(read(&["C0"])), FaultKind::Unsupported, "{atom}");
+        let over = read(&["45 FE FE FE FE FF"]);
+        assert_eq!(exceeded_field(over), LimitField::Nodes, "{atom}");
+    }
+    for tag in 0..=u8::MAX {
+        let kind = atom_kind(tag);
+        let has_length = matches!(kind, Ok(AtomKind::Structured(_) | AtomKind::Answer(_)));
+        assert_eq!(tags[usize::from(tag)], has_length, "{tag:02X}");
+    }
+}
+
+#[test]
+fn every_kind_of_atom_has_its_cost_and_its_depth_inside_a_list_and_a_stage() {
+    let yes = truth(true);
+    let atoms = KINDS.iter().map(|kind| built(kind, false));
+    for atom in atoms.chain([number(-7, 2), binary64(0)]) {
+        let depth = depth_of(&atom) + 1;
+        let [encoder_computes, decoder_computes] = computes(&atom);
+        for value in [list(&[yes.clone(), atom.clone()]), valued(repeat(&atom))] {
+            let (bytes, cost) = (encoded(&value), value.storage());
+            let copy = decoded(&bytes);
+            assert_same(&copy, &value);
+            assert_eq!(copy.storage(), cost, "{atom:?}");
+            let run = |encodes: bool, limits: Limits| {
+                let context = &mut context_with(limits);
+                if encodes {
+                    encode_value(&value, context).map(drop)
+                } else {
+                    decode_value(&bytes, context).map(drop)
+                }
+            };
+            for (encodes, needs_more) in [(true, encoder_computes), (false, decoder_computes)] {
+                let mut exact = Limits::new().with_max_depth(depth);
+                if !needs_more {
+                    exact = exact
+                        .with_max_nodes(cost.nodes)
+                        .with_max_storage_bytes(cost.bytes);
+                }
+                run(encodes, exact).unwrap();
+                for (field, amount) in [
+                    (LimitField::Nodes, cost.nodes),
+                    (LimitField::StorageBytes, cost.bytes),
+                    (LimitField::Depth, depth),
+                ] {
+                    let result = run(encodes, with_limit(exact, field, amount - 1));
+                    assert_eq!(exceeded_field(result), field, "{encodes}: {atom:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_fields_of_an_atom_are_compared_with_the_storage_that_the_values_before_it_leave() {
+    // Each atom has an integer of 101 bits behind its second node, or behind the
+    // count of two terms.
+    let wide = "00 10 C0 24 D1 1C D0 2B EB 40 EC 31 C4 10 FF 01 FF";
+    let atoms = [
+        format!("00 22 FF 1C 03 FF 73 69 6E 01 FF 1C 03 FF 73 69 6E 01 FF 17 {wide}"),
+        format!("03 20 FF 01 FF 78 00 01 FF 01 FF 01 FF 01 FF 02 FF FF {wide}"),
+        format!("10 02 FF 02 FF FF {wide}"),
+        format!("11 02 FF 02 FF FF {wide}"),
+        format!("14 30 1C FF 01 FF 78 01 FF 02 01 FF 01 FF FF {wide}"),
+        format!("4E 00 01 FF 78 02 FF FF {wide}"),
+    ];
+    let limits = Limits::new().with_max_integer_bits(64).with_max_nodes(22);
+    for atom in &atoms {
+        let alone = decode_value(&hex(&format!("01 {atom}")), &mut context_with(limits));
+        assert_eq!(exceeded_field(alone), LimitField::IntegerBits, "{atom}");
+        // The list and the 20 values before the atom leave it one node.
+        let mut elements = vec![YES; 20];
+        elements.push(atom);
+        let inside = decode_value(&list_body(&elements), &mut context_with(limits));
+        assert_eq!(exceeded_field(inside), LimitField::Nodes, "{atom}");
+    }
+}
+
+#[test]
+fn decoding_reports_the_first_limit_that_a_part_exceeds() {
+    let limits = Limits::new().with_max_depth(1);
+    let eight = limits.with_max_storage_bytes(8);
+    for (bytes, limits, field) in [
+        // A container compares its depth before its cost, and an atom its cost
+        // before the levels around it.
+        ("01 45 01 FF 45 FF", eight, LimitField::Depth),
+        (
+            "01 45 01 FF 17 00 01 FF 01 FF",
+            eight,
+            LimitField::StorageBytes,
+        ),
+        // The two counts use 7 nodes, and their pairs are one level too deep.
+        (
+            "01 49 03 FF 02 00 FF 00 01 FF 02 00 FF 00 01 FF 03 FF 01 FF 00",
+            limits.with_max_nodes(7),
+            LimitField::Depth,
+        ),
+    ] {
+        let result = decode_value(&hex(bytes), &mut context_with(limits));
+        assert_eq!(exceeded_field(result), field, "{bytes}");
+    }
+}
+
 #[test]
 fn a_payload_whose_count_cannot_be_read_counts_as_the_least_such_number() {
     // An `and` whose count has some digits and then ends, or ends in a zero.
@@ -1066,10 +1206,7 @@ fn a_list_of_the_most_numbers_round_trips_under_the_default_limits() {
     );
     let more = list(&vec![int(1); count as usize + 1]);
     let result = encode_value(&more, &mut default_context());
-    assert!(matches!(
-        exceeded_field(result),
-        LimitField::Nodes | LimitField::Work
-    ));
+    assert_eq!(exceeded_field(result), LimitField::Nodes);
 }
 
 #[test]
@@ -1094,15 +1231,22 @@ fn an_iterator_whose_shared_stages_double_at_each_level_ends_at_the_work_limit()
     let result = encode_value(&value, context);
     assert_eq!(exceeded_field(result), LimitField::Work);
     assert_eq!(context.output_used(), 0);
+    // More work goes through more of the stages and lists none of them.
+    let context = &mut context_with(Limits::new().with_max_work(1_000_000));
+    let mut walk = Walk::new(&value, context);
+    assert_eq!(exceeded_field(walk.run(context)), LimitField::Work);
+    assert!(walk.pieces.is_empty());
     // Six levels are written out in full.
     let value = valued(small.unwrap());
+    let mut walk = Walk::new(&value, context);
+    assert!(walk.run(&mut default_context()).is_ok() && walk.pieces.len() > 127);
     let bytes = encoded(&value);
     assert_eq!(bytes[2..4], [127, 0xFF]);
     assert_same(&decoded(&bytes), &value);
 }
 
 #[test]
-fn a_large_declared_count_allocates_nothing_and_ends_at_the_nodes() {
+fn a_large_declared_count_ends_at_the_nodes() {
     for before in ["45", "46", "47", "48", "49", "49 01 FF 04 00"] {
         let read = |count: &str| {
             let bytes = hex(&format!("01 {before} {count}"));

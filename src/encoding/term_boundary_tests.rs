@@ -581,7 +581,7 @@ fn cost_of_payload(value: &Value) -> Storage {
 
 /// Whether the encoder or the decoder needs more storage for `value` than it
 /// has: one that factors a polynomial or isolates roots does.
-fn computes(value: &Value) -> [bool; 2] {
+pub(super) fn computes(value: &Value) -> [bool; 2] {
     let over_field = value
         .downcast_atom::<ErasedPolynomial>()
         .is_some_and(|polynomial| polynomial.base_ring() == BaseScalarRing::NumberField);
@@ -641,8 +641,8 @@ fn the_encoder_the_decoder_and_the_value_model_use_one_storage_cost() {
     }
 }
 
-/// The largest depth of a term of `value`.
-fn depth_of(value: &Value) -> u64 {
+/// The largest depth of a term of `value`, 0 without a term.
+pub(super) fn depth_of(value: &Value) -> u64 {
     let terms = if let Some(term) = value.downcast_atom::<Term>() {
         vec![term]
     } else if let Some(answer) = value.downcast_atom::<DivremAnswer>() {
@@ -659,10 +659,12 @@ fn depth_of(value: &Value) -> u64 {
         terms.extend([series.center(), series.condition()]);
         terms.extend(series.coefficients().unwrap().iter().map(|(_, term)| term));
         terms
+    } else if let Some(relation) = value.downcast_atom::<RealRelation>() {
+        relation.residual().into_iter().collect()
     } else {
-        panic!("a value without terms: {value:?}")
+        Vec::new()
     };
-    terms.iter().map(|term| term.depth()).max().unwrap()
+    terms.iter().map(|term| term.depth()).max().unwrap_or(0)
 }
 
 #[test]

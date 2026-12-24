@@ -722,7 +722,7 @@ fn the_examples_of_the_contract_have_their_bytes_and_costs() {
 /// if it is not `InvalidEncoding`.
 type RejectedExample = (&'static str, Limits, Option<LimitField>);
 
-fn rejected_examples() -> Vec<RejectedExample> {
+pub(super) fn rejected_examples() -> Vec<RejectedExample> {
     let defaults = Limits::new();
     let one_node = defaults.with_max_nodes(1);
     let two_bits = defaults.with_max_integer_bits(2);
