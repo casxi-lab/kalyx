@@ -14,8 +14,10 @@ functions and programs among the release 0.3 session-layer components at tier
 A1 (tested with a written contract), and the
 [public API conventions](../../conventions/public-api.md) govern every public
 interface. Grammar productions, `UserCallTable`, built-in shadowing rules, and
-the span-free compiled AST skeleton belong to
-[syntax](../syntax/contract.md#planned-release-03-grammar-extensions). Session
+the commands that a program may run belong to
+[syntax](../syntax/contract.md#programs-and-user-functions), and so does the
+span-free compiled AST skeleton, which is
+[planned](../syntax/contract.md#planned-entry-points). Session
 binding storage and atomic commits belong to
 [session environment](../session/contract.md), value representation and
 collection/iterator semantics to
@@ -29,8 +31,11 @@ result states to [errors and result states](../errors/contract.md), and request
 dispatch and fallback error-frame bounds to
 [command entry](../command/contract.md).
 
-**Status.** Planned for release 0.3; no Rust implementation module exists in
-this repository yet.
+**Status.** Planned for release 0.3; no Rust implementation module of this
+component exists in this repository yet. The parser reads user functions,
+programs and calls into syntax trees inside the crate, as the
+[syntax contract](../syntax/contract.md#programs-and-user-functions) states;
+nothing compiles or runs them yet.
 
 ## Scope
 
@@ -92,7 +97,7 @@ wire encodings.
 When defining a user function `fn NAME(p1, ..., pk)`:
 
 - **Built-in shadowing prohibitions (five categories).** As specified in
-  [syntax](../syntax/contract.md#planned-entry-points-and-usercalltable), `NAME`
+  [syntax](../syntax/contract.md#names-of-functions-and-parameters), `NAME`
   must not collide with:
   1. reserved names (`pi`, `i`, `undefined`) -> `FaultKind::Unsupported`;
   2. the 11 registered mathematical functions (`sin`, `cos`, `tan`, `asin`,
@@ -102,8 +107,10 @@ When defining a user function `fn NAME(p1, ..., pk)`:
      `substitute`, `root`, `croot`) -> `FaultKind::InvalidBinding`;
   4. the 4 collection constructors (`list`, `tuple`, `record`, `map`) ->
      `FaultKind::InvalidBinding`;
-  5. condition heads (`not`, `and`, `or`, `defined`, `is_*`) and truth literals
-     (`true`, `false`) -> `FaultKind::InvalidBinding`.
+  5. condition heads (`not`, `and`, `or`, `defined`, and the 9 property
+     predicates `is_<property>`) and truth literals (`true`, `false`) ->
+     `FaultKind::InvalidBinding`. Any other name that starts with `is_`, such
+     as `is_prime`, is free.
 - **Parameters.** Parameters must be distinct valid identifiers, never reserved
   names (`FaultKind::Unsupported`), and never equal to the function's own name
   (`FaultKind::InvalidBinding`).

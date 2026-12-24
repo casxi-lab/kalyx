@@ -1801,6 +1801,281 @@
           ]
         }
       ]
+    },
+    {
+      "name": "collection-tree-text",
+      "state": "planned",
+      "budget": 1800,
+      "module": "CollectionTreeText",
+      "feature": null,
+      "description": "The tree and text core of the collection values (src/value/collection/tree.rs and src/value/collection/text.rs): the byte scans starts_character, char_count and char_offset, the bounds smaller and slice_bounds, the key comparison compare_keys, and the traversals finish, copy_items, equal_items and equal_walk; same_keys, which equal_walk calls, has a statement of its own, and copy_keys, which copy_items calls, has clauses in that of copy_items. Each of these ten and same_keys returns normally, neither panicking nor running forever, with the whole result that Kalyx.Spec.Value.TreeText gives for it, the error and the context after a failed charge included, for every implementation of the traits Atom and Key and every input that meet the hypotheses of its statement. Clauses without a hypothesis on comparing or copying say that a charge that fails ends compare_keys, same_keys, copy_keys, copy_items and equal_walk with its error, at every step of their loops, whatever comparing and copying do; that same_keys returns false on two lists of different lengths; and that equal_items is equal_walk on two lists of the same length and returns False on others. The hypotheses on what the extraction leaves without a body are ChargeRefines on charge, which only calls Context::charge; MapKeyCompares on logical_bytes and order and MapKeyCopies on copy of Key for MapKey, together MapKeyImplements; PopsLast on Vec::pop; StringLen, StringEq, StringCmp and StringClone on the four operations of String; and BytesOf on str::as_bytes. AtomDuplicates and AtomCompares, together AtomReturns, are on the implementation of Atom and KeyImplements on that of Key; StackFits, StringsFit and SameLength bound the inputs. PremisesSatisfiable shows that all of them can be met together, not that the functions of Rust meet them. Where a caller implements them, the clock and the cancellation probe of the request have to return without a panic, and so have the methods value_equal, stored_eq and as_any of the payload of a value (AtomPayload), of which the first two must not put another context in the place of the one that they are given; otherwise ChargeRefines or AtomCompares need not hold. Observer and Integer are types without content: no statement says anything of an Observer, and an Integer enters only through an arbitrary map to the integers. Drop for Tree is extracted with the type Tree, but no extracted function contains a call of it; it and Vec::append, which it alone calls, are covered by no statement. The contract (docs/components/value/contract.md, section Extractability) states each hypothesis and why the code meets it. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "crate::value::collection::text::starts_character",
+        "crate::value::collection::text::char_count",
+        "crate::value::collection::text::char_offset",
+        "crate::value::collection::tree::smaller",
+        "crate::value::collection::tree::slice_bounds",
+        "crate::value::collection::tree::compare_keys",
+        "crate::value::collection::tree::finish",
+        "crate::value::collection::tree::copy_items",
+        "crate::value::collection::tree::equal_items",
+        "crate::value::collection::tree::equal_walk"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::context::observer",
+          "source": "src/context/observer.rs",
+          "reason": "The observer that a Context holds, with its clock and its cancellation probe behind dyn, which Aeneas does not translate. The target reaches only the type Observer, as a field of Context, and no function of the module; the generated type has no content and no statement assumes anything of it."
+        },
+        {
+          "pattern": "crate::number",
+          "source": "src/number.rs",
+          "reason": "The exact numbers, built on num-bigint. The target reaches only the type Integer, as the content of an integer map key, and no function of the module, since the methods of Key for MapKey are cut; the generated type has no content, and the statements read it through an arbitrary map to the integers."
+        },
+        {
+          "pattern": "crate::value::collection::tree::charge",
+          "source": "src/value/collection/tree.rs",
+          "reason": "The charge of the tree and text core, which only calls Context::charge; the accounting core of the context is not part of this target. The generated declaration has no body: the theorems about the functions that charge take as the hypothesis ChargeRefines that it returns normally with the outcome and the context that an arbitrary charge function gives (docs/components/value/contract.md, section Extractability)."
+        },
+        {
+          "pattern": "{impl crate::value::collection::key::Key for crate::value::collection::key::MapKey}",
+          "source": "src/value/collection/key.rs",
+          "reason": "The three methods of Key for MapKey (logical_bytes, order and copy), whose integer case runs the arithmetic of num-bigint. The generated declarations have no bodies: the theorems about the traversals take as the hypotheses MapKeyCompares and MapKeyCopies that they return a length that depends only on the value of the key, the order of the specification and the same key (docs/components/value/contract.md, section Extractability)."
+        }
+      ],
+      "models": null,
+      "unconstrained": [
+        "alloc::string::{alloc::string::String}::len",
+        "alloc::string::{impl core::clone::Clone for alloc::string::String}::clone",
+        "alloc::string::{impl core::cmp::Ord for alloc::string::String}::cmp",
+        "alloc::string::{impl core::cmp::PartialEq<alloc::string::String> for alloc::string::String}::eq",
+        "alloc::vec::{alloc::vec::Vec<T>}::append",
+        "alloc::vec::{alloc::vec::Vec<T>}::pop",
+        "core::str::{str}::as_bytes",
+        "kalyx::context::observer::Observer",
+        "kalyx::number::Integer"
+      ],
+      "proves": [
+        "src/value/collection/text.rs#starts_character",
+        "src/value/collection/text.rs#char_count",
+        "src/value/collection/text.rs#char_offset",
+        "src/value/collection/tree.rs#smaller",
+        "src/value/collection/tree.rs#slice_bounds",
+        "src/value/collection/tree.rs#compare_keys",
+        "src/value/collection/tree.rs#finish",
+        "src/value/collection/tree.rs#copy_items",
+        "src/value/collection/tree.rs#equal_items",
+        "src/value/collection/tree.rs#equal_walk"
+      ],
+      "unclosed": [
+        "src/value/collection/tree.rs#take_children",
+        "src/value/collection/tree.rs#take_children_of",
+        "src/value/collection/tree.rs#copy_keys",
+        "src/value/collection/tree.rs#same_keys",
+        "src/value/collection/tree.rs#same_keys_walk",
+        "src/value/collection/tree.rs#charge",
+        "src/value/collection/tree.rs#Tree::drop",
+        "src/value/collection/key.rs#String::logical_bytes",
+        "src/value/collection/key.rs#String::order",
+        "src/value/collection/key.rs#String::copy",
+        "src/value/collection/key.rs#MapKey::logical_bytes",
+        "src/value/collection/key.rs#MapKey::order",
+        "src/value/collection/key.rs#MapKey::copy"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.CollectionTreeText.Representation",
+        "Kalyx.Proofs.CollectionTreeText.TextRefinement",
+        "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
+        "Kalyx.Proofs.CollectionTreeText.VectorWitnesses"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.CollectionTreeText.PremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.Representation.premisesSatisfiable"
+          ]
+        },
+        {
+          "id": "tree-abstraction-faithful",
+          "statement": "Kalyx.Statements.CollectionTreeText.TreeAbstractionFaithful",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.Representation.treeAbstractionFaithful"
+          ]
+        },
+        {
+          "id": "starts-character-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.StartsCharacterRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.startsCharacterRefines"
+          ]
+        },
+        {
+          "id": "char-count-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CharCountRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charCountRefines"
+          ]
+        },
+        {
+          "id": "char-offset-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CharOffsetRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines"
+          ]
+        },
+        {
+          "id": "smaller-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.SmallerRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.smallerRefines"
+          ]
+        },
+        {
+          "id": "slice-bounds-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.SliceBoundsRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sliceBoundsRefines"
+          ]
+        },
+        {
+          "id": "compare-keys-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CompareKeysRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines"
+          ]
+        },
+        {
+          "id": "same-keys-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.SameKeysRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines"
+          ]
+        },
+        {
+          "id": "finish-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.FinishRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.finishRefines"
+          ]
+        },
+        {
+          "id": "copy-items-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.CopyItemsRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines"
+          ]
+        },
+        {
+          "id": "equal-walk-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.EqualWalkRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines"
+          ]
+        },
+        {
+          "id": "equal-items-refines",
+          "statement": "Kalyx.Statements.CollectionTreeText.EqualItemsRefines",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
+          ]
+        },
+        {
+          "id": "collection-vector-witnesses",
+          "statement": "Kalyx.Statements.CollectionTreeText.CollectionVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.CollectionTreeText.VectorWitnesses.collectionVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "copy-skips-charge",
+          "file": "src/value/collection/tree.rs",
+          "find": "    while let Some((shape, items, next, mut built)) = frames.pop() {\n        charge(context, 1)?;\n",
+          "replace": "    while let Some((shape, items, next, mut built)) = frames.pop() {\n",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines"
+          ]
+        },
+        {
+          "name": "slice-end-inclusive",
+          "file": "src/value/collection/tree.rs",
+          "find": "    if hi > length {\n        SliceBounds::EndBeyond",
+          "replace": "    if hi >= length {\n        SliceBounds::EndBeyond",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sliceBoundsRefines"
+          ]
+        },
+        {
+          "name": "text-counts-continuation",
+          "file": "src/value/collection/text.rs",
+          "find": "    byte & 0xC0 != 0x80",
+          "replace": "    byte & 0x40 != 0x80",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.startsCharacterRefines",
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charCountRefines",
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines"
+          ]
+        },
+        {
+          "name": "key-compare-without-charge",
+          "file": "src/value/collection/tree.rs",
+          "find": "    charge(context, work.saturating_add(1))?;\n    Ok(a.order(b))",
+          "replace": "    let _ = (work, context);\n    Ok(a.order(b))",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines"
+          ]
+        },
+        {
+          "name": "same-key-prefix-only",
+          "file": "src/value/collection/tree.rs",
+          "find": "        index += 1;\n    }\n    Ok(true)\n}\n\n/// The position of a key in strictly increasing keys; every comparison is charged.",
+          "replace": "        index = a.len();\n    }\n    Ok(true)\n}\n\n/// The position of a key in strictly increasing keys; every comparison is charged.",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines"
+          ]
+        },
+        {
+          "name": "finish-tuple-as-list",
+          "file": "src/value/collection/tree.rs",
+          "find": "        CopyShape::Tuple => Tree::Tuple(built),",
+          "replace": "        CopyShape::Tuple => Tree::List(built),",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.finishRefines"
+          ]
+        },
+        {
+          "name": "smaller-takes-larger",
+          "file": "src/value/collection/tree.rs",
+          "find": "    if a < b { a } else { b }",
+          "replace": "    if a < b { b } else { a }",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.smallerRefines"
+          ]
+        },
+        {
+          "name": "equal-forgets-unknown",
+          "file": "src/value/collection/tree.rs",
+          "find": "                        Truth::Unknown => answer = Truth::Unknown,",
+          "replace": "                        Truth::Unknown => answer = Truth::True,",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
+          ]
+        },
+        {
+          "name": "offset-returns-position",
+          "file": "src/value/collection/text.rs",
+          "find": "                return Ok(index);",
+          "replace": "                return Ok(seen);",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines"
+          ]
+        }
+      ]
     }
   ]
 }

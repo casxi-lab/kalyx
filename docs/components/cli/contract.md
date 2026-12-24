@@ -22,25 +22,33 @@ limits, deadlines, and cancellation to [context](../context/contract.md).
 
 **Status.** Release 0.1 and 0.2 argument mode and line mode are implemented in
 `src/main.rs`, and so are the
-[pre-operation options](#pre-operation-options) of release 0.3: one function,
-`invocation`, reads `--limits` with the alias `work`, `--work`, `--var`,
-`--deadline` and repeatable `--operand`, with their conflicts and errors, and
-the deadline runs on an injected clock. The unit tests of `src/main.rs` and
-`tests/cli.rs` cover them, and `one_function_of_the_program_reads_the_options`
-in `tests/root_names.rs` checks that this function holds exactly the option
-names that the test lists and that no other item under `src/` holds a string
-literal that is `-h`, starts with `-h=`, or, without white space, is exactly
-`--` or starts with `--` and a letter or `{`, whether or not it names an option
-of the program; the head of that file states which parsers the check does not
-see. A second test there,
+[pre-operation options](#pre-operation-options) of release 0.3, the
+[fifth line-mode field](#line-mode-and-the-optional-fifth-field-operands)
+`OPERANDS` and the
+[places in the whole line](#places-in-the-whole-line) of its diagnostics. One
+function, `invocation`, reads `--limits` with the alias `work`, `--work`,
+`--var`, `--deadline` and repeatable `--operand`, with their conflicts and
+errors, and the deadline runs on an injected clock. The unit tests of
+`src/main.rs` and `tests/cli.rs` cover them, and
+`one_function_of_the_program_reads_the_options` in `tests/root_names.rs` checks
+that this function holds exactly the option names that the test lists and that
+no other item under `src/` holds a string literal that is `-h`, starts with
+`-h=`, or, without white space, is exactly `--` or starts with `--` and a
+letter or `{`, whether or not it names an option of the program; the head of
+that file states which parsers the check does not see. A second test there,
 `main_alone_reads_the_arguments_of_the_process`, checks that only `main` reads
 the arguments of the process. The
 [metadata API](#read-only-dispatch-table-metadata-api) is implemented in
 `src/command/metadata.rs`; the program writes its help from it and checks by it
-that argument mode has every required operand. The fifth line-mode field
-`OPERANDS`, the whole-line spans in diagnostics and the `kalyx repl` subcommand
-have no implementation yet and are planned for release 0.3;
-[current deviations](#current-deviations) says what the program does today.
+that argument mode has every required operand. In `src/main.rs`,
+`the_operands_of_a_line_are_read_from_its_fifth_field`,
+`the_problem_of_a_malformed_line_has_its_place_in_the_line` and
+`the_span_of_an_error_becomes_a_place_in_the_line` test the fifth field and the
+places; in `tests/cli.rs`, `every_operation_can_be_written_in_both_modes` runs
+one request of every operation of the dispatch table in argument mode and in
+line mode. The `kalyx repl` subcommand has no implementation yet and is planned
+for release 0.3; [current deviations](#current-deviations) says what the
+program does today.
 
 ## Scope
 
@@ -54,10 +62,10 @@ have no implementation yet and are planned for release 0.3;
     fallback; planned).
   - Backward-compatible stateless line mode extending the four tab-separated
     fields of release 0.2 with an optional fifth field `OPERANDS` carrying
-    escaped `ROLE=TEXT` entries (planned).
+    escaped `ROLE=TEXT` entries.
   - Three-entry byte-identical stdout output through `kalyx::command::serialize`
     and missing-operand usage error rules for argument mode and the REPL.
-  - Whole-line diagnostic spans confined to stderr and REPL prompts (planned).
+  - Whole-line diagnostic spans confined to stderr and, planned, REPL prompts.
   - Public, static, zero-allocation read-only dispatch-table metadata API in
     `kalyx::command` (`OperationMeta`, `RoleMeta`, `RolePresence`,
     `operations`, `operation`).
@@ -103,8 +111,10 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   request versions set to `0` and writing stdout solely via
   `kalyx::command::serialize`.
 - **`[OPTS] OPERATION`:** The same with an empty `INPUT`, only for an
-  operation of the dispatch table that reads no input (`poly-ring`). An `INPUT`
-  that such an operation is given is ignored.
+  operation of the dispatch table that reads no input: `poly-ring`, and
+  `session-get`, `session-vars` and `session-clear`, which need a session and
+  fail with `Unsupported` in this mode. An `INPUT` that such an operation is
+  given is ignored.
 - Any unknown option, non-UTF-8 argument, or form with more than two positional
   operands after `OPERATION` is a usage error (exit `2`).
 
@@ -162,8 +172,72 @@ OPERATION\tVARIABLE\tINPUT\tLIMITS[\tOPERANDS]
 - **Malformed lines.** Any line that is not valid UTF-8, has more than five tab
   fields, has invalid `LIMITS`, or has a malformed fifth field `OPERANDS` is
   not executed as a request: `src/main.rs` writes a diagnostic with its line
-  number to stderr, writes nothing to stdout for that line, records status `2`,
-  and continues to the next line.
+  number and the [place](#places-in-the-whole-line) of its problem to stderr,
+  writes nothing to stdout for that line, records status `2`, and continues to
+  the next line. A line with several problems is reported by the first of
+  these: that it is not UTF-8, its number of fields, its `LIMITS`, then its
+  fifth field from left to right.
+- **What is taken as it is.** `ROLE` is not trimmed, and `TEXT` may be empty and
+  may hold further `=`. One carriage return at the end of the line is dropped;
+  any other, not escaped, is a byte of its field. Tabs separate fields before
+  anything else is read, so a `\` does not escape a tab.
+- **Cost.** Reading a line takes time and memory proportional to its length. No
+  position is kept for its bytes; the place of an error is found by reading the
+  fifth field again, only when an error has one.
+
+### Places in the whole line
+
+A diagnostic of line mode that points at a part of the line gives the part as a
+span of the whole line, half open and in bytes counted from 0 at the start of
+the line, without its line feed:
+
+```text
+kalyx: line N: bytes A..B: PROBLEM
+```
+
+`N` counts the lines from 1. Every line that is not a request has such a
+diagnostic, also one of four fields or fewer. Its span is:
+
+| Problem | Span |
+| --- | --- |
+| The line is not UTF-8 | the first bytes that are not part of a character, or, for a character that the end of the line cuts off, up to the end |
+| More than five fields | from the start of the sixth field to the end of the line |
+| Invalid `LIMITS` | the whole field |
+| An empty entry | the empty span where the entry would be |
+| An entry without `=` | the whole entry |
+| An empty `ROLE` | the empty span before the `=` |
+| A `\` in `ROLE` | that byte |
+| A `\` that ends the field | that byte |
+| An unrecognized escape | the `\` and the whole character after it |
+
+The carriage return that ends the line is dropped before the line is read, so
+no span reaches it.
+
+A request that ends with an error keeps its result line, whose span counts
+bytes of the operand. When that error has a span and the line has a fifth field,
+an empty one included, the program also writes a diagnostic of this form, after
+it has written and flushed the result line. `PROBLEM` is then the message of the
+error, `Error::message()`, and the span is that of the error in the line:
+
+- The operand is the one that the entry frame of the error names. The operand 0
+  is the field `INPUT`, and the operand $k \ge 1$ is the $k$-th entry of the fifth
+  field.
+- The line holds `INPUT` as it is, so its span moves by the start of the field.
+  A `TEXT` may be escaped: each of its characters stands for the bytes that
+  write it, two bytes for an escape, and an empty span is the point between
+  them.
+- An error of a nested step is placed in the same way. Of the
+  [nested categories](../command/contract.md#the-fallback-line), only `ineq`
+  gives errors with a span, and it reads the whole text of the operand of the
+  entry frame; `only_the_nested_category_ineq_gives_a_span` in
+  `tests/command.rs` fails when another one does.
+
+A request that fails in any other case, with an error without a span or in a
+line without a fifth field, has its result line and no diagnostic, as in release
+0.2. A value or a state that has no line has the diagnostic of release 0.2, with
+the number of the line and no span. When the result line cannot be written, the
+program reports that and stops with status `3`, without the span. Argument mode
+has no line, and its diagnostics have no span.
 
 ## Output parity, diagnostic spans, missing operands, and exit codes
 
@@ -181,7 +255,8 @@ OPERATION\tVARIABLE\tINPUT\tLIMITS[\tOPERANDS]
   keeps its operand-relative byte range unchanged. Whole-line byte spans (such
   as source-line caret diagnostics) appear strictly on stderr or in interactive
   REPL prompts and never modify `serialize` result-line bytes, `Request`, or
-  `Outcome`.
+  `Outcome`. [Places in the whole line](#places-in-the-whole-line) states how
+  line mode writes them and which diagnostics have none.
 - **Missing-operand usage error scope.** Starting argument mode or a REPL line
   with a recognized command (an operation present in
   `kalyx::command::operations()`) while omitting a required operand (positional
@@ -296,8 +371,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
 
 The unit tests of `src/main.rs`, `tests/cli.rs`, `tests/root_names.rs`,
 `tests/slices.rs` and `src/command/tests.rs` cover the items below, but for the
-parts marked planned, which the changes that implement the fifth line-mode
-field, the whole-line spans and `kalyx repl` cover:
+part marked planned, which the change that implements `kalyx repl` covers:
 
 1. **Single option parser and conflict matrix.** Mechanical check that
    `src/main.rs` has exactly one option-parsing function; tests for negative
@@ -307,11 +381,16 @@ field, the whole-line spans and `kalyx repl` cover:
    four units (`ns`, `us`, `ms`, `s`) under an injected fake clock plus
    rejection of bare integers, and repeatable `--operand ROLE=TEXT`.
 2. **Line mode fifth field and backward compatibility.** All 58 cases of
-   `vectors/r02.tsv` unchanged byte for byte; and, planned, positive and
+   `vectors/r02.tsv` unchanged byte for byte; positive and
    negative tests for `OPERANDS` escaping (`\\`, `\;`, `\t`, `\n`, `\r`),
    repeatable roles, empty entries, invalid roles, unknown escapes, and lines
-   with more than 5 fields; and, planned, a comparison that whole-line spans
-   in diagnostics leave the bytes of the result lines unchanged.
+   with more than 5 fields, each with its place in the line; a comparison that
+   whole-line spans in diagnostics leave the bytes of the result lines
+   unchanged; and for every operation of the dispatch table a request that
+   argument mode, line mode and the library answer with the same bytes, with a
+   negative test for each operation that is left out. Requests at their limits
+   and cancelled at each charge point behave in both modes as in the library,
+   and random lines and random arguments from fixed seeds cause no panic.
 3. **Missing-operand scope and exit codes.** Argument-mode missing `INPUT` and
    missing required role returning exit `2` for every operation that has one,
    unrecognized operation with 1 or 2
@@ -340,16 +419,8 @@ contract has no `paths` block.
 
 ## Current deviations
 
-Three parts of this contract are not implemented yet:
+One part of this contract is not implemented yet:
 
-- **The fifth field of line mode.** The program reads up to four fields. A line
-  with a fifth field, also an empty one, is not a request: it has a diagnostic
-  and status `2`. An operation that requires a role therefore runs in argument
-  mode or through the library only.
-- **Whole-line spans in diagnostics.** A diagnostic states the problem and, in
-  line mode, the number of the line, without a span. The only span that the
-  program writes is the one in the result line of an error, in bytes of the
-  operand.
 - **`kalyx repl`.** The dispatch table holds no operation `repl`, so
   `kalyx repl` is an operation without an input, a usage error with status `2`,
   and `kalyx repl INPUT` a request that fails with `Fault(Unsupported)`. The

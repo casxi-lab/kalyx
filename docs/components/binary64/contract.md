@@ -369,10 +369,10 @@ These rules specify **FP-R09** (`src/binary64/double_double.rs`,
   `from_rational_nearest`) confirms the release 0.3 decision on the three
   primitive faults (ties-to-odd rounding, $\infty \cdot 0 = \infty$, and
   $(+0) + (-0) = -0$): `src/binary64/primitive.rs` remains cut during
-  extraction and carries no refinement mutants, so all three primitive faults
-  remain guarded by the exact-rational oracle tests and explicit negative tests
-  in `src/binary64/tests.rs`, while `src/binary64/conversion.rs` additionally
-  rejects `ties-to-odd` at tier A1 via
+  extraction and no target registers a mutant there, so all three primitive
+  faults remain guarded by the exact-rational oracle tests and explicit negative
+  tests in `src/binary64/tests.rs`, while `src/binary64/conversion.rs`
+  additionally rejects `ties-to-odd` at tier A1 via
   `rational_to_binary64_nearest_rejects_ties_to_odd` in `tests/binary64.rs`.
 
 ## Public library API surface
@@ -680,6 +680,28 @@ decoded values only, never the bit pattern of a NaN result. The behaviour of
 these four primitives is therefore a premise of the formal target
 `binary64-eft`: it is not proved, and it is not a trusted axiom either.
 
+Two proof targets may not cut the same function, since both would declare it at
+the root of Lean, which
+[rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)
+excludes. The two
+[planned targets](#planned-refinement-targets-for-directed-rounding-and-intervals)
+for directed rounding and for the intervals are therefore to be cut at
+functions that no other target cuts:
+
+- `src/binary64/directed.rs` reaches the primitives and `two_sum` only through
+  six private functions: `nearest_add`, `nearest_mul`, `nearest_div`,
+  `nearest_sqrt`, `nearest_fma` and `sum_and_error`. Each is one call of the
+  operation that it stands for, with the same operands in the same order.
+  `binary64-directed` is to cut these six.
+- `src/binary64/interval.rs` builds the texts of its faults only in the private
+  function `text`, which is one call of `String::from`; the kind of a fault and
+  its missing span stay in the code to be translated. `binary64-interval` is to
+  cut `text` and the five directed helpers `add`, `sub`, `mul`, `div` and
+  `sqrt`.
+
+That each of the seven private functions makes only the call stated is
+established by review, not by a proof.
+
 ### Formal primitive assumptions and IEEE 754 fault coverage
 
 Every formal specification and refinement statement over the binary64 scalar
@@ -744,11 +766,12 @@ embedded directly in `Primitives.Refines` (`PrimitiveRefinementBoundary`):
   `zero_add_zero` (`SpecialValueRules`) and by the signed-zero addition rule
   under `Primitives.Refines`.
 
-Because `src/binary64/primitive.rs` is cut during extraction and carries zero
-source mutants, hardware conformance to these three assumptions and rejection
-of these three faults are verified by the exact-rational oracle tests, explicit
-negative tests in `src/binary64/tests.rs` and `tests/binary64.rs`, and the
-`kalyx-symbols` compiled-artifact check.
+Because extraction cuts the functions of `src/binary64/primitive.rs`, no proof
+can reject an edit of their bodies, and no target registers a mutant there.
+Hardware conformance to these three assumptions and rejection of these three
+faults are verified by the exact-rational oracle tests, explicit negative tests
+in `src/binary64/tests.rs` and `tests/binary64.rs`, and the `kalyx-symbols`
+compiled-artifact check.
 
 ### Formal specification of neighbours, directed rounding, intervals and double-double numbers
 
@@ -807,6 +830,52 @@ src/binary64/interval.rs
 src/binary64/double_double.rs
 ```
 
+### Generated source mutants of the formal targets
+
+Besides the mutants that a target registers, `cargo xtask formal mutants` makes
+small edits of its own, such as another operator or another literal, in the
+functions that the target lists in `proves` or `unclosed`. A function whose body
+holds nothing that the tool edits gets none. In `binary64-eft` these are
+`two_sum`, `two_product`, `Binary64::from_bits`, `Binary64::to_bits`,
+`next_down` and `fma`, and in `binary64-positive-normalization` it is
+`Binary64::from_bits`. The lists in `verification/mutants/` record the hosted
+run `51445578337` on commit `740037bdc6e1df81d70ae6f50a7ad234eb01b7fd`:
+
+| Target | Generated | Rejected | Listed as survivors | Not translated |
+| --- | --- | --- | --- | --- |
+| `binary64-eft` | 71 | 47 | 23 | 1 |
+| `binary64-positive-normalization` | 21 | 21 | 0 | 0 |
+
+For `binary64-eft`, 33 more edits were not generated, because no text around
+them on their line occurs only once in the file. The one that was not translated
+puts `||` for `&&` in `less`, and the Lean code generated from it does not type
+check.
+
+Only 3 of the 23 listed survivors survive the proofs:
+
+- **3 edits are not rejected**, one each in `add`, `sub` and `mul` of
+  `src/binary64/primitive.rs`. Extraction cuts these functions, so the build
+  passes. Their behaviour is an
+  [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage), which
+  no theorem can cover.
+- **20 edits are rejected by the proofs, although the list has them as
+  survivors.** They are in `sign_bit`, `is_nan`, `is_infinite`, `is_finite`,
+  `is_zero`, `negate` and `less`. Each build exits with 1, with an error in a
+  helper lemma about the function that the proof of `BitOperationsRefine` or
+  `ComparisonsRefine` uses and none inside the theorem of an obligation. The
+  build for `negate` has a second error, in a lemma that the proof of
+  `TwoProductRefines` uses. These helper lemmas are not among the theorems that
+  the obligations of the target list in `verification/targets.json`, and an edit
+  counts as rejected only when an error falls inside one of those.
+
+All 23 are in functions that `binary64-eft` lists as `unclosed`, and for those
+`cargo xtask formal check` accepts only the class `no-theorem`. Its summary
+therefore lists these functions after "survivors that no theorem covers in". For
+the 7 functions of `src/binary64.rs` that is not accurate: `BitOperationsRefine`
+and `ComparisonsRefine` prove that they agree with the specification. The reason
+of each of the 20 entries names the lemma that failed and a theorem of an
+obligation that uses it.
+
 ### Planned refinement targets for directed rounding and intervals
 
 The earlier implementation has one target for directed rounding and the
@@ -818,17 +887,18 @@ kalyx divides it into two targets, so that each has at most 30 mutants:
   the directed helpers, with 16 functions and 21 mutants;
 - `binary64-interval`: the stored intervals, with 16 functions and 24 mutants.
 
-A source mutant is one edit of the source that a proof of its target must
-reject. Neither target is registered in `verification/targets.json` yet: the
-tables below state what each target is to hold, and none of the mutants in them
-has been run on the code of kalyx. The 9 functions of `src/binary64.rs` in the
-first table are already proved to agree with the specification: they are covered
-by `BitOperationsRefine`, `ComparisonsRefine` and `NeighboursRefine`, whose
-theorems belong to the formal target `binary64-eft`. That target lists them as
-`unclosed`, so they are not among the 10 functions at tier A3: closing them in
-the inventory, with their mutants in the second table, is left to
-`binary64-directed`. Two other mutants, one of `next_up` and one of `next_down`,
-already belong to `binary64-eft`. No other function in the tables is proved.
+Each mutant in the tables below is one edit of the source that a proof of its
+target must reject. Neither target is registered in `verification/targets.json`
+yet: the tables below state what each target is to hold, and none of the mutants
+in them has been run as a mutant of its target. The 9 functions of
+`src/binary64.rs` in the first table are already proved to agree with the
+specification: they are covered by `BitOperationsRefine`, `ComparisonsRefine`
+and `NeighboursRefine`, whose theorems belong to the formal target
+`binary64-eft`. That target lists them as `unclosed`, so they are not among the
+10 functions at tier A3: closing them in the inventory, with their mutants in
+the second table, is left to `binary64-directed`. Two other mutants, one of
+`next_up` and one of `next_down`, already belong to `binary64-eft`. No other
+function in the tables is proved.
 
 Functions of `binary64-directed`:
 

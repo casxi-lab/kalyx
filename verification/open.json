@@ -190,8 +190,8 @@
       "item": "src/context.rs#Context::fmt",
       "kind": "code",
       "verified_state": "neither",
-      "carrier": "Remains open in release 0.3 pending `Context` accounting-core proof target registration and disposition.",
-      "stage": "0.3",
+      "carrier": "Formats through `DebugStruct::field`, which takes a `&dyn Debug`; the pinned Charon/Aeneas extractor does not support trait objects.",
+      "stage": "0.4",
       "contract": "docs/components/context/contract.md"
     },
     {
@@ -379,14 +379,6 @@
       "contract": "docs/components/context/contract.md"
     },
     {
-      "item": "src/context.rs#clone_guard::not_clone",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "Remains open in release 0.3 pending `Context` accounting-core proof target registration and disposition.",
-      "stage": "0.3",
-      "contract": "docs/components/context/contract.md"
-    },
-    {
       "item": "src/context.rs#field_exceeded",
       "kind": "code",
       "verified_state": "neither",
@@ -446,8 +438,8 @@
       "item": "src/multivariate/order.rs#MonomialOrder::fmt",
       "kind": "code",
       "verified_state": "neither",
-      "carrier": "Display::fmt formatting method on MonomialOrder is outside the monomial-orders comparison core (start_from); remains open in release 0.3 pending formatting-boundary disposition.",
-      "stage": "0.3",
+      "carrier": "`Display::fmt` on `MonomialOrder` is outside the `monomial-orders` comparison core: no start item of that target reaches it. It writes its text through `fmt::Formatter`, and the proof of this formatting code is deferred to release 0.4.",
+      "stage": "0.4",
       "contract": "docs/components/multivariate/contract.md"
     },
     {
