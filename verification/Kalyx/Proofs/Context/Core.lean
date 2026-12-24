@@ -7,7 +7,7 @@ import Mathlib.Util.CountHeartbeats
 # Request context accounting core: proofs
 
 One theorem for each registered statement of `Kalyx.Statements.Context.Core`
-but `ChargeLawsBudgetMonotonicity`, whose planned theorem is in
+but `ChargeLawsBudgetMonotonicity`, whose theorem is in
 `Kalyx.Proofs.Context.Budget`. The type of each theorem is exactly its
 statement. Mathlib is imported so that the gate counts the heartbeats of each
 theorem.
