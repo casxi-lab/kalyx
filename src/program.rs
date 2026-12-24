@@ -38,6 +38,16 @@
 //! ```
 
 mod compile;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "awaits the extraction of dependencies and the capture of functions"
+    )
+)]
+mod free;
+#[cfg(test)]
+mod free_tests;
 #[cfg(test)]
 mod tests;
 

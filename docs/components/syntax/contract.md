@@ -1237,8 +1237,9 @@ tokens are those of `LexMode::Extended`. It has no strings and no collections,
 its parentheses only group, `true` and `false` are symbols in value position,
 and it has no call forms and no commands: `fn f(x) = [x]` fails with `Syntax`
 at the `[`, `fn f(x) = "a"` at the string, `fn f(x) = (x, 1)` at the `,`, and
-`fn f(x) = list(x)` at `list`. It may call the functions of the table that no
-[local name](#calls-of-user-functions) hides: `fn f(g) = g(1)` fails with
+`fn f(x) = list(x)` at `list`. It may call the functions of the table whose
+names are neither built in nor hidden by a
+[local name](#calls-of-user-functions): `fn f(g) = g(1)` fails with
 `Syntax` at the second `g`, whatever the table holds. The statements after the
 definition read literals again, so `{ fn g(x) = x; [1] }` ends with a list.
 
@@ -1430,10 +1431,13 @@ Stmt             := Expr(ProgExpr)
                   | If { cond: ProgCond, then_body: ProgramBody, else_body: ProgramBody } // tail-only
 ProgExpr         := Lit(LiteralExpr)
                   | Call { name: Ident, args: Vec<ProgExpr> }
-                  | CommandCall { command: Ident, operands: Vec<CommandOperand> }
+                  | CommandCall { command: CommandName, operands: Vec<CommandOperand> }
 CommandOperand   := Value(ProgExpr) | Word(Ident)
 ProgCond         := Cond(LitCondition) | Expr(ProgExpr)
 ```
+
+A `CommandName` is the name of a command, which the production `command_name`
+reads. It can have a `-` in it, as `iter-range` does, so it is no `Ident`.
 
 ### Examples of the productions of programs
 
