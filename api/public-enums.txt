@@ -33,6 +33,7 @@ FaultKind src/error.rs
 Guarantee src/shared.rs
 IntervalOutcome src/binary64/interval.rs
 IteratorForecast src/value/collection/iteration.rs
+IteratorStep src/value/collection/iteration/driver.rs
 KindOrigin src/value/kind.rs
 LimitAmount src/error.rs
 LimitField src/error.rs

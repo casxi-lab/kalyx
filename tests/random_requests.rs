@@ -140,9 +140,10 @@ fn operation(random: &mut SplitMix64) -> &'static str {
     ])
 }
 
-/// One of the three operations of the dispatch table, for the categories
-/// that test the boundaries of the operations.
-fn table_operation(random: &mut SplitMix64) -> &'static str {
+/// One of three operations that read a polynomial and require no role, for the
+/// categories that test the boundaries of the operations: a sample, not the
+/// dispatch table. Another list would change the cases of the seeds.
+fn polynomial_operation(random: &mut SplitMix64) -> &'static str {
     random.pick(&["eval", "expand", "diff"])
 }
 
@@ -448,7 +449,10 @@ fn exponents(random: &mut SplitMix64) -> (Request, Limits) {
             limits.with_max_integer_bits(limits.max_integer_bits.min(WIDEST))
         }
     };
-    (Request::new(table_operation(random), "x", &input), limits)
+    (
+        Request::new(polynomial_operation(random), "x", &input),
+        limits,
+    )
 }
 
 /// A leaf whose powers stay small: a symbol or a small number.
@@ -498,7 +502,7 @@ fn largest_limits(random: &mut SplitMix64, index: u64) -> (Request, Limits) {
     let input = bounded_expression(random);
     let variable = random.pick(&["x", "x", "x", "t"]);
     (
-        Request::new(table_operation(random), variable, &input),
+        Request::new(polynomial_operation(random), variable, &input),
         limits,
     )
 }
@@ -530,7 +534,10 @@ fn deep(random: &mut SplitMix64) -> (Request, Limits) {
         _ => Limits::new().with_max_depth(u64::MAX),
     }
     .with_max_input_bytes(1 << 20);
-    (Request::new(table_operation(random), "x", &input), limits)
+    (
+        Request::new(polynomial_operation(random), "x", &input),
+        limits,
+    )
 }
 
 /// Request `index` of `category`, generated from its own seed.

@@ -503,11 +503,96 @@ fn first_iterators(c: &mut Context) -> [(Value, &'static str); 8] {
     .map(|(iterator, text)| (Value::from_iterator(iterator, c).unwrap(), text))
 }
 
+/// `iterator` after `count` steps.
+fn after_steps(iterator: &IteratorValue, count: usize, c: &mut Context) -> Value {
+    let mut iterator = iterator.clone();
+    for _ in 0..count {
+        let Settled::Value(advance) = iterator.step(c).unwrap() else {
+            panic!("a step without a predicate has a value");
+        };
+        iterator = advance.next;
+    }
+    Value::from_iterator(iterator, c).unwrap()
+}
+
+/// The states of the iterators above after one step and, for those that end,
+/// after the step that finds the end; and every state of a zip whose left side
+/// is longer, whose last element waits for good.
+fn later_iterators(c: &mut Context) -> Vec<(Value, &'static str)> {
+    let first = first_iterators(c).map(|(value, _)| value);
+    let mut states: Vec<(Value, &'static str)> = [
+        (0, 1, "iterator(zip, pending=term)"),
+        (0, 2, "iterator(zip, pending=none)"),
+        (1, 1, "iterator(range, next=1, end=5, step=1)"),
+        (1, 6, "iterator(range, next=5, end=5, step=1)"),
+        (2, 1, "iterator(count, next=1, step=1)"),
+        (3, 1, "iterator(repeat, value=list)"),
+        (4, 1, "iterator(list, position=1, length=3)"),
+        (4, 4, "iterator(list, position=3, length=3)"),
+        (
+            5,
+            1,
+            "iterator(enumeration, kind=product, lengths=[2, 3], positions=[0, 1], done=false)",
+        ),
+        (
+            5,
+            7,
+            "iterator(enumeration, kind=product, lengths=[2, 3], positions=[1, 2], done=true)",
+        ),
+        (
+            6,
+            1,
+            "iterator(enumeration, kind=permutation, lengths=[3], positions=[0, 2], done=false)",
+        ),
+        (
+            6,
+            7,
+            "iterator(enumeration, kind=permutation, lengths=[3], positions=[2, 1], done=true)",
+        ),
+        (
+            7,
+            1,
+            "iterator(enumeration, kind=combination, lengths=[3], positions=[0, 2], done=false)",
+        ),
+        (
+            7,
+            4,
+            "iterator(enumeration, kind=combination, lengths=[3], positions=[1, 2], done=true)",
+        ),
+    ]
+    .into_iter()
+    .map(|(index, count, text): (usize, usize, _)| {
+        let iterator = first[index].as_iterator().unwrap();
+        (after_steps(iterator, count, c), text)
+    })
+    .collect();
+    let integer = |n: i64| Integer::from(n);
+    let long = IteratorValue::range(integer(0), integer(2), integer(1), c).unwrap();
+    let short = IteratorValue::range(integer(0), integer(1), integer(1), c).unwrap();
+    let uneven = long.zip(&short, c).unwrap();
+    for (count, pending) in ["none", "term", "none", "term", "term"]
+        .into_iter()
+        .enumerate()
+    {
+        let text = if pending == "none" {
+            "iterator(zip, pending=none)"
+        } else {
+            "iterator(zip, pending=term)"
+        };
+        states.push((after_steps(&uneven, count, c), text));
+    }
+    states
+}
+
 #[test]
 fn iterator_display_determinism_and_output_bounds() {
     let c = &mut ctx(Limits::new());
     let (first, second) = (first_iterators(c), first_iterators(c));
     for ((value, expected), (again, _)) in first.iter().zip(&second) {
+        check_value_display(value, again, expected);
+    }
+    let (later, second) = (later_iterators(c), later_iterators(c));
+    for ((value, expected), (again, _)) in later.iter().zip(&second) {
         check_value_display(value, again, expected);
     }
 
@@ -680,6 +765,7 @@ fn iterator_display_grammar_parses_back() {
     let c = &mut ctx(Limits::new());
     let integer = |n: i64| Integer::from(n);
     let mut values: Vec<Value> = first_iterators(c).map(|(value, _)| value).into();
+    values.extend(later_iterators(c).into_iter().map(|(value, _)| value));
     // Empty and negative ranges, large integers, and no lengths at all.
     for (start, end, step) in [
         (3, 3, 1),
@@ -707,7 +793,9 @@ fn iterator_display_grammar_parses_back() {
             rebuilt += 1;
         }
     }
-    assert_eq!(rebuilt, 2 + 10);
+    // The range and the count in their first state, both after a step and the
+    // range at its end, and the ten above.
+    assert_eq!(rebuilt, 2 + 3 + 10);
 
     // Texts with a missing, renamed or misplaced field and impossible states.
     for text in [
