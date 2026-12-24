@@ -414,6 +414,22 @@ fn check_power(part: usize) {
     check_cancellation(label, &op, &budget, power_steps(part, budget.charges));
 }
 
+/// The work of two kernels, not taken from a run: it is computed from the
+/// charging formulas of the contract. The order of the calls and the two
+/// quantities that the formulas do not define, `shifted_bits` and `guess`,
+/// are read from the source.
+#[test]
+fn kernel_work_equals_the_charging_formulas() {
+    let c = &mut ample_ctx();
+    assert!(RealBall::pi(32, 64, c).unwrap().is_value());
+    assert_eq!(c.work_used(), 21_369);
+
+    let x = real_ball(q(1, 2), q(1, 2), 32);
+    let c = &mut ample_ctx();
+    assert!(x.enclose_exp(32, 64, c).unwrap().is_value());
+    assert_eq!(c.work_used(), 34_389);
+}
+
 /// Deterministic SplitMix64 generator for the 500-case fuzz/stress test.
 struct SplitMix(u64);
 

@@ -80,6 +80,46 @@
       "cgroup_memory_peak": 3534897152,
       "run_id": "51399923113",
       "commit": "382e28a754569292e1877daa3ecde198ec7db316"
+    },
+    {
+      "part": "target/collection-tree-text/1",
+      "disk_peak": 836186112,
+      "seconds": 406.791,
+      "cgroup_memory_peak": 7319617536,
+      "run_id": "51588331341",
+      "commit": "d83d680bf880856a84fc40c2081835b3c0c0a0c3"
+    },
+    {
+      "part": "lane/collections",
+      "disk_peak": 202031104,
+      "seconds": 423.132,
+      "cgroup_memory_peak": 2805080064,
+      "run_id": "51559467630",
+      "commit": "bbd615e05dca40326c7a78a5c8df8332869c130d"
+    },
+    {
+      "part": "target/series-summer/1",
+      "disk_peak": 479002624,
+      "seconds": 152.007,
+      "cgroup_memory_peak": 5414330368,
+      "run_id": "51517777041",
+      "commit": "8b5592dae03995ab3f56c38fb363f05b213a2081"
+    },
+    {
+      "part": "target/series-kernels/1",
+      "disk_peak": 2415009792,
+      "seconds": 504.363,
+      "cgroup_memory_peak": 7537827840,
+      "run_id": "51517777041",
+      "commit": "8b5592dae03995ab3f56c38fb363f05b213a2081"
+    },
+    {
+      "part": "lane/series",
+      "disk_peak": 371916800,
+      "seconds": 616.519,
+      "cgroup_memory_peak": 3440132096,
+      "run_id": "51517777041",
+      "commit": "8b5592dae03995ab3f56c38fb363f05b213a2081"
     }
   ]
 }
