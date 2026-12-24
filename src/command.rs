@@ -343,8 +343,8 @@ pub struct Request {
     /// which operations read it, and `session-set` reads it when the operation
     /// that it runs does.
     pub variable: String,
-    /// The input text, in the input syntax of `docs/semantics.md`: the
-    /// operand of index 0.
+    /// The input text, in the input syntax of `docs/semantics.md`, or a number
+    /// of bits for `precision` and `ball`: the operand of index 0.
     pub input: String,
     /// The operand table: the operands after the input, in their order, so
     /// that the entry `operands[k-1]` is the operand of index `k`. Empty for
@@ -432,13 +432,14 @@ impl Request {
 ///
 /// The signature of an operation, which its component contract states,
 /// names the roles that it reads, whether each is required, optional or
-/// repeatable, and the start symbol of the input syntax that reads each.
+/// repeatable, and how the text of each is read, as
+/// [`RoleMeta::start_symbol`] gives it.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
 /// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`,
 /// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
-/// `interval`, `set`, `set-complement`, and `rel-not`) reject
-/// every entry as an unknown role.
+/// `interval`, `set`, `set-complement`, `rel-not`, and `session-vars`)
+/// reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -460,7 +461,8 @@ impl Request {
 pub struct Operand {
     /// The role of the operand, a name of the signature of the operation.
     pub role: String,
-    /// The text of the operand, read with the start symbol of its role.
+    /// The text of the operand, read as [`RoleMeta::start_symbol`] of its role
+    /// says.
     pub text: String,
 }
 
