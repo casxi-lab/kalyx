@@ -69,7 +69,7 @@ fn layered_term() -> Term {
 }
 
 /// Limits with `max_depth` and room for a term of that depth.
-fn roomy(max_depth: u64) -> Limits {
+pub(super) fn roomy(max_depth: u64) -> Limits {
     Limits::new()
         .with_max_depth(max_depth)
         .with_max_work(10_000_000)
@@ -141,7 +141,7 @@ fn least_needs<T>(operation: &impl Fn(&mut Context) -> Result<T>) -> Vec<(LimitF
     needs
 }
 
-fn need(needs: &[(LimitField, u64)], field: LimitField) -> u64 {
+pub(super) fn need(needs: &[(LimitField, u64)], field: LimitField) -> u64 {
     needs
         .iter()
         .find(|(name, _)| *name == field)
@@ -151,7 +151,7 @@ fn need(needs: &[(LimitField, u64)], field: LimitField) -> u64 {
 /// Checks every entry on `value`: each needs exactly its least limits and its
 /// work, fails with one less of any of them, and is cancelled at every charge.
 /// Returns what encoding and decoding need.
-fn check_entries(value: &Value) -> [Vec<(LimitField, u64)>; 2] {
+pub(super) fn check_entries(value: &Value) -> [Vec<(LimitField, u64)>; 2] {
     let bytes = encoded(value);
     let digest = sha256(&bytes);
     let encode = |context: &mut Context| encode_value(value, context);
@@ -508,7 +508,12 @@ fn the_fields_of_a_payload_cost_and_reach_what_their_value_does() {
         let Some((structured, payload)) = structured_payload(&bytes) else {
             continue;
         };
-        let read = |limits| read_payload(structured, payload, &mut context_with(limits)).map(drop);
+        let read = |limits| {
+            let context = &mut context_with(limits);
+            read_payload(structured, payload, Storage::ZERO, context)?
+                .fields
+                .map(drop)
+        };
         // A number field and its elements have the depth 0.
         let depth = match kind {
             "number-field" | "field-element" => 0,

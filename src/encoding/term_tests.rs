@@ -585,7 +585,7 @@ pub(super) fn structured_payload(bytes: &[u8]) -> Option<(StructuredKind, &[u8])
     let mut reader = Reader::new(bytes);
     reader.byte().unwrap();
     let kind = covered_kind(resolve_constructible_tag(reader.byte().unwrap()).unwrap());
-    let CoveredKind::Structured(kind) = kind.unwrap() else {
+    let CoveredKind::Atom(AtomKind::Structured(kind)) = kind.unwrap() else {
         return None;
     };
     if let StructuredKind::Query = kind {
@@ -602,7 +602,9 @@ fn assert_all_rejected(inputs: &[(&str, Vec<u8>)]) {
         let context = &mut default_context();
         let mut reader = Reader::new(&bytes[2..]);
         let read = match structured_payload(bytes) {
-            Some((kind, payload)) => read_payload(kind, payload, context).map(drop),
+            Some((kind, payload)) => read_payload(kind, payload, Storage::ZERO, context)
+                .and_then(|read| read.fields)
+                .map(drop),
             None => match bytes[1] {
                 0x10 | 0x11 => read_identity(Some(0), &mut reader, context).map(drop),
                 shape => read_leaf(shape, &mut reader, context).map(drop),

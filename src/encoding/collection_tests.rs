@@ -1,0 +1,1111 @@
+//! Unit tests of the encodings of strings, collections and iterators: the bytes,
+//! the costs and the depths of the formal specification; one encoding whatever
+//! the order of construction; the inputs that are rejected; the numbers of the
+//! elements that an iterator still gives; and the order in which limits are
+//! reported. The bounds of the representative values, the cancellation, the deep
+//! values and the random ones are tested in
+//! [`collection_boundary_tests`](super::collection_boundary_tests).
+
+use super::boundary_tests::with_limit;
+use super::positions::remaining_choices;
+use super::term_tests::{hex, term, value_of};
+use super::tests::{
+    assert_rejected, assert_same, context_with, decoded, default_context, encoded, exceeded_field,
+    fault, number,
+};
+use super::*;
+use crate::context::Storage;
+use crate::number::Integer;
+use crate::syntax::parse_literal;
+use crate::value::{
+    EnumerationKind, IteratorForecast, IteratorStep, IteratorValue, List, Map, MapKey, Record,
+    Text, Tuple, truth_from_bool,
+};
+use crate::{Limits, Settled, Truth};
+
+/// Limits that no value of these tests reaches.
+pub(super) fn ample() -> Limits {
+    Limits::new()
+        .with_max_work(1_000_000_000)
+        .with_max_input_bytes(100_000_000)
+        .with_max_output_bytes(100_000_000)
+        .with_max_depth(10_000_000)
+        .with_max_nodes(10_000_000)
+        .with_max_storage_bytes(1_000_000_000)
+}
+
+pub(super) fn wide() -> Context {
+    context_with(ample())
+}
+
+pub(super) fn int(n: i64) -> Value {
+    number(n, 1)
+}
+
+pub(super) fn truth(value: bool) -> Value {
+    Value::from_truth(truth_from_bool(value), &mut wide()).unwrap()
+}
+
+pub(super) fn text(text: &str) -> Value {
+    Value::from_text(Text::new(text, &mut wide()).unwrap(), &mut wide()).unwrap()
+}
+
+pub(super) fn list(values: &[Value]) -> Value {
+    let list = List::from_values(values, &mut wide()).unwrap();
+    Value::from_list(list, &mut wide()).unwrap()
+}
+
+pub(super) fn tuple(values: &[Value]) -> Value {
+    let tuple = Tuple::from_values(values, &mut wide()).unwrap();
+    Value::from_tuple(tuple, &mut wide()).unwrap()
+}
+
+pub(super) fn record(entries: &[(&str, Value)]) -> Value {
+    let named = |(name, value): &(&str, Value)| (String::from(*name), value.clone());
+    let entries: Vec<_> = entries.iter().map(named).collect();
+    let record = Record::from_entries(&entries, &mut wide()).unwrap();
+    Value::from_record(record, &mut wide()).unwrap()
+}
+
+pub(super) fn map(entries: &[(MapKey, Value)]) -> Value {
+    let map = Map::from_entries(entries, &mut wide()).unwrap();
+    Value::from_map(map, &mut wide()).unwrap()
+}
+
+pub(super) fn key(text: &str) -> MapKey {
+    MapKey::Text(String::from(text))
+}
+
+/// The list of these numbers.
+pub(super) fn ints(numbers: &[i64]) -> Value {
+    list(&numbers.iter().map(|n| int(*n)).collect::<Vec<_>>())
+}
+
+pub(super) fn valued(iterator: IteratorValue) -> Value {
+    Value::from_iterator(iterator, &mut wide()).unwrap()
+}
+
+pub(super) fn elements(source: &Value) -> IteratorValue {
+    IteratorValue::list(source, &mut wide()).unwrap()
+}
+
+pub(super) fn range(start: i64, end: i64, step: i64) -> IteratorValue {
+    let [start, end, step] = [start, end, step].map(Integer::from);
+    IteratorValue::range(start, end, step, &mut wide()).unwrap()
+}
+
+pub(super) fn counter(start: i64, step: i64) -> IteratorValue {
+    IteratorValue::counter(start.into(), step.into(), &mut wide()).unwrap()
+}
+
+pub(super) fn repeat(value: &Value) -> IteratorValue {
+    IteratorValue::repeat(value, &mut wide()).unwrap()
+}
+
+pub(super) fn zip(left: &IteratorValue, right: &IteratorValue) -> IteratorValue {
+    left.zip(right, &mut wide()).unwrap()
+}
+
+/// The enumeration of `kind` over `sources` at its first positions.
+pub(super) fn choices(kind: EnumerationKind, sources: &[Value], k: usize) -> IteratorValue {
+    let context = &mut wide();
+    match kind {
+        EnumerationKind::Product => IteratorValue::product(sources, context),
+        EnumerationKind::Permutation => IteratorValue::permutations(&sources[0], k, context),
+        EnumerationKind::Combination => IteratorValue::combinations(&sources[0], k, context),
+    }
+    .unwrap()
+}
+
+/// What a step of `iterator` gives, and the iterator after it.
+fn step(iterator: &IteratorValue) -> (IteratorStep, IteratorValue) {
+    let Settled::Value(advance) = iterator.step(&mut wide()).unwrap() else {
+        panic!("a step is always settled");
+    };
+    (advance.outcome, advance.next)
+}
+
+pub(super) fn after(steps: usize, iterator: &IteratorValue) -> IteratorValue {
+    let mut iterator = iterator.clone();
+    for _ in 0..steps {
+        iterator = step(&iterator).1;
+    }
+    iterator
+}
+
+/// The iterator that the encoding of `iterator` decodes to.
+fn resumed(iterator: &IteratorValue) -> IteratorValue {
+    let bytes = encode_value(&valued(iterator.clone()), &mut wide()).unwrap();
+    let copy = decode_value(&bytes, &mut wide()).unwrap();
+    copy.as_iterator().unwrap().clone()
+}
+
+/// How many elements are left, when that is a number.
+fn left(iterator: &IteratorValue) -> Option<Integer> {
+    match iterator.forecast() {
+        IteratorForecast::Exact(count) => Some(count.clone()),
+        IteratorForecast::Never | IteratorForecast::Unknown => None,
+    }
+}
+
+/// Checks the bytes of `value`, its cost and its depth: both directions pass
+/// with exactly these limits and fail with one less of any of them.
+fn assert_needs(value: &Value, bytes: &str, nodes: u64, storage: u64, depth: u64) {
+    let bytes = hex(bytes);
+    assert_eq!(encoded(value), bytes, "{value:?}");
+    assert_same(&decoded(&bytes), value);
+    assert_eq!(
+        value.storage(),
+        Storage::new(nodes, storage),
+        "{bytes:02X?}"
+    );
+    assert_eq!(decoded(&bytes).storage(), value.storage());
+    let exact = Limits::new()
+        .with_max_nodes(nodes)
+        .with_max_storage_bytes(storage)
+        .with_max_depth(depth);
+    assert_eq!(
+        encode_value(value, &mut context_with(exact)).unwrap(),
+        bytes
+    );
+    decode_value(&bytes, &mut context_with(exact)).unwrap();
+    for (field, amount) in [
+        (LimitField::Nodes, nodes),
+        (LimitField::StorageBytes, storage),
+        (LimitField::Depth, depth),
+    ] {
+        if amount > 0 {
+            let less = with_limit(exact, field, amount - 1);
+            let result = encode_value(value, &mut context_with(less));
+            assert_eq!(exceeded_field(result), field, "{bytes:02X?}");
+            let result = decode_value(&bytes, &mut context_with(less));
+            assert_eq!(exceeded_field(result), field, "{bytes:02X?}");
+        }
+    }
+}
+
+/// `body` after the version byte is rejected as no encoding of a value.
+fn assert_invalid(body: &str) {
+    let bytes = [vec![0x01], hex(body)].concat();
+    assert_rejected(&bytes, FaultKind::InvalidEncoding);
+}
+
+const HALF: &str = "17 00 01 FF 02 FF";
+const ONE: &str = "17 00 01 FF 01 FF";
+const TWO: &str = "17 00 02 FF 01 FF";
+const YES: &str = "23 11";
+
+// ---------------------------------------------------------------------------
+// Strings and containers
+
+#[test]
+fn strings_and_containers_have_the_bytes_costs_and_depths_of_the_specification() {
+    assert_needs(&text("a\u{E9}"), "01 44 03 FF 61 C3 A9", 1, 11, 0);
+    let pair = [number(1, 2), truth(true)];
+    let items = format!("02 FF {HALF} {YES}");
+    assert_needs(&list(&pair), &format!("01 45 {items}"), 3, 15, 2);
+    assert_needs(&tuple(&pair), &format!("01 46 {items}"), 3, 15, 2);
+    let sample = record(&[("a", text("x")), ("B", int(1))]);
+    let bytes = format!("01 47 02 FF 01 FF 42 {ONE} 01 FF 61 44 01 FF 78");
+    assert_needs(&sample, &bytes, 3, 24, 2);
+    // A record may use the names that a symbol cannot have.
+    let reserved = record(&[("pi", int(1))]);
+    assert_needs(
+        &reserved,
+        &format!("01 47 01 FF 02 FF 70 69 {ONE}"),
+        2,
+        15,
+        2,
+    );
+
+    let integer = |n: i64| MapKey::Integer(n.into());
+    let keys = [
+        (MapKey::Bool(false), int(1)),
+        (MapKey::Bool(true), int(2)),
+        (integer(-1), int(3)),
+        (integer(2), int(4)),
+        (key("1"), int(5)),
+        (key("\u{E9}"), int(6)),
+    ];
+    let bytes = "01 48 06 FF 00 00 17 00 01 FF 01 FF 00 01 17 00 02 FF 01 FF \
+        01 01 01 FF 17 00 03 FF 01 FF 01 00 02 FF 17 00 04 FF 01 FF \
+        02 01 FF 31 17 00 05 FF 01 FF 02 02 FF C3 A9 17 00 06 FF 01 FF";
+    assert_needs(&map(&keys), bytes, 7, 62, 2);
+    let one = |key| map(&[(key, truth(true))]);
+    let bytes = format!("01 48 01 FF 00 01 {YES}");
+    assert_needs(&one(MapKey::Bool(true)), &bytes, 2, 10, 1);
+    let bytes = format!("01 48 01 FF 01 00 2D 01 FF {YES}");
+    assert_needs(&one(integer(300)), &bytes, 2, 22, 1);
+    let bytes = format!("01 48 01 FF 02 02 FF 61 62 {YES}");
+    assert_needs(&one(key("ab")), &bytes, 2, 11, 1);
+
+    let empty = [list(&[]), tuple(&[]), record(&[]), map(&[])];
+    for (value, tag) in empty.iter().zip(["45", "46", "47", "48"]) {
+        assert_needs(value, &format!("01 {tag} FF"), 1, 8, 1);
+    }
+}
+
+#[test]
+fn keys_out_of_order_or_of_an_unknown_form_are_rejected() {
+    // The baselines are accepted.
+    decoded(&hex(&format!("01 47 02 FF 01 FF 42 {YES} 01 FF 61 {YES}")));
+    decoded(&hex(&format!("01 48 02 FF 00 00 {YES} 01 00 FF {YES}")));
+    for body in [
+        format!("47 02 FF 01 FF 61 {YES} 01 FF 42 {YES}"),
+        format!("47 02 FF 01 FF 61 {YES} 01 FF 61 {YES}"),
+        format!("47 01 FF FF {YES}"),
+        format!("47 01 FF 02 FF 31 61 {YES}"),
+        format!("47 01 FF 02 FF C3 A9 {YES}"),
+        format!("48 02 FF 01 00 FF {YES} 00 00 {YES}"),
+        format!("48 02 FF 00 00 {YES} 00 00 {YES}"),
+        format!("48 02 FF 02 01 FF 31 {YES} 01 00 01 FF {YES}"),
+        format!("48 02 FF 01 00 02 FF {YES} 01 00 01 FF {YES}"),
+        format!("48 01 FF 03 00 {YES}"),
+        format!("48 01 FF 00 02 {YES}"),
+        format!("48 01 FF 01 01 FF {YES}"),
+        format!("48 01 FF 02 01 FF C3 {YES}"),
+        String::from("44 01 FF C3"),
+        String::from("44 04 FF 61 C3 A9"),
+        String::from("45 01 FF 50"),
+        String::from("45 01 FF"),
+        format!("45 01 FF {YES} 00"),
+    ] {
+        assert_invalid(&body);
+    }
+    // The count is compared with the nodes that are left before any key is read.
+    let context = &mut context_with(Limits::new().with_max_nodes(2));
+    let bytes = hex(&format!("01 48 03 FF 03 {YES}"));
+    assert_eq!(
+        exceeded_field(decode_value(&bytes, context)),
+        LimitField::Nodes
+    );
+}
+
+#[test]
+fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
+    for reserved in ["C0", "C1", "C2", "C3"] {
+        for before in ["45 01 FF", "49 01 FF 07", "49 01 FF 00", "48 01 FF 00 00"] {
+            let bytes = hex(&format!("01 {before} {reserved}"));
+            assert_rejected(&bytes, FaultKind::Unsupported);
+        }
+    }
+    // The kinds and the stages that no release has yet are unassigned.
+    for tag in ["4A", "4B", "4D", "4F", "60", "D0", "FF"] {
+        assert_invalid(&format!("45 01 FF {tag}"));
+        assert_invalid(tag);
+    }
+    // The tag comes before the depth and the cost.
+    let tight = Limits::new().with_max_depth(1).with_max_nodes(2);
+    for (tag, kind) in [
+        ("C0", FaultKind::Unsupported),
+        ("4A", FaultKind::InvalidEncoding),
+    ] {
+        let bytes = hex(&format!("01 45 01 FF {tag}"));
+        let result = decode_value(&bytes, &mut context_with(tight));
+        assert_eq!(fault(result), kind);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stages
+
+#[test]
+fn stages_have_the_bytes_costs_and_depths_of_the_specification() {
+    let source = format!("45 02 FF {ONE} {TWO}");
+    let cursor = |at| valued(after(at, &elements(&ints(&[1, 2]))));
+    assert_needs(&cursor(0), &format!("01 49 01 FF 00 {source} FF"), 5, 44, 3);
+    assert_needs(
+        &cursor(1),
+        &format!("01 49 01 FF 00 {source} 01 FF"),
+        5,
+        44,
+        3,
+    );
+    assert_needs(
+        &cursor(2),
+        &format!("01 49 01 FF 00 {source} 02 FF"),
+        5,
+        43,
+        3,
+    );
+    assert_needs(
+        &valued(elements(&list(&[]))),
+        "01 49 01 FF 00 45 FF FF",
+        3,
+        32,
+        2,
+    );
+
+    let bytes = "01 49 01 FF 01 00 FF 00 02 FF 00 01 FF";
+    assert_needs(&valued(range(0, 2, 1)), bytes, 5, 40, 1);
+    let bytes = "01 49 01 FF 01 01 05 FF 00 05 FF 00 04 FF";
+    assert_needs(&valued(range(-5, 5, 4)), bytes, 5, 46, 1);
+    let bytes = "01 49 01 FF 01 00 05 FF 01 05 FF 01 04 FF";
+    assert_needs(&valued(range(5, -5, -4)), bytes, 5, 46, 1);
+    let bytes = "01 49 01 FF 01 00 02 FF 00 02 FF 00 01 FF";
+    assert_needs(&valued(range(2, 2, 1)), bytes, 5, 41, 1);
+    let bytes = "01 49 01 FF 01 00 07 FF 00 05 FF 00 01 FF";
+    assert_needs(&valued(range(7, 5, 1)), bytes, 5, 43, 1);
+    let bytes = "01 49 01 FF 02 00 FF 00 01 FF";
+    assert_needs(&valued(counter(0, 1)), bytes, 4, 33, 1);
+    let bytes = format!("01 49 01 FF 07 {source}");
+    assert_needs(&valued(repeat(&ints(&[1, 2]))), &bytes, 5, 43, 3);
+
+    // A value waits in the state after the first step of a zip.
+    let seven = "45 01 FF 17 00 07 FF 01 FF";
+    let lists = zip(&elements(&ints(&[1])), &elements(&ints(&[7])));
+    let row = |left: &str, right: &str, end: &str| {
+        format!("01 49 03 FF 00 45 01 FF {ONE} {left} 00 {seven} {right} 03 FF 01 FF {end}")
+    };
+    let state = |steps| valued(after(steps, &lists));
+    assert_needs(&state(0), &row("FF", "FF", "00"), 8, 87, 4);
+    let waiting = format!("01 {ONE}");
+    assert_needs(&state(1), &row("01 FF", "FF", &waiting), 9, 91, 4);
+    assert_needs(&state(2), &row("01 FF", "01 FF", "00"), 8, 84, 4);
+    assert_needs(&state(3), &row("01 FF", "01 FF", "00"), 8, 84, 4);
+
+    let pairs = zip(&range(0, 3, 1), &counter(0, 1));
+    let nested = zip(&pairs, &repeat(&text("a")));
+    let bytes = "01 49 05 FF 01 00 FF 00 03 FF 00 01 FF 02 00 FF 00 01 FF \
+        03 FF 01 FF 00 07 44 01 FF 61 03 02 FF 03 FF 00";
+    assert_needs(&valued(nested), bytes, 12, 124, 3);
+}
+
+#[test]
+fn enumerations_have_the_bytes_costs_and_depths_of_the_specification() {
+    let (three, four, five) = (
+        "17 00 03 FF 01 FF",
+        "17 00 04 FF 01 FF",
+        "17 00 05 FF 01 FF",
+    );
+    let kind = EnumerationKind::Product;
+    let product = choices(kind, &[ints(&[1, 2]), ints(&[3, 4, 5])], 0);
+    let sources = format!("45 02 FF {ONE} {TWO} 45 03 FF {three} {four} {five}");
+    let state = |end: &str| format!("01 49 01 FF 04 00 02 FF {sources} FF {end}");
+    assert_needs(&valued(product.clone()), &state("FF FF 00"), 9, 104, 3);
+    assert_needs(
+        &valued(after(4, &product)),
+        &state("01 FF 01 FF 00"),
+        9,
+        104,
+        3,
+    );
+    let done = after(6, &product);
+    assert_needs(&valued(done), &state("01 FF 02 FF 01"), 9, 103, 3);
+
+    let kind = EnumerationKind::Permutation;
+    let permutation = choices(kind, &[ints(&[1, 2, 3])], 2);
+    let source = format!("45 03 FF {ONE} {TWO} {three}");
+    let bytes = format!("01 49 01 FF 04 01 01 FF {source} 02 FF FF 01 FF 00");
+    assert_needs(&valued(permutation), &bytes, 6, 74, 3);
+    let kind = EnumerationKind::Combination;
+    let combination = after(5, &choices(kind, &[ints(&[1, 2, 3, 4, 5])], 2));
+    let source = format!("45 05 FF {ONE} {TWO} {three} {four} {five}");
+    let bytes = format!("01 49 01 FF 04 02 01 FF {source} 02 FF 01 FF 03 FF 00");
+    assert_needs(&valued(combination), &bytes, 8, 88, 3);
+
+    let empty = choices(EnumerationKind::Product, &[], 0);
+    assert_needs(
+        &valued(empty.clone()),
+        "01 49 01 FF 04 00 FF FF 00",
+        2,
+        25,
+        1,
+    );
+    let done = after(1, &empty);
+    assert_needs(&valued(done), "01 49 01 FF 04 00 FF FF 01", 2, 24, 1);
+}
+
+#[test]
+fn states_that_no_iterator_has_are_rejected_as_no_encoding() {
+    let source = format!("45 02 FF {ONE} {TWO}");
+    let three = format!("45 03 FF {YES} {YES} {YES}");
+    let bodies = [
+        // A cursor behind the end, a source that is no list, a step of zero.
+        format!("49 01 FF 00 {source} 03 FF"),
+        String::from("49 01 FF 00 46 FF FF"),
+        String::from("49 01 FF 01 00 FF 00 02 FF 00 FF"),
+        String::from("49 01 FF 02 00 FF 00 FF"),
+        // A k that does not belong to its kind, no source and two sources.
+        format!("49 01 FF 04 00 01 FF 45 01 FF {YES} 01 FF FF 00"),
+        format!("49 01 FF 04 01 01 FF 45 01 FF {YES} FF 00"),
+        String::from("49 01 FF 04 01 FF FF 00"),
+        format!("49 01 FF 04 02 02 FF {three} {three} 01 FF FF 00"),
+        format!("49 01 FF 04 02 01 FF {source} 03 FF FF 01 FF 02 FF 00"),
+        // Positions behind the source, repeated, and not ascending.
+        format!("49 01 FF 04 00 01 FF {source} FF 02 FF 00"),
+        format!("49 01 FF 04 00 01 FF {source} FF 03 FF 00"),
+        format!("49 01 FF 04 01 01 FF {three} 02 FF 01 FF 01 FF 00"),
+        format!("49 01 FF 04 02 01 FF {three} 02 FF 01 FF FF 00"),
+        format!("49 01 FF 04 02 01 FF {three} 02 FF 01 FF 01 FF 00"),
+        // An empty factor, done before the last positions, a third flag.
+        format!("49 01 FF 04 00 02 FF {source} 45 FF FF FF FF 00"),
+        format!("49 01 FF 04 00 01 FF {source} FF FF 01"),
+        format!("49 01 FF 04 01 01 FF {three} 02 FF 02 FF FF 01"),
+        format!("49 01 FF 04 02 01 FF {three} 02 FF FF 02 FF 01"),
+        format!("49 01 FF 04 00 01 FF {source} FF 01 FF 02"),
+        format!("49 01 FF 04 03 01 FF {source} FF FF 00"),
+        // The stages of functions, an unassigned one, and a reserved tag there.
+        String::from("49 01 FF 05 FF"),
+        String::from("49 01 FF 06 FF"),
+        String::from("49 01 FF 08 00 FF 00 01 FF"),
+        String::from("49 01 FF C0 00 FF 00 01 FF"),
+    ];
+    for body in bodies {
+        assert_invalid(&body);
+    }
+    // The last positions may be done.
+    for body in [
+        format!("49 01 FF 04 01 01 FF {three} 02 FF 02 FF 01 FF 01"),
+        format!("49 01 FF 04 02 01 FF {three} 02 FF 01 FF 02 FF 01"),
+    ] {
+        let value = decoded(&hex(&format!("01 {body}")));
+        let left = left(value.as_iterator().unwrap());
+        assert_eq!(left, Some(Integer::from(0_u64)));
+    }
+}
+
+#[test]
+fn a_stage_table_is_the_post_order_of_one_tree() {
+    let leaf = "02 00 FF 00 01 FF";
+    let table = |rows: u8, end: &str| {
+        let leaves = vec![leaf; rows as usize].join(" ");
+        let count = rows + u8::from(!end.is_empty());
+        format!("49 {count:02X} FF {leaves} {end}")
+    };
+    decoded(&hex(&format!("01 {}", table(2, "03 FF 01 FF 00"))));
+    for (rows, end) in [
+        (2, "03 01 FF FF 00"),
+        (1, "03 FF FF 00"),
+        (2, "03 01 FF 01 FF 00"),
+        (3, "03 FF 01 FF 00"),
+        (3, "03 FF 02 FF 00"),
+        (2, "03 03 FF 01 FF 00"),
+        (2, "03 FF 01 FF 02"),
+        (2, ""),
+    ] {
+        assert_invalid(&table(rows, end));
+    }
+    assert_invalid("49 FF");
+    // A child beyond the rows before the zip fails where it is read, and every
+    // other wrong one after the value that waits, which has 11 nodes here.
+    let waiting = format!("01 45 0A FF {}", [YES; 10].join(" "));
+    let read = |children: &str| {
+        let bytes = hex(&format!(
+            "01 {}",
+            table(2, &format!("03 {children} {waiting}"))
+        ));
+        decode_value(&bytes, &mut context_with(Limits::new().with_max_nodes(14)))
+    };
+    for children in ["03 FF 01 FF", "FF 03 FF"] {
+        assert_eq!(fault(read(children)), FaultKind::InvalidEncoding);
+    }
+    for children in ["FF 01 FF", "01 FF FF", "02 FF 01 FF"] {
+        assert_eq!(exceeded_field(read(children)), LimitField::Nodes);
+    }
+}
+
+#[test]
+fn the_second_source_of_an_enumeration_is_a_list_or_fails_at_its_tag() {
+    let bytes = |tag: &str| {
+        let first = format!("45 01 FF {YES}");
+        hex(&format!(
+            "01 49 01 FF 04 00 02 FF {first} {tag} 01 FF {YES} FF FF FF 00"
+        ))
+    };
+    let baseline = decoded(&bytes("45"));
+    assert_eq!(baseline.storage(), Storage::new(6, 75));
+    assert_eq!(encoded(&baseline), bytes("45"));
+    let tight = Limits::new().with_max_nodes(3);
+    let result = decode_value(&bytes("45"), &mut context_with(tight));
+    assert_eq!(exceeded_field(result), LimitField::Nodes);
+    for limits in [Limits::new(), tight] {
+        let read = |tag: &str| fault(decode_value(&bytes(tag), &mut context_with(limits)));
+        assert_eq!(read("46"), FaultKind::InvalidEncoding);
+        assert_eq!(read("17"), FaultKind::InvalidEncoding);
+        assert_eq!(read("C0"), FaultKind::Unsupported);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Going on after decoding
+
+/// Checks each state of `iterator` up to its end, at most `steps` of them: it
+/// comes back with the same stages, the same number of elements left and the
+/// same further steps.
+fn check_every_state(iterator: &IteratorValue, steps: usize) {
+    let mut state = iterator.clone();
+    for _ in 0..steps {
+        let copy = resumed(&state);
+        assert_same(&valued(copy.clone()), &valued(state.clone()));
+        assert_eq!(copy.forecast(), state.forecast());
+        assert_eq!(
+            valued(copy.clone()).storage(),
+            valued(state.clone()).storage()
+        );
+        let ((given, next), (expected, reached)) = (step(&copy), step(&state));
+        match (&given, &expected) {
+            (IteratorStep::Yield(value), IteratorStep::Yield(other)) => assert_same(value, other),
+            (IteratorStep::Skip, IteratorStep::Skip) => {}
+            (IteratorStep::Done, IteratorStep::Done) => return,
+            other => panic!("{other:?}"),
+        }
+        assert_same(&valued(next), &valued(reached.clone()));
+        state = reached;
+    }
+}
+
+#[test]
+fn decoded_iterators_go_on_like_the_encoded_ones() {
+    let sources = [ints(&[1, 2]), list(&[text("a"), truth(true), int(3)])];
+    let letters = elements(&sources[1]);
+    let finite = [
+        letters.clone(),
+        range(-5, 5, 4),
+        range(5, -5, -4),
+        range(7, 5, 1),
+        choices(EnumerationKind::Product, &sources, 0),
+        choices(EnumerationKind::Permutation, &[ints(&[1, 2, 3])], 2),
+        choices(EnumerationKind::Combination, &[ints(&[1, 2, 3, 4])], 2),
+        zip(&letters, &counter(0, 2)),
+        zip(&repeat(&sources[0]), &letters),
+        zip(&range(0, 3, 1), &range(0, 1, 1)),
+        zip(&zip(&letters, &range(0, 9, 2)), &elements(&sources[0])),
+    ];
+    for iterator in finite {
+        check_every_state(&iterator, 64);
+    }
+    for endless in [
+        counter(7, -3),
+        repeat(&sources[1]),
+        zip(&counter(0, 1), &counter(9, 9)),
+    ] {
+        check_every_state(&endless, 9);
+    }
+}
+
+/// All states of the enumeration from its first positions on, each decoded: the
+/// number of the choices left is that of all of them without those before it.
+fn check_enumeration(kind: EnumerationKind, sources: &[Value], k: usize) {
+    let mut state = choices(kind, sources, k);
+    let total = left(&state).unwrap().magnitude_u64().unwrap();
+    for index in 0..=total {
+        let copy = resumed(&state);
+        assert_eq!(
+            left(&copy),
+            Some(Integer::from(total - index)),
+            "{kind:?} {k}"
+        );
+        assert_same(&valued(copy.clone()), &valued(state.clone()));
+        let (outcome, next) = step(&copy);
+        let is_done = matches!(outcome, IteratorStep::Done);
+        assert_eq!(is_done, index == total);
+        state = next;
+    }
+}
+
+#[test]
+fn the_choices_left_of_every_small_enumeration_agree_with_the_count_and_the_steps() {
+    let source = |length: usize| list(&vec![truth(true); length]);
+    let lengths = 1..=4;
+    for a in lengths.clone() {
+        check_enumeration(EnumerationKind::Product, &[source(a)], 0);
+        for b in lengths.clone() {
+            check_enumeration(EnumerationKind::Product, &[source(a), source(b)], 0);
+            for c in lengths.clone() {
+                let sources = [source(a), source(b), source(c)];
+                check_enumeration(EnumerationKind::Product, &sources, 0);
+            }
+        }
+    }
+    for n in 1..=6 {
+        for k in 1..=n {
+            // The arrangements of six positions are 720 at most.
+            check_enumeration(EnumerationKind::Permutation, &[source(n)], k);
+            check_enumeration(EnumerationKind::Combination, &[source(n)], k);
+        }
+    }
+}
+
+#[test]
+fn the_choices_left_are_exact_beyond_a_machine_word() {
+    let source = |length: usize| list(&vec![truth(true); length]);
+    let large = [
+        choices(EnumerationKind::Product, &vec![source(9); 25], 0),
+        choices(EnumerationKind::Permutation, &[source(70)], 65),
+        choices(EnumerationKind::Combination, &[source(200)], 90),
+    ];
+    for iterator in large {
+        assert!(left(&iterator).unwrap().bits() > 64);
+        for steps in [0, 1, 40] {
+            let state = after(steps, &iterator);
+            assert_eq!(left(&resumed(&state)), left(&state));
+        }
+    }
+    // Far from the first choice: the next one leaves exactly one fewer.
+    let count = |kind, lengths: &[usize], positions: &[usize]| {
+        remaining_choices(kind, lengths, positions, &mut wide()).unwrap()
+    };
+    let mut at: Vec<usize> = (0..40).map(|index| index * 7).collect();
+    let before = count(EnumerationKind::Combination, &[300], &at);
+    at[39] += 1;
+    let next = count(EnumerationKind::Combination, &[300], &at);
+    assert!(before.bits() > 64);
+    assert_eq!(next.increment(), before);
+    let mut at: Vec<usize> = (0..70).rev().collect();
+    at.swap(0, 69);
+    at.truncate(65);
+    let before = count(EnumerationKind::Permutation, &[70], &at);
+    assert!(before.bits() > 64);
+    // The last position moves from 5 to 69, the only larger one that is free.
+    assert_eq!(at[64], 5);
+    at[64] = 69;
+    let next = count(EnumerationKind::Permutation, &[70], &at);
+    assert_eq!(next.increment(), before);
+}
+
+#[test]
+fn an_enumeration_over_both_storage_limits_reports_the_nodes_first() {
+    let source = list(&vec![truth(true); 9]);
+    let value = valued(choices(EnumerationKind::Product, &vec![source; 25], 0));
+    let bytes = encoded(&value);
+    let cost = value.storage();
+    let read = |nodes, storage| {
+        let limits = Limits::new()
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(storage);
+        let context = &mut context_with(limits);
+        (
+            exceeded_field(decode_value(&bytes, context)),
+            context.work_used(),
+        )
+    };
+    let (field, work) = read(cost.nodes - 1, cost.bytes - 1);
+    assert_eq!(field, LimitField::Nodes);
+    let (field, least) = read(cost.nodes, 25 * 17 + 8);
+    assert_eq!(field, LimitField::StorageBytes);
+    // Neither of them has paid for the number of the elements.
+    assert_eq!(work, least);
+    let (field, counted) = read(cost.nodes, cost.bytes - 1);
+    assert_eq!(field, LimitField::StorageBytes);
+    assert!(counted > work);
+}
+
+#[test]
+fn the_choices_left_of_a_wide_combination_take_little_work() {
+    let context = &mut default_context();
+    let kind = EnumerationKind::Combination;
+    let left = remaining_choices(kind, &[8000], &[0, 7998], context).unwrap();
+    // Those that keep 0 are two, and the others choose from 7,999 positions.
+    assert_eq!(left, Integer::from(2 + 7999_u64 * 7998 / 2));
+    assert!(context.work_used() <= 1000, "{}", context.work_used());
+
+    let numbers: Vec<Value> = (0..8000).map(|_| int(1)).collect();
+    let source = format!("{ONE} ").repeat(8000);
+    let state = "02 FF FF 5D 1F FF 00";
+    let bytes = hex(&format!(
+        "01 49 01 FF 04 02 01 FF 45 5F 1F FF {source} {state}"
+    ));
+    let value = decode_value(&bytes, &mut default_context()).unwrap();
+    assert_eq!(encode_value(&value, &mut default_context()).unwrap(), bytes);
+    assert_same(
+        &valued(choices(kind, &[list(&numbers)], 2)),
+        &valued(resumed(&choices(kind, &[list(&numbers)], 2))),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// What the library cannot hold, and the order of the checks
+
+/// The body of a list with these elements.
+fn list_body(elements: &[&str]) -> Vec<u8> {
+    hex(&format!(
+        "01 45 {:02X} FF {}",
+        elements.len(),
+        elements.join(" ")
+    ))
+}
+
+#[test]
+fn an_atom_that_the_library_cannot_hold_is_rejected_after_everything_else() {
+    // A reserved name; a payload with an unknown shape; one that ends early; a
+    // query whose evidence establishes another truth value; an algebraic number
+    // of a reducible polynomial.
+    let held_by_no_value = [
+        "1B 02 FF 70 69",
+        "00 01 FF FF",
+        "00 03 FF 17 00 01",
+        "0A 10 20 02 FF 00 FF",
+        "10 02 FF 01 FF FF 01 01 FF 01 FF FF",
+    ];
+    let wide_integer = "17 00 01 01 02 FF 01 FF";
+    let limits = Limits::new().with_max_integer_bits(16);
+    for atom in held_by_no_value {
+        let read = |elements: &[&str], limits| {
+            decode_value(&list_body(elements), &mut context_with(limits))
+        };
+        assert_eq!(
+            fault(read(&[atom], limits)),
+            FaultKind::InvalidEncoding,
+            "{atom}"
+        );
+        assert_eq!(
+            fault(read(&[atom, YES], limits)),
+            FaultKind::InvalidEncoding
+        );
+        let over = read(&[atom, wide_integer], limits);
+        assert_eq!(exceeded_field(over), LimitField::IntegerBits, "{atom}");
+        let reserved = read(&[atom, "C0"], limits);
+        assert_eq!(fault(reserved), FaultKind::Unsupported, "{atom}");
+        // What follows is charged beside it.
+        let few = Limits::new().with_max_nodes(3);
+        let over = read(&[atom, "45 02 FF 23 11 23 11"], few);
+        assert_eq!(exceeded_field(over), LimitField::Nodes, "{atom}");
+        // It can also be the source of nothing: a stage holds it.
+        let bytes = hex(&format!("01 49 01 FF 07 {atom}"));
+        assert_rejected(&bytes, FaultKind::InvalidEncoding);
+        let bytes = hex(&format!("01 49 01 FF 07 45 02 FF {atom} C0"));
+        assert_rejected(&bytes, FaultKind::Unsupported);
+    }
+    // What stands before the payload ends the reading.
+    for atom in [
+        "23 13",
+        "17 00 02 FF 02 FF",
+        "00 09 FF 17",
+        "0A 13 20 01 FF 00",
+    ] {
+        let result = decode_value(&list_body(&[atom, "C0"]), &mut default_context());
+        assert_eq!(fault(result), FaultKind::InvalidEncoding, "{atom}");
+    }
+}
+
+#[test]
+fn a_payload_whose_count_cannot_be_read_counts_as_the_least_such_number() {
+    // An `and` whose count has some digits and then ends, or ends in a zero.
+    let count = |digits: &[u8]| [&[CONDITION_SHAPE, 0x06], digits].concat();
+    let cases = [
+        (count(&[0x05]), 1),
+        (count(&[0x05, 0x05]), 255),
+        (count(&[0x05, 0x00, 0xFF]), 255),
+        (count(&[0x05, 0x05, 0x05]), 255 * 255),
+    ];
+    for (payload, least) in cases {
+        let mut bytes = vec![0x01, 0x45, 0x01, 0xFF, 0x00, payload.len() as u8, 0xFF];
+        bytes.extend(&payload);
+        let read = |nodes| {
+            let limits = Limits::new().with_max_nodes(nodes);
+            decode_value(&bytes, &mut context_with(limits))
+        };
+        // The list has one node of its own.
+        assert_eq!(
+            fault(read(1 + least)),
+            FaultKind::InvalidEncoding,
+            "{payload:?}"
+        );
+        assert_eq!(
+            exceeded_field(read(least)),
+            LimitField::Nodes,
+            "{payload:?}"
+        );
+        // The same nodes are gone for what follows.
+        bytes[2] = 0x02;
+        bytes.extend(hex(YES));
+        let read = |nodes| {
+            let limits = Limits::new().with_max_nodes(nodes);
+            decode_value(&bytes, &mut context_with(limits))
+        };
+        let expected = fault(read(2 + least));
+        assert_eq!(expected, FaultKind::InvalidEncoding, "{payload:?}");
+        assert_eq!(
+            exceeded_field(read(1 + least)),
+            LimitField::Nodes,
+            "{payload:?}"
+        );
+    }
+}
+
+#[test]
+fn an_encoding_reports_all_fields_and_then_the_depth_the_nodes_the_bytes_and_the_output() {
+    let large = number(i64::MAX, 1);
+    let value = list(&[large, text("a string")]);
+    let read = |limits: Limits| exceeded_field(encode_value(&value, &mut context_with(limits)));
+    let least = Limits::new().with_max_output_bytes(0);
+    assert_eq!(read(least), LimitField::OutputBytes);
+    let least = least.with_max_storage_bytes(20);
+    assert_eq!(read(least), LimitField::StorageBytes);
+    let least = least.with_max_nodes(2);
+    assert_eq!(read(least), LimitField::Nodes);
+    let least = least.with_max_depth(1);
+    assert_eq!(read(least), LimitField::Depth);
+    let least = least.with_max_input_bytes(7);
+    assert_eq!(read(least), LimitField::InputBytes);
+    let least = least.with_max_integer_bits(62);
+    assert_eq!(read(least), LimitField::IntegerBits);
+
+    // The fields of a key, of a stage and of a value that is behind it.
+    let wide_key = map(&[(MapKey::Integer(i64::MAX.into()), text("a string"))]);
+    let stage = valued(counter(i64::MAX, 1));
+    let tight = Limits::new().with_max_integer_bits(62).with_max_depth(0);
+    for value in [wide_key, stage] {
+        let result = encode_value(&value, &mut context_with(tight));
+        assert_eq!(exceeded_field(result), LimitField::IntegerBits);
+    }
+    let named = record(&[("a_name", truth(true))]);
+    let tight = Limits::new().with_max_input_bytes(5).with_max_depth(0);
+    let result = encode_value(&named, &mut context_with(tight));
+    assert_eq!(exceeded_field(result), LimitField::InputBytes);
+}
+
+#[test]
+fn a_value_inside_that_has_no_encoding_is_reported_where_it_stands() {
+    let context = &mut wide();
+    let extension = KindDescriptor::extension("test-extension", 0x60, false).unwrap();
+    let registered = Value::from_atom(extension, Truth::True, context).unwrap();
+    let number_kind = resolve_constructible_tag(0x17).unwrap();
+    let foreign = Value::from_atom(number_kind, Truth::True, context).unwrap();
+    let long = text("a string");
+    let tight = Limits::new().with_max_input_bytes(1);
+    let encode = |values: &[Value]| encode_value(&list(values), &mut context_with(tight));
+    let both = [registered.clone(), foreign.clone()];
+    assert_eq!(fault(encode(&both)), FaultKind::Unsupported);
+    let both = [foreign.clone(), registered.clone()];
+    assert_eq!(fault(encode(&both)), FaultKind::InvalidEncoding);
+    assert_eq!(
+        fault(encode(&[registered, long.clone()])),
+        FaultKind::Unsupported
+    );
+    assert_eq!(
+        exceeded_field(encode(&[long, foreign.clone()])),
+        LimitField::InputBytes
+    );
+    let stage = valued(repeat(&foreign));
+    let result = encode_value(&stage, &mut default_context());
+    assert_eq!(fault(result), FaultKind::InvalidEncoding);
+}
+
+// ---------------------------------------------------------------------------
+// Depth
+
+/// `value` inside `levels` lists.
+pub(super) fn in_lists(levels: usize, value: Value) -> Value {
+    let mut value = value;
+    for _ in 0..levels {
+        value = list(&[value]);
+    }
+    value
+}
+
+#[test]
+fn every_literal_that_the_default_depth_admits_is_encoded_and_read_back() {
+    let cases = [(127, "1", Some(391)), (125, "x/y", None)];
+    for (levels, leaf, length) in cases {
+        let source = format!("{}{leaf}{}", "[".repeat(levels), "]".repeat(levels));
+        let value = parse_literal(&source, &mut default_context()).unwrap();
+        let bytes = encode_value(&value, &mut default_context()).unwrap();
+        if let Some(length) = length {
+            assert_eq!(bytes.len(), length);
+        }
+        let copy = decode_value(&bytes, &mut default_context()).unwrap();
+        assert_same(&copy, &value);
+        let tight = Limits::new().with_max_depth(127);
+        let result = encode_value(&value, &mut context_with(tight));
+        assert_eq!(exceeded_field(result), LimitField::Depth);
+    }
+}
+
+#[test]
+fn a_literal_one_level_deeper_is_refused_by_the_reader_and_by_the_encoding() {
+    for (levels, leaf) in [(128, "1"), (126, "x/y")] {
+        let source = format!("{}{leaf}{}", "[".repeat(levels), "]".repeat(levels));
+        let result = parse_literal(&source, &mut default_context());
+        assert_eq!(exceeded_field(result), LimitField::Depth);
+        let value = in_lists(levels, value_of("term", term(leaf)));
+        let result = encode_value(&value, &mut default_context());
+        assert_eq!(exceeded_field(result), LimitField::Depth);
+        let bytes = encode_value(&value, &mut wide()).unwrap();
+        let result = decode_value(&bytes, &mut default_context());
+        assert_eq!(exceeded_field(result), LimitField::Depth);
+    }
+}
+
+#[test]
+fn the_reader_of_literals_is_stricter_about_an_empty_list_than_the_encoding() {
+    let source = format!("{}{}", "[".repeat(128), "]".repeat(128));
+    let result = parse_literal(&source, &mut default_context());
+    assert_eq!(exceeded_field(result), LimitField::Depth);
+    let value = in_lists(127, list(&[]));
+    let bytes = encode_value(&value, &mut default_context()).unwrap();
+    assert_same(
+        &decode_value(&bytes, &mut default_context()).unwrap(),
+        &value,
+    );
+}
+
+#[test]
+fn every_stage_counts_one_level_beside_the_values_in_it() {
+    let inner = list(&[text("a")]);
+    let source = list(std::slice::from_ref(&inner));
+    let waiting = after(1, &zip(&elements(&source), &counter(0, 1)));
+    let stages = [
+        (elements(&source), 3),
+        (range(0, 2, 1), 1),
+        (counter(0, 1), 1),
+        (zip(&counter(0, 1), &repeat(&inner)), 3),
+        (waiting, 4),
+        (choices(EnumerationKind::Product, &[source.clone()], 0), 3),
+        (repeat(&inner), 2),
+    ];
+    for (stage, depth) in stages {
+        let value = valued(stage);
+        let bytes = encoded(&value);
+        let exact = Limits::new().with_max_depth(depth);
+        assert_eq!(
+            encode_value(&value, &mut context_with(exact)).unwrap(),
+            bytes
+        );
+        decode_value(&bytes, &mut context_with(exact)).unwrap();
+        let less = Limits::new().with_max_depth(depth - 1);
+        let result = encode_value(&value, &mut context_with(less));
+        assert_eq!(exceeded_field(result), LimitField::Depth, "{value:?}");
+        let result = decode_value(&bytes, &mut context_with(less));
+        assert_eq!(exceeded_field(result), LimitField::Depth, "{value:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One encoding whatever the order of construction
+
+#[test]
+fn equal_values_have_equal_bytes_however_they_were_made() {
+    let context = &mut wide();
+    let entries = [
+        (key("c"), int(1)),
+        (MapKey::Integer(3_i64.into()), text("x")),
+    ];
+    let keyed = |reversed: bool| {
+        let mut entries = entries.to_vec();
+        entries.push((MapKey::Bool(true), int(2)));
+        if reversed {
+            entries.reverse();
+        }
+        map(&entries)
+    };
+    let named = |reversed: bool| {
+        let mut entries = vec![("a", int(1)), ("B", text("y")), ("c", keyed(reversed))];
+        if reversed {
+            entries.reverse();
+        }
+        record(&entries)
+    };
+    let joined = |left: Value, right: Value, context: &mut Context| {
+        left.concatenate(&right, context).unwrap()
+    };
+    let source = |reversed| list(&[keyed(reversed), int(2), named(reversed)]);
+    let halves = joined(list(&[keyed(true)]), list(&[int(2), named(true)]), context);
+    let tuple_halves = joined(tuple(&[keyed(true)]), tuple(&[int(2)]), context);
+    let enumerated = |reversed| {
+        let kind = EnumerationKind::Combination;
+        valued(after(1, &choices(kind, &[source(reversed)], 2)))
+    };
+    let waiting = |reversed| valued(after(1, &zip(&elements(&source(reversed)), &counter(0, 1))));
+    let paired = |steps: usize, before: usize| {
+        let (left, right) = (elements(&source(false)), counter(0, 1));
+        valued(after(
+            steps,
+            &zip(&after(before, &left), &after(before, &right)),
+        ))
+    };
+    let empty_choice = |kind| valued(choices(kind, &[ints(&[1, 2])], 0));
+    let no_source = || valued(choices(EnumerationKind::Product, &[], 0));
+    let pairs = [
+        (
+            text("a\u{E9}b"),
+            joined(text("a"), text("\u{E9}b"), context),
+        ),
+        (source(false), source(true)),
+        (source(false), halves),
+        (tuple(&[keyed(false), int(2)]), tuple_halves),
+        (named(false), named(true)),
+        (keyed(false), keyed(true)),
+        (
+            valued(after(1, &elements(&source(false)))),
+            valued(after(1, &elements(&source(true)))),
+        ),
+        (valued(after(1, &range(0, 10, 3))), valued(range(3, 10, 3))),
+        (valued(after(2, &counter(0, 2))), valued(counter(4, 2))),
+        (paired(2, 0), paired(0, 1)),
+        (waiting(false), waiting(true)),
+        (enumerated(false), enumerated(true)),
+        (empty_choice(EnumerationKind::Permutation), no_source()),
+        (empty_choice(EnumerationKind::Combination), no_source()),
+        (valued(repeat(&keyed(false))), valued(repeat(&keyed(true)))),
+    ];
+    for (left, right) in pairs {
+        assert!(left.stored_eq(&right, context).unwrap(), "{left:?}");
+        let bytes = encoded(&left);
+        assert_eq!(encoded(&right), bytes, "{left:?}");
+        assert_eq!(encoded(&left), bytes);
+        assert_same(&decoded(&bytes), &left);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Large values
+
+#[test]
+fn a_list_of_the_most_numbers_round_trips_under_the_default_limits() {
+    let count = Limits::new().max_nodes - 1;
+    let value = list(&vec![int(1); count as usize]);
+    let bytes = encode_value(&value, &mut default_context()).unwrap();
+    assert_same(
+        &decode_value(&bytes, &mut default_context()).unwrap(),
+        &value,
+    );
+    let more = list(&vec![int(1); count as usize + 1]);
+    let result = encode_value(&more, &mut default_context());
+    assert!(matches!(
+        exceeded_field(result),
+        LimitField::Nodes | LimitField::Work
+    ));
+}
+
+#[test]
+fn an_iterator_whose_shared_stages_double_at_each_level_ends_at_the_work_limit() {
+    let unlimited = || {
+        let limits = ample()
+            .with_max_nodes(u64::MAX)
+            .with_max_storage_bytes(u64::MAX)
+            .with_max_work(u64::MAX);
+        context_with(limits)
+    };
+    let mut iterator = counter(0, 1);
+    let mut small = None;
+    for level in 0..58 {
+        iterator = iterator.zip(&iterator, &mut unlimited()).unwrap();
+        if level == 5 {
+            small = Some(iterator.clone());
+        }
+    }
+    let value = Value::from_iterator(iterator, &mut unlimited()).unwrap();
+    let context = &mut context_with(Limits::new().with_max_nodes(u64::MAX));
+    let result = encode_value(&value, context);
+    assert_eq!(exceeded_field(result), LimitField::Work);
+    assert_eq!(context.output_used(), 0);
+    // Six levels are written out in full.
+    let value = valued(small.unwrap());
+    let bytes = encoded(&value);
+    assert_eq!(bytes[2..4], [127, 0xFF]);
+    assert_same(&decoded(&bytes), &value);
+}
+
+#[test]
+fn a_large_declared_count_allocates_nothing_and_ends_at_the_nodes() {
+    for before in ["45", "46", "47", "48", "49", "49 01 FF 04 00"] {
+        let read = |count: &str| {
+            let bytes = hex(&format!("01 {before} {count}"));
+            decode_value(&bytes, &mut default_context())
+        };
+        assert_eq!(exceeded_field(read("FE FE FE FE FF")), LimitField::Nodes);
+        assert_eq!(fault(read("05 FF")), FaultKind::InvalidEncoding);
+    }
+}

@@ -44,6 +44,10 @@ mod answers;
 #[cfg(test)]
 mod boundary_tests;
 mod codes;
+#[cfg(test)]
+mod collection_boundary_tests;
+#[cfg(test)]
+mod collection_tests;
 mod containers;
 mod fields;
 mod keys;
@@ -178,10 +182,10 @@ fn invalid(message: &str) -> Error {
 /// The canonical encoding of `value`: the version byte, the tag and the
 /// payload.
 ///
-/// Checks `value` against `max_integer_bits`, `max_depth`, `max_nodes` and
-/// `max_storage_bytes`, then writes it, charging one work unit per machine
-/// word of each integer before converting it, and last charges every byte as
-/// output.
+/// Checks all fields of `value` against their limits, then the whole against
+/// `max_depth`, `max_nodes` and `max_storage_bytes`, then writes it, charging
+/// one work unit per machine word of each integer before converting it, and
+/// last charges every byte as output.
 ///
 /// # Errors
 ///
