@@ -709,6 +709,31 @@ fn the_nodes_of_a_unit_are_counted() {
     assert_eq!(measured("a chain", &compiled), (502, 2));
 }
 
+// The contract of the parser states these numbers.
+#[test]
+fn the_examples_of_the_contract_have_their_nodes_depth_and_charges() {
+    for (entry, source, nodes, depth) in [
+        (Expression, "((x))", 1, 1),
+        (Expression, "1+1+1+1", 5, 2),
+        (Expression, "a - b", 3, 2),
+        (Expression, "a + -b", 4, 3),
+        (Program, "{ 1 }", 4, 2),
+        (Program, "{ run col-len(run iter-collect(s)) }", 6, 4),
+        (Function, "fn f(x) = x + 1", 5, 3),
+    ] {
+        let compiled = unit(entry, source);
+        assert_eq!(measured(source, &compiled), (nodes, depth), "{source}");
+    }
+    for (entry, source, work) in [
+        (Expression, "f(x, 1) + c()", 25),
+        (Function, "fn f(x, y) := { let z = x + y; return z }", 61),
+    ] {
+        let c = &mut context();
+        parse(entry, source, c).unwrap();
+        assert_eq!(c.work_used(), work, "{source}");
+    }
+}
+
 // The first node in postorder that is too deep is the one that the error
 // names, though the reading admits the text.
 #[test]
@@ -765,9 +790,16 @@ fn an_expression_can_be_too_deep_where_its_term_is_not() {
         let limits = Limits::new().with_max_depth(depth - 1);
         let term = crate::parse(source, &mut under(limits)).unwrap();
         assert_eq!(term.display(&mut context()).unwrap(), value);
-        let (field, amount, ..) = exceeded(Expression, source, limits);
-        let expected = (LimitField::Depth, LimitAmount::Required(depth));
-        assert_eq!((field, amount), expected, "{source}");
+        let first = source.find('1').unwrap();
+        assert_eq!(
+            exceeded(Expression, source, limits),
+            (
+                LimitField::Depth,
+                LimitAmount::Required(depth),
+                first,
+                first + 1
+            )
+        );
     }
 }
 
