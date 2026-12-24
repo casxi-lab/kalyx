@@ -2105,10 +2105,20 @@
           ]
         },
         {
-          "name": "equal-forgets-unknown",
+          "name": "equal-unknown-is-false",
           "file": "src/value/collection/tree.rs",
           "find": "                        Truth::Unknown => answer = Truth::Unknown,",
-          "replace": "                        Truth::Unknown => answer = Truth::True,",
+          "replace": "                        Truth::Unknown => answer = Truth::False,",
+          "fails": [
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
+          ]
+        },
+        {
+          "name": "equal-true-resets-unknown",
+          "file": "src/value/collection/tree.rs",
+          "find": "                        Truth::True => {}",
+          "replace": "                        Truth::True => answer = Truth::True,",
           "fails": [
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
