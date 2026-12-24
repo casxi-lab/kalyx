@@ -692,7 +692,12 @@ operation that the name gives runs it. An operation is registered only by
 its name in this one table: no other place of the library registers an
 operation, every lookup by a name, that of `kalyx::command::operation`
 included, reads this table or the metadata built from it, and no request
-reaches an operation that the table does not hold. The message of an unknown
+reaches an operation that the table does not hold. The
+[syntax contract](../syntax/contract.md#commands-that-a-program-may-run) also
+lists operations by name: the commands that a program may run. That list states
+how a program writes their operands, and it registers nothing: a program runs
+the operation that this table holds under the same name, and a command without
+one cannot run. The message of an unknown
 operation lists the operations of the table. The operation index below has
 one row for each operation of the table, in its order: the name, the
 contract of its component, its signature, which gives its roles and so its
