@@ -1060,6 +1060,26 @@ fn argument_mode_runs_numerical_commands_for_every_arity_and_matches_library() {
     }
 }
 
+// The signs of scopes change nothing for a scope that has none and does not
+// read: its whole line, with the message, is that of the releases before them.
+#[test]
+fn a_broken_scope_without_signs_keeps_its_line() {
+    let row: Row = (
+        &[
+            "--operand",
+            "property=real",
+            "--operand",
+            "scope=x: real y",
+            "ask",
+            "x",
+        ],
+        "ask\t\tx\t\tproperty=real;scope=x: real y",
+        1,
+        "error-at\t0\t0\t0\tSyntax\t8..9\t-\t-\t-\t-\texpected `,` or the end of the input\t2\n",
+    );
+    assert_every_entry_gives(&[row]);
+}
+
 #[test]
 fn argument_mode_numerical_command_negative_cases_and_invalid_interval() {
     let error_cases: [(&str, &[&str], &[u8]); 5] = [
