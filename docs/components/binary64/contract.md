@@ -680,6 +680,28 @@ decoded values only, never the bit pattern of a NaN result. The behaviour of
 these four primitives is therefore a premise of the formal target
 `binary64-eft`: it is not proved, and it is not a trusted axiom either.
 
+Two proof targets may not cut the same function, since both would declare it at
+the root of Lean, which
+[rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)
+excludes. The two
+[planned targets](#planned-refinement-targets-for-directed-rounding-and-intervals)
+for directed rounding and for the intervals are therefore to be cut at
+functions that no other target cuts:
+
+- `src/binary64/directed.rs` reaches the primitives and `two_sum` only through
+  six private functions: `nearest_add`, `nearest_mul`, `nearest_div`,
+  `nearest_sqrt`, `nearest_fma` and `sum_and_error`. Each is one call of the
+  operation that it stands for, with the same operands in the same order.
+  `binary64-directed` is to cut these six.
+- `src/binary64/interval.rs` builds the texts of its faults only in the private
+  function `text`, which is one call of `String::from`; the kind of a fault and
+  its missing span stay in the code to be translated. `binary64-interval` is to
+  cut `text` and the five directed helpers `add`, `sub`, `mul`, `div` and
+  `sqrt`.
+
+That each of the seven private functions makes only the call stated is
+established by review, not by a proof.
+
 ### Formal primitive assumptions and IEEE 754 fault coverage
 
 Every formal specification and refinement statement over the binary64 scalar
