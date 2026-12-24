@@ -36,7 +36,7 @@ characters and the escapes of string literals are taken over, in
 `src/syntax/literal_tests.rs` are adapted from its tests, as
 [PORTING](../../../PORTING.md) records. The first caller of the parser in the
 library is the [command entry](../command/contract.md), which gives it the
-input of every request. The entry point of
+texts of a request that the grammar reads. The entry point of
 [collection and string literals](#collection-and-string-literals),
 `parse_literal`, is implemented as well; no command uses it yet. The grammar of
 [programs and user functions](#programs-and-user-functions) is implemented up
@@ -1366,8 +1366,8 @@ disjoint lexical rules partition every `.` occurrence without ambiguity:
    a `.` not followed by an ASCII digit (as in `r.field` or `({a: 1}).a`)
    cleanly separates from a preceding identifier and would emit a `Dot` token
    only in an extended mode, while standalone `.` or `1 + .` still fails with
-   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, preserving
-   every release 0.1 and 0.2 span and charge byte for byte.
+   `Syntax`. `LexMode::Core` and `LexMode::Scope` never enable L3, so L3
+   changes no span and no charge of an input that they read.
 
 #### Explicit non-acceptance of matrix and vector linear syntax (release 0.4 reservation)
 

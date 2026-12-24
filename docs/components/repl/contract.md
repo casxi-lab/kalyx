@@ -169,8 +169,8 @@ dispatch table (`OPERATIONS`); each is translated by `kalyx-repl` into public
   unchanged. `kalyx-repl` publishes the fallback `error` line (`Cancelled`),
   records status `1` (`REQUEST_FAILED`), clears the signal flag, and returns to
   the prompt so the user can continue the session.
-- **While a line is built.** When a request has ended in a value or a state
-  and a charge of `serialize` observes the Ctrl-C, the request has no line:
+- **When writing a line observes it.** When a request has ended in a value or
+  a state and a charge of `serialize` observes the Ctrl-C, it has no line:
   `kalyx-repl` writes a diagnostic to standard error, records status `1`
   (`REQUEST_FAILED`), clears the signal flag and returns to the prompt. A
   commit that the request made stays. When the request has ended in an error
