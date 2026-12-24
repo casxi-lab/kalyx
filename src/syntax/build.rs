@@ -199,7 +199,8 @@ impl SyntaxTerms {
 
     /// Whether the node at `index` has left the tree: a leaf and a node with a
     /// term [in its place](SyntaxTerms::place) when their turn comes, a
-    /// `piecewise` before its condition is built, and every other node once its
+    /// `piecewise` before its condition is built, a literal when it is given out
+    /// as an [element](SyntaxTerms::element), and every other node once its
     /// operands are built. A failure after that does not put it back. A node
     /// that the building does not come to stays, as in a branch that is not
     /// selected, and so does a literal or a user call at which a term fails.
