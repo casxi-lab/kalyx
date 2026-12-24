@@ -163,7 +163,7 @@ fn described(node: &CompiledNode) -> (String, Vec<usize>) {
             LitCondition::Or(operands) => ("or".to_owned(), operands.clone()),
             LitCondition::Defined(operand) => ("defined".to_owned(), vec![*operand]),
             LitCondition::Predicate { property, operand } => {
-                (format!("is {property}"), vec![*operand])
+                (format!("is {property:?}"), vec![*operand])
             }
             LitCondition::Comparison {
                 relation,
@@ -379,7 +379,7 @@ fn every_construct_compiles_to_its_node() {
         (
             Expression,
             "piecewise(is_real(x), derivative(sin(x), x, 1), substitute(y, y = 1, x = i))",
-            "symbol x; is real 0; symbol x; call sin 2; number 1; derivative x 3 4; symbol y; \
+            "symbol x; is Real 0; symbol x; call sin 2; number 1; derivative x 3 4; symbol y; \
              number 1; constant i; substitute y, x 6 7 8; piecewise 1 5 9; expression 10",
         ),
         (
@@ -387,6 +387,12 @@ fn every_construct_compiles_to_its_node() {
             "root(x^2, 0) - croot(x, 1)",
             "symbol x; number 2; power 0 1; number 0; root 2 3; symbol x; number 1; croot 5 6; \
              sum _- 4 7; expression 8",
+        ),
+        (
+            Expression,
+            "piecewise(or(x < 1, and(true, false), is_zero(y)), x, 2)",
+            "symbol x; number 1; compare Lt 0 1; condition true; condition false; and 3 4; \
+             symbol y; is Zero 6; or 2 5 7; symbol x; number 2; piecewise 8 9 10; expression 11",
         ),
         (
             Function,
@@ -413,6 +419,12 @@ fn every_construct_compiles_to_its_node() {
         ),
         (
             Program,
+            "{ fn h() := { {true: 1} }; call h() }",
+            "number 1; map true 0; value 1; block 2; fn h() := 3; call form h; value 5; \
+             block 4 6; program 7",
+        ),
+        (
+            Program,
             "{ if and(x == true, not(defined([]))) then { 1 } else { if x then { 2 } else { 3 } } }",
             "symbol x; truth true; compare Eq 0 1; list; defined 3; not 4; and 2 5; number 1; \
              value 7; block 8; symbol x; number 2; value 11; block 12; number 3; value 14; \
@@ -426,6 +438,94 @@ fn every_construct_compiles_to_its_node() {
         ),
         (Call, "call new()", "call new"),
     ]);
+}
+
+// Each property, relation, registered function, command and word of a command
+// is kept as the input names it.
+#[test]
+fn every_property_relation_function_command_and_word_is_kept_in_its_node() {
+    let properties = [
+        ("is_complex", "Complex"),
+        ("is_real", "Real"),
+        ("is_integer", "Integer"),
+        ("is_positive", "Positive"),
+        ("is_negative", "Negative"),
+        ("is_nonnegative", "Nonnegative"),
+        ("is_nonpositive", "Nonpositive"),
+        ("is_zero", "Zero"),
+        ("is_nonzero", "Nonzero"),
+    ];
+    let relations = [
+        ("==", "Eq"),
+        ("!=", "Ne"),
+        ("<", "Lt"),
+        ("<=", "Le"),
+        (">", "Gt"),
+        (">=", "Ge"),
+    ];
+    let conditions = properties
+        .map(|(head, node)| (format!("{head}(x)"), format!("symbol x; is {node} 0"), 1))
+        .into_iter()
+        .chain(relations.map(|(sign, node)| {
+            let nodes = format!("symbol x; symbol y; compare {node} 0 1");
+            (format!("x {sign} y"), nodes, 2)
+        }));
+    for (condition, nodes, root) in conditions {
+        let source = format!("piecewise({condition}, 1, 2)");
+        let (first, second, whole) = (root + 1, root + 2, root + 3);
+        let expected = format!(
+            "{nodes}; number 1; number 2; piecewise {root} {first} {second}; expression {whole}"
+        );
+        check(&[(Expression, &source, &expected)]);
+    }
+    for function in [
+        "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "sqrt", "abs",
+    ] {
+        let expected = format!("symbol x; call {function} 0; expression 1");
+        check(&[(Expression, &format!("{function}(x)"), &expected)]);
+    }
+    check(&[(
+        Expression,
+        "rootn(x, 3)",
+        "symbol x; number 3; call rootn 0 1; expression 2",
+    )]);
+    for (operands, before, after, commands) in [
+        (
+            "(x)",
+            "symbol x",
+            "(_) 0; call g 1",
+            "iter-counter iter-repeat iter-list iter-collect iter-step iter-product col-len",
+        ),
+        (
+            "(x, y)",
+            "symbol x; symbol y",
+            "(_, _) 0 1; call g 2",
+            "iter-range iter-map iter-filter iter-zip iter-permutations iter-combinations \
+             col-elem col-concat col-equal col-lookup col-contains approx",
+        ),
+        (
+            "(x, y, z)",
+            "symbol x; symbol y; symbol z",
+            "(_, _, _) 0 1 2; call g 3",
+            "col-slice",
+        ),
+    ] {
+        for command in commands.split(' ') {
+            let source = format!("call g(run {command}{operands})");
+            let expected = format!("{before}; run {command}{after}");
+            check(&[(Call, &source, &expected)]);
+        }
+    }
+    for (command, words) in [
+        ("precision", "nearest down up zero away"),
+        ("col-field", "x pi true list"),
+    ] {
+        for word in words.split(' ') {
+            let source = format!("call g(run {command}(x, {word}))");
+            let expected = format!("symbol x; run {command}(_, {word}) 0; call g 1");
+            check(&[(Call, &source, &expected)]);
+        }
+    }
 }
 
 // The operand of a chain is the operand itself; a unary minus is a node of its
@@ -1810,7 +1910,8 @@ fn seeded_2000_written_programs_use_every_production_and_command() {
             assert_eq!(parsed.is_ok(), admitted, "{source:?}: {limits:?}");
         }
         let changed = with_a_change(&mut writer.random, &source, round);
-        outcomes[outcome(entry, &changed, limits_of(round))] += 1;
+        // By `round / 4`, for `round % 4` gives the entry.
+        outcomes[outcome(entry, &changed, limits_of(round / 4))] += 1;
     }
     let commands = PROGRAM_COMMANDS.iter().map(|command| (command.name, 20));
     let productions = PRODUCTIONS.iter().map(|production| (*production, 100));
