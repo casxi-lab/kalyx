@@ -132,6 +132,13 @@ fn node_text(source: &str, nodes: &[SyntaxNode], index: usize) -> String {
         }
         SyntaxShape::Sum(operands) => format!("sum {}", chain(operands)),
         SyntaxShape::Product(operands) => format!("product {}", chain(operands)),
+        SyntaxShape::UserCall { head, arguments } => {
+            format!(
+                "user {} {}",
+                text_at(source, *head).unwrap(),
+                list(arguments)
+            )
+        }
         SyntaxShape::Call { head, arguments } => {
             format!(
                 "call {} {}",

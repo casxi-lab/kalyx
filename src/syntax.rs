@@ -20,6 +20,11 @@
 //! [`parse_literal`] reads a truth value, a string, a list, a tuple, a record,
 //! a map or an expression into a [`Value`].
 //!
+//! The parser also reads the definition of a user function, a program, a call
+//! of a user function, and an expression that calls user functions, whose names
+//! and arities a [`UserCallTable`] gives. Their syntax trees have no entry
+//! point yet.
+//!
 //! Reading and building are two separate stages: the parser first reads the
 //! whole input into a private syntax tree, set tree, field/element tree, or
 //! fact list, with an explicit stack and without evaluating anything, so every
@@ -96,6 +101,9 @@
 
 mod build;
 pub(crate) use build::{SyntaxElement, SyntaxTerms, build_complex_root, build_real_root};
+mod calls;
+pub use calls::UserCallTable;
+mod commands;
 #[cfg(test)]
 mod keyword_tests;
 mod lexer;
@@ -108,6 +116,9 @@ mod tests;
 pub(crate) mod tree;
 
 pub(crate) use tree::SyntaxTree;
+
+use parser::SyntaxProgramStep;
+use tree::program::SyntaxProgramTree;
 
 use crate::assumptions::Assumptions;
 use crate::coefficient::NumberField;
@@ -428,4 +439,48 @@ fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
 /// Parses `source` under `input` into a postorder syntax tree without building terms.
 pub(crate) fn read_tree(source: &str, context: &mut Context) -> Result<tree::SyntaxTree> {
     parser::read(source, context)
+}
+
+/// Reads `source` under `input`, where it may call the user functions of
+/// `calls`, into a postorder syntax tree without building terms.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_tree_with_calls(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxTree> {
+    parser::read_with_calls(source, calls, context)
+}
+
+/// Reads `source` under `fn_input`, the definition of a user function that may
+/// call the user functions of `calls`, into its syntax tree.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_user_function_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Definition, calls, context)
+}
+
+/// Reads `source` under `program_input`, a program that may call the user
+/// functions of `calls`, into its syntax tree.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_program_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Program, calls, context)
+}
+
+/// Reads `source` under `call_input`, a call form whose arguments may call the
+/// user functions of `calls`, into its syntax tree.
+#[cfg_attr(not(test), expect(dead_code, reason = "awaits its public entry point"))]
+pub(crate) fn read_call_tree(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    parser::read_program(source, SyntaxProgramStep::Call, calls, context)
 }

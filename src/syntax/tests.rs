@@ -58,6 +58,7 @@ pub(super) fn check_postorder(label: &str, nodes: &[super::tree::SyntaxNode]) {
                 operands.iter().map(|operand| operand.node).collect()
             }
             SyntaxShape::Call { arguments, .. }
+            | SyntaxShape::UserCall { arguments, .. }
             | SyntaxShape::And(arguments)
             | SyntaxShape::Or(arguments)
             | SyntaxShape::Literal(
