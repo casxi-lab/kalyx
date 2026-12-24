@@ -2076,6 +2076,487 @@
           ]
         }
       ]
+    },
+    {
+      "name": "function-registry-lookup",
+      "state": "planned",
+      "budget": 1800,
+      "module": "RegistryLookup",
+      "feature": null,
+      "description": "The identity fields and the lookup of the function registry (src/registry.rs: named, lookup, resolve and record). Planned: the list of functions and the source mutants are fixed here. The three statements of the obligations are about the tables and the meaning of Kalyx.Spec.Registry alone; no statement refines the Rust code yet, so none says that a function of this target returns what the specification gives, and no mutant can be rejected by the theorem that its fails names. Refinement statements are to be added and to take over the fails lists. No mutant has been compiled or run. The one unconstrained item, String::from, builds the owned message of the error of resolve, which calls it through Error::new of src/error.rs, a function that this target does not list yet. The formal target result-states reaches String::from too, and two targets may not both reach one external item: before this target becomes formal, that part of resolve is to move into a private function of src/registry.rs, which the extraction then cuts.",
+      "start_from": [
+        "crate::registry::named",
+        "crate::registry::lookup",
+        "crate::registry::resolve",
+        "crate::registry::record"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [
+        "alloc::string::{impl core::convert::From<&'_0 str> for alloc::string::String}::from"
+      ],
+      "proves": [
+        "src/registry.rs#named",
+        "src/registry.rs#lookup",
+        "src/registry.rs#resolve",
+        "src/registry.rs#record"
+      ],
+      "unclosed": [],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Registry.Records"
+      ],
+      "obligations": [
+        {
+          "id": "records-follow-keys",
+          "statement": "Kalyx.Statements.Registry.RecordsFollowKeys",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "id": "lookup-finds-names",
+          "statement": "Kalyx.Statements.Registry.LookupFindsNames",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "id": "call-error-order",
+          "statement": "Kalyx.Statements.Registry.CallErrorOrder",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Records.callErrorOrder"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "rename-record",
+          "file": "src/registry.rs",
+          "find": "name: *b\"sin\\0\\0\\0\\0\\0\"",
+          "replace": "name: *b\"sim\\0\\0\\0\\0\\0\"",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "swap-records",
+          "file": "src/registry.rs",
+          "find": "    FunctionRecord {\n        id: FunctionId::Sin,\n        name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n    FunctionRecord {\n        id: FunctionId::Cos,\n        name: *b\"cos\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n",
+          "replace": "    FunctionRecord {\n        id: FunctionId::Cos,\n        name: *b\"cos\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n    FunctionRecord {\n        id: FunctionId::Sin,\n        name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "rootn-arity",
+          "file": "src/registry.rs",
+          "find": "length: 5,\n        arity: 2,",
+          "replace": "length: 5,\n        arity: 1,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "degree-role",
+          "file": "src/registry.rs",
+          "find": "roles: [FunctionRole::Operand, FunctionRole::Degree],",
+          "replace": "roles: [FunctionRole::Operand, FunctionRole::Operand],",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "length-beyond-capacity",
+          "file": "src/registry.rs",
+          "find": "name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 3,",
+          "replace": "name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 9,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "name-padding",
+          "file": "src/registry.rs",
+          "find": "name: *b\"abs\\0\\0\\0\\0\\0\",",
+          "replace": "name: *b\"abs\\0\\0\\0\\0X\",",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "lookup-skips-last",
+          "file": "src/registry.rs",
+          "find": "while index < RECORDS.len() {",
+          "replace": "while index + 1 < RECORDS.len() {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "named-prefix",
+          "file": "src/registry.rs",
+          "find": "if record.length != name.len() {",
+          "replace": "if record.length > name.len() {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "named-skips-first-byte",
+          "file": "src/registry.rs",
+          "find": "let mut index = 0;\n    while index < record.length {",
+          "replace": "let mut index = 1;\n    while index < record.length {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "named-skips-last-byte",
+          "file": "src/registry.rs",
+          "find": "while index < record.length {",
+          "replace": "while index + 1 < record.length {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "record-access",
+          "file": "src/registry.rs",
+          "find": "FunctionId::Sin => RECORDS[0],",
+          "replace": "FunctionId::Sin => RECORDS[1],",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "resolve-other-kind",
+          "file": "src/registry.rs",
+          "find": "FaultKind::Syntax, span, \"unknown function\"",
+          "replace": "FaultKind::OutsideDomain, span, \"unknown function\"",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "function-registry-items",
+      "state": "planned",
+      "budget": 1800,
+      "module": "RegistryItems",
+      "feature": null,
+      "description": "The items and the identity list of the function registry (src/registry.rs: items, which returns the 39 slots of a record, and identity, which returns an entry of the identity list). Planned: the list of functions and the source mutants are fixed here. The fourteen statements of the obligations are about the tables and the meaning of Kalyx.Spec.Registry alone; no statement refines the Rust code yet, so none says that a function of this target returns what the specification gives, and no mutant can be rejected by the theorem that its fails names. Refinement statements are to be added and to take over the fails lists. No mutant has been compiled or run.",
+      "start_from": [
+        "crate::registry::items",
+        "crate::registry::identity"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/registry.rs#items",
+        "src/registry.rs#identity"
+      ],
+      "unclosed": [],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Registry.Analytic",
+        "Kalyx.Proofs.Registry.Cuts",
+        "Kalyx.Proofs.Registry.Derivatives",
+        "Kalyx.Proofs.Registry.Domains",
+        "Kalyx.Proofs.Registry.Identities",
+        "Kalyx.Proofs.Registry.Numerical",
+        "Kalyx.Proofs.Registry.Rejections",
+        "Kalyx.Proofs.Registry.Slots",
+        "Kalyx.Proofs.Registry.Symmetries",
+        "Kalyx.Proofs.Registry.Values",
+        "Kalyx.Proofs.Registry.Verified"
+      ],
+      "obligations": [
+        {
+          "id": "domains-exact",
+          "statement": "Kalyx.Statements.Registry.DomainsExact",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Domains.domainsExact"
+          ]
+        },
+        {
+          "id": "cuts-exact",
+          "statement": "Kalyx.Statements.Registry.CutsExact",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "id": "principal-ranges",
+          "statement": "Kalyx.Statements.Registry.PrincipalRanges",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Values.principalRanges"
+          ]
+        },
+        {
+          "id": "point-values",
+          "statement": "Kalyx.Statements.Registry.PointValues",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "id": "symmetries",
+          "statement": "Kalyx.Statements.Registry.Symmetries",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "id": "zeros-and-poles",
+          "statement": "Kalyx.Statements.Registry.ZerosAndPoles",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Analytic.zerosAndPoles"
+          ]
+        },
+        {
+          "id": "derivatives-on-regions",
+          "statement": "Kalyx.Statements.Registry.DerivativesOnRegions",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "id": "analyticity-holds",
+          "statement": "Kalyx.Statements.Registry.AnalyticityHolds",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Analytic.analyticityHolds"
+          ]
+        },
+        {
+          "id": "inference-holds",
+          "statement": "Kalyx.Statements.Registry.InferenceHolds",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Slots.inferenceHolds"
+          ]
+        },
+        {
+          "id": "numerical-slots",
+          "statement": "Kalyx.Statements.Registry.NumericalSlots",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Numerical.numericalSlots"
+          ]
+        },
+        {
+          "id": "identities-hold",
+          "statement": "Kalyx.Statements.Registry.IdentitiesHold",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Identities.identitiesHold"
+          ]
+        },
+        {
+          "id": "exempt-slots-empty",
+          "statement": "Kalyx.Statements.Registry.ExemptSlotsEmpty",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Slots.exemptSlotsEmpty"
+          ]
+        },
+        {
+          "id": "verified-facts",
+          "statement": "Kalyx.Statements.Registry.VerifiedFacts",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Verified.verifiedFacts"
+          ]
+        },
+        {
+          "id": "false-facts-rejected",
+          "statement": "Kalyx.Statements.Registry.FalseFactsRejected",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Rejections.falseFactsRejected"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "items-access",
+          "file": "src/registry.rs",
+          "find": "FunctionId::Sin => ITEMS[0],",
+          "replace": "FunctionId::Sin => ITEMS[1],",
+          "fails": [
+            "Kalyx.Proofs.Registry.Verified.verifiedFacts"
+          ]
+        },
+        {
+          "name": "log-zero-value",
+          "file": "src/registry.rs",
+          "find": "at_zero: FunctionPointValue::NoValue,\n        at_one: FunctionPointValue::Zero,",
+          "replace": "at_zero: FunctionPointValue::Zero,\n        at_one: FunctionPointValue::Zero,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "name": "asin-closed-region",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Arcsine,\n        region: FunctionRegion::RealOpenUnitInterval,",
+          "replace": "derivative: FunctionDerivative::Arcsine,\n        region: FunctionRegion::Domain,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "log-cut-none",
+          "file": "src/registry.rs",
+          "find": "cut: FunctionCut::Logarithm,",
+          "replace": "cut: FunctionCut::NoCut,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "log-cut-root",
+          "file": "src/registry.rs",
+          "find": "cut: FunctionCut::Logarithm,",
+          "replace": "cut: FunctionCut::Root,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "sin-cut-larger",
+          "file": "src/registry.rs",
+          "find": "    // sin\n    FunctionItems {\n        domain: FunctionDomain::Total,\n        support: FunctionSupport::Complex,\n        cut: FunctionCut::NoCut,",
+          "replace": "    // sin\n    FunctionItems {\n        domain: FunctionDomain::Total,\n        support: FunctionSupport::Complex,\n        cut: FunctionCut::Logarithm,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "rootn-cut-at-degree-one",
+          "file": "src/registry.rs",
+          "find": "cut: FunctionCut::RootFromDegreeTwo,",
+          "replace": "cut: FunctionCut::Root,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "sqrt-region-through-zero",
+          "file": "src/registry.rs",
+          "find": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::NoSignRule,\n        conjugation: FunctionConjugation::OffCut,\n        zeros_and_poles: FunctionZerosAndPoles::ZeroAtOrigin,\n        derivative: FunctionDerivative::RootPower,\n        region: FunctionRegion::OffCutOrRealNonzero,",
+          "replace": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::NoSignRule,\n        conjugation: FunctionConjugation::OffCut,\n        zeros_and_poles: FunctionZerosAndPoles::ZeroAtOrigin,\n        derivative: FunctionDerivative::RootPower,\n        region: FunctionRegion::OffCutOrRealDomain,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "cos-turn-value",
+          "file": "src/registry.rs",
+          "find": "FunctionQuarterValue::One,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::MinusOne,\n            FunctionQuarterValue::Zero,",
+          "replace": "FunctionQuarterValue::One,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::One,\n            FunctionQuarterValue::Zero,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "name": "exp-period-pi",
+          "file": "src/registry.rs",
+          "find": "period: FunctionPeriod::TwoPiI,",
+          "replace": "period: FunctionPeriod::Pi,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "tan-domain-total",
+          "file": "src/registry.rs",
+          "find": "domain: FunctionDomain::CosineNonzero,",
+          "replace": "domain: FunctionDomain::Total,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Domains.domainsExact"
+          ]
+        },
+        {
+          "name": "log-rule-itself",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Reciprocal,",
+          "replace": "derivative: FunctionDerivative::Itself,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "cos-parity-odd",
+          "file": "src/registry.rs",
+          "find": "parity: FunctionParity::Even,\n        sign_rule: FunctionSignRule::NoSignRule,",
+          "replace": "parity: FunctionParity::Odd,\n        sign_rule: FunctionSignRule::NoSignRule,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "sqrt-sign-rule",
+          "file": "src/registry.rs",
+          "find": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::NoSignRule,",
+          "replace": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::Modulus,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "tan-turn-none",
+          "file": "src/registry.rs",
+          "find": "FunctionQuarterValue::Zero,\n            FunctionQuarterValue::Undefined,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::Undefined,",
+          "replace": "FunctionQuarterValue::Zero,\n            FunctionQuarterValue::NoQuarterTurns,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::Undefined,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "name": "log-region-domain",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Reciprocal,\n        region: FunctionRegion::OffCutOrRealDomain,",
+          "replace": "derivative: FunctionDerivative::Reciprocal,\n        region: FunctionRegion::Domain,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "abs-region-complex",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Sign,\n        region: FunctionRegion::RealNonzero,",
+          "replace": "derivative: FunctionDerivative::Sign,\n        region: FunctionRegion::OffCutOrRealNonzero,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "sin-period-none",
+          "file": "src/registry.rs",
+          "find": "period: FunctionPeriod::TwoPi,\n        parity: FunctionParity::Odd,",
+          "replace": "period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::Odd,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "abs-parity-none",
+          "file": "src/registry.rs",
+          "find": "parity: FunctionParity::Even,\n        sign_rule: FunctionSignRule::Modulus,",
+          "replace": "parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::Modulus,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "exp-log-unconditional",
+          "file": "src/registry.rs",
+          "find": "id: FunctionIdentityId::ExpLog,\n        class: FunctionIdentityClass::KeepsLeftDomain,",
+          "replace": "id: FunctionIdentityId::ExpLog,\n        class: FunctionIdentityClass::Unconditional,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Identities.identitiesHold"
+          ]
+        }
+      ]
     }
   ]
 }

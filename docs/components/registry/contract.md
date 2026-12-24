@@ -103,8 +103,9 @@ No function of the module takes a request context, and none charges work.
   `pi` and `i`, `undefined`, the special forms `piecewise`, `derivative` and
   `substitute`, the literal heads `root` and `croot`, the truth values, the
   condition heads `and`, `or`, `not` and `defined`, the heads of other start
-  symbols and the names that are never constants; and no registered name
-  starts with `is_`, the prefix of the property predicates.
+  symbols, the generator `a` of a number field and the names that are never
+  constants; and no registered name starts with `is_`, the prefix of the
+  property predicates.
 - **No declared functions.** kalyx does not support declared functions.
   There is no table of declarations to look in, and the entry reports every
   name that the registry does not hold as `Fault(Syntax)`.
@@ -254,8 +255,9 @@ the condition of the value
 
 The other slots of the group:
 
-- **Support.** `Complex`: complex arguments. `Real`: real arguments only,
-  with real values, so the record is continuous only along real paths.
+- **Support.** `Complex`: complex arguments, with a value at every operand
+  that is not real. `Real`: real arguments only, with real values, so the
+  record is continuous only along real paths.
 - **Cut and its sharp part.** The cut is the closure of its sharp part, the
   points of the domain where the record is not continuous within its
   domain, so both are unique; a point outside the domain, such as a pole of
@@ -263,23 +265,26 @@ The other slots of the group:
   `NoCut`: no cut. `Logarithm`: the nonpositive real axis
   $(-\infty, 0]$, with jumps on $(-\infty, 0)$; the branch point 0 is
   outside the domain and in the closure of the jumps. `Root`: the same set
-  and jumps, and the record is defined and continuous at the branch point 0.
+  and jumps, and the record is defined and continuous at the branch point 0,
+  where its value and its limits from both sides are 0.
   `RootFromDegreeTwo`: `Root` for a degree of at least 2, and no cut for
   degree 1. `asin`, `acos` and `atan` are real only, so their complex cuts
   lie outside their domain.
 - **Closed side.** The side from which the record takes its value on its
   cut, the side reached when circling the branch point counterclockwise.
   `Above`: from above, the closed upper half-plane, the side of a cut along
-  the negative real axis. `NoCut`: no cut, so no side.
-- **Value on the cut.** The limit from the closed side at a point $u$ of
-  the cut. `Logarithm`: $\ln \lvert u \rvert + \pi i$ at a negative real
-  $u$, so $\log(-1) = \pi i$. `Root`:
-  $\lvert u \rvert^{1/n} e^{i \pi / n}$ at a negative real $u$, for the
-  degree $n$ of the call, which is 2 for `sqrt`, so
+  the negative real axis; at a jump the limit from below exists and is
+  another number. `NoCut`: no cut, so no side.
+- **Value on the cut.** The limit from the closed side at a jump $u$ of the
+  cut. `Logarithm`: $\ln \lvert u \rvert + \pi i$ at a negative real $u$, so
+  $\log(-1) = \pi i$. `Root`: $\lvert u \rvert^{1/n} e^{i \pi / n}$ at a
+  negative real $u$, for the degree $n$ of the call, which is 2 for `sqrt`, so
   $\sqrt{u} = i \sqrt{\lvert u \rvert}$ there. `NoCut`: no value on a cut.
 - The closed side and the value on the cut apply on the cut that the cut
   slot gives at the degree of the call, so not for `rootn` of degree 1.
-- **Principal range.** The values of the principal branch.
+- **Principal range.** The set of all values of the principal branch: the
+  value at $u$ is the one point of the set that the inverted function, such
+  as $\sin$ for `asin` or the $n$-th power for a root, takes to $u$.
   `SingleValued`: the record has no branch to choose. `ClosedHalfPi`:
   $[-\pi/2, \pi/2]$. `ZeroToPi`: $[0, \pi]$. `OpenHalfPi`:
   $(-\pi/2, \pi/2)$. `LogarithmStrip`: the values $w$ with
@@ -332,9 +337,11 @@ The other slots of the group:
   $\sin(\pi/6) = 1/2$ or $\log(-1) = \pi i$, are not registered values.
 - **Value family.** `NoFamily`: no family. `QuarterTurns`: the rational
   multiples $q \pi$ with an integer $2q$, whose value at the quarter turn
-  $k = 2q \bmod 4$ is entry $k$ of the quarter-turn table. `PrincipalRoots`:
-  the principal roots of rationals; degree 1 is the identity, and a rational
-  root has its exact principal value. `Modulus`: $\lvert q \rvert$,
+  $k = 2q \bmod 4$, the remainder from 0 to 3 for a negative $q$ too, is
+  entry $k$ of the quarter-turn table. `PrincipalRoots`: the principal roots
+  of rationals; degree 1 is the identity, and a rational root has its exact
+  principal value: the root of $q$ is the rational $s$ exactly when
+  $s^n = q$ and, from degree 2, $s \ge 0$. `Modulus`: $\lvert q \rvert$,
   $\lvert c \pi \rvert = \lvert c \rvert \pi$ and
   $\lvert c i \rvert = \lvert c \rvert$ for rationals $q$ and $c$.
 - **Quarter-turn table.** The values at $k \pi/2$ for $k = 0, 1, 2, 3$:
@@ -343,17 +350,23 @@ The other slots of the group:
   at each of the four positions.
 - **Undefined points.** The exact arguments outside the domain that the call
   constructor rejects with `OutsideDomain`; they are domain
-  facts, never values. `NoPoints`: none. `OddHalfPiMultiples`: $q \pi$ with
-  $2q$ an odd integer. `BeyondOneOrImaginary`: a rational $q$ with
-  $\lvert q \rvert \gt 1$, and $c i$ with a rational $c \ne 0$.
-  `ImaginaryMultiples`: $c i$ with a rational $c \ne 0$. `Zero`: 0.
-  `ExcludedDegrees`: a degree that is 0, a negative integer, a rational that
-  is not an integer, $\pi$ or $i$.
-- **Period.** `NoPeriod`, `TwoPi` ($2 \pi$), `Pi` ($\pi$) and `TwoPiI`
-  ($2 \pi i$).
-- **Parity.** `NoParity`: no parity and no reflection formula. `Odd`:
-  $f(-u) = -f(u)$. `Even`: $f(-u) = f(u)$. `Reflection`:
-  $f(-u) = \pi - f(u)$, the reflection formula
+  facts, never values, and need not be all points outside the domain.
+  `NoPoints`: none, and the record has a value at every argument.
+  `OddHalfPiMultiples`: $q \pi$ with $2q$ an odd integer.
+  `BeyondOneOrImaginary`: a rational $q$ with $\lvert q \rvert \gt 1$, and
+  $c i$ with a rational $c \ne 0$. `ImaginaryMultiples`: $c i$ with a rational
+  $c \ne 0$. `Zero`: 0. `ExcludedDegrees`: a degree that is 0, a negative
+  integer, a rational that is not an integer, or a constant: $\pi$, $i$, or a
+  real or complex
+  [algebraic constant](../../architecture.md#algebraic-numbers-as-terms).
+- **Period.** The registered period generates all periods of the record,
+  which are its integer multiples and no others: `TwoPi` ($2 \pi$), `Pi`
+  ($\pi$) and `TwoPiI` ($2 \pi i$). `NoPeriod`: no period but 0.
+- **Parity.** A record has a parity only when it has it at every degree.
+  `NoParity`: no parity and no reflection formula, so no formula
+  $f(-u) = s f(u) + c$ with any numbers $s$ and $c$; `rootn` has none,
+  although it is odd at degree 1. `Odd`: $f(-u) = -f(u)$. `Even`:
+  $f(-u) = f(u)$. `Reflection`: $f(-u) = \pi - f(u)$, the reflection formula
   $\arccos(-u) = \pi - \arccos u$.
 - **Sign rules.** `NoSignRule`: none. `Modulus`: $\lvert u \rvert = u$ for a
   proved nonnegative $u$, and $\lvert u \rvert = -u$ for a proved
@@ -363,14 +376,16 @@ The other slots of the group:
   `asin`, `acos` and `atan`. `OffCut`: at every argument of the domain off
   the cut that the cut slot gives at the degree of the call; on the cut the
   value is that from the closed side, and its conjugate that from the other
-  side.
+  side, so the symmetry fails at every jump.
 - **Zeros and poles.** `MultiplesOfPi`: the zeros $k \pi$ for the integers
   $k$, and no pole. `OddHalfPiMultiples`: the zeros $q \pi$ with $2q$ an odd
   integer, and no pole. `TangentZerosAndPoles`: the zeros $k \pi$ and the
   simple poles $q \pi$ with $2q$ an odd integer, outside the domain.
   `ZeroAtOrigin` and `ZeroAtOne`: the one zero 0 or 1, and no pole.
-  `NoZeros`: no zero and no pole. The branch point 0 of `log` and the roots
-  is not a pole.
+  `NoZeros`: no zero and no pole. A pole is a point at which the modulus of
+  the record tends to infinity and which has a punctured neighbourhood where
+  the record is holomorphic, so the branch point 0 of `log` and the roots is
+  not a pole.
 
 ### Derivatives
 
@@ -403,16 +418,22 @@ The other slots of the group:
 - **Regions.** One slot gives both regions where the formula holds: the
   holomorphic region and the region on real paths, along which the variable
   and the operand are proved real; elsewhere, at cuts, cusps and the edges
-  of a region, the derivative stays formal. `Domain`: the whole domain on
-  every path. `OffCutOrRealDomain`: off the cut on every path, and along real
-  paths on the whole domain. `OffCutOrRealNonzero`: off the cut on every
-  path, and along real paths at the nonzero operands, since the record is
-  not differentiable at the branch point 0. `RealOpenUnitInterval`,
-  `RealLine` and `RealNonzero`: along real paths only, on $(-1, 1)$, on the
-  real line and at the nonzero operands; the holomorphic region of these is
-  the empty set, a value of the slot. `RealNonzero` adds no condition of its
-  own, since the case split of `Sign` leaves 0 out, so it is the region of
-  the formula `Sign` and of no other.
+  of a region, the derivative stays formal. Outside the two regions the
+  record is not differentiable: the holomorphic region is the set of all
+  points where it has a complex derivative, and at a real point outside both
+  it has no derivative along the real line. `Domain`: the whole domain on
+  every path. `OffCutOrRealDomain`, for a record with a cut: off the cut on
+  every path, and along real paths on the whole domain.
+  `OffCutOrRealNonzero`, for a record with a cut and with a value at the
+  branch point 0: off the cut on every path, and along real paths at the
+  nonzero operands, since the record is not differentiable at the branch
+  point 0; at degree 1 there is no cut, and the holomorphic region is the
+  whole plane, 0 included. `RealOpenUnitInterval`, `RealLine` and
+  `RealNonzero`: along real paths only, on $(-1, 1)$, on the real line and at
+  the nonzero operands; the holomorphic region of these is the empty set, a
+  value of the slot. `RealNonzero` adds no condition of its own, since the
+  case split of `Sign` leaves 0 out, so it is the region of the formula `Sign`
+  and of no other.
 
 ### Series
 
@@ -433,15 +454,18 @@ The other slots of the group:
 - **Regular-point method.** How the truncated power series of a call is
   computed from the series of its operand at a regular point, one whose
   constant term $u_0$ is in the domain of the call and, for a record with a
-  cut, off the cut: that is the validity condition of every method.
-  `ExponentialRecurrence`: the recurrence
-  $n f_n = \sum_k k u_k f_{n-k}$ of $f' = u' f$. `SineRecurrence` and
-  `CosineRecurrence`: the coupled recurrences of $s' = u' c$ and
+  cut, off the cut. Every method needs that condition, and `ArcsineIntegral`,
+  `ArccosineIntegral`, `ArctangentIntegral` and `ModulusSign` need more, which
+  their sentences state: `asin` has no series at 1 and `abs` none at 0,
+  although both are points of the domain. `ExponentialRecurrence`: the
+  recurrence $n f_n = \sum_k k u_k f_{n-k}$ of $f' = u' f$. `SineRecurrence`
+  and `CosineRecurrence`: the coupled recurrences of $s' = u' c$ and
   $c' = -u' s$, giving $s$ or $c$. `LogarithmIntegral`: the value at $u_0$
-  plus the integral of $u'/u$. `TangentQuotient`: the quotient of the sine
-  and the cosine series. `RootComposition`: $\exp(\log(u)/n)$ for the degree
-  $n$ of the call. `ArcsineIntegral`: the value at $u_0$ plus the formal
-  termwise integral of $u' / \sqrt{1 - u^2}$, along real paths with
+  plus the integral of $u'/u$. `TangentQuotient`: the quotient of the sine and
+  the cosine series. `RootComposition`: $\exp(\log(u)/n)$ for the degree $n$
+  of the call, and at degree 1, where there is no cut, the series of $u$
+  itself, also for $u_0 = 0$. `ArcsineIntegral`: the value at $u_0$ plus the
+  formal termwise integral of $u' / \sqrt{1 - u^2}$, along real paths with
   $u_0 \in (-1, 1)$. `ArccosineIntegral`: the value at $u_0$ plus the formal
   termwise integral of $-u' / \sqrt{1 - u^2}$, along real paths with
   $u_0 \in (-1, 1)$. `ArctangentIntegral`: the value at $u_0$ plus the formal
@@ -450,7 +474,8 @@ The other slots of the group:
   $-u$ for one proved negative, along real paths.
 - **Expansion at a pole.** `TangentQuotient`: the Laurent series of `tan` at
   a constant term where the cosine vanishes, the quotient of the sine and
-  the cosine series. `NoPoles`: the record has no pole.
+  the cosine series, for an operand that is not constant, since the cosine
+  series of a constant one is 0. `NoPoles`: the record has no pole.
 - The expansion at a branch point and the behaviour at $+\infty$ and
   $-\infty$ are in the [exemption list](#exemption-list).
 
@@ -493,19 +518,25 @@ The other slots of the group:
   (`MathState::Undecided`) without invoking the kernel.
 - **Taylor-model eligibility (`FunctionTaylorModel`).** `Eligible` for `sin`,
   `cos`, `exp`, and `log` (4 of 11 records), and `NotEligible` for `tan`,
-  `asin`, `acos`, `atan`, `sqrt`, `rootn`, and `abs` (7 of 11 records). This
-  slot is a pure static fieldless enumeration carrying no Taylor-model
-  algorithm; it has no release 0.3 production caller and is listed as a
-  stage-gate exception in [architecture](../../architecture.md#components),
-  with release 0.6 numerical quadrature (`nquad`) as its first production
-  caller.
+  `asin`, `acos`, `atan`, `sqrt`, `rootn`, and `abs` (7 of 11 records). An
+  eligible record has a derivative formula valid on its whole real domain,
+  and the formula names only eligible records of the same operand, the call
+  itself, or an integer power of the operand; a power of another call, such
+  as $\cos(u)^{-2}$ for `tan`, does not count. In this table the formula of
+  each eligible record is a constant times one of these. This slot is a pure
+  static fieldless enumeration carrying no Taylor-model algorithm; it has no
+  release 0.3 production caller and is listed as a stage-gate exception in
+  [architecture](../../architecture.md#components), with release 0.6
+  numerical quadrature (`nquad`) as its first production caller.
 - **binary64 entry (`FunctionBinary64`).** All 11 of 11 records have a
   reproducible binary64 scalar entry (`Sine`, `Cosine`, `Tangent`, `Arcsine`,
   `Arccosine`, `Arctangent`, `Exponential`, `Logarithm`, `SquareRoot`,
   `PrincipalRoot`, and `AbsoluteValue`), read by `src/binary64/elementary.rs`
   (`evaluate` and `evaluate_root`) via `registry::lookup` and
   `registry::items` outside `src/registry.rs` so the exact-path module stays
-  isolated from `binary64`.
+  isolated from `binary64`. The label speaks only of real operands with a
+  real value: there it names the function of the record, `PrincipalRoot` at
+  the degree of the call.
 
 ### Connection rules
 
@@ -529,24 +560,27 @@ the summation, the equation inversion and the limit rules.
 | `rootn` | `OffCut` | `Root` |
 | `abs` | `NotAnalytic` | `Modulus` |
 
-- **Analyticity.** Where the record is analytic, and whether it is real on
-  the real axis. `Entire`: holomorphic on the whole plane, and real on the
-  real axis. `Meromorphic`: holomorphic on its domain, with poles outside
-  it, and real on the reals of its domain. `RealAnalyticOnOpenUnitInterval`:
-  real-analytic on $(-1, 1)$, and not at the ends of its domain.
-  `RealAnalyticOnReals`: real-analytic on the real line. These two have no
-  complex domain. `OffCut`: holomorphic on its domain off the cut that the
-  cut slot gives at the degree of the call, so on the whole plane for
-  `rootn` of degree 1, and real on the positive reals. `NotAnalytic`:
-  holomorphic on no open set, and not real-analytic at 0.
+- **Analyticity.** Where the record is analytic, and whether it is real on the
+  real axis. `Entire`: holomorphic on the whole plane, and real on the real
+  axis. `Meromorphic`: holomorphic on its domain, with a pole at every point
+  outside it, and real on the reals of its domain.
+  `RealAnalyticOnOpenUnitInterval`: real-analytic on $(-1, 1)$, and not at the
+  ends of its domain, where no convergent real power series gives the values,
+  not even on the side of the domain alone. `RealAnalyticOnReals`:
+  real-analytic on the real line. These two have no complex domain. `OffCut`:
+  holomorphic on its domain off the cut that the cut slot gives at the degree
+  of the call, so on the whole plane for `rootn` of degree 1, and real on the
+  positive reals. `NotAnalytic`: holomorphic on no nonempty open set, and not
+  real-analytic at 0.
 - **Property inference.** The classes of the values of a call from the
   classes of its argument. `RealValued`: real on the whole domain.
   `RealOnReals`: real for a real argument. `Modulus`: 0 for a zero argument,
   positive for a nonzero argument and nonnegative for every argument.
   `Exponential`: positive for a real argument and nonzero for every
-  argument. `Logarithm`: real for a positive argument. `Root`: imaginary for
-  a negative argument, positive for a positive argument, nonnegative for a
-  nonnegative argument and nonzero for a nonzero argument.
+  argument. `Logarithm`: real for a positive argument. `Root`: for a
+  negative argument, not real from degree 2, imaginary only at degree 2, and
+  the argument itself at degree 1; positive for a positive argument,
+  nonnegative for a nonnegative argument and nonzero for a nonzero argument.
 - The output names and the dimensions and angles are in the
   [exemption list](#exemption-list).
 
@@ -582,9 +616,12 @@ states. The classes are:
 
 Every record is named by at least one entry. An entry names its records in
 the first `count` positions of `records`, and the positions from `count` on
-repeat the first record. The merge of exponentials,
-$\exp a \exp b = \exp(a + b)$, and the inverse compositions in the other
-direction, such as $\arcsin(\sin u) = u$, are not entries.
+repeat the first record. The two `UnderAssumption` entries of the table have
+both sides defined at every operand, and their sides differ wherever the
+condition does not hold. In `root_pow` the power $0^0$ is 1, as in the
+[powers](../terms/contract.md#powers) of the term core. The merge of
+exponentials, $\exp a \exp b = \exp(a + b)$, and the inverse compositions in
+the other direction, such as $\arcsin(\sin u) = u$, are not entries.
 
 ### Exemption list
 
@@ -733,7 +770,7 @@ a value.
 to its operand on an open region of the holomorphic path, of real paths or
 both, and no region holds a pole of `tan`, an end of the domain of `asin` or
 `acos`, the cusp 0 of `abs` or, on the holomorphic path, a point of the cut
-of `log`.
+of `log`, of `sqrt` or, from degree 2, of `rootn`.
 
 - **Implemented here.** The formula and the regions of
   [derivatives](#derivatives).
@@ -779,8 +816,84 @@ domain of its left side.
 ### FUN-R07
 
 **Admission to the verified set.** A registered fact enters the verified set
-only with its proof. Planned with the upgrade to tier A3 in release 0.3; no
-fact of the registry is verified yet.
+only with its proof.
+
+- **Specified here.** The specification computes the set, the facts to be
+  proved, from its own table of the registry, so a changed label changes the
+  set. Of the 308 labels of the 28 filled slots, 237 are in it; 60 state
+  nothing of the function: `NoValue`, `NoFamily`, `NoSignRule`,
+  `SingleValued`, `NotEligible` and the quarter-turn tables of the records
+  without the family `QuarterTurns`; and 11, those of the regular-point
+  method, are not verified by any statement. With the ten identities the set
+  has 247 facts. The statement `VerifiedFacts` says that every one of them
+  holds, and that in every table the only labels of the other 27 slots left
+  out are those that state nothing; it lists these by name and does not read
+  them from the function that computes the set. The statement
+  `FalseFactsRejected` says that 40 false facts, each a change of one label or
+  entry and of no other, enter the set of the changed table and do not hold:
+  19 that mutants of the code make, and 21 more. Of these, 18 are one label in
+  each slot that the 19 leave unchanged, one is a second label at $i$, and two
+  are entries of the two identity classes that the 19 leave out. So each of
+  the 27 slots has a false label, and each of the three classes a false entry.
+- **Evidence.** The specification tests `verifiedFactCount`,
+  `verifiedFactPartition`, `unverifiedSlots` and `falseFactsAreNew`, in
+  [`verification/Kalyx/SpecTests/Registry/Tests.lean`](../../../verification/Kalyx/SpecTests/Registry/Tests.lean).
+- **State.** Both statements speak of the table of the specification only;
+  that the tables of the code are the same is left to the refinement. They
+  are planned, without a proof, so no fact of the registry is verified yet.
+
+### Requirements and statements
+
+The Lean specification of the registry is in
+[`verification/Kalyx/Spec/Registry/`](../../../verification/Kalyx/Spec/Registry).
+It is written from this contract and not from the code: the records with
+their lookup, the slots and the identity list as tables, the functions of the
+records as partial functions of complex numbers, what each label and each
+entry states of these functions, and the verified set. A label is read at
+every degree $n \ge 1$ of `rootn`. The 17 propositions of
+[`verification/Kalyx/Statements/Registry/`](../../../verification/Kalyx/Statements/Registry)
+are its registered statements. 13 of them check requirements:
+
+| Requirement | Statement | Content |
+| --- | --- | --- |
+| [FUN-R01](#fun-r01), [FUN-R02](#fun-r02) | `RecordsFollowKeys` | The identity fields of the eleven records, their order, and the uniqueness and the form of the names |
+| [FUN-R01](#fun-r01) | `LookupFindsNames` | `lookup` and `resolve` on every list of bytes |
+| [FUN-R02](#fun-r02) | `CallErrorOrder` | The outcome of a call: the number of arguments, then the domain, then the value |
+| [FUN-R03](#fun-r03), [FUN-R05](#fun-r05) | `DomainsExact` | The domain labels, the support and the undefined points |
+| [FUN-R03](#fun-r03) | `PointValues` | The values at 0, 1, $-1$ and $i$, the value families and the quarter-turn tables |
+| [FUN-R03](#fun-r03) | `Symmetries` | The periods, parities, sign rules and conjugate symmetries |
+| [FUN-R04](#fun-r04) | `ZerosAndPoles` | The zeros, the poles and the expansion at a pole |
+| [FUN-R04](#fun-r04) | `DerivativesOnRegions` | The derivative formulas and both regions |
+| [FUN-R05](#fun-r05) | `CutsExact` | The cuts with their jumps, the closed side and the value on the cut |
+| [FUN-R05](#fun-r05) | `PrincipalRanges` | The principal ranges |
+| [FUN-R06](#fun-r06) | `IdentitiesHold` | The ten entries, each by its class |
+| [FUN-R07](#fun-r07) | `VerifiedFacts` | Every fact of the verified set, the number of its facts, and the labels left out of it |
+| [FUN-R07](#fun-r07) | `FalseFactsRejected` | The 40 false facts, with a label or more in each slot of the set and an entry of each identity class |
+
+The texts of FUN-R03 and FUN-R04 do not name all that two of these state.
+`Symmetries` is listed under FUN-R03, whose evidence has the tests of the
+periods, the parities and the sign rules, and `ZerosAndPoles` under FUN-R04,
+whose regions leave out the poles. The other four statements check rules that
+have no requirement of their own:
+
+| Rule | Statement | Content |
+| --- | --- | --- |
+| [Other fields](#other-fields) | `AnalyticityHolds` | Where each record is analytic, and where it is real |
+| [Other fields](#other-fields) | `InferenceHolds` | The classes of the values from the classes of the argument |
+| [Numerical evaluation](#numerical-evaluation) | `NumericalSlots` | The 44 labels of the four slots, and what they state |
+| [Exemption list](#exemption-list) | `ExemptSlotsEmpty` | `Empty` exactly in the 11 slots of the list |
+
+`verification/statements.json` registers all 17 as planned: their theorems in
+[`verification/Kalyx/Proofs/Registry/`](../../../verification/Kalyx/Proofs/Registry)
+have no proof yet. No statement is about the code; that `src/registry.rs`
+agrees with the specification is to be stated for its translation by Charon
+and Aeneas. The 12 tests of
+[`verification/Kalyx/SpecTests/Registry/`](../../../verification/Kalyx/SpecTests/Registry),
+checked with `#guard`, compare the tables of the specification with those of
+this contract, written out again in the tests, and check the lookup, the
+errors of a call and the verified set. They, and not the statements, reject a
+wrong label that is true of its record, such as `Zero` in place of `ZeroPi`
+for `asin` at 0.
 
 ## Deviations of the earlier implementation
 
@@ -814,9 +927,14 @@ with a test that rejects it:
   own. The record gives the degree as an ordinary value argument, and the
   call constructor of the term core checks it by the class of its value: a
   degree that is 0, a negative integer, a rational that is not an integer,
-  $\pi$ or $i$ fails with `OutsideDomain`, and any other degree that is not
-  a number, such as a symbol, builds the call
-  (`rootn_degrees_outside_the_positive_integers_fail` in `tests/terms.rs`).
+  or a constant, $\pi$, $i$ or a real or complex algebraic constant, fails
+  with `OutsideDomain`, and any other degree that is not a number, such as a
+  symbol, builds the call
+  (`rootn_degrees_outside_the_positive_integers_fail` in `tests/terms.rs`;
+  for the algebraic constants
+  `algebraic_literal_grammar_rejects_bad_arity_poly_and_index` and
+  `complex_algebraic_literal_grammar_rejects_bad_arity_poly_and_index` in
+  `tests/syntax.rs`).
   The bound of a degree is now `max_exponent`, a change of behaviour: a
   degree beyond the smaller of `max_exponent` and $2^{63} - 1$ fails with
   `ResourceLimit` naming `max_exponent`, as an exponent does
@@ -931,10 +1049,14 @@ with a test that rejects it:
 
 The registry is planned for tier A3 in release 0.3, so it is written in the
 provable subset of Rust from its first change, as the
-[architecture](../../architecture.md#verification-tiers) requires; no proof
-target is registered for it yet, and none of its code has been extracted.
-The subset is that of the krepi convention on the provable subset of Rust,
-as [formal verification](../../formal-verification.md#provable-subset-and-design-rules)
+[architecture](../../architecture.md#verification-tiers) requires. Two proof
+targets are registered for it as planned, `function-registry-lookup` for
+`named`, `lookup`, `resolve` and `record`, and `function-registry-items` for
+`items` and `identity`; no statement of a refinement is written yet. An
+earlier trial extraction, with the proof tools pinned at that time, translated
+these six functions as they were then. The subset is that of the krepi
+convention on the provable subset of Rust, as
+[formal verification](../../formal-verification.md#provable-subset-and-design-rules)
 cites it: the constructs R1 to R7, the provable design rules 1 to 9 and the
 loop shapes.
 
@@ -960,12 +1082,12 @@ loop shapes.
   which holds while no record holds the variant `Empty` of a slot that every
   record fills, is selected by `cfg_attr` and changes no shape (7). There
   is no `Cell` or `RefCell` (8). The library forbids `unsafe` code (9).
-- **External declarations.** An extraction needs the length and the
-  indexing of byte slices and arrays, and `Error::new`, which copies its
-  message into a `String`; the string literal of the message adds a
-  `decide +native` axiom. The names of the records are zero-padded
-  byte-string literals in a static table, the shape of the qualification
-  case `registry-records`.
+- **External declarations.** An extraction needs the length and the indexing
+  of byte slices and arrays, and `Error::new`, which copies its message into a
+  `String`; the string literal of the message brings a proof by
+  `decide +kernel`, which adds no `_native` axiom. The names of the records
+  are zero-padded byte-string literals in a static table, the shape of the
+  qualification case `registry-records`.
 
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
