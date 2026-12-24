@@ -154,13 +154,6 @@ pub(crate) enum SyntaxShape {
     },
     /// A call of a user function, which the table of the input names, with the
     /// range of its head name and the indices of its argument nodes in order.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "crate-internal until expressions with user functions are compiled from this tree"
-        )
-    )]
     UserCall {
         head: SyntaxRange,
         arguments: Vec<usize>,
