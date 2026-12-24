@@ -68,6 +68,14 @@
       "budget": 600
     },
     {
+      "name": "context-budget",
+      "components": [
+        "ContextBudgetCore"
+      ],
+      "modules": [],
+      "budget": 900
+    },
+    {
       "name": "binary64",
       "components": [
         "Binary64",
