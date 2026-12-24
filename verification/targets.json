@@ -1804,11 +1804,11 @@
     },
     {
       "name": "collection-tree-text",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "CollectionTreeText",
       "feature": null,
-      "description": "The tree and text core of the collection values (src/value/collection/tree.rs and src/value/collection/text.rs): the byte scans starts_character, char_count and char_offset, the bounds smaller and slice_bounds, the key comparison compare_keys, and the traversals finish, copy_items, equal_items and equal_walk; same_keys, which equal_walk calls, has a statement of its own, and copy_keys, which copy_items calls, has clauses in that of copy_items. Each of these ten and same_keys returns normally, neither panicking nor running forever, with the whole result that Kalyx.Spec.Value.TreeText gives for it, the error and the context after a failed charge included, for every implementation of the traits Atom and Key and every input that meet the hypotheses of its statement. Clauses without a hypothesis on comparing or copying say that a charge that fails ends compare_keys, same_keys, copy_keys, copy_items and equal_walk with its error, at every step of their loops, whatever comparing and copying do; that same_keys returns false on two lists of different lengths; and that equal_items is equal_walk on two lists of the same length and returns False on others. The hypotheses on what the extraction leaves without a body are ChargeRefines on charge, which only calls Context::charge; MapKeyCompares on logical_bytes and order and MapKeyCopies on copy of Key for MapKey, together MapKeyImplements; PopsLast on Vec::pop; StringLen, StringEq, StringCmp and StringClone on the four operations of String; and BytesOf on str::as_bytes. AtomDuplicates and AtomCompares, together AtomReturns, are on the implementation of Atom and KeyImplements on that of Key; StackFits, StringsFit and SameLength bound the inputs. PremisesSatisfiable shows that all of them can be met together, not that the functions of Rust meet them. Where a caller implements them, the clock and the cancellation probe of the request have to return without a panic, and so have the methods value_equal, stored_eq and as_any of the payload of a value (AtomPayload), of which the first two must not put another context in the place of the one that they are given; otherwise ChargeRefines or AtomCompares need not hold. Observer and Integer are types without content: no statement says anything of an Observer, and an Integer enters only through an arbitrary map to the integers. Drop for Tree is extracted with the type Tree, but no extracted function contains a call of it; it and Vec::append, which it alone calls, are covered by no statement. The contract (docs/components/value/contract.md, section Extractability) states each hypothesis and why the code meets it. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "description": "The tree and text core of the collection values (src/value/collection/tree.rs and src/value/collection/text.rs): the byte scans starts_character, char_count and char_offset, the bounds smaller and slice_bounds, the key comparison compare_keys, and the traversals finish, copy_items, equal_items and equal_walk; same_keys, which equal_walk calls, has a statement of its own, and copy_keys, which copy_items calls, has clauses in that of copy_items. Each of these ten and same_keys returns normally, neither panicking nor running forever, with the whole result that Kalyx.Spec.Value.TreeText gives for it, the error and the context after a failed charge included, for every implementation of the traits Atom and Key and every input that meet the hypotheses of its statement. Clauses without a hypothesis on comparing or copying say that a charge that fails ends compare_keys, same_keys, copy_keys, copy_items and equal_walk with its error, at every step of their loops, whatever comparing and copying do; that same_keys returns false on two lists of different lengths; and that equal_items is equal_walk on two lists of the same length and returns False on others. The hypotheses on what the extraction leaves without a body are ChargeRefines on charge, which only calls Context::charge; MapKeyCompares on logical_bytes and order and MapKeyCopies on copy of Key for MapKey, together MapKeyImplements; PopsLast on Vec::pop; StringLen, StringEq, StringCmp and StringClone on the four operations of String; and BytesOf on str::as_bytes. AtomDuplicates and AtomCompares, together AtomReturns, are on the implementation of Atom and KeyImplements on that of Key; StackFits, StringsFit and SameLength bound the inputs. PremisesSatisfiable shows that all of them can be met together, not that the functions of Rust meet them. Where a caller implements them, the clock and the cancellation probe of the request have to return without a panic, and so have the methods value_equal, stored_eq and as_any of the payload of a value (AtomPayload), of which the first two must not put another context in the place of the one that they are given; otherwise ChargeRefines or AtomCompares need not hold. Observer and Integer are types without content: no statement says anything of an Observer, and an Integer enters only through an arbitrary map to the integers. Drop for Tree is extracted with the type Tree, but no extracted function contains a call of it; it and Vec::append, which it alone calls, are covered by no statement. The contract (docs/components/value/contract.md, section Extractability) states each hypothesis and why the code meets it. All 14 refinement statements are proved, and each source mutant is rejected by a theorem that it names.",
       "start_from": [
         "crate::value::collection::text::starts_character",
         "crate::value::collection::text::char_count",
@@ -1819,7 +1819,8 @@
         "crate::value::collection::tree::finish",
         "crate::value::collection::tree::copy_items",
         "crate::value::collection::tree::equal_items",
-        "crate::value::collection::tree::equal_walk"
+        "crate::value::collection::tree::equal_walk",
+        "{impl core::cmp::PartialEq for crate::error::CauseFrame}::eq"
       ],
       "opaque": [
         {
@@ -1882,7 +1883,9 @@
         "src/value/collection/key.rs#MapKey::order",
         "src/value/collection/key.rs#MapKey::copy"
       ],
-      "derived": [],
+      "derived": [
+        "src/error.rs#CauseFrame::eq"
+      ],
       "trusted_axioms": [],
       "proof_modules": [
         "Kalyx.Proofs.CollectionTreeText.Representation",
@@ -1944,14 +1947,24 @@
           "id": "compare-keys-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.CompareKeysRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.smaller_eq",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.string_logical_bytes",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.string_order"
           ]
         },
         {
           "id": "same-keys-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.SameKeysRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysBody_end",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysBody_ne",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeys_walks",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysLoop_refines"
           ]
         },
         {
@@ -1965,14 +1978,53 @@
           "id": "copy-items-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.CopyItemsRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.string_copy",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysBody_end",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysBody_key",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysLoop_refines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeys_refines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_empty",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_record_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_map_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.finish_children",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_last",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_up",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_entry",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsLoop_refines"
           ]
         },
         {
           "id": "equal-walk-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.EqualWalkRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeys_names",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeys_mapKeys",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_empty",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_end",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_texts_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_records_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_maps_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_atoms",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_texts",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_lists",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_tuples",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_records",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_maps",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_pair",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_refines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalk_begins",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.ne_ok"
           ]
         },
         {
@@ -2057,10 +2109,10 @@
           ]
         },
         {
-          "name": "equal-forgets-unknown",
+          "name": "equal-unknown-is-false",
           "file": "src/value/collection/tree.rs",
           "find": "                        Truth::Unknown => answer = Truth::Unknown,",
-          "replace": "                        Truth::Unknown => answer = Truth::True,",
+          "replace": "                        Truth::Unknown => answer = Truth::False,",
           "fails": [
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
