@@ -190,8 +190,9 @@ The following is rejected only after every limit that decoding
   its constructor that are checked last;
 - a function or a program outside the conditions in the last column of the [table of
   its syntax](#syntax-of-functions-and-programs): a function with a built-in name, a
-  variable or a parameter with a reserved one, a registered function with a wrong
-  number of arguments, or a command that a program may not run;
+  call (`0x08`, `0x21`) that gives a built-in name to a user function, a variable or a
+  parameter with a reserved name, a registered function with a wrong number of
+  arguments, or a command that a program may not run;
 - a payload of any other kind that can be read but is not the canonical payload of
   a value. One that cannot be read is rejected
   [where reading stops](#checks-of-these-payloads).
@@ -360,10 +361,10 @@ new shape takes the next one. Which codes can stand in a place depends on the pl
 In the table of the shapes, `uint` and `name` are those of the [payload
 layouts](#payload-layouts-of-terms-algebra-roots-and-sets), and *names* are the names
 in the own data of the node. The cost is that of the node without its child nodes:
-$\ell$ is the number of bytes of all its names, $\lvert n \rvert$ and
-$\lvert d \rvert$ are the bit lengths of a numerator and a denominator, $b$ is the
-number of UTF-8 bytes of a text, and $k$ that of the [bytes of the keys of a
-map](../value/contract.md#storage-cost-formulas).
+$\ell$ is the number of bytes of all its names, which for a command are its own name and
+its words, $\lvert n \rvert$ and $\lvert d \rvert$ are the bit lengths of a numerator
+and a denominator, $b$ is the number of UTF-8 bytes of a text, and $k$ that of the [bytes
+of the keys of a map](../value/contract.md#storage-cost-formulas).
 
 | Code | Shape | Own data | Child nodes | Cost | Checked while reading | Checked last |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -565,7 +566,9 @@ containers and iterators of [part 2](#formal-specification-partition) and the ki
 part 3: a value inside one of these is written with its tag and, when its kind has one,
 its length, but without the version byte; the function of a `Map` or a `Filter` has no
 tag either. The [syntax of functions and
-programs](#syntax-of-functions-and-programs) follows rules 2 to 5 and 7.
+programs](#syntax-of-functions-and-programs) follows rules 2 to 5 and 7. What rule 4
+says of a term node holds for a node of the syntax too: every count, number and name of
+the node stands before its first child node.
 
 Below, `uint` is an unsigned integer, `int` a signed one, `frac` a signed
 numerator followed by its denominator in lowest terms, and `name` an identifier,
