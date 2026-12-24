@@ -319,6 +319,7 @@ and builds the term of a node by its index, has two methods for this:
   `piecewise` does not select, those below a node with a term in its place, and
   those after a failure. A truth value, a string, a collection and a call of a
   user function stay as well when a term comes to them, which then fails there.
+  A node that stays can still take a term.
   So `f(x) + 1` fails at the call of the user function `f` with no node built,
   and `piecewise(1/0 > 0, x, y)` at the division with the `piecewise` built, but
   not the comparison.
@@ -2269,7 +2270,8 @@ Every input gives a value, a compiled unit or an error of the kinds that
     the place of a name gives the result of the input with the term written there
     in parentheses, in expressions and in conditions, and the term of any node
     can stand in its place, also that of the call of a user function, which has
-    no term of its own. The nodes that count as built, the three refusals of a
+    no term of its own. The nodes that count as built, after a failure too, the
+    places that the others still have for a term, the three refusals of a
     place, and the span of the charge are pinned, and a tree of 10,000 levels
     with a term at its bottom is built on a small stack.
 
