@@ -526,7 +526,7 @@ fn read_one_fact(
             _ => {
                 return Err(syntax(
                     sep_tok.range,
-                    "expected `&`, `,` or the end of the input",
+                    "expected `,` or the end of the input",
                 ));
             }
         }

@@ -12,7 +12,9 @@ use super::parser::{read, read_binding, read_condition, read_literal, read_scope
 use super::tree::{
     SyntaxEntry, SyntaxLiteral, SyntaxOperator, SyntaxRange, SyntaxShape, SyntaxTree, text_at,
 };
-use super::{parse, parse_condition, parse_scope, read_condition_tree};
+use super::{
+    UserCallTable, parse, parse_condition, parse_scope, read_condition_tree, read_tree_with_calls,
+};
 use crate::assumptions::Property;
 use crate::context::CancelFlag;
 use crate::term::Term;
@@ -836,18 +838,40 @@ fn a_special_form_is_built_from_its_operands_and_put_back() {
     assert!((0..index).all(|below| !terms.is_built(below)));
 }
 
+/// The tree of `source` under `input`, where `f` is a user function of one
+/// parameter.
+fn read_with_f(source: &str, context: &mut Context) -> Result<SyntaxTree> {
+    let mut calls = UserCallTable::new();
+    calls.insert("f", 1);
+    read_tree_with_calls(source, &calls, context)
+}
+
 // The nodes of the branch that is not selected, and those after an error, are
-// not built, with or without a term in their place.
+// not built, with or without a term in their place. A `piecewise` leaves the
+// tree before its condition is built, and a node that has no term never does.
 #[test]
 fn is_built_tells_the_nodes_that_were_reached() {
-    for (source, expected) in [
+    type Read = fn(&str, &mut Context) -> Result<SyntaxTree>;
+    let expressions = [
         ("piecewise(true, x, y*z)", "110001"),
         ("piecewise(false, x, y*z)", "101111"),
         ("piecewise(x > 0, y, z)", "111111"),
         // The nodes of `1/0 + y`: 1, 0, the reciprocal, the product, y, the sum.
         ("1/0 + y", "111000"),
+        // The nodes of `1/0`, 0, the comparison, x, y, the `piecewise`.
+        ("piecewise(1/0 > 0, x, y)", "111000001"),
         ("undefined + y", "100"),
-    ] {
+        // x, the call, 1, the sum.
+        ("f(x) + 1", "0000"),
+    ]
+    .map(|(source, expected)| (read_with_f as Read, source, expected));
+    let literals = [
+        ("true + 1", "000"),
+        ("\"a\" + 1", "000"),
+        ("[x] + 1", "0000"),
+    ]
+    .map(|(source, expected)| (read_literal as Read, source, expected));
+    for (read, source, expected) in expressions.into_iter().chain(literals) {
         for with_terms in [false, true] {
             let c = &mut context();
             let tree = read(source, c).unwrap();
@@ -944,6 +968,26 @@ fn a_term_can_stand_in_the_place_of_an_element() {
         assert_eq!(term.display(c).unwrap(), "1 + y");
         assert!(terms.is_built(index));
     }
+}
+
+// The call of a user function has no term of its own, but one can stand in its
+// place. The arguments of the call are then not built.
+#[test]
+fn a_term_can_stand_in_the_place_of_a_user_call() {
+    let source = "f(x) + 1";
+    let c = &mut context();
+    let mut plain = SyntaxTerms::new(read_with_f(source, c).unwrap());
+    let error = plain.term(source, 3, c).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    assert_eq!(error.span(), Span::new(0, 4));
+
+    let mut placed = SyntaxTerms::new(read_with_f(source, c).unwrap());
+    placed.place(1, parse("y^2", c).unwrap()).unwrap();
+    let found = placed.term(source, 3, c).unwrap();
+    let expected = parse("y^2 + 1", c).unwrap();
+    assert!(found.equals(&expected, c).unwrap());
+    let built = [0, 1, 2, 3].map(|index| placed.is_built(index));
+    assert_eq!(built, [false, true, true, true]);
 }
 
 // Terms in the place of nodes keep the building free of native recursion.

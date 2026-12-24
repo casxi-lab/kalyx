@@ -146,7 +146,8 @@ impl SyntaxTerms {
 
     /// The node at `index` of the tree of `source` as an element of a literal:
     /// a truth value, a string or a collection as it was read, without a
-    /// charge, and the [term](SyntaxTerms::term) of any other node.
+    /// charge, unless a term stands [in its place](SyntaxTerms::place), and the
+    /// [term](SyntaxTerms::term) of any other node.
     ///
     /// # Errors
     ///
@@ -196,11 +197,12 @@ impl SyntaxTerms {
         }
     }
 
-    /// Whether the node at `index` has had its turn and is out of the tree,
-    /// also when building it failed. The nodes of a branch that a `piecewise`
-    /// does not select, those below a node with a term
-    /// [in its place](SyntaxTerms::place) and those after a failure have not,
-    /// and neither has a node that the tree does not have.
+    /// Whether the node at `index` has left the tree: a leaf and a node with a
+    /// term [in its place](SyntaxTerms::place) when their turn comes, a
+    /// `piecewise` before its condition is built, and every other node once its
+    /// operands are built. A failure after that does not put it back. A node
+    /// that the building does not come to stays, as in a branch that is not
+    /// selected, and so does a literal or a user call at which a term fails.
     #[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
     pub(crate) fn is_built(&self, index: usize) -> bool {
         matches!(self.nodes.get(index), Some(None))
