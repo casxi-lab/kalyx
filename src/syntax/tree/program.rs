@@ -8,14 +8,6 @@
 //! tree recurses. A [`SyntaxProgramValue`] says in which of the two vectors
 //! the value of a statement, an argument or an operand is.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "crate-internal until programs are compiled from this tree; remove this attribute with that"
-    )
-)]
-
 use super::{SyntaxRange, SyntaxTree};
 
 /// A value of a program: what a statement, a call form or a command takes.
