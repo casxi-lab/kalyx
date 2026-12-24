@@ -102,8 +102,9 @@ When defining a user function `fn NAME(p1, ..., pk)`:
      `substitute`, `root`, `croot`) -> `FaultKind::InvalidBinding`;
   4. the 4 collection constructors (`list`, `tuple`, `record`, `map`) ->
      `FaultKind::InvalidBinding`;
-  5. condition heads (`not`, `and`, `or`, `defined`, `is_*`) and truth literals
-     (`true`, `false`) -> `FaultKind::InvalidBinding`.
+  5. condition heads (`not`, `and`, `or`, `defined`, and the nine predicates
+     `is_<property>`) and truth literals (`true`, `false`) ->
+     `FaultKind::InvalidBinding`.
 - **Parameters.** Parameters must be distinct valid identifiers, never reserved
   names (`FaultKind::Unsupported`), and never equal to the function's own name
   (`FaultKind::InvalidBinding`).
