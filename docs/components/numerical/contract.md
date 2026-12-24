@@ -1089,6 +1089,96 @@ Three things are outside the hypotheses:
 | `Context` (type) | none | No hypothesis; it occurs only in the types of the functions above | The type holds the injected observers, which the extraction cannot translate |
 | `num_bigint::BigInt` (type) | none | No hypothesis; `read` is an arbitrary function on it | A type of a library that the extraction does not translate |
 
+### Generated source mutants of the series targets
+
+Besides the mutants that the two targets register, `cargo xtask formal mutants`
+makes small edits of its own, such as another operator or another literal, in
+the functions that a target lists in `proves` or `unclosed`. An edit counts as
+rejected when an error of its build falls inside a theorem that the obligations
+of the target list in `verification/targets.json`. The lists
+`verification/mutants/series-summer.json` and
+`verification/mutants/series-kernels.json` record the hosted run `51638378830`
+on commit `c446a0d401afcbc112c89f07aeb8b090c027fdb4`:
+
+| Target | Generated | Rejected | Listed as survivors | Not translated |
+| --- | --- | --- | --- | --- |
+| `series-summer` | 6 | 6 | 0 | 0 |
+| `series-kernels` | 108 | 77 | 31 | 0 |
+
+For `series-kernels`, 44 more edits were not generated: the text that an edit
+replaces is taken from within one line and must occur only once in the file, and
+a line whose whole text occurs elsewhere in the file holds no such text. The 77
+rejected edits say nothing about these 44. All edits of `precision_bits`,
+`atan_series`, `atan_point`, `ExpSeries::term`, `ExpSeries::tail`,
+`AtanSeries::tail`, `AtanSeries::accumulate`, `RealBall::divide` and
+`RealBall::square` are among the 44, so the run says nothing about these nine
+functions. Registered mutants edit four of them: `ExpSeries::term`,
+`ExpSeries::tail`, `AtanSeries::accumulate` and `atan_point`.
+
+The run says nothing either about the functions whose bodies hold nothing that
+the tool edits: 21 of the 45 functions in `proves` of `series-kernels`, such as
+`widen`, `enclose` and `LogSeries::term`, 34 of the 46 in `unclosed`, and
+`sum_series` in `series-summer`. The tool does not edit the guard of a `match`
+arm either, and does not count it. The functions of the two targets have one,
+the test for a power of two in `Integer::div_rem_rounded`, which the extraction
+cuts, so it does not matter for what the proofs say.
+
+No edit of a function in `proves` survives; for `series-kernels` these are 71
+edits in 17 of the 45 functions. The 31 survivors are all in nine functions that
+the extraction of `series-kernels` cuts:
+
+| Function | Survivors | Hypotheses |
+| --- | --- | --- |
+| `Integer::div_rem_rounded` | 13 | `NumberDelivers` |
+| `Integer::increment` | 2 | `NumberDelivers` |
+| `Integer::shl_bits` | 1 | `NumberDelivers` |
+| `Rational::power_of_two_unchecked` | 3 | `NumberDelivers` |
+| `Rational::abs_unchecked` | 2 | `NumberDelivers` |
+| `half` | 2 | `NumberDelivers` |
+| `RealBall::reciprocal` | 1 | `BallDelivers` |
+| `Context::check_width_at` | 6 | `ContextReturns`, `WidthBounded` |
+| `Context::restore` of `src/context.rs` | 1 | `ContextReturns` |
+
+The generated code declares these functions without a body, so the build passes
+whatever the edit. What the statements assume of them is in the
+[hypotheses about the cut functions](#hypotheses-about-the-cut-functions), which
+are not proved. The reason of each entry gives the hypothesis and what the edit
+does to it:
+
+- 25 edits give a function that does not meet its hypothesis.
+- 3 edits, all in `Context::check_width_at`, change which amounts are admitted,
+  and the function still meets its hypotheses, which only say that it returns
+  normally and that an amount admitted for `IntegerBits` is at most the width.
+- 3 edits do not change what the function computes.
+
+For a function in `unclosed`, `cargo xtask formal check` accepts only the class
+`no-theorem`, so all have it, the last 3 included. Its summary names the nine
+functions after "survivors that no theorem covers in". That is said of
+`series-kernels`, not of the repository: the formal target `context-budget-core`
+proves statements about `Context::check_width_at`.
+
+That target became formal after the commit of this run. Of the 7 methods of
+`Context` that `series-kernels` cuts, it lists `charge`, `check`,
+`check_bound_at`, `check_width_at` and `limits` in its `proves`
+([refinement of the accounting core](../context/contract.md#refinement-of-the-accounting-core));
+`mark` and `restore` of `src/context.rs` are in the `proves` of no target. The
+`Context::mark` and `Context::restore` in the `proves` of `series-kernels` are
+the functions of `src/numerical/summer.rs` that call them. `context-budget-core`
+has its own extraction and its own hypotheses, and its statements have not been
+compared with `ContextReturns` and `WidthBounded`, so these stay assumptions
+here.
+
+`sum_series_steps` is in `unclosed` of `series-kernels` as well, but it is not
+cut: the statements about it are those of `series-summer`. Its six edits are
+generated for both targets, and the proofs of both reject them.
+
+A rejected edit does not always change what the code computes, since the proofs
+follow the text of the extracted code. Three rejected edits do not:
+`exponent > 0` and `exponent >= 1` for `exponent >= 0` in `power_two`, since the
+two branches agree at the exponent 0, and another shift in the branch of
+`step_odd` that is taken when twice the index fits a `u64` and one more does
+not, which never happens, since twice the index is even.
+
 ## Not yet
 
 | Capability | Planned release | Notes |
