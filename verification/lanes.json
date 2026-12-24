@@ -86,6 +86,15 @@
       "budget": 900
     },
     {
+      "name": "binary64-intervals",
+      "components": [
+        "Binary64Directed",
+        "Binary64Interval"
+      ],
+      "modules": [],
+      "budget": 900
+    },
+    {
       "name": "encoding",
       "components": [
         "Encoding"

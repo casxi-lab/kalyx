@@ -3252,6 +3252,948 @@
           ]
         }
       ]
+    },
+    {
+      "name": "binary64-directed",
+      "state": "planned",
+      "budget": 1800,
+      "module": "Binary64Directed",
+      "feature": null,
+      "description": "The bit operations and neighbours of the binary64 path that directed rounding and the intervals use (src/binary64.rs: sign_bit, is_nan, is_infinite, is_finite, is_zero, negate, less, next_up and next_down) and the directed helpers (src/binary64/directed.rs: overflow, residuals, add, sub, mul, div and sqrt). The statements say that the first nine, overflow and residuals return the result of the functions on patterns of Kalyx.Spec.Binary64 for every pattern, to the bit and without a hypothesis. They say that the five helpers add, sub, mul, div and sqrt return for every operand and that their two results decode to those of Primitives.directedAdd, directedSub, directedMul, directedDiv and directedSqrt, also in the corner where the error of TwoSum is not finite; DirectedCodeRoundings says which roundings of the exact result they are, a zero divisor, the square root of -0, a sum or a difference with an operand that is not finite, and that corner excepted, and that they enclose an exact sum or difference in the corner too. The theorems about the five helpers take as hypotheses that a provider of the six primitives meets Primitives.Refines and, on the private functions that the helper reaches and that the extraction leaves without a body, that they return and that their results decode to those of the provider: DeliversAdd on nearest_add, DeliversMul on nearest_mul, DeliversDiv on nearest_div, DeliversSqrt on nearest_sqrt and DeliversFma on nearest_fma; and DeliversTwoSum on sum_and_error, that it returns and that its two results decode to the TwoSum of its operands, which TwoSumRefines, proved in the target binary64-eft, states of two_sum under Primitives.Refines and the hypotheses of that target on primitive::add and primitive::sub. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. add and sub take DeliversAdd and DeliversTwoSum, mul, div and sqrt take DeliversFma and the one of their own operation, the vectors of the five helpers in DirectedVectorWitnesses take those of their function, and DirectedCodeRoundings takes all six. DirectedPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. That each private function makes only the one call that it stands for is established by review. No statement speaks of the bits of a NaN that one of them returns. The contract (docs/components/binary64/contract.md, section Hypotheses of the two planned targets) states each hypothesis. Planned: the statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "crate::binary64::sign_bit",
+        "crate::binary64::is_nan",
+        "crate::binary64::is_infinite",
+        "crate::binary64::is_finite",
+        "crate::binary64::is_zero",
+        "crate::binary64::negate",
+        "crate::binary64::less",
+        "crate::binary64::next_up",
+        "crate::binary64::next_down",
+        "crate::binary64::directed::overflow",
+        "crate::binary64::directed::residuals",
+        "crate::binary64::directed::add",
+        "crate::binary64::directed::sub",
+        "crate::binary64::directed::mul",
+        "crate::binary64::directed::div",
+        "crate::binary64::directed::sqrt"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::binary64::directed::nearest_add",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware addition; it is one call of primitive::add, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about add and sub, DirectedCodeRoundings and the vectors of sums and differences take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversAdd what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_mul",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware multiplication; it is one call of primitive::mul, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about mul, DirectedCodeRoundings and the vectors of products take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversMul what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_div",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware division; it is one call of primitive::div, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about div, DirectedCodeRoundings and the vectors of quotients take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversDiv what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_sqrt",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware square root; it is one call of primitive::sqrt, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about sqrt, DirectedCodeRoundings and the vectors of square roots take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversSqrt what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_fma",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware fused multiply-add, a * b + c rounded once; it is one call of primitive::fma, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about mul, div and sqrt, DirectedCodeRoundings and the vectors of products, quotients and square roots take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversFma what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::sum_and_error",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches two_sum of src/binary64/error_free.rs; it is one call of it. The cut keeps two_sum out of this target, and with it the primitives add and sub that it calls and that binary64-eft cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorems about add and sub, DirectedCodeRoundings and the vectors of sums and differences take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversTwoSum that it returns and that its two results decode to the TwoSum of its operands, which is the conclusion of Kalyx.Statements.Binary64.TwoSumRefines, proved there of another translation of the code and under Primitives.Refines and hypotheses on primitive::add and primitive::sub. That TwoSum is exact is not part of the hypothesis. DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        }
+      ],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/binary64.rs#sign_bit",
+        "src/binary64.rs#is_nan",
+        "src/binary64.rs#is_infinite",
+        "src/binary64.rs#is_finite",
+        "src/binary64.rs#is_zero",
+        "src/binary64.rs#negate",
+        "src/binary64.rs#less",
+        "src/binary64.rs#next_up",
+        "src/binary64.rs#next_down",
+        "src/binary64/directed.rs#overflow",
+        "src/binary64/directed.rs#residuals",
+        "src/binary64/directed.rs#add",
+        "src/binary64/directed.rs#sub",
+        "src/binary64/directed.rs#mul",
+        "src/binary64/directed.rs#div",
+        "src/binary64/directed.rs#sqrt"
+      ],
+      "unclosed": [
+        "src/binary64/directed.rs#nearest_add",
+        "src/binary64/directed.rs#nearest_mul",
+        "src/binary64/directed.rs#nearest_div",
+        "src/binary64/directed.rs#nearest_sqrt",
+        "src/binary64/directed.rs#nearest_fma",
+        "src/binary64/directed.rs#sum_and_error"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Binary64Directed.Premises",
+        "Kalyx.Proofs.Binary64Directed.BitFunctions",
+        "Kalyx.Proofs.Binary64Directed.Operations",
+        "Kalyx.Proofs.Binary64Directed.Roundings",
+        "Kalyx.Proofs.Binary64Directed.Vectors"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.Binary64Directed.DirectedPremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Premises.directedPremisesSatisfiable"
+          ]
+        },
+        {
+          "id": "sign-bit",
+          "statement": "Kalyx.Statements.Binary64Directed.SignBitRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.signBitRefines"
+          ]
+        },
+        {
+          "id": "is-nan",
+          "statement": "Kalyx.Statements.Binary64Directed.IsNanRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isNanRefines"
+          ]
+        },
+        {
+          "id": "is-infinite",
+          "statement": "Kalyx.Statements.Binary64Directed.IsInfiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isInfiniteRefines"
+          ]
+        },
+        {
+          "id": "is-finite",
+          "statement": "Kalyx.Statements.Binary64Directed.IsFiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isFiniteRefines"
+          ]
+        },
+        {
+          "id": "is-zero",
+          "statement": "Kalyx.Statements.Binary64Directed.IsZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isZeroRefines"
+          ]
+        },
+        {
+          "id": "negate",
+          "statement": "Kalyx.Statements.Binary64Directed.NegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.negateRefines"
+          ]
+        },
+        {
+          "id": "less",
+          "statement": "Kalyx.Statements.Binary64Directed.LessRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "id": "next-up",
+          "statement": "Kalyx.Statements.Binary64Directed.NextUpRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "id": "next-down",
+          "statement": "Kalyx.Statements.Binary64Directed.NextDownRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextDownRefines"
+          ]
+        },
+        {
+          "id": "overflow",
+          "statement": "Kalyx.Statements.Binary64Directed.OverflowRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.overflowRefines"
+          ]
+        },
+        {
+          "id": "residuals",
+          "statement": "Kalyx.Statements.Binary64Directed.ResidualsRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.residualsRefines"
+          ]
+        },
+        {
+          "id": "add",
+          "statement": "Kalyx.Statements.Binary64Directed.AddRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        },
+        {
+          "id": "sub",
+          "statement": "Kalyx.Statements.Binary64Directed.SubRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.subRefines"
+          ]
+        },
+        {
+          "id": "mul",
+          "statement": "Kalyx.Statements.Binary64Directed.MulRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.mulRefines"
+          ]
+        },
+        {
+          "id": "div",
+          "statement": "Kalyx.Statements.Binary64Directed.DivRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.divRefines"
+          ]
+        },
+        {
+          "id": "sqrt",
+          "statement": "Kalyx.Statements.Binary64Directed.SqrtRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.sqrtRefines"
+          ]
+        },
+        {
+          "id": "code-roundings",
+          "statement": "Kalyx.Statements.Binary64Directed.DirectedCodeRoundings",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Roundings.directedCodeRoundings"
+          ]
+        },
+        {
+          "id": "vector-witnesses",
+          "statement": "Kalyx.Statements.Binary64Directed.DirectedVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Vectors.directedVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "residual-sign-by-comparison",
+          "file": "src/binary64/directed.rs",
+          "find": "if sign_bit(down) {",
+          "replace": "if super::less(down, Binary64::from_bits(0)) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.residualsRefines"
+          ]
+        },
+        {
+          "name": "negative-overflow-wrong-neighbour",
+          "file": "src/binary64/directed.rs",
+          "find": "if sign_bit(value) {\n        (value, next_up(value))",
+          "replace": "if sign_bit(value) {\n        (value, next_down(value))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.overflowRefines"
+          ]
+        },
+        {
+          "name": "sqrt-residual-unnegated",
+          "file": "src/binary64/directed.rs",
+          "find": "nearest_fma(negate(value), value, a),",
+          "replace": "nearest_fma(value, value, a),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.sqrtRefines"
+          ]
+        },
+        {
+          "name": "product-residual-split-fma",
+          "file": "src/binary64/directed.rs",
+          "find": "nearest_fma(a, b, negate(value)),",
+          "replace": "nearest_add(nearest_mul(a, b), negate(value)),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.mulRefines"
+          ]
+        },
+        {
+          "name": "negative-divisor-does-not-negate-numerator",
+          "file": "src/binary64/directed.rs",
+          "find": "let (a, b) = if sign_bit(b) {\n        (negate(a), negate(b))",
+          "replace": "let (a, b) = if sign_bit(b) {\n        (a, negate(b))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.divRefines"
+          ]
+        },
+        {
+          "name": "bits-nan-includes-infinity",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_nan(a: Binary64) -> bool {\n    a.bits & MAGNITUDE > INFINITY\n}",
+          "replace": "pub fn is_nan(a: Binary64) -> bool {\n    a.bits & MAGNITUDE >= INFINITY\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isNanRefines"
+          ]
+        },
+        {
+          "name": "bits-infinity-includes-nan",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_infinite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE == INFINITY\n}",
+          "replace": "pub fn is_infinite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE >= INFINITY\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isInfiniteRefines"
+          ]
+        },
+        {
+          "name": "bits-finite-includes-infinity",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_finite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE < INFINITY\n}",
+          "replace": "pub fn is_finite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE <= INFINITY\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isFiniteRefines"
+          ]
+        },
+        {
+          "name": "bits-zero-distinguishes-negative-zero",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_zero(a: Binary64) -> bool {\n    a.bits & MAGNITUDE == 0\n}",
+          "replace": "pub fn is_zero(a: Binary64) -> bool {\n    a.bits == 0\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isZeroRefines"
+          ]
+        },
+        {
+          "name": "bits-sign-uses-magnitude",
+          "file": "src/binary64.rs",
+          "find": "pub fn sign_bit(a: Binary64) -> bool {\n    a.bits & SIGN != 0\n}",
+          "replace": "pub fn sign_bit(a: Binary64) -> bool {\n    a.bits & MAGNITUDE != 0\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.signBitRefines"
+          ]
+        },
+        {
+          "name": "bits-negation-clears-sign",
+          "file": "src/binary64.rs",
+          "find": "pub fn negate(a: Binary64) -> Binary64 {\n    Binary64 {\n        bits: a.bits ^ SIGN,\n    }\n}",
+          "replace": "pub fn negate(a: Binary64) -> Binary64 {\n    Binary64 {\n        bits: a.bits & MAGNITUDE,\n    }\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.negateRefines"
+          ]
+        },
+        {
+          "name": "bits-less-reverses-negative-order",
+          "file": "src/binary64.rs",
+          "find": "        magnitude_b < magnitude_a",
+          "replace": "        magnitude_a < magnitude_b",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "name": "bits-less-orders-signed-zeros",
+          "file": "src/binary64.rs",
+          "find": "        !(magnitude_a == 0 && magnitude_b == 0)",
+          "replace": "        true",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "name": "neighbour-positive-infinity-not-fixed",
+          "file": "src/binary64.rs",
+          "find": "    if is_nan(a) || a.bits == INFINITY {",
+          "replace": "    if is_nan(a) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-zero-remains-zero",
+          "file": "src/binary64.rs",
+          "find": "    if is_zero(a) {\n        return Binary64 { bits: 1 };\n    }",
+          "replace": "    if is_zero(a) {\n        return Binary64 { bits: 0 };\n    }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-negative-steps-away",
+          "file": "src/binary64.rs",
+          "find": "        Binary64 { bits: a.bits - 1 }",
+          "replace": "        Binary64 { bits: a.bits + 1 }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-positive-skips-one",
+          "file": "src/binary64.rs",
+          "find": "        Binary64 { bits: a.bits + 1 }",
+          "replace": "        Binary64 { bits: a.bits + 2 }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-down-misses-final-negation",
+          "file": "src/binary64.rs",
+          "find": "    negate(next_up(negate(a)))",
+          "replace": "    next_up(negate(a))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextDownRefines"
+          ]
+        },
+        {
+          "name": "directed-add-negative-residual-upper-neighbour",
+          "file": "src/binary64/directed.rs",
+          "find": "if sign_bit(error) {\n            next_down(value)",
+          "replace": "if sign_bit(error) {\n            next_up(value)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "directed-add-zero-residual-widens-upper",
+          "file": "src/binary64/directed.rs",
+          "find": "if !sign_bit(error) && !is_zero(error) {",
+          "replace": "if !sign_bit(error) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "directed-add-nonfinite-residual-not-enclosed",
+          "file": "src/binary64/directed.rs",
+          "find": "if !is_finite(error) {\n        return (next_down(value), next_up(value));\n    }",
+          "replace": "if !is_finite(error) {\n        return (value, value);\n    }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "binary64-interval",
+      "state": "planned",
+      "budget": 1800,
+      "module": "Binary64Interval",
+      "feature": null,
+      "description": "The intervals of the binary64 path (src/binary64/interval.rs): positive_zero, minimum, maximum and product, and new, endpoints, lower, upper, is_zero, negate, add, subtract, multiply, reciprocal, divide and sqrt of Binary64Interval. The refinement statement of each function speaks of every pattern and of every stored pair of endpoints, valid or not. The statements say that positive_zero, minimum, maximum, endpoints, lower, upper, is_zero and negate return the result of the functions on patterns of Kalyx.Spec.Binary64, to the bit and without a hypothesis, and so do the seven bit functions that the code uses (sign_bit, is_nan, is_infinite, is_zero, negate, less and equal of src/binary64.rs), which this target translates on its own. new returns the interval of newInterval, to the bit, or a fault of its kind. product, add, subtract and multiply return, and their two endpoints decode to those of Primitives.endpointProduct, intervalAdd, intervalSub and intervalMul; reciprocal, divide and sqrt give a value, no decision or a fault where Primitives.intervalRecip, intervalDiv and intervalSqrt do, with endpoints that decode to the same data. A fault has no span and no cause frame, which follows from the translated Error::new; its message is not stated. The theorems about product, add, subtract, multiply, reciprocal, divide and sqrt take as hypotheses, on the functions that the extraction leaves without a body, DeliversAdd on directed::add, DeliversSub on directed::sub, DeliversMul on directed::mul, DeliversDiv on directed::div and DeliversSqrt on directed::sqrt, each theorem that of the function that it reaches: that it returns and that its two results decode to those of the provider. These are the conclusions that AddRefines, SubRefines, MulRefines, DivRefines and SqrtRefines of the target binary64-directed state for the same provider, under Primitives.Refines and the hypotheses of that target; their proofs are planned too. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. The theorems about new, reciprocal, divide and sqrt take TextReturns on text: that it returns, and not what it returns; that text makes only the one call that it stands for is established by review. IntervalCodeInclusion states of the code, for valid operands, that the results enclose the exact ones, and IntervalCodeEndpoints that their endpoints are the directed roundings of the exact ones, an endpoint of a sum or a difference in the corner where the error of TwoSum is not finite excepted; both take all six hypotheses. They, and the vectors of the seven operations whose theorems take one of the first five, also take Primitives.Refines, which the refinement statements do not. IntervalPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. The contract (docs/components/binary64/contract.md, section Hypotheses of the two planned targets) states each hypothesis. Planned: the statements and source mutants are registered and their proofs are planned.",
+      "start_from": [
+        "crate::binary64::interval::positive_zero",
+        "crate::binary64::interval::minimum",
+        "crate::binary64::interval::maximum",
+        "crate::binary64::interval::product",
+        "crate::binary64::interval::Binary64Interval::new",
+        "crate::binary64::interval::Binary64Interval::endpoints",
+        "crate::binary64::interval::Binary64Interval::lower",
+        "crate::binary64::interval::Binary64Interval::upper",
+        "crate::binary64::interval::Binary64Interval::is_zero",
+        "crate::binary64::interval::Binary64Interval::negate",
+        "crate::binary64::interval::Binary64Interval::add",
+        "crate::binary64::interval::Binary64Interval::subtract",
+        "crate::binary64::interval::Binary64Interval::multiply",
+        "crate::binary64::interval::Binary64Interval::reciprocal",
+        "crate::binary64::interval::Binary64Interval::divide",
+        "crate::binary64::interval::Binary64Interval::sqrt",
+        "crate::binary64::sign_bit",
+        "crate::binary64::is_nan",
+        "crate::binary64::is_infinite",
+        "crate::binary64::is_zero",
+        "crate::binary64::negate",
+        "crate::binary64::less",
+        "crate::binary64::equal"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::binary64::directed::add",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed sum of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorem about add, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of sums take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversAdd that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.AddRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::sub",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed difference of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorem about subtract, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of differences take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversSub that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.SubRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::mul",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed product of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorems about product and multiply, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of both functions take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversMul that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.MulRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::div",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed quotient of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorems about reciprocal and divide, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of both functions take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversDiv that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.DivRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::sqrt",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed square root of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorem about sqrt, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of square roots take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversSqrt that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.SqrtRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::interval::text",
+          "source": "src/binary64/interval.rs",
+          "reason": "The private function that builds the message of a fault; it is one call of String::from, an external item that the target result-states already reaches and that two targets may not share. The generated declaration has no body and no assumption is made about it in Lean: the theorems about new, reciprocal, divide and sqrt, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of these four functions take as the hypothesis Kalyx.Statements.Binary64Interval.TextReturns that it returns, and nothing about what it returns. The kind of a fault, its missing span and its empty list of cause frames stay in the translated code. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        }
+      ],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/binary64/interval.rs#positive_zero",
+        "src/binary64/interval.rs#minimum",
+        "src/binary64/interval.rs#maximum",
+        "src/binary64/interval.rs#product",
+        "src/binary64/interval.rs#Binary64Interval::new",
+        "src/binary64/interval.rs#Binary64Interval::endpoints",
+        "src/binary64/interval.rs#Binary64Interval::lower",
+        "src/binary64/interval.rs#Binary64Interval::upper",
+        "src/binary64/interval.rs#Binary64Interval::is_zero",
+        "src/binary64/interval.rs#Binary64Interval::negate",
+        "src/binary64/interval.rs#Binary64Interval::add",
+        "src/binary64/interval.rs#Binary64Interval::subtract",
+        "src/binary64/interval.rs#Binary64Interval::multiply",
+        "src/binary64/interval.rs#Binary64Interval::reciprocal",
+        "src/binary64/interval.rs#Binary64Interval::divide",
+        "src/binary64/interval.rs#Binary64Interval::sqrt"
+      ],
+      "unclosed": [
+        "src/binary64.rs#sign_bit",
+        "src/binary64.rs#is_nan",
+        "src/binary64.rs#is_infinite",
+        "src/binary64.rs#is_zero",
+        "src/binary64.rs#negate",
+        "src/binary64.rs#less",
+        "src/binary64.rs#equal",
+        "src/binary64/directed.rs#add",
+        "src/binary64/directed.rs#sub",
+        "src/binary64/directed.rs#mul",
+        "src/binary64/directed.rs#div",
+        "src/binary64/directed.rs#sqrt",
+        "src/binary64/interval.rs#text",
+        "src/error.rs#Error::new"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Binary64Interval.Premises",
+        "Kalyx.Proofs.Binary64Interval.BitFunctions",
+        "Kalyx.Proofs.Binary64Interval.Endpoints",
+        "Kalyx.Proofs.Binary64Interval.Operations",
+        "Kalyx.Proofs.Binary64Interval.Outcomes",
+        "Kalyx.Proofs.Binary64Interval.Inclusion",
+        "Kalyx.Proofs.Binary64Interval.Vectors"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalPremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Premises.intervalPremisesSatisfiable"
+          ]
+        },
+        {
+          "id": "sign-bit",
+          "statement": "Kalyx.Statements.Binary64Interval.SignBitRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.signBitRefines"
+          ]
+        },
+        {
+          "id": "is-nan",
+          "statement": "Kalyx.Statements.Binary64Interval.IsNanRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.isNanRefines"
+          ]
+        },
+        {
+          "id": "is-infinite",
+          "statement": "Kalyx.Statements.Binary64Interval.IsInfiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.isInfiniteRefines"
+          ]
+        },
+        {
+          "id": "is-zero",
+          "statement": "Kalyx.Statements.Binary64Interval.IsZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.isZeroRefines"
+          ]
+        },
+        {
+          "id": "negate",
+          "statement": "Kalyx.Statements.Binary64Interval.NegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.negateRefines"
+          ]
+        },
+        {
+          "id": "less",
+          "statement": "Kalyx.Statements.Binary64Interval.LessRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "id": "equal",
+          "statement": "Kalyx.Statements.Binary64Interval.EqualRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.equalRefines"
+          ]
+        },
+        {
+          "id": "positive-zero",
+          "statement": "Kalyx.Statements.Binary64Interval.PositiveZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.positiveZeroRefines"
+          ]
+        },
+        {
+          "id": "minimum",
+          "statement": "Kalyx.Statements.Binary64Interval.MinimumRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.minimumRefines"
+          ]
+        },
+        {
+          "id": "maximum",
+          "statement": "Kalyx.Statements.Binary64Interval.MaximumRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.maximumRefines"
+          ]
+        },
+        {
+          "id": "product",
+          "statement": "Kalyx.Statements.Binary64Interval.ProductRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.productRefines"
+          ]
+        },
+        {
+          "id": "new",
+          "statement": "Kalyx.Statements.Binary64Interval.NewRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.newRefines"
+          ]
+        },
+        {
+          "id": "endpoints",
+          "statement": "Kalyx.Statements.Binary64Interval.EndpointsRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.endpointsRefines"
+          ]
+        },
+        {
+          "id": "lower",
+          "statement": "Kalyx.Statements.Binary64Interval.LowerRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.lowerRefines"
+          ]
+        },
+        {
+          "id": "upper",
+          "statement": "Kalyx.Statements.Binary64Interval.UpperRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.upperRefines"
+          ]
+        },
+        {
+          "id": "interval-is-zero",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalIsZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.intervalIsZeroRefines"
+          ]
+        },
+        {
+          "id": "interval-negate",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalNegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.intervalNegateRefines"
+          ]
+        },
+        {
+          "id": "interval-add",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalAddRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalAddRefines"
+          ]
+        },
+        {
+          "id": "interval-subtract",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalSubtractRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalSubtractRefines"
+          ]
+        },
+        {
+          "id": "interval-multiply",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalMultiplyRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalMultiplyRefines"
+          ]
+        },
+        {
+          "id": "interval-reciprocal",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalReciprocalRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "id": "interval-divide",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalDivideRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "id": "interval-sqrt",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalSqrtRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "id": "code-inclusion",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalCodeInclusion",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Inclusion.intervalCodeInclusion"
+          ]
+        },
+        {
+          "id": "code-endpoints",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalCodeEndpoints",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Inclusion.intervalCodeEndpoints"
+          ]
+        },
+        {
+          "id": "vector-witnesses",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Vectors.intervalVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "zero-endpoint-sign-kept",
+          "file": "src/binary64/interval.rs",
+          "find": "if is_zero(value) { ZERO } else { value }",
+          "replace": "value",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.positiveZeroRefines"
+          ]
+        },
+        {
+          "name": "endpoints-swapped",
+          "file": "src/binary64/interval.rs",
+          "find": "lower: positive_zero(lower),\n            upper: positive_zero(upper),",
+          "replace": "lower: positive_zero(upper),\n            upper: positive_zero(lower),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.endpointsRefines"
+          ]
+        },
+        {
+          "name": "sum-upper-rounded-down",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::add(self.upper, other.upper).1,",
+          "replace": "directed::add(self.upper, other.upper).0,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalAddRefines"
+          ]
+        },
+        {
+          "name": "difference-wrong-lower-pair",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::sub(self.lower, other.upper).0,",
+          "replace": "directed::sub(self.lower, other.lower).0,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalSubtractRefines"
+          ]
+        },
+        {
+          "name": "product-positive-wrong-lower-pair",
+          "file": "src/binary64/interval.rs",
+          "find": "(product(a, c).0, product(b, d).1)",
+          "replace": "(product(a, d).0, product(b, d).1)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalMultiplyRefines"
+          ]
+        },
+        {
+          "name": "product-crossing-lower-max",
+          "file": "src/binary64/interval.rs",
+          "find": "minimum(product(a, d).0, product(b, c).0),",
+          "replace": "maximum(product(a, d).0, product(b, c).0),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalMultiplyRefines"
+          ]
+        },
+        {
+          "name": "zero-times-infinity-not-zero",
+          "file": "src/binary64/interval.rs",
+          "find": "if (is_zero(a) && is_infinite(b)) || (is_infinite(a) && is_zero(b)) {\n        (ZERO, ZERO)",
+          "replace": "if (is_zero(a) && is_infinite(b)) || (is_infinite(a) && is_zero(b)) {\n        (ONE, ONE)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.productRefines"
+          ]
+        },
+        {
+          "name": "zero-reciprocal-is-undecided",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Ok(IntervalOutcome::Undecided),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "reciprocal-zero-wrong-kind",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::OutsideDomain,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "straddling-reciprocal-gives-value",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => Ok(IntervalOutcome::Value(Self::endpoints(",
+          "replace": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Value(self)),\n            ZeroTest::Nonzero => Ok(IntervalOutcome::Value(Self::endpoints(",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "straddling-divisor-gives-value",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => {",
+          "replace": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Value(self)),\n            ZeroTest::Nonzero => {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "crossing-sqrt-gives-value",
+          "file": "src/binary64/interval.rs",
+          "find": "} else if less(self.lower, ZERO) {\n            Ok(IntervalOutcome::Undecided)",
+          "replace": "} else if less(self.lower, ZERO) {\n            Ok(IntervalOutcome::Value(self))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "negative-sqrt-is-undecided",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(self.upper, ZERO) {\n            Err(Error::new(\n                FaultKind::OutsideDomain,\n                None,\n                text(\"binary64 square root of a negative interval\"),\n            ))",
+          "replace": "if less(self.upper, ZERO) {\n            Ok(IntervalOutcome::Undecided)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "quotient-by-rounded-reciprocal",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Nonzero => {\n                // Turn a negative divisor positive before applying the sign\n                // table. The selected pairs never divide infinity by infinity.\n                let (a, b) = if less(other.upper, ZERO) {\n                    (self.negate(), other.negate())\n                } else {\n                    (self, other)\n                };\n                let lower = if !less(a.lower, ZERO) {\n                    directed::div(a.lower, b.upper).0\n                } else {\n                    directed::div(a.lower, b.lower).0\n                };\n                let upper = if !less(ZERO, a.upper) {\n                    directed::div(a.upper, b.upper).1\n                } else {\n                    directed::div(a.upper, b.lower).1\n                };\n                Ok(IntervalOutcome::Value(Self::endpoints(lower, upper)))\n            }",
+          "replace": "ZeroTest::Nonzero => match other.reciprocal() {\n                Ok(IntervalOutcome::Value(reciprocal)) =>\n                    Ok(IntervalOutcome::Value(self.multiply(reciprocal))),\n                Ok(IntervalOutcome::Undecided) => Ok(IntervalOutcome::Undecided),\n                Err(error) => Err(error),\n            }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "outcome-reciprocal-zero-value",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Ok(IntervalOutcome::Value(self)),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "outcome-reciprocal-crossing-error",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => Ok(",
+          "replace": "ZeroTest::Undecided(()) => Err(Error::new(FaultKind::DivisionByZero, None, text(\"binary64 reciprocal of the zero point\"))),\n            ZeroTest::Nonzero => Ok(",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "outcome-division-zero-undecided",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 division by the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Ok(IntervalOutcome::Undecided),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "outcome-division-crossing-error",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => {",
+          "replace": "ZeroTest::Undecided(()) => Err(Error::new(FaultKind::DivisionByZero, None, text(\"binary64 division by the zero point\"))),\n            ZeroTest::Nonzero => {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "outcome-sqrt-crossing-error",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(self.upper, ZERO) {",
+          "replace": "if less(self.lower, ZERO) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "outcome-sqrt-zero-upper-error",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(self.upper, ZERO) {",
+          "replace": "if !less(ZERO, self.upper) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "reversed-pair-accepted",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(upper, lower) {",
+          "replace": "if false {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.newRefines"
+          ]
+        },
+        {
+          "name": "reciprocal-lower-rounded-up",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::div(ONE, self.upper).0,",
+          "replace": "directed::div(ONE, self.upper).1,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "division-upper-rounded-down",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::div(a.upper, b.lower).1",
+          "replace": "directed::div(a.upper, b.lower).0",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "sqrt-upper-rounded-down",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::sqrt(self.upper).1,",
+          "replace": "directed::sqrt(self.upper).0,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        }
+      ]
     }
   ]
 }
