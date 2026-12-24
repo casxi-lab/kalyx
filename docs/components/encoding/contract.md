@@ -334,9 +334,12 @@ no iterator of the library has reached.
     or of a delayed function itself or a [built-in
     name](../program/contract.md#definition-rules-and-built-in-shadowing-prohibitions),
     and a free name of the body needs no captured value. This leaves no doubt about
-    what the body means: by the
-    [program contract](../program/contract.md#capture-by-freeze-closure-semantics)
-    none of these names ever stands for a captured value.
+    what the body means. By the
+    [program contract](../program/contract.md#capture-by-freeze-closure-semantics) a
+    function captures neither a parameter nor, when it is delayed, its own name, and no
+    symbol has one of the three reserved names, so none of these names ever stands for a
+    captured value. A symbol with any other built-in name can: it is not a call of that
+    name.
 - **Program (`0x4B`).** Encoded as the compiled canonical statement-block AST
   without raw source text, spans, or whitespace: a block of the same syntax.
 
@@ -440,9 +443,10 @@ of the keys of a map](../value/contract.md#storage-cost-formulas).
 - **Every tree that meets these conditions is accepted.** Decoding does not ask whether
   some text compiles to it. The word `true` as the condition of an `if` is both a
   condition and an expression in the grammar, so `0x14` and `0x0E` are both accepted
-  there, as two values with two encodings; and a block may hold a symbol named `true`,
-  although the word is a literal in the text of a program. The number of arguments of a
-  user function is not checked either, in a call or in a stage.
+  there, as two values with two encodings; and a symbol named `true` may stand anywhere
+  in a block, although in the text of a program the word is a literal outside the body of
+  an `Immediate` function. The number of arguments of a user function is not checked
+  either, in a call or in a stage.
 
 ### Random streams (`0x4D`)
 
@@ -2068,6 +2072,15 @@ Part 3 has two more parameters, on which Part 1 does not depend:
   library can hold, and they depend on the function and the argument only up to
   canonical form.
 
+`IteratorResumption` needs more of `Reval` than its laws. An integer that a range or a
+count yields is a `term`, whose payload is opaque to the specification, so a `Reval` may
+refuse it, and then a `Zip` that waits with such an integer has a state that does not
+decode. Where the statement says that a state decodes, or that the library can hold what
+a step yields, it asks for `Reval.AcceptsIntegers` (`Kalyx.Spec.Encoding.Stepping`): for
+every integer the payload that is its one [node](#term-nodes) is accepted.
+`SessionKindWitnesses` gives a `Reval` that meets this. That the code meets it has no
+proof yet; it is left to a later refinement of the iterators and of this codec.
+
 `Kalyx.Spec.Encoding.Acceptance` defines
 [the values that the library can hold](#values-that-the-library-can-hold), apart
 from the canonical spelling that every value has. `DataValue.Accepted` in
@@ -2115,7 +2128,7 @@ examples:
 | `CompositeExtendsPartOne` | On the kinds and tags of Part 1 this codec is the one of Part 1. |
 | `CompositeCostAgreement` | The costs are those of the value model; the costs of iterators and programs; an iterator with the forecast $n$ gives at most $n$ values, and exactly $n$ when it is done, and one that never finishes is never done. Without a `Filter`, and when no function stops it, it gives exactly $n$ values, or values without end. |
 | `IteratorCanonicalStages` | A stage tree has exactly one table and a table at most one tree; every other table, every illegal state, syntax that does not fit its place and every unknown stage tag fails with `InvalidEncoding`, and so does a cursor or an enumeration whose first source is not a `list`, unless the tag there is reserved. |
-| `IteratorResumption` | A decoded iterator gives, skips, stops and ends like the one that was encoded, from any state and for any number of steps, for user functions that meet `ApplyLaws`; one that is done or stops keeps its state. |
+| `IteratorResumption` | A decoded iterator gives, skips, stops and ends like the one that was encoded, from any state and for any number of steps, for user functions that meet `ApplyLaws`; that its state decodes, and that the library can hold what it yields, holds for each `Reval` that [accepts the integers of ranges and counts](#parameter-for-the-parts-outside-the-specification); one that is done or stops keeps its state. |
 | `CompositeWitnesses` | Bytes, costs and depths of a value of each kind of Part 2, each kind of key and each stage without a function, and one refusal for each main rule. |
 
 ### Registered Part 3 statements
@@ -2128,12 +2141,12 @@ examples:
 | Statement of `Kalyx.Statements.Encoding` | Content |
 | --- | --- |
 | `ProgramShapeTable` | The [table of the syntax](#syntax-of-functions-and-programs), row by row: the code of each shape, the places of its child nodes, the conditions on its own data that are checked while reading and last, its cost and its depth. |
-| `ProgramSyntaxCodec` | Which codes stand in which place; reading syntax gives exactly the trees that fit their place and the limits, from their own bytes; any other code and an empty block fail with `InvalidEncoding`; the table of commands decides last, and only which values are accepted. |
+| `ProgramSyntaxCodec` | Which codes stand in which place; reading syntax gives exactly the trees that fit their place and the limits, from their own bytes; any other code and an empty block fail with `InvalidEncoding`; the table of commands decides last, and only which values are accepted; the 38 built-in names, and the codes of constants, truth values, relations, properties and modes, one by one. |
 | `UserFunctionEncoding` | The bytes, the cost and the conditions of a function; decoding changes only the captured values, to their canonical form and order; a repeated parameter and a capture out of order fail where they are read. |
 | `RandomStreamEncoding` | The bytes, the cost and the depth of a stream; the bounds of its counter, of the length of its path and of its labels, in this order; another algorithm fails with `InvalidEncoding`. |
 | `HigherOrderStages` | The forecasts, the rows and the steps of a `Map` and a `Filter`, the conditions of their function, and a `Zip` with a side whose state does not tell or that stops. |
 | `StoredCompositeValues` | The stored form of every data value: equal encodings exactly for the same class and value, round trip, the verification of a `VerifiableResult` after every other check, the limits, and agreement with Part 1 on its values. |
-| `CompositeContextEntryPoints` | The four entry points that charge a context, for every data value and stored value: their outcome is that of the encoder or the decoder and does not depend on `max_work` once it suffices; what a checked encoder returns for a value that the library can hold decodes to the canonical value when decoding stays within the limits; and agreement with Part 1 on its values. |
+| `CompositeContextEntryPoints` | The four entry points that charge a context, for every data value and stored value: their outcome is that of the encoder or the decoder and does not depend on `max_work` once it suffices; what a checked encoder returns for a value that the library can hold decodes to the canonical value when decoding stays within the limits; agreement with Part 1 on its values; and for every value and input the context afterwards is the one that the charges leave, and a charge that fails gives the outcome. |
 | `SessionKindWitnesses` | Bytes, costs and depths of programs in which every code stands, of functions, of a stream and of a `Map` and a `Filter`, one refusal for each main rule, and the limits that are exceeded first. |
 
 ## Extractability
