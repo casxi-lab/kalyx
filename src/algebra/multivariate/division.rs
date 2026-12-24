@@ -306,8 +306,8 @@ fn multivariate_divide_inner(
     })
 }
 
-/// Checks aggregate storage across the variables of the ring, all quotients and
-/// the remainder at `LimitScope::Value`.
+/// Checks aggregate storage across all quotients and the remainder at
+/// `LimitScope::Value`.
 fn check_division_storage(
     ring: &MultivariateRing<Rationals>,
     quotients: &[MultivariatePolynomial<Rationals>],
@@ -317,10 +317,6 @@ fn check_division_storage(
     let rem_storage = ring.storage(remainder);
     let mut nodes: Option<u64> = Some(rem_storage.nodes);
     let mut bytes: Option<u64> = Some(rem_storage.bytes);
-    for variable in ring.variables() {
-        nodes = nodes.and_then(|n| n.checked_add(1));
-        bytes = bytes.and_then(|b| b.checked_add(variable.len() as u64));
-    }
     for quotient in quotients {
         let q_storage = ring.storage(quotient);
         nodes = nodes.and_then(|n| n.checked_add(q_storage.nodes));
