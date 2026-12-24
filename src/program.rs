@@ -4,10 +4,13 @@
 //!
 //! [`crate::syntax`] reads each from text. A unit is the content of the text
 //! without its spelling: it holds no source, no byte range and no trace of
-//! white space, of parentheses or of which of two spellings a literal has. So
-//! `{ [1] }` and `program { list(1) }` compile to equal programs. What the
-//! grammar keeps apart stays apart: the chain `a + b + c` and the sum
-//! `(a + b) + c`, or the call `f(2)` and the form `call f(2)`.
+//! white space or of which of two spellings a literal has. Parentheses leave no
+//! node, only what they change in the reading. So `{ [1] }` and
+//! `program { (list(1)) }` compile to equal programs. What the grammar keeps
+//! apart stays apart: the chain `a + b + c` and the sum `(a + b) + c`, the call
+//! `f(2)` and the form `call f(2)`, or, after `if`, the condition `true` and the
+//! value `(true)`.
+//!
 //! Compiling evaluates nothing, and nothing in the library runs a unit yet.
 //!
 //! The nodes of a unit are one vector in postorder: a node comes after the

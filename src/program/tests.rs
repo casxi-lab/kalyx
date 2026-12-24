@@ -753,6 +753,24 @@ fn the_depth_is_checked_at_the_first_node_that_exceeds_it() {
     }
 }
 
+// `parse` reads the same syntax tree, and its term is a number. The expression
+// is deeper than its syntax: 4 against 2, and 129 against 66.
+#[test]
+fn an_expression_can_be_too_deep_where_its_term_is_not() {
+    let nested = nested("(", 64, "1", "*2 + 1)");
+    for (source, depth, value) in [
+        ("1^2*3 + 1", 4, "4"),
+        (nested.as_str(), 129, "36893488147419103231"),
+    ] {
+        let limits = Limits::new().with_max_depth(depth - 1);
+        let term = crate::parse(source, &mut under(limits)).unwrap();
+        assert_eq!(term.display(&mut context()).unwrap(), value);
+        let (field, amount, ..) = exceeded(Expression, source, limits);
+        let expected = (LimitField::Depth, LimitAmount::Required(depth));
+        assert_eq!((field, amount), expected, "{source}");
+    }
+}
+
 // Under a depth of 1 the reading fails at the `{`.
 #[test]
 fn the_number_of_statements_adds_no_depth() {

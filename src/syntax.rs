@@ -453,9 +453,9 @@ fn parse_literal_inner(source: &str, context: &mut Context) -> Result<Value> {
 /// the depth of the expression against `max_depth` and the count of its nodes
 /// against `max_nodes`, and charges one unit per node. The depth is often
 /// greater than that of the syntax, since each operation is a level of its own:
-/// `x^2*3 + 1` has the syntax depth 2 and the depth 4. So where `parse` builds
-/// a term that is less deep than its text, this function can fail with
-/// `ResourceLimit` on the same source.
+/// `1^2*3 + 1` has the syntax depth 2 and the depth 4. So this function can
+/// fail with `ResourceLimit` on a source that [`parse`] admits: under a
+/// `max_depth` of 3, [`parse`] evaluates `1^2*3 + 1` to 4.
 ///
 /// ```
 /// use kalyx::context::CancelFlag;
@@ -641,8 +641,12 @@ pub fn parse_program(
 ///
 /// # Errors
 ///
-/// As [`parse_user_function`], with `Fault(Syntax)` for input outside
-/// `call_input`.
+/// As [`parse_with_calls`], with `Fault(Syntax)` for input outside
+/// `call_input`, such as `call sin(1)`, and also:
+///
+/// - `Fault(InvalidBinding)` for a key that the same record or map has already;
+/// - `Fault(Unsupported)` for a reserved name after `call`, and for a `run` of
+///   a command that a program may not run.
 pub fn parse_call(
     source: &str,
     user_calls: &UserCallTable,
