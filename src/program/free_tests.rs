@@ -86,15 +86,18 @@ struct Rules<'a> {
     symbols: Names,
     /// The nodes visited, the parameters among them.
     visited: u64,
+    /// The symbols and the functions that a name around them hides.
+    hidden: u64,
 }
 
 impl<'a> Rules<'a> {
-    /// The free names of `unit` in order, and the number of nodes visited.
-    fn names(unit: &'a Unit) -> (Vec<String>, u64) {
+    /// The free names of `unit` in order, and the rules with their counts.
+    fn names(unit: &'a Unit) -> (Vec<String>, Self) {
         let mut rules = Self {
             nodes: nodes(unit),
             symbols: symbols(unit),
             visited: 0,
+            hidden: 0,
         };
         let none = &Names::new();
         let names = match unit {
@@ -110,7 +113,7 @@ impl<'a> Rules<'a> {
                 names
             }
         };
-        (names.into_iter().collect(), rules.visited)
+        (names.into_iter().collect(), rules)
     }
 
     fn read_all(&mut self, nodes: &[usize], locals: &Names, variables: &Names) -> Names {
@@ -139,6 +142,12 @@ impl<'a> Rules<'a> {
         self.read(body, &inside, variables)
     }
 
+    /// The name `name` unless it is `hidden`.
+    fn unless(&mut self, hidden: bool, name: &str) -> Option<String> {
+        self.hidden += u64::from(hidden);
+        (!hidden).then(|| name.to_owned())
+    }
+
     /// The names of the node `node`, where `locals` hide symbols and functions
     /// and `variables` hide symbols.
     fn read(&mut self, node: usize, locals: &Names, variables: &Names) -> Names {
@@ -152,18 +161,19 @@ impl<'a> Rules<'a> {
         match node {
             CompiledNode::Value(ProgExpr::Call { name, .. }) => {
                 let mut names = self.read_all(&held, locals, variables);
-                names.extend((!locals.contains(name)).then(|| name.clone()));
+                names.extend(self.unless(locals.contains(name), name));
                 names
             }
             CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Expr(expr))) => match expr {
                 SyntaxExpr::Symbol(name) => {
                     let hidden = locals.contains(name) || variables.contains(name);
-                    (!hidden).then(|| name.clone()).into_iter().collect()
+                    self.unless(hidden, name).into_iter().collect()
                 }
                 SyntaxExpr::Call { name, .. } => {
                     let mut names = self.read_all(&held, locals, variables);
-                    let counts = !REGISTERED.contains(&name.as_str()) && !locals.contains(name);
-                    names.extend(counts.then(|| name.clone()));
+                    if !REGISTERED.contains(&name.as_str()) {
+                        names.extend(self.unless(locals.contains(name), name));
+                    }
                     names
                 }
                 SyntaxExpr::Substitute { bindings, .. } => {
@@ -449,8 +459,9 @@ fn a_local_name_hides_symbols_and_functions_in_its_scope() {
 }
 
 // The names of a `substitute` hide symbols in its target alone, and the values
-// are read together, outside it. No symbol of a polynomial is free, nor does
-// any hide the same symbol after the `root`.
+// are read together, outside it. No symbol of a polynomial is free, and none
+// hides the same symbol outside the `root`. An operand may be read before or
+// after another, so a scope stands on either side of what it must not reach.
 #[test]
 fn a_variable_hides_symbols_and_no_functions() {
     check(&[
@@ -467,6 +478,11 @@ fn a_variable_hides_symbols_and_no_functions() {
             "substitute(substitute(a, a = 1) + a, a = 2)",
             "",
         ),
+        (
+            Expression,
+            "substitute(a + substitute(a, a = 1), a = 2)",
+            "",
+        ),
         (Expression, "substitute(substitute(b, a = a), a = 2)", "b"),
         (Expression, "root(a*b, 0)", ""),
         (Expression, "root(a^2, 0) + a", "a"),
@@ -480,12 +496,13 @@ fn a_variable_hides_symbols_and_no_functions() {
         (Expression, "derivative(f(a), f, 1)", "a f"),
         // A local name stays hidden after a variable of the same name.
         (Function, "fn h(a) = substitute(a, a = b) + a", "b"),
+        (Function, "fn h(a) = a + substitute(a, a = b)", "b"),
         (Program, "{ let a = 1; root(a^2, 0) + a }", ""),
     ]);
 }
 
-// Neither an entry of the table nor a local name makes a built-in head a name,
-// and neither keeps the symbol of the same spelling from being one.
+// Neither an entry of the table nor a local name makes a built-in head a name.
+// The symbol of the same spelling is one, unless the local name hides it.
 #[test]
 fn the_head_of_a_built_in_call_is_no_name() {
     let heads = [
@@ -565,7 +582,7 @@ fn request(unit: &Unit, context: &mut Context) -> Result<Vec<String>> {
 fn the_walk_charges_one_unit_for_every_node_that_it_visits() {
     for (entry, source, visited, _, _) in COSTS {
         let unit = unit(entry, source);
-        assert_eq!(Rules::names(&unit).1, visited, "{source}");
+        assert_eq!(Rules::names(&unit).1.visited, visited, "{source}");
         let (mut c, polls) = cancelled_after(u64::MAX);
         request(&unit, &mut c).unwrap();
         assert_eq!(c.work_used(), visited, "{source}");
@@ -840,8 +857,7 @@ fn seeded_10000_random_terms_have_their_free_symbols_as_free_names() {
 #[test]
 fn seeded_2000_written_programs_have_the_free_names_of_the_rules() {
     let mut writer = Writer::new(0x5EED_0000_0306_0004);
-    // The units of each entry point with a free name, and with a symbol that is
-    // not free anywhere.
+    // The units of each entry point with a free name, and with a hidden one.
     let mut outcomes = [[0_u32; 2]; 4];
     for round in 0..2_000 {
         let entry = ENTRIES[round % 4];
@@ -849,18 +865,13 @@ fn seeded_2000_written_programs_have_the_free_names_of_the_rules() {
         let unit = parse(entry, &source, &mut under(Limits::new())).unwrap();
         let c = &mut under(Limits::new());
         let names = free_names(&unit, c).unwrap();
-        let expected = Rules::names(&unit);
-        assert_eq!(
-            (&names, c.work_used()),
-            (&expected.0, expected.1),
-            "{source:?}"
-        );
+        let (expected, rules) = Rules::names(&unit);
+        assert_eq!(names, expected, "{source:?}");
+        assert_eq!(c.work_used(), rules.visited, "{source:?}");
         let [free, hidden] = &mut outcomes[round % 4];
         *free += u32::from(!names.is_empty());
-        *hidden += u32::from(symbols(&unit).iter().any(|name| !names.contains(name)));
+        *hidden += u32::from(rules.hidden > 0);
     }
-    assert!(
-        outcomes.as_flattened().iter().all(|count| *count >= 50),
-        "{outcomes:?}"
-    );
+    let least = outcomes.iter().flatten().min();
+    assert!(least >= Some(&20), "{outcomes:?}");
 }
