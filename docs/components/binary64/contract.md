@@ -93,9 +93,13 @@ and value identity).
   $-0$ (`0x8000_0000_0000_0000`) are distinct data with numerical value $0$.
   Subnormal values are ordinary data; underflow is gradual and no subnormal
   input or result is flushed to zero.
-- **NaN class only.** The path distinguishes only whether a datum is NaN. No
-  function reads, stores, or branches on the sign bit or payload bits of a NaN,
-  and a NaN returned by a scalar operation may carry any NaN bit pattern.
+- **NaN class only.** The path distinguishes only whether a datum is NaN.
+  `sign_bit`, `negate` and `abs` act on the sign bit of a NaN as on that of any
+  other pattern, and the directed `div` and `sqrt` read it on the way to a pair
+  of NaNs; no function interprets the payload bits. Apart from the answer of
+  `sign_bit` and from the bits of a NaN that is returned or shown, no result of a
+  public function depends on the sign or the payload of a NaN, and a NaN returned
+  by a scalar operation may carry any NaN bit pattern.
 - **Integer bit operations.** `classify` (`Binary64Class`), `sign_bit`,
   `is_nan`, `is_infinite`, `is_finite`, `is_zero`, `negate`, `abs`, `next_up`,
   `next_down`, `less`, `less_or_equal`, `equal`, and `identical` are pure
@@ -696,9 +700,10 @@ no other target cuts:
   operation that it stands for, with the same operands in the same order.
   `binary64-directed` cuts these six.
 - `src/binary64/interval.rs` builds the texts of its faults only in the private
-  function `text`, which is one call of `String::from`; the kind of a fault and
-  its missing span stay in the translated code. `binary64-interval` cuts `text`
-  and the five directed helpers `add`, `sub`, `mul`, `div` and `sqrt`.
+  function `text`, which is one call of `String::from`; the kind of a fault, its
+  missing span and its empty list of cause frames stay in the translated code.
+  `binary64-interval` cuts `text` and the five directed helpers `add`, `sub`,
+  `mul`, `div` and `sqrt`.
 
 That each of the seven private functions makes only the call stated is
 established by review, not by a proof.
@@ -1045,12 +1050,12 @@ column names the statements that take the hypothesis.
 
 | Target | Function | Hypothesis and the statements that take it | What it says | What supports it |
 | --- | --- | --- | --- | --- |
-| `binary64-directed` | `nearest_add` | `DeliversAdd`: `AddRefines`, `SubRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.add`, the sum rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::add` |
-| `binary64-directed` | `nearest_mul` | `DeliversMul`: `MulRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.mul`, the product rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::mul` |
-| `binary64-directed` | `nearest_div` | `DeliversDiv`: `DivRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.div`, the quotient rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::div` |
-| `binary64-directed` | `nearest_sqrt` | `DeliversSqrt`: `SqrtRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.sqrt`, the square root rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::sqrt` |
-| `binary64-directed` | `nearest_fma` | `DeliversFma`: `MulRefines`, `DivRefines`, `SqrtRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.fma`, $a b + c$ rounded once to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::fma` |
-| `binary64-directed` | `sum_and_error` | `DeliversTwoSum`: `AddRefines`, `SubRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the two results decode to the TwoSum of the operands, the rounded sum and its error. That TwoSum is exact is no part of it | `TwoSumRefines` of `binary64-eft`, proved under its hypotheses on `add` and `sub`. Review: it is one call of `two_sum` |
+| `binary64-directed` | `nearest_add` | `DeliversAdd`: `AddRefines`, `SubRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.add`, under `Primitives.Refines` the sum rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::add` |
+| `binary64-directed` | `nearest_mul` | `DeliversMul`: `MulRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.mul`, under `Primitives.Refines` the product rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::mul` |
+| `binary64-directed` | `nearest_div` | `DeliversDiv`: `DivRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.div`, under `Primitives.Refines` the quotient rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::div` |
+| `binary64-directed` | `nearest_sqrt` | `DeliversSqrt`: `SqrtRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.sqrt`, under `Primitives.Refines` the square root rounded to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::sqrt` |
+| `binary64-directed` | `nearest_fma` | `DeliversFma`: `MulRefines`, `DivRefines`, `SqrtRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the result decodes to that of `P.fma`, under `Primitives.Refines` $a b + c$ rounded once to nearest, ties to even; when it is NaN, nothing on its bits | The hardware; the [comparisons with exact rationals](#reproducibility-and-test-obligations) and the [symbol check](#compiled-artifact-symbol-check-no-libm-no-library-fma). Review: it is one call of `primitive::fma` |
+| `binary64-directed` | `sum_and_error` | `DeliversTwoSum`: `AddRefines`, `SubRefines`, `DirectedCodeRoundings`, `DirectedVectorWitnesses` | It returns for all operands; the two results decode to the TwoSum of the operands, the rounded sum and its error. That TwoSum is exact is no part of it | `TwoSumRefines` of `binary64-eft`, proved under `Primitives.Refines` and its hypotheses on `add` and `sub` of the primitive module. Review: it is one call of `two_sum` |
 | `binary64-interval` | `directed::add` | `DeliversAdd`: `IntervalAddRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedAdd`, the corner where the error of `two_sum` is not finite included | `AddRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
 | `binary64-interval` | `directed::sub` | `DeliversSub`: `IntervalSubtractRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedSub`, the corner where the error of `two_sum` is not finite included | `SubRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
 | `binary64-interval` | `directed::mul` | `DeliversMul`: `ProductRefines`, `IntervalMultiplyRefines`, `IntervalCodeInclusion`, `IntervalCodeEndpoints`, `IntervalVectorWitnesses` | It returns for all operands; the two results decode to those of `Primitives.directedMul` | `MulRefines` of `binary64-directed`, planned, under the hypotheses of that target. Review: the two texts agree |
@@ -1076,7 +1081,7 @@ column names the statements that take the hypothesis.
    Each target translates the code on its own, so no theorem joins the two; that
    the texts agree is checked by review. The same holds for `DeliversTwoSum` and
    the proved statement `TwoSumRefines` of `binary64-eft`, whose hypotheses are
-   on `add` and `sub` of the primitive module.
+   `Primitives.Refines` and those on `add` and `sub` of the primitive module.
 3. Nothing is assumed or stated about the bits of a NaN that a cut function
    returns.
 4. Where the rounded sum of finite operands is finite and the error of `two_sum`
