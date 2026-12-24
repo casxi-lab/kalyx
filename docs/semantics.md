@@ -373,7 +373,7 @@ program_input   = [ "program" ] , block ;
 call_input      = call_form ;
 
 (* Additive call alternative, read with a table of user functions *)
-user_call       = ? a function name held by the caller's UserCallTable ?
+user_call       = ? a name of the table that is neither built in nor hidden ?
                 , "(" , [ expression , { "," , expression } ] , ")" ;
 
 (* Collection and string literals *)
