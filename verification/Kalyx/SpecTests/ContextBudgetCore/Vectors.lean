@@ -111,7 +111,8 @@ A representation that exchanges two constructors, or two fields of the limits, l
 nothing, so `ContextAbstractionFaithful` allows it, and a vector finds it only in the names
 that it meets. The checks below list every constructor of the types that the representation
 translates and compare each with the one of the specification written out for it. Where the
-two names differ, the one of the code begins with a capital letter or has underscores. -/
+two names differ, the one of the code begins with a capital letter or has underscores, but
+for `hasDeadline`, which says whether `deadline` is set. -/
 
 /-- The values `code` stand under `of` for the values `spec`, in that order. -/
 private meta def named {A B : Type} [BEq B] (of : A -> B) (code : List A) (spec : List B) : Bool :=
