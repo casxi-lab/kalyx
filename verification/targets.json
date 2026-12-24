@@ -1820,7 +1820,7 @@
         "crate::value::collection::tree::copy_items",
         "crate::value::collection::tree::equal_items",
         "crate::value::collection::tree::equal_walk",
-        "{impl core::cmp::PartialEq for crate::value::collection::Text}::eq"
+        "{impl core::cmp::PartialEq for crate::error::CauseFrame}::eq"
       ],
       "opaque": [
         {
@@ -1884,7 +1884,7 @@
         "src/value/collection/key.rs#MapKey::copy"
       ],
       "derived": [
-        "src/value/collection.rs#Text::eq"
+        "src/error.rs#CauseFrame::eq"
       ],
       "trusted_axioms": [],
       "proof_modules": [
@@ -2023,7 +2023,8 @@
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_maps",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_pair",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_refines",
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalk_begins"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalk_begins",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.ne_ok"
           ]
         },
         {
@@ -2192,6 +2193,7 @@
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_pair",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_refines",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalk_begins",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.ne_ok",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines",
             "Kalyx.Proofs.CollectionTreeText.VectorWitnesses.collectionVectorWitnesses"
           ]
@@ -2262,6 +2264,7 @@
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_pair",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_refines",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalk_begins",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.ne_ok",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines",
             "Kalyx.Proofs.CollectionTreeText.VectorWitnesses.collectionVectorWitnesses"
           ]
