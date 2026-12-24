@@ -1330,6 +1330,43 @@ fn a_statement_after_an_immediate_function_reads_literals() {
     ]);
 }
 
+// A delayed body reads literals, as a program does. An immediate body reads
+// none, neither inside its parentheses nor after them, so `true` is a symbol
+// there, but a truth value still where a condition starts.
+#[test]
+fn a_delayed_body_reads_literals_and_an_immediate_body_none() {
+    check_read(&[
+        (
+            Function,
+            NONE,
+            "fn f() := { [1] }",
+            "fn f() 0..17 := [block 10..17 [value 12..15 [list 12..15 [number 1 13..14]]]]",
+        ),
+        (
+            Function,
+            NONE,
+            "fn f() := { true }",
+            "fn f() 0..18 := [block 10..18 [value 12..16 [truth true 12..16]]]",
+        ),
+        (
+            Function,
+            NONE,
+            "fn f(x) = (true)",
+            "fn f(x) 0..16 = [symbol true 11..15]",
+        ),
+        (
+            Function,
+            NONE,
+            "fn f(x) = piecewise(true, 1, 2)",
+            "fn f(x) 0..31 = [piecewise 10..31 [condition true 20..24, number 1 26..27, number 2 29..30]]",
+        ),
+    ]);
+    check_refused(&[
+        (Function, NONE, "fn f(x) = ([x])", Syntax, 11, 12),
+        (Function, NONE, "fn f(x) = (x) + [1]", Syntax, 16, 17),
+    ]);
+}
+
 // A call form and a command are values of a program wherever one is read.
 #[test]
 fn a_let_and_a_loop_take_a_call_form_or_a_command() {
@@ -1393,8 +1430,8 @@ fn a_let_and_a_loop_bind_built_in_names_and_words() {
     ]);
 }
 
-// The range of a statement holds the parentheses around its value, which are
-// no node.
+// The range of a statement holds the parentheses around its value, and that of
+// an immediate function those around its body. They are no node.
 #[test]
 fn a_statement_holds_the_parentheses_of_its_value() {
     check_read(&[
@@ -1410,6 +1447,12 @@ fn a_statement_holds_the_parentheses_of_its_value() {
             "{ (x); 1 }",
             "block 0..10 [value 2..5 [symbol x 3..4], value 7..8 [number 1 7..8]]",
         ),
+        (
+            Function,
+            NONE,
+            "fn f(x) = (x)",
+            "fn f(x) 0..13 = [symbol x 11..12]",
+        ),
     ]);
 }
 
@@ -1420,6 +1463,35 @@ fn the_right_side_of_a_comparison_may_be_a_truth_value() {
         NONE,
         "{ if x == true then { 1 } else { 2 } }",
         "block 0..38 [if cond 2..36 [comparison 5..14 [symbol x 5..6, truth true 10..14], block 20..25 [value 22..23 [number 1 22..23]], block 31..36 [value 33..34 [number 2 33..34]]]]",
+    )]);
+}
+
+// A `;` and an awaited word end every operator that is still open.
+#[test]
+fn the_end_of_a_value_ends_all_its_operators() {
+    check_read(&[
+        (
+            Program,
+            NONE,
+            "{ 1 + x^-y; 1 }",
+            "block 0..15 [value 2..10 [sum 2..10 [number 1 2..3, + power 6..10 [symbol x 6..7, negate 8..10 [symbol y 9..10]]]], value 12..13 [number 1 12..13]]",
+        ),
+        (
+            Program,
+            NONE,
+            "{ for x in 1 - 2*-y do { 1 } }",
+            "block 0..30 [for x 2..28 [sum 11..19 [number 1 11..12, - negate 11..19 [product 15..19 [number 2 15..16, * negate 17..19 [symbol y 18..19]]]], block 23..28 [value 25..26 [number 1 25..26]]]]",
+        ),
+    ]);
+}
+
+#[test]
+fn the_text_of_a_string_ends_nothing_in_a_program() {
+    check_read(&[(
+        Program,
+        NONE,
+        r#"{ "a;b}|then" }"#,
+        r#"block 0..15 [value 2..13 [text "a;b}|then" 2..13]]"#,
     )]);
 }
 
@@ -1463,6 +1535,7 @@ fn the_start_symbols_and_the_immediate_body_refuse_what_they_do_not_read() {
         (Function, NONE, "fn f(x) = (x]", Syntax, 12, 13),
         (Function, NONE, "fn f(x) = (x;", Syntax, 12, 13),
         (Program, NONE, "{ fn f(x) = (x }", Syntax, 15, 16),
+        (Program, NONE, "{ fn f(x) = (x; 1) }", Syntax, 14, 15),
         (Program, NONE, "{ fn f(x) = {x} }", Syntax, 12, 13),
         (Program, NONE, "", Syntax, 0, 0),
         (Program, NONE, "1", Syntax, 0, 1),
@@ -1475,6 +1548,16 @@ fn the_start_symbols_and_the_immediate_body_refuse_what_they_do_not_read() {
         (Program, NONE, "{ let 1 = x }", Syntax, 6, 7),
         (Program, NONE, "{ let x = 1, 2 }", Syntax, 11, 12),
         (Program, NONE, "{ return x == 1 }", Syntax, 11, 13),
+        (Program, NONE, "{ return 1; }", Syntax, 10, 11),
+        (
+            Program,
+            NONE,
+            "{ if x then { 1 } else { 2 }; }",
+            Syntax,
+            28,
+            29,
+        ),
+        (Program, NONE, "{ call a-b(1) }", Syntax, 7, 8),
         (Program, NONE, "{ for 1 in l do { 1 } }", Syntax, 6, 7),
         (Program, NONE, "{ for x in l; 1 }", Syntax, 12, 13),
         (
@@ -1632,7 +1715,7 @@ fn a_parameter_has_a_name_of_its_own() {
 // The table of user functions
 
 /// Calls that the table or the names around them decide.
-const LOOKED_UP: [Read; 10] = [
+const LOOKED_UP: [Read; 19] = [
     (
         Expression,
         &[("sin", 2)],
@@ -1693,15 +1776,77 @@ const LOOKED_UP: [Read; 10] = [
         "{ run col-len(s) }",
         "block 0..18 [value 2..16 [run col-len 2..16 [symbol s 14..15]]]",
     ),
+    // In every part of a program, a call is looked up in the table.
+    (
+        Program,
+        &[("f", 1)],
+        "{ fn g(x) := { f(x) }; 1 }",
+        "block 0..26 [fn g(x) 2..21 := [block 13..21 [value 15..19 [user f 15..19 [symbol x 17..18]]]], value 23..24 [number 1 23..24]]",
+    ),
+    (
+        Program,
+        &[("f", 1)],
+        "{ run col-len(f(1)) }",
+        "block 0..21 [value 2..19 [run col-len 2..19 [user f 14..18 [number 1 16..17]]]]",
+    ),
+    (
+        Program,
+        &[("f", 1)],
+        "{ call g(f(1)) }",
+        "block 0..16 [value 2..14 [call form g 2..14 [user f 9..13 [number 1 11..12]]]]",
+    ),
+    // A scope gives back all that its names hid.
+    (
+        Program,
+        &[("f", 1), ("g", 1)],
+        "{ fn h(f, g) = 1; f(2) }",
+        "block 0..24 [fn h(f, g) 2..16 = [number 1 15..16], value 18..22 [user f 18..22 [number 2 20..21]]]",
+    ),
+    // A parameter, and the name of a delayed function in its body, hide the
+    // number of arguments in the table from a call form.
+    (
+        Function,
+        &[("f", 1)],
+        "fn g(f) := { call f(1, 2) }",
+        "fn g(f) 0..27 := [block 11..27 [value 13..25 [call form f 13..25 [number 1 20..21, number 2 23..24]]]]",
+    ),
+    (
+        Function,
+        &[("f", 1)],
+        "fn f(x) := { call f(1, 2) }",
+        "fn f(x) 0..27 := [block 11..27 [value 13..25 [call form f 13..25 [number 1 20..21, number 2 23..24]]]]",
+    ),
+    // The names that a substitution binds, the variable of a derivative and
+    // that of the polynomial of a root hide no function.
+    (
+        Expression,
+        &[("f", 1)],
+        "substitute(f(x), f = 1)",
+        "substitute 0..23 [user f 11..15 [symbol x 13..14], number 1 21..22]",
+    ),
+    (
+        Expression,
+        &[("f", 1)],
+        "derivative(f(x), f, 1)",
+        "derivative 0..22 [user f 11..15 [symbol x 13..14], number 1 20..21]",
+    ),
+    (
+        Expression,
+        &[("f", 1)],
+        "root(f(f), 1)",
+        "root 0..13 [user f 5..9 [symbol f 7..8], number 1 11..12]",
+    ),
 ];
 
 /// Calls that the table or the names around them refuse.
-const NOT_FOUND: [Refused; 14] = [
+const NOT_FOUND: [Refused; 16] = [
     (Expression, &[("c", 0)], "c(1)", Syntax, 0, 4),
     (Call, &[("f", 1)], "call f(1, 2)", Syntax, 5, 12),
     (Program, &[("f", 1)], "{ let f = 1; f(2) }", Syntax, 13, 14),
     (Function, &[("f", 1)], "fn f(x) := { f(x) }", Syntax, 13, 14),
     (Function, &[("f", 1)], "fn h(f) = f(1)", Syntax, 10, 11),
+    (Function, &[("f", 1)], "fn g(x, f) = f(1)", Syntax, 13, 14),
+    (Expression, &[("f", 1)], "f(1,)", Syntax, 4, 5),
     (Expression, &[("f", 1)], "f([1])", Syntax, 2, 3),
     (Call, NONE, "call sin(1)", Syntax, 5, 8),
     (Call, NONE, "call pi(1)", Unsupported, 5, 7),
@@ -1828,6 +1973,7 @@ fn a_local_name_hides_a_function_up_to_the_end_of_its_scope() {
         ("{ let f = 1; fn g(f) = f; f(3) }", 26),
         ("{ fn f(x) = x; f(2) }", 15),
         ("{ fn f(x) := { f(x) }; 1 }", 15),
+        ("{ fn f(x) := { 1 }; f(2) }", 20),
         ("{ fn g(f) = f(1); 1 }", 12),
         ("{ if f(1) then { let f = 1; f(2) } else { 3 } }", 28),
     ] {
@@ -1887,7 +2033,7 @@ fn a_call_of_a_user_function_has_no_term() {
 // The commands
 
 /// Commands with their operands.
-const COMMANDS_READ: [Read; 33] = [
+const COMMANDS_READ: [Read; 34] = [
     (
         Program,
         NONE,
@@ -2085,6 +2231,12 @@ const COMMANDS_READ: [Read; 33] = [
         NONE,
         "{ run iter-map(run iter-range(0, call f(2)), g) }",
         "block 0..49 [value 2..47 [run iter-map 2..47 [run iter-range 15..43 [number 0 30..31, call form f 33..42 [number 2 40..41]], symbol g 45..46]]]",
+    ),
+    (
+        Program,
+        NONE,
+        "{ run iter-product(1, 2, 3, 4, 5, 6, 7, 8, 9) }",
+        "block 0..47 [value 2..45 [run iter-product 2..45 [number 1 19..20, number 2 22..23, number 3 25..26, number 4 28..29, number 5 31..32, number 6 34..35, number 7 37..38, number 8 40..41, number 9 43..44]]]",
     ),
 ];
 
@@ -2376,8 +2528,11 @@ fn a_statement_that_ends_with_a_block_is_complete_at_its_brace() {
 // What a reading reports first where a limit and an error of the grammar, or
 // two of the latter, are both due: a form and a word are complete at their last
 // token, before the next one is read; a statement that ends with a value, and
-// an immediate function, only at the token after it, once it fits there; and
-// the name of a command or after `call` is checked before its `(`.
+// an immediate function, only at the token after it, once it fits there, but
+// before that token is refused for another reason; and the name of a function,
+// of a command or after `call` is checked before its `(`. The number of the
+// operands of a command, the word that it asks for and a repeated parameter are
+// checked before the node.
 #[test]
 fn a_node_a_level_or_a_name_is_checked_at_its_token() {
     let nodes = |allowed| Limits::new().with_max_nodes(allowed);
@@ -2386,6 +2541,7 @@ fn a_node_a_level_or_a_name_is_checked_at_its_token() {
         (Call, "call f(1) $", 1, 0, 9),
         (Program, "{ run col-len(x) $", 1, 2, 16),
         (Program, "{ run col-field(r, x $", 1, 19, 20),
+        (Program, "{ return 1; 2 }", 1, 2, 10),
     ] {
         let expected = LimitAmount::Required(allowed + 1);
         assert_eq!(
@@ -2394,13 +2550,18 @@ fn a_node_a_level_or_a_name_is_checked_at_its_token() {
             "{source}"
         );
     }
-    let depth = Limits::new().with_max_depth(2);
+    let (depth, all) = (Limits::new().with_max_depth(2), Limits::new());
     for (start, source, limits, kind, from, to) in [
         (Program, "{ let x = 1, 2 }", nodes(1), Syntax, 11, 12),
         (Function, "fn f(x) = -x;", nodes(2), Syntax, 12, 13),
         (Function, "fn f() = 1)", nodes(1), Syntax, 10, 11),
         (Program, "{ run eval(x) }", depth, Unsupported, 6, 10),
         (Program, "{ call sin(1) }", depth, Syntax, 7, 10),
+        (Function, "fn sin(1) = 1", all, InvalidBinding, 3, 6),
+        (Function, "fn pi = 1", all, Unsupported, 3, 5),
+        (Program, "{ run col-len() }", nodes(0), Syntax, 6, 15),
+        (Program, "{ run col-field(r, 1) }", nodes(1), Syntax, 19, 20),
+        (Function, "fn f(x, x) = 1", nodes(1), InvalidBinding, 8, 9),
     ] {
         let context = &mut Context::new(limits, CancelFlag::new());
         let error = read_with(start, &table(NONE), source, context).unwrap_err();
