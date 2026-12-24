@@ -29,14 +29,18 @@ random streams to
 to [terms](../terms/contract.md#conditions-formal-calls-and-free-symbols), and
 request accounting to [context](../context/contract.md).
 
-**Status.** Planned for release 0.3; no Rust implementation module exists yet
-for `kalyx::dependencies` or the canonical encoding/cache-key API in
+**Status.** Planned for release 0.3, but for the
+[rules of direct extraction](#formal-direct-extraction-rules) on the four
+compiled units: the crate-internal methods `free_names` in
+`src/program/free.rs`, of [user functions and programs](../program/contract.md),
+follow them, and only their tests call them yet. No Rust implementation module
+exists yet for `kalyx::dependencies` or the canonical encoding/cache-key API in
 `kalyx::encoding` (the internal SHA-256 wrapper `src/digest.rs` is
 implemented).
 
 ## Scope
 
-- **Included in release 0.3 (planned).**
+- **Included in release 0.3 (planned, but for what the Status states).**
   - Direct static lexical-scope dependency extraction over compiled units
     (`CompiledUnit`), producing UTF-8 sorted session binding names only (never
     session values) and canonical binary wire encoding as `list` (`0x45`) of
@@ -82,78 +86,117 @@ implemented).
   ```
   An empty dependency set encodes as `[0x01, 0x45, 0xFF]`.
 - **Traversal and resource accounting.** Extraction uses an explicit heap work
-  stack (zero native recursion, safe on a 2 MiB debug stack), charges work per
-  visited AST node while polling cancellation and deadline, and checks output
-  `max_nodes` and `max_storage_bytes` before allocation. On any limit excess or
-  cancellation, it returns `Err` with no partial output.
+  stack (zero native recursion, safe on a 2 MiB debug stack), charges one unit
+  of work for each node before it visits it, while polling cancellation and
+  deadline, and checks the names that it found against `max_nodes` and
+  `max_storage_bytes` before it copies them. On any limit excess or
+  cancellation, it returns `Err` with no partial output. For a compiled unit,
+  as implemented:
+  - It visits each node of the
+    [vector of the unit](../program/contract.md#span-free-compiled-ast) once,
+    each parameter of a function in the unit, and the function or the call form
+    that the unit holds itself. The words of a command and the one node that a
+    program has beside its block, which
+    [compiling](../syntax/contract.md#compiling) counts as well, are not
+    visited and cost nothing. So `fn h(u, v) = u + w` costs 6 units: the
+    function, its two parameters, the sum and its two operands.
+  - The names together cost one node for each name and the bytes of its UTF-8
+    text. The check has the scope `LimitScope::Value` and comes after the walk.
+    Nothing stays reserved in the context, whether the walk succeeds or fails.
+  - A failure has no span, since a unit has none.
+
+  How a `Term` is walked, and what a `DependencySet` costs as a value, is part
+  of the planned interface.
 
 ### Formal direct-extraction rules
 
-Let `BUILTINS` denote the union of all reserved constants (`pi`, `i`,
-`undefined`), truth literals (`true`, `false`), the 11 registered mathematical
-functions, the 5 special forms and algebraic heads (`piecewise`, `derivative`,
-`substitute`, `root`, `croot`), the 4 collection constructors (`list`, `tuple`,
-`record`, `map`), and all condition connectives and predicates (`not`, `and`,
-`or`, `defined`, `is_*`).
+A name counts by what it is in the unit, not by its spelling. A symbol node is a
+name even when it is spelled like a built-in head, such as `sin` or `list`
+without parentheses. The constants `pi`, `i` and `undefined`, the truth literals
+and the head of a built-in call are no symbol nodes. Where the
+[units](../program/contract.md#span-free-compiled-ast) keep `true` or `false` as
+a symbol, as in the value `true + 1` of an expression without literals, it is a
+name like any other.
 
-Define the lexical free-read function `FreeReads(node, L)` where `L` is the
-finite set of currently shadowed local names:
+Define the lexical free-read function `FreeReads(node, L, V)`, where `L` and `V`
+are the finite sets of the names that are hidden at the node. The names of `L`,
+the local names, hide symbols and user functions. The names of `V`, the
+variables that the `substitute`s around the node bind, hide symbols alone.
 
-1. **Identifier / symbol `x`:** `empty` if `x` is in `L union BUILTINS`;
-   otherwise `{x}`.
-2. **Literals (numbers, strings, truth literals):** `empty`.
+1. **Identifier / symbol `x`:** `empty` if `x` is in `L union V`; otherwise
+   `{x}`.
+2. **Literals and constants (numbers, strings, truth literals, `pi`, `i`,
+   `undefined`):** `empty`.
 3. **Collection literals (`list`, `tuple`, `record`, `map`):** record field
    labels and release 0.3 literal map keys (`Bool`, `Integer`, `Text`)
-   contribute `empty`; take the union of `FreeReads` over all element and value
-   subexpressions.
-4. **Built-in call `h(e_1, ..., e_k)` (`h` in `BUILTINS`):** take the union of
-   `FreeReads(e_i, L)`, with special binding forms matching
-   `Term::free_symbols` exactly:
-   - `derivative(body, var, order)` -> `FreeReads(body, L) union FreeReads(order, L)`
-     (skips argument slot 1 `var` without adding `var` to `L`, so occurrences
-     of `var` inside `body` remain free);
-   - `root(poly, var, idx)` and `croot(poly, var, idx)` ->
-     `FreeReads(poly, L union {var})`;
+   contribute `empty`; take the union of `FreeReads(e, L, V)` over all element
+   and value subexpressions `e`.
+4. **Built-in call `h(e_1, ..., e_k)` (`h` a built-in head) and operator:** the
+   head contributes no name; take the union of `FreeReads(e_i, L, V)` over the
+   arguments or the operands. Four heads have rules of their own, which on a
+   `Term` give what `Term::free_symbols` does:
+   - `derivative(body, var, order)` ->
+     `FreeReads(body, L, V) union FreeReads(order, L, V)`
+     (skips argument slot 1 `var` without adding `var` to `L` or `V`, so
+     occurrences of `var` inside `body` remain free);
+   - `root(p, k)` and `croot(p, k)` -> the names of the user functions that `p`
+     calls and that are not in `L`, together with `FreeReads(k, L, V)`. Every
+     symbol in `p`, however deep, is a variable of the polynomial: it is not
+     free there, and it hides no user function of the same name;
    - `substitute(body, v_1 = r_1, ..., v_k = r_k)` ->
-     `FreeReads(body, L union {v_1, ..., v_k}) union union_i FreeReads(r_i, L)`.
+     `FreeReads(body, L, V union {v_1, ..., v_k}) union union_i FreeReads(r_i, L, V)`.
+     The replacements are simultaneous, so no `v_i` hides anything in an `r_j`.
+     In `body` the `v_i` hide no user function: when the table of the reader
+     holds a function `x` of one parameter, `substitute(x(1) + x, x = 2)` and
+     `root(x(1) - x, 0)` both read `x`.
 5. **User function call `Call { name: f, args: [a_1, ..., a_k] }` (direct
    dependency):**
    ```text
-   FreeReads(Call(f, [a_1, ..., a_k]), L) = ({f} \ L) union union_i FreeReads(a_i, L)
+   FreeReads(Call(f, [a_1, ..., a_k]), L, V) = ({f} \ L) union union_i FreeReads(a_i, L, V)
    ```
-   A locally defined function `f` in `L` is excluded; otherwise `"f"` is
-   recorded directly as a read dependency without transitively expanding `f`'s
-   body.
-6. **Condition (`ProgCond`):** union of `FreeReads` over all atomic comparisons
-   and boolean subexpressions.
+   The rule is the same for a call `f(a_1, ..., a_k)` and for the call form
+   `call f(a_1, ..., a_k)`, and a variable in `V` with the name `f` changes
+   nothing for `f` itself. A local name `f` in `L` is excluded; otherwise `"f"`
+   is recorded directly as a read dependency without transitively expanding
+   `f`'s body.
+6. **Condition (`ProgCond`):** union of `FreeReads(e, L, V)` over all atomic
+   comparisons and boolean subexpressions `e`.
 7. **Statement sequence `[s_1; ...; s_n]` (sequential lexical scope):**
-   initialize `R = empty` and `L_c = L`, then process each statement in order:
-   - `Stmt::Expr(e)`: `R = R union FreeReads(e, L_c)`.
-   - `Stmt::Let { name, value }`: first `R = R union FreeReads(value, L_c)`,
+   initialize `R = empty` and `L_c = L`, then process each statement in order
+   (`V` is passed on as it is, and is empty, since no statement stands inside a
+   `substitute`):
+   - `Stmt::Expr(e)`: `R = R union FreeReads(e, L_c, V)`.
+   - `Stmt::Let { name, value }`: first `R = R union FreeReads(value, L_c, V)`,
      then `L_c = L_c union {name}` (so the initializer reads outer bindings
      before `name` enters local scope).
-   - `Stmt::LocalFn(fn_def)`: first `R = R union FreeReads(fn_def, L_c)`, then
+   - `Stmt::LocalFn(fn_def)`: first `R = R union FreeReads(fn_def, L_c, V)`, then
      `L_c = L_c union {fn_def.name}`.
    - `Stmt::For { var, source, body }`: first
-     `R = R union FreeReads(source, L_c)`, then
-     `R = R union FreeReads(body, L_c union {var})` (`var` is scoped strictly
+     `R = R union FreeReads(source, L_c, V)`, then
+     `R = R union FreeReads(body, L_c union {var}, V)` (`var` is scoped strictly
      to `body` and never leaks after the loop).
-   - `Stmt::Return(e)`: `R = R union FreeReads(e, L_c)`.
+   - `Stmt::Return(e)`: `R = R union FreeReads(e, L_c, V)`.
    - `Stmt::If { cond, then_body, else_body }`:
-     `R = R union FreeReads(cond, L_c) union FreeReads(then_body, L_c) union FreeReads(else_body, L_c)`
+     `R = R union FreeReads(cond, L_c, V) union FreeReads(then_body, L_c, V) union FreeReads(else_body, L_c, V)`
      (local bindings inside either branch do not leak out of the branch).
 8. **User function definition `CompiledFunction { name, params, body }`:**
    - Immediate (`FnBody::Immediate(expr)`):
-     `FreeReads(expr, L union set(params))` (non-recursive; an occurrence of
+     `FreeReads(expr, L union set(params), V)` (non-recursive; an occurrence of
      `name` in `expr` reads any outer binding).
    - Delayed (`FnBody::Delayed(program_body)`):
-     `FreeReads(program_body, L union set(params) union {name})` (self-recursive
-     calls to `name` bind to the function itself rather than an outer binding).
+     `FreeReads(program_body, L union set(params) union {name}, V)`
+     (self-recursive calls to `name` bind to the function itself rather than an
+     outer binding).
+9. **Command call `run c(o_1, ..., o_n)`:** the union of `FreeReads(o_i, L, V)`
+   over the operands `o_i` that are values. The name `c` of the command, the word
+   `run` before it and the operands that are words, a field name or a rounding
+   mode, contribute no name. A function that is passed as a value, such as `inc`
+   in `run iter-map(xs, inc)`, is a symbol there and follows rule 1.
 
 ### Session projection and capture-by-freeze alignment
 
 ```text
-SessionDeps(unit, bound_names) = FreeReads(unit, empty) intersect bound_names
+SessionDeps(unit, bound_names) = FreeReads(unit, empty, empty) intersect bound_names
 ```
 
 - **Equivalence with `Term::free_symbols`.** For every `Term` `t` and binding
@@ -191,25 +234,28 @@ pub fn extract_dependencies(
   `list` of `text`. Under stateless `execute` (where `bound_names` is empty),
   `deps` returns the empty list `list()`.
 
-### Ten worked examples
+### Thirteen worked examples
 
-The ten worked examples below freeze the behavioral baseline for dependency
+The thirteen worked examples below freeze the behavioral baseline for dependency
 extraction across expressions, literals, shadowing `let`, unused bindings,
 function parameters, nested loops and branches, delayed recursion, direct
-capture-by-freeze calls, and local functions:
+capture-by-freeze calls, local functions, and commands:
 
-| No. | Scenario | Compiled input | Bound names `S` | `FreeReads(unit, empty)` | `SessionDeps = FreeReads intersect S` | Rule applied |
+| No. | Scenario | Compiled input | Bound names `S` | `FreeReads(unit, empty, empty)` | `SessionDeps = FreeReads intersect S` | Rule applied |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Simple session reads | `Expr`: `a*x + b` | `{"a", "b", "c"}` | `{"a", "b", "x"}` | `["a", "b"]` | `a` and `b` are in `S`; `x` is a free symbol; unread `c` is excluded |
-| 2 | Pure literals and built-in constants | `Expr`: `[1 + 2, "hi", true, pi]` | `{"a", "b", "pi"}` | `empty` | `[]` (wire `01 45 ff`) | Literals and reserved constant `pi` in `BUILTINS` yield no reads |
+| 2 | Pure literals and built-in constants | `Program`: `{ [1 + 2, "hi", true, pi] }` | `{"a", "b", "pi"}` | `empty` | `[]` (wire `01 45 ff`) | Literals yield no reads, and `pi` is a constant, not a symbol |
 | 3 | Shadowing `let` RHS reads outer name | `Program`: `program { let a = a + 1; a * b }` | `{"a", "b"}` | `{"a", "b"}` | `["a", "b"]` | RHS `a + 1` is analyzed before `a` enters `L_c`, reading outer `a`; next statement reads local `a` and outer `b` |
 | 4 | Pure local bind before read | `Program`: `program { let a = 10; a + 5 }` | `{"a", "b"}` | `empty` | `[]` (wire `01 45 ff`) | RHS `10` has no reads; `a` enters `L_c`; `a + 5` reads only local `a` |
 | 5 | Unused local `let` whose RHS reads session | `Program`: `program { let unused = k + 1; 42 }` | `{"k", "m"}` | `{"k"}` | `["k"]` | RHS `k + 1` is still evaluated and reads `k`; local `unused` is excluded |
-| 6 | User function parameter shadowing | `Function`: `fn f(x, y) = x^2 + y + a + sin(x)` | `{"a", "x", "y"}` | `{"a"}` | `["a"]` | Parameters `x`, `y` enter `L`; `sin` is in `BUILTINS`; only `a` remains |
-| 7 | Nested `for`/`if` and non-leaking loop var | `Program`: `program { let acc = init; for i in xs do { let t = i + step }; if i == 0 then { return acc } else { return fallback } }` | `{"fallback", "i", "init", "step", "xs"}` | `{"fallback", "i", "init", "step", "xs"}` | `["fallback", "i", "init", "step", "xs"]` | Loop `i` is local inside `do` while `step` reads outer; `i` does not leak, so `if i == 0` reads outer `i`; `acc` is local; `else` reads `fallback` |
+| 6 | User function parameter shadowing | `Function`: `fn f(x, y) = x^2 + y + a + sin(x)` | `{"a", "x", "y"}` | `{"a"}` | `["a"]` | Parameters `x`, `y` enter `L`; `sin` is the head of a built-in call; only `a` remains |
+| 7 | Nested `for`/`if` and non-leaking loop var | `Program`: `program { let acc = init; for j in xs do { let t = j + step }; if j == 0 then { return acc } else { return fallback } }` | `{"fallback", "init", "j", "step", "xs"}` | `{"fallback", "init", "j", "step", "xs"}` | `["fallback", "init", "j", "step", "xs"]` | Loop `j` is local inside `do` while `step` reads outer; `j` does not leak, so `if j == 0` reads outer `j`; `acc` is local; `else` reads `fallback` |
 | 8 | Delayed recursive `fn` excludes self-call | `Function`: `fn fac(n) := { if n == 0 then { return base } else { let p = call fac(n - 1); return n * p } }` | `{"base", "fac", "n"}` | `{"base"}` | `["base"]` | Delayed `fn` adds both parameter `n` and self-name `fac` to `L`, leaving only outer `base` |
 | 9 | Direct user call and capture-by-freeze | `Call`: `call affine(z)` (session binds `a = 3`, `affine = fn affine(x) = a*x + 1`, `z = 5`) | `{"a", "affine", "z"}` | `{"affine", "z"}` | `["affine", "z"]` | Direct extraction records `"affine"` and argument `"z"`, not `"a"`; rebinding `a` cannot alter frozen closure `affine` |
 | 10 | Local `fn` and external session call | `Program`: `program { fn helper(u) = u + k; let r = call helper(2); return call g(r) }` | `{"g", "helper", "k", "r"}` | `{"g", "k"}` | `["g", "k"]` | Local `helper` reads `k` then enters `L_c` (`call helper(2)` does not read outer `helper`); `call g(r)` deterministically records `"g"` |
+| 11 | Command names and `run` | `Program`: `program { let n = run col-len(xs); run iter-range(0, n) }` | `{"col", "len", "n", "run", "xs"}` | `{"xs"}` | `["xs"]` | Neither `run` nor the names `col-len` and `iter-range` are reads; `n` is local |
+| 12 | Field name with the spelling of a binding | `Function`: `fn read() := { run col-field(r, field) }` | `{"field", "r"}` | `{"r"}` | `["r"]` | The field name is a word of the command, not a value, so the binding `field` is not read |
+| 13 | Functions passed to commands | `Program`: `program { fn dec(x) = x - k; let s = run iter-map(xs, inc); run iter-map(s, dec) }` | `{"dec", "inc", "k", "xs"}` | `{"inc", "k", "xs"}` | `["inc", "k", "xs"]` | `inc` is a symbol outside the program; `dec` is a local function whose body reads `k`; `s` is local |
 
 ## Pure-computation cache key specification
 
@@ -284,17 +330,47 @@ These entries cover all 53 constructible value kinds of releases 0.1 through
 0.3 (and reject the 4 reserved non-constructible slots `0xC0..=0xC3` with
 `FaultKind::Unsupported`).
 
-## Testing obligations (planned)
+## Testing obligations
 
-When the implementation modules land, their test suites must cover:
+The rules of direct extraction on the compiled units are tested in
+`src/program/free_tests.rs`:
 
-1. **Ten worked dependency-extraction examples and equivalence.** All 10 worked
-   examples frozen as fixture tests; property tests asserting
+- The thirteen worked examples in `the_examples_of_the_contract_have_their_free_names`,
+  without their bound names, and the terms whose free symbols the Lean
+  specification of terms checks, as input text, in
+  `the_terms_of_the_specification_have_their_free_names`.
+- The names of the operands of each kind of node in
+  `every_node_gives_the_names_of_its_operands`; the kinds of names in
+  `what_a_name_is_in_the_unit_decides_whether_it_is_free` and
+  `the_head_of_a_built_in_call_is_no_name`; and what a scope hides, with its
+  start and its end, in
+  `a_local_name_hides_symbols_and_functions_in_its_scope` and
+  `a_variable_hides_symbols_and_no_functions`.
+- The order of the names in
+  `names_are_distinct_and_in_the_order_of_their_bytes`.
+- The charges, `max_work` and the cancellation at each charge in
+  `the_walk_charges_one_unit_for_every_node_that_it_visits`, the limits of the
+  names in `the_names_are_checked_against_the_limits_of_a_value`, and units of
+  20,000 levels on a stack of 2 MiB in
+  `deep_units_have_their_free_names_on_a_2_mib_stack`.
+- In `seeded_10000_random_terms_have_their_free_symbols_as_free_names`, 10,000
+  random terms: the display text of each, compiled as an expression, has the
+  names of `Term::free_symbols`. In
+  `seeded_2000_written_programs_have_the_free_names_of_the_rules`, 2,000 random
+  units of the four kinds: the names and the charges are those of a second
+  implementation in the test, which follows the rules by recursion.
+
+When the planned modules land, their test suites must cover:
+
+1. **Worked dependency-extraction examples and equivalence.** The session
+   projection of all 13 worked examples frozen as fixture tests; property tests
+   asserting
    `SessionDeps(CompiledUnit::Term(t), S) == Term::free_symbols(t) intersect S`;
-   determinism across session redefinitions of callees; explicit-stack deep
-   AST traversal on a 2 MiB stack; `max_work`, `max_nodes`, `max_storage_bytes`,
-   and cancellation checks; canonical wire encoding `[0x01, 0x45, ...]` and
-   empty set `[0x01, 0x45, 0xFF]`; and stateless `deps` returning `list()`.
+   determinism across session redefinitions of callees; the traversal of a deep
+   `Term` on a 2 MiB stack, with its `max_work`, `max_nodes`,
+   `max_storage_bytes` and cancellation checks; canonical wire encoding
+   `[0x01, 0x45, ...]` and empty set `[0x01, 0x45, 0xFF]`; and stateless `deps`
+   returning `list()`.
 2. **Cache-key sensitivity and determinism.** Pinned SHA-256 contract vectors
    covering every one of the seven field classes (engine version, source vs
    compiled unit, operand order, dependency value change, free vs session-bound
@@ -315,10 +391,13 @@ When the implementation modules land, their test suites must cover:
 ## Extractability
 
 No Rust module of this component is implemented yet, so this contract has no
-`paths` block at this stage. Dependency extraction and cache-key computation
-are planned for tier A1 (tested with a written contract and property-tested
-against the tier-A2 `Term::free_symbols` specification), while the underlying
-canonical binary encodings are planned for tier A2 alongside
+`paths` block at this stage. Of its rules, those of direct extraction are
+implemented on the compiled units in `src/program/free.rs`, a file of
+[user functions and programs](../program/contract.md#extractability) at tier A1.
+The rest of dependency extraction and cache-key computation are planned for tier
+A1 (tested with a written contract and property-tested against the tier-A2
+`Term::free_symbols` specification), while the underlying canonical binary
+encodings are planned for tier A2 alongside
 [stable value encoding and digests](../encoding/contract.md#extractability).
 
 ## Current deviations
