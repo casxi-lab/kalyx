@@ -226,6 +226,10 @@ fn the_dispatch_table_holds_all_seventy_three_operations() {
             "ball" => "`Answer::RealBall` or `Answer::ComplexBall`",
             "round" => "`Answer::RoundedReal`",
             "approx" => "`Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State`",
+            "session-set" => {
+                "the result of the operation that it runs, an `Answer` or `Settled::State`"
+            }
+            "session-get" => "the `Answer` of the bound value",
             "session-vars" => "`Answer::List`",
             _ => "`Answer::Term`",
         };
