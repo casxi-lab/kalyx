@@ -51,10 +51,9 @@ replays the hand-written Lean: today the qualification proofs and the
 definitions that they use, and the specifications of the coefficient fields, of
 the term core, of the polynomials and of the multivariate polynomials with
 their statements, replays and the theorems of their statements, whose state
-`verification/statements.json` records (323 proved statements and 51 planned
-ones: 14 about the refinement of the collection tree and text core, 17 about the
-function registry, 19 about the refinement of the accounting core of the
-request context, and
+`verification/statements.json` records (337 proved statements and 37 planned
+ones: 17 about the function registry, 19 about the refinement of the accounting
+core of the request context, and
 `ChargeLawsBudgetMonotonicity` about its specification, whose proof has to
 follow the correction of the law `ChargeLaws.abs_setBudget`).
 `verification/open.json` holds 56 open obligations, in the
@@ -66,16 +65,16 @@ derived-item and survivor registries, passing with 0 problems (24 files, 244
 functions, 320 derived, 56 open). A2-only modules stay in the contract `paths`
 module list and the `subset` check without per-function inventory coverage or
 `open.json` entries. The `formal` step of `cargo xtask check` runs `cargo xtask
-formal check` and replays the vector fixture in the pinned image. Seven of
-the registered proof targets are formal, and `collection-tree-text`,
-`function-registry-lookup`, `function-registry-items` and `context-budget-core`
-are planned; `verification/targets.json` records the state of each.
+formal check` and replays the vector fixture in the pinned image. Eight of
+the registered proof targets are formal, and `function-registry-lookup`,
+`function-registry-items` and `context-budget-core` are planned;
+`verification/targets.json` records the state of each.
 
 ## Release 0.3 statement
 
 Release 0.3 synchronizes the proof tooling, closes the sharded proof gate, and
 updates the carried open obligations to function-level `0.3` and `0.4` stages.
-The code proved at tier A3 is that of the seven formal targets of
+The code proved at tier A3 is that of the eight formal targets of
 `verification/targets.json`: `monomial-orders` (13 functions of
 `src/multivariate/order.rs`), `prime-field` (6 functions of
 `src/coefficient/prime.rs`), `result-states` (4 functions of `src/error.rs`,
@@ -84,22 +83,27 @@ one of which calls `String::from`, whose result is trusted), `binary64-eft`
 `src/binary64/error_free.rs`, whose proofs take the behaviour of the four
 floating-point primitives that they call as a premise, which is not proved),
 `binary64-positive-normalization` (`normalize_positive` of
-`src/binary64/normalize.rs`), `series-summer` (`sum_series` and
-`sum_series_steps` of `src/numerical/summer.rs`) and `series-kernels` (35
-functions of `src/numerical/elementary.rs`, 6 of `src/numerical.rs` and 4 of
+`src/binary64/normalize.rs`), `collection-tree-text` (`starts_character`,
+`char_count` and `char_offset` of `src/value/collection/text.rs`, and `smaller`,
+`slice_bounds`, `compare_keys`, `finish`, `copy_items`, `equal_items` and
+`equal_walk` of `src/value/collection/tree.rs`; the proofs about six of them take
+as premises, which are not proved, how the functions that the extraction leaves
+without a body behave: `charge`, `Vec::pop`, four operations of `String`,
+`str::as_bytes` and the three methods of `Key` for `MapKey`, as the
+[value contract](components/value/contract.md#proof-target-of-the-tree-and-text-core)
+states), `series-summer` (`sum_series` and `sum_series_steps` of
+`src/numerical/summer.rs`) and `series-kernels` (35 functions of
+`src/numerical/elementary.rs`, 6 of `src/numerical.rs` and 4 of
 `src/numerical/summer.rs`, whose proofs take the behaviour of the 40 functions
-that the extraction cuts as a premise, which is not proved). Its other four
-targets, `collection-tree-text`, `function-registry-lookup`,
-`function-registry-items` and `context-budget-core`, are planned, and their
-functions do not count as proved.
-`verification/statements.json` registers 323 proved statements and 51 planned
+that the extraction cuts as a premise, which is not proved). Its other three
+targets, `function-registry-lookup`, `function-registry-items` and
+`context-budget-core`, are planned, and their functions do not count as proved.
+`verification/statements.json` registers 337 proved statements and 37 planned
 statements (`sorry` count 37, statement hash
 `604ce3de76f7b2c3f6571c2388afb85d57c257ef`) across the registered
-specifications. The `sorry` count is 14 less than the number of planned
-statements, because the 14 about the collection tree and text core have complete
-proofs and are not yet registered as proved. An A2 component is described as
-"specification checked", never as "verified". Composition and linking theorems
-(tier A4) remain unassigned and unclosed.
+specifications. An A2 component is described as "specification checked", never
+as "verified". Composition and linking theorems (tier A4) remain unassigned
+and unclosed.
 
 ### Component verification tiers
 
@@ -116,7 +120,7 @@ proofs and are not yet registered as proved. An A2 component is described as
 | Multivariate polynomials and monomial orders (`multivariate`) | A2 (specification checked; 30 proved statements in `Kalyx.Proofs.Multivariate.*`); A3 (implementation proved) for the 13 functions of the monomial-order comparison core, under the formal target `monomial-orders` | 1 open entry, deferred to `0.4`: `MonomialOrder::fmt`, outside the comparison core ([multivariate contract](components/multivariate/contract.md#open-obligations)) |
 | Numerical kernel and evaluation framework (`numerical`) | Kernel implemented (`src/numerical.rs`, `src/numerical/`, checked by `subset`); A3 (implementation proved) for 47 functions of the series summer and of the series kernels `exp`, `log`, `atan` and `pi`, 2 under the formal target `series-summer` and 45 under `series-kernels`, where the behaviour of the 40 functions that the extraction cuts is a premise and not proved; evaluation framework planned | Target tiers in release `0.3`: A2 for inclusion, A1 for the framework, A3 for the series summer and the series kernels (`series-summer` and `series-kernels`, formal; [numerical contract](components/numerical/contract.md#refinement-of-the-series-summer-and-the-series-kernels)) |
 | binary64 scalars (`binary64`) | Core modules implemented (`src/binary64.rs`, `error_free.rs`, `directed.rs`, `normalize.rs` and `primitive.rs`, checked by `subset`; a proof target cuts the functions of `primitive.rs` that its code calls); A3 (implementation proved) for 10 functions, 9 under the formal target `binary64-eft`, where the behaviour of the four primitives that `two_sum` and `two_product` call is a premise and not proved, and 1 under `binary64-positive-normalization`; A1 (tested with a written contract) overall; remaining scalar operations and public API planned | Target tiers in release `0.3`: A1 overall with A3 upgrades for four scalar cores in five targets (`binary64-eft` and `binary64-positive-normalization`, formal; `binary64-directed`, `binary64-interval` and `binary64-double-double`, not yet registered; [binary64 contract](components/binary64/contract.md)) |
-| Value model, collection values and controlled iteration (`value`) | Value model, collection values with their operations, display and literals, and iterators without a function with their steps implemented (`src/value.rs`, `src/value/`); the iterators over user functions planned | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (target `collection-tree-text`, registered as planned; [value contract](components/value/contract.md)) |
+| Value model, collection values and controlled iteration (`value`) | Value model, collection values with their operations, display and literals, and iterators without a function with their steps implemented (`src/value.rs`, `src/value/`); A3 (implementation proved) for 10 functions of the collection tree and text core, under the formal target `collection-tree-text`, where the behaviour of the functions that the extraction leaves without a body is a premise and not proved; A1 (tested with a written contract) for the rest of the collection values and for the iterators; the iterators over user functions planned | Target tiers in release `0.3`: A2 for the value model, A1 overall with A3 upgrade for the collection tree and text core (target `collection-tree-text`, formal; [value contract](components/value/contract.md)) |
 | Stable value encoding and digests (`encoding`) | Internal SHA-256 wrapper (`src/digest.rs`) and the encoding framework with the 43 value kinds that the **Status** paragraph of the contract lists (`src/encoding.rs`, `src/encoding/`, checked by `subset`) implemented; the collections and `iterator` planned | Target tier in release `0.3`: A2 ([encoding contract](components/encoding/contract.md)) |
 | Reproducible random streams (`random-stream`) | Planned for release `0.3` (no Rust module yet) | Target tier in release `0.3`: A1 for generator/sampling, with wire encoding specified at A2 alongside `encoding` ([random-stream contract](components/random-stream/contract.md)) |
 
@@ -155,12 +159,14 @@ of the five carried A3 target components (`cargo xtask formal check` reports
   `src/context/` and `src/error.rs` are in its `proves` and `unclosed` lists and
   have no entry.
 - Of the A3 targets that are new in release `0.3`, `binary64-eft`,
-  `binary64-positive-normalization`, `series-summer` and `series-kernels` are
-  formal targets of `verification/targets.json`, whose `proves` and `unclosed`
-  lists account for all their functions. `collection-tree-text` is registered
-  there as planned, with the same two lists. The others (the other three
-  `binary64` targets) are not yet registered there. None of these targets has
-  entries in `verification/open.json`.
+  `binary64-positive-normalization`, `collection-tree-text`, `series-summer` and
+  `series-kernels` are formal targets of `verification/targets.json`, whose
+  `proves` and `unclosed` lists account for all their functions but the derived
+  ones, which stand under `derived`: the equality of `CauseFrame` for
+  `collection-tree-text`, and the copies of `RealBall` and `Rational` for
+  `series-kernels`. The others (the other three `binary64` targets) are not yet
+  registered there. None of these targets has entries in
+  `verification/open.json`.
 
 ### Sharded proof gate status
 
@@ -272,9 +278,9 @@ and expanded open-obligation counts are in
 | `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean into 14 component lanes, each with its components and its budget: `fields` (600 s), `terms` (900 s), `polynomials` (840 s), `multivariate` (780 s), `value` (900 s), `context` (600 s), `context-budget` (900 s), `binary64` (900 s), `encoding` (900 s), `enclosures` (900 s), `result-states` (600 s), `series` (900 s), `collections` (900 s) and `registry` (900 s); the first five also list their own two-segment `Statements`, `SpecTests` and (for `fields`) `Proofs` modules, and the budgets of the first four come from hosted run `50396935367` (`9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/shards.json` | Schema-1 shard measurement record, with an entry for each measured part of the gate (the qualification, a component lane or a part of a proof target): its wall time, disk peak and cgroup memory peak, and the hosted run and the commit they come from |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
-| `verification/statements.json` | The statement hash (`604ce3de76f7b2c3f6571c2388afb85d57c257ef`) and the 323 proved and 51 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
+| `verification/statements.json` | The statement hash (`604ce3de76f7b2c3f6571c2388afb85d57c257ef`) and the 337 proved and 37 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
 | `verification/open.json` | The 56 open obligations (32 at stage `0.3`, 24 at stage `0.4`) that the contracts of four of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
-| `verification/mutants/` | The lists of the source mutants that `cargo xtask formal mutants` generated for a formal target on `main`, one file for each target, with the counts, the run, and a class and a reason for each survivor. `result-states` has no list, since its functions hold nothing that the tool edits, and `series-summer` and `series-kernels` have no list yet. `formal check` names the functions with a survivor of the class `no-theorem`; what this means for `binary64-eft` is in the [binary64 contract](components/binary64/contract.md#generated-source-mutants-of-the-formal-targets) |
+| `verification/mutants/` | The lists of the source mutants that `cargo xtask formal mutants` generated for a formal target on `main`, one file for each target, with the counts, the run, and a class and a reason for each survivor. `result-states` has no list, since its functions hold nothing that the tool edits, and `collection-tree-text`, `series-summer` and `series-kernels` have none yet, since the tool has not run on them. `formal check` names the functions with a survivor of the class `no-theorem`; what this means for `binary64-eft` is in the [binary64 contract](components/binary64/contract.md#generated-source-mutants-of-the-formal-targets) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |
 

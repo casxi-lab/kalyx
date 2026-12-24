@@ -1182,85 +1182,85 @@
       "name": "Kalyx.Statements.CollectionTreeText.PremisesSatisfiable",
       "theorem": "Kalyx.Proofs.CollectionTreeText.Representation.premisesSatisfiable",
       "module": "Kalyx.Proofs.CollectionTreeText.Representation",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.TreeAbstractionFaithful",
       "theorem": "Kalyx.Proofs.CollectionTreeText.Representation.treeAbstractionFaithful",
       "module": "Kalyx.Proofs.CollectionTreeText.Representation",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.StartsCharacterRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TextRefinement.startsCharacterRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TextRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.CharCountRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TextRefinement.charCountRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TextRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.CharOffsetRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TextRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.SmallerRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.smallerRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.SliceBoundsRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sliceBoundsRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.CompareKeysRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.SameKeysRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.FinishRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.finishRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.CopyItemsRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.EqualWalkRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.EqualItemsRefines",
       "theorem": "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines",
       "module": "Kalyx.Proofs.CollectionTreeText.TreeRefinement",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.CollectionTreeText.CollectionVectorWitnesses",
       "theorem": "Kalyx.Proofs.CollectionTreeText.VectorWitnesses.collectionVectorWitnesses",
       "module": "Kalyx.Proofs.CollectionTreeText.VectorWitnesses",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Context.WorkChargeAccounting",
