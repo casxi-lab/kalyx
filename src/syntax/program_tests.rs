@@ -2178,6 +2178,30 @@ fn the_syntax_nodes_of_a_program_are_counted() {
     }
 }
 
+// A `for`, an `if` and a delayed function, in a block or as the whole input,
+// are complete at the `}` of their last block. Under one node less than they
+// need, they fail there, before the character after them is read, which starts
+// no token.
+#[test]
+fn a_statement_that_ends_with_a_block_is_complete_at_its_brace() {
+    for (start, source, nodes, from, to) in [
+        (Program, "{ for x in l do { 1 } $", 4, 2, 21),
+        (Program, "{ if x then { 1 } else { 2 } $", 6, 2, 28),
+        (Program, "{ fn f(x) := { 1 } $", 4, 2, 18),
+        (Function, "fn f(x) := { 1 } $", 4, 0, 16),
+    ] {
+        assert_eq!(
+            exceeded(start, source, Limits::new().with_max_nodes(nodes - 1)),
+            (LimitField::Nodes, LimitAmount::Required(nodes), from, to),
+            "{source}"
+        );
+        let context = &mut Context::new(Limits::new().with_max_nodes(nodes), CancelFlag::new());
+        let error = read_with(start, &table(NONE), source, context).unwrap_err();
+        let expected = (ErrorKind::Fault(Syntax), to + 1, to + 2);
+        assert_eq!(place(&error), expected, "{source}");
+    }
+}
+
 // Each source is read under the depth, and under one level less it fails at
 // the token that opens the last level.
 #[test]

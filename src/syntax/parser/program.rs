@@ -8,6 +8,10 @@
 //! statement is read at the level of its block, whatever number of statements
 //! comes before it.
 //!
+//! A `for`, an `if` and a delayed function are complete at the `}` of their
+//! last block, before the next token is read. Any other statement ends with a
+//! value, and is complete at the token after it.
+//!
 //! The words of programs are names wherever they mean nothing. `let`, `for`,
 //! `return`, `if` and `fn` are words at the start of a statement. `call`
 //! starts a call form, and `run` a command, only where a value of a program
@@ -61,9 +65,13 @@ pub(in crate::syntax) enum SyntaxProgramStep {
     /// Give this complete call form or command, and the token after it, to the
     /// construct on top of the stack.
     FormDone(usize),
-    /// Give this complete block, and the token after it, to the construct on
-    /// top of the stack.
-    BlockDone(usize),
+    /// Read the `else` of an `if` at this level.
+    Else(u64),
+    /// Read the token after this complete statement, which ends with a block;
+    /// `true` when no statement may follow it.
+    StatementDone(usize, bool),
+    /// Read the end of the input.
+    End,
 }
 
 /// An open construct of a user function, a program or a call.
@@ -196,7 +204,15 @@ pub(super) fn program_step(
                 Some(_) => Err(internal(range)),
             }
         }
-        SyntaxProgramStep::BlockDone(block) => block_done(source, parser, block, token, context),
+        SyntaxProgramStep::Else(level) => {
+            expect_word(source, token, "else", "expected `else`")?;
+            next(SyntaxProgramStep::Block(level))
+        }
+        SyntaxProgramStep::StatementDone(node, last) => {
+            ends_statement(token)?;
+            end_statement(source, parser, node, last, token, context)
+        }
+        SyntaxProgramStep::End => end_of_input(token),
     }
 }
 
@@ -628,18 +644,18 @@ fn accept_value(
     match frame {
         SyntaxProgramFrame::Expression => {
             let shape = SyntaxProgramShape::Expression(value);
-            finish_statement(parser, shape, range, false, token, context)
+            finish_statement(source, parser, shape, range, false, token, context)
         }
         SyntaxProgramFrame::Let { start, name } => {
             parser.calls.declare(text_at(source, name)?);
             let shape = SyntaxProgramShape::Let { name, value };
             let range = SyntaxRange::new(start, range.end);
-            finish_statement(parser, shape, range, false, token, context)
+            finish_statement(source, parser, shape, range, false, token, context)
         }
         SyntaxProgramFrame::Return { start } => {
             let shape = SyntaxProgramShape::Return(value);
             let range = SyntaxRange::new(start, range.end);
-            finish_statement(parser, shape, range, true, token, context)
+            finish_statement(source, parser, shape, range, true, token, context)
         }
         SyntaxProgramFrame::For(mut open) => {
             expect_word(source, token, "do", "expected `do`")?;
@@ -658,8 +674,14 @@ fn accept_value(
             let SyntaxProgramValue::Expression(root) = value else {
                 return Err(internal(range));
             };
-            let body = SyntaxFunctionBody::Immediate(root);
-            finish_definition(source, parser, open, body, range.end, token, context)
+            let range = SyntaxRange::new(open.start, range.end);
+            let shape = function_shape(source, parser, open, SyntaxFunctionBody::Immediate(root))?;
+            if parser.frames.is_empty() {
+                let done = end_of_input(token)?;
+                parser.program_node(shape, range, context)?;
+                return Ok(done);
+            }
+            finish_statement(source, parser, shape, range, false, token, context)
         }
         SyntaxProgramFrame::CallForm(mut open) => {
             open.arguments.push(value);
@@ -707,25 +729,29 @@ fn after_condition(
     next(SyntaxProgramStep::Block(level))
 }
 
-/// Gives the complete block `block` and the `token` after it to the construct
-/// on top of the stack: a program, a function, a `for` or an `if`.
-fn block_done(
+/// Completes `block` at its `}`, which ends at byte `end`, and gives it to the
+/// construct on top of the stack: a program, a function, a `for` or an `if`.
+/// The last block of a function, a `for` or an `if` completes its node as well.
+fn close_block(
     source: &str,
     parser: &mut SyntaxParser,
-    block: usize,
-    token: SyntaxToken,
+    block: SyntaxBlock,
+    end: usize,
     context: &mut Context,
 ) -> Result<Option<SyntaxStep>> {
-    let end = parser.program_range(block)?.end;
+    parser.calls.restore(block.mark);
+    let whole = SyntaxRange::new(block.start, end);
+    let block = parser.push_node(SyntaxProgramShape::Block(block.statements), whole);
     let frame = match parser.frames.pop() {
-        None => return end_of_input(token),
+        None => return next(SyntaxProgramStep::End),
         Some(SyntaxFrame::Program(frame)) => frame,
-        Some(_) => return Err(internal(token.range)),
+        Some(_) => return Err(internal(whole)),
     };
-    match frame {
+    let (start, last, shape) = match frame {
         SyntaxProgramFrame::Function(open) => {
+            let start = open.start;
             let body = SyntaxFunctionBody::Delayed(block);
-            finish_definition(source, parser, open, body, end, token, context)
+            (start, false, function_shape(source, parser, open, body)?)
         }
         SyntaxProgramFrame::For(SyntaxLoop {
             start,
@@ -740,8 +766,7 @@ fn block_done(
                 source,
                 body: block,
             };
-            let range = SyntaxRange::new(start, end);
-            finish_statement(parser, shape, range, false, token, context)
+            (start, false, shape)
         }
         SyntaxProgramFrame::If(SyntaxBranch {
             start,
@@ -754,52 +779,45 @@ fn block_done(
                 then_block,
                 else_block: block,
             };
-            let range = SyntaxRange::new(start, end);
-            finish_statement(parser, shape, range, true, token, context)
+            (start, true, shape)
         }
         SyntaxProgramFrame::If(mut open) => {
-            expect_word(source, token, "else", "expected `else`")?;
             open.then_block = Some(block);
             let level = open.level;
             parser.open(SyntaxProgramFrame::If(open));
-            next(SyntaxProgramStep::Block(level))
+            return next(SyntaxProgramStep::Else(level));
         }
-        _ => Err(internal(token.range)),
+        _ => return Err(internal(whole)),
+    };
+    let node = parser.program_node(shape, SyntaxRange::new(start, end), context)?;
+    if parser.frames.is_empty() {
+        return next(SyntaxProgramStep::End);
     }
+    next(SyntaxProgramStep::StatementDone(node, last))
 }
 
-/// Completes the definition `open` with its `body`, which ends at byte `end`
-/// and which `token` follows. A local function is a statement, and a name of
-/// the block around it from there on; any other is the whole input.
-fn finish_definition(
+/// The shape of the definition `open` with its `body`. The scope of its
+/// parameters ends, and its name is one of the block around it from there on.
+fn function_shape(
     source: &str,
     parser: &mut SyntaxParser,
     open: SyntaxDefinition,
     body: SyntaxFunctionBody,
-    end: usize,
-    token: SyntaxToken,
-    context: &mut Context,
-) -> Result<Option<SyntaxStep>> {
+) -> Result<SyntaxProgramShape> {
     parser.calls.restore(open.mark);
     parser.calls.declare(text_at(source, open.name)?);
-    let shape = SyntaxProgramShape::Function {
+    Ok(SyntaxProgramShape::Function {
         name: open.name,
         parameters: open.parameters,
         body,
-    };
-    let range = SyntaxRange::new(open.start, end);
-    if parser.frames.is_empty() {
-        let done = end_of_input(token)?;
-        parser.program_node(shape, range, context)?;
-        return Ok(done);
-    }
-    finish_statement(parser, shape, range, false, token, context)
+    })
 }
 
-/// Completes the statement of `shape` over `range`, adds it to the block on
-/// top of the stack, and applies `token`, the `;` or `}` after it. No statement
-/// may follow it in the block when it is the `last`.
+/// Completes the statement of `shape` over `range`, which ends with a value,
+/// at `token`, the `;` or `}` after it. No statement may follow it in its block
+/// when it is the `last`.
 fn finish_statement(
+    source: &str,
     parser: &mut SyntaxParser,
     shape: SyntaxProgramShape,
     range: SyntaxRange,
@@ -807,27 +825,29 @@ fn finish_statement(
     token: SyntaxToken,
     context: &mut Context,
 ) -> Result<Option<SyntaxStep>> {
-    let closes = matches!(token.kind, SyntaxTokenKind::CloseBrace);
-    if !closes
-        && !matches!(
-            token.kind,
-            SyntaxTokenKind::Semicolon | SyntaxTokenKind::Stop
-        )
-    {
-        return Err(syntax(token.range, "expected `;` or `}` after a statement"));
-    }
+    ends_statement(token)?;
     let node = parser.program_node(shape, range, context)?;
+    end_statement(source, parser, node, last, token, context)
+}
+
+/// Adds the complete statement `node` to the block on top of the stack, and
+/// applies `token`, the `;` or `}` after it. No statement may follow it in the
+/// block when it is the `last`.
+fn end_statement(
+    source: &str,
+    parser: &mut SyntaxParser,
+    node: usize,
+    last: bool,
+    token: SyntaxToken,
+    context: &mut Context,
+) -> Result<Option<SyntaxStep>> {
     let mut block = match parser.frames.pop() {
         Some(SyntaxFrame::Program(SyntaxProgramFrame::Block(block))) => block,
         _ => return Err(internal(token.range)),
     };
     block.statements.push(node);
-    if closes {
-        parser.calls.restore(block.mark);
-        let range = SyntaxRange::new(block.start, token.range.end);
-        let shape = SyntaxProgramShape::Block(block.statements);
-        let block = parser.push_node(shape, range);
-        return next(SyntaxProgramStep::BlockDone(block));
+    if matches!(token.kind, SyntaxTokenKind::CloseBrace) {
+        return close_block(source, parser, block, token.range.end, context);
     }
     if last {
         return Err(syntax(
@@ -837,6 +857,15 @@ fn finish_statement(
     }
     parser.open(SyntaxProgramFrame::Block(block));
     next(SyntaxProgramStep::Statement)
+}
+
+/// Checks that `token`, the one after a statement, is a `;` or the `}` of its
+/// block.
+fn ends_statement(token: SyntaxToken) -> Result<()> {
+    match token.kind {
+        SyntaxTokenKind::Semicolon | SyntaxTokenKind::Stop | SyntaxTokenKind::CloseBrace => Ok(()),
+        _ => Err(syntax(token.range, "expected `;` or `}` after a statement")),
+    }
 }
 
 /// Ends the reading at `token`, which must be the end of the input.
