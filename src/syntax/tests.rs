@@ -2,14 +2,18 @@
 //! shape of the syntax tree, and the operation spans that the builder puts on
 //! the errors of the term core.
 
+use std::sync::atomic::Ordering;
+
 use super::lexer::{LexMode, SyntaxTokenKind, next_token};
+use super::literal_tests::cancelled_after;
+use super::parse_scope;
 use super::parser::{read, read_binding, read_condition, read_scope};
 use super::tree::{
     SyntaxEntry, SyntaxLiteral, SyntaxOperator, SyntaxRange, SyntaxShape, SyntaxTree,
 };
 use crate::assumptions::Property;
 use crate::context::CancelFlag;
-use crate::{Context, ErrorKind, FaultKind, Limits, Span};
+use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Span};
 
 pub(super) fn context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
@@ -163,6 +167,127 @@ fn tokens_cover_the_input_and_charge_its_bytes() {
         assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
         assert_eq!(error.span(), Span::new(2, 3));
         assert_eq!(c.work_used(), 0);
+    }
+}
+
+// `&` and a `!` that no `=` follows are tokens of a scope, of one byte and one
+// unit each, and start no token in the other two modes; `!=` is one token in
+// all three.
+#[test]
+fn an_ampersand_and_a_bare_bang_are_tokens_of_a_scope_alone() {
+    use SyntaxTokenKind::{Ampersand, Assign, Bang, End, Identifier, NotEqual};
+    for (source, expected) in [
+        ("&", vec![(Ampersand, 0, 1), (End, 1, 1)]),
+        ("!", vec![(Bang, 0, 1), (End, 1, 1)]),
+        (
+            "a &\t!b",
+            vec![
+                (Identifier, 0, 1),
+                (Ampersand, 2, 3),
+                (Bang, 4, 5),
+                (Identifier, 5, 6),
+                (End, 6, 6),
+            ],
+        ),
+        ("!=", vec![(NotEqual, 0, 2), (End, 2, 2)]),
+        ("! =", vec![(Bang, 0, 1), (Assign, 2, 3), (End, 3, 3)]),
+        (
+            "&&!!=",
+            vec![
+                (Ampersand, 0, 1),
+                (Ampersand, 1, 2),
+                (Bang, 2, 3),
+                (NotEqual, 3, 5),
+                (End, 5, 5),
+            ],
+        ),
+    ] {
+        let (read, work) = tokens(source, LexMode::Scope);
+        assert_eq!(read, expected, "{source}");
+        assert_eq!(work, source.len() as u64 + 1, "{source}");
+    }
+    for mode in [LexMode::Core, LexMode::Extended] {
+        assert_eq!(tokens("!=", mode).0, vec![(NotEqual, 0, 2), (End, 2, 2)]);
+        for source in [" &", " !", " ! =", " &x"] {
+            let c = &mut context();
+            let error = next_token(source, &mut 0, mode, c).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
+            assert_eq!(error.span(), Span::new(1, 2), "{mode:?}: {source}");
+            assert_eq!(c.work_used(), 0, "{mode:?}: {source}");
+        }
+    }
+}
+
+// Each property of a fact is one entry of the list, with the name of the fact,
+// its sign, and the range from that name to its own end.
+#[test]
+fn a_scope_has_one_entry_for_each_property() {
+    let source = "x: real & !integer, y:!zero&complex";
+    let facts = read_scope(source, &mut context()).unwrap();
+    let found: Vec<_> = facts
+        .iter()
+        .map(|fact| (fact.name, fact.property, fact.holds, fact.range))
+        .collect();
+    let (x, y) = (SyntaxRange::new(0, 1), SyntaxRange::new(20, 21));
+    assert_eq!(
+        found,
+        vec![
+            (x, Property::Real, true, SyntaxRange::new(0, 7)),
+            (x, Property::Integer, false, SyntaxRange::new(0, 18)),
+            (y, Property::Zero, false, SyntaxRange::new(20, 27)),
+            (y, Property::Complex, true, SyntaxRange::new(20, 35)),
+        ]
+    );
+}
+
+// A scope with negations is read, built and written with exactly the work, the
+// syntax nodes, the bytes of the scope and the bytes of output that it needs. It
+// fails with one less of each, and stops at each of its charges.
+#[test]
+fn a_scope_with_negations_needs_exactly_its_limits() {
+    type Limited = fn(Limits, u64) -> Limits;
+    let source = "x: positive&!integer, y: !real";
+    let run = |c: &mut Context| {
+        let scope = parse_scope(source, c)?;
+        let read = c.work_used();
+        Ok::<_, Error>((read, scope.format_scope(c)?))
+    };
+    let (mut c, polls) = cancelled_after(u64::MAX);
+    let (read, text) = run(&mut c).unwrap();
+    assert_eq!(text, "x: positive, x: !integer, y: !real");
+    // 30 bytes and the end, a node for each of three properties, and for each
+    // of them one unit to build it and two for a name of one byte.
+    assert_eq!(read, 31 + 3 + 3 * 3);
+    let output = c.output_used();
+    assert_eq!(output, text.len() as u64);
+    let work = c.work_used();
+    // Three nodes, of the syntax and of the scope, and the 12 bytes of the scope.
+    for (exact, field, limited) in [
+        (work, LimitField::Work, Limits::with_max_work as Limited),
+        (3, LimitField::Nodes, Limits::with_max_nodes),
+        (12, LimitField::StorageBytes, Limits::with_max_storage_bytes),
+        (
+            output,
+            LimitField::OutputBytes,
+            Limits::with_max_output_bytes,
+        ),
+    ] {
+        let c = &mut Context::new(limited(Limits::new(), exact), CancelFlag::new());
+        assert!(run(c).is_ok(), "{field:?}");
+        let c = &mut Context::new(limited(Limits::new(), exact - 1), CancelFlag::new());
+        let error = run(c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit, "{field:?}");
+        assert_eq!(error.exceeded().unwrap().id(), &LimitId::Field(field));
+    }
+    // 12 tokens, 3 nodes, 3 properties with two charges each, and 5 pieces of
+    // the text: three facts and two separators.
+    let charges = polls.load(Ordering::SeqCst);
+    assert_eq!(charges, 12 + 3 + 6 + 5);
+    for allowed in 0..charges {
+        let (mut c, polls) = cancelled_after(allowed);
+        let error = run(&mut c).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Cancelled, "{allowed}");
+        assert_eq!(polls.load(Ordering::SeqCst), allowed + 1);
     }
 }
 

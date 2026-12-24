@@ -196,7 +196,10 @@ pub(super) fn build_scope(
         let fact = facts[index];
         context.charge_at(BUILD_CHARGE, fact.range.span())?;
         let name = text_at(source, fact.name)?;
-        scope = spanned(scope.with(name, fact.property, true, context), fact.range)?;
+        scope = spanned(
+            scope.with(name, fact.property, fact.holds, context),
+            fact.range,
+        )?;
         index += 1;
     }
     Ok(scope)

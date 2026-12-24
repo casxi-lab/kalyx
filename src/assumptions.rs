@@ -336,8 +336,8 @@ impl Assumptions {
     /// ordered positive-before-negative and then by [`Property::ALL`].
     ///
     /// Every mask reachable by `Assumptions::with` and `Assumptions::merge`
-    /// (all 26 non-trivial masks: the 14 positive-intersection masks of
-    /// `format_scope` plus the 12 negated-literal masks) has a unique exact
+    /// (all 26 non-trivial masks: the 14 positive-intersection masks plus the
+    /// 12 negated-literal masks, written with a `!`) has a unique exact
     /// 1- or 2-literal basis returned here. Returns `None` for `0`, `63`, or
     /// masks that cannot be expressed as a conjunction of property literals.
     #[must_use]
@@ -535,9 +535,9 @@ impl Assumptions {
     }
 
     /// Formats `self` in canonical `scope_input` syntax (`name: prop, ...`),
-    /// iterating symbols in `BTreeMap` byte order and mapping each of the 14
-    /// positive-intersection masks to its shortest `Property::ALL`-ordered
-    /// positive property list.
+    /// iterating symbols in `BTreeMap` byte order and writing the literals of
+    /// [`Assumptions::mask_basis`] of each mask as facts of their own, a negated
+    /// property with a `!` in front, as in `x: positive, x: !integer`.
     ///
     /// Returns an empty string when `self` is empty. Charges every output byte
     /// via [`Context::charge_output`] before appending so any limit failure or
@@ -545,10 +545,9 @@ impl Assumptions {
     ///
     /// # Errors
     ///
-    /// `Fault(Internal)` when a symbol carries a mask that cannot be expressed
-    /// as a positive intersection in `scope_input` syntax; `ResourceLimit`
-    /// (`max_output_bytes` or `max_work`), `Cancelled`, or `DeadlineExceeded`
-    /// from the context.
+    /// `Fault(Internal)` when an internal invariant is broken and a symbol
+    /// carries a mask that no scope holds; `ResourceLimit` (`max_output_bytes`
+    /// or `max_work`), `Cancelled`, or `DeadlineExceeded` from the context.
     pub(crate) fn format_scope(&self, context: &mut Context) -> Result<String> {
         if self.is_empty() {
             return Ok(String::new());
@@ -556,38 +555,24 @@ impl Assumptions {
         let mut out = String::new();
         let mut first = true;
         for (name, &mask) in &self.masks {
-            let props: &[&str] = match mask {
-                1 => &["zero"],
-                2 => &["integer", "positive"],
-                3 => &["integer", "nonnegative"],
-                4 => &["integer", "negative"],
-                5 => &["integer", "nonpositive"],
-                6 => &["integer", "nonzero"],
-                7 => &["integer"],
-                10 => &["positive"],
-                11 => &["nonnegative"],
-                20 => &["negative"],
-                21 => &["nonpositive"],
-                30 => &["real", "nonzero"],
-                31 => &["real"],
-                62 => &["nonzero"],
-                _ => {
-                    return Err(internal(
-                        "assumption scope mask cannot be formatted in scope syntax",
-                    ));
-                }
+            let Some(basis) = Self::mask_basis(mask) else {
+                return Err(internal("a class mask that no assumption scope holds"));
             };
-            for &prop in props {
+            for &(property, holds) in basis {
                 if !first {
                     context.charge_output(2)?;
                     out.push_str(", ");
                 }
+                let sign = if holds { "" } else { "!" };
+                let prop = property.as_str();
                 let bytes = (name.len() as u64)
                     .saturating_add(2)
+                    .saturating_add(sign.len() as u64)
                     .saturating_add(prop.len() as u64);
                 context.charge_output(bytes)?;
                 out.push_str(name);
                 out.push_str(": ");
+                out.push_str(sign);
                 out.push_str(prop);
                 first = false;
             }
