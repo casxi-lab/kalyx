@@ -2453,8 +2453,8 @@ fn read_optional_scope(
     }
 }
 
-/// The first part of step 8 of an operation with the role `scope`: what its
-/// session assumes, merged with the scope that [`read_optional_scope`] read at
+/// The first part of step 8 of an operation that computes under a scope: what
+/// its session assumes, merged with the scope that [`read_optional_scope`] read at
 /// the operand `index`, which the errors name.
 fn merge_session_scope(
     name: &'static str,

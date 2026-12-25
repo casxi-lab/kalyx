@@ -1483,10 +1483,10 @@ fn a_series_coefficient_is_the_stored_term_or_zero_below_the_order() {
     ] {
         let before = context.work_used();
         let value = series.coefficient(power, context).unwrap();
-        // The search, the zero that is built when no term is there, and the
-        // value.
+        // The search, the zero that is built when no term is there, the copy of
+        // the scope with its 3 nodes and 12 bytes, and the value.
         let built = u64::from(expected == "0");
-        assert_eq!(context.work_used() - before, 2 + built, "{power}");
+        assert_eq!(context.work_used() - before, 2 + built + 3 + 12, "{power}");
         assert_eq!(value.term().display(context).unwrap(), expected);
         let condition = series.condition();
         assert!(value.condition().equals(condition, context).unwrap());

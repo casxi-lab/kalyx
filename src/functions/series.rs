@@ -199,13 +199,15 @@ impl SeriesExpansion {
     /// The coefficient of $(x - c)^k$ for `power` $k$ below the order: the stored
     /// term, or 0 when the expansion has none of that power, with the condition
     /// and the whole assumption scope of the expansion. Charges one unit for the
-    /// binary search.
+    /// binary search, and the nodes and bytes of the scope, whose storage is
+    /// checked first, before it is copied.
     ///
     /// # Errors
     ///
     /// `Fault(Unsupported)` for a power that is not below the order, which the
-    /// remainder covers, and then for an unevaluated expansion; and those of
-    /// [`Term::number`] and [`FunctionValue::new`].
+    /// remainder covers, and then for an unevaluated expansion; those of
+    /// [`Term::number`] and [`FunctionValue::new`]; and the limits, cancellation
+    /// and the deadline at the copy of the scope.
     pub(crate) fn coefficient(&self, power: i64, context: &mut Context) -> Result<FunctionValue> {
         let unsupported = |message| Err(Error::new(FaultKind::Unsupported, None, message));
         context.charge(SERIES_CHARGE)?;
@@ -219,6 +221,9 @@ impl SeriesExpansion {
             Ok(position) => coefficients[position].1.clone(),
             Err(_) => Term::number(Rational::from(0_i64), context)?,
         };
+        let scope = self.assumptions.storage();
+        context.check_storage(scope, LimitScope::Value)?;
+        context.charge(scope.nodes.saturating_add(scope.bytes))?;
         FunctionValue::new(
             term,
             self.condition.clone(),

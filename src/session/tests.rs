@@ -7,7 +7,7 @@
 //! They stand beside the module because they set the version of a session,
 //! count the bindings that a read looks at and read the storage pool.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -2177,18 +2177,20 @@ fn a_request_uses_the_assumptions_of_its_session() {
     );
 }
 
+/// A request of each operation with an optional `scope`, without it.
+const WITHOUT_SCOPE: [RequestTexts; 7] = [
+    ("fexpr", "sqrt(x^2)", &[]),
+    ("f-refine", "sqrt(x^2)", &[]),
+    ("ask", "x^2", &[("property", "nonnegative")]),
+    ("f-ask", "x^2", &[("property", "nonnegative")]),
+    ("f-diff", "sin(x)", &[]),
+    ("f-series", "exp(x)", &[("center", "0"), ("order", "3")]),
+    ("f-subs", "x + y", &[("binding", "x = 2")]),
+];
+
 #[test]
 fn an_omitted_scope_is_that_of_the_session() {
-    let requests: [RequestTexts; 7] = [
-        ("fexpr", "sqrt(x^2)", &[]),
-        ("f-refine", "sqrt(x^2)", &[]),
-        ("ask", "x^2", &[("property", "nonnegative")]),
-        ("f-ask", "x^2", &[("property", "nonnegative")]),
-        ("f-diff", "sin(x)", &[]),
-        ("f-series", "exp(x)", &[("center", "0"), ("order", "3")]),
-        ("f-subs", "x + y", &[("binding", "x = 2")]),
-    ];
-    for (operation, input, operands) in requests {
+    for (operation, input, operands) in WITHOUT_SCOPE {
         let mut session = Session::new();
         let without = fields_in(&mut session, (operation, input, operands));
         assume(&mut session, "x: real");
@@ -2228,6 +2230,29 @@ fn approx_checks_the_assumptions_that_it_needs() {
     let written = [("precision", "53"), ("scope", "y: real")];
     let found = refused(&mut session, ("approx", "sqrt(2)", &written));
     assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+    // A symbol that cancels is not in the value, and one in a branch that the
+    // evaluation does not take is.
+    let cancelled = ("approx", "y - y + 1", none);
+    assert_eq!(
+        fields_in(&mut session, cancelled),
+        fields_outside(cancelled)
+    );
+    let branches = ("approx", "piecewise(x > 0, x, y)", at_two);
+    assert_eq!(
+        fields_outside(branches),
+        fields_outside(("approx", "2", none))
+    );
+    let found = refused(&mut session, branches);
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+
+    // The facts are checked in the order of their names, so that of a symbol
+    // which only the input holds, in its term or in its condition, comes first.
+    let mut session = Session::new();
+    assume(&mut session, "a: positive, x: negative");
+    for input in ["a + x", "x + 0/a"] {
+        let found = refused(&mut session, ("approx", input, at_two));
+        assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+    }
 
     // A name that the session binds is replaced before anything is checked.
     let mut session = Session::new();
@@ -2553,6 +2578,71 @@ fn the_charges_of_the_assumptions_are_exact() {
     assert_eq!(work(&session, replace), 1 + 1 + 2 + 12 + 8 + 12);
     assert_eq!(work(&session, ("assume", "S", &[])), 1 + 2 + 12 + 3 + 15);
     assert!(work(&session, approx) > approx_plain + 1 + 2);
+
+    // Each operation merges once: with one fact in the session this costs as much
+    // as the same fact in a named scope, but for the entry, the name and the copy.
+    let named = with_stored_kinds();
+    let mut assumed = with_stored_kinds();
+    assume(&mut assumed, "x: real");
+    for (operation, input, operands) in WITHOUT_SCOPE {
+        let mut written = operands.to_vec();
+        written.push(("scope", "S"));
+        let omitted = work(&assumed, (operation, input, operands));
+        let written = work(&named, (operation, input, &written));
+        assert_eq!(omitted - (1 + 1), written - (1 + 2 + 12), "{operation}");
+    }
+
+    // The coefficient of a series copies its scope: `y: real` costs one node and
+    // two bytes more than no facts.
+    let coefficient: RequestTexts = ("series-coeff", "T", &[("power", "3")]);
+    let mut session = Session::new();
+    store(&mut session, "T", SINE);
+    let plain = work(&session, coefficient);
+    let operands = &[("center", "0"), ("order", "5"), ("scope", "y: real")];
+    store(&mut session, "T", ("f-series", "sin(x)", operands));
+    assert_eq!(work(&session, coefficient), plain + 1 + 2);
+}
+
+/// How often each operand index is the one of the error when the request of
+/// `texts` has less work than it needs, over every such `max_work`.
+fn stopped_at(session: &Session, texts: RequestTexts) -> BTreeMap<u64, u64> {
+    let request = request(session, texts);
+    let c = &mut fresh();
+    assert!(copy_of(session).execute(&request, c).result().is_ok());
+    let mut counts = BTreeMap::new();
+    for max_work in 1..c.work_used() {
+        let c = &mut context(Limits::new().with_max_work(max_work));
+        let found = error(copy_of(session).execute(&request, c));
+        // The variable and a required role have no frame.
+        if let [(name, index)] = frames(&found)[..] {
+            assert_eq!(name, texts.0);
+            *counts.entry(index).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+#[test]
+fn a_merge_that_is_stopped_names_the_written_scope() {
+    let without = Session::new();
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    // The operand of the scope, or 0 without one, and the work of the merge.
+    let requests: [(RequestTexts, u64, u64); 3] = [
+        (("fexpr", "2", &[]), 0, 1 + 1),
+        (("fexpr", "2", &[("scope", "y: real")]), 1, 1 + 2),
+        (
+            ("approx", "2", &[("precision", "16"), ("scope", "-")]),
+            2,
+            1 + 1,
+        ),
+    ];
+    for (texts, index, merge) in requests {
+        let plain = stopped_at(&without, texts);
+        let merged = stopped_at(&session, texts);
+        assert!(plain.keys().eq(merged.keys()), "{texts:?}: {merged:?}");
+        assert_eq!(merged[&index], plain[&index] + merge, "{texts:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3393,7 +3483,7 @@ const REPRESENTATIVES: [Representative; 23] = [
             session
         },
         call: |session, c| call(session, ("series-coeff", "T", &[("power", "3")]), c),
-        points: 12,
+        points: 13,
         least: (14, 101),
     },
     Representative {

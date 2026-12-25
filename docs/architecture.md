@@ -1588,9 +1588,10 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   assumptions of an operation is an operand.
 - **The scope.** The role `scope` is optional, and its default holds no
   facts, or in a session its
-  [assumptions](components/session/contract.md#session-scoped-assumptions),
-  which are also merged with the facts that a request writes; only `approx`
-  requires the role. `approx`, `assumptions` and the input of `assume` take `-`
+  [assumptions](components/session/contract.md#session-scoped-assumptions).
+  The operations that compute under the scope also merge these with the facts
+  that a request writes; `assumptions`, which returns a scope, does not. Only
+  `approx` requires the role. `approx`, `assumptions` and the input of `assume` take `-`
   for a scope without facts. A scope is written `x: positive, y: real`: each
   name follows the rule
   of [symbol names](components/terms/contract.md#symbol-names) and is not a

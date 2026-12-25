@@ -261,7 +261,7 @@ and are never registered in the dispatch table.
   `Assumptions` representation of
   [assumption system](../assumptions/contract.md) (value kind
   `assumption-scope`, wire tag `0x4F`). Inside `Session::execute` an operation
-  with a `scope` operand computes under them, merged with the facts that the
+  that computes under a `scope` uses them, merged with the facts that the
   request writes, and a contradiction between the two fails with
   `FaultKind::ContradictoryAssumptions` without mutating the session, as
   [below](#session-scoped-assumptions) in full.
@@ -411,7 +411,8 @@ without ASCII whitespace around it, and the stored value then is the operand:
   not take a value of this kind.
 - **Charges.** Looking up a name charges its bytes and one unit, also in a
   session without bindings. A scope is then copied, which checks its storage and
-  charges its nodes and bytes, and a series is only read. The input of
+  charges its nodes and bytes. A series is only read, but for its assumptions,
+  which the coefficient takes and which are copied in the same way. The input of
   `series-coeff` charges the bytes of its text without the whitespace around it
   and one unit even when it is no name. `approx` charges the whole text of its
   `scope` and one unit before it looks at it, so for a name it makes both
@@ -482,16 +483,20 @@ against it.
   checks the facts of the effective scope about
   - a symbol that the `scope` of the request states a fact about,
   - a name that a `binding` of the request gives a value, and
-  - a symbol that is free in `input` or in its domain condition once the names
-    that the session binds are replaced,
+  - a symbol that is free in the value of `input` or in its domain condition,
+    once the names that the session binds are replaced,
 
   and leaves out the other facts of the session, which say nothing about the
   request and would only ask for values that it does not have. So in a session
   with `x: negative` and `y: positive`, `approx` of `x` with the `binding`
   `x = 2` fails with `FaultKind::OutsideDomain`, and `approx` of `sqrt(2)` is
   what it is without assumptions. In a session that binds `x` to `2`, `approx`
-  of `x` checks no fact about `x`, since the replacement leaves no `x`. The
-  facts only decide whether there is a value: they do not change it, and its
+  of `x` checks no fact about `x`, since the replacement leaves no `x`. A
+  symbol that cancels, as `y` in `y - y + 1`, is not free in the value. One in a
+  branch that the evaluation does not take is: with `y: positive` in the
+  session, `approx` of `piecewise(x > 0, x, y)` with the `binding` `x = 2` fails
+  with `FaultKind::UnknownSymbol`, as it does when the request writes the fact.
+  The facts only decide whether there is a value: they do not change it, and its
   line does not show them.
 - **Stored values keep their scope.** A value that `session-set` binds keeps the
   assumptions that its operation gave it under the effective scope of that
@@ -557,14 +562,15 @@ against it.
   the bindings, the version and the retained storage stay as they were, and no
   part of a line is written. The copy of `session-get` is charged once: it is
   the one of the row "Reading a value back" under [Complexity](#complexity).
-  `session-get` counts its copy with the bindings of the session, as every value
-  of a request. `Session::get` returns the stored value itself, which is shared,
+  `session-get` counts its copy with the bindings and the assumptions of the
+  session, as every value of a request. `Session::get` returns the stored value itself, which is shared,
   and checks its storage alone, so it can read a value that `session-get` cannot
   under the same limits. A scope is copied in the same way when its name stands
-  for an operand, when `assumptions` returns the assumptions of the session, and
-  when `assume` keeps one copy for the session and gives one in its answer.
-- **The list of names.** `session-vars` counts its list with the bindings of
-  the session: one node and eight bytes for the list, and for each name one
+  for an operand, when `assumptions` returns the assumptions of the session,
+  when `series-coeff` gives those of a series to its coefficient, and when
+  `assume` keeps one copy for the session and gives one in its answer.
+- **The list of names.** `session-vars` counts its list with the bindings
+  and the assumptions of the session: one node and eight bytes for the list, and for each name one
   node, eight bytes and the bytes of the name. The storage of the whole list is
   checked before any of it is built. `list_names` returns no value of the value
   model, and counts one node and the bytes of each name.
@@ -589,7 +595,7 @@ for each distinct symbol of the two.
 | --- | --- | --- |
 | `new`, `version`, `len`, `is_empty` | constant, uncharged | no |
 | Step 2b, the version of a typed method | one unit | no |
-| Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, and for `assume` the symbols of both scopes; uncharged | one lookup |
+| Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct free symbol of an operand, a scope or a series written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
 | Replacing the names of an operand | the walk of its $t$ nodes, then `substitute_term` | only through the lookups |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
@@ -601,7 +607,7 @@ for each distinct symbol of the two.
 | The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also the walks of the term and of its condition for their free symbols, one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
 | `assume` | reading the input and the bytes of `mode` with one unit, one merge unless the session has no assumptions or `mode` is `replace`, and one copy of the new scope | no |
 | `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and one merge for each entry after the first | no |
-| `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, and one for the function value; without a term of that power also one for the term 0 | $O(\log n)$ comparisons |
+| `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, one copy of the assumptions of the series, and one unit for the function value; without a term of that power also one for the term 0 | $O(\log n)$ comparisons |
 
 A read looks at no binding that it does not name and checks none of them again:
 a value that was admitted under the limits of one request stays bound under the

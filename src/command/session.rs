@@ -225,7 +225,8 @@ fn wrapped_operation(text: &str) -> Result<CommandOperation> {
 }
 
 /// `session-get`: the value bound to the name of the role `name`, whose copy
-/// counts against the limits together with the bindings of the session.
+/// counts against the limits together with the bindings and the assumptions of
+/// the session.
 fn get(
     name: &'static str,
     request: &Request,
