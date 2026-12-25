@@ -204,10 +204,10 @@ pub(super) fn round(
 }
 
 /// `approx`: evaluates `input` numerically to a certified enclosure under
-/// required `precision` (`bits` or `precision` display grammar), required
-/// `scope` (`-` for empty scope, `scope_input`, or in a session the name of a
-/// stored scope), and repeatable `binding`
-/// operands (`NAME = EXPR`, `NAME = [lo, hi]`, or
+/// required `precision` (`bits`, `precision` display grammar, or in a session the
+/// name of a stored precision), required `scope` (`-` for empty scope,
+/// `scope_input`, or in a session the name of a stored scope), and repeatable
+/// `binding` operands (`NAME = EXPR`, `NAME = [lo, hi]`, or
 /// `NAME = ([rlo, rhi], [ilo, ihi])`), giving arity >= 3.
 ///
 /// What the session of the request assumes is merged with `scope`, `-`
@@ -325,6 +325,10 @@ fn parse_precision_operand(
 ) -> Result<Precision> {
     let charge = (entry.text.len() as u64).saturating_add(1);
     operands::in_operand(context.charge(charge), name, entry.index)?;
+    let stored = operands::stored::stored_copy(table, entry.text, context);
+    if let Some(precision) = operands::in_operand(stored, name, entry.index)? {
+        return Ok(precision);
+    }
     let (start, end) = ascii_trim_bounds(entry.text, 0, entry.text.len());
     if start == end {
         return Err(operands::at_operand(

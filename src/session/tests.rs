@@ -17,6 +17,7 @@ use crate::assumptions::Assumptions;
 use crate::command::{Answer, serialize};
 use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::functions::{FunctionValue, substitute_term};
+use crate::numerical::{Precision, Rounding};
 use crate::term::Term;
 use crate::value::{List, Text, Value, find_kind};
 use crate::{
@@ -1976,6 +1977,18 @@ fn a_cancelled_name_still_counts() {
             ),
         ],
     );
+    // The hole of `f` stays in a connective with a stored relation.
+    store(&mut session, "above", ("ineq", "x > 0", &[]));
+    for (operation, solutions) in [
+        ("rel-and", "union(Ioo(0, 1), Ioi(1))"),
+        ("rel-or", "union(Iio(1), Ioi(1))"),
+    ] {
+        let line = fields_in(&mut session, (operation, "above", &[("right", "0*f < 1")]));
+        let written = "0*((x^2 - 1)/(x - 1)) < 1";
+        let expected = fields_outside((operation, "x > 0", &[("right", written)]));
+        assert!(line.contains(&format!("solutions={solutions}")), "{line}");
+        assert_eq!(line, expected);
+    }
     // The variable of a `root` is no name of the session.
     store(&mut session, "x", ("simplify", "1/(t - 1)", &[]));
     let line = fields_in(&mut session, ("alg", ROOT, &[]));
@@ -2266,6 +2279,56 @@ const WIDE: (&str, &str) = (
 fn approximation(session: &mut Session, input: &str, operands: &[(&str, &str)]) -> String {
     let operands = [&[WIDE, NO_FACTS], operands].concat();
     fields_in(session, ("approx", input, &operands))
+}
+
+// The precision of `approx` can be the name of a stored one, which is the whole
+// operand and no part of an expression.
+#[test]
+fn a_stored_precision_is_the_whole_operand() {
+    let mut session = with_values();
+    let operands = &[("rounding", "nearest")];
+    store(&mut session, "P", ("precision", "30", operands));
+    let approx = |session: &mut Session, precision: &str| {
+        let operands = [("precision", precision), NO_FACTS];
+        let request = request(session, ("approx", "sqrt(2)", &operands));
+        let c = &mut fresh();
+        (session.execute(&request, c), c.work_used())
+    };
+    let (expected, written) = approx(&mut session, "30");
+    let (found, named) = approx(&mut session, "P");
+    assert_eq!(line(&found), line(&expected));
+    let (found, spaced) = approx(&mut session, " P\n");
+    assert_eq!(line(&found), line(&expected));
+    // The bytes of the text with one unit, those of the name with one unit, and the
+    // copy of the value.
+    let stored = storage_of(&session, "P");
+    let copy = stored.nodes + stored.bytes;
+    assert_eq!(named - 2 - 2 - copy, written - 3 - precision_work("30"));
+    assert_eq!(spaced, named + 2);
+
+    let unbound = refused(&mut session, ("session-get", "", &[("name", "n")]));
+    let scope = refused(&mut session, ("fexpr", "x", &[("scope", "two")]));
+    for (name, kind, message) in [
+        ("n", FaultKind::UnknownSymbol, unbound.message()),
+        ("d", FaultKind::Unsupported, scope.message()),
+        ("two", FaultKind::Unsupported, scope.message()),
+    ] {
+        let found = error(approx(&mut session, name).0);
+        assert_fault(&found, kind, &[("approx", 1)]);
+        assert_eq!(found.message(), message);
+    }
+    for text in ["(P)", "P + 1", "pi"] {
+        let found = error(approx(&mut session, text).0);
+        assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::Syntax), "{text}");
+        assert!(found.span().is_some(), "{text}");
+    }
+}
+
+/// The work of making the precision of `bits` bits to the nearest.
+fn precision_work(bits: &str) -> u64 {
+    let c = &mut fresh();
+    Precision::new(bits.parse().unwrap(), Rounding::NearestEven, c).unwrap();
+    c.work_used()
 }
 
 // A stored ball in `approx` is what a symbol bound to the written ball is.
@@ -2687,7 +2750,7 @@ fn approx_without_stored_names_costs_what_it_did() {
         "precision",
         "bits: 30; rounding: nearest; abs: 1/1000; rel: 1/1000; guards: 0..16; iterations: 100",
     );
-    const BAD_BITS: (&str, &str) = ("precision", "bits");
+    const BAD_BITS: (&str, &str) = ("precision", "-bit");
     const BAD_SCOPE: (&str, &str) = ("scope", "x: what");
     const TWO: (&str, &str) = ("binding", "x = 2");
     const POLE: (&str, &str) = ("binding", "x = 1/0");
@@ -3162,6 +3225,77 @@ fn nested_assignments_stop_at_max_depth() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Runs `test` on a thread with a stack of 2 MiB.
+fn on_a_small_stack(test: fn()) {
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    thread.spawn(test).unwrap().join().unwrap();
+}
+
+#[test]
+fn stored_functions_stop_at_max_depth() {
+    on_a_small_stack(|| {
+        let limits = || Limits::new().with_max_work(100_000_000);
+        let mut session = Session::new();
+        bind(&mut session, "g", "fexpr", "x");
+        let mut commits = 0;
+        let found = loop {
+            let before = state(&session);
+            let request = at(&session, "fexpr", "sqrt(g + 1)");
+            let outcome = session.define("g", &request, &mut context(limits()));
+            if outcome.committed_context_version().is_some() {
+                commits += 1;
+                continue;
+            }
+            assert_eq!(state(&session), before);
+            break error(outcome);
+        };
+        assert_eq!(exceeded(&found).0, LimitField::Depth, "{found:?}");
+        assert_eq!((commits, found.span()), (63, None));
+        assert_eq!(frames(&found), [("session-set", 0)]);
+
+        // A name is no deeper than any other text in its parentheses.
+        bind(&mut session, "one", "eval", "1");
+        let nested = |open: &str, name: &str, close: &str, count: usize| {
+            format!("{}{name}{}", open.repeat(count), close.repeat(count))
+        };
+        for operation in ["eval", "fexpr", "ineq"] {
+            let relation = if operation == "ineq" { " < x" } else { "" };
+            let mut run = |name: &str, count: usize| {
+                let input = nested("(", name, ")", count) + relation;
+                let request = at(&session, operation, &input);
+                session.execute(&request, &mut context(limits()))
+            };
+            for count in [100, 127] {
+                assert!(run("one", count).result().is_ok(), "{operation} {count}");
+            }
+            let found = error(run("one", 128));
+            assert_eq!(exceeded(&found).0, LimitField::Depth, "{operation}");
+            let written = error(run("1", 128));
+            assert_eq!(format!("{found:?}"), format!("{written:?}"), "{operation}");
+        }
+
+        // The depth of a value adds to that of the calls around its name, each of
+        // which fits with another in its place.
+        let calls = |name: &str, count: usize| nested("sqrt(", name, " + 1)", count);
+        bind(&mut session, "h", "fexpr", &calls("x", 30));
+        for (name, count, fits) in [
+            ("x", 60, true),
+            ("h", 30, true),
+            ("h", 60, false),
+            ("g", 0, true),
+            ("g", 1, false),
+        ] {
+            let request = at(&session, "fexpr", &calls(name, count));
+            let outcome = session.execute(&request, &mut context(limits()));
+            assert_eq!(outcome.result().is_ok(), fits, "{name} {count}");
+            if !fits {
+                let found = error(outcome);
+                assert_eq!(exceeded(&found).0, LimitField::Depth, "{name} {count}");
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -4700,7 +4834,27 @@ struct Representative {
     points: u64,
     /// The least `max_nodes` and `max_storage_bytes` under which it succeeds.
     least: (u64, u64),
+    /// The fault that the call ends with, if it is no success.
+    fault: Option<FaultKind>,
 }
+
+impl Representative {
+    /// Whether `result` is what the call ends with when nothing stops it.
+    fn ends_with(&self, result: &Result<()>) -> bool {
+        let kind = result.as_ref().err().map(Error::kind);
+        kind == self.fault.map(ErrorKind::Fault)
+    }
+}
+
+/// What the calls that end with a value have in common.
+const VALUE: Representative = Representative {
+    id: "",
+    build: Session::new,
+    call: |_, _| Ok(()),
+    points: 0,
+    least: (0, 0),
+    fault: None,
+};
 
 /// A session that binds `a`, `b` and `c` to 1/3, 2 and a division.
 fn three_bindings() -> Session {
@@ -4737,7 +4891,16 @@ fn with_stored_scope(facts: &str) -> Session {
     session
 }
 
-const REPRESENTATIVES: [Representative; 23] = [
+/// A session that binds each name to the value of its request.
+fn with_stored(values: &[(&str, RequestTexts)]) -> Session {
+    let mut session = Session::new();
+    for (name, texts) in values {
+        store(&mut session, name, *texts);
+    }
+    session
+}
+
+const REPRESENTATIVES: [Representative; 37] = [
     Representative {
         id: "B01",
         build: Session::new,
@@ -4747,6 +4910,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 29,
         least: (3, 7),
+        ..VALUE
     },
     Representative {
         id: "B02",
@@ -4761,6 +4925,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 38,
         least: (6, 16),
+        ..VALUE
     },
     Representative {
         id: "B03",
@@ -4771,6 +4936,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 173,
         least: (11, 43),
+        ..VALUE
     },
     Representative {
         id: "B04",
@@ -4786,6 +4952,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 225,
         least: (6, 194),
+        ..VALUE
     },
     Representative {
         id: "B05",
@@ -4793,6 +4960,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("session-clear", "", &[("name", "b")]), c),
         points: 4,
         least: (5, 28),
+        ..VALUE
     },
     Representative {
         id: "B06",
@@ -4800,6 +4968,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("session-clear", "", &[]), c),
         points: 2,
         least: (1, 6),
+        ..VALUE
     },
     Representative {
         id: "B07",
@@ -4811,6 +4980,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("session-get", "", &[("name", "a")]), c),
         points: 5,
         least: (2, 13),
+        ..VALUE
     },
     Representative {
         id: "B08",
@@ -4818,6 +4988,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("session-vars", "", &[]), c),
         points: 20,
         least: (9, 65),
+        ..VALUE
     },
     Representative {
         id: "B09",
@@ -4825,6 +4996,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("eval", "a*b + 1", &[]), c),
         points: 31,
         least: (10, 38),
+        ..VALUE
     },
     Representative {
         id: "B10 get",
@@ -4832,6 +5004,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| session.get("c", 3, c).map(|_| ()),
         points: 3,
         least: (3, 15),
+        ..VALUE
     },
     Representative {
         id: "B10 list_names",
@@ -4839,6 +5012,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| session.list_names(3, c).map(|_| ()),
         points: 3,
         least: (3, 3),
+        ..VALUE
     },
     Representative {
         id: "B10 remove",
@@ -4846,6 +5020,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| session.remove("b", 3, c).map(|_| ()),
         points: 2,
         least: (0, 0),
+        ..VALUE
     },
     Representative {
         id: "B10 clear",
@@ -4853,6 +5028,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| session.clear(3, c).map(|_| ()),
         points: 1,
         least: (0, 0),
+        ..VALUE
     },
     Representative {
         id: "I01",
@@ -4866,6 +5042,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 23,
         least: (3, 12),
+        ..VALUE
     },
     Representative {
         id: "I02",
@@ -4873,6 +5050,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("assume", "x: positive", &[]), c),
         points: 11,
         least: (4, 20),
+        ..VALUE
     },
     Representative {
         id: "I03",
@@ -4880,6 +5058,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("assume", "-", &[("mode", "replace")]), c),
         points: 5,
         least: (4, 20),
+        ..VALUE
     },
     Representative {
         id: "I04",
@@ -4887,6 +5066,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("assume", "S", &[]), c),
         points: 4,
         least: (4, 21),
+        ..VALUE
     },
     Representative {
         id: "I05",
@@ -4894,6 +5074,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("assumptions", "", &[]), c),
         points: 2,
         least: (4, 20),
+        ..VALUE
     },
     Representative {
         id: "I06",
@@ -4904,6 +5085,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 14,
         least: (6, 31),
+        ..VALUE
     },
     Representative {
         id: "I07",
@@ -4919,6 +5101,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 21,
         least: (4, 21),
+        ..VALUE
     },
     Representative {
         id: "I08",
@@ -4930,6 +5113,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         call: |session, c| call(session, ("series-coeff", "T", &[("power", "3")]), c),
         points: 13,
         least: (14, 101),
+        ..VALUE
     },
     Representative {
         id: "I09",
@@ -4939,6 +5123,7 @@ const REPRESENTATIVES: [Representative; 23] = [
         // the value for its symbols, 4 points in its term and 1 in its condition.
         points: 72,
         least: (10, 54),
+        ..VALUE
     },
     Representative {
         id: "I10",
@@ -4949,6 +5134,153 @@ const REPRESENTATIVES: [Representative; 23] = [
         },
         points: 125,
         least: (9, 53),
+        ..VALUE
+    },
+    Representative {
+        id: "I11",
+        build: || with_stored(&[("r", ("roots", "x^2 - 2", &[]))]),
+        call: |session, c| call(session, ("refine", "r", &[("width", "1/4")]), c),
+        points: 147,
+        least: (42, 193),
+        ..VALUE
+    },
+    Representative {
+        id: "I12",
+        build: || with_stored(&[("r", ("roots", "x^2 - 2", &[]))]),
+        call: |session, c| call(session, ("alg-root", "r", &[("index", "1")]), c),
+        points: 901,
+        least: (42, 183),
+        ..VALUE
+    },
+    Representative {
+        id: "I13",
+        build: || with_stored(&[("cr", ("complex-roots", "x^2 + 1", &[]))]),
+        call: |session, c| call(session, ("complex-root", "cr", &[("index", "0")]), c),
+        points: 12,
+        least: (39, 197),
+        ..VALUE
+    },
+    Representative {
+        id: "I14",
+        build: || {
+            with_stored(&[
+                ("s", ("set", "Icc(0, 1)", &[])),
+                ("q", ("ineq", "x > 0", &[])),
+            ])
+        },
+        call: |session, c| call(session, ("set-intersect", "s", &[("right", "q")]), c),
+        points: 17,
+        least: (27, 117),
+        ..VALUE
+    },
+    Representative {
+        id: "I15",
+        build: || with_stored(&[("q", ("ineq", "x > 0", &[]))]),
+        call: |session, c| call(session, ("rel-and", "q", &[("right", "x < 1")]), c),
+        points: 133,
+        least: (24, 108),
+        ..VALUE
+    },
+    Representative {
+        id: "I16",
+        build: || with_stored(&[("f", ("rat-diff", "((x^2 - 1)/(x - 1))^2/2", &[]))]),
+        call: |session, c| call(session, ("at", "f", &[("point", "3")]), c),
+        points: 198,
+        least: (22, 89),
+        ..VALUE
+    },
+    Representative {
+        id: "I17",
+        build: || with_stored(&[("f", ("rat-diff", "((x^2 - 1)/(x - 1))^2/2", &[]))]),
+        call: |session, c| call(session, ("at", "0*f", &[("point", "1")]), c),
+        points: 177,
+        least: (18, 86),
+        fault: Some(FaultKind::OutsideDomain),
+        ..VALUE
+    },
+    Representative {
+        id: "I18",
+        build: || with_stored(&[("a", ("alg", "root(x^2 - 2, 1)", &[]))]),
+        call: |session, c| call(session, ("alg-compare", "a", &[("right", "a")]), c),
+        points: 1798,
+        least: (31, 136),
+        ..VALUE
+    },
+    Representative {
+        id: "I19",
+        build: || with_stored(&[("w", ("complex", "i", &[]))]),
+        call: |session, c| call(session, ("complex-equal", "w", &[("right", "i")]), c),
+        points: 2487,
+        least: (24, 125),
+        ..VALUE
+    },
+    Representative {
+        id: "I20",
+        build: || with_stored(&[("h", ("fexpr", "sin(x)", &[]))]),
+        call: |session, c| call(session, ("f-subs", "h", &[("binding", "x = h")]), c),
+        points: 60,
+        least: (9, 48),
+        ..VALUE
+    },
+    Representative {
+        id: "I21",
+        build: || {
+            with_stored(&[
+                (
+                    "B",
+                    ("ball", "16", &[("real_lower", "1"), ("real_upper", "2")]),
+                ),
+                ("P", ("precision", "53", &[("rounding", "nearest")])),
+            ])
+        },
+        call: |session, c| {
+            call(
+                session,
+                ("approx", "B + 1", &[("precision", "P"), NO_FACTS]),
+                c,
+            )
+        },
+        points: 759,
+        least: (19, 245),
+        ..VALUE
+    },
+    Representative {
+        id: "I22",
+        build: || with_stored(&[("p", ("mpoly", "x + y", &[VARIABLES, LEX]))]),
+        call: |session, c| {
+            call(
+                session,
+                ("mdiv", "p", &[VARIABLES, LEX, ("divisor", "p")]),
+                c,
+            )
+        },
+        points: 161,
+        least: (16, 51),
+        ..VALUE
+    },
+    Representative {
+        id: "I23",
+        build: || {
+            with_stored(&[
+                (
+                    "e",
+                    ("field-element", "a^(-1)", &[("field", "field(x^2 + 1, 1)")]),
+                ),
+                ("K", ("number-field", "x^2 + 1", &[("embedding", "i")])),
+            ])
+        },
+        call: |session, c| call(session, ("field-value", "e", &[("field", "K")]), c),
+        points: 3768,
+        least: (32, 146),
+        ..VALUE
+    },
+    Representative {
+        id: "I24",
+        build: || with_stored(&[("r", ("roots", "x^2 - 2", &[]))]),
+        call: |session, c| call(session, ("simplify", "r", &[]), c),
+        points: 4,
+        least: (42, 183),
+        ..VALUE
     },
 ];
 
@@ -4960,9 +5292,11 @@ fn least_storage(case: &Representative, field: LimitField, limits: fn(u64) -> Li
     loop {
         let before = state(&session);
         let c = &mut context(limits(value));
-        let Err(found) = (case.call)(&mut session, c) else {
+        let result = (case.call)(&mut session, c);
+        if case.ends_with(&result) {
             return value;
-        };
+        }
+        let found = result.unwrap_err();
         let (found_field, _, amount) = exceeded(&found);
         assert_eq!(found_field, field, "{}: {found:?}", case.id);
         assert!(amount.value() > value, "{}: {found:?}", case.id);
@@ -4972,11 +5306,11 @@ fn least_storage(case: &Representative, field: LimitField, limits: fn(u64) -> Li
     }
 }
 
-// Every representative call commits or returns its whole result under exactly
-// the work and the storage that it needs, and fails under one unit less, at a
-// cancellation at each of its charge points and at an expiry at each reading
-// of the clock. Every failure leaves the bindings, the assumptions, the version
-// and the retained storage as they were.
+// Every representative call commits, returns its whole result or ends with its
+// fault under exactly the work and the storage that it needs, and stops under one
+// unit less, at a cancellation at each of its charge points and at an expiry at
+// each reading of the clock. Every failure leaves the bindings, the assumptions,
+// the version and the retained storage as they were.
 #[test]
 fn representative_requests_roll_back() {
     let mut measured = Vec::new();
@@ -4992,14 +5326,16 @@ fn representative_requests_roll_back() {
         let probe = CountingProbe::after(u64::MAX);
         let clock = CountingClock::after(u64::MAX);
         let c = &mut observed(Limits::new(), &probe, &clock);
-        (case.call)(&mut session, c).unwrap();
+        let result = (case.call)(&mut session, c);
+        assert!(case.ends_with(&result), "{id}: {result:?}");
         let (work, points, readings) = (c.work_used(), probe.polls(), clock.readings());
         assert_eq!(c.retained(), Storage::ZERO, "{id}");
         let after = state(&session);
         let succeeds = |limits: Limits| {
             let mut session = fresh_session();
             let c = &mut context(limits);
-            (case.call)(&mut session, c).unwrap_or_else(|found| panic!("{id}: {found:?}"));
+            let result = (case.call)(&mut session, c);
+            assert!(case.ends_with(&result), "{id}: {result:?}");
             assert_eq!(state(&session), after, "{id}");
             assert_eq!(c.retained(), Storage::ZERO, "{id}");
         };
