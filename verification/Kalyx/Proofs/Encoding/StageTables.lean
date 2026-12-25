@@ -7,11 +7,13 @@ import Mathlib.Util.CountHeartbeats
 # Stable value encoding: stage tables and the positions of enumerations
 
 Facts about `Kalyx.Spec.Encoding.Stages` over any type of values:
-* `stackRows`: the rows of a stack of finished trees; and the size of a `zip`;
-* `admits` holds exactly of the lists of `tuples`, which ascend strictly. From admitted
-  positions on, `onward` gives them first, and the ones that follow are again admitted.
-
-What the planned proofs still need belongs here.
+* reading the rows of a tree onto a stack puts the tree on it, and whatever stack rows
+  were read onto, they are those of its trees (`stackRows`), so a tree has one table and a
+  table at most one tree;
+* in the table of a tree, every row but the last is named once, and a `zip` and an `apply`
+  stand right behind their last child;
+* `admits` holds exactly of the lists of `tuples`, which ascend strictly, and what follows
+  positions in `onward` is again admitted.
 -/
 
 namespace Kalyx.Proofs.Encoding.StageTables
@@ -27,9 +29,180 @@ variable {V : Type}
   | [] => []
   | s :: stack => stackRows stack ++ s.rows (rowsOf stack)
 
+public theorem size_pos (s : Stage V) : 1 <= s.size := by
+  cases s with
+  | leaf => exact Nat.le_refl 1
+  | _ => simp only [Stage.size, Stage.subtrees, List.length_append, List.length_cons]; omega
+
 public theorem size_zip (l r : Stage V) (p : Option V) :
     (Stage.zip l r p).size = l.size + r.size + 1 := by
   simp [Stage.size, Stage.subtrees, Nat.add_assoc]
+
+public theorem size_apply (kind : ApplyKind) (s : Stage V) (f : Func V) :
+    (Stage.apply kind s f).size = s.size + 1 := by
+  simp [Stage.size, Stage.subtrees]
+
+public theorem rowsOf_cons (s : Stage V) (stack : List (Stage V)) :
+    rowsOf (s :: stack) = rowsOf stack + s.size := by
+  simp [rowsOf, Nat.add_comm]
+
+public theorem rows_length (s : Stage V) (base : Nat) : (s.rows base).length = s.size := by
+  induction s generalizing base with
+  | leaf => rfl
+  | zip l r p ihl ihr => simp [Stage.rows, ihl, ihr, size_zip, Nat.add_assoc]
+  | apply k s f ih => simp [Stage.rows, ih, size_apply]
+
+/-- Reading the rows of a tree onto the stack that they are made for adds the tree. -/
+private theorem foldlM_rows (s : Stage V) (stack : List (Stage V)) :
+    (s.rows (rowsOf stack)).foldlM pushRow stack = some (s :: stack) := by
+  induction s generalizing stack with
+  | leaf => rfl
+  | zip l r p ihl ihr =>
+    have hl := size_pos l
+    have hr := size_pos r
+    simp only [Stage.rows, List.foldlM_append, ihl, <- rowsOf_cons, Option.bind_eq_bind,
+      Option.bind_some, ihr]
+    simp only [List.foldlM_cons, List.foldlM_nil, pushRow, rowsOf_cons]
+    rw [ite_eq_left (by omega)]
+    rfl
+  | apply k s f ih =>
+    have hs := size_pos s
+    simp only [Stage.rows, List.foldlM_append, ih, Option.bind_eq_bind, Option.bind_some,
+      List.foldlM_cons, List.foldlM_nil, pushRow, rowsOf_cons]
+    rw [ite_eq_left (by omega)]
+    rfl
+
+/-- Reading one row onto a stack adds this row, and leaves a stack that is not empty. -/
+public theorem stackRows_pushRow {stack out : List (Stage V)} {row : StageRow V}
+    (h : pushRow stack row = some out) :
+    Ne out [] /\ stackRows out = stackRows stack ++ [row] := by
+  cases row with
+  | leaf s => cases h; exact ⟨List.cons_ne_nil _ _, rfl⟩
+  | zip l r p =>
+    match stack, h with
+    | [], h => cases h
+    | [_], h => cases h
+    | right :: left :: stack, h =>
+      simp only [pushRow] at h
+      split at h
+      · next hc =>
+        cases h
+        rw [rowsOf_cons right, rowsOf_cons left] at hc
+        have hl : l = rowsOf stack + left.size - 1 := by omega
+        have hr : r = rowsOf stack + left.size + right.size - 1 := by omega
+        refine ⟨List.cons_ne_nil _ _, ?_⟩
+        simp only [stackRows, Stage.rows, rowsOf_cons left, hl, hr, List.append_assoc]
+      · cases h
+  | apply k i f =>
+    match stack, h with
+    | [], h => cases h
+    | s :: stack, h =>
+      simp only [pushRow] at h
+      split at h
+      · next hc =>
+        cases h
+        rw [rowsOf_cons] at hc
+        refine ⟨List.cons_ne_nil _ _, ?_⟩
+        rw [stackRows, stackRows, Stage.rows, List.append_assoc, <- hc, Nat.add_sub_cancel]
+      · cases h
+
+/-- Reading any rows onto a stack adds them. -/
+private theorem stackRows_foldlM {rows : List (StageRow V)} {stack out : List (Stage V)}
+    (h : rows.foldlM pushRow stack = some out) : stackRows out = stackRows stack ++ rows := by
+  induction rows generalizing stack with
+  | nil =>
+    obtain rfl : stack = out := Option.some.inj h
+    exact (List.append_nil _).symm
+  | cons row rows ih =>
+    rw [List.foldlM_cons] at h
+    obtain ⟨mid, hm, h⟩ := Option.bind_eq_some_iff.mp h
+    rw [ih h, (stackRows_pushRow hm).2, List.append_assoc]
+    rfl
+
+/-- The table of a tree reads as this tree. -/
+public theorem stageOfRows_rows (s : Stage V) : stageOfRows (s.rows 0) = some s := by
+  rw [stageOfRows, show (s.rows 0).foldlM pushRow [] = some [s] from foldlM_rows s []]
+
+/-- Only the table of a tree reads as this tree. -/
+public theorem rows_of_stageOfRows {rows : List (StageRow V)} {s : Stage V}
+    (h : stageOfRows rows = some s) : rows = s.rows 0 := by
+  unfold stageOfRows at h
+  split at h
+  · next root hr => cases h; exact (stackRows_foldlM hr).symm
+  · cases h
+
+/-- In the table of a tree, a `zip` stands right behind its right child, and that behind the
+left one. -/
+public theorem rows_zip {s : Stage V} {base i l r : Nat} {p : Option V}
+    (h : (s.rows base)[i]? = some (.zip l r p)) : l < r /\ r + 1 = base + i := by
+  induction s generalizing base i with
+  | leaf s => cases i <;> simp [Stage.rows] at h
+  | zip a b q iha ihb =>
+    have ha := size_pos a
+    have hb := size_pos b
+    rw [Stage.rows, List.append_assoc, List.getElem?_append, rows_length] at h
+    split at h
+    · exact iha h
+    · rw [List.getElem?_append, rows_length] at h
+      split at h
+      · have := ihb h; omega
+      · obtain ⟨hi, he⟩ := List.getElem?_eq_some_iff.mp h
+        rw [List.getElem_singleton] at he
+        simp only [List.length_singleton] at hi
+        cases he
+        omega
+  | apply k s f ih =>
+    rw [Stage.rows, List.getElem?_append] at h
+    split at h
+    · exact ih h
+    · obtain ⟨_, he⟩ := List.getElem?_eq_some_iff.mp h
+      cases (List.getElem_singleton _).symm.trans he
+
+/-- An `apply` stands right behind its source. -/
+public theorem rows_apply {s : Stage V} {base i j : Nat} {k : ApplyKind} {f : Func V}
+    (h : (s.rows base)[i]? = some (.apply k j f)) : j + 1 = base + i := by
+  induction s generalizing base i with
+  | leaf s => cases i <;> simp [Stage.rows] at h
+  | zip a b q iha ihb =>
+    rw [Stage.rows, List.append_assoc, List.getElem?_append, rows_length] at h
+    split at h
+    · exact iha h
+    · rw [List.getElem?_append, rows_length] at h
+      split at h
+      · have := ihb h; omega
+      · obtain ⟨_, he⟩ := List.getElem?_eq_some_iff.mp h
+        cases (List.getElem_singleton _).symm.trans he
+  | apply k s f ih =>
+    have hs := size_pos s
+    rw [Stage.rows, List.getElem?_append, rows_length] at h
+    split at h
+    · exact ih h
+    · obtain ⟨hi, he⟩ := List.getElem?_eq_some_iff.mp h
+      rw [List.getElem_singleton] at he
+      simp only [List.length_singleton] at hi
+      cases he
+      omega
+
+/-- In the table of a tree, every row but the last is named once, and nothing else is. -/
+public theorem countP_names (s : Stage V) (base i : Nat) :
+    (s.rows base).countP (StageRow.names i) =
+      if base <= i /\ i + 1 < base + s.size then 1 else 0 := by
+  induction s generalizing base with
+  | leaf s =>
+    rw [show (Stage.leaf s).size = 1 from rfl, ite_eq_right (by omega)]
+    rfl
+  | zip a b q iha ihb =>
+    have ha := size_pos a
+    have hb := size_pos b
+    rw [Stage.rows, List.countP_append, List.countP_append, iha, ihb, size_zip,
+      List.countP_singleton]
+    simp only [StageRow.names, Bool.or_eq_true, beq_iff_eq]
+    (repeat' split) <;> omega
+  | apply k s f ih =>
+    have hs := size_pos s
+    rw [Stage.rows, List.countP_append, ih, size_apply, List.countP_singleton]
+    simp only [StageRow.names, beq_iff_eq]
+    (repeat' split) <;> omega
 
 /-! ## The positions of an enumeration -/
 
