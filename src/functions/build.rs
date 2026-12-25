@@ -2,7 +2,7 @@
 //! trees and from canonical [`Term`] values.
 //!
 //! Neither builder uses native recursion: both run over explicit heap stacks
-//! and charge every visited node. Assumption scopes are never consulted here.
+//! and charge every visited node. Assumptions are merged here, never consulted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;

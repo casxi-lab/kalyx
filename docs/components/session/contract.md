@@ -431,9 +431,10 @@ These names are not looked up:
   evaluated while they are read, so a name in them fails as it does outside a
   session.
 
-Some operands also take, or only take, a value that no expression has. In a
-session the whole text of such an operand may be the name of a binding, with or
-without ASCII whitespace around it, and the stored value then is the operand:
+Some operands also take, or only take, a stored value as a whole, such as a set,
+which no expression has. In a session the whole text of such an operand may be
+the name of a binding, with or without ASCII whitespace around it, and the
+stored value then is the operand:
 
 | Operand | Kind of the value | A name that has no such value |
 | --- | --- | --- |
@@ -504,15 +505,15 @@ text, or in parentheses, it stands for its terms.
   distinct name of a text that is read as an expression. The numbers of `abs`
   and `rel` and the end points of a ball are such texts, each by itself. The
   walk of the syntax tree charges nothing. Writing a value as an expression
-  charges what building its terms does, and the place of a name charges one
-  unit, as a symbol does; in a function expression the place of a value that is
+  charges what building its terms does, and the place of a name charges the one
+  unit of a syntax node; in a function expression the place of a value that is
   no `function-value` also charges the walk that finds its domain. `approx`
   copies a ball, which checks its storage and charges its nodes and bytes, and
   then walks the values of the names of that text for their symbols. Outside a
-  session nothing is looked up, and in a
-  session without bindings an operand that is read as an expression charges
-  nothing for its names, while one of the rows with "an error" still charges for
-  the name that it is, but for the input of `field-element` and `field-value`.
+  session nothing is looked up, and in a session without bindings an operand
+  that is read as an expression charges nothing for its names, while one of the
+  rows with "an error" still charges for the name that it is, but for the input
+  of `field-element` and `field-value`.
   The payload of a value that is a whole operand by the second table is copied,
   which checks its storage and charges its nodes and bytes; of a relation that
   stands for a set only the solutions are, and of a list of roots that
@@ -600,8 +601,8 @@ against it.
   numbers, so it needs a value for each symbol that it checks a fact of. It
   checks the facts of the effective scope about
   - a symbol that the `scope` of the request states a fact about,
-  - a symbol that the assumptions of a stored function value named in the
-    request state a fact about,
+  - a symbol that the assumptions of a stored function value state a fact about,
+    when the building comes to the name of that value,
   - a name that a `binding` of the request gives a value, and
   - a symbol that is free in the value of `input` or in its domain condition,
     once the names that the session binds have their stored values,
@@ -693,17 +694,18 @@ against it.
   part of a line is written. The copy of `session-get` is charged once: it is
   the one of the row "Reading a value back" under [Complexity](#complexity).
   `session-get` counts its copy with the bindings and the assumptions of the
-  session, as every value of a request. `Session::get` returns the stored value itself, which is shared,
-  and checks its storage alone, so it can read a value that `session-get` cannot
-  under the same limits. A scope, a set, a relation, a number field, an element
-  of one, a precision and a list of complex roots are copied in the same way
-  when their name stands for an operand, and so is the value that `simplify`
-  returns. Of a relation that stands for a set only the solutions are copied,
-  and of a list of roots `complex-root` copies only the root that it selects.
-  `refine`, `alg-root` and `series-coeff` read the stored list or series in
-  place. A scope is also copied when `assumptions` returns the assumptions of
-  the session, when `series-coeff` gives those of a series to its coefficient,
-  and when `assume` keeps one copy for the session and gives one in its answer.
+  session, as every value of a request. `Session::get` returns the stored value
+  itself, which is shared, and checks its storage alone, so it can read a value
+  that `session-get` cannot under the same limits. A scope, a set, a relation, a
+  number field, an element of one, a precision and a list of complex roots are
+  copied in the same way when their name stands for an operand, and so is the
+  value that `simplify` returns, and a ball for each text of `approx` that names
+  it. Of a relation that stands for a set only the solutions are copied, and of
+  a list of roots `complex-root` copies only the root that it selects. `refine`,
+  `alg-root` and `series-coeff` read the stored list or series in place. A scope
+  is also copied when `assumptions` returns the assumptions of the session, when
+  `series-coeff` gives those of a series to its coefficient, and when `assume`
+  keeps one copy for the session and gives one in its answer.
 - **The list of names.** `session-vars` counts its list with the bindings
   and the assumptions of the session: one node and eight bytes for the list, and for each name one
   node, eight bytes and the bytes of the name. The storage of the whole list is
@@ -732,7 +734,8 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also a walk for its free symbols and one substitution, in a function expression one in the term and one in the condition, which is simplified; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also a walk for its free symbols and one substitution, in a function expression one in the term and one in the condition, which is simplified; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
+| The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
@@ -840,7 +843,10 @@ planned:
    that cancels keeps its condition; a name in a branch of an undecided
    `piecewise` puts its condition on that branch alone; an error of building the
    operand at a part of the text that holds a name with a stored value has no
-   span; and random requests are compared with those that write the values out.
+   span; and random requests are compared with those that write the values out. A
+   stored function value brings its assumptions, whose contradictions are at the
+   operand that names it, and a ball stands for one number in each text of
+   `approx`, whatever other symbols the request holds.
 
 ## Extractability
 

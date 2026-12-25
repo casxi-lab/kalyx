@@ -742,10 +742,11 @@ when a bound on the bits of a number in their rounding to the bits of
 The bindings give the symbols their values:
 
 - **When a binding is used.** The expression of a binding is evaluated when the
-  evaluation first needs its name, for `input`, for a fact of `scope` or for a
-  fact of the session. A symbol without a value in a binding that is not used is
-  no error. The errors of the reading, such as that of `x = 1/0`, do not depend
-  on the use.
+  evaluation first needs its name, for `input` or for a fact of `scope`, of the
+  session or of a stored function value. A symbol without a value in a binding
+  that is not used is no error. The errors of the reading, such as that of
+  `x = 1/0`, and the facts that a stored function value in a binding brings do
+  not depend on the use.
 - **Symbols in an expression.** Only a session gives them values, those of the
   names that it binds. Another `binding` of the request does not: `x = y` with
   `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
@@ -759,7 +760,7 @@ The bindings give the symbols their values:
 ### The evaluation of `approx`
 
 An attempt at one working precision checks the facts of `scope`, merged with
-those of the stored function values that the request names and with those facts
+those that the stored function values of the request bring and with those facts
 of the session that
 [the section on `scope`](#the-precision-and-the-scope-of-approx) keeps, in the
 byte order of their names, then the domain condition of `input`, and then
@@ -767,9 +768,10 @@ computes the value. The errors of these steps are at the operand 0 and have no
 span. They include:
 
 - `FaultKind::UnknownSymbol` for a symbol that the attempt reaches and that has
-  no value. A name that the request writes in `scope`, without a `binding`,
-  fails so even when `input` does not hold it, unless its only property is
-  `complex`, which leaves no fact to check.
+  no value. A name that the request writes in `scope`, or that a stored function
+  value brings a fact about, fails so without a `binding` even when `input` does
+  not hold it, unless its only property is `complex`, which leaves no fact to
+  check.
 - `FaultKind::OutsideDomain` for a fact or a domain condition that is false, and
   for an argument outside the domain of a function.
 - `FaultKind::DivisionByZero` for a divisor that is exactly 0 and that no domain
