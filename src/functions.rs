@@ -58,11 +58,11 @@ mod substitute;
 mod tests;
 mod witness;
 
-pub(crate) use build::{NamedValue, Names};
+pub(crate) use build::{NamedValue, Names, build_from_syntax, pairs_in};
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
+pub(crate) use substitute::substitute_operand;
 pub use substitute::substitute_term;
-pub(crate) use substitute::{substitute_operand, with_zero_products};
 pub(crate) use witness::pole_bases;
 
 #[cfg(test)]
@@ -213,19 +213,6 @@ impl FunctionValue {
         context: &mut Context,
     ) -> Result<Self> {
         build::build_from_syntax(source, tree, &mut Names::default(), assumptions, context)
-    }
-
-    /// [`Self::build_from_syntax_tree`] with the values of `names` in the places of
-    /// these names. The assumptions of those that the building comes to join
-    /// `assumptions`.
-    pub(crate) fn build_with_names(
-        source: &str,
-        tree: crate::syntax::SyntaxTree,
-        names: &mut Names<'_>,
-        assumptions: Assumptions,
-        context: &mut Context,
-    ) -> Result<Self> {
-        build::build_from_syntax(source, tree, names, assumptions, context)
     }
 
     /// Builds a function value from an already-constructed canonical value

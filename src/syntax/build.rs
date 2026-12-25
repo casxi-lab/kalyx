@@ -199,11 +199,6 @@ impl SyntaxTerms {
         }
     }
 
-    /// The node at `index`, unless it [is built](SyntaxTerms::is_built).
-    pub(crate) fn node(&self, index: usize) -> Option<&SyntaxNode> {
-        self.nodes.get(index)?.as_ref()
-    }
-
     /// Whether the node at `index` has left the tree: a leaf and a node with a
     /// term [in its place](SyntaxTerms::place) when their turn comes, a
     /// `piecewise` before its condition is built, a literal when it is given out
@@ -211,6 +206,7 @@ impl SyntaxTerms {
     /// operands are built. A failure after that does not put it back. A node
     /// that the building does not come to stays, as in a branch that is not
     /// selected, and so does a literal or a user call at which a term fails.
+    #[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
     pub(crate) fn is_built(&self, index: usize) -> bool {
         matches!(self.nodes.get(index), Some(None))
     }

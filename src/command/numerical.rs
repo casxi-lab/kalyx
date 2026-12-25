@@ -556,10 +556,9 @@ fn parse_approx_binding_rhs(
             parse_complex_ball_literal(name, table, index, rhs, rhs_offset, bits, context)?;
         return Ok(enclosure(complex));
     }
+    let (scope, taken) = (Assumptions::new(), BTreeSet::new());
     let read = FunctionText::read(rhs, context)
-        .and_then(|read| {
-            read.build_numeric(table, Assumptions::new(), Some(&BTreeSet::new()), context)
-        })
+        .and_then(|read| read.build_numeric(table, scope, Some(&taken), context))
         .map_err(|error| error.with_span_offset(rhs_offset));
     let (mut fv, balls, _) = operands::in_operand(read, name, index)?;
     let facts = fv.assumptions().clone();

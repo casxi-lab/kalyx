@@ -11,7 +11,7 @@ use crate::algebra::{
 };
 use crate::coefficient::{CoefficientRing, Rationals};
 use crate::context::StorageCost;
-use crate::functions::{FunctionValue, NamedValue, with_zero_products};
+use crate::functions::{FunctionValue, NamedValue};
 use crate::multivariate::MultivariateRing;
 use crate::number::{Integer, Rational};
 use crate::numerical::{ComplexBall, RoundedReal};
@@ -60,6 +60,7 @@ pub(super) fn named_value<'a>(
         None if is_ball && matches!(takes, Takes::Numeric) => Term::symbol(name, context)?,
         None => term_of(value, takes, context)?,
     };
+    let stored = stored.map(|stored| (stored.condition().clone(), stored.assumptions()));
     Ok(NamedValue { term, stored })
 }
 
@@ -150,18 +151,21 @@ fn check_ring(
     Ok(())
 }
 
-/// The reduced quotient of `value` with a product of 0 for each condition.
+/// The reduced quotient of `value` with a product of 0 for each condition, whose
+/// negative power the constructors keep.
 fn rational_term(value: &RationalFunction, context: &mut Context) -> Result<Term> {
     let ring = PolynomialRing::new(Rationals, value.variable(), context)?;
     let numerator = ring.to_term(value.numerator(), context)?;
     let denominator = ring.to_term(value.denominator(), context)?;
     let inverse = denominator.power(-1, context)?;
     let quotient = Term::product(&[numerator, inverse], context)?;
-    let mut inverses = Vec::with_capacity(value.conditions().len());
+    let zero = Term::number(Rational::from(0_i64), context)?;
+    let mut summands = vec![quotient];
     for condition in value.conditions() {
-        inverses.push(ring.to_term(condition, context)?.power(-1, context)?);
+        let inverse = ring.to_term(condition, context)?.power(-1, context)?;
+        summands.push(Term::product(&[zero.clone(), inverse], context)?);
     }
-    with_zero_products(quotient, &inverses, context)
+    Term::sum(&summands, context)
 }
 
 /// The product of `leading` and the powers of the `factors` in `variable`, each

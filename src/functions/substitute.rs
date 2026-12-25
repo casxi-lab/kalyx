@@ -34,11 +34,16 @@ const SUBS_CHARGE: u64 = 1;
 enum SubstMode<'a> {
     /// Pure `Term` substitution: preserves strict `DivisionByZero` on zero
     /// negative powers and does not accumulate call domain conditions.
-    TermOnly,
+    TermOnly { in_form: bool },
     /// `FunctionValue` substitution: checks registered call domains, maps
     /// negative-power poles to `OutsideDomain`, evaluates `piecewise`
     /// conditions under `target_scope`, and tracks condition definedness.
-    Function { target_scope: &'a Assumptions },
+    /// With `in_form`, for the values of the names in a form, a part that has no
+    /// value then is an error also in a `defined`, as in a written text.
+    Function {
+        target_scope: &'a Assumptions,
+        in_form: bool,
+    },
 }
 
 /// One validated replacement entry in an active binding map.
@@ -163,7 +168,7 @@ pub fn substitute_term(
             "the target of `substitute_term` must be a value",
         ));
     }
-    substitute_operand(term, bindings, context)
+    substitute_operand(term, bindings, false, context)
 }
 
 /// [`substitute_term`] for an operand of a request, which may also be a
@@ -176,10 +181,11 @@ pub fn substitute_term(
 pub(crate) fn substitute_operand(
     term: &Term,
     bindings: &[(String, Term)],
+    in_form: bool,
     context: &mut Context,
 ) -> Result<Term> {
     let mark = context.mark();
-    let result = substitute_operand_inner(term, bindings, context);
+    let result = substitute_operand_inner(term, bindings, in_form, context);
     context.restore(mark);
     result
 }
@@ -187,6 +193,7 @@ pub(crate) fn substitute_operand(
 fn substitute_operand_inner(
     term: &Term,
     bindings: &[(String, Term)],
+    in_form: bool,
     context: &mut Context,
 ) -> Result<Term> {
     context.charge(SUBS_CHARGE)?;
@@ -213,28 +220,9 @@ fn substitute_operand_inner(
         context.check_storage(term.storage(), LimitScope::Value)?;
         return Ok(term.clone());
     }
-    let out = substitute_tree(term, map, SubstMode::TermOnly, false, context)?;
+    let out = substitute_tree(term, map, SubstMode::TermOnly { in_form }, false, context)?;
     context.check_storage(out.term.storage(), LimitScope::Value)?;
     Ok(out.term)
-}
-
-/// `term` plus the product of 0 and each of `values`: the same value, but only
-/// where each of the values is defined, since the constructors keep the bases of
-/// the negative powers of a term that 0 multiplies.
-pub(crate) fn with_zero_products(
-    term: Term,
-    values: &[Term],
-    context: &mut Context,
-) -> Result<Term> {
-    if values.is_empty() {
-        return Ok(term);
-    }
-    let zero = Term::number(Rational::from(0_i64), context)?;
-    let mut summands = vec![term];
-    for value in values {
-        summands.push(Term::product(&[zero.clone(), value.clone()], context)?);
-    }
-    Term::sum(&summands, context)
 }
 
 /// Substitutes `bindings` simultaneously into `value`, converting all
@@ -258,7 +246,7 @@ fn substitute_function_inner(
     bindings: &[(String, FunctionValue)],
     context: &mut Context,
 ) -> Result<FunctionValue> {
-    let (term, condition, scope) = substitute_parts(value, bindings, false, context)?;
+    let (term, condition, scope) = substitute_parts(value, bindings, None, context)?;
     // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
     // `LimitScope::Value` storage.
     FunctionValue::new(term, condition, scope, context)
@@ -270,9 +258,10 @@ fn substitute_function_inner(
 pub(super) fn substitute_parts(
     value: &FunctionValue,
     bindings: &[(String, FunctionValue)],
-    in_defined: bool,
+    form: Option<bool>,
     context: &mut Context,
 ) -> Result<(Term, Term, Assumptions)> {
+    let in_defined = form == Some(true);
     context.charge(SUBS_CHARGE)?;
     let mut map = BTreeMap::new();
     let mut removed = BTreeSet::new();
@@ -326,6 +315,7 @@ pub(super) fn substitute_parts(
 
     let mode = SubstMode::Function {
         target_scope: &target_scope,
+        in_form: form.is_some(),
     };
 
     // Substitute into the value term and into the accumulated domain condition.
@@ -668,7 +658,9 @@ fn visit_node<'a>(
             results,
             context,
         ),
-        TermKind::Condition => visit_condition(node, opaque, in_defined, work, results, context),
+        TermKind::Condition => {
+            visit_condition(node, opaque, in_defined, mode, work, results, context)
+        }
     }
 }
 
@@ -908,7 +900,7 @@ fn wrap_formal_node(
         Term::substitute(node, &pairs, context)?
     };
     let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
+        SubstMode::TermOnly { .. } => Term::truth(true, context)?,
         SubstMode::Function { .. } => {
             if in_defined {
                 Term::truth(!any_false, context)?
@@ -927,6 +919,7 @@ fn visit_condition<'a>(
     node: &'a Term,
     opaque: bool,
     in_defined: bool,
+    mode: SubstMode<'_>,
     work: &mut Vec<SubstStep<'a>>,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
@@ -980,11 +973,12 @@ fn visit_condition<'a>(
             if children.len() != 1 {
                 return Err(domain::internal("defined condition does not have 1 child"));
             }
+            let (SubstMode::TermOnly { in_form } | SubstMode::Function { in_form, .. }) = mode;
             work.push(SubstStep::FinishDefined);
             work.push(SubstStep::Visit {
                 node: &children[0],
                 opaque: true,
-                in_defined: true,
+                in_defined: !in_form,
             });
             Ok(())
         }
@@ -1052,7 +1046,7 @@ fn finish_power(
                 && matches!(error.kind(), ErrorKind::Fault(FaultKind::DivisionByZero)) =>
         {
             match mode {
-                SubstMode::TermOnly => Err(error),
+                SubstMode::TermOnly { .. } => Err(error),
                 SubstMode::Function { .. } => {
                     if in_defined {
                         let false_cond = Term::truth(false, context)?;
@@ -1210,7 +1204,7 @@ fn piecewise_after_cond<'a>(
             "missing piecewise condition on substitution stack",
         ));
     };
-    if let SubstMode::Function { target_scope } = mode {
+    if let SubstMode::Function { target_scope, .. } = mode {
         cond_res.term = refine::simplify_condition_only(&cond_res.term, target_scope, context)?;
     }
     match domain::is_truth(&cond_res.term) {
@@ -1257,7 +1251,7 @@ fn finish_piecewise_both(
     let then_res = pop_one(results)?;
     let cond_res = pop_one(results)?;
     let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
+        SubstMode::TermOnly { .. } => Term::truth(true, context)?,
         SubstMode::Function { .. } => domain::combine_piecewise_condition(
             &cond_res.condition,
             &cond_res.term,
@@ -1289,7 +1283,7 @@ fn finish_derivative(
     let expr_res = pop_one(results)?;
     let term = Term::derivative(&expr_res.term, variable, &order_res.term, context)?;
     let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
+        SubstMode::TermOnly { .. } => Term::truth(true, context)?,
         SubstMode::Function { .. } => {
             if in_defined {
                 let any_false = domain::is_truth(&order_res.condition) == Some(false)
@@ -1329,7 +1323,7 @@ fn finish_substitute(
     }
     let term = Term::substitute(&target_res.term, &inner_pairs, context)?;
     let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
+        SubstMode::TermOnly { .. } => Term::truth(true, context)?,
         SubstMode::Function { .. } => {
             if in_defined {
                 let any_false = domain::is_truth(&target_res.condition) == Some(false)

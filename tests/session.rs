@@ -3118,6 +3118,11 @@ fn random_forms_keep_the_poles_of_a_name_at_its_places() {
         "substitute(_, v = 2)",
         "derivative(substitute(_, v = 2), t, 0)",
         "piecewise(x > 0, derivative(_, v, 0), 1)",
+        // The variable captures the symbol of the values, and the form cancels.
+        "0*derivative(_, x, 1) + x",
+        "derivative(_, x, 1)^0",
+        "derivative(_, x, 1) - derivative(_, x, 1)",
+        "x*(0*substitute(derivative(_, x, 1), v = 2))",
     ];
     for (seed, form) in (0x5EED_0000_0000_1100..).zip(forms) {
         let random = &mut Sequence::new(seed);
@@ -3155,6 +3160,100 @@ fn random_forms_keep_the_poles_of_a_name_at_its_places() {
         }
         assert!(same > 295 && errors > 0, "{form}: {same}, {errors}");
     }
+}
+
+/// Whether `outcome` is the point `number`, or `None` for a fault.
+fn is_number(outcome: &Outcome, number: &str) -> Option<bool> {
+    match outcome.result() {
+        Ok(_) => Some(columns(outcome)[1].starts_with(&format!("[{number}, {number}]"))),
+        Err(error) => {
+            assert!(matches!(error.kind(), ErrorKind::Fault(_)), "{error:?}");
+            None
+        }
+    }
+}
+
+// The parts are those that a number for `N` can leave without a value, and `defined`
+// can hide that. A form then has the value that the text has with the branches
+// taken, where a part has a value or none for itself, or it fails as the text does.
+#[test]
+fn a_form_with_a_number_for_a_name_has_its_value_or_fails() {
+    let mut session = Session::new();
+    let numbers = [("n", "0"), ("o", "1")];
+    for (name, number) in numbers {
+        let request = at(&session, "simplify", number);
+        commit(&mut session, name, &request);
+    }
+    let version = session.version();
+    let parts = [
+        "1/N",
+        "log(N)",
+        "1/log(N)",
+        "1/(N - 1)",
+        "t/N",
+        "0*N + t",
+        "N^0 + t",
+        "piecewise(t != 2, 1/N, 5)",
+        "piecewise(t > 2, N, 1/(N - 1))",
+    ];
+    type Holds = fn(bool, i64) -> bool;
+    let conditions: [(&str, Holds); 6] = [
+        ("defined(_)", |part, _| part),
+        ("not(defined(_))", |part, _| !part),
+        ("or(defined(_), t > 2)", |part, t| part || t > 2),
+        ("and(defined(_), t > 2)", |part, t| part && t > 2),
+        ("defined(piecewise(t != 2, _, 5))", |part, t| part || t == 2),
+        ("not(defined(piecewise(t > 2, 5, _)))", |part, t| {
+            !part && t <= 2
+        }),
+    ];
+    let forms = [
+        "derivative(_, v, 0)",
+        "derivative(derivative(_, v, 0), u, 0)",
+        "piecewise(t > 0, derivative(_, v, 0), 9)",
+    ];
+    let request = |input: &str, t: i64| {
+        Request::new("approx", "", input)
+            .with_operand("precision", "24")
+            .with_operand("scope", "-")
+            .with_operand("binding", &format!("t = {t}"))
+    };
+    let (mut values, mut errors) = (0, 0);
+    for ((name, number), part) in numbers
+        .iter()
+        .flat_map(|name| parts.map(|part| (*name, part)))
+    {
+        for t in 1..=3 {
+            let taken = part
+                .replace('N', number)
+                .replace("t != 2", &(t != 2).to_string());
+            let taken = request(&taken.replace("t > 2", &(t > 2).to_string()), t);
+            let taken = kalyx::execute(&taken, &mut context(wide()));
+            for ((condition, holds), form) in conditions.iter().flat_map(|c| forms.map(|f| (c, f)))
+            {
+                let input = form.replace('_', &format!("piecewise({condition}, 3, 4)"));
+                let input = input.replace('_', part);
+                let named = request(&input.replace('N', name), t).with_context_version(version);
+                let outcome = session.execute(&named, &mut context(wide()));
+                let number_of = if holds(is_number(&taken, "0").is_some(), t) {
+                    "3"
+                } else {
+                    "4"
+                };
+                if let Some(is_right) = is_number(&outcome, number_of) {
+                    assert!(is_right, "{input} with {name} at {t}: {outcome:?}");
+                    values += 1;
+                } else {
+                    let written = request(&input.replace('N', &format!("({number})")), t);
+                    let written = kalyx::execute(&written, &mut context(wide()));
+                    assert!(written.result().is_err(), "{input} with {name} at {t}");
+                    errors += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(values + errors, 972);
+    assert!(values > 300 && errors > 300, "{values}, {errors}");
 }
 
 // ---------------------------------------------------------------------------

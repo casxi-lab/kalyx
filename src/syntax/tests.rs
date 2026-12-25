@@ -1013,10 +1013,9 @@ fn an_error_in_the_place_of_a_node_is_reported_when_its_turn_comes() {
             let (index, _) = names.into_iter().find(|(_, name)| *name == "f").unwrap();
             let mut terms = SyntaxTerms::new(tree);
             terms.place(index, Err(error(span))).unwrap();
-            assert!(terms.node(index).is_some());
+            assert!(!terms.is_built(index));
             let found = terms.term(source, root, c);
             assert_eq!(terms.is_built(index), reached, "{source}");
-            assert_eq!(terms.node(index).is_none(), reached, "{source}");
             if reached {
                 let found = found.unwrap_err();
                 assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::Unsupported));

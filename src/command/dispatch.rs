@@ -1419,10 +1419,8 @@ fn f_subs(
     }
     // The assumptions of a stored value on a right side are merged once more in
     // `substitute`, which does not say at which operand they contradict the scope.
-    if bindings
-        .iter()
-        .any(|(_, right)| !right.assumptions().is_empty())
-    {
+    let mut rights = bindings.iter().map(|(_, right)| right.assumptions());
+    if rights.any(|facts| !facts.is_empty()) {
         let replaced = bindings.iter().map(|(name, _)| name.clone()).collect();
         let kept = value.assumptions().without(&replaced, context);
         let mut kept = operands::in_operand(kept, name, 0)?;
