@@ -357,8 +357,8 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   The role `scope` of `approx` and of `assumptions` is `scope_input` and takes
   `-` for the empty scope as well. In a session, the names in an expression or
   a condition stand for the values that are bound to them, and the whole text of
-  a role with `input`, `condition_input`, `set_input`, `field_input`,
-  `scope_input` or `precision` may be the
+  a role with `condition_input`, `set_input`, `field_input`, `scope_input` or
+  `precision` may be the
   [name of a stored value](../session/contract.md#bound-names-in-operands) of a
   kind that the operation takes there.
 - `requires_session()` is `true` exactly for the

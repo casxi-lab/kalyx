@@ -365,15 +365,14 @@ An operand that is an expression, a condition or a function expression is read
 to its end as a syntax tree. Then each name in it that the session binds stands
 for its stored value at the place where it is written, all at the same time, and
 only then is the operand built. So its value, its domain condition and the kind
-of its error are those of the text with the stored values written out, except
-where the list below says otherwise of `defined`, of the first operand of
-`derivative` and `substitute`, and of limits; the text of the result may differ.
-This happens at step 7, one operand after the other,
-for every operation of the dispatch table, inside `session-set` as well. For the
-input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and
-`approx`, step 7 only reads the text: its names get their values at step 8, when
-the function value is built, after the other operands are read and the scope is
-merged with the assumptions of the session.
+of its error are those of the text with the stored values written out, except as
+the rest of this section states; the text of the result may differ. This happens
+at step 7, one operand after the other, for every operation of the dispatch
+table, inside `session-set` as well. For the input of `fexpr`, `f-refine`,
+`f-ask`, `f-diff`, `f-series`, `f-subs` and `approx`, step 7 only reads the
+text: its names get their values at step 8, when the function value is built,
+after the other operands are read and the scope is merged with the assumptions
+of the session.
 
 - A symbol of a stored value is not looked up again: after `a` is bound to
   `x + 1` and `x` to `2`, `a + x` is `x + 3`.
@@ -387,29 +386,61 @@ merged with the assumptions of the session.
   `FaultKind::OutsideDomain`. In a branch of a `piecewise` that is not decided,
   the condition is one of that branch alone. A branch that is not selected and a
   part that `or(true, ...)` or `and(false, ...)` absorbs leave none.
+- **Function values and values of other kinds.** A `function-value` enters with
+  its condition beside its term, since in general no text says both. A value of
+  another kind enters as the text that writes it, with its poles in its negative
+  powers, and the rules of
+  [these poles](../terms/contract.md#negative-exponents-and-witnesses) hold as
+  for a written text. They are weaker around a `piecewise`: a pole in a branch
+  can count for the whole expression, and one beside the `piecewise` can get
+  lost when a branch holds it too. So the two kinds can differ there. With `f`
+  as above and `g` bound to the function value of `x + 1 + 0/(x - 1)`, `f-subs`
+  of `0*piecewise(x > 0, 0, g)` at `x = 1` is `0`, and with `f` in the place of
+  `g` it fails with `FaultKind::OutsideDomain`, as the text written out does. A
+  condition that does not hold fails with `FaultKind::OutsideDomain`, also where
+  the text written out fails with `FaultKind::DivisionByZero`.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds
   and its term is defined. For `k` bound to the function value of `0*log(x)`,
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where
-  `x` is not 0, while `defined(0*log(x))` is true everywhere.
-- **Exponents.** A name in an exponent or an order stands for its value when
-  that is a number: after `k` is bound to `2`, `x^k` is `x^2`. The first operand
-  of `derivative` and `substitute` is the exception, since it is built before
-  the values enter: `derivative(x^k, x, 1)` fails with
-  `FaultKind::NonIntegerExponent`.
+  `x` is not 0, while `defined(0*log(x))` is true everywhere. In a larger
+  operand of `defined` the condition of a stored function value counts in the
+  same way, in the branch of its name. A function that is written beside it, or
+  that the term of another value has, counts only while the term still has it:
+  for this `k`, `defined(0*log(y) + k)` is true where `x` is not 0, whatever `y`
+  is.
+- **Exponents.** A name in an exponent, in an order or in the index of a `root`
+  or a `croot` stands for its value when that is a number: after `k` is bound to
+  `2`, `x^k` is `x^2`. The first operand of `derivative` and `substitute` is the
+  exception, since it is built before the values enter: `derivative(x^k, x, 1)`
+  fails with `FaultKind::NonIntegerExponent`, and a name as the index of a root
+  there with `FaultKind::OutsideDomain`.
 - **`derivative` and `substitute`.** The first operand of these two is built
   with its names, and the values enter the result, so neither captures a symbol
-  of a stored value. The condition of a name that cancels there is one of the
-  whole call. In a function expression a value that puts a pole there fails with
-  `FaultKind::OutsideDomain`, as in `f-subs`, and not with
-  `FaultKind::DivisionByZero`.
+  of a stored value.
+  - In a function expression they enter as in
+    [`f-subs`](../functions/contract.md#fex-r13), which keeps the condition of
+    every value. The condition of a name in that operand is one of the whole
+    call, together with the poles of its value: in whatever branch the name is
+    written, also in a `defined`, and also where it cancels or is absorbed. The
+    call can therefore fail with `FaultKind::OutsideDomain` at a point where the
+    written text has a value: after `k` is bound to the function value of
+    `x + 0/(x + 1)`, `approx` of `derivative(piecewise(x > 0, k, 1), y, 0)`
+    fails at `x = -1`. It fails so, and not with `FaultKind::DivisionByZero`,
+    also where a value puts a pole there.
+  - In every other operand the poles of a value stay at the places of its name,
+    as in the written text, also where the name cancels. A symbol of its own
+    brings them there, the name with one `_` or more after it. The result shows
+    it where the call captures a symbol of the value: after `y` is bound to
+    `1/(x - 1)`, `simplify` of `derivative(0*y, x, 1)` is
+    `substitute(derivative(0*y_^(-1), x, 1), y_ = -1 + x)`.
 
 These kinds can stand in an expression:
 
 | Operand | Kinds of the value of a name |
 | --- | --- |
 | every expression and condition | `term`, `real-algebraic`, `complex-algebraic`, `rational-function`, `partial-fractions`, `factorization` and `squarefree` |
-| the input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx`, and a `binding` of the last two | these, and `function-value`, `multivariate-polynomial` and `field-element`, by its embedding |
-| the input and a `binding` of `approx` | these, and `real-ball`, `complex-ball`, and `rounded-real`, by its exact rational value |
+| the input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx`, and an expression in a `binding` of the last two | these, and `function-value`, `multivariate-polynomial` and `field-element`, by its embedding |
+| the input of `approx` and an expression in a `binding` of it, but not an end point of a ball | these, and `real-ball`, `complex-ball`, and `rounded-real`, by its exact rational value |
 | the input of `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs` and `mdiff`, the `divisor` of `mdiv`, the `right` of `mgcd` and a `binding` of `msubs` | those of every expression, and `multivariate-polynomial` and `multivariate-factorization` |
 
 A ball stands for one number that it encloses. All places of its name in one
@@ -499,10 +530,10 @@ text, or in parentheses, it stands for its terms.
   join them, once the function value that names them is built: those of a
   `binding` with a contradiction at its index and those of `input` with one at
   the index 0. `approx` takes those of the bindings first, and `f-subs` those of
-  `input`, from which it then drops the facts about the symbols that it replaces.
-  Two stored values in one `binding` that contradict each other fail when that
-  operand is read, so before the scope is merged. Each contradiction is
-  `FaultKind::ContradictoryAssumptions` without a span. `approx` checks all
+  `input`, from which it then drops the facts about the symbols that it
+  replaces. Two stored values in one `binding` that contradict each other fail
+  when that operand is read, so before the scope is merged. Each contradiction
+  is `FaultKind::ContradictoryAssumptions` without a span. `approx` checks all
   facts of a stored value, like those that the request writes: a fact about a
   symbol is checked against the number that a `binding` gives it.
 - **Charges.** Looking up a name charges its bytes and one unit, once for each
@@ -512,22 +543,24 @@ text, or in parentheses, it stands for its terms.
   charges what building its terms does, and the place of a name charges the one
   unit of a syntax node; in a function expression the place of a value that is
   no `function-value` also charges the walk that finds its domain. `approx`
-  copies a ball, which checks its storage and charges its nodes and bytes, and
-  then walks the values of the names of that text for their symbols. Outside a
-  session nothing is looked up, and in a session without bindings an operand
-  that is read as an expression charges nothing for its names, while one of the
-  rows with "an error" still charges for the name that it is, but for the input
-  of `field-element` and `field-value`.
-  The payload of a value that is a whole operand by the second table is copied,
-  which checks its storage and charges its nodes and bytes; of a relation that
-  stands for a set only the solutions are, and of a list of roots that
-  `complex-root` reads only the root that it selects. `refine`, `alg-root` and
-  `series-coeff` read the stored list or series in place, but for the
-  assumptions of a series, which the coefficient takes and which are copied in
-  the same way. The input of `series-coeff` charges the bytes of its text
-  without the whitespace around it and one unit even when it is no name.
-  `approx` charges the whole text of its `precision` and of its `scope` and one
-  unit before it looks at it, so for a name it makes both charges.
+  copies a ball, which checks its storage and charges its nodes and bytes, makes
+  a complex ball of a real one, and then walks the values of the names of that
+  text for their symbols and makes a symbol for each ball. Outside a session
+  nothing is looked up, and in a session without bindings an operand that is
+  read as an expression charges nothing for its names, while one of the rows
+  with "an error" still charges for the name that it is, but for the input of
+  `field-element` and `field-value`. The payload of a value that is a whole
+  operand by the second table is copied, which checks its storage and charges
+  its nodes and bytes. `simplify` charges one unit more, and shares a list
+  instead of copying it. Of a relation that stands for a set only the solutions
+  are, and of a list of roots that `complex-root` reads only the root that it
+  selects. `refine`, `alg-root` and `series-coeff` read the stored list or
+  series in place, but for the assumptions of a series, which the coefficient
+  takes and which are copied in the same way. The input of `series-coeff`
+  charges the bytes of its text without the whitespace around it and one unit
+  even when it is no name. `approx` charges the whole text of its `precision`
+  and of its `scope` and one unit before it looks at it, so for a name it makes
+  both charges.
 - **No facts.** `-`, with or without ASCII whitespace around it, is a scope
   without facts in the input of `assume` and in the `scope` of `assumptions` and
   of `approx`. The first two charge 2 units for it, the price of a name of one
@@ -738,7 +771,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also a walk for its free symbols and one substitution, in a function expression one in the term and one in the condition, which is simplified; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also, for each of these names, the product of its value and 0 and a walk of it for the poles, and one substitution, in a function expression one in the term and one in the condition, which is simplified; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
@@ -846,11 +879,14 @@ planned:
    written out, for expressions, conditions and function expressions, with the
    exceptions that the section states. A name that cancels keeps its condition;
    a name in a branch of an undecided `piecewise` puts its condition on that
-   branch alone; an error of building the operand at a part of the text that
-   holds a name with a stored value has no span; and random requests are compared with those that write the values out. A
-   stored function value brings its assumptions, whose contradictions are at the
-   operand that names it, and a ball stands for one number in each text of
-   `approx`, whatever other symbols the request holds.
+   branch alone, but for the first operand of `derivative` and `substitute` in a
+   function expression; there a name that cancels at one place and stays at
+   another keeps its poles; an error of building the operand at a part of the
+   text that holds a name with a stored value has no span; and random requests
+   are compared with those that write the values out. A stored function value
+   brings its assumptions, whose contradictions are at the operand that names
+   it, and a ball stands for one number in each text of `approx`, whatever other
+   symbols the request holds.
 
 ## Extractability
 
