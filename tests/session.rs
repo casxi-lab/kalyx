@@ -2631,7 +2631,7 @@ impl Names {
                     _ => panic!("a value is made without an error"),
                 };
                 let stored = Stored {
-                    sample: *sample,
+                    sample,
                     facts,
                     shown,
                 };

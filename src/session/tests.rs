@@ -2775,7 +2775,8 @@ fn approx_without_stored_names_costs_what_it_did() {
     let mut others = with_values();
     store_ball(&mut others, "C", &["1", "2", "3", "4"]);
     // The work of each request, and what the lookups of its names cost.
-    let cases: [(&str, &[(&str, &str)], u64, u64); 12] = [
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], u64, u64);
+    let cases: [Case; 12] = [
         ("sqrt(2)", &[("precision", "30"), NO_FACTS], 1875, 0),
         ("x + 1/3", &[BITS, ("scope", "x: positive"), TWO], 731, 2),
         (
@@ -5214,7 +5215,6 @@ const REPRESENTATIVES: [Representative; 37] = [
         points: 177,
         least: (18, 86),
         fault: Some(FaultKind::OutsideDomain),
-        ..VALUE
     },
     Representative {
         id: "I18",
