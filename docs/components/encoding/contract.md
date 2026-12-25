@@ -27,18 +27,19 @@ specified in
 **Status.** Implemented, inside the crate only (`src/encoding.rs` and
 `src/encoding/`): the carrier primitives, the version byte, the tag dispatch,
 the five shared enum code tables, the framing of the three stored classes, the
-content digest, and all 49 value kinds that the [value-kind
-registry](../value/contract.md#value-kind-registry-table) holds so far. These are 43
+content digest, and all 50 value kinds that the [value-kind
+registry](../value/contract.md#value-kind-registry-table) holds so far. These are the 44
 kinds of the [first part](#formal-specification-partition): `number` (`0x17`),
 `binary64` (`0x4C`), the four [numerical values](#numerical-values-0x40-to-0x43) (`0x40`
-to `0x43`), [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`), and
-the 36 kinds of [terms, algebra, roots and
+to `0x43`), [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`),
+[`assumption-scope`](#assumption-scopes-0x4f) (`0x4F`), and the 36 kinds of [terms,
+algebra, roots and
 sets](#payload-layouts-of-terms-algebra-roots-and-sets) (`0x00` to `0x16`, `0x18` to
 `0x24`); and the six kinds of the second part: the [strings and
 containers](#strings-and-containers-0x44-to-0x48) (`0x44` to `0x48`) and
 [`iterator`](#composite-iterators-user-functions-and-programs) (`0x49`) with the stages
-`0x00` to `0x04` and `0x07`. The other four kinds of this release, `0x4A`, `0x4B`,
-`0x4D` and `0x4F`, are not registered yet, and the code does not have the stages `0x05`
+`0x00` to `0x04` and `0x07`. The other three kinds of this release, `0x4A`, `0x4B`
+and `0x4D`, are not registered yet, and the code does not have the stages `0x05`
 and `0x06`, which apply a user function: until they are implemented, decoding rejects
 these tags like any unassigned one, with `FaultKind::InvalidEncoding`. No public entry
 point calls these functions yet. The internal SHA-256 wrapper (`src/digest.rs`, exposing
@@ -2039,8 +2040,7 @@ added here with their code. For the kinds that the code covers:
 
 The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 1](#formal-specification-partition) correspond to the functions of `src/encoding.rs` and
-`src/encoding/`; the code covers 43 of the 44 kinds of part 1, all but
-`assumption-scope`:
+`src/encoding/`; the code covers all 44 kinds of part 1:
 
 | Specification | Rust | Notes |
 | --- | --- | --- |
@@ -2064,7 +2064,7 @@ The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 | `Evidence`, `Completeness`, `Guarantee`, `encodeMathState`, `decodeMathStateByte`, `encodeTruth`, `decodeTruthByte`, `encodeEvidence`, `decodeEvidenceByte`, `encodeCompleteness`, `decodeCompletenessByte`, `encodeGuarantee`, `decodeGuaranteeByte`, `readEnumByte` | `math_state_code`, `math_state_from_code`, and the pairs `truth_*`, `evidence_*`, `completeness_*` and `guarantee_*` | The completeness is that of a `relation`. |
 | `allMathStates`, `allTruths`, `allEvidences`, `allCompletenesses`, `allGuarantees`, `NumericMethod.all`, `StoredKind.all`, `ReservedSlot.all`, `StructuredKind.all` | none; the tables of the tests, and `RESERVED_SLOTS` for the slots | The lists over which the specification states its tables. |
 | `StoredKind.byte`, `StoredKind.ofByte` | `StoredClass::code`, `stored_class_from_code` | |
-| `ReservedSlot.ofTag?`, `ReservedSlot.tag`, `isPart1DataTag`, `TopTagClass`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind`, `RESERVED_SLOTS` | `0x4F` (`assumption-scope`) is a tag of the specification that the Rust registry does not hold until the session-scoped assumptions, planned for release 0.3, register it; until then it is unassigned, `FaultKind::InvalidEncoding`. |
+| `ReservedSlot.ofTag?`, `ReservedSlot.tag`, `isPart1DataTag`, `TopTagClass`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind`, `RESERVED_SLOTS` | The registry holds the 44 kinds of part 1. |
 | `EncodingPart`, `encodingPartOf`, `kindsInPart` | `covered_kind` | The code has the kinds of the parts 1 and 2 that the registry holds. The tags of the other kinds are unassigned. |
 | `AlgFlavor`, `AlgFlavor.valueKind`, `AlgFlavor.tag`, `AlgFlavor.ofTag?`, `StructuredKind`, `StructuredKind.valueKind`, `StructuredKind.tag`, `StructuredKind.ofTag?`, `Part1Value.kind`, `Part1Value.tag` | `LeafKind`, `StructuredKind`, `AnswerKind` and the shapes of `src/encoding/terms.rs`; `KindDescriptor` | The Rust `StructuredKind` has the kinds whose fields are terms, and `AnswerKind` those of the [results of the algebra](#fields-of-the-kinds). |
 | `Part1Value.checkClassFits`, `Part1Value.checkFields`, `Part1Value.classFits`, `ErasedPoly.classFits`, `ErasedPoly.checkClassFits`, `Part1Value.FitsBody`, `checkAlgMinPolyFits`, `algMinPolyFitsBool` | `admitted_payload`, `checked_payload`, `checked_number`, `write_payload`, `write_leaf`, `write_answer`; in decoding `Reader::natural`, `Term::number`, `read_payload`, `read_leaf`, `read_fields` and `read_relation` | Both sides check the bits and the depth. A `number` has depth 1, so it needs `max_depth` $\ge 1$; a `binary64` has depth 0. For the kinds of the payload layouts and the numerical values both sides run the same functions. For a `polynomial`, `check_polynomial` compares its fields in the order in which `read_polynomial` reads them. `checked_payload` leaves the depth and the cost of a kind without a length to its caller. Apart from [isolating the roots](#order-of-checks-and-charges) of a real irrational `complex-algebraic`, the code can name another limit than the specification when it encodes, always with `ResourceLimit`, in these cases. It reads the fields of a whole `real-algebraic` or `complex-algebraic` again as decoding does, so it compares the count of the lower coefficients with `max_nodes` before the coefficients; the specification does not compare this count, and neither does the code for such a number inside another value. For the two algebraic constants the code compares the degree before the count, as on the wire, and the specification the count first: with `max_input_bytes` 1 and `max_exponent` 2 the real root of $x^3 - x - 1$ fails with `Exponent` in the code and with `InputBytes` in the specification. An algebraic number that is a rational other than 0 is negated before it is written, so its bits are compared before the degree 1, and inside a `real-set`, a `relation` or a `complex-roots` also before the fields in front of it and before the length, the nodes and the bytes of the whole payload: with `max_input_bytes` 5 and `max_integer_bits` 1 the set of 1/2 alone fails with `IntegerBits` in the code and with `InputBytes` in the specification. The counts of a `polynomial` and of an `assumption-scope` are compared with the nodes that are left only when they are decoded; for encoding they show in the nodes of the value. |
@@ -2078,7 +2078,7 @@ The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 | `decodeErasedPoly`, `decodePolyTail`, `decodePolyTerms`, `decodeModCoeff`, `decodeNfCoeff`, `degreeAbove`, `checkSortedTerms` | `read_polynomial`, `read_ring`, `WirePolynomial::read_pairs`, `WirePolynomial::read_coefficient`, `check_ascending_degree` | The cost is compared after the header, after each term and after the name of a variable that no term has charged. |
 | `AlgMinPoly`, `AlgNumber`, `NfCoeff` | `NumberField` and `RootIdentity`; `RealAlgebraic` and `ComplexAlgebraic`; `FieldElement` | |
 | `encodeAlgMinPoly`, `decodeAlgMinPoly`, `decodeNfTerms`, `encodeEmbedding`, `decodeEmbedding`, `readAlgebraic` | `write_monic`, `write_terms`, `write_embedding`, `read_field`, `read_terms` | Shared by `polynomial`, `number-field` and `field-element`; the algebraic numbers use the first two, `read_terms` and `read_identity`. |
-| `propertyMasks`, `PropertyMask`, `PropertyMask.ofByte`, `encodeScopeEntries`, `identAbove`, `decodeScopeEntries`, `readScope`, `scopeCost` | `Assumptions::mask_basis`, `write_scope_entries`, `check_ascending_name`, `read_scope_entries` | Only for the scope of a `query` and of the other kinds that carry one; `assumption-scope` itself is not in the code yet. |
+| `propertyMasks`, `PropertyMask`, `PropertyMask.ofByte`, `encodeScopeEntries`, `identAbove`, `decodeScopeEntries`, `readScope`, `scopeCost` | `Assumptions::mask_basis`, `write_scope`, `write_scope_entries`, `check_ascending_name`, `read_scope` | For an `assumption-scope`, and for the scope of a `query` and of the other kinds that carry one. The cost of an `assumption-scope` is compared when all its entries have been read. |
 | `PayloadKind`, `RevalItem`, `Part1Value.revalItem`, `Isolation`, `IsolatingBox` | `ReadPayload`, `PlainFields`, `AnswerFields`, `RelationFields`, `RootIdentity`; the endpoints that `RealAlgebraic` and `ComplexAlgebraic` hold | The payloads that the specification leaves opaque have fields in Rust. Isolating data is never written. |
 | `Reval.accept` | `rebuild`, `PlainFields::validate`, `is_acceptable` and the constructors that `join_structured` calls; `AnswerFields::join`, `join_relation` and `is_consistent` | The [parameter](#parameter-for-the-parts-outside-the-specification) has no part in `number` and `binary64`. |
 | `Reval.cost`, `Reval.depth`, `Part1Value.depth` | `TermPart::cost`, `TermPart::levels`, `PayloadReader`; `FieldReader::add` | Sums of the node formulas of the terms, and of the [costs of the other fields](#cost-of-the-algebra-roots-and-sets), while the payload is read. They equal `Value::storage`, less any isolating data, and the depth of the value. |
@@ -2111,7 +2111,7 @@ the value model.
 | --- | --- | --- |
 | `DataValue`, `Stage`, `LeafStage`, `StageRow`, `EnumKind`, `Forecast` | `Value` with `Tree`, `Stage`, `OpenRow`, `EnumerationKind`, `IteratorForecast` | The variants of functions, programs, streams and of `apply` have no counterpart yet. |
 | `Measure`, `DataValue.fold`, `foldList`, `foldFields`, `foldEntries`, `foldSources`, `foldLeaf`, `foldPending`, `foldStage`, `LeafStage.map`, `LeafStage.held`, `Stage.held`, `Stage.subtrees`, `Stage.size` | `Walk` of `src/encoding/pieces.rs`; `NestedReader` and `StageTable` | The walk of the encoder and the stack of the decoder replace the recursion. |
-| `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | `isDataTag` holds for `0x4A`, `0x4B`, `0x4D` and `0x4F` too. The registry does not hold these kinds yet, so their tags are unassigned under all limits, also when the input is longer than `max_input_bytes`. |
+| `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | `isDataTag` holds for `0x4A`, `0x4B` and `0x4D` too. The registry does not hold these kinds yet, so their tags are unassigned under all limits, also when the input is longer than `max_input_bytes`. |
 | `DataValue.encodeBody`, `encodeParts`, `encodeRow`, `encodeLeaf`, `Stage.rows` | `list_pieces`, `write_pieces`, `RowTable` | The walk lists the pieces of the encoding, and the number of the rows is filled in when the table ends. |
 | `encodeMapKey`, `decodeMapKey`, `MapKey.ltDec`, `Ident.ltDec`, `readEntries` | `write_key`, `read_key_after`, `read_name_after`, `check_ascending` | |
 | `encodeText`, `decodeText` | `Writer::text`, `Reader::text` | |
@@ -2172,16 +2172,16 @@ The unit tests in `src/encoding/tests.rs` and `src/encoding/boundary_tests.rs` c
 what is implemented: the byte examples of
 `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives, `number`,
 `binary64` and stored values; one test per rejected spelling; the five shared code
-tables and those of the numerical fields; one value of each of the 44 kinds other than
+tables and those of the numerical fields; one value of each of the 45 kinds other than
 the collections, each with a round trip; and, for a `number` of 4,000 bits and the
 `binary64` value $-0.0$, the exact limits and one less, cancellation at every charge, a
 passed deadline, the state after a failure, and 256 fixed-seed random values with
 mutated encodings.
 
 `src/encoding/term_tests.rs` covers the kinds of the payload layouts, the numerical
-values and `polynomial`: for each of these 41 kinds two orders of construction with
-one encoding and a round trip. For the terms, the algebraic numbers and the results
-made of terms it has every example and every rejected input of
+values, `polynomial` and `assumption-scope`: for each of these 42 kinds two orders of
+construction with one encoding and a round trip. For the terms, the algebraic numbers and
+the results made of terms it has every example and every rejected input of
 [their layouts](#payload-layouts-of-terms-algebra-roots-and-sets), and
 one test per condition that is checked last. `src/encoding/numeric_tests.rs`,
 `src/encoding/polynomial_tests.rs` and `src/encoding/answer_tests.rs` do the same for
@@ -2195,7 +2195,7 @@ shape, of a sum of the largest depth, of a real and a complex root, of a series,
 polynomial of three terms over $\mathbb{Q}(\sqrt 2)$, of a complex enclosure, of an
 element of a number field, of a list of complex roots, of a factorization in two
 variables and of a relation; the storage cost that the encoder, the decoder and the
-value model share for each of the 43 kinds of part 1, also for polynomials that are 0 or
+value model share for each of the 44 kinds of part 1, also for polynomials that are 0 or
 constant and for results without a part; the [laws of
 `Reval`](#parameter-for-the-parts-outside-the-specification); inputs with a term that is
 not canonical under every amount of work; decoding while a frame is open; and 256
@@ -2204,7 +2204,7 @@ fixed-seed random values of these kinds with mutated encodings.
 `src/encoding/collection_tests.rs` covers the strings, the containers and the iterators:
 bytes, costs and depths of examples of
 `verification/Kalyx/SpecTests/Encoding/CollectionTests.lean`; rejected keys, tags,
-states and tables; each of the 43 kinds of part 1 inside a list and inside a stage, with
+states and tables; each of the 44 kinds of part 1 inside a list and inside a stage, with
 its cost and its depth; for every kind with a length a payload that no value has inside
 a list, with what may follow it; the limit that is reported when a part exceeds two of
 them; the states of all products of one to three sources with one to four elements each
