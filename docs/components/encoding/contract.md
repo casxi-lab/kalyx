@@ -2529,7 +2529,8 @@ error-kind monotonicity.
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
 | The kinds `user-function` (`0x4A`), `program` (`0x4B`), `random-stream` (`0x4D`) and `assumption-scope` (`0x4F`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. |
 | The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like the four kinds: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
-| Public entries for content digests, stored values and the cache key, and the commands `encode-value`, `decode-value` and `value-digest` | 0.3 | The functions for digests and stored values are implemented inside the crate. The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) names the entries `value_digest` and `compute_cache_key` and the commands; the entries for stored values have no public names yet. |
+| Public entries for content digests and the cache key (`value_digest`, `compute_cache_key`), and the commands `encode-value`, `decode-value` and `value-digest` | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states them. The function for digests is implemented inside the crate. |
+| Public entries for stored values | none assigned | The functions that write and read them are implemented inside the crate. |
 
 ## Current deviations
 

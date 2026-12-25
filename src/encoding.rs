@@ -201,7 +201,10 @@ pub fn encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>> {
 /// As [`encode_value`].
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "awaits the library entry for stored values")
+    expect(
+        dead_code,
+        reason = "no public entry writes or reads stored values yet"
+    )
 )]
 pub(crate) fn encode_stored(
     class: StoredClass,
@@ -489,7 +492,10 @@ pub(crate) fn decode_value_with_digest(
 /// the value; and the errors of `verifier`.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "awaits the library entry for stored values")
+    expect(
+        dead_code,
+        reason = "no public entry writes or reads stored values yet"
+    )
 )]
 pub(crate) fn decode_stored<V: ResultVerifier>(
     bytes: &[u8],
