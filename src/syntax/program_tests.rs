@@ -2410,7 +2410,7 @@ fn the_number_of_operands_decides_whether_a_command_is_read() {
 
 /// The names of the operations of the command entry that a program may not
 /// run, and those planned for release 0.3 that it may not run either.
-const NOT_OPEN: [&str; 84] = [
+const NOT_OPEN: [&str; 85] = [
     "session-set",
     "session-get",
     "session-clear",
@@ -2485,6 +2485,7 @@ const NOT_OPEN: [&str; 84] = [
     "col-specialized",
     "assume",
     "assumptions",
+    "series-coeff",
     "fn",
     "call",
     "rand-stream",
@@ -2503,7 +2504,7 @@ fn a_command_that_a_program_may_not_run_is_unsupported() {
     let mut names = NOT_OPEN.to_vec();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 84);
+    assert_eq!(names.len(), 85);
     let mut messages = BTreeSet::new();
     for name in NOT_OPEN {
         let source = format!("{{ run {name}(x) }}");

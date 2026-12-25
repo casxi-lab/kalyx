@@ -38,7 +38,8 @@
 //! - `fexpr` builds a [`FunctionValue`] from the input and optional `scope`
 //!   operand as [`Answer::FunctionValue`];
 //! - `simplify` canonicalizes the input in the term core without removing
-//!   negative-exponent witnesses;
+//!   negative-exponent witnesses, and in a session also returns a stored value
+//!   that the input names, such as a list of roots;
 //! - `factor` computes the complete factorization of the input polynomial over
 //!   $\mathbb{Q}[x]$ as [`Answer::Factorization`];
 //! - `apart` computes the partial fraction decomposition of the input

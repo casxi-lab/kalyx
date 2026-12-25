@@ -238,6 +238,9 @@ fn the_dispatch_table_holds_all_seventy_six_operations() {
             "session-get" => "the `Answer` of the bound value",
             "session-vars" => "`Answer::List`",
             "assume" | "assumptions" => "`Answer::AssumptionScope`",
+            "simplify" => {
+                "`Answer::Term`; in a session, for an input that is the name of a stored value, also the `Answer` of that value"
+            }
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 {
@@ -1996,8 +1999,9 @@ fn other_readers(sources: &[(String, String)]) -> Vec<&str> {
         .collect()
 }
 
-// Every operand is read in `src/command/operands.rs`, which replaces the
-// names that a session binds, so no operation can read an operand past them.
+// Every operand is read in `src/command/operands.rs`, which gives the names
+// that a session binds their values, so no operation can read an operand past
+// them.
 #[test]
 fn operands_are_read_in_one_place() {
     let sources = entry_sources();

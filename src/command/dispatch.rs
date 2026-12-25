@@ -12,13 +12,16 @@ use std::collections::BTreeSet;
 
 use crate::algebra;
 use crate::assumptions::{Assumptions, Property};
-use crate::coefficient::Rationals;
+use crate::coefficient::{NumberField, Rationals, require_same_parent};
 use crate::functions::substitute_term;
 use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::real_roots::{self, ComplexAlgebraic, RealAlgebraic, RealRoots};
-use crate::real_sets::{self, RealRelation};
+use crate::real_roots::{
+    self, ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots,
+};
+use crate::real_sets::{self, RealRelation, RealSet};
 use crate::term::Term;
+use crate::value::Value;
 use crate::{
     CauseFrame, Context, Error, ErrorKind, Evidence, FaultKind, LimitField, Result, Settled, Span,
     Truth,
@@ -26,7 +29,9 @@ use crate::{
 
 use super::bindings::{parse_function_binding, parse_term_binding};
 use super::metadata::{RoleMeta, RolePresence};
+use super::operands::stored::{self, RoleTerms};
 use super::operands::{self, Entry, FunctionText, Signature, Table};
+use super::values::{answer_of, copied};
 use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
 
 /// An operation of the command entry.
@@ -936,8 +941,8 @@ fn count_roots(
     let ring = ring(&request.variable, context)?;
     let operands = operands::read(name, table, request, context)?;
     let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
-    let lower = read_optional_number(name, table, &operands, 0)?;
-    let upper = read_optional_number(name, table, &operands, 1)?;
+    let lower = read_optional_number(name, table, &operands.roles, 0)?;
+    let upper = read_optional_number(name, table, &operands.roles, 1)?;
     let count = operands::in_operand(
         real_roots::count_real_roots(&polynomial, lower.as_ref(), upper.as_ref(), context),
         name,
@@ -946,24 +951,22 @@ fn count_roots(
     Ok(Settled::Value(Answer::RootCount(count)))
 }
 
-/// `refine`: isolates real roots in $\mathbb{Q}[x]$ and narrows all open
-/// intervals to at most `width`.
+/// `refine`: isolates real roots in $\mathbb{Q}[x]$, or takes a stored list of
+/// them, and narrows all open intervals to at most `width`.
 fn refine(
     name: &'static str,
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    let ring = ring(&request.variable, context)?;
-    let operands = operands::read(name, table, request, context)?;
-    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
-    let width = read_required_number(name, table, &operands, 0)?;
-    let isolated: RealRoots = operands::in_operand(
-        real_roots::isolate_real_roots(&ring, &polynomial, context),
-        name,
-        0,
-    )?;
-    let refined = operands::in_operand(isolated.refine(&width, context), name, 0)?;
+    let (ring, input, roles) = read_roots::<RealRoots>(name, table, request, context)?;
+    let width = read_required_number(name, table, &roles, 0)?;
+    let refined = match input {
+        Input::Stored(roots) => roots.refine(&width, context),
+        Input::Written(polynomial) => real_roots::isolate_real_roots(&ring, &polynomial, context)
+            .and_then(|roots| roots.refine(&width, context)),
+    };
+    let refined = operands::in_operand(refined, name, 0)?;
     Ok(Settled::Value(Answer::Roots(refined)))
 }
 
@@ -984,15 +987,34 @@ fn fexpr(
 }
 
 /// `simplify`: canonicalizes the input in the term core without removing
-/// negative-exponent witnesses; the variable of the request is not read.
+/// negative-exponent witnesses, or returns the stored value that it names; the
+/// variable of the request is not read.
 fn simplify(
     name: &'static str,
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    let term = operands::read(name, table, request, context)?.input;
-    Ok(Settled::Value(Answer::Term(term)))
+    operands::start(name, table, request, context)?;
+    let text = request.input.as_str();
+    let stored = stored::stored_if(table, text, returned_whole, context);
+    let answer = match operands::in_operand(stored, name, 0)? {
+        Some(value) => value
+            .clone_checked(context)
+            .and_then(|value| answer_of(value, context)),
+        None => operands::read_term(table, text, context).map(Answer::Term),
+    };
+    Ok(Settled::Value(operands::in_operand(answer, name, 0)?))
+}
+
+/// `value`, when `simplify` returns a value of its kind as it is; `None` for a
+/// kind whose values it reads as the terms that stand for them.
+fn returned_whole(value: &Value) -> Option<&Value> {
+    let is_read = matches!(
+        value.kind_name(),
+        "term" | "rational-function" | "factorization" | "squarefree"
+    );
+    (!is_read).then_some(value)
 }
 
 /// `factor`: complete univariate polynomial factorization in $\mathbb{Q}[x]$.
@@ -1205,30 +1227,28 @@ fn alg(
 }
 
 /// `alg-root`: selects the 0-based ascending distinct real root `index` of the
-/// input polynomial in `request.variable`.
+/// input polynomial in `request.variable`, or of a stored list of real roots.
 fn alg_root(
     name: &'static str,
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    let ring = ring(&request.variable, context)?;
-    let operands = operands::read(name, table, request, context)?;
-    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
+    let (ring, input, roles) = read_roots::<RealRoots>(name, table, request, context)?;
     let index = read_required_algebraic_integer(
         name,
         table,
-        &operands,
+        &roles,
         0,
         false,
         "alg-root index must be a nonnegative integer",
         context,
     )?;
-    let value = operands::in_operand(
-        RealAlgebraic::from_root(&polynomial, index, context),
-        name,
-        0,
-    )?;
+    let value = match input {
+        Input::Stored(roots) => roots.number(&ring, index, context),
+        Input::Written(polynomial) => RealAlgebraic::from_root(&polynomial, index, context),
+    };
+    let value = operands::in_operand(value, name, 0)?;
     Ok(Settled::Value(Answer::RealAlgebraic(value)))
 }
 
@@ -1249,7 +1269,7 @@ fn radical(
     let degree = read_required_algebraic_integer(
         name,
         table,
-        &operands,
+        &operands.roles,
         0,
         true,
         "radical degree must be a positive integer",
@@ -1480,48 +1500,64 @@ fn complex(
 }
 
 /// `complex-roots`: isolates all distinct complex roots of the input
-/// polynomial in `request.variable` with exact multiplicities.
+/// polynomial in `request.variable` with exact multiplicities, or returns the
+/// stored list of them that the input names.
 fn complex_roots(
     name: &'static str,
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
-    let isolated = operands::in_operand(
-        real_roots::isolate_complex_roots(&ring, &polynomial, context),
-        name,
-        0,
-    )?;
+    let (ring, input, _) = read_roots::<ComplexRoots>(name, table, request, context)?;
+    let isolated = match input {
+        Input::Stored(roots) => copied(roots, roots.storage(), context),
+        Input::Written(polynomial) => {
+            real_roots::isolate_complex_roots(&ring, &polynomial, context)
+        }
+    };
+    let isolated = operands::in_operand(isolated, name, 0)?;
     Ok(Settled::Value(Answer::ComplexRoots(isolated)))
 }
 
 /// `complex-root`: selects the 0-based `(Re, Im)` ascending distinct complex
-/// root `index` of the input polynomial in `request.variable`.
+/// root `index` of the input polynomial in `request.variable`, or of a stored
+/// list of complex roots.
 fn complex_root(
     name: &'static str,
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    let ring = ring(&request.variable, context)?;
-    let operands = operands::read(name, table, request, context)?;
-    let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
+    let (_, input, roles) = read_roots::<ComplexRoots>(name, table, request, context)?;
     let index = read_required_algebraic_integer(
         name,
         table,
-        &operands,
+        &roles,
         0,
         false,
         "complex-root index must be a nonnegative integer",
         context,
     )?;
-    let value = operands::in_operand(
-        ComplexAlgebraic::from_root(&polynomial, index, context),
-        name,
-        0,
-    )?;
+    let value = match input {
+        Input::Stored(roots) => root_of(roots, index, context),
+        Input::Written(polynomial) => ComplexAlgebraic::from_root(&polynomial, index, context),
+    };
+    let value = operands::in_operand(value, name, 0)?;
     Ok(Settled::Value(Answer::ComplexAlgebraic(value)))
+}
+
+/// A copy of the root `index` of `roots`, counted from 0 in their order;
+/// `Fault(OutsideDomain)` when there is none.
+fn root_of(roots: &ComplexRoots, index: u64, context: &mut Context) -> Result<ComplexAlgebraic> {
+    let position = usize::try_from(index).ok();
+    match position.and_then(|position| roots.roots().get(position)) {
+        Some(root) => copied(root.value(), root.value().storage(), context),
+        None => Err(Error::new(
+            FaultKind::OutsideDomain,
+            None,
+            "complex root index is out of range for the polynomial",
+        )),
+    }
 }
 
 /// `conjugate`: returns the complex conjugate of a closed complex algebraic
@@ -1569,7 +1605,7 @@ fn principal_root(
     let degree = read_required_algebraic_integer(
         name,
         table,
-        &operands,
+        &operands.roles,
         0,
         true,
         "principal-root degree must be a positive integer",
@@ -1760,7 +1796,7 @@ fn interval(
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let set = operands::in_operand(operands::read_set(&request.input, context), name, 0)?;
+    let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     if set.intervals().len() > 1 {
         return Err(operands::at_operand(
             Error::new(
@@ -1784,7 +1820,7 @@ fn set(
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let set = operands::in_operand(operands::read_set(&request.input, context), name, 0)?;
+    let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     Ok(Settled::Value(Answer::RealSet(set)))
 }
 
@@ -1836,7 +1872,7 @@ fn set_complement(
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let set = operands::in_operand(operands::read_set(&request.input, context), name, 0)?;
+    let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     let complement = operands::in_operand(set.complement(context), name, 0)?;
     Ok(Settled::Value(Answer::RealSet(complement)))
 }
@@ -1866,7 +1902,7 @@ fn contains(
             "missing required point operand for contains",
         ));
     };
-    let set = operands::in_operand(operands::read_set(&request.input, context), name, 0)?;
+    let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     let point_term = operands::read_entry(name, table, *point_entry, context)?;
     let point = operands::in_operand(
         real_roots::evaluate_algebraic_term(&point_term, context),
@@ -2039,13 +2075,14 @@ fn field_value(
 /// Shared operand reading and reduction helper for `field-element` and
 /// `field-value`: checks total input bytes, parses `input` (`input`) and
 /// required `field` (`field_input`) in signature order, and reduces `input` in
-/// the field via [`real_roots::FieldElement::from_term`].
+/// the field via [`FieldElement::from_term`]. Each of the two may name a stored
+/// value instead, and a stored element must belong to the field.
 fn read_field_element_operands(
     name: &'static str,
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<(real_roots::FieldElement, u64)> {
+) -> Result<(FieldElement, u64)> {
     operands::start(name, table, request, context)?;
     let Some(role_entries) = table.roles.first() else {
         return Err(Error::new(
@@ -2061,22 +2098,36 @@ fn read_field_element_operands(
             "missing required field operand",
         ));
     };
-    let expr_term = operands::in_operand(
-        operands::read_unbound_term(&request.input, context),
-        name,
-        0,
-    )?;
+    let text = request.input.as_str();
+    let stored = stored::stored_element(table, text, context);
+    let input = match operands::in_operand(stored, name, 0)? {
+        Some(element) => Input::Stored(element),
+        None => {
+            let term = operands::read_unbound_term(text, context);
+            Input::Written(operands::in_operand(term, name, 0)?)
+        }
+    };
     let field = operands::in_operand(
-        operands::read_field(field_entry.text, context),
+        read_field(table, field_entry.text, context),
         name,
         field_entry.index,
     )?;
-    let element = operands::in_operand(
-        real_roots::FieldElement::from_term(field, &expr_term, context),
-        name,
-        0,
-    )?;
-    Ok((element, field_entry.index))
+    let element = match input {
+        Input::Stored(element) => {
+            require_same_parent(element.field(), &field, context).map(|()| element)
+        }
+        Input::Written(term) => FieldElement::from_term(field, &term, context),
+    };
+    Ok((operands::in_operand(element, name, 0)?, field_entry.index))
+}
+
+/// The number field that `text` names in the session of `table`, or that it
+/// writes.
+fn read_field(table: &Table<'_>, text: &str, context: &mut Context) -> Result<NumberField> {
+    match stored::stored_copy(table, text, context)? {
+        Some(field) => Ok(field),
+        None => operands::read_field(text, context),
+    }
 }
 
 /// Reads the required `right` operand entry from a binary table.
@@ -2106,6 +2157,14 @@ fn required_right_entry<'a>(table: &Table<'a>, operation: &'static str) -> Resul
     Ok(*entry)
 }
 
+/// The real set that `text` names in the session of `table`, or that it writes.
+fn read_set(table: &Table<'_>, text: &str, context: &mut Context) -> Result<RealSet> {
+    match stored::stored_set(table, text, context)? {
+        Some(set) => Ok(set),
+        None => operands::read_set(text, context),
+    }
+}
+
 /// Reads `input` and the required `right` operand as canonical [`RealSet`]s.
 fn read_binary_real_sets(
     name: &'static str,
@@ -2115,9 +2174,9 @@ fn read_binary_real_sets(
 ) -> Result<(crate::real_sets::RealSet, crate::real_sets::RealSet)> {
     operands::start(name, table, request, context)?;
     let right_entry = required_right_entry(table, name)?;
-    let left = operands::in_operand(operands::read_set(&request.input, context), name, 0)?;
+    let left = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     let right = operands::in_operand(
-        operands::read_set(right_entry.text, context),
+        read_set(table, right_entry.text, context),
         name,
         right_entry.index,
     )?;
@@ -2144,13 +2203,17 @@ fn eval_nested_ineq(
     }
 }
 
-/// Parses and solves a single univariate real condition for [`eval_nested_ineq`].
+/// Parses and solves a single univariate real condition for [`eval_nested_ineq`],
+/// or takes the stored relation that the text names.
 fn run_ineq_step(
     table: &Table<'_>,
     text: &str,
     variable: &str,
     context: &mut Context,
 ) -> Result<RealRelation> {
+    if let Some(relation) = stored::stored_relation(table, text, variable, context)? {
+        return Ok(relation);
+    }
     let condition = operands::read_condition(table, text, context)?;
     real_sets::solve_condition(&condition, variable, context)
 }
@@ -2197,15 +2260,13 @@ fn extract_rational_point(
 fn read_required_algebraic_integer(
     name: &'static str,
     table: &Table<'_>,
-    operands: &operands::Operands,
+    roles: &[Vec<Term>],
     role_index: usize,
     require_positive: bool,
     message: &'static str,
     context: &mut Context,
 ) -> Result<u64> {
-    let (Some(entries), Some(terms)) =
-        (table.roles.get(role_index), operands.roles.get(role_index))
-    else {
+    let (Some(entries), Some(terms)) = (table.roles.get(role_index), roles.get(role_index)) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
@@ -2545,12 +2606,10 @@ fn parse_property_operand(
 fn read_optional_number(
     name: &'static str,
     table: &Table<'_>,
-    operands: &operands::Operands,
+    roles: &[Vec<Term>],
     role_index: usize,
 ) -> Result<Option<Rational>> {
-    let (Some(entries), Some(terms)) =
-        (table.roles.get(role_index), operands.roles.get(role_index))
-    else {
+    let (Some(entries), Some(terms)) = (table.roles.get(role_index), roles.get(role_index)) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
@@ -2574,12 +2633,10 @@ fn read_optional_number(
 fn read_required_number(
     name: &'static str,
     table: &Table<'_>,
-    operands: &operands::Operands,
+    roles: &[Vec<Term>],
     role_index: usize,
 ) -> Result<Rational> {
-    let (Some(entries), Some(terms)) =
-        (table.roles.get(role_index), operands.roles.get(role_index))
-    else {
+    let (Some(entries), Some(terms)) = (table.roles.get(role_index), roles.get(role_index)) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
@@ -2627,6 +2684,39 @@ fn read_unary_polynomial(
     let term = operands::read(name, table, request, context)?.input;
     let polynomial = operands::in_operand(ring.expand(&term, context), name, 0)?;
     Ok((ring, polynomial))
+}
+
+/// An input that is either the value that a session binds to its whole text or
+/// what the text writes.
+enum Input<S, W> {
+    /// What the stored value gives.
+    Stored(S),
+    /// What the text gives.
+    Written(W),
+}
+
+/// Validates the request variable, then reads `input`, as the name of a stored
+/// list of roots of the type `T` or as an expression, and the terms of the
+/// roles. The list is read in place, and the polynomial is expanded once all
+/// operands are read.
+fn read_roots<'a, T: 'static>(
+    name: &'static str,
+    table: &Table<'a>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<(PolynomialRing, Input<&'a T, Polynomial>, RoleTerms)> {
+    let ring = ring(&request.variable, context)?;
+    operands::start(name, table, request, context)?;
+    let text = request.input.as_str();
+    let stored = stored::stored_if(table, text, Value::downcast_atom::<T>, context);
+    if let Some(roots) = operands::in_operand(stored, name, 0)? {
+        let roles = stored::read_roles(name, table, context)?;
+        return Ok((ring, Input::Stored(roots), roles));
+    }
+    let term = operands::in_operand(operands::read_term(table, text, context), name, 0)?;
+    let roles = stored::read_roles(name, table, context)?;
+    let polynomial = operands::in_operand(ring.expand(&term, context), name, 0)?;
+    Ok((ring, Input::Written(polynomial), roles))
 }
 
 /// Validates the request variable, reads `input` and the single required role

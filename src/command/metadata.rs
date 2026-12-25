@@ -109,8 +109,10 @@ impl RoleMeta {
     /// - `assume_mode`: `merge` or `replace`.
     ///
     /// The role `scope` of `approx` and of `assumptions` is read with
-    /// `scope_input` and takes `-` for the empty scope as well. In a session,
-    /// every `scope` also takes the name of a stored scope.
+    /// `scope_input` and takes `-` for the empty scope as well. In a session, the
+    /// name of a stored value of the right kind can stand for a whole text that
+    /// is read with `condition_input`, `field_input`, `precision`,
+    /// `scope_input` or `set_input`.
     #[must_use]
     pub fn start_symbol(&self) -> &'static str {
         self.start_symbol

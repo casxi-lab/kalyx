@@ -384,6 +384,52 @@ impl RealRoots {
         Ok(result)
     }
 
+    /// The canonical number of the root `index`, counted from 0 in ascending
+    /// order. Its defining polynomial is factored in `ring`, a ring of
+    /// polynomials over $\mathbb{Q}$ in any one variable.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(OutsideDomain)` when the list has no such root, and otherwise as
+    /// [`refine`](RealRoots::refine).
+    pub(crate) fn number(
+        &self,
+        ring: &PolynomialRing<Rationals>,
+        index: u64,
+        context: &mut Context,
+    ) -> Result<RealAlgebraic> {
+        let mark = context.mark();
+        let result = self.number_inner(ring, index, context);
+        context.restore(mark);
+        result
+    }
+
+    fn number_inner(
+        &self,
+        ring: &PolynomialRing<Rationals>,
+        index: u64,
+        context: &mut Context,
+    ) -> Result<RealAlgebraic> {
+        let position = usize::try_from(index).ok();
+        let Some(chosen) = position.and_then(|position| self.roots.get(position)) else {
+            return Err(Error::new(
+                FaultKind::OutsideDomain,
+                None,
+                "real root index is out of range for the polynomial",
+            ));
+        };
+        if let Some(q) = chosen.rational() {
+            return RealAlgebraic::from_rational(q, context);
+        }
+        let Some(def_poly) = chosen.defining_polynomial() else {
+            return Err(internal(
+                "open isolated root is missing defining polynomial",
+            ));
+        };
+        let (lower, upper) = chosen.interval();
+        algebraic::canonicalize_from_poly_and_interval(ring, def_poly, lower, upper, context)
+    }
+
     /// Formats the isolated root list as a single-line printable ASCII string
     /// in [`variable`](RealRoots::variable):
     ///

@@ -301,13 +301,17 @@ The dispatch table holds 76 operations, and its
   `session-clear`, `assume` and `assumptions` read only roles that a request
   may leave out. The other 25 operations read no role, so every entry of their
   table is an unknown role.
-- 15 operations return only terms, written as `value` lines. `session-set`
-  returns the value of the operation that it runs, and `session-get` the bound
-  value, each a term or a value of another kind. The other 59 return values of
-  other kinds, written as `answer` lines. The value of a request that commits,
-  of whatever kind, is written as a `committed` line instead. `factor`, `apart`
-  and `approx` may also return a state, written as a `state` line, and so may
-  `session-set` when it runs one of them.
+- 14 operations return only terms, written as `value` lines, and so does
+  `simplify` outside a session. In a session, `simplify` returns a term or, for
+  an input that is the
+  [name of a stored value](../session/contract.md#bound-names-in-operands), a
+  value of another kind. `session-set` returns the value of the operation that
+  it runs, and `session-get` the bound value, each a term or a value of another
+  kind. The other 59 return values of other kinds, written as `answer` lines.
+  The value of a request that commits, of whatever kind, is written as a
+  `committed` line instead. `factor`, `apart` and `approx` may also return a
+  state, written as a `state` line, and so may `session-set` when it runs one of
+  them.
 - `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
   enter a nested category of [the fallback line](#the-fallback-line), and so
   does `session-set` when it runs one of them.
@@ -800,7 +804,7 @@ message of an unknown operation are those of the table.
 | `count-roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles `lower` and `upper`, optional (defaulting to unbounded), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::RootCount` | `v0.2.0` |
 | `refine` | [real root isolation](../real-roots/contract.md#command-interface) | role `width`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
 | `fexpr` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
-| `simplify` | [function values](../functions/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
+| `simplify` | [function values](../functions/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::Term`; in a session, for an input that is the name of a stored value, also the `Answer` of that value | `v0.2.0` |
 | `factor` | [rational univariate algebra](../algebra/contract.md#alg-r08) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Factorization` | `v0.2.0` |
 | `apart` | [rational univariate algebra](../algebra/contract.md#alg-r10) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::PartialFractions` | `v0.2.0` |
 | `f-refine` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
