@@ -3,7 +3,7 @@
 //! of the earlier implementation that kalyx has a counterpart of, written
 //! anew for its public interface. After them come the requests of
 //! `tests/fixtures/stored_names_regression.tsv`, and random sessions against a
-//! model of their assumptions.
+//! model of their assumptions and one of their stored names.
 //!
 //! A test that kalyx answers in another way than the earlier implementation
 //! says so where it does: a session checks no binding that a request does not
@@ -31,7 +31,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use kalyx::algebra::RationalFunction;
-use kalyx::command::{Answer, serialize};
+use kalyx::command::{Answer, Operand, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::session::Session;
 use kalyx::syntax::parse_scope;
@@ -1737,6 +1737,1078 @@ fn every_scope_of_two_names_reads_back() {
         let assumed = run(&mut second, "assume", &shown, replace);
         assert_eq!(assumed, shown, "{written}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Stored names against the same requests with the values written out
+
+/// A value that the random sessions bind to their names.
+struct Sample {
+    kind: &'static str,
+    /// The request that makes it: the operation, the variable, the input and
+    /// the operand table, whose entries a `|` separates.
+    made_by: [&'static str; 4],
+    /// The text that stands for the value inside an expression. For a relation
+    /// it is the set of the solutions, and empty when that is not known; for a
+    /// ball it is the right side of a binding of `approx`.
+    inside: &'static str,
+    /// The text that stands for the value as a whole operand. For a series it is
+    /// the coefficient of the third power, and empty when that is not known; for
+    /// a ball it is the ball of the value plus one.
+    whole: &'static str,
+}
+
+const fn sample(
+    kind: &'static str,
+    made_by: [&'static str; 4],
+    inside: &'static str,
+    whole: &'static str,
+) -> Sample {
+    Sample {
+        kind,
+        made_by,
+        inside,
+        whole,
+    }
+}
+
+const LEX: &str = "variables=x, y|monomial_order=lex";
+const GRLEX: &str = "variables=x, y|monomial_order=grlex";
+
+/// A rational function is written as its reduced quotient and one term
+/// `0/(...)` for each of its conditions, which keeps the excluded points. The
+/// first two values are those that the variable `x` of the requests may get.
+#[rustfmt::skip]
+static SAMPLES: [Sample; 53] = [
+    sample("term", ["eval", "", "7/2", ""], "(7/2)", ""),
+    sample("term", ["simplify", "", "x + 1", ""], "(x + 1)", ""),
+    sample("term", ["simplify", "", "1/(x - 1)", ""], "(1/(x - 1))", ""),
+    sample("roots", ["roots", "x", "x^2 - 2", ""], "", "x^2 - 2"),
+    sample("roots", ["roots", "t", "(t - 1)^2*(t + 2)", ""], "", "(x - 1)^2*(x + 2)"),
+    sample("complex-roots", ["complex-roots", "x", "x^2 + 1", ""], "", "x^2 + 1"),
+    sample("complex-roots", ["complex-roots", "t", "t^2 - 2*t + 2", ""], "", "x^2 - 2*x + 2"),
+    sample("real-set", ["set", "", "Icc(0, 1)", ""], "", "Icc(0, 1)"),
+    sample("real-set", ["set", "", "union(Iio(0), Ioi(1))", ""], "", "union(Iio(0), Ioi(1))"),
+    sample("relation", ["ineq", "x", "x > 0", ""], "Ioi(0)", "x > 0"),
+    sample("relation", ["ineq", "x", "1/x <= 1", ""], "union(Iio(0), Ici(1))", "1/x <= 1"),
+    sample("relation", ["ineq", "t", "t^2 < 4", ""], "Ioo(-2, 2)", "t^2 < 4"),
+    sample("relation", ["ineq", "x", "sin(x) > 0", ""], "", "sin(x) > 0"),
+    sample("assumption-scope", ["assumptions", "", "", "scope=x: real"], "", "x: real"),
+    sample("assumption-scope", ["assumptions", "", "", "scope=x: positive"], "", "x: positive"),
+    sample("assumption-scope", ["assumptions", "", "", "scope=-"], "", "-"),
+    sample("rational-function", ["rat-diff", "x", "((x^2 - 1)/(x - 1))^2/2", ""],
+        "(x + 1 + 0/(x - 1))", ""),
+    sample("rational-function", ["rat-diff", "x", "(x^2 - 1)/(x^2 - x)", ""],
+        "(-1/x^2 + 0/(x^2 - x))", ""),
+    sample("partial-fractions", ["apart", "x", "1/(x^2 - 1)", ""], "(1/(x^2 - 1))", ""),
+    sample("partial-fractions", ["apart", "x", "(x^2 - 1)/(x^2 - x)", ""],
+        "((x + 1)/x + 0/(x^2 - x))", ""),
+    sample("real-algebraic", ["alg", "", "root(x^2 - 2, 1)", ""], "root(x^2 - 2, 1)", ""),
+    sample("real-algebraic", ["alg", "", "1/2", ""], "(1/2)", ""),
+    sample("complex-algebraic", ["complex", "", "1 + i", ""], "(1 + i)", ""),
+    sample("complex-algebraic", ["complex", "", "i", ""], "i", ""),
+    sample("complex-algebraic", ["complex", "", "croot(x^2 + x + 1, 1)", ""],
+        "croot(x^2 + x + 1, 1)", ""),
+    sample("function-value", ["fexpr", "", "sqrt(x^2)", ""], "sqrt(x^2)", ""),
+    sample("function-value", ["fexpr", "", "sin(x)", ""], "sin(x)", ""),
+    sample("function-value", ["fexpr", "", "log(x)", ""], "log(x)", ""),
+    sample("function-value", ["fexpr", "", "cos(1)", ""], "cos(1)", ""),
+    sample("function-value", ["fexpr", "", "sqrt(x^2)", "scope=x: real"], "sqrt(x^2)", ""),
+    sample("factorization", ["factor", "x", "x^2 - 1", ""], "((x - 1)*(x + 1))", ""),
+    sample("factorization", ["factor", "x", "2*x^3 - 2*x^2", ""], "(2*(x - 1)*x^2)", ""),
+    sample("squarefree", ["squarefree", "x", "x^3 - x^2", ""], "((x - 1)*x^2)", ""),
+    sample("squarefree", ["squarefree", "x", "x^2 - 1", ""], "(x^2 - 1)", ""),
+    sample("multivariate-polynomial", ["mpoly", "", "x + y", LEX], "(x + y)", ""),
+    sample("multivariate-polynomial", ["mpoly", "", "x - y", GRLEX], "(x - y)", ""),
+    sample("multivariate-factorization", ["mfactor", "", "x^2 - y^2", LEX],
+        "((x + y)*(x - y))", ""),
+    sample("multivariate-factorization", ["mfactor", "", "2*x*y", GRLEX], "(2*x*y)", ""),
+    sample("number-field", ["number-field", "x", "x^2 + 1", "embedding=i"],
+        "", "field(x^2 + 1, 1)"),
+    sample("number-field", ["number-field", "x", "x^2 - 2", "embedding=root(x^2 - 2, 1)"],
+        "", "field(x^2 - 2, 1)"),
+    sample("field-element", ["field-element", "", "a^(-1)", "field=field(x^2 + 1, 1)"],
+        "(-i)", "a^(-1)"),
+    sample("field-element", ["field-element", "", "1 + 2*a", "field=field(x^2 + 1, 1)"],
+        "(1 + 2*i)", "1 + 2*a"),
+    sample("field-element", ["field-element", "", "a", "field=field(x^2 - 2, 1)"],
+        "root(x^2 - 2, 1)", "a"),
+    sample("precision", ["precision", "", "53", "rounding=nearest"], "", "53"),
+    sample("precision", ["precision", "", "24", "rounding=down|abs_tolerance=4|rel_tolerance=1"], "",
+        "bits: 24; rounding: down; abs: 4; rel: 1; guards: 16..256; iterations: 4096"),
+    sample("real-ball", ["ball", "", "16", "real_lower=1|real_upper=2"], "[1, 2]", "[2, 3]"),
+    sample("real-ball", ["ball", "", "16", "real_lower=3/2|real_upper=3/2"],
+        "[3/2, 3/2]", "[5/2, 5/2]"),
+    sample("complex-ball", ["ball", "", "16", "real_lower=1|real_upper=2|imag_lower=0|imag_upper=1"],
+        "([1, 2], [0, 1])", "([2, 3], [0, 1])"),
+    sample("rounded-real", ["round", "", "1/3", "bits=8|rounding=nearest"], "(171/512)", ""),
+    sample("series", ["f-series", "x", "sin(x)", "center=0|order=5"], "", "-1/6"),
+    sample("series", ["f-series", "x", "exp(x)", "center=0|order=4"], "", "1/6"),
+    sample("series", ["f-series", "x", "sin(x)", "center=0|order=2"], "", ""),
+    sample("divrem", ["divrem", "x", "x^2", "divisor=x"], "", ""),
+];
+
+/// How an operand reads a text that is, or holds, a name.
+#[derive(Clone, Copy)]
+enum Reads {
+    /// Only as the name of a binding: every other text of the operand is in a
+    /// grammar in which no name stands.
+    Name,
+    /// As the name of a binding, but for the generator `a`, and any other text
+    /// as an element in which no name is looked up.
+    Element,
+    /// As an expression, which takes the kinds of `WRITTEN` and these.
+    Text(&'static [&'static str]),
+}
+
+/// The kinds that stand in every expression, by the text of their terms.
+const WRITTEN: [&str; 7] = [
+    "term",
+    "real-algebraic",
+    "complex-algebraic",
+    "rational-function",
+    "partial-fractions",
+    "factorization",
+    "squarefree",
+];
+
+/// The kinds that `simplify` takes as an expression also when the name is its
+/// whole input. It returns every other kind as it is.
+const SIMPLIFIED: [&str; 4] = ["term", "rational-function", "factorization", "squarefree"];
+
+const FUNCTION: &[&str] = &["function-value", "multivariate-polynomial", "field-element"];
+const NUMERICAL: &[&str] = &[
+    "function-value",
+    "multivariate-polynomial",
+    "field-element",
+    "real-ball",
+    "complex-ball",
+    "rounded-real",
+];
+const MULTIVARIATE: &[&str] = &["multivariate-polynomial", "multivariate-factorization"];
+
+/// Requests that take a name at the same sort of operand: how it reads the
+/// name, the kinds that it is for, and the requests, written as those of
+/// `Sample`, with a `?` for the text with the name.
+type Group = (Reads, &'static [&'static str], &'static [[&'static str; 4]]);
+
+/// The 78 operands whose whole text may be a name, each in one request.
+#[rustfmt::skip]
+static GROUPS: [Group; 16] = [
+    (Reads::Name, &["real-set", "relation"], &[
+        ["set", "", "?", ""],
+        ["interval", "", "?", ""],
+        ["set-union", "", "?", "right=Icc(2, 3)"],
+        ["set-union", "", "Icc(2, 3)", "right=?"],
+        ["set-intersect", "", "?", "right=Ioi(0)"],
+        ["set-intersect", "", "Icc(-1, 1)", "right=?"],
+        ["set-difference", "", "?", "right=Ioi(0)"],
+        ["set-difference", "", "Icc(0, 2)", "right=?"],
+        ["set-complement", "", "?", ""],
+        ["contains", "", "?", "point=1/2"],
+    ]),
+    (Reads::Name, &["relation"], &[
+        ["rel-not", "x", "?", ""],
+        ["rel-and", "x", "?", "right=x < 1"],
+        ["rel-and", "x", "x < 1", "right=?"],
+        ["rel-or", "x", "?", "right=x < -1"],
+        ["rel-or", "x", "x < -1", "right=?"],
+    ]),
+    (Reads::Name, &["assumption-scope"], &[
+        ["fexpr", "", "sqrt(x^2)", "scope=?"],
+        ["f-refine", "", "sqrt(x^2)", "scope=?"],
+        ["ask", "", "x", "property=real|scope=?"],
+        ["f-ask", "", "x", "property=positive|scope=?"],
+        ["f-diff", "x", "sin(x)", "scope=?"],
+        ["f-series", "x", "exp(x)", "center=0|order=3|scope=?"],
+        ["f-subs", "", "x", "binding=x = y|scope=?"],
+        ["approx", "", "x", "precision=24|scope=?|binding=x = 2"],
+        ["assume", "", "?", ""],
+        ["assumptions", "", "", "scope=?"],
+    ]),
+    (Reads::Name, &["number-field"], &[
+        ["field-element", "", "a^(-1)", "field=?"],
+        ["field-value", "", "1 + a", "field=?"],
+    ]),
+    (Reads::Name, &["precision"], &[
+        ["approx", "", "sqrt(2)", "precision=?|scope=-|binding=x = 2"],
+    ]),
+    (Reads::Name, &["series"], &[
+        ["series-coeff", "", "?", "power=3"],
+    ]),
+    (Reads::Element, &["field-element"], &[
+        ["field-element", "", "?", "field=field(x^2 + 1, 1)"],
+        ["field-value", "", "?", "field=field(x^2 + 1, 1)"],
+    ]),
+    (Reads::Text(&[]), &["roots"], &[
+        ["refine", "x", "?", "width=1/100"],
+        ["alg-root", "x", "?", "index=1"],
+    ]),
+    (Reads::Text(&[]), &["complex-roots"], &[
+        ["complex-roots", "x", "?", ""],
+        ["complex-root", "x", "?", "index=0"],
+    ]),
+    (Reads::Text(&[]), &["rational-function", "partial-fractions"], &[
+        ["at", "x", "?", "point=-1"],
+        ["rat-diff", "x", "?", ""],
+        ["apart", "x", "?", ""],
+        ["alg-at", "x", "?", "point=root(x^2 - 2, 1)"],
+        ["complex-at", "x", "?", "point=1 + i"],
+    ]),
+    (Reads::Text(&[]), &["real-algebraic"], &[
+        ["alg", "", "?", ""],
+        ["radical", "", "?", "degree=2"],
+        ["minpoly", "x", "?", ""],
+        ["alg-compare", "", "?", "right=1"],
+        ["alg-compare", "", "1", "right=?"],
+        ["alg-at", "x", "x^2", "point=?"],
+        ["contains", "", "Icc(0, 2)", "point=?"],
+    ]),
+    (Reads::Text(&[]), &["complex-algebraic", "real-algebraic"], &[
+        ["complex", "", "?", ""],
+        ["conjugate", "", "?", ""],
+        ["norm2", "", "?", ""],
+        ["principal-root", "", "?", "degree=2"],
+        ["complex-minpoly", "x", "?", ""],
+        ["complex-real", "", "?", ""],
+        ["complex-imag", "", "?", ""],
+        ["complex-equal", "", "?", "right=1 + i"],
+        ["complex-equal", "", "1 + i", "right=?"],
+        ["complex-at", "x", "x^2", "point=?"],
+        ["number-field", "t", "t^2 + 1", "embedding=?"],
+    ]),
+    (Reads::Text(FUNCTION), FUNCTION, &[
+        ["fexpr", "", "?", ""],
+        ["f-refine", "", "?", "scope=x: positive"],
+        ["f-ask", "", "?", "property=real|scope=x: real"],
+        ["f-diff", "x", "?", ""],
+        ["f-series", "x", "?", "center=0|order=3"],
+        ["f-subs", "", "?", "binding=x = y"],
+        ["f-subs", "", "sqrt(y)", "binding=y = ?"],
+    ]),
+    (Reads::Text(NUMERICAL), NUMERICAL, &[
+        ["approx", "", "?", "precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99|\
+            scope=-|binding=x = 3/2|binding=y = 2"],
+        ["approx", "", "x", "precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99|\
+            scope=-|binding=x = ?"],
+    ]),
+    (Reads::Text(MULTIVARIATE), MULTIVARIATE, &[
+        ["mpoly", "", "?", LEX],
+        ["mdiv", "", "?", "variables=x, y|monomial_order=lex|divisor=x"],
+        ["mdiv", "", "x^2 - y^2", "variables=x, y|monomial_order=lex|divisor=?"],
+        ["mgcd", "", "?", "variables=x, y|monomial_order=lex|right=x^2 - y^2"],
+        ["mgcd", "", "x^2 - y^2", "variables=x, y|monomial_order=lex|right=?"],
+        ["mfactor", "", "?", LEX],
+        ["mp-at", "", "?", "variables=x, y|monomial_order=lex|value=1|value=2"],
+        ["msubs", "", "?", "variables=x, y|monomial_order=lex|binding=x = y"],
+        ["msubs", "", "x", "variables=x, y|monomial_order=lex|binding=x = ?"],
+        ["mdiff", "x", "?", LEX],
+    ]),
+    (Reads::Text(&[]), &[
+        "term", "roots", "complex-roots", "real-set", "relation", "assumption-scope",
+        "rational-function", "partial-fractions", "real-algebraic", "complex-algebraic",
+        "function-value", "factorization", "squarefree", "multivariate-polynomial",
+        "multivariate-factorization", "number-field", "field-element", "precision",
+        "real-ball", "complex-ball", "rounded-real", "series", "divrem",
+    ], &[
+        ["simplify", "", "?", ""],
+    ]),
+];
+
+/// The names that the random sessions bind beside `x`. No request holds one but
+/// `a`, the generator of a number field. A name without a binding is one of
+/// those that the session at hand does not bind.
+#[rustfmt::skip]
+const NAMES: [&str; 22] = [
+    "r", "cr", "s", "q", "S", "f", "pf", "a", "z", "w", "g", "h", "u", "p", "F", "K", "e", "P",
+    "B", "T", "d", "n",
+];
+
+/// The operations that compute under a scope.
+#[rustfmt::skip]
+const SCOPED: [&str; 8] = [
+    "fexpr", "f-refine", "ask", "f-ask", "f-diff", "f-series", "f-subs", "approx",
+];
+
+/// The request that `template` writes, with `text` for its `?`.
+fn request_of(template: &[&str; 4], text: &str) -> Request {
+    let [operation, variable, input, table] = template;
+    let request = Request::new(operation, variable, &input.replace('?', text));
+    table.split_terminator('|').fold(request, |request, entry| {
+        let (role, old) = entry.split_once('=').unwrap();
+        request.with_operand(role, &old.replace('?', text))
+    })
+}
+
+/// The index of the operand of `template` that holds its `?`.
+fn index_of(template: &[&str; 4]) -> u64 {
+    if template[2] == "?" {
+        return 0;
+    }
+    let mut entries = template[3].split('|');
+    1 + entries.position(|entry| entry.contains('?')).unwrap() as u64
+}
+
+/// The text of the operand of `request` at `index`.
+fn text_at(request: &Request, index: u64) -> &str {
+    match index.checked_sub(1) {
+        None => &request.input,
+        Some(entry) => &request.operands[usize::try_from(entry).unwrap()].text,
+    }
+}
+
+/// A scope that states `facts`: every property and every complement that holds
+/// for the classes that are left for a symbol.
+fn scope_of(facts: &Facts) -> String {
+    if facts.is_empty() {
+        return String::from("-");
+    }
+    let fact = |(symbol, left): (&String, &u8)| {
+        let literals = PROPERTIES
+            .iter()
+            .flat_map(|(name, _)| [String::from(*name), format!("!{name}")])
+            .filter(|literal| left & classes(literal) == *left);
+        format!("{symbol}: {}", literals.collect::<Vec<_>>().join("&"))
+    };
+    facts.iter().map(fact).collect::<Vec<_>>().join(", ")
+}
+
+/// `request`, computed under `scope` and no other facts when its operation
+/// takes a scope.
+fn under(mut request: Request, scope: &Facts) -> Request {
+    if !SCOPED.contains(&request.operation.as_str()) {
+        return request;
+    }
+    let text = scope_of(scope);
+    if request.operation == "approx" {
+        for entry in request.operands.iter_mut().filter(|e| e.role == "scope") {
+            entry.text.clone_from(&text);
+        }
+        return request;
+    }
+    request.operands.retain(|entry| entry.role != "scope");
+    if !scope.is_empty() {
+        request.operands.push(Operand::new("scope", &text));
+    }
+    request
+}
+
+/// What a name of a random session binds.
+struct Stored {
+    sample: &'static Sample,
+    /// The facts of a scope, or those that the value was computed under.
+    facts: Facts,
+    /// The text that the session showed as it bound the value.
+    shown: String,
+}
+
+/// One step of a random session.
+enum Act {
+    Set(&'static str, &'static Sample),
+    Clear(Option<&'static str>),
+    /// `assume` of no facts in place of those that the session holds.
+    Forget,
+    /// The request of a spot on this text, which is or holds this name.
+    Use(Spot, &'static str, String),
+}
+
+/// One of the operands of `GROUPS`.
+#[derive(Clone, Copy)]
+struct Spot {
+    index: usize,
+    reads: Reads,
+    kinds: &'static [&'static str],
+    template: &'static [&'static str; 4],
+}
+
+/// What a request on stored names must end in.
+enum Ending {
+    /// A fault without a span at the operand of this index.
+    Fault(FaultKind, u64),
+    /// What this request, with the values written out, ends in.
+    Written(Request),
+    /// A scope of these facts.
+    Scope(Facts),
+    /// The number of the bindings that are gone.
+    Removed(usize),
+}
+
+/// The text that stands for one with a name, with what the value of the name
+/// brings: its facts, and a binding of `approx` that gives a symbol its value.
+struct StandIn {
+    text: String,
+    facts: Facts,
+    ball: Option<String>,
+}
+
+/// The state of a session that binds samples.
+#[derive(Default)]
+struct Names {
+    version: u64,
+    assumptions: Facts,
+    bindings: BTreeMap<&'static str, Stored>,
+}
+
+impl Names {
+    /// The next step. A spot whose kinds no name binds waits in `pending` until
+    /// one does.
+    fn draw(&self, random: &mut Sequence, spots: &[Spot], pending: &mut Option<Spot>) -> Act {
+        // The values of the samples hold for a free `x`, so `x` gets its value
+        // back before another name is bound.
+        let set = |name, sample| {
+            if self.bindings.contains_key("x") {
+                Act::Clear(Some("x"))
+            } else {
+                Act::Set(name, sample)
+            }
+        };
+        if pending.is_none() {
+            match random.index(64) {
+                0 | 1 => return Act::Clear(Some(*random.pick(&NAMES))),
+                2 => return Act::Clear(Some("x")),
+                3 => return set("x", &SAMPLES[random.index(2)]),
+                4 | 5 => return set(*random.pick(&NAMES), random.pick(&SAMPLES)),
+                6 if random.index(4) == 0 => return Act::Clear(None),
+                7 => return Act::Forget,
+                _ => {}
+            }
+        }
+        let wanted = pending.is_some() || random.index(3) < 2;
+        let spot = pending.take().unwrap_or_else(|| *random.pick(spots));
+        let mut names: Vec<&'static str> = self
+            .bindings
+            .iter()
+            .filter(|(name, _)| **name != "x")
+            .filter(|(_, stored)| spot.kinds.contains(&stored.sample.kind) == wanted)
+            .map(|(name, _)| *name)
+            .collect();
+        if wanted && names.is_empty() {
+            *pending = Some(spot);
+            let samples: Vec<&Sample> = SAMPLES
+                .iter()
+                .filter(|sample| spot.kinds.contains(&sample.kind))
+                .collect();
+            return set(*random.pick(&NAMES), *random.pick(&samples));
+        }
+        if !wanted && (names.is_empty() || random.index(4) == 0) {
+            let unbound = NAMES.iter().filter(|n| !self.bindings.contains_key(*n));
+            names = unbound.copied().collect();
+        }
+        let name = *random.pick(&names);
+        let forms = match spot.reads {
+            Reads::Name => 2,
+            Reads::Element | Reads::Text(_) => 5,
+        };
+        let text = match random.index(forms) {
+            0 => String::from(name),
+            1 => format!(" {name}\t"),
+            2 => format!("({name})"),
+            3 => format!("{name} + 1"),
+            _ => format!("0*{name}"),
+        };
+        Act::Use(spot, name, text)
+    }
+
+    /// The request of `act`.
+    fn request(&self, act: &Act) -> Request {
+        let request = match act {
+            Act::Set(name, sample) => {
+                let made_by = request_of(&sample.made_by, "");
+                let request = Request::new("session-set", &made_by.variable, &made_by.input)
+                    .with_operand("name", name)
+                    .with_operand("operation", &made_by.operation);
+                made_by.operands.iter().fold(request, |request, entry| {
+                    request.with_operand(&entry.role, &entry.text)
+                })
+            }
+            Act::Clear(name) => {
+                let request = Request::new("session-clear", "", "");
+                name.iter()
+                    .fold(request, |request, name| request.with_operand("name", name))
+            }
+            Act::Forget => Request::new("assume", "", "-").with_operand("mode", "replace"),
+            Act::Use(spot, _, text) => request_of(spot.template, text),
+        };
+        request.with_context_version(self.version)
+    }
+
+    /// The facts that `request` is computed under, with those that its stored
+    /// values bring.
+    fn effective(&self, request: &Request, brought: &Facts) -> Facts {
+        let written = operands(request, "scope").map(|(_, text)| facts(text).unwrap());
+        let all = both(&self.assumptions, brought).unwrap();
+        written.fold(all, |all, one| both(&all, &one).unwrap())
+    }
+
+    /// What `act` must end in.
+    fn ending(&self, act: &Act) -> Ending {
+        match act {
+            Act::Set(_, sample) if sample.kind == "assumption-scope" => {
+                Ending::Scope(facts(sample.whole).unwrap())
+            }
+            Act::Set(_, sample) => {
+                let request = request_of(&sample.made_by, "");
+                let scope = self.effective(&request, &Facts::new());
+                Ending::Written(under(request, &scope))
+            }
+            Act::Clear(None) => Ending::Removed(self.bindings.len()),
+            Act::Clear(Some(name)) => {
+                Ending::Removed(usize::from(self.bindings.contains_key(name)))
+            }
+            Act::Forget => Ending::Scope(Facts::new()),
+            Act::Use(spot, name, text) => self.used(spot, name, text),
+        }
+    }
+
+    /// What the request of `spot` on `text`, which is or holds `name`, ends in.
+    fn used(&self, spot: &Spot, name: &str, text: &str) -> Ending {
+        let StandIn { text, facts, ball } = match self.stand_in(spot, name, text) {
+            Ok(stand_in) => stand_in,
+            Err(ending) => return ending,
+        };
+        // The other operands hold no stored name but `x`.
+        let [operation, _, input, table] = *spot.template;
+        let input = self.write_out(operation, "input", input);
+        let entries = table.split_terminator('|').map(|entry| {
+            let (role, text) = entry.split_once('=').unwrap();
+            format!("{role}={}", self.write_out(operation, role, text))
+        });
+        let table = entries.collect::<Vec<_>>().join("|");
+        let template = [operation, spot.template[1], &input, &table];
+        let mut request = request_of(&template, &text);
+        if let Some(ball) = ball {
+            request = request.with_operand("binding", &ball);
+        }
+        let scope = self.effective(&request, &facts);
+        Ending::Written(under(request, &scope))
+    }
+
+    /// What stands for `text`, which is or holds `name`, in a request without a
+    /// session, or the ending of a request that has no such text.
+    fn stand_in(
+        &self,
+        spot: &Spot,
+        name: &str,
+        text: &str,
+    ) -> std::result::Result<StandIn, Ending> {
+        let [operation, variable, _, table] = *spot.template;
+        let index = index_of(spot.template);
+        let fault = |kind| Err(Ending::Fault(kind, index));
+        let plain = |text: &str| {
+            Ok(StandIn {
+                text: String::from(text),
+                facts: Facts::new(),
+                ball: None,
+            })
+        };
+        let is_name = text.trim() == name;
+        let Some(Stored { sample, facts, .. }) = self.bindings.get(name) else {
+            return match spot.reads {
+                Reads::Name => fault(FaultKind::UnknownSymbol),
+                Reads::Element | Reads::Text(_) => plain(text),
+            };
+        };
+        let Sample {
+            kind,
+            made_by,
+            inside,
+            whole,
+        } = **sample;
+        match spot.reads {
+            Reads::Name if !spot.kinds.contains(&kind) => fault(FaultKind::Unsupported),
+            Reads::Name if spot.kinds.contains(&"real-set") => match (kind, inside) {
+                ("relation", "") => fault(FaultKind::Unsupported),
+                ("relation", solutions) => plain(solutions),
+                _ => plain(whole),
+            },
+            Reads::Name => match kind {
+                "relation" if made_by[1] != variable => fault(FaultKind::VariableMismatch),
+                "series" if whole.is_empty() => fault(FaultKind::Unsupported),
+                "series" => {
+                    let coefficient = Request::new("fexpr", "", whole);
+                    Err(Ending::Written(under(coefficient, facts)))
+                }
+                _ if operation == "assume" => {
+                    Err(Ending::Scope(both(&self.assumptions, facts).unwrap()))
+                }
+                _ if operation == "assumptions" => Err(Ending::Scope(facts.clone())),
+                _ => plain(whole),
+            },
+            Reads::Element if !is_name || name == "a" => plain(text),
+            Reads::Element if kind != "field-element" => fault(FaultKind::Unsupported),
+            Reads::Element if made_by[3] != table => fault(FaultKind::VariableMismatch),
+            Reads::Element => plain(whole),
+            Reads::Text(_) if is_name && operation == "simplify" && !SIMPLIFIED.contains(&kind) => {
+                Err(match kind {
+                    "assumption-scope" => Ending::Scope(facts.clone()),
+                    _ => Ending::Written(under(request_of(&made_by, ""), facts)),
+                })
+            }
+            Reads::Text(_) if is_name && kind.ends_with("roots") && kind == spot.kinds[0] => {
+                plain(whole)
+            }
+            Reads::Text(more) if !WRITTEN.contains(&kind) && !more.contains(&kind) => {
+                fault(FaultKind::Unsupported)
+            }
+            Reads::Text(MULTIVARIATE)
+                if is_name && MULTIVARIATE.contains(&kind) && !table.starts_with(made_by[3]) =>
+            {
+                fault(FaultKind::VariableMismatch)
+            }
+            // A ball has no text inside an expression. In the input, a symbol
+            // with the ball for its value stands for it; in a binding, the ball
+            // that the whole right side is.
+            Reads::Text(_) if kind.ends_with("-ball") && index == 0 => Ok(StandIn {
+                text: text.replace(name, "stored"),
+                facts: Facts::new(),
+                ball: Some(format!("stored = {inside}")),
+            }),
+            Reads::Text(_) if kind.ends_with("-ball") => plain(if text.starts_with("0*") {
+                "0"
+            } else if text.ends_with("+ 1") {
+                whole
+            } else {
+                inside
+            }),
+            Reads::Text(_) => Ok(StandIn {
+                text: text.replace(name, inside),
+                facts: facts.clone(),
+                ball: None,
+            }),
+        }
+    }
+
+    /// The operand `text` of `role` with the values of its names written out.
+    /// The polynomial of `root` has a variable of its own, the left side of a
+    /// binding is no name of the session, and neither is a name in an operand
+    /// that holds no expression.
+    fn write_out(&self, operation: &str, role: &str, text: &str) -> String {
+        const OTHERS: [&str; 6] = [
+            "scope",
+            "field",
+            "precision",
+            "variables",
+            "monomial_order",
+            "property",
+        ];
+        if OTHERS.contains(&role) || operation.starts_with("field-") {
+            return String::from(text);
+        }
+        let (mut written, mut rest) = match text.split_once(" = ") {
+            Some((left, right)) => (format!("{left} = "), right),
+            None => (String::new(), text),
+        };
+        while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic()) {
+            let (before, word) = rest.split_at(start);
+            let end = word.find(|c: char| !c.is_ascii_alphanumeric());
+            let mut end = end.unwrap_or(word.len());
+            if &word[..end] == "root" {
+                end = word.find(',').unwrap();
+            }
+            written.push_str(before);
+            written.push_str(match self.bindings.get(&word[..end]) {
+                Some(stored) => stored.sample.inside,
+                None => &word[..end],
+            });
+            rest = &word[end..];
+        }
+        written + rest
+    }
+
+    /// Takes over what `act` committed, whose line shows `shown`.
+    fn commit(&mut self, act: &Act, ending: Ending, shown: String) {
+        self.version += 1;
+        match (act, ending) {
+            (Act::Set(name, sample), ending) => {
+                let facts = match ending {
+                    Ending::Scope(facts) => facts,
+                    Ending::Written(request) => operands(&request, "scope")
+                        .map(|(_, text)| facts(text).unwrap())
+                        .next()
+                        .unwrap_or_default(),
+                    _ => panic!("a value is made without an error"),
+                };
+                let stored = Stored {
+                    sample: *sample,
+                    facts,
+                    shown,
+                };
+                self.bindings.insert(*name, stored);
+            }
+            (Act::Clear(None), _) => self.bindings.clear(),
+            (Act::Clear(Some(name)), _) => drop(self.bindings.remove(name)),
+            (Act::Forget | Act::Use(..), Ending::Scope(facts)) => self.assumptions = facts,
+            _ => panic!("only `assume` commits without a binding"),
+        }
+    }
+
+    /// Checks that `session` has the version, the assumptions and the bindings
+    /// of the model.
+    fn check(&self, session: &mut Session) {
+        assert_eq!(session.version(), self.version);
+        let assumptions = value(session, "assumptions", "");
+        assert_eq!(facts(&assumptions).as_ref(), Some(&self.assumptions));
+        let names = session.list_names(self.version, &mut fresh()).unwrap();
+        assert!(names.iter().eq(self.bindings.keys()), "{names:?}");
+        for (name, binding) in &self.bindings {
+            assert_eq!(
+                stored(session, name).as_ref(),
+                Some(&binding.shown),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// The limits of a comparison. The two sides charge different work, so neither
+/// may come near that limit. The algebraic numbers of four conjugates need
+/// longer integers than the default limit allows.
+fn wide() -> Limits {
+    Limits::new()
+        .with_max_work(10_000_000)
+        .with_max_integer_bits(1 << 16)
+}
+
+/// The kind, the text, the condition, the assumptions and what follows them in
+/// the line of `outcome`, which is a value or a state.
+fn columns(outcome: &Outcome) -> Vec<String> {
+    let line = line(outcome);
+    let fields: Vec<&str> = line.split('\t').collect();
+    let columns = match fields[0] {
+        "value" => vec!["term", fields[4], "-", "-"],
+        "committed" => fields[5..].to_vec(),
+        _ => fields[4..].to_vec(),
+    };
+    columns.into_iter().map(String::from).collect()
+}
+
+/// The names and the operand indices of the frames of `error`.
+fn frames(error: &Error) -> Vec<(&str, u64)> {
+    let frames = error.frames().iter();
+    frames.map(|f| (f.name(), f.operand_index())).collect()
+}
+
+/// Checks that `outcome` and `expected`, which is that of the same request with
+/// the values written out, are the same value, or errors of the same kind in the
+/// same place, and gives the two errors.
+fn check_same<'a>(outcome: &'a Outcome, expected: &'a Outcome) -> Option<(&'a Error, &'a Error)> {
+    match (outcome.result(), expected.result()) {
+        (Ok(_), Ok(_)) => {
+            assert_eq!(columns(outcome), columns(expected));
+            None
+        }
+        (Err(found), Err(expected)) => {
+            assert!(
+                matches!(expected.kind(), ErrorKind::Fault(_)),
+                "{expected:?}"
+            );
+            assert_eq!(found.kind(), expected.kind(), "{found:?} for {expected:?}");
+            assert_eq!(frames(found), frames(expected), "{found:?}");
+            Some((found, expected))
+        }
+        _ => panic!("{outcome:?} instead of {expected:?}"),
+    }
+}
+
+/// Checks `outcome` of `request` against `ending`. `known` keeps the outcomes of
+/// the written requests, many of which come again.
+fn check_ending(
+    outcome: &Outcome,
+    request: &Request,
+    ending: &Ending,
+    known: &mut BTreeMap<String, Outcome>,
+) {
+    match ending {
+        Ending::Fault(kind, index) => {
+            let error = outcome.result().as_ref().unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(*kind), "{error:?}");
+            assert_eq!(error.span(), None, "{error:?}");
+            let operation = request.operation.as_str();
+            let mut expected = vec![(operation, *index)];
+            if operation.starts_with("rel-") {
+                expected.push(("ineq", 0));
+            }
+            assert_eq!(frames(error), expected, "{error:?}");
+        }
+        Ending::Written(written) => {
+            let expected = known
+                .entry(format!("{written:?}"))
+                .or_insert_with(|| kalyx::execute(written, &mut context(wide())));
+            if let Some((found, expected)) = check_same(outcome, expected) {
+                // An operand with a value written out holds nothing else that
+                // can fail, so its error is at a place with the name.
+                let index = found.frames()[0].operand_index();
+                let same = text_at(request, index) == text_at(written, index);
+                let span = expected.span().filter(|_| same);
+                assert_eq!(found.span(), span, "{found:?}");
+            }
+        }
+        Ending::Scope(scope) => {
+            let columns = columns(outcome);
+            assert_eq!(columns[0], "assumption-scope");
+            assert_eq!(facts(&columns[1]).as_ref(), Some(scope), "{columns:?}");
+            assert_eq!(columns[2..], ["-", "-"]);
+        }
+        Ending::Removed(count) => {
+            let count = count.to_string();
+            assert_eq!(columns(outcome), ["term", &count, "-", "-"]);
+        }
+    }
+}
+
+/// The seed of the first random session with names; each has the next one.
+const NAMES_SEED: u64 = 0x5EED_0000_0000_0E00;
+
+// The model knows which kinds an operand takes and which text stands for a
+// value, and no mathematics: what a request on names ends in, the same request
+// with the texts written out says, without a session.
+#[test]
+fn seeded_10240_requests_follow_a_model_of_the_stored_names() {
+    let requests = GROUPS.iter().flat_map(|(reads, kinds, templates)| {
+        templates
+            .iter()
+            .map(move |template| (*reads, *kinds, template))
+    });
+    let spots: Vec<Spot> = requests
+        .enumerate()
+        .map(|(index, (reads, kinds, template))| Spot {
+            index,
+            reads,
+            kinds,
+            template,
+        })
+        .collect();
+    assert_eq!(spots.len(), 78);
+    let mut known = BTreeMap::new();
+    // The uses of each spot, and those with a name that it is not for.
+    let mut uses = vec![(0, 0); spots.len()];
+    let mut mismatches = 0;
+    let mut variables = 0;
+    for index in 0..SESSIONS {
+        let random = &mut Sequence::new(NAMES_SEED + index);
+        let mut session = Session::new();
+        let mut model = Names::default();
+        let mut pending = None;
+        for step in 0..REQUESTS {
+            let act = model.draw(random, &spots, &mut pending);
+            let request = model.request(&act);
+            let ending = model.ending(&act);
+            let failed = matches!(ending, Ending::Fault(..));
+            let commits = match &act {
+                Act::Use(spot, ..) => spot.template[0] == "assume" && !failed,
+                _ => true,
+            };
+            if let Act::Use(spot, name, _) = &act {
+                let stored = model.bindings.get(name);
+                let taken = stored.is_some_and(|s| spot.kinds.contains(&s.sample.kind));
+                uses[spot.index].0 += 1;
+                uses[spot.index].1 += usize::from(!taken);
+                variables += usize::from(model.bindings.contains_key("x"));
+            }
+            let mismatch = matches!(ending, Ending::Fault(FaultKind::VariableMismatch, _));
+            mismatches += usize::from(mismatch);
+            let run = || {
+                let outcome = session.execute(&request, &mut context(wide()));
+                let committed = commits.then(|| model.version + 1);
+                assert_eq!(outcome.committed_context_version(), committed);
+                check_ending(&outcome, &request, &ending, &mut known);
+                if commits {
+                    let shown = columns(&outcome).swap_remove(1);
+                    model.commit(&act, ending, shown);
+                }
+                if outcome.result().is_err() || step + 1 == REQUESTS {
+                    model.check(&mut session);
+                }
+            };
+            support::case(
+                format_args!("request {step} of session {index}: {request:?}"),
+                run,
+            );
+        }
+    }
+    for (spot, (all, others)) in spots.iter().zip(uses) {
+        let template = spot.template;
+        assert!(all >= 40, "{template:?}: {all} requests");
+        assert!(others >= 10, "{template:?}: {others} other names");
+    }
+    assert!(mismatches >= 40, "{mismatches} of another variable or ring");
+    assert!(variables >= 100, "{variables} beside a value of `x`");
+}
+
+/// An expression written twice: with names, and with their values in place of
+/// them, each in parentheses.
+struct Twice {
+    named: String,
+    written: String,
+    /// Whether a name stands in a part that cancels.
+    cancels: bool,
+}
+
+impl Twice {
+    fn new(named: &str, written: &str) -> Self {
+        Self {
+            named: String::from(named),
+            written: String::from(written),
+            cancels: false,
+        }
+    }
+
+    /// Both texts of `write` on those of `self` and `other`.
+    fn join(&self, other: &Self, write: impl Fn(&str, &str) -> String) -> Self {
+        Self {
+            named: write(&self.named, &other.named),
+            written: write(&self.written, &other.written),
+            cancels: self.cancels || other.cancels,
+        }
+    }
+}
+
+/// The names of the random expressions, the requests that bind them and the
+/// texts of their values: two in `x`, and two closed.
+const VALUES_OF_NAMES: [(&str, [&str; 2], &str); 4] = [
+    (
+        "f",
+        ["rat-diff", "((x^2 - 1)/(x - 1))^2/2"],
+        "(x + 1 + 0/(x - 1))",
+    ),
+    ("y", ["simplify", "1/(x - 1)"], "(1/(x - 1))"),
+    ("a", ["alg", "root(x^2 - 2, 1)"], "(root(x^2 - 2, 1))"),
+    ("w", ["complex", "i"], "(i)"),
+];
+
+/// A random expression of at most `depth` levels in the names `names` of
+/// `VALUES_OF_NAMES`, with small integers, with `x` when `open` holds, and with
+/// a `piecewise` that `x` decides when `branches` holds. About one level in five
+/// cancels what is below it.
+fn draw_twice(
+    random: &mut Sequence,
+    depth: u32,
+    names: std::ops::Range<usize>,
+    (open, branches): (bool, bool),
+) -> Twice {
+    if depth == 0 || random.index(8) == 0 {
+        return match random.index(8) {
+            0..5 => {
+                let (name, _, text) = *random.pick(&VALUES_OF_NAMES[names]);
+                Twice::new(name, text)
+            }
+            5 | 6 if open => Twice::new("x", "x"),
+            _ => {
+                let number = format!("({})", random.next_in(-2, 3));
+                Twice::new(&number, &number)
+            }
+        };
+    }
+    let form = random.index(if branches { 17 } else { 14 });
+    let power = *random.pick(&["2", "3", "(-1)", "(-2)"]);
+    let bound = random.next_in(-1, 2);
+    let mut draw = || draw_twice(random, depth - 1, names.clone(), (open, branches));
+    let left = draw();
+    let one = |write: &dyn Fn(&str) -> String| left.join(&left, |a, _| write(a));
+    let cancelled = |write: &dyn Fn(&str) -> String| Twice {
+        cancels: left.cancels || left.named != left.written,
+        ..one(write)
+    };
+    match form {
+        0 => cancelled(&|a| format!("(0*{a})")),
+        1 => cancelled(&|a| format!("({a})^0")),
+        2 => cancelled(&|a| format!("({a} - {a})")),
+        3 | 4 => one(&|a| format!("({a})^{power}")),
+        5..8 => left.join(&draw(), |a, b| format!("({a} + {b})")),
+        8..11 => left.join(&draw(), |a, b| format!("({a} - {b})")),
+        11..14 => left.join(&draw(), |a, b| format!("({a}*{b})")),
+        _ => left.join(&draw(), |a, b| format!("piecewise(x > {bound}, {a}, {b})")),
+    }
+}
+
+/// A random condition on random expressions in `x`.
+fn draw_condition(random: &mut Sequence, depth: u32) -> Twice {
+    if depth == 0 || random.index(2) == 0 {
+        let relation = *random.pick(&["<", "<=", ">", ">=", "==", "!="]);
+        let mut draw = || draw_twice(random, 2, 0..2, (true, false));
+        return draw().join(&draw(), |a, b| format!("{a} {relation} {b}"));
+    }
+    let left = draw_condition(random, depth - 1);
+    let right = draw_condition(random, depth - 1);
+    match random.index(3) {
+        0 => left.join(&right, |a, _| format!("not({a})")),
+        1 => left.join(&right, |a, b| format!("and({a}, {b})")),
+        _ => left.join(&right, |a, b| format!("or({a}, {b})")),
+    }
+}
+
+/// The part of `text` at the span of `error`, if it has one.
+fn part<'a>(text: &'a str, error: &Error) -> Option<&'a str> {
+    error.span().map(|span| &text[span.start()..span.end()])
+}
+
+// One random tree gives both texts, so they differ in nothing but the names.
+#[test]
+fn names_in_random_expressions_are_their_written_values() {
+    const POINTS: [&str; 8] = ["-2", "-1", "0", "1/2", "1", "3/2", "2", "3"];
+    let mut session = Session::new();
+    for (name, [operation, input], _) in VALUES_OF_NAMES {
+        let request = at(&session, operation, input);
+        commit(&mut session, name, &request);
+    }
+    let version = session.version();
+    let mut compared = 0;
+    let parts = [
+        ("at", 512, "point", ""),
+        ("ineq", 256, "", ""),
+        ("f-subs", 512, "binding", "x = "),
+        ("alg", 128, "", ""),
+        ("complex", 128, "", ""),
+    ];
+    for (seed, (operation, count, role, left)) in (0x5EED_0000_0000_0F00..).zip(parts) {
+        let random = &mut Sequence::new(seed);
+        let (mut values, mut errors, mut cancelled) = (0, 0, 0);
+        for index in 0..count {
+            let twice = match operation {
+                "ineq" => draw_condition(random, 2),
+                "alg" | "complex" => draw_twice(random, 3, 2..4, (false, false)),
+                _ => draw_twice(random, 3, 0..2, (true, operation == "f-subs")),
+            };
+            cancelled += usize::from(twice.cancels);
+            let points = if role.is_empty() { &[""] } else { &POINTS[..] };
+            for point in points {
+                let request = |input: &str| {
+                    let request = Request::new(operation, "x", input);
+                    match role {
+                        "" => request,
+                        _ => request.with_operand(role, &format!("{left}{point}")),
+                    }
+                };
+                let check = || {
+                    let named = request(&twice.named).with_context_version(version);
+                    let outcome = session.execute(&named, &mut context(wide()));
+                    let written = request(&twice.written);
+                    let expected = kalyx::execute(&written, &mut context(wide()));
+                    let Some((found, expected)) = check_same(&outcome, &expected) else {
+                        values += 1;
+                        return;
+                    };
+                    errors += 1;
+                    // The part with the error is the same in both texts when it
+                    // holds no name, and the session gives no span when it does.
+                    let part_of = part(&twice.written, expected).filter(|part| {
+                        let mut texts = VALUES_OF_NAMES.iter().map(|(_, _, text)| text);
+                        !texts.any(|text| part.contains(text))
+                    });
+                    assert_eq!(part(&twice.named, found), part_of, "{found:?}");
+                };
+                support::case(
+                    format_args!("{operation} {index} at {point:?}: {}", twice.named),
+                    check,
+                );
+            }
+        }
+        compared += values + errors;
+        assert!(values > 0 && errors > 0, "{operation}: {values}, {errors}");
+        assert!(cancelled * 10 >= count, "{operation}: {cancelled}");
+    }
+    assert_eq!(compared, 8_704);
+    assert_eq!(session.version(), version);
 }
 
 // ---------------------------------------------------------------------------
