@@ -1119,9 +1119,10 @@ The nodes and the bytes of a value inside another one are compared together with
 cost of everything that was read before it. A payload with a length compares them [while
 its fields are read](#checks-of-these-payloads), and so does a `polynomial`; a
 `real-algebraic` and a `complex-algebraic` compare the count of their lower coefficients
-with the nodes that are left. So `Nodes` or `StorageBytes` can be reported there before
-the limit of a later field or of the depth, and before a limit of validating the value
-again, although the value by itself would stay within these two limits: decoding
+with the nodes that are left, and an `assumption-scope` the count of its entries. So
+`Nodes` or `StorageBytes` can be reported there before the limit of a later field or of
+the depth, and before a limit of validating the value again, although the value by
+itself would stay within these two limits: decoding
 `[true, true, sin(sin(2^100))]` with `max_nodes` 4 and `max_integer_bits` 64 fails with
 `Nodes`, while the last element alone fails with `IntegerBits`.
 
@@ -2223,7 +2224,9 @@ opens all 32 frames of the default limits on a stack of 2 MiB.
 shape, of a sum of the largest depth, of a real and a complex root, of a series, of a
 polynomial of three terms over $\mathbb{Q}(\sqrt 2)$, of a complex enclosure, of an
 element of a number field, of a list of complex roots, of a factorization in two
-variables and of a relation; the storage cost that the encoder, the decoder and the
+variables, of a relation and of an assumption scope with entries and without; the work
+of encoding and of decoding a scope, and when its count, its names and its cost are
+compared with the limits; the storage cost that the encoder, the decoder and the
 value model share for each of the 44 kinds of part 1, also for polynomials that are 0 or
 constant and for results without a part; the [laws of
 `Reval`](#parameter-for-the-parts-outside-the-specification); inputs with a term that is
@@ -2543,6 +2546,7 @@ error-kind monotonicity.
 | The kinds `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. |
 | The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like the three kinds: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
 | Public entries for content digests and the cache key (`value_digest`, `compute_cache_key`), and the commands `encode-value`, `decode-value` and `value-digest` | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states them. The function for digests is implemented inside the crate. |
+| Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |
 | Public entries for stored values | none assigned | The functions that write and read them are implemented inside the crate. |
 
 ## Current deviations

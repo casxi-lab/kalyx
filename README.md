@@ -253,13 +253,13 @@ numerical evaluation on top of them. Its limits are:
 - **Inequality scope.** `ineq` solves univariate rational inequalities;
   transcendental atoms return `PartialWithResidual` or `Unsolved`
   `Completeness`.
-- **Sessions and REPL.** The library has a session
-  (`kalyx::session::Session`), which binds names to the values that operations
-  return and holds assumptions about symbols. In an expression only a name bound
-  to an expression can stand; a name bound to a scope can be given for a whole
-  `scope`, and one bound to a series for the input of `series-coeff`.
-  There is no REPL and no user-defined function yet, and the
-  command-line program answers each request independently.
+- **Sessions and REPL.** The library has a session (`kalyx::session::Session`),
+  which binds names to the values that operations return and holds assumptions
+  about symbols. A name can stand in an expression for a value that an
+  expression can express, such as an algebraic number or a rational function,
+  and for a whole operand that takes its kind, such as a set, a list of roots, a
+  scope or a precision. There is no REPL and no user-defined function yet, and
+  the command-line program answers each request independently.
 - **Value encoding.** The library writes a value as canonical bytes and reads
   them back (`kalyx::encoding::encode_value` and `decode_value`); no command
   does so yet.

@@ -1374,7 +1374,9 @@ writes keep their fields.
   [input syntax](semantics.md#the-single-grammar-rule), with a start symbol
   that the role of the operand chooses. The input syntax fixes the names of
   the start symbols. The command entry itself reads every other text, such as
-  a list of names, a keyword or a number of bits.
+  a list of names, a keyword or a number of bits, and, in a session, the
+  [name of a stored value](components/session/contract.md#bound-names-in-operands)
+  that stands for a whole operand.
 
   | Start symbol | Reads | Used by |
   | --- | --- | --- |

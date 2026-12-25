@@ -1763,17 +1763,18 @@ baseline after every run.
   the role `scope` and the text `x: real`, a role that `eval` does not read, so
   that the request fails with `Unsupported` with the entry frame of the index 1
   and publishes an `error-at` line. It also builds cases of the number fields,
-  the numerical operations, the numerical kernel and the value model, and five
+  the numerical operations, the numerical kernel and the value model, and six
   sequences of requests, each run in a new session with a context for every
   request: one that assigns, replaces and reads values, lists their names,
   exceeds a limit and clears them, one whose `committed` line does not fit its
   limits, one whose first commit does not, one that adds to and replaces the
-  assumptions of the session and reads them, and one whose change of the
-  assumptions does not fit its limits. It then tests its own measurement
-  and allocates the room in which it records the runs, and the live bytes after
-  that are the baseline. Each case then runs 100 times. A run of a case with one
-  request creates a context with the limits of the case, executes the request,
-  publishes the line of its outcome as a host does, by the
+  assumptions of the session and reads them, one whose change of the
+  assumptions does not fit its limits, and one whose requests name stored
+  values as whole operands and inside expressions. It then tests its own
+  measurement and allocates the room in which it records the runs, and the live
+  bytes after that are the baseline. Each case then runs 100 times. A run of a
+  case with one request creates a context with the limits of the case, executes
+  the request, publishes the line of its outcome as a host does, by the
   [fallback step](#the-fallback-line) for an error whose line does not fit the
   context of its request, and drops them. A run of any other case takes steps
   of its own, and a summary of its results, or the lines of its session, stands

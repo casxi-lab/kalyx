@@ -735,7 +735,11 @@ merge is the start of step 8, after every operand is read. The errors in the
 text of a `scope` have a byte span into it; those that the session brings,
 `UnknownSymbol` for a name without a binding, `Unsupported` for a value of
 another kind and `ContradictoryAssumptions` for facts that contradict the
-session, have the same entry frame and no span.
+session, have the same entry frame and no span. A stored function value that
+the `input` or a `binding` of these operations, except `ask`, names adds the
+assumptions that it was computed under after this merge. When the two
+contradict each other, the error is `ContradictoryAssumptions` at the operand
+that holds the name, without a span.
 
 ### `fexpr`
 
@@ -772,7 +776,11 @@ session, have the same entry frame and no span.
   witnesses are kept intact (`remove_negative_exponents` is not called) and no
   assumption scope is read.
 - **Result.** `Settled::Value(Answer::Term(Term))`, written as a five-field
-  `value` line.
+  `value` line. In a session, an input that is the
+  [name of a stored value](../session/contract.md#bound-names-in-operands)
+  returns that value unchanged, as `session-get` does, unless it is a term, a
+  rational function, a factorization or a square-free decomposition, which are
+  read as expressions.
 - **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
   `OutsideDomain`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
   `Internal`.

@@ -239,7 +239,10 @@ result.
 ## Command interface
 
 The [command entry](../command/contract.md#the-dispatch-table) registers eleven
-operations for real sets and univariate rational inequalities:
+operations for real sets and univariate rational inequalities. In a session an
+operand may also be the
+[name of a stored value](../session/contract.md#bound-names-in-operands) or hold
+such names; the steps below are those of a text without them:
 
 | Operation | `input` grammar | Table roles | Reads `variable` | Result variant | Nested frame |
 | --- | --- | --- | --- | --- | --- |
@@ -270,12 +273,12 @@ operations for real sets and univariate rational inequalities:
   `(Truth::True, Evidence::Proved)` or `(Truth::False, Evidence::Refuted)` with
   no condition and an empty scope.
 - **`rel-and`, `rel-or`, `rel-not` nested `ineq` frames.** After validating
-  `variable` and checking `max_input_bytes`, each relation operand is parsed
-  and solved as an `ineq` sub-step; any failure in operand 0 carries
+  `variable` and checking `max_input_bytes`, each relation operand is parsed and
+  solved as an `ineq` sub-step; any failure in operand 0 carries
   `[(op, 0), ("ineq", 0)]` (`LOCATION` `0>ineq#0`), and any failure in `right`
-  carries `[(op, right_index), ("ineq", 0)]` (`LOCATION` `1>ineq#0`). The
-  combined `RealRelation::and` / `or` / `not` step uses the entry frame
-  `(op, 0)`.
+  carries `[(op, right_index), ("ineq", 0)]` (`LOCATION` `1>ineq#0`), also when
+  the operand names a stored relation, which is not solved again. The combined
+  `RealRelation::and` / `or` / `not` step uses the entry frame `(op, 0)`.
 
 ## Display
 
