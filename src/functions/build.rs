@@ -4,6 +4,9 @@
 //! Neither builder uses native recursion: both run over explicit heap stacks
 //! and charge every visited node. Assumption scopes are never consulted here.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
+
 use crate::assumptions::Assumptions;
 use crate::number::Rational;
 use crate::registry::{self, FunctionId, FunctionRecord};
@@ -16,6 +19,7 @@ use crate::{Context, Error, FaultKind, Result};
 
 use super::FunctionValue;
 use super::domain;
+use super::substitute::{substitute_parts, with_zero_products};
 use super::witness;
 
 /// Work units charged per syntax or term build step.
@@ -87,6 +91,44 @@ pub(crate) fn reset_call_registry_counters() {
     call_registry_counters::reset();
 }
 
+/// What a name in an expression stands for.
+#[derive(Clone)]
+pub(crate) struct NamedValue<'a> {
+    pub(crate) term: Term,
+    /// The stored function value whose term it is, if it is one.
+    pub(crate) stored: Option<&'a FunctionValue>,
+}
+
+/// The names of an expression that stand for a value, and their places in its
+/// syntax tree.
+#[derive(Default)]
+pub(crate) struct Names<'a> {
+    /// Each name once, with its value or the fault that it has when the building
+    /// comes to it.
+    pub(crate) values: Vec<(String, Result<NamedValue<'a>>)>,
+    /// The nodes that take a value, each with the position of its name.
+    pub(crate) nodes: BTreeMap<usize, usize>,
+    /// The outermost `derivative`s and `substitute`s, each with the nodes and the
+    /// positions of the names in its first operand, which are symbols until the
+    /// form is built.
+    pub(crate) forms: BTreeMap<usize, Vec<(usize, usize)>>,
+    /// Where all these names are written.
+    pub(crate) ranges: Vec<SyntaxRange>,
+    /// The function values of the names that the building of a function value came
+    /// to, in the order of the names.
+    pub(crate) reached: Vec<&'a FunctionValue>,
+}
+
+/// The positions of those of `places`, nodes with the positions of their names,
+/// whose node is taken out of `nodes`.
+fn reached(
+    places: impl Iterator<Item = (usize, usize)>,
+    nodes: &[Option<SyntaxNode>],
+) -> BTreeSet<usize> {
+    let taken = places.filter(|(node, _)| matches!(nodes.get(*node), Some(None)));
+    taken.map(|(_, position)| position).collect()
+}
+
 /// Intermediate bottom-up result during function-value construction.
 struct BuiltValue {
     term: Term,
@@ -133,11 +175,14 @@ enum SyntaxStep {
     },
 }
 
-/// Builds a [`FunctionValue`] from the postorder syntax tree `tree` of `source`.
+/// Builds a [`FunctionValue`] from the postorder syntax tree `tree` of `source`,
+/// in which `names` stand for their values. The assumptions of those that the
+/// building comes to are merged with `assumptions`.
 pub(super) fn build_from_syntax(
     source: &str,
     tree: SyntaxTree,
-    assumptions: Assumptions,
+    names: &mut Names<'_>,
+    mut assumptions: Assumptions,
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let whole = SyntaxRange::new(0, source.len());
@@ -157,10 +202,23 @@ pub(super) fn build_from_syntax(
         opaque: false,
     }];
 
+    let mut guarded = None;
     while let Some(step) = stack.pop() {
-        run_syntax_step(
-            source, whole, step, &mut nodes, &mut vals, &mut stack, context,
-        )?;
+        let guard = &mut guarded;
+        if !run_named_step(source, step, names, guard, &mut nodes, &mut vals, context)? {
+            run_syntax_step(
+                source, whole, step, &mut nodes, &mut vals, &mut stack, context,
+            )?;
+        }
+    }
+    let places = names.nodes.iter().map(|(node, name)| (*node, *name));
+    let places = places.chain(names.forms.values().flatten().copied());
+    for position in reached(places, &nodes) {
+        let value = names.values[position].1.as_ref().ok();
+        if let Some(stored) = value.and_then(|value| value.stored) {
+            assumptions = assumptions.merge(stored.assumptions(), context)?;
+            names.reached.push(stored);
+        }
     }
 
     let root = take_val(&mut vals, root_index, whole)?;
@@ -176,6 +234,149 @@ pub(super) fn build_from_syntax(
         FunctionValue::new(clean_term, final_cond, assumptions, context),
         whole,
     )
+}
+
+/// Executes `step` where a value of `names` changes what it does, and returns
+/// whether it did: at a name, at a form with names in its first operand, and at a
+/// `defined` with either of these in its operand. The last one that can bring a
+/// condition starts at `guarded`.
+fn run_named_step(
+    source: &str,
+    step: SyntaxStep,
+    names: &Names<'_>,
+    guarded: &mut Option<usize>,
+    nodes: &mut [Option<SyntaxNode>],
+    vals: &mut [Option<BuiltValue>],
+    context: &mut Context,
+) -> Result<bool> {
+    let (index, opaque) = match step {
+        SyntaxStep::Eval { index, opaque } if names.nodes.contains_key(&index) => (index, opaque),
+        SyntaxStep::Finish(index) if !names.values.is_empty() => (index, false),
+        _ => return Ok(false),
+    };
+    let Some(Some(node)) = nodes.get(index) else {
+        return Ok(false);
+    };
+    let range = node.range;
+    let built = if let Some(position) = names.nodes.get(&index) {
+        take_node(nodes, index, range)?;
+        context.charge_at(BUILD_CHARGE, range.span())?;
+        let value = names.values[*position].1.as_ref();
+        let value = value.map_err(Error::clone)?;
+        if let Some(stored) = value.stored {
+            *guarded = Some(range.start);
+            BuiltValue {
+                term: value.term.clone(),
+                condition: stored.condition().clone(),
+                had_undefined_branch: false,
+            }
+        } else {
+            term_value(&value.term, opaque, context)?
+        }
+    } else if let Some(inner) = names.forms.get(&index) {
+        let inner = reached(inner.iter().copied(), nodes);
+        if inner.is_empty() {
+            return Ok(false);
+        }
+        *guarded = Some(range.start);
+        let node = take_node(nodes, index, range)?;
+        finish_form(source, node, names, inner, vals, context)?
+    } else if let SyntaxShape::Defined(operand) = node.shape
+        && *guarded >= Some(range.start)
+    {
+        let condition = match vals.get(operand) {
+            Some(Some(operand)) => operand.condition.clone(),
+            _ => return Err(missing_operand(range)),
+        };
+        let node = take_node(nodes, index, range)?;
+        let mut built = finish_syntax_node(source, node, vals, context)?;
+        built.term = defined_where(built.term, &condition, context)?;
+        built
+    } else {
+        return Ok(false);
+    };
+    store_val(vals, index, built, range)?;
+    Ok(true)
+}
+
+/// Finishes the `derivative` or the `substitute` of `node`, whose first operand
+/// has the names of `inner` as symbols. The values replace them in one step with
+/// the right sides of a `substitute`, so that no symbol of a value is captured.
+/// The poles of a name that the form drops stay beside it.
+fn finish_form(
+    source: &str,
+    node: SyntaxNode,
+    names: &Names<'_>,
+    inner: BTreeSet<usize>,
+    vals: &mut [Option<BuiltValue>],
+    context: &mut Context,
+) -> Result<BuiltValue> {
+    let unscoped = |term, condition| FunctionValue {
+        term,
+        condition,
+        assumptions: Assumptions::new(),
+    };
+    let truth = Term::truth(true, context)?;
+    let mut order_condition = truth.clone();
+    let mut bindings = Vec::new();
+    match &node.shape {
+        SyntaxShape::Derivative { order, .. } => {
+            if let Some(Some(order)) = vals.get_mut(*order) {
+                mem::swap(&mut order.condition, &mut order_condition);
+            }
+        }
+        SyntaxShape::Substitute {
+            bindings: lefts, ..
+        } => {
+            for left in lefts {
+                let name = text_at(source, left.name)?;
+                let mut right = take_val(vals, left.value, left.range)?;
+                let term = mem::replace(&mut right.term, Term::symbol(name, context)?);
+                let condition = mem::replace(&mut right.condition, truth.clone());
+                store_val(vals, left.value, right, left.range)?;
+                bindings.push((String::from(name), unscoped(term, condition)));
+            }
+        }
+        _ => {}
+    }
+    let built = finish_syntax_node(source, node, vals, context)?;
+    let free = built.term.free_symbols(context)?;
+    let mut lost = Vec::new();
+    for position in inner {
+        let (name, value) = &names.values[position];
+        let value = value.clone()?;
+        let value = match value.stored {
+            Some(stored) => unscoped(value.term, stored.condition().clone()),
+            None => unchecked_from_term(&value.term, context)?,
+        };
+        if free.binary_search(name).is_err() {
+            lost.push(value.term.clone());
+        }
+        bindings.push((name.clone(), value));
+    }
+    let form = unscoped(built.term, built.condition);
+    let (term, condition, _) = substitute_parts(&form, &bindings, context)?;
+    Ok(BuiltValue {
+        term: with_zero_products(term, &lost, context)?,
+        condition: domain::conjoin(&[condition, order_condition], context)?,
+        had_undefined_branch: built.had_undefined_branch,
+    })
+}
+
+/// The condition `defined`, but false where `condition` is not true. A point at
+/// which `condition` itself has no value is one of these, and no error.
+fn defined_where(defined: Term, condition: &Term, context: &mut Context) -> Result<Term> {
+    match domain::is_truth(condition) {
+        Some(true) => Ok(defined),
+        Some(false) => Term::truth(false, context),
+        None => {
+            let one = Term::number(Rational::from(1_i64), context)?;
+            let zero = Term::number(Rational::from(0_i64), context)?;
+            let holds = Term::piecewise(condition, &one, &zero, context)?;
+            let holds = Term::defined(&holds.power(-1, context)?, context)?;
+            domain::conjoin(&[defined, holds], context)
+        }
+    }
 }
 
 /// Executes one step of the syntax builder stack.
@@ -1215,7 +1416,26 @@ pub(super) fn build_from_term(
     assumptions: Assumptions,
     context: &mut Context,
 ) -> Result<FunctionValue> {
-    let mut stack = vec![TermStep::Visit(term, false)];
+    let value = unchecked_from_term(term, context)?;
+    FunctionValue::new(value.term, value.condition, assumptions, context)
+}
+
+/// The function value of `term` without assumptions, whose condition may be false.
+fn unchecked_from_term(term: &Term, context: &mut Context) -> Result<FunctionValue> {
+    let root = term_value(term, false, context)?;
+    let (term, witness_cond) = witness::remove_negative_exponents(&root.term, context)?;
+    let condition = domain::conjoin(&[root.condition, witness_cond], context)?;
+    let assumptions = Assumptions::new();
+    Ok(FunctionValue {
+        term,
+        condition,
+        assumptions,
+    })
+}
+
+/// The value of `term` with its negative powers, `opaque` as its node is.
+fn term_value(term: &Term, opaque: bool, context: &mut Context) -> Result<BuiltValue> {
+    let mut stack = vec![TermStep::Visit(term, opaque)];
     let mut values: Vec<BuiltValue> = Vec::new();
 
     while let Some(step) = stack.pop() {
@@ -1227,12 +1447,9 @@ pub(super) fn build_from_term(
             "term builder ended without a single root value",
         ));
     }
-    let Some(root) = values.pop() else {
-        return Err(domain::internal("missing root value in term builder"));
-    };
-    let (clean_term, witness_cond) = witness::remove_negative_exponents(&root.term, context)?;
-    let final_cond = domain::conjoin(&[root.condition, witness_cond], context)?;
-    FunctionValue::new(clean_term, final_cond, assumptions, context)
+    values
+        .pop()
+        .ok_or_else(|| domain::internal("missing root value in term builder"))
 }
 
 /// Executes one step of the canonical-term builder stack.

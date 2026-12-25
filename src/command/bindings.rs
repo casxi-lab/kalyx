@@ -7,9 +7,9 @@
 //!   `Fault(InvalidBinding)` carrying the operand's cause frame and exact span.
 //! - Non-empty right-hand expressions are parsed with the caller's value parser
 //!   (`operands::read_term` for `subs`, `operands::read_ring_term` for `msubs`,
-//!   `operands::read_function` for `f-subs`/`approx`), in which the names that the
-//!   session of the request binds stand for their values; the name before `=`
-//!   is never such a name. They keep
+//!   `operands::read_function` for `f-subs`, `operands::FunctionText` for
+//!   `approx`), in which the names that the session of the request binds stand for
+//!   their values; the name before `=` is never such a name. They keep
 //!   the value's own `ErrorKind` (such as `DivisionByZero` for
 //!   `x = 1/0` or `Syntax` for `x = 1+`) with its span shifted to the operand
 //!   text and wrapped in the operand's cause frame.

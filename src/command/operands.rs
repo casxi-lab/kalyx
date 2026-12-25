@@ -38,11 +38,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Context, StorageCost};
-use crate::functions::{FunctionValue, substitute_operand, with_zero_products};
+use crate::functions::{FunctionValue, NamedValue, Names, substitute_operand, with_zero_products};
 use crate::multivariate::MultivariateRing;
+use crate::numerical::framework::ApproxInput;
 use crate::real_sets::RealSet;
 use crate::session::Bindings;
-use crate::syntax::tree::{SyntaxRange, SyntaxShape, text_at};
+use crate::syntax::tree::{SyntaxShape, text_at};
 use crate::syntax::{self, SyntaxTerms, SyntaxTree};
 use crate::term::Term;
 use crate::value::Value;
@@ -52,7 +53,7 @@ use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
 use super::{Operand, Request};
-use terms::{Takes, term_of};
+use terms::{Takes, ball_of, named_value};
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
@@ -411,23 +412,7 @@ fn read_named(
     result.map_err(|error| names.locate(error))
 }
 
-/// The names of a text that its session binds, and their places in its tree.
-#[derive(Default)]
-struct Names {
-    /// Each name once, with the term of its value or the fault that it has when
-    /// the building comes to it.
-    values: Vec<(String, Result<Term>)>,
-    /// The nodes that take a value, each with the position of its name.
-    nodes: BTreeMap<usize, usize>,
-    /// The outermost `derivative`s and `substitute`s, each with the nodes and the
-    /// positions of the names in its first operand, which are symbols until the
-    /// form is built.
-    forms: BTreeMap<usize, Vec<(usize, usize)>>,
-    /// Where all these names are written.
-    ranges: Vec<SyntaxRange>,
-}
-
-impl Names {
+impl<'a> Names<'a> {
     /// The names of `text` with the syntax tree `tree` that `bindings` binds,
     /// without those in the polynomial of a `root` or a `croot` and those that a
     /// `substitute` replaces in its first operand.
@@ -436,7 +421,7 @@ impl Names {
     /// one unit, bound or not, and what the term of its value costs. Only a
     /// request failure is an error.
     fn find(
-        bindings: &Bindings,
+        bindings: &'a Bindings,
         text: &str,
         tree: &SyntaxTree,
         takes: Takes<'_>,
@@ -485,8 +470,8 @@ impl Names {
                 let value = bindings.get(name);
                 known.insert(name, value.map(|_| names.values.len()));
                 if let Some(value) = value {
-                    let term = fault_apart(term_of(value, takes, context))?;
-                    names.values.push((String::from(name), term));
+                    let value = fault_apart(named_value(name, value, takes, context))?;
+                    names.values.push((String::from(name), value));
                 }
             }
             let Some(&Some(position)) = known.get(name) else {
@@ -511,7 +496,8 @@ impl Names {
         let root = tree.nodes.len().saturating_sub(1);
         let mut terms = SyntaxTerms::new(tree);
         for (&node, &position) in &self.nodes {
-            terms.place(node, self.values[position].1.clone())?;
+            let value = self.values[position].1.clone();
+            terms.place(node, value.map(|value| value.term))?;
         }
         for (&form, inner) in &self.forms {
             let term = self.build_form(text, form, inner, &mut terms, context);
@@ -564,7 +550,7 @@ impl Names {
         let reached = inner.iter().filter(|(node, _)| terms.is_built(*node));
         for position in reached.map(|name| name.1).collect::<BTreeSet<_>>() {
             let (name, value) = &self.values[position];
-            let value = value.clone()?;
+            let value = value.clone()?.term;
             if free.binary_search(name).is_err() {
                 lost.push(value.clone());
             }
@@ -572,6 +558,52 @@ impl Names {
         }
         let term = substitute_operand(&built, &values, context)?;
         with_zero_products(term, &lost, context)
+    }
+
+    /// The balls among the values of these names, each by a symbol that now stands
+    /// for it, since no term holds a ball: its name with as many `_` after it as
+    /// make it none of `taken`, no word of `text` and no symbol of a value.
+    fn name_balls(
+        &mut self,
+        bindings: &Bindings,
+        text: &str,
+        taken: &BTreeSet<String>,
+        context: &mut Context,
+    ) -> Result<BTreeMap<String, ApproxInput>> {
+        let mut found = Vec::new();
+        for (position, (name, _)) in self.values.iter().enumerate() {
+            let ball = bindings.get(name).map(|value| ball_of(value, context));
+            if let Some(Some(ball)) = ball.transpose()? {
+                found.push((position, ball));
+            }
+        }
+        let mut balls = BTreeMap::new();
+        if found.is_empty() {
+            return Ok(balls);
+        }
+        let mut used = taken.clone();
+        let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        used.extend(words.map(String::from));
+        for (_, value) in &self.values {
+            let Ok(value) = value else { continue };
+            used.extend(value.term.free_symbols(context)?);
+            if let Some(stored) = value.stored {
+                used.extend(stored.condition().free_symbols(context)?);
+                let entries = stored.assumptions().entries();
+                used.extend(entries.map(|(symbol, _)| String::from(symbol)));
+            }
+        }
+        for (position, ball) in found {
+            let mut symbol = format!("{}_", self.values[position].0);
+            while used.contains(&symbol) {
+                symbol.push('_');
+            }
+            let term = Term::symbol(&symbol, context)?;
+            self.values[position].1 = Ok(NamedValue { term, stored: None });
+            used.insert(symbol.clone());
+            balls.insert(symbol, ApproxInput::Enclosure(Box::new(ball)));
+        }
+        Ok(balls)
     }
 
     /// `error`, without its span if one of these names is written there.
@@ -752,89 +784,73 @@ impl<'a> FunctionText<'a> {
         Ok(Self { text, tree })
     }
 
-    /// The function value of the text under the assumptions `scope`, with the
-    /// symbols that the session of `table` binds replaced by their stored terms.
+    /// The function value of the text under the assumptions `scope`, in which the
+    /// names that the session of `table` binds stand for their stored values. The
+    /// assumptions of a stored function value are merged with `scope`.
     ///
-    /// The value is built from the text first, so a part of the text that
-    /// cancels keeps its domain condition, and the stored terms then enter
-    /// both the term and the condition. The assumptions are about the symbols
-    /// of the value after the replacement and stay as they are given. The
-    /// errors are those of [`FunctionValue::parse`], then of [`bound_terms`] and
-    /// [`FunctionValue::substitute`], the latter without a span.
+    /// # Errors
+    ///
+    /// As [`read_term`], with those of [`FunctionValue::parse`], and
+    /// `Fault(ContradictoryAssumptions)`, without a span, for a stored value whose
+    /// assumptions contradict `scope`.
     pub(super) fn build(
         self,
         table: &Table<'_>,
         scope: Assumptions,
         context: &mut Context,
     ) -> Result<FunctionValue> {
-        let value = FunctionValue::build_from_syntax_tree(self.text, self.tree, scope, context)?;
-        let mut terms = bound_terms(table, value.term(), context)?;
-        for (name, term) in bound_terms(table, value.condition(), context)? {
-            if terms.iter().all(|(known, _)| *known != name) {
-                terms.push((name, term));
-            }
+        Ok(self.build_numeric(table, scope, None, context)?.0)
+    }
+
+    /// [`FunctionText::build`] for `approx` with `taken`, the symbols that the
+    /// request has a value or a fact for: its names may also stand for rounded
+    /// numbers and for balls, and the symbols of the balls are none of `taken`.
+    pub(super) fn build_numeric(
+        self,
+        table: &Table<'_>,
+        scope: Assumptions,
+        taken: Option<&BTreeSet<String>>,
+        context: &mut Context,
+    ) -> Result<NumericFunction> {
+        let (text, tree) = (self.text, self.tree);
+        let (mut balls, mut facts) = (BTreeMap::new(), BTreeSet::new());
+        let Some(bindings) = table.bindings.filter(|bindings| !bindings.is_empty()) else {
+            let value = FunctionValue::build_from_syntax_tree(text, tree, scope, context)?;
+            return Ok((value, balls, facts));
+        };
+        let takes = taken.map_or(Takes::Function, |_| Takes::Numeric);
+        let mut names = Names::find(bindings, text, &tree, takes, context)?;
+        if let Some(taken) = taken {
+            balls = names.name_balls(bindings, text, taken, context)?;
         }
-        if terms.is_empty() {
-            return Ok(value);
+        let mark = context.mark();
+        let value = FunctionValue::build_with_names(text, tree, &mut names, scope, context);
+        context.restore(mark);
+        let value = value.map_err(|error| names.locate(error))?;
+        for stored in names.reached {
+            let entries = stored.assumptions().entries();
+            facts.extend(entries.map(|(symbol, _)| String::from(symbol)));
         }
-        let mut replacements = Vec::with_capacity(terms.len());
-        for (name, term) in terms {
-            let replacement = FunctionValue::from_term(&term, Assumptions::new(), context)?;
-            replacements.push((name, replacement));
-        }
-        let unscoped = FunctionValue::new(
-            value.term().clone(),
-            value.condition().clone(),
-            Assumptions::new(),
-            context,
-        )?;
-        let replaced = unscoped.substitute(&replacements, context)?;
-        FunctionValue::new(
-            replaced.term().clone(),
-            replaced.condition().clone(),
-            value.assumptions().clone(),
-            context,
-        )
+        Ok((value, balls, facts))
     }
 }
 
-/// Reads `text` as a function value without assumptions: both steps of
-/// [`FunctionText`] at once.
+/// The function value of a text of `approx`, the balls by the symbols that stand
+/// for them in it, and the symbols of the facts that its stored values brought.
+pub(super) type NumericFunction = (
+    FunctionValue,
+    BTreeMap<String, ApproxInput>,
+    BTreeSet<String>,
+);
+
+/// Reads `text` as a function value without assumptions but for those of its
+/// stored values: both steps of [`FunctionText`] at once.
 pub(super) fn read_function(
     table: &Table<'_>,
     text: &str,
     context: &mut Context,
 ) -> Result<FunctionValue> {
     FunctionText::read(text, context)?.build(table, Assumptions::new(), context)
-}
-
-/// The free symbols of `term` that the session of `table` binds, with their
-/// stored terms, in the byte order of the names; `Fault(Unsupported)` for a
-/// name bound to a value that is no term. Charges the walk of `term` and, for
-/// each free symbol, its bytes and one unit before it is looked up.
-fn bound_terms(
-    table: &Table<'_>,
-    term: &Term,
-    context: &mut Context,
-) -> Result<Vec<(String, Term)>> {
-    let mut terms = Vec::new();
-    let Some(bindings) = table.bindings else {
-        return Ok(terms);
-    };
-    if bindings.is_empty() || term.as_number().is_some() {
-        return Ok(terms);
-    }
-    for symbol in term.free_symbols(context)? {
-        context.charge((symbol.len() as u64).saturating_add(1))?;
-        let Some(value) = bindings.get(&symbol) else {
-            continue;
-        };
-        let Some(stored) = value.as_term() else {
-            return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
-        };
-        terms.push((symbol, stored.clone()));
-    }
-    Ok(terms)
 }
 
 /// Steps 6 and 7 of the order of a request: checks the byte sum of the text

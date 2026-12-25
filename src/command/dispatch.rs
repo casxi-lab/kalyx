@@ -1417,6 +1417,20 @@ fn f_subs(
     if bindings.is_empty() {
         return Ok(Settled::Value(Answer::FunctionValue(value)));
     }
+    // The assumptions of a stored value on a right side are merged once more in
+    // `substitute`, which does not say at which operand they contradict the scope.
+    if bindings
+        .iter()
+        .any(|(_, right)| !right.assumptions().is_empty())
+    {
+        let replaced = bindings.iter().map(|(name, _)| name.clone()).collect();
+        let kept = value.assumptions().without(&replaced, context);
+        let mut kept = operands::in_operand(kept, name, 0)?;
+        for ((_, right), entry) in bindings.iter().zip(binding_entries) {
+            let merged = kept.merge(right.assumptions(), context);
+            kept = operands::in_operand(merged, name, entry.index)?;
+        }
+    }
     let substituted = operands::in_operand(value.substitute(&bindings, context), name, 0)?;
     Ok(Settled::Value(Answer::FunctionValue(substituted)))
 }

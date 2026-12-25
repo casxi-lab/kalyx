@@ -1133,8 +1133,9 @@ pub(crate) enum ApproxInput {
     Rational(Rational),
     /// A certified enclosure literal (`x = [lo, hi]` or `z = ([rlo, rhi], [ilo, ihi])`).
     Enclosure(Box<ComplexBall>),
-    /// A general closed expression binding (`x = sqrt(2)`, `x = pi/4`).
-    Expression(FunctionValue),
+    /// A general closed expression binding (`x = sqrt(2)`, `x = pi/4`), with the
+    /// balls that its symbols stand for, which only a session has.
+    Expression(FunctionValue, BTreeMap<String, ApproxInput>),
 }
 
 impl ApproxInput {
@@ -1146,13 +1147,19 @@ impl ApproxInput {
                 bound(Storage::new(1, 1).saturating_add(q.storage()), context)
             }
             Self::Enclosure(ball) => ball.storage_cost(context),
-            Self::Expression(fv) => {
+            Self::Expression(fv, balls) => {
                 context.charge(1)?;
-                let cost = fv
+                let mut cost = fv
                     .term()
                     .storage()
                     .saturating_add(fv.condition().storage())
                     .saturating_add(fv.assumptions().storage());
+                for (name, ball) in balls {
+                    let ball = ball.storage_cost(context)?;
+                    cost = cost
+                        .saturating_add(ball)
+                        .saturating_add(Storage::new(0, name.len() as u64));
+                }
                 bound(cost, context)
             }
         }
@@ -1453,10 +1460,9 @@ impl<'a> FunctionEvaluator<'a> {
                 enc.storage_cost(context)?;
                 (**enc).clone()
             }
-            ApproxInput::Expression(fv) => {
-                let empty = BTreeMap::new();
+            ApproxInput::Expression(fv, balls) => {
                 let mut sub =
-                    FunctionEvaluator::new(&empty, self.precision, self.working_bits, context)?;
+                    FunctionEvaluator::new(balls, self.precision, self.working_bits, context)?;
                 match sub.eval_function_value(fv, context)? {
                     Settled::Value(val) => val,
                     Settled::State(state) => return Ok(Settled::State(state)),

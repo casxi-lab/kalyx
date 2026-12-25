@@ -258,6 +258,19 @@ fn substitute_function_inner(
     bindings: &[(String, FunctionValue)],
     context: &mut Context,
 ) -> Result<FunctionValue> {
+    let (term, condition, scope) = substitute_parts(value, bindings, context)?;
+    // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
+    // `LimitScope::Value` storage.
+    FunctionValue::new(term, condition, scope, context)
+}
+
+/// The term, the condition and the scope of [`substitute_function`], where the
+/// condition may be `false`.
+pub(super) fn substitute_parts(
+    value: &FunctionValue,
+    bindings: &[(String, FunctionValue)],
+    context: &mut Context,
+) -> Result<(Term, Term, Assumptions)> {
     context.charge(SUBS_CHARGE)?;
     let mut map = BTreeMap::new();
     let mut removed = BTreeSet::new();
@@ -344,10 +357,7 @@ fn substitute_function_inner(
 
     let combined_cond = domain::conjoin(&all_conds, context)?;
     let simplified_cond = refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
-
-    // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
-    // `LimitScope::Value` storage.
-    FunctionValue::new(clean_term, simplified_cond, target_scope, context)
+    Ok((clean_term, simplified_cond, target_scope))
 }
 
 /// Validates a binding name against symbol rules and duplicate keys, mapping

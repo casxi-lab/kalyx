@@ -1236,7 +1236,7 @@ fn names_that_an_operation_binds_or_declares_are_not_replaced() {
 fn a_function_value_keeps_the_conditions_of_its_text() {
     let mut session = Session::new();
     bind(&mut session, "b", "simplify", "x - 1");
-    // `b/b` cancels and leaves its condition, in which `b` is replaced.
+    // `b/b` cancels and leaves its condition, that of the value of `b`.
     let request = at(&session, "fexpr", "b/b").with_operand("scope", "x: real");
     let found = run(&mut session, &request);
     let written = Request::new("fexpr", "x", "(x - 1)/(x - 1)")
@@ -1244,10 +1244,11 @@ fn a_function_value_keeps_the_conditions_of_its_text() {
         .with_context_version(1);
     assert_eq!(found, line(&execute(&written, &mut fresh())));
     assert!(found.contains("!= 0"), "{found}");
+    // With 0 in its place it is `0/0`.
     bind(&mut session, "b", "eval", "0");
     let request = at(&session, "fexpr", "b/b");
     let found = error(session.execute(&request, &mut fresh()));
-    assert_fault(&found, FaultKind::OutsideDomain, &[("fexpr", 0)]);
+    assert_fault(&found, FaultKind::DivisionByZero, &[("fexpr", 0)]);
 }
 
 #[test]
@@ -1566,10 +1567,129 @@ const TERM_FORMS: [Form; 49] = [
     (("ineq", "NAME < 4", &[]), 0, "f", HOLE, "Iio(1)"),
 ];
 
+/// The operands of `approx` before the bindings.
+const BITS: (&str, &str) = ("precision", "16");
+const NO_FACTS: (&str, &str) = ("scope", "-");
+const REAL: (&str, &str) = ("scope", "x: real");
+
+/// The operands that are read as a function expression, as [`TERM_FORMS`].
+const FUNCTION_FORMS: [Form; 18] = [
+    (("fexpr", NAME, &[]), 0, "g", "sqrt(x^2)", "\tsqrt(x^2)\t"),
+    (("fexpr", NAME, &[]), 0, "p", "(x + y)", "\tx + y\t"),
+    (("fexpr", NAME, &[]), 0, "e", "(-i)", "\t-i\t"),
+    (
+        ("fexpr", "NAME + 1", &[]),
+        0,
+        "g",
+        "sqrt(x^2)",
+        "\t1 + sqrt(x^2)\t",
+    ),
+    (
+        ("fexpr", NAME, &[]),
+        0,
+        "f",
+        "((x + 1) + 0/(x - 1))",
+        "-1 + x != 0",
+    ),
+    (
+        ("f-refine", NAME, &[REAL]),
+        0,
+        "g",
+        "sqrt(x^2)",
+        "\tabs(x)\t",
+    ),
+    (
+        ("f-ask", NAME, &[("property", "real"), REAL]),
+        0,
+        "g",
+        "sqrt(x^2)",
+        "\ttrue; ",
+    ),
+    (("f-diff", NAME, &[]), 0, "h", "sin(x)", "\tcos(x)\t"),
+    (
+        ("f-series", NAME, &[("center", "0"), ("order", "4")]),
+        0,
+        "h",
+        "sin(x)",
+        "[1: 1, 3: -1/6]",
+    ),
+    (
+        ("f-subs", NAME, &[("binding", "x = y")]),
+        0,
+        "h",
+        "sin(x)",
+        "\tsin(y)\t",
+    ),
+    (
+        ("f-subs", "sqrt(y)", &[("binding", "y = NAME")]),
+        1,
+        "h",
+        "sin(x)",
+        "\tsqrt(sin(x))\t",
+    ),
+    (
+        ("approx", NAME, &[BITS, NO_FACTS, ("binding", "x = 1")]),
+        0,
+        "h",
+        "sin(x)",
+        "real-ball",
+    ),
+    (
+        (
+            "approx",
+            "NAME + 1",
+            &[BITS, NO_FACTS, ("binding", "x = 3")],
+        ),
+        0,
+        "f",
+        HOLE,
+        "[5, 5]",
+    ),
+    (
+        ("approx", NAME, &[BITS, NO_FACTS]),
+        0,
+        "a",
+        ROOT,
+        "real-ball",
+    ),
+    (
+        ("approx", NAME, &[BITS, NO_FACTS]),
+        0,
+        "z",
+        "(1 + i)",
+        "complex-ball",
+    ),
+    (
+        ("approx", NAME, &[BITS, NO_FACTS]),
+        0,
+        "e",
+        "(-i)",
+        "complex-ball",
+    ),
+    (
+        ("approx", "x^2", &[BITS, NO_FACTS, ("binding", "x = NAME")]),
+        3,
+        "a",
+        ROOT,
+        "real-ball",
+    ),
+    (
+        (
+            "approx",
+            "x + 1",
+            &[BITS, NO_FACTS, ("binding", "x = NAME")],
+        ),
+        3,
+        "z",
+        "(1 + i)",
+        "complex-ball",
+    ),
+];
+
 #[test]
 fn a_stored_name_gives_what_the_written_value_gives() {
     let mut session = with_values();
-    for (texts, _, name, written, part) in TERM_FORMS {
+    for (texts, _, name, written, part) in TERM_FORMS.into_iter().chain(FUNCTION_FORMS) {
         let line = |text: &str| {
             let request = named(&session, texts, text);
             let line = after_versions(&run(&mut copy_of(&session), &request));
@@ -1605,6 +1725,23 @@ fn a_stored_name_of_another_kind_is_refused() {
         assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
         assert_eq!(frames(&found), [frame], "{texts:?}");
         assert_ne!(found.message(), message);
+    }
+    for (texts, index, ..) in FUNCTION_FORMS {
+        // `approx` takes a ball, too. An unbound name is a symbol, which has no
+        // value there.
+        let others = &["d", "r", "T", "F", "B"][..4 + usize::from(texts.0 != "approx")];
+        for name in others {
+            let found = error(session.execute(&named(&session, texts, name), &mut fresh()));
+            assert_fault(&found, FaultKind::Unsupported, &[(texts.0, index)]);
+            assert_eq!(found.message(), message, "{texts:?}");
+        }
+        let outcome = session.execute(&named(&session, texts, "n"), &mut fresh());
+        if texts.0 == "approx" {
+            let found = error(outcome);
+            assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::UnknownSymbol));
+        } else {
+            assert!(outcome.result().is_ok(), "{texts:?}: {outcome:?}");
+        }
     }
     for input in ["g", "B", "e"] {
         let found = refused(&mut session, ("expand", input, &[]));
@@ -1758,6 +1895,13 @@ fn a_cancelled_name_still_counts() {
                 THREE,
                 Err(FaultKind::NonIntegerExponent),
             ),
+            (
+                "ineq",
+                "or(true, 0*f < 1)",
+                "or(true, 0*((x^2 - 1)/(x - 1)) < 1)",
+                &[],
+                Ok("domain=reals()"),
+            ),
             // A value that no expression has is an error where the building comes
             // to it, in every operand of a connective as well, but not in a
             // branch that is not selected.
@@ -1770,6 +1914,66 @@ fn a_cancelled_name_still_counts() {
                 Err(FaultKind::Unsupported),
             ),
             ("eval", "piecewise(true, 1, r)", "", &[], Ok("\t1\t")),
+        ],
+    );
+    // In a function expression the pole of `1/x` is in the term of the stored
+    // value and that of `log(x)` in its condition.
+    store(&mut session, "inverse", ("fexpr", "1/x", &[]));
+    store(&mut session, "ln", ("fexpr", "log(x)", &[]));
+    store(&mut session, "shifted", ("fexpr", "1/(x + 1)", &[]));
+    const LESS: &[(&str, &str)] = &[BITS, NO_FACTS, ("binding", "x = -1")];
+    const AT_ONE: &[(&str, &str)] = &[BITS, NO_FACTS, ("binding", "x = 1")];
+    let nonzero = Ok("\t0\tx != 0\t");
+    assert_written(
+        &mut session,
+        &[
+            ("fexpr", "0*inverse", "0*(1/x)", &[], nonzero),
+            ("fexpr", "0*ln", "0*log(x)", &[], nonzero),
+            // What `or(true, ...)` absorbs leaves no condition, but is built.
+            (
+                "fexpr",
+                "piecewise(or(true, 0*ln < 1), 1, 2)",
+                "piecewise(or(true, 0*log(x) < 1), 1, 2)",
+                &[],
+                Ok("\t1\ttrue\t"),
+            ),
+            (
+                "fexpr",
+                "piecewise(or(true, 0*r < 1), 1, 2)",
+                "",
+                &[],
+                Err(FaultKind::Unsupported),
+            ),
+            (
+                "fexpr",
+                "zero/zero",
+                "0/0",
+                &[],
+                Err(FaultKind::DivisionByZero),
+            ),
+            // The condition is one of the branch in which the name is written.
+            // It comes from the pole that stays in the term of the branch.
+            (
+                "approx",
+                "piecewise(x > 0, 0*shifted, 1)",
+                "piecewise(x > 0, 0*(1/(x + 1)), 1)",
+                LESS,
+                Ok("[1, 1]"),
+            ),
+            (
+                "approx",
+                "piecewise(x < 0, 0*shifted, 1)",
+                "piecewise(x < 0, 0*(1/(x + 1)), 1)",
+                LESS,
+                outside,
+            ),
+            (
+                "approx",
+                "piecewise(x > 2, f, 5)",
+                "piecewise(x > 2, (x^2 - 1)/(x - 1), 5)",
+                AT_ONE,
+                Ok("[5, 5]"),
+            ),
         ],
     );
     // The variable of a `root` is no name of the session.
@@ -1809,6 +2013,8 @@ fn an_error_has_a_span_unless_a_stored_name_is_written_there() {
                 Some((4, 23)),
             ),
             ("two + ", FaultKind::Syntax, Some((6, 6))),
+            // An error of reading the text has its span also at such a name.
+            ("two two", FaultKind::Syntax, Some((4, 7))),
         ] {
             let found = refused(&mut session, (operation, input, &[]));
             assert_eq!(found.kind(), ErrorKind::Fault(kind), "{input}: {found:?}");
@@ -1841,7 +2047,7 @@ fn an_error_has_a_span_unless_a_stored_name_is_written_there() {
 }
 
 /// An operation that reads a term and those that read a function expression.
-const NAMES_ARE_READ_BY: [&str; 1] = ["eval"];
+const NAMES_ARE_READ_BY: [&str; 2] = ["eval", "fexpr"];
 
 // The values are written as expressions before the building, so a limit that this
 // exceeds is an error even where the name is in a branch that is not selected.
@@ -1927,13 +2133,16 @@ fn a_form_takes_its_values_once_it_is_built() {
         for (name, text) in bindings {
             bind(&mut session, name, "simplify", text);
         }
-        let request = at(&session, "simplify", input);
-        let outcome = session.execute(&request, &mut fresh());
-        let Ok(Settled::Value(Answer::Term(term))) = outcome.into_result() else {
-            panic!("{input}: no term");
-        };
-        let value = substitute_term(&computed(&term, c), &numbers, c).unwrap();
-        assert_eq!(value.display(c).unwrap(), expected, "{input}");
+        for operation in ["simplify", "fexpr"] {
+            let request = at(&session, operation, input);
+            let term = match session.execute(&request, &mut fresh()).into_result() {
+                Ok(Settled::Value(Answer::Term(term))) => term,
+                Ok(Settled::Value(Answer::FunctionValue(value))) => value.term().clone(),
+                other => panic!("{operation} {input}: {other:?}"),
+            };
+            let value = substitute_term(&computed(&term, c), &numbers, c).unwrap();
+            assert_eq!(value.display(c).unwrap(), expected, "{operation} {input}");
+        }
     }
     // The pole of a value that cancels there stays, and only then.
     let mut session = with_values();
@@ -1941,6 +2150,394 @@ fn a_form_takes_its_values_once_it_is_built() {
     assert!(line.contains("0*(-1 + x)^(-1)"), "{line}");
     let line = fields_in(&mut session, ("simplify", "derivative(y*pole, y, 1)", &[]));
     assert!(!line.contains("0*"), "{line}");
+    // In a function expression that pole is in the condition.
+    for input in ["derivative(0*f, x, 1)", "derivative(0*pole, x, 1)"] {
+        let line = fields_in(&mut session, ("fexpr", input, &[]));
+        assert!(line.contains("-1 + x != 0"), "{input}: {line}");
+    }
+    // The variable of the derivative captures no symbol of `m`, which is `x`: the
+    // answers are those that the entry gave when it replaced names in the terms.
+    let kept = "substitute(derivative(m*x, x, 1), m = x)";
+    let request = ("simplify", "derivative(m*x, x, 1)", &[][..]);
+    assert_eq!(fields_in(&mut session, request), kept);
+    let request = ("fexpr", "derivative(m*x, x, 1)", &[][..]);
+    let line = fields_in(&mut session, request);
+    assert_eq!(line, format!("function-value\t{kept}\tdefined({kept})\t-"));
+}
+
+// The conditions of the operands of a form that stand outside its first operand
+// are not in reach of its replacements: a symbol of a value in them is not looked
+// up, also where the session binds its name.
+#[test]
+fn a_form_leaves_the_conditions_of_its_other_operands() {
+    let mut session = Session::new();
+    // 2, where `k` is not 0.
+    store(&mut session, "order", ("fexpr", "2 + 0*log(k)", &[]));
+    bind(&mut session, "k", "simplify", "x - 7");
+    for input in ["derivative(k*x^2, x, order)", "substitute(k*y, y = order)"] {
+        let line = fields_in(&mut session, ("fexpr", input, &[]));
+        let condition = line.split('\t').nth(2).unwrap();
+        assert!(condition.contains("k != 0"), "{input}: {line}");
+        assert!(!condition.contains("-7 + x != 0"), "{input}: {line}");
+    }
+}
+
+// `defined(k)` is false where the condition stored with `k` does not hold, and it
+// is no error where that condition itself has no value. A name outside the
+// `defined` and one in a branch that is not selected change nothing.
+#[test]
+fn defined_looks_at_the_condition_of_a_stored_value() {
+    let mut session = with_values();
+    let hole = "x + 1 + 0/(x - 1)";
+    store(&mut session, "k", ("fexpr", hole, &[]));
+    store(&mut session, "q", ("fexpr", "log(1/x)", &[]));
+    let mut at_point = |input: &str, point: &str| {
+        let point = format!("x = {point}");
+        let texts: RequestTexts = ("approx", input, &[BITS, NO_FACTS, ("binding", &point)]);
+        fields_in(&mut session, texts)
+    };
+    let is = |condition: &str| format!("piecewise({condition}, 1, 2)");
+    for (name, written, point, holds) in [
+        ("k", hole, "1", false),
+        ("k", hole, "2", true),
+        ("q", "log(1/x)", "0", false),
+        ("q", "log(1/x)", "1", true),
+        ("0*f", "0*((x^2 - 1)/(x - 1))", "1", false),
+        ("0*f", "0*((x^2 - 1)/(x - 1))", "2", true),
+        (
+            "piecewise(x > 0, k, 1)",
+            "piecewise(x > 0, x + 1 + 0/(x - 1), 1)",
+            "1",
+            false,
+        ),
+        (
+            "piecewise(x > 0, k, 1)",
+            "piecewise(x > 0, x + 1 + 0/(x - 1), 1)",
+            "2",
+            true,
+        ),
+        (
+            "piecewise(x > 0, k, 1)",
+            "piecewise(x > 0, x + 1 + 0/(x - 1), 1)",
+            "-1",
+            true,
+        ),
+    ] {
+        for (condition, holds) in [("defined(U)", holds), ("not(defined(U))", !holds)] {
+            let found = at_point(&is(&condition.replace('U', name)), point);
+            let value = if holds { "[1, 1]" } else { "[2, 2]" };
+            assert!(
+                found.contains(value),
+                "{condition} of {name} at {point}: {found}"
+            );
+            let expected = at_point(&is(&condition.replace('U', written)), point);
+            assert_eq!(found, expected, "{condition} of {name} at {point}");
+        }
+    }
+    let mut term = |input: &str| {
+        let line = fields_in(&mut session, ("fexpr", input, &[]));
+        line.split('\t').nth(1).unwrap().to_owned()
+    };
+    let alone = term(&is("defined(log(y))"));
+    assert!(alone.contains("defined("), "{alone}");
+    assert_eq!(term(&is("defined(piecewise(true, log(y), k))")), alone);
+    let after = term(&format!("k*y*0 + {}", is("defined(log(y))")));
+    assert_eq!(after, alone);
+    // A form with names in its first operand brings a condition as well.
+    let form = term(&is("defined(derivative(0*f, x, 1))"));
+    assert!(form.contains("-1 + x != 0"), "{form}");
+}
+
+/// Binds `name` to the ball or the complex ball with the bounds `bounds`.
+fn store_ball(session: &mut Session, name: &str, bounds: &[&str]) {
+    let roles = ["real_lower", "real_upper", "imag_lower", "imag_upper"];
+    let operands: Vec<_> = roles.into_iter().zip(bounds.iter().copied()).collect();
+    store(session, name, ("ball", "53", &operands));
+}
+
+/// A precision of 53 bits under which an answer as wide as a stored ball counts.
+const WIDE: (&str, &str) = (
+    "precision",
+    "bits: 53; rounding: nearest; abs: 1000; rel: 1000; guards: 0..16; iterations: 100",
+);
+
+/// The fields of `approx` of `input` with `operands` after the precision [`WIDE`]
+/// and without facts.
+fn approximation(session: &mut Session, input: &str, operands: &[(&str, &str)]) -> String {
+    let operands = [&[WIDE, NO_FACTS], operands].concat();
+    fields_in(session, ("approx", input, &operands))
+}
+
+// A stored ball in `approx` is what a symbol bound to the written ball is.
+#[test]
+fn a_stored_ball_is_a_number_of_approx() {
+    const REAL_BALL: (&str, &str) = ("binding", "y = [1, 2]");
+    const COMPLEX_BALL: (&str, &str) = ("binding", "y = ([1, 2], [3, 4])");
+    let mut session = with_values();
+    store_ball(&mut session, "C", &["1", "2", "3", "4"]);
+    let third = (
+        "round",
+        "1/3",
+        &[("bits", "30"), ("rounding", "nearest")][..],
+    );
+    store(&mut session, "third", third);
+    for (input, written, ball, part) in [
+        ("B", "y", REAL_BALL, "[1, 2]"),
+        ("B + 1", "y + 1", REAL_BALL, "[2, 3]"),
+        ("0*B", "0*y", REAL_BALL, "[0, 0]"),
+        ("B - B", "y - y", REAL_BALL, "[0, 0]"),
+        ("two*B^2", "2*y^2", REAL_BALL, "[2, 8]"),
+        ("C + 1", "y + 1", COMPLEX_BALL, "([2, 3], [3, 4])"),
+        ("C*C", "y*y", COMPLEX_BALL, "complex-ball"),
+        ("piecewise(true, B, r)", "y", REAL_BALL, "[1, 2]"),
+    ] {
+        let expected = approximation(&mut session, written, &[ball]);
+        assert!(expected.contains(part), "{written}: {expected}");
+        assert_eq!(approximation(&mut session, input, &[]), expected, "{input}");
+        // The same on the right side of a binding.
+        let right = format!("x = {input}");
+        let found = approximation(&mut session, "x", &[("binding", &right)]);
+        assert_eq!(found, expected, "{right}");
+    }
+    // The ball in the input and that of a binding are two numbers of it.
+    let bindings = [REAL_BALL, ("binding", "x = [1, 2]")];
+    let expected = approximation(&mut session, "y - x", &bindings);
+    assert!(expected.contains("[-1, 1]"), "{expected}");
+    let found = approximation(&mut session, "B - x", &[("binding", "x = B")]);
+    assert_eq!(found, expected);
+    // A rounded number is its exact rational value.
+    let value = fields_in(&mut session, ("session-get", "", &[("name", "third")]));
+    let value = value.split('\t').nth(1).unwrap().to_owned();
+    let exact = value.split(';').next().unwrap();
+    let expected = approximation(&mut session, &format!("({exact}) + 1"), &[]);
+    assert_eq!(approximation(&mut session, "third + 1", &[]), expected);
+    // Only `approx` takes these.
+    let message = no_expression(&mut session);
+    for name in ["B", "C", "third"] {
+        let found = refused(&mut session, ("fexpr", name, &[]));
+        assert_fault(&found, FaultKind::Unsupported, &[("fexpr", 0)]);
+        assert_eq!(found.message(), message);
+    }
+}
+
+// The symbol that stands for a ball while `approx` runs is none that the request
+// has: not in its texts, its bindings, its facts and those of the session, nor in
+// a value. It is in no answer and in no error.
+#[test]
+fn a_stored_ball_meets_no_other_symbol() {
+    let mut session = Session::new();
+    store_ball(&mut session, "B", &["1", "2"]);
+    store(&mut session, "k", ("fexpr", "B_ + 1", &[]));
+    store(&mut session, "logarithm", ("fexpr", "0*log(B_)", &[]));
+    let negative = ("fexpr", "3", &[("scope", "B_: negative")][..]);
+    store(&mut session, "less", negative);
+    let ten = ("binding", "B_ = 10");
+    let less = ("binding", "B_ = -1");
+    for (input, scope, bindings, value) in [
+        ("B + B_", "-", &[ten][..], "[11, 12]"),
+        (
+            "B + B_*B__",
+            "-",
+            &[ten, ("binding", "B__ = 2")],
+            "[21, 22]",
+        ),
+        ("B + k", "-", &[ten], "[12, 13]"),
+        ("B + logarithm", "-", &[ten], "[1, 2]"),
+        ("B + less", "-", &[less], "[4, 5]"),
+        ("B", "B_: negative", &[less], "[1, 2]"),
+        ("B", "-", &[less], "[1, 2]"),
+        // The left side of a binding names no value, and that of its text is the
+        // stored one.
+        ("B", "-", &[("binding", "B = 7")], "[1, 2]"),
+        ("B", "B: negative", &[("binding", "B = -7")], "[1, 2]"),
+        ("x + B", "-", &[ten, ("binding", "x = B + 5")], "[7, 9]"),
+    ] {
+        let operands = [&[WIDE, ("scope", scope)], bindings].concat();
+        let line = fields_in(&mut session, ("approx", input, &operands));
+        assert!(line.contains(value), "{input}: {line}");
+        assert!(!line.contains("B_"), "{input}: {line}");
+    }
+    // One long word of the text is one name, whatever it starts with.
+    let long = format!("B{}", "_".repeat(30_000));
+    let (input, binding) = (format!("B + {long}"), format!("{long} = 10"));
+    let texts = (
+        "approx",
+        &*input,
+        &[WIDE, NO_FACTS, ("binding", &*binding)][..],
+    );
+    let request = request(&session, texts);
+    let c = &mut context(Limits::new().with_max_work(1_000_000));
+    let line = line(&session.execute(&request, c));
+    assert!(line.contains("[11, 12]"), "{line}");
+    // Without a number for it, the fact of a value is not about the ball.
+    let found = refused(&mut session, ("approx", "B + less", &[WIDE, NO_FACTS]));
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+    // The facts of the session about it are about no name of the request.
+    assume(&mut session, "B_: negative");
+    let answer = approximation(&mut session, "B", &[]);
+    assert!(answer.contains("[1, 2]"), "{answer}");
+    for (input, kind) in [
+        ("B + n", FaultKind::UnknownSymbol),
+        // `B_` has no number, in the text, a term, a condition and a fact.
+        ("B + B_", FaultKind::UnknownSymbol),
+        ("B + k", FaultKind::UnknownSymbol),
+        ("B + logarithm", FaultKind::UnknownSymbol),
+        ("B + less", FaultKind::UnknownSymbol),
+        ("1/(B - B)", FaultKind::DivisionByZero),
+        ("log(0*B)", FaultKind::OutsideDomain),
+    ] {
+        let found = refused(&mut session, ("approx", input, &[WIDE, NO_FACTS]));
+        assert_eq!(found.kind(), ErrorKind::Fault(kind), "{input}: {found:?}");
+        assert_eq!((found.span(), frames(&found)), (None, vec![("approx", 0)]));
+        assert!(!format!("{found:?}").contains("B_"), "{found:?}");
+        let right = format!("x = {input}");
+        let operands = [WIDE, NO_FACTS, ("binding", &*right)];
+        let found = refused(&mut session, ("approx", "x", &operands));
+        assert_eq!(found.kind(), ErrorKind::Fault(kind), "{right}: {found:?}");
+    }
+}
+
+// A stored function value brings the assumptions that it was computed under. They
+// join the scope of the request and the assumptions of the session after these
+// two have met, and a contradiction is at the operand that names the value.
+#[test]
+fn a_stored_function_brings_its_assumptions() {
+    const CONTRADICTION: FaultKind = FaultKind::ContradictoryAssumptions;
+    const POSITIVE: (&str, &str) = ("scope", "x: positive");
+    const Y_IS_K: (&str, &str) = ("binding", "y = k");
+    let mut session = Session::new();
+    store(&mut session, "k", ("fexpr", "sqrt(x^2)", &[REAL]));
+    store(
+        &mut session,
+        "less",
+        ("fexpr", "3", &[("scope", "x: negative")]),
+    );
+    store(&mut session, "more", ("fexpr", "x", &[POSITIVE]));
+    bind(&mut session, "zero", "eval", "0");
+    let line = fields_in(&mut session, ("f-refine", "k", &[POSITIVE]));
+    assert_eq!(line, "function-value\tx\ttrue\tx: positive");
+    let line = fields_in(&mut session, ("fexpr", "k + more", &[]));
+    assert!(line.ends_with("\tx: positive"), "{line}");
+    // Those of a value in a branch that is not selected do not.
+    let line = fields_in(&mut session, ("fexpr", "piecewise(true, x, less)", &[]));
+    assert_eq!(line, "function-value\tx\ttrue\t-");
+
+    // A fact of a stored value is checked against the number of its symbol, also
+    // where the value cancels or is a number itself.
+    let less = ("binding", "x = -1");
+    let nested = ("binding", "x = less");
+    for (input, operands) in [
+        ("more", &[less][..]),
+        ("0*more", &[less]),
+        ("x", &[nested]),
+        ("x + 1", &[nested]),
+    ] {
+        let operands = [&[BITS, NO_FACTS], operands].concat();
+        let found = refused(&mut session, ("approx", input, &operands));
+        assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
+    }
+    let line = approximation(&mut session, "x + y", &[less, ("binding", "y = less")]);
+    assert!(line.contains("[2, 2]"), "{line}");
+
+    // A fact of a stored value is needed whatever the session assumes, although
+    // `approx` leaves out what only the session assumes.
+    let cancelled = ("approx", "0*more", &[BITS, NO_FACTS][..]);
+    let mut assuming = copy_of(&session);
+    assume(&mut assuming, "x: positive, t: real");
+    for session in [&mut session, &mut assuming] {
+        let found = refused(session, cancelled);
+        assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+    }
+    let line = approximation(&mut assuming, "0*more", &[("binding", "x = 1")]);
+    assert!(line.contains("[0, 0]"), "{line}");
+
+    // The scope and the session come first, then the bindings, then the input.
+    for (texts, index) in [
+        (("fexpr", "less", &[POSITIVE][..]), 0),
+        (("fexpr", "less + more", &[]), 0),
+        (("f-subs", "less + y", &[POSITIVE, ("binding", "y = 1")]), 0),
+        (("f-subs", "y", &[POSITIVE, ("binding", "y = less")]), 2),
+        (
+            (
+                "f-subs",
+                "y + t",
+                &[("binding", "y = less"), ("binding", "t = more")],
+            ),
+            2,
+        ),
+        (
+            (
+                "approx",
+                "y",
+                &[
+                    BITS,
+                    POSITIVE,
+                    ("binding", "x = 1"),
+                    ("binding", "y = less"),
+                ],
+            ),
+            4,
+        ),
+        (
+            (
+                "approx",
+                "less",
+                &[
+                    BITS,
+                    POSITIVE,
+                    ("binding", "x = 1"),
+                    ("binding", "y = less"),
+                ],
+            ),
+            4,
+        ),
+        (
+            ("approx", "less", &[BITS, POSITIVE, ("binding", "x = 1")]),
+            0,
+        ),
+    ] {
+        let found = refused(&mut session, texts);
+        assert_fault(&found, CONTRADICTION, &[(texts.0, index)]);
+    }
+    // `f-subs` drops the facts about the symbol that it replaces, and its answer is
+    // that of the value written out with its scope.
+    let line = fields_in(&mut session, ("f-subs", "x + 1", &[POSITIVE, nested]));
+    assert_eq!(line, "function-value\t4\ttrue\tx: negative");
+    let written = [REAL, ("binding", "y = sqrt(x^2)")];
+    let written = fields_outside(("f-subs", "y^2 + x", &written));
+    assert!(written.ends_with("\tx: real"), "{written}");
+    let line = fields_in(&mut session, ("f-subs", "y^2 + x", &[Y_IS_K]));
+    assert_eq!(line, written);
+    // The fact of `k` costs a unit in each of three merges, into the scope of the
+    // right side, into the one that finds the operand of a contradiction and into
+    // that of the answer. The second is made for a right side with facts alone, by
+    // a copy and a merge of a unit each.
+    store(&mut session, "j", ("fexpr", "sqrt(x^2)", &[]));
+    let work = |binding: &str| {
+        let texts: RequestTexts = ("f-subs", "y^2 + x", &[("binding", binding)]);
+        let (request, c) = (request(&session, texts), &mut fresh());
+        let outcome = copy_of(&session).execute(&request, c);
+        assert!(outcome.result().is_ok());
+        c.work_used()
+    };
+    assert_eq!(work("y = k"), work("y = j") + 5);
+
+    // A right side that is defined nowhere fails where it is built, at its index,
+    // and one whose condition only the evaluation refutes at the input.
+    for (right, index) in [("log(zero)", 3), ("piecewise(1 > 2, 1, undefined)", 0)] {
+        let right = format!("y = less + {right}");
+        let operands = [BITS, NO_FACTS, ("binding", &*right), less];
+        let found = refused(&mut session, ("approx", "y", &operands));
+        assert_fault(&found, FaultKind::OutsideDomain, &[("approx", index)]);
+    }
+
+    assume(&mut session, "x: complex&!real");
+    let found = refused(&mut session, ("f-refine", "k", &[]));
+    assert_fault(&found, CONTRADICTION, &[("f-refine", 0)]);
+    let found = refused(&mut session, ("f-refine", "k", &[POSITIVE]));
+    assert_fault(&found, CONTRADICTION, &[("f-refine", 1)]);
+    let found = refused(&mut session, ("approx", "x", &[BITS, NO_FACTS, nested]));
+    assert_fault(&found, CONTRADICTION, &[("approx", 3)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -2035,6 +2632,116 @@ fn a_name_is_charged_by_its_bytes() {
         assert_eq!(line(&outcome), format!("value\t0\t2\t0\t{written}"));
         let expected = stateless - parsing + 1 + reading + names;
         assert_eq!(c.work_used(), expected, "{input}");
+    }
+}
+
+// A name is looked up once in a text, and only where the session binds anything or
+// the text is no expression.
+#[test]
+fn a_name_is_looked_up_once_in_each_operand() {
+    const NAMED: &[(&str, &str)] = &[("scope", "abc")];
+    let mut others = Session::new();
+    bind(&mut others, "other", "eval", "2");
+    let work = |session: Option<&Session>, texts: RequestTexts| {
+        let c = &mut fresh();
+        let Some(session) = session else {
+            let _ = execute(&request(&Session::new(), texts), c);
+            return c.work_used();
+        };
+        let _ = copy_of(session).execute(&request(session, texts), c);
+        // Without the unit of the check of the version.
+        c.work_used() - 1
+    };
+    let alone = work(None, ("fexpr", "abc", &[]));
+    assert_eq!(work(Some(&Session::new()), ("fexpr", "abc", &[])), alone);
+    assert_eq!(work(Some(&others), ("fexpr", "abc", &[])), alone + 4);
+    // The grammar of a scope reads the name outside a session, and nothing else
+    // reads it inside.
+    let c = &mut fresh();
+    crate::syntax::parse_scope("abc", c).unwrap_err();
+    let alone = work(None, ("fexpr", "x", NAMED)) - c.work_used();
+    for session in [&Session::new(), &others] {
+        assert_eq!(work(Some(session), ("fexpr", "x", NAMED)), alone + 4);
+    }
+    // A name of a term is an expression, and costs its lookup once.
+    let mut session = Session::new();
+    bind(&mut session, "abc", "eval", "2");
+    bind(&mut session, "abcdef", "eval", "2");
+    for input in ["NAME", "NAME*NAME"] {
+        let [short, long] = ["abc", "abcdef"].map(|name| {
+            let input = input.replace(NAME, name);
+            let c = &mut fresh();
+            crate::syntax::read_tree(&input, c).unwrap();
+            work(Some(&session), ("simplify", &input, &[])) - c.work_used()
+        });
+        assert_eq!(long, short + 3, "{input}");
+    }
+}
+
+// `approx` has the answers, the errors and the work of its requests from before a
+// name could stand for a value: outside a session, and in one without bindings for
+// the unit of the version. Other bindings add the lookups of the names.
+#[test]
+fn approx_without_stored_names_costs_what_it_did() {
+    const FULL: (&str, &str) = (
+        "precision",
+        "bits: 30; rounding: nearest; abs: 1/1000; rel: 1/1000; guards: 0..16; iterations: 100",
+    );
+    const BAD_BITS: (&str, &str) = ("precision", "bits");
+    const BAD_SCOPE: (&str, &str) = ("scope", "x: what");
+    const TWO: (&str, &str) = ("binding", "x = 2");
+    const POLE: (&str, &str) = ("binding", "x = 1/0");
+    let mut others = with_values();
+    store_ball(&mut others, "C", &["1", "2", "3", "4"]);
+    // The work of each request, and what the lookups of its names cost.
+    let cases: [(&str, &[(&str, &str)], u64, u64); 12] = [
+        ("sqrt(2)", &[("precision", "30"), NO_FACTS], 1875, 0),
+        ("x + 1/3", &[BITS, ("scope", "x: positive"), TWO], 731, 2),
+        (
+            "x + y",
+            &[
+                BITS,
+                ("scope", "x: positive, y: real"),
+                ("binding", "x = sqrt(2)"),
+                ("binding", "y = [1/2, 3/4]"),
+            ],
+            32151,
+            4,
+        ),
+        (
+            "0/x + y",
+            &[FULL, NO_FACTS, TWO, ("binding", "y = 1/3")],
+            817,
+            4,
+        ),
+        ("x", &[BITS, ("scope", "x: negative"), TWO], 209, 2),
+        ("x + y", &[BITS, NO_FACTS, TWO], 402, 4),
+        ("x", &[BAD_BITS, BAD_SCOPE, POLE], 13, 0),
+        ("x + 1/0", &[BITS, BAD_SCOPE, POLE], 58, 0),
+        ("x + 1/0", &[BITS, REAL, POLE], 88, 0),
+        ("x + 1/0", &[BITS, REAL, ("binding", "x = 1")], 95, 2),
+        ("x + 1/0", &[BITS, REAL, ("binding", "x = 1"), TWO], 90, 0),
+        (
+            "x +",
+            &[BAD_BITS, ("scope", "?"), ("binding", "= 1")],
+            10,
+            0,
+        ),
+    ];
+    for (input, operands, work, lookups) in cases {
+        let texts = ("approx", input, operands);
+        let c = &mut fresh();
+        let expected = line(&execute(&request(&Session::new(), texts), c));
+        assert_eq!(c.work_used(), work, "{input}: {expected}");
+        for (session, more) in [(&Session::new(), 1), (&others, 1 + lookups)] {
+            let c = &mut fresh();
+            let mut session = copy_of(session);
+            let request = request(&session, texts);
+            let found = line(&session.execute(&request, c));
+            let version = format!("\t{}\t", session.version());
+            assert_eq!(found.replacen(&version, "\t0\t", 1), expected, "{input}");
+            assert_eq!(c.work_used(), work + more, "{input}");
+        }
     }
 }
 
@@ -4228,7 +4935,9 @@ const REPRESENTATIVES: [Representative; 23] = [
         id: "I09",
         build: || with_stored_scope("x: positive"),
         call: |session, c| call(session, ("f-refine", "sqrt(x^2)", &[("scope", "S")]), c),
-        points: 77,
+        // The name `x` is looked up when the text is read, so that nothing walks over
+        // the value for its symbols, 4 points in its term and 1 in its condition.
+        points: 72,
         least: (10, 54),
     },
     Representative {

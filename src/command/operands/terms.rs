@@ -10,16 +10,19 @@ use crate::algebra::{
     SquarefreeDecomposition,
 };
 use crate::coefficient::{CoefficientRing, Rationals};
-use crate::functions::with_zero_products;
+use crate::context::StorageCost;
+use crate::functions::{FunctionValue, NamedValue, with_zero_products};
 use crate::multivariate::MultivariateRing;
 use crate::number::{Integer, Rational};
+use crate::numerical::{ComplexBall, RoundedReal};
 use crate::polynomial::{Polynomial, PolynomialRing};
-use crate::real_roots::{ComplexAlgebraic, RealAlgebraic};
+use crate::real_roots::{ComplexAlgebraic, FieldElement, RealAlgebraic};
 use crate::term::{Term, integer_exponent};
 use crate::value::Value;
 use crate::{Context, Error, FaultKind, Result};
 
-use super::super::MultivariatePolynomialAnswer;
+use super::super::values::copied;
+use super::super::{ComplexBallAnswer, MultivariatePolynomialAnswer, RealBallAnswer};
 use super::NOT_AN_EXPRESSION;
 
 /// The kinds of values that the names in an operand can stand for.
@@ -30,6 +33,46 @@ pub(super) enum Takes<'r> {
     /// These and the multivariate polynomials and factorizations, which must be
     /// of the ring, if there is one.
     Ring(Option<&'r MultivariateRing<Rationals>>),
+    /// Those of every expression, the function values, the multivariate polynomials
+    /// and the elements of a number field, by its embedding.
+    Function,
+    /// These, the rounded numbers and the balls.
+    Numeric,
+}
+
+/// The value of `name`, which is bound to `value`, in an operand that takes
+/// `takes`, with the errors of [`term_of`]. A ball is the symbol `name`, until
+/// another one stands for it.
+pub(super) fn named_value<'a>(
+    name: &str,
+    value: &'a Value,
+    takes: Takes<'_>,
+    context: &mut Context,
+) -> Result<NamedValue<'a>> {
+    let is_ball = value.downcast_atom::<RealBallAnswer>().is_some()
+        || value.downcast_atom::<ComplexBallAnswer>().is_some();
+    let stored = match takes {
+        Takes::Function | Takes::Numeric => value.downcast_atom::<FunctionValue>(),
+        Takes::Term | Takes::Ring(_) => None,
+    };
+    let term = match stored {
+        Some(stored) => stored.term().clone(),
+        None if is_ball && matches!(takes, Takes::Numeric) => Term::symbol(name, context)?,
+        None => term_of(value, takes, context)?,
+    };
+    Ok(NamedValue { term, stored })
+}
+
+/// A copy of the ball that `value` is, if it is one.
+pub(super) fn ball_of(value: &Value, context: &mut Context) -> Result<Option<ComplexBall>> {
+    if let Some(answer) = value.downcast_atom::<ComplexBallAnswer>() {
+        return copied(answer.ball(), value.storage(), context).map(Some);
+    }
+    let Some(answer) = value.downcast_atom::<RealBallAnswer>() else {
+        return Ok(None);
+    };
+    let ball = copied(answer.ball(), value.storage(), context)?;
+    ComplexBall::from_real(&ball, context).map(Some)
 }
 
 /// The term of `value` in an operand that takes `takes`.
@@ -38,7 +81,7 @@ pub(super) enum Takes<'r> {
 ///
 /// `Fault(Unsupported)` for a value of another kind and `Fault(VariableMismatch)`
 /// for one of another ring, both without a span, and those of the construction.
-pub(super) fn term_of(value: &Value, takes: Takes<'_>, context: &mut Context) -> Result<Term> {
+fn term_of(value: &Value, takes: Takes<'_>, context: &mut Context) -> Result<Term> {
     if let Some(term) = value.as_term() {
         return Ok(term.clone());
     }
@@ -64,16 +107,30 @@ pub(super) fn term_of(value: &Value, takes: Takes<'_>, context: &mut Context) ->
         let factors = factors.map(|factor| (factor.factor(), factor.multiplicity()));
         return factored_term(product.variable(), product.leading(), factors, context);
     }
-    if let Takes::Ring(ring) = takes {
-        if let Some(answer) = value.downcast_atom::<MultivariatePolynomialAnswer>() {
+    if !matches!(takes, Takes::Term)
+        && let Some(answer) = value.downcast_atom::<MultivariatePolynomialAnswer>()
+    {
+        if let Takes::Ring(ring) = takes {
             check_ring(ring, answer.ring(), context)?;
-            return answer.ring().to_term(answer.polynomial(), context);
         }
-        if let Some(product) = value.downcast_atom::<MultivariateFactorization>() {
-            check_ring(ring, product.ring(), context)?;
-            let polynomial = product.recompose(context)?;
-            return product.ring().to_term(&polynomial, context);
-        }
+        return answer.ring().to_term(answer.polynomial(), context);
+    }
+    if let Takes::Ring(ring) = takes
+        && let Some(product) = value.downcast_atom::<MultivariateFactorization>()
+    {
+        check_ring(ring, product.ring(), context)?;
+        let polynomial = product.recompose(context)?;
+        return product.ring().to_term(&polynomial, context);
+    }
+    if let Takes::Function | Takes::Numeric = takes
+        && let Some(element) = value.downcast_atom::<FieldElement>()
+    {
+        return Term::from_complex_algebraic(&element.to_complex(context)?, context);
+    }
+    if let Takes::Numeric = takes
+        && let Some(rounded) = value.downcast_atom::<RoundedReal>()
+    {
+        return Term::number(rounded.value().clone(), context);
     }
     Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION))
 }
