@@ -855,18 +855,6 @@ pub(super) fn read(
 ) -> Result<Operands> {
     start(name, table, request, context)?;
     let input = in_operand(read_term(table, &request.input, context), name, 0)?;
-    let mut roles = Vec::with_capacity(table.roles.len());
-    let mut role = 0;
-    while role < table.roles.len() {
-        let entries = &table.roles[role];
-        let mut terms = Vec::with_capacity(entries.len());
-        let mut entry = 0;
-        while entry < entries.len() {
-            terms.push(read_entry(name, table, entries[entry], context)?);
-            entry += 1;
-        }
-        roles.push(terms);
-        role += 1;
-    }
+    let roles = stored::read_roles(name, table, context)?;
     Ok(Operands { input, roles })
 }

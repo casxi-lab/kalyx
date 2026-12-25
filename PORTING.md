@@ -127,7 +127,7 @@ and the notation `krepi@` of a source.
   names in one pass) are the reference of `src/session.rs`,
   `src/session/bindings.rs`, `src/command/session.rs`, `src/command/values.rs`
   and the reading of operands in `src/command/operands.rs`,
-  `src/command/operands/stored.rs` and `src/command/terms.rs`, which are written
+  `src/command/operands/stored.rs` and `src/command/operands/terms.rs`, which are written
   anew from the [session contract](docs/components/session/contract.md). Lines
   718 to 731 and 834 to 870 of `src/environment.rs`, lines 144 to 171 of
   `src/environment/encode.rs`, lines 48 to 72 of

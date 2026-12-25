@@ -137,7 +137,9 @@ pub enum FaultKind {
     /// and the disjunction of two
     /// [`RealRelation`](crate::real_sets::RealRelation)s and
     /// [`Factorization::recompose`](crate::algebra::Factorization::recompose).
-    /// No operation of the dispatch table reports it. The methods of a
+    /// In a session the command entry reports it for a stored value in another
+    /// variable, monomial order or number field than its operand must have; no
+    /// operation of the dispatch table reports it otherwise. The methods of a
     /// coefficient field assume that their elements belong to the receiver
     /// and do not report it.
     VariableMismatch,

@@ -2023,7 +2023,6 @@ fn operands_are_read_in_one_place() {
                 | "parse_user_function"
                 | "parse_with_calls"
                 | "read_call_tree"
-                | "read_condition_tree"
                 | "read_program_tree"
                 | "read_tree_with_calls"
                 | "read_user_function_tree"
