@@ -20,11 +20,14 @@
 mod session_replay;
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use kalyx::algebra::RationalFunction;
-use kalyx::command::Answer;
+use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::session::Session;
+use kalyx::syntax::parse_scope;
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled,
 };
@@ -692,6 +695,306 @@ fn values_that_write_no_variable_count_its_name_once() {
         }
     }
     assert_eq!(measured, expected);
+}
+
+// ---------------------------------------------------------------------------
+// The requests of the forms without stored names
+
+/// A place in a request where an operand is written as a whole: the
+/// operation, the variable, the input and the operand table of a request that
+/// succeeds; the operand of the place, `input` or a role; and a text that the
+/// place does not read and that is no name either. The table is written as in
+/// line mode, and no text of it holds a `;`.
+type Place = [&'static str; 6];
+
+const BROKEN_TERM: &str = "1 + )";
+const BROKEN_SET: &str = "Icc(0, )";
+const BROKEN_CONDITION: &str = "x > )";
+const BROKEN_SCOPE: &str = "x:";
+const BROKEN_FIELD: &str = "field(t^2 + 1, )";
+const BROKEN_PRECISION: &str = "53 bits";
+
+/// The places whose requests the fixture records, one in a line.
+#[rustfmt::skip]
+const PLACES: [Place; 75] = [
+    ["refine", "x", "x^2 - 2", "width=1/100", "input", BROKEN_TERM],
+    ["alg-root", "x", "(x - 1)^3 * (x + 2)", "index=1", "input", BROKEN_TERM],
+    ["complex-roots", "x", "x^2 + 1", "", "input", BROKEN_TERM],
+    ["complex-root", "x", "x^2 + 1", "index=1", "input", BROKEN_TERM],
+    ["set", "", "union(Icc(-1, 1), Ioo(1, 2))", "", "input", BROKEN_SET],
+    ["interval", "", "Icc(0, 1)", "", "input", BROKEN_SET],
+    ["set-union", "", "Icc(0, 1)", "right=Icc(2, 3)", "input", BROKEN_SET],
+    ["set-union", "", "Icc(-1, 1)", "right=Ioo(1, 2)", "right", BROKEN_SET],
+    ["set-intersect", "", "Icc(0, 1)", "right=Ioi(0)", "input", BROKEN_SET],
+    ["set-intersect", "", "Icc(-1, 1)", "right=Ico(1, 2)", "right", BROKEN_SET],
+    ["set-difference", "", "Icc(0, 1)", "right=Ioi(0)", "input", BROKEN_SET],
+    ["set-difference", "", "Icc(-1, 1)", "right=Icc(0, 0)", "right", BROKEN_SET],
+    ["set-complement", "", "Icc(0, 0)", "", "input", BROKEN_SET],
+    ["contains", "", "Icc(0, 1)", "point=1/2", "input", BROKEN_SET],
+    ["rel-not", "x", "1/x > 0", "", "input", BROKEN_CONDITION],
+    ["rel-and", "x", "x > 0", "right=x < 1", "input", BROKEN_CONDITION],
+    ["rel-and", "x", "1/x > 0", "right=x <= 2", "right", BROKEN_CONDITION],
+    ["rel-or", "x", "x > 0", "right=x < -1", "input", BROKEN_CONDITION],
+    ["rel-or", "t", "t^2 < 1", "right=t >= 1", "right", BROKEN_CONDITION],
+    ["fexpr", "", "sqrt(x^2)", "scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-refine", "", "sqrt(x^2)", "scope=x: positive", "scope", BROKEN_SCOPE],
+    ["ask", "", "x", "property=real;scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-ask", "", "x", "property=positive;scope=x: negative", "scope", BROKEN_SCOPE],
+    ["f-diff", "x", "sin(x)", "scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-series", "x", "exp(x)", "center=0;order=3;scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-subs", "", "x", "scope=x: real;binding=x = y", "scope", BROKEN_SCOPE],
+    ["approx", "", "x", "precision=53;scope=x: real;binding=x = 2", "scope", BROKEN_SCOPE],
+    ["at", "x", "(x^2 - 1)/(x - 1)", "point=2", "input", BROKEN_TERM],
+    ["rat-diff", "x", "(x^2 - 1)/(x - 1)", "", "input", BROKEN_TERM],
+    ["apart", "x", "1/(x^2 - 1)", "", "input", BROKEN_TERM],
+    ["alg-at", "t", "t^2 + 1", "point=root(t^2 - 2, 1)", "input", BROKEN_TERM],
+    ["complex-at", "t", "t^2 + 1", "point=i", "input", BROKEN_TERM],
+    ["alg", "", "root(x^2 - 2, 1)", "", "input", BROKEN_TERM],
+    ["radical", "", "-8", "degree=3", "input", BROKEN_TERM],
+    ["minpoly", "t", "root(x^2 - 2, 1)", "", "input", BROKEN_TERM],
+    ["alg-compare", "", "root(x^2 - 2, 1)", "right=1", "input", BROKEN_TERM],
+    ["alg-compare", "", "1", "right=root(x^2 - 2, 1)", "right", BROKEN_TERM],
+    ["alg-at", "x", "x^2", "point=root(t^2 - 2, 1)", "point", BROKEN_TERM],
+    ["contains", "", "Icc(0, 2)", "point=root(x^2 - 2, 1)", "point", BROKEN_TERM],
+    ["complex", "", "1 + 2*i", "", "input", BROKEN_TERM],
+    ["conjugate", "", "1 + i", "", "input", BROKEN_TERM],
+    ["norm2", "", "3 + 4*i", "", "input", BROKEN_TERM],
+    ["principal-root", "", "-8", "degree=3", "input", BROKEN_TERM],
+    ["complex-minpoly", "t", "1 + i", "", "input", BROKEN_TERM],
+    ["complex-real", "", "3 + 4*i", "", "input", BROKEN_TERM],
+    ["complex-imag", "", "3 + 4*i", "", "input", BROKEN_TERM],
+    ["complex-equal", "", "i", "right=-i", "input", BROKEN_TERM],
+    ["complex-equal", "", "1 + i", "right=1 + i", "right", BROKEN_TERM],
+    ["complex-at", "x", "x^2", "point=1 + i", "point", BROKEN_TERM],
+    ["number-field", "x", "x^2 + 1", "embedding=i", "embedding", BROKEN_TERM],
+    ["fexpr", "", "sqrt(x^2)", "", "input", BROKEN_TERM],
+    ["f-refine", "", "sqrt(x^2)", "scope=x: real", "input", BROKEN_TERM],
+    ["f-ask", "", "sqrt(x^2)", "property=real;scope=x: real", "input", BROKEN_TERM],
+    ["f-diff", "x", "sin(x)", "", "input", BROKEN_TERM],
+    ["f-series", "x", "log(x)", "center=1;order=3", "input", BROKEN_TERM],
+    ["f-subs", "", "sin(x)", "binding=x = y", "input", BROKEN_TERM],
+    ["f-subs", "", "sqrt(y)", "binding=y = sin(x)", "binding", BROKEN_TERM],
+    ["approx", "", "sin(x)", "precision=32;scope=-;binding=x = 1/2", "input", BROKEN_TERM],
+    ["approx", "", "x", "precision=53;scope=-;binding=x = 1/3", "binding", BROKEN_TERM],
+    ["mpoly", "", "x + y", "variables=x, y;monomial_order=lex", "input", BROKEN_TERM],
+    ["mdiv", "", "x + y", "variables=x, y;monomial_order=lex;divisor=x", "input", BROKEN_TERM],
+    ["mdiv", "", "x^2 - y^2", "variables=x, y;monomial_order=lex;divisor=x + y", "divisor", BROKEN_TERM],
+    ["mgcd", "", "x + y", "variables=x, y;monomial_order=lex;right=x^2 - y^2", "input", BROKEN_TERM],
+    ["mgcd", "", "x^2 - y^2", "variables=x, y;monomial_order=lex;right=x + y", "right", BROKEN_TERM],
+    ["mfactor", "", "x^2 - y^2", "variables=x, y;monomial_order=lex", "input", BROKEN_TERM],
+    ["mp-at", "", "x + y", "variables=x, y;monomial_order=lex;value=1;value=2", "input", BROKEN_TERM],
+    ["msubs", "", "x + y", "variables=x, y;monomial_order=lex;binding=x = y", "input", BROKEN_TERM],
+    ["msubs", "", "x", "variables=x, y;monomial_order=lex;binding=x = x + y", "binding", BROKEN_TERM],
+    ["mdiff", "x", "x^2*y + 3*y^3", "variables=x, y;monomial_order=lex", "input", BROKEN_TERM],
+    ["field-element", "", "a^(-1)", "field=field(t^2 + 1, 1)", "field", BROKEN_FIELD],
+    ["field-value", "", "a^2", "field=field(t^2 + 1, 1)", "field", BROKEN_FIELD],
+    ["field-element", "", "a^3", "field=field(t^2 + 1, 1)", "input", BROKEN_TERM],
+    ["field-value", "", "-a", "field=field(t^2 + 1, 1)", "input", BROKEN_TERM],
+    ["approx", "", "sqrt(2)", "precision=30;scope=-", "precision", BROKEN_PRECISION],
+    ["simplify", "", "x + x", "", "input", BROKEN_TERM],
+];
+
+/// The name that stands for a whole operand: no reserved name, no word of the
+/// input syntax, no variable of a request and never bound here.
+const UNBOUND: &str = "stored";
+
+/// The places, by operation and operand, where a session looks a name up
+/// before it reads a text. None does: every operand is read as a text first.
+const LOOKED_UP: &[(&str, &str)] = &[];
+
+/// The header of `tests/fixtures/stored_names_regression.tsv`.
+const REGRESSION_HEADER: &str =
+    "row\tplace\toperand\tcase\toperation\tvariable\tinput\toperands\twork\tline";
+
+/// The request of one row of the fixture.
+struct Earlier {
+    /// The number of the place, counted from 1.
+    place: usize,
+    operand: &'static str,
+    case: &'static str,
+    operation: &'static str,
+    variable: &'static str,
+    input: String,
+    operands: String,
+}
+
+impl Earlier {
+    /// The request of the place `place`, with `text` for its operand when there
+    /// is one. In a binding, the operand is what follows the `=`.
+    fn new(place: usize, case: &'static str, text: Option<&str>) -> Self {
+        let [operation, variable, input, operands, operand, _] = PLACES[place - 1];
+        let (mut input, mut operands) = (String::from(input), String::from(operands));
+        match text {
+            None => {}
+            Some(text) if operand == "input" => input = String::from(text),
+            Some(text) => {
+                let entries = operands.split(';').map(|entry| {
+                    let (role, old) = entry.split_once('=').unwrap();
+                    if role != operand {
+                        return String::from(entry);
+                    }
+                    match old.split_once(" = ") {
+                        Some((name, _)) => format!("{role}={name} = {text}"),
+                        None => format!("{role}={text}"),
+                    }
+                });
+                operands = entries.collect::<Vec<_>>().join(";");
+            }
+        }
+        Self {
+            place,
+            operand,
+            case,
+            operation,
+            variable,
+            input,
+            operands,
+        }
+    }
+
+    fn request(&self) -> Request {
+        let request = Request::new(self.operation, self.variable, &self.input);
+        self.operands
+            .split_terminator(';')
+            .fold(request, |request, entry| {
+                let (role, text) = entry.split_once('=').unwrap();
+                request.with_operand(role, text)
+            })
+    }
+
+    /// The columns of the row `row` before its results.
+    fn columns(&self, row: usize) -> String {
+        let Self {
+            place,
+            operand,
+            case,
+            operation,
+            variable,
+            input,
+            operands,
+        } = self;
+        format!("{row}\t{place}\t{operand}\t{case}\t{operation}\t{variable}\t{input}\t{operands}")
+    }
+}
+
+/// The requests of the fixture: at each place a text that it reads, a name and
+/// a text that it does not read; `true` and `false` where a condition stands,
+/// which are truth values there and no names; and `a` for an element of a
+/// number field, where it is the generator of the field.
+fn earlier_requests() -> Vec<Earlier> {
+    let mut rows = Vec::new();
+    for (index, [operation, _, _, _, operand, broken]) in PLACES.into_iter().enumerate() {
+        let mut push = |case, text| rows.push(Earlier::new(index + 1, case, text));
+        push("valid", None);
+        push("name", Some(UNBOUND));
+        push("broken", Some(broken));
+        if operation.starts_with("rel-") {
+            push("true", Some("true"));
+            push("false", Some("false"));
+        }
+        if operation.starts_with("field-") && operand == "input" {
+            push("generator", Some("a"));
+        }
+    }
+    rows
+}
+
+/// The output line of `outcome` under the default limits, without its line
+/// feed.
+fn line(outcome: &Outcome) -> String {
+    let mut line = String::from_utf8(serialize(outcome, &mut fresh()).unwrap()).unwrap();
+    assert_eq!(line.pop(), Some('\n'), "{line:?}");
+    line
+}
+
+/// The fields of `line`, which `tab` separates, but for the message of an
+/// error: it is text for people, and another wording changes no answer.
+fn fields_but_message<'a>(line: &'a str, tab: &str) -> Vec<&'a str> {
+    let mut fields: Vec<&str> = line.split(tab).collect();
+    if fields[0].starts_with("error") {
+        fields.remove(10);
+    }
+    fields
+}
+
+#[test]
+fn requests_of_earlier_forms_are_unchanged() {
+    let rows = earlier_requests();
+    assert_eq!(rows.len(), 237);
+    let mut recorded = include_str!("fixtures/stored_names_regression.tsv").lines();
+    assert_eq!(recorded.next(), Some(REGRESSION_HEADER));
+    let recorded: Vec<&str> = recorded.collect();
+    assert_eq!(recorded.len(), rows.len());
+    for (index, (row, recorded)) in rows.iter().zip(recorded).enumerate() {
+        let columns = row.columns(index + 1);
+        let results = recorded
+            .strip_prefix(&columns)
+            .and_then(|rest| rest.strip_prefix('\t'))
+            .unwrap_or_else(|| panic!("the fixture has another request: {recorded}"));
+        let (work, answer) = results.split_once('\t').unwrap();
+        let work: u64 = work.parse().unwrap();
+        let answer = fields_but_message(answer, "\\t");
+
+        let request = row.request();
+        let c = &mut fresh();
+        let stateless = line(&kalyx::execute(&request, c));
+        assert_eq!(fields_but_message(&stateless, "\t"), answer, "{columns}");
+        assert_eq!(c.work_used(), work, "{columns}");
+
+        // A session without bindings and assumptions gives the same line and
+        // charges one unit more, for its version.
+        let mut session = Session::new();
+        let c = &mut fresh();
+        let stateful = line(&session.execute(&request, c));
+        let stateful = fields_but_message(&stateful, "\t");
+        if row.case == "name" && LOOKED_UP.contains(&(row.operation, row.operand)) {
+            // Here it does not read the name as a text but looks it up, which
+            // charges its bytes and one unit, and finds no binding.
+            let roles: Vec<&str> = request.operands.iter().map(|o| o.role.as_str()).collect();
+            let index = roles.iter().position(|role| *role == row.operand).unwrap() + 1;
+            let expected = format!("error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\t{index}");
+            assert_eq!(stateful.join("\t"), expected, "{columns}");
+            let read = &mut fresh();
+            assert!(parse_scope(UNBOUND, read).is_err());
+            let lookup = UNBOUND.len() as u64 + 1;
+            let expected = work + 1 - read.work_used() + lookup;
+            assert_eq!(c.work_used(), expected, "{columns}");
+        } else {
+            assert_eq!(stateful, answer, "{columns}");
+            assert_eq!(c.work_used(), work + 1, "{columns}");
+        }
+        assert_eq!(session.version(), 0, "{columns}");
+    }
+}
+
+// The results of the fixture are those of the library itself, so its rows show
+// a change and not an error. `tests/fixtures/README.md` names the commit that
+// wrote it and the command that writes it again, to a file of its own.
+#[test]
+#[ignore = "writes a file, which is compared with the fixture by hand"]
+fn write_the_regression_fixture() {
+    let mut fixture = format!("{REGRESSION_HEADER}\n");
+    for (index, row) in earlier_requests().iter().enumerate() {
+        let columns = row.columns(index + 1);
+        let c = &mut fresh();
+        let outcome = kalyx::execute(&row.request(), c);
+        match row.case {
+            "valid" => assert!(outcome.result().is_ok(), "{columns}: {outcome:?}"),
+            "broken" => assert!(outcome.result().is_err(), "{columns}: {outcome:?}"),
+            _ => {}
+        }
+        // A `\t` stands for a tab in the last column, so no line may hold a
+        // backslash of its own.
+        let line = line(&outcome);
+        assert!(!line.contains(['\\', '\n', '\r']), "{columns}: {line:?}");
+        let line = line.replace('\t', "\\t");
+        writeln!(fixture, "{columns}\t{}\t{line}", c.work_used()).unwrap();
+    }
+    let path = std::env::var_os("REGRESSION_FIXTURE").map_or_else(
+        || Path::new(env!("CARGO_TARGET_TMPDIR")).join("stored_names_regression.tsv"),
+        PathBuf::from,
+    );
+    std::fs::write(path, fixture).unwrap();
 }
 
 // ---------------------------------------------------------------------------
