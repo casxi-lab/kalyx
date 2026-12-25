@@ -218,6 +218,25 @@ fn substitute_operand_inner(
     Ok(out.term)
 }
 
+/// `term` plus the product of 0 and each of `values`: the same value, but only
+/// where each of the values is defined, since the constructors keep the bases of
+/// the negative powers of a term that 0 multiplies.
+pub(crate) fn with_zero_products(
+    term: Term,
+    values: &[Term],
+    context: &mut Context,
+) -> Result<Term> {
+    if values.is_empty() {
+        return Ok(term);
+    }
+    let zero = Term::number(Rational::from(0_i64), context)?;
+    let mut summands = vec![term];
+    for value in values {
+        summands.push(Term::product(&[zero.clone(), value.clone()], context)?);
+    }
+    Term::sum(&summands, context)
+}
+
 /// Substitutes `bindings` simultaneously into `value`, converting all
 /// six-class assumption facts on replaced symbols into canonical conditions,
 /// dropping replaced symbols from the scope, merging replacement scopes,
