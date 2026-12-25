@@ -1,0 +1,238 @@
+row	place	operand	case	operation	variable	input	operands	work	line
+1	1	input	valid	refine	x	x^2 - 2	width=1/100	1067	answer\t0\t0\t0\troots\troot(-2 + x^2, (-91/64, -181/128)); multiplicity: 1; root(-2 + x^2, (181/128, 91/64)); multiplicity: 1\t-\t-
+2	1	input	name	refine	x	stored	width=1/100	50	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+3	1	input	broken	refine	x	1 + )	width=1/100	11	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+4	2	input	valid	alg-root	x	(x - 1)^3 * (x + 2)	index=1	3033	answer\t0\t0\t0\treal-algebraic\t1\t-\t-
+5	2	input	name	alg-root	x	stored	index=1	28	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+6	2	input	broken	alg-root	x	1 + )	index=1	11	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+7	3	input	valid	complex-roots	x	x^2 + 1		2433	answer\t0\t0\t0\tcomplex-roots\tcroot(1 + x^2, 0); multiplicity: 1; croot(1 + x^2, 1); multiplicity: 1\t-\t-
+8	3	input	name	complex-roots	x	stored		20	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+9	3	input	broken	complex-roots	x	1 + )		9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+10	4	input	valid	complex-root	x	x^2 + 1	index=1	2440	answer\t0\t0\t0\tcomplex-algebraic\tcroot(1 + x^2, 1)\t-\t-
+11	4	input	name	complex-root	x	stored	index=1	28	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+12	4	input	broken	complex-root	x	1 + )	index=1	11	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+13	5	input	valid	set		union(Icc(-1, 1), Ioo(1, 2))		91	answer\t0\t0\t0\treal-set\tIco(-1, 2)\t-\t-
+14	5	input	name	set		stored		6	error\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor
+15	5	input	broken	set		Icc(0, )		10	error\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+16	6	input	valid	interval		Icc(0, 1)		28	answer\t0\t0\t0\treal-set\tIcc(0, 1)\t-\t-
+17	6	input	name	interval		stored		6	error\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor
+18	6	input	broken	interval		Icc(0, )		10	error\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+19	7	input	valid	set-union		Icc(0, 1)	right=Icc(2, 3)	69	answer\t0\t0\t0\treal-set\tunion(Icc(0, 1), Icc(2, 3))\t-\t-
+20	7	input	name	set-union		stored	right=Icc(2, 3)	8	error\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor
+21	7	input	broken	set-union		Icc(0, )	right=Icc(2, 3)	12	error\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+22	8	right	valid	set-union		Icc(-1, 1)	right=Ioo(1, 2)	77	answer\t0\t0\t0\treal-set\tIco(-1, 2)\t-\t-
+23	8	right	name	set-union		Icc(-1, 1)	right=stored	42	error-at\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor\t1
+24	8	right	broken	set-union		Icc(-1, 1)	right=Icc(0, )	46	error-at\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+25	9	input	valid	set-intersect		Icc(0, 1)	right=Ioi(0)	57	answer\t0\t0\t0\treal-set\tIoc(0, 1)\t-\t-
+26	9	input	name	set-intersect		stored	right=Ioi(0)	8	error\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor
+27	9	input	broken	set-intersect		Icc(0, )	right=Ioi(0)	12	error\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+28	10	right	valid	set-intersect		Icc(-1, 1)	right=Ico(1, 2)	75	answer\t0\t0\t0\treal-set\tIcc(1, 1)\t-\t-
+29	10	right	name	set-intersect		Icc(-1, 1)	right=stored	42	error-at\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor\t1
+30	10	right	broken	set-intersect		Icc(-1, 1)	right=Icc(0, )	46	error-at\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+31	11	input	valid	set-difference		Icc(0, 1)	right=Ioi(0)	60	answer\t0\t0\t0\treal-set\tIcc(0, 0)\t-\t-
+32	11	input	name	set-difference		stored	right=Ioi(0)	8	error\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor
+33	11	input	broken	set-difference		Icc(0, )	right=Ioi(0)	12	error\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+34	12	right	valid	set-difference		Icc(-1, 1)	right=Icc(0, 0)	77	answer\t0\t0\t0\treal-set\tunion(Ico(-1, 0), Ioc(0, 1))\t-\t-
+35	12	right	name	set-difference		Icc(-1, 1)	right=stored	42	error-at\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor\t1
+36	12	right	broken	set-difference		Icc(-1, 1)	right=Icc(0, )	46	error-at\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+37	13	input	valid	set-complement		Icc(0, 0)		33	answer\t0\t0\t0\treal-set\tunion(Iio(0), Ioi(0))\t-\t-
+38	13	input	name	set-complement		stored		6	error\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor
+39	13	input	broken	set-complement		Icc(0, )		10	error\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+40	14	input	valid	contains		Icc(0, 1)	point=1/2	64	answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\t-
+41	14	input	name	contains		stored	point=1/2	8	error\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\tunknown set or interval constructor
+42	14	input	broken	contains		Icc(0, )	point=1/2	12	error\t0\t0\t0\tSyntax\t7..8\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+43	15	input	valid	rel-not	x	1/x > 0		151	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Iio(0); domain=union(Iio(0), Ioi(0))\t-\t-
+44	15	input	name	rel-not	x	stored		10	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected a comparison operator\t0>ineq#0
+45	15	input	broken	rel-not	x	x > )		8	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t0>ineq#0
+46	15	input	true	rel-not	x	true		23	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=union(); domain=reals()\t-\t-
+47	15	input	false	rel-not	x	false		20	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=reals(); domain=reals()\t-\t-
+48	16	input	valid	rel-and	x	x > 0	right=x < 1	224	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioo(0, 1); domain=reals()\t-\t-
+49	16	input	name	rel-and	x	stored	right=x < 1	12	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected a comparison operator\t0>ineq#0
+50	16	input	broken	rel-and	x	x > )	right=x < 1	10	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t0>ineq#0
+51	16	input	true	rel-and	x	true	right=x < 1	145	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Iio(1); domain=reals()\t-\t-
+52	16	input	false	rel-and	x	false	right=x < 1	134	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=union(); domain=reals()\t-\t-
+53	17	right	valid	rel-and	x	1/x > 0	right=x <= 2	289	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioc(0, 2); domain=union(Iio(0), Ioi(0))\t-\t-
+54	17	right	name	rel-and	x	1/x > 0	right=stored	139	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected a comparison operator\t1>ineq#0
+55	17	right	broken	rel-and	x	1/x > 0	right=x > )	137	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1>ineq#0
+56	17	right	true	rel-and	x	1/x > 0	right=true	189	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioi(0); domain=union(Iio(0), Ioi(0))\t-\t-
+57	17	right	false	rel-and	x	1/x > 0	right=false	173	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=union(); domain=union(Iio(0), Ioi(0))\t-\t-
+58	18	input	valid	rel-or	x	x > 0	right=x < -1	235	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=union(Iio(-1), Ioi(0)); domain=reals()\t-\t-
+59	18	input	name	rel-or	x	stored	right=x < -1	12	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected a comparison operator\t0>ineq#0
+60	18	input	broken	rel-or	x	x > )	right=x < -1	10	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t0>ineq#0
+61	18	input	true	rel-or	x	true	right=x < -1	149	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=reals(); domain=reals()\t-\t-
+62	18	input	false	rel-or	x	false	right=x < -1	148	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Iio(-1); domain=reals()\t-\t-
+63	19	right	valid	rel-or	t	t^2 < 1	right=t >= 1	879	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioi(-1); domain=reals()\t-\t-
+64	19	right	name	rel-or	t	t^2 < 1	right=stored	747	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected a comparison operator\t1>ineq#0
+65	19	right	broken	rel-or	t	t^2 < 1	right=x > )	745	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1>ineq#0
+66	19	right	true	rel-or	t	t^2 < 1	right=true	780	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=reals(); domain=reals()\t-\t-
+67	19	right	false	rel-or	t	t^2 < 1	right=false	778	answer\t0\t0\t0\trelation\tcompleteness=complete; solutions=Ioo(-1, 1); domain=reals()\t-\t-
+68	20	scope	valid	fexpr		sqrt(x^2)	scope=x: real	63	answer\t0\t0\t0\tfunction-value\tsqrt(x^2)\ttrue\tx: real
+69	20	scope	name	fexpr		sqrt(x^2)	scope=stored	23	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t1
+70	20	scope	broken	fexpr		sqrt(x^2)	scope=x:	19	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t1
+71	21	scope	valid	f-refine		sqrt(x^2)	scope=x: positive	93	answer\t0\t0\t0\tfunction-value\tx\ttrue\tx: positive
+72	21	scope	name	f-refine		sqrt(x^2)	scope=stored	23	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t1
+73	21	scope	broken	f-refine		sqrt(x^2)	scope=x:	19	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t1
+74	22	scope	valid	ask		x	property=real;scope=x: real	27	answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\tx: real
+75	22	scope	name	ask		x	property=real;scope=stored	21	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t2
+76	22	scope	broken	ask		x	property=real;scope=x:	17	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t2
+77	23	scope	valid	f-ask		x	property=positive;scope=x: negative	43	answer\t0\t0\t0\tquery\tfalse; evidence: refuted\ttrue\tx: negative
+78	23	scope	name	f-ask		x	property=positive;scope=stored	22	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t2
+79	23	scope	broken	f-ask		x	property=positive;scope=x:	18	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t2
+80	24	scope	valid	f-diff	x	sin(x)	scope=x: real	90	answer\t0\t0\t0\tfunction-value\tcos(x)\ttrue\tx: real
+81	24	scope	name	f-diff	x	sin(x)	scope=stored	19	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t1
+82	24	scope	broken	f-diff	x	sin(x)	scope=x:	15	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t1
+83	25	scope	valid	f-series	x	exp(x)	center=0;order=3;scope=x: real	179	answer\t0\t0\t0\tseries\tseries(x, center: 0, order: 3; coefficients: [0: 1, 1: 1, 2: 1/2]; O((x-(0))^3))\ttrue\tx: real
+84	25	scope	name	f-series	x	exp(x)	center=0;order=3;scope=stored	23	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t3
+85	25	scope	broken	f-series	x	exp(x)	center=0;order=3;scope=x:	19	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t3
+86	26	scope	valid	f-subs		x	scope=x: real;binding=x = y	71	answer\t0\t0\t0\tfunction-value\ty\tis_real(y)\t-
+87	26	scope	name	f-subs		x	scope=stored;binding=x = y	12	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t1
+88	26	scope	broken	f-subs		x	scope=x:;binding=x = y	8	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t1
+89	27	scope	valid	approx		x	precision=53;scope=x: real;binding=x = 2	337	answer\t0\t0\t0\treal-ball\t[2, 2]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation\t-\t-\t2 +/- 0
+90	27	scope	name	approx		x	precision=53;scope=stored;binding=x = 2	82	error-at\t0\t0\t0\tSyntax\t6..6\t-\t-\t-\t-\texpected `:`\t2
+91	27	scope	broken	approx		x	precision=53;scope=x:;binding=x = 2	74	error-at\t0\t0\t0\tSyntax\t2..2\t-\t-\t-\t-\texpected a property name\t2
+92	28	input	valid	at	x	(x^2 - 1)/(x - 1)	point=2	1015	value\t0\t0\t0\t3
+93	28	input	name	at	x	stored	point=2	28	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+94	28	input	broken	at	x	1 + )	point=2	11	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+95	29	input	valid	rat-diff	x	(x^2 - 1)/(x - 1)		1003	answer\t0\t0\t0\trational-function\t1\t-1 + x != 0\t-
+96	29	input	name	rat-diff	x	stored		20	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+97	29	input	broken	rat-diff	x	1 + )		9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+98	30	input	valid	apart	x	1/(x^2 - 1)		5275	answer\t0\t0\t0\tpartial-fractions\tpolynomial: 0; terms: (1/2)/(-1 + x)^1, (-1/2)/(1 + x)^1\t-1 + x^2 != 0\t-
+99	30	input	name	apart	x	stored		20	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+100	30	input	broken	apart	x	1 + )		9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+101	31	input	valid	alg-at	t	t^2 + 1	point=root(t^2 - 2, 1)	4444	answer\t0\t0\t0\treal-algebraic\t3\t-\t-
+102	31	input	name	alg-at	t	stored	point=root(t^2 - 2, 1)	2523	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+103	31	input	broken	alg-at	t	1 + )	point=root(t^2 - 2, 1)	11	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+104	32	input	valid	complex-at	t	t^2 + 1	point=i	2583	answer\t0\t0\t0\tcomplex-algebraic\t0\t-\t-
+105	32	input	name	complex-at	t	stored	point=i	27	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\ta symbol other than the variable of the polynomial ring
+106	32	input	broken	complex-at	t	1 + )	point=i	11	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+107	33	input	valid	alg		root(x^2 - 2, 1)		4260	answer\t0\t0\t0\treal-algebraic\troot(-2 + x^2, 1)\t-\t-
+108	33	input	name	alg		stored		17	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\talgebraic expression contains an unbound symbol
+109	33	input	broken	alg		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+110	34	input	valid	radical		-8	degree=3	8631	answer\t0\t0\t0\treal-algebraic\t-2\t-\t-
+111	34	input	name	radical		stored	degree=3	25	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\talgebraic expression contains an unbound symbol
+112	34	input	broken	radical		1 + )	degree=3	9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+113	35	input	valid	minpoly	t	root(x^2 - 2, 1)		4310	value\t0\t0\t0\t-2 + t^2
+114	35	input	name	minpoly	t	stored		19	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\talgebraic expression contains an unbound symbol
+115	35	input	broken	minpoly	t	1 + )		9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+116	36	input	valid	alg-compare		root(x^2 - 2, 1)	right=1	4287	value\t0\t0\t0\t1
+117	36	input	name	alg-compare		stored	right=1	25	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\talgebraic expression contains an unbound symbol
+118	36	input	broken	alg-compare		1 + )	right=1	9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+119	37	right	valid	alg-compare		1	right=root(x^2 - 2, 1)	4287	value\t0\t0\t0\t-1
+120	37	right	name	alg-compare		1	right=stored	27	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\talgebraic expression contains an unbound symbol\t1
+121	37	right	broken	alg-compare		1	right=1 + )	15	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+122	38	point	valid	alg-at	x	x^2	point=root(t^2 - 2, 1)	4398	answer\t0\t0\t0\treal-algebraic\t2\t-\t-
+123	38	point	name	alg-at	x	x^2	point=stored	59	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\talgebraic expression contains an unbound symbol\t1
+124	38	point	broken	alg-at	x	x^2	point=1 + )	28	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+125	39	point	valid	contains		Icc(0, 2)	point=root(x^2 - 2, 1)	4320	answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\t-
+126	39	point	name	contains		Icc(0, 2)	point=stored	47	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\talgebraic expression contains an unbound symbol\t1
+127	39	point	broken	contains		Icc(0, 2)	point=1 + )	37	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+128	40	input	valid	complex		1 + 2*i		4838	answer\t0\t0\t0\tcomplex-algebraic\tcroot(5 - 2*x + x^2, 1)\t-\t-
+129	40	input	name	complex		stored		17	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+130	40	input	broken	complex		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+131	41	input	valid	conjugate		1 + i		3814	answer\t0\t0\t0\tcomplex-algebraic\tcroot(2 - 2*x + x^2, 0)\t-\t-
+132	41	input	name	conjugate		stored		17	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+133	41	input	broken	conjugate		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+134	42	input	valid	norm2		3 + 4*i		4830	answer\t0\t0\t0\treal-algebraic\t25\t-\t-
+135	42	input	name	norm2		stored		17	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+136	42	input	broken	norm2		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+137	43	input	valid	principal-root		-8	degree=3	11194	answer\t0\t0\t0\tcomplex-algebraic\tcroot(4 - 2*x + x^2, 1)\t-\t-
+138	43	input	name	principal-root		stored	degree=3	25	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+139	43	input	broken	principal-root		1 + )	degree=3	9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+140	44	input	valid	complex-minpoly	t	1 + i		3889	value\t0\t0\t0\t2 - 2*t + t^2
+141	44	input	name	complex-minpoly	t	stored		19	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+142	44	input	broken	complex-minpoly	t	1 + )		9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+143	45	input	valid	complex-real		3 + 4*i		4832	answer\t0\t0\t0\treal-algebraic\t3\t-\t-
+144	45	input	name	complex-real		stored		17	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+145	45	input	broken	complex-real		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+146	46	input	valid	complex-imag		3 + 4*i		9800	answer\t0\t0\t0\treal-algebraic\t4\t-\t-
+147	46	input	name	complex-imag		stored		17	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+148	46	input	broken	complex-imag		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+149	47	input	valid	complex-equal		i	right=-i	5800	answer\t0\t0\t0\tquery\tfalse; evidence: refuted\t-\t-
+150	47	input	name	complex-equal		stored	right=-i	32	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol
+151	47	input	broken	complex-equal		1 + )	right=-i	9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+152	48	right	valid	complex-equal		1 + i	right=1 + i	7625	answer\t0\t0\t0\tquery\ttrue; evidence: proved\t-\t-
+153	48	right	name	complex-equal		1 + i	right=stored	3827	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol\t1
+154	48	right	broken	complex-equal		1 + i	right=1 + )	32	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+155	49	point	valid	complex-at	x	x^2	point=1 + i	8013	answer\t0\t0\t0\tcomplex-algebraic\tcroot(4 + x^2, 1)\t-\t-
+156	49	point	name	complex-at	x	x^2	point=stored	59	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol\t1
+157	49	point	broken	complex-at	x	x^2	point=1 + )	28	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+158	50	embedding	valid	number-field	x	x^2 + 1	embedding=i	3934	answer\t0\t0\t0\tnumber-field\tfield(1 + x^2, 1)\t-\t-
+159	50	embedding	name	number-field	x	x^2 + 1	embedding=stored	77	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tcomplex algebraic expression contains an unbound symbol\t1
+160	50	embedding	broken	number-field	x	x^2 + 1	embedding=1 + )	46	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+161	51	input	valid	fexpr		sqrt(x^2)		50	answer\t0\t0\t0\tfunction-value\tsqrt(x^2)\ttrue\t-
+162	51	input	name	fexpr		stored		24	answer\t0\t0\t0\tfunction-value\tstored\ttrue\t-
+163	51	input	broken	fexpr		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+164	52	input	valid	f-refine		sqrt(x^2)	scope=x: real	101	answer\t0\t0\t0\tfunction-value\tabs(x)\ttrue\tx: real
+165	52	input	name	f-refine		stored	scope=x: real	55	answer\t0\t0\t0\tfunction-value\tstored\ttrue\tx: real
+166	52	input	broken	f-refine		1 + )	scope=x: real	8	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+167	53	input	valid	f-ask		sqrt(x^2)	property=real;scope=x: real	73	answer\t0\t0\t0\tquery\ttrue; evidence: proved\ttrue\tx: real
+168	53	input	name	f-ask		stored	property=real;scope=x: real	45	answer\t0\t0\t0\tquery\tunknown; evidence: unknown\ttrue\tx: real
+169	53	input	broken	f-ask		1 + )	property=real;scope=x: real	10	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+170	54	input	valid	f-diff	x	sin(x)		76	answer\t0\t0\t0\tfunction-value\tcos(x)\ttrue\t-
+171	54	input	name	f-diff	x	stored		55	answer\t0\t0\t0\tfunction-value\t0\ttrue\t-
+172	54	input	broken	f-diff	x	1 + )		9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+173	55	input	valid	f-series	x	log(x)	center=1;order=3	287	answer\t0\t0\t0\tseries\tseries(x, center: 1, order: 3; coefficients: [1: 1, 2: -1/2]; O((x-(1))^3))\tx != 0\t-
+174	55	input	name	f-series	x	stored	center=1;order=3	53	answer\t0\t0\t0\tseries\tseries(x, center: 1, order: 3; coefficients: [0: stored]; O((x-(1))^3))\ttrue\t-
+175	55	input	broken	f-series	x	1 + )	center=1;order=3	13	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+176	56	input	valid	f-subs		sin(x)	binding=x = y	79	answer\t0\t0\t0\tfunction-value\tsin(y)\ttrue\t-
+177	56	input	name	f-subs		stored	binding=x = y	64	answer\t0\t0\t0\tfunction-value\tstored\ttrue\t-
+178	56	input	broken	f-subs		1 + )	binding=x = y	8	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+179	57	binding	valid	f-subs		sqrt(y)	binding=y = sin(x)	104	answer\t0\t0\t0\tfunction-value\tsqrt(sin(x))\ttrue\t-
+180	57	binding	name	f-subs		sqrt(y)	binding=y = stored	95	answer\t0\t0\t0\tfunction-value\tsqrt(stored)\ttrue\t-
+181	57	binding	broken	f-subs		sqrt(y)	binding=y = 1 + )	28	error-at\t0\t0\t0\tSyntax\t8..9\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+182	58	input	valid	approx		sin(x)	precision=32;scope=-;binding=x = 1/2	69674	answer\t0\t0\t0\treal-ball\t[67473146156555/140737488355328, 67473146156557/140737488355328]; guarantee: certified; bits: 32; working_bits: 48; method: evaluation\t-\t-\t0.479425539 +/- 4e-10
+183	58	input	name	approx		stored	precision=32;scope=-;binding=x = 1/2	122	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tno numeric value for symbol
+184	58	input	broken	approx		1 + )	precision=32;scope=-;binding=x = 1/2	12	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+185	59	binding	valid	approx		x	precision=53;scope=-;binding=x = 1/3	341	answer\t0\t0\t0\treal-ball\t[393530540239137101141/1180591620717411303424, 196765270119568550571/590295810358705651712]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation\t-\t-\t0.333333333333333 +/- 3.4e-16
+186	59	binding	name	approx		x	precision=53;scope=-;binding=x = stored	127	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tno numeric value for symbol
+187	59	binding	broken	approx		x	precision=53;scope=-;binding=x = 1 + )	87	error-at\t0\t0\t0\tSyntax\t8..9\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t3
+188	60	input	valid	mpoly		x + y	variables=x, y;monomial_order=lex	81	answer\t0\t0\t0\tmultivariate-polynomial\tx + y\t-\t-
+189	60	input	name	mpoly		stored	variables=x, y;monomial_order=lex	41	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring
+190	60	input	broken	mpoly		1 + )	variables=x, y;monomial_order=lex	27	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+191	61	input	valid	mdiv		x + y	variables=x, y;monomial_order=lex;divisor=x	119	answer\t0\t0\t0\tmultivariate-division\tquotients: [1]; remainder: y\t-\t-
+192	61	input	name	mdiv		stored	variables=x, y;monomial_order=lex;divisor=x	42	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring
+193	61	input	broken	mdiv		1 + )	variables=x, y;monomial_order=lex;divisor=x	28	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+194	62	divisor	valid	mdiv		x^2 - y^2	variables=x, y;monomial_order=lex;divisor=x + y	232	answer\t0\t0\t0\tmultivariate-division\tquotients: [x - y]; remainder: 0\t-\t-
+195	62	divisor	name	mdiv		x^2 - y^2	variables=x, y;monomial_order=lex;divisor=stored	152	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring\t3
+196	62	divisor	broken	mdiv		x^2 - y^2	variables=x, y;monomial_order=lex;divisor=1 + )	138	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t3
+197	63	input	valid	mgcd		x + y	variables=x, y;monomial_order=lex;right=x^2 - y^2	692	answer\t0\t0\t0\tmultivariate-polynomial\tx + y\t-\t-
+198	63	input	name	mgcd		stored	variables=x, y;monomial_order=lex;right=x^2 - y^2	43	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring
+199	63	input	broken	mgcd		1 + )	variables=x, y;monomial_order=lex;right=x^2 - y^2	29	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+200	64	right	valid	mgcd		x^2 - y^2	variables=x, y;monomial_order=lex;right=x + y	692	answer\t0\t0\t0\tmultivariate-polynomial\tx + y\t-\t-
+201	64	right	name	mgcd		x^2 - y^2	variables=x, y;monomial_order=lex;right=stored	153	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring\t3
+202	64	right	broken	mgcd		x^2 - y^2	variables=x, y;monomial_order=lex;right=1 + )	139	error-at\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t3
+203	65	input	valid	mfactor		x^2 - y^2	variables=x, y;monomial_order=lex	5852	answer\t0\t0\t0\tmultivariate-factorization\tring: Q[x,y]; order: lex; coefficient: 1; factors: (x - y)^1, (x + y)^1\t-\t-
+204	65	input	name	mfactor		stored	variables=x, y;monomial_order=lex	41	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring
+205	65	input	broken	mfactor		1 + )	variables=x, y;monomial_order=lex	27	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+206	66	input	valid	mp-at		x + y	variables=x, y;monomial_order=lex;value=1;value=2	107	value\t0\t0\t0\t3
+207	66	input	name	mp-at		stored	variables=x, y;monomial_order=lex;value=1;value=2	43	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring
+208	66	input	broken	mp-at		1 + )	variables=x, y;monomial_order=lex;value=1;value=2	29	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+209	67	input	valid	msubs		x + y	variables=x, y;monomial_order=lex;binding=x = y	127	answer\t0\t0\t0\tmultivariate-polynomial\t2*y\t-\t-
+210	67	input	name	msubs		stored	variables=x, y;monomial_order=lex;binding=x = y	42	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring
+211	67	input	broken	msubs		1 + )	variables=x, y;monomial_order=lex;binding=x = y	28	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+212	68	binding	valid	msubs		x	variables=x, y;monomial_order=lex;binding=x = x + y	120	answer\t0\t0\t0\tmultivariate-polynomial\tx + y\t-\t-
+213	68	binding	name	msubs		x	variables=x, y;monomial_order=lex;binding=x = stored	64	error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring\t3
+214	68	binding	broken	msubs		x	variables=x, y;monomial_order=lex;binding=x = 1 + )	49	error-at\t0\t0\t0\tSyntax\t8..9\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t3
+215	69	input	valid	mdiff	x	x^2*y + 3*y^3	variables=x, y;monomial_order=lex	190	answer\t0\t0\t0\tmultivariate-polynomial\t2*x*y\t-\t-
+216	69	input	name	mdiff	x	stored	variables=x, y;monomial_order=lex	45	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tunknown variable in multivariate ring
+217	69	input	broken	mdiff	x	1 + )	variables=x, y;monomial_order=lex	31	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+218	70	field	valid	field-element		a^(-1)	field=field(t^2 + 1, 1)	1608	answer\t0\t0\t0\tfield-element\tfield_element(field(1 + x^2, 1), -a)\t-\t-
+219	70	field	name	field-element		a^(-1)	field=stored	33	error-at\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\texpected `field`\t1
+220	70	field	broken	field-element		a^(-1)	field=field(t^2 + 1, )	50	error-at\t0\t0\t0\tSyntax\t15..16\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+221	71	field	valid	field-value		a^2	field=field(t^2 + 1, 1)	3956	answer\t0\t0\t0\tcomplex-algebraic\t-1\t-\t-
+222	71	field	name	field-value		a^2	field=stored	25	error-at\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\texpected `field`\t1
+223	71	field	broken	field-value		a^2	field=field(t^2 + 1, )	42	error-at\t0\t0\t0\tSyntax\t15..16\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`\t1
+224	72	input	valid	field-element		a^3	field=field(t^2 + 1, 1)	1550	answer\t0\t0\t0\tfield-element\tfield_element(field(1 + x^2, 1), -a)\t-\t-
+225	72	input	name	field-element		stored	field=field(t^2 + 1, 1)	1510	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tnumber field element may only use the generator symbol a
+226	72	input	broken	field-element		1 + )	field=field(t^2 + 1, 1)	9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+227	72	input	generator	field-element		a	field=field(t^2 + 1, 1)	1505	answer\t0\t0\t0\tfield-element\tfield_element(field(1 + x^2, 1), a)\t-\t-
+228	73	input	valid	field-value		-a	field=field(t^2 + 1, 1)	7892	answer\t0\t0\t0\tcomplex-algebraic\tcroot(1 + x^2, 0)\t-\t-
+229	73	input	name	field-value		stored	field=field(t^2 + 1, 1)	1510	error\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\tnumber field element may only use the generator symbol a
+230	73	input	broken	field-value		1 + )	field=field(t^2 + 1, 1)	9	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`
+231	73	input	generator	field-value		a	field=field(t^2 + 1, 1)	7879	answer\t0\t0\t0\tcomplex-algebraic\tcroot(1 + x^2, 1)\t-\t-
+232	74	precision	valid	approx		sqrt(2)	precision=30;scope=-	1875	answer\t0\t0\t0\treal-ball\t[49758216191607/35184372088832, 6219777023951/4398046511104]; guarantee: certified; bits: 30; working_bits: 46; method: evaluation\t-\t-\t1.41421356 +/- 2.4e-9
+233	74	precision	name	approx		sqrt(2)	precision=stored;scope=-	22	error-at\t0\t0\t0\tSyntax\t0..6\t-\t-\t-\t-\texpected a positive bit count or precision specification\t1
+234	74	precision	broken	approx		sqrt(2)	precision=53 bits;scope=-	23	error-at\t0\t0\t0\tSyntax\t0..7\t-\t-\t-\t-\texpected a positive bit count or precision specification\t1
+235	75	input	valid	simplify		x + x		30	value\t0\t0\t0\t2*x
+236	75	input	name	simplify		stored		16	value\t0\t0\t0\tstored
+237	75	input	broken	simplify		1 + )		7	error\t0\t0\t0\tSyntax\t4..5\t-\t-\t-\t-\texpected a number, an identifier, `-` or `(`

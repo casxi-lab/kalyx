@@ -2,7 +2,9 @@
 
 The fixtures hold exact answers that were computed independently of kalyx
 and taken over from the earlier implementation without running any of its
-code (see [Sources](#sources)):
+code (see [Sources](#sources)). `stored_names_regression.tsv` is the exception:
+kalyx itself wrote it at a fixed commit, so its rows show that an answer
+changed, not that it is right:
 
 - `integer_paths.tsv` holds 518 exact answers for the integer and mixed
   paths of rational arithmetic at word boundaries of 31 to 1024 bits. The
@@ -121,6 +123,13 @@ code (see [Sources](#sources)):
   each with its result and the version after it. The test
   `sequential_operations_match_an_independent_fraction_state_model` in
   `tests/session.rs` runs them in their order in one `Session`.
+- `stored_names_regression.tsv` holds 237 requests with their output lines and
+  their work, from before a name could stand for a stored value that is no
+  expression. At each of 75 places where a request has an operand as a whole,
+  there is a text that the place reads, a name and a text that it does not read;
+  the rest are truth values and generators of number fields. The test
+  `requests_of_earlier_forms_are_unchanged` in `tests/session.rs` runs every row
+  through `kalyx::execute` and in a session that holds nothing.
 
 ## Format
 
@@ -492,6 +501,27 @@ kalyx commits every removal and clearing, also one of nothing, so the test adds
 to the version of a row the number of such rows up to it, 6 in the whole file:
 the last row has the version 205 here and 211 in kalyx.
 
+### `stored_names_regression.tsv`
+
+```text
+row	place	operand	case	operation	variable	input	operands	work	line
+```
+
+| Column | Content |
+| --- | --- |
+| `row` | The number of the row, from 1 to 237. |
+| `place` | The number of the place, from 1 to 75: an operation and one of its operands. |
+| `operand` | The operand of the place: `input` or the name of a role. |
+| `case` | What stands there: `valid` is a text that the place reads (75 rows), `name` the name `stored` (75) and `broken` a text that the place does not read and that is no name (75); `true` and `false` are the truth values where a condition stands (5 each), and `generator` is the generator `a` of the field as its element (2). In a `binding`, the operand is what follows the `=`. |
+| `operation`, `variable`, `input` | These fields of the request. |
+| `operands` | The operand table of the request as [line mode](../../docs/components/cli/contract.md) writes it, `role=text` with `;` between two entries; empty without operands. |
+| `work` | The work units that `kalyx::execute` charges for the request under the default limits. |
+| `line` | The whole [output line](../../docs/semantics.md#output-lines) without its line feed, with the two characters `\t` for each tab. No line of the file has another backslash. |
+
+A session that holds nothing gives the same lines and charges one unit more, for
+the check of its version. The constant `LOOKED_UP` in `tests/session.rs` names
+the places where it looks a name up instead of reading it as a text.
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -692,3 +722,21 @@ in [the numerical contract](../../docs/components/numerical/contract.md#offline-
   header lines; NIST DLMF public-domain constants and special values under
   17 U.S.C. Section 105 with per-row `dlmf_citation` and 45-significant-digit
   outward decimal brackets).
+
+The 237 rows of `stored_names_regression.tsv` come from no other
+implementation: kalyx wrote them at the commit
+`61166b746ec2bd4e2db6220ae6c9215b840f1f57`, where a name in an operand could
+only stand for a stored expression. The SHA-256 of the file is
+`fadf57b7d3ae1f7a88b714bfdf7ae795a26d74b4f6edf86a3a13ea1045fd4b5c`.
+The test `write_the_regression_fixture` in `tests/session.rs`, which is ignored
+unless it is asked for, writes the rows again to the file that the environment
+variable `REGRESSION_FIXTURE` names, or to the temporary directory of the build
+without one:
+
+```sh
+REGRESSION_FIXTURE=target/stored_names_regression.tsv \
+  cargo test --test session write_the_regression_fixture -- --ignored --exact
+```
+
+The file has the messages of the errors for this comparison only. The test that
+always runs leaves them out, so a new wording of a message needs no new fixture.
