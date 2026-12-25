@@ -2078,6 +2078,19 @@ fn a_value_that_does_not_fit_is_an_error_in_every_branch() {
         let outcome = session.execute(&request, &mut context(limits));
         assert!(line(&outcome).contains("\t1"), "{outcome:?}");
     }
+    // A function value builds a form when the building comes to it, and any other
+    // operand before the rest when a name is in the first operand of the form.
+    let form = "piecewise(true, 1, derivative(b*x^20, x, 1))";
+    let request = at(&session, "fexpr", form);
+    let outcome = session.execute(&request, &mut context(limits));
+    assert!(line(&outcome).contains("\t1"), "{outcome:?}");
+    let request = at(&session, "eval", form);
+    let found = error(session.execute(&request, &mut context(limits)));
+    assert_eq!(exceeded(&found).0, LimitField::Exponent);
+    assert_eq!(found.span(), Span::new(34, 36));
+    let request = at(&session, "eval", &form.replace('b', "y"));
+    let outcome = session.execute(&request, &mut context(limits));
+    assert!(line(&outcome).contains("\t1"), "{outcome:?}");
 }
 
 /// What `term` means where it is a formal `derivative` or `substitute`, with these
@@ -2514,12 +2527,17 @@ fn a_stored_function_brings_its_assumptions() {
     let line = approximation(&mut assuming, "0*more", &[("binding", "x = 1")]);
     assert!(line.contains("[0, 0]"), "{line}");
 
-    // The scope and the session come first, then the bindings, then the input.
+    // The scope and the session come first. In `approx` the bindings are next and
+    // the input is the last, and in `f-subs` it is the other way round.
     for (texts, index) in [
         (("fexpr", "less", &[POSITIVE][..]), 0),
         (("fexpr", "less + more", &[]), 0),
         (("f-subs", "less + y", &[POSITIVE, ("binding", "y = 1")]), 0),
         (("f-subs", "y", &[POSITIVE, ("binding", "y = less")]), 2),
+        (
+            ("f-subs", "less + y", &[POSITIVE, ("binding", "y = less")]),
+            0,
+        ),
         (
             (
                 "f-subs",
