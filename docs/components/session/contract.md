@@ -437,7 +437,7 @@ without ASCII whitespace around it, and the stored value then is the operand:
 | the input of `complex-roots` and `complex-root` | `complex-roots`, in whatever variable | is an expression |
 | the input of `simplify` | every kind but `term`, `rational-function`, `factorization` and `squarefree`; the value is returned as it is | is an expression |
 | the input of `field-element` and `field-value` | `field-element` of the field of `field`; `a` is the generator | without a binding is an expression, with another value an error |
-| the input of `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement` and `contains`, and the `right` of `set-union`, `set-intersect` and `set-difference` | `real-set`, or `relation`, which stands for its solution set | an error |
+| the input of `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement` and `contains`, and the `right` of `set-union`, `set-intersect` and `set-difference` | `real-set`, or `relation` in whatever variable, which stands for its solution set | an error |
 | the input of `rel-not`, `rel-and` and `rel-or`, and the `right` of the last two | `relation` in the variable of the request; `true` and `false` are truth values | an error |
 | the `field` of `field-element` and `field-value` | `number-field` | an error |
 | the `precision` of `approx` | `precision` | an error |
@@ -459,8 +459,8 @@ text, or in parentheses, it stands for its terms.
 - **Errors of a whole name.** Where the table says "an error", a name without a
   binding fails with `FaultKind::UnknownSymbol`, as in `session-get`, and a
   value of another kind, an expression included, with `FaultKind::Unsupported`.
-  A value in another variable, monomial order or number field than the request
-  has fails with `FaultKind::VariableMismatch`, and a relation that is not
+  A value in another variable, monomial order or number field than the operand
+  must have fails with `FaultKind::VariableMismatch`, and a relation that is not
   solved completely, where a set is read, with `FaultKind::Unsupported`. None of
   these errors has a span, since the text itself is right. Each is at the index
   of the operand, for `rel-not`, `rel-and` and `rel-or` inside the frame of
@@ -494,14 +494,17 @@ text, or in parentheses, it stands for its terms.
   unit, as a symbol does. Outside a session nothing is looked up, and in a
   session without bindings an operand that is read as an expression charges
   nothing for its names, while one of the rows with "an error" still charges for
-  the name that it is. A payload that the operation keeps is copied, which
-  checks its storage and charges its nodes and bytes, and one that it only
-  reads, such as a list of roots or a series, is not, but for the assumptions of
-  a series, which the coefficient takes and which are copied in the same way.
-  The input of `series-coeff` charges the bytes of its text without the
-  whitespace around it and one unit even when it is no name. `approx` charges
-  the whole text of its `precision` and of its `scope` and one unit before it
-  looks at it, so for a name it makes both charges.
+  the name that it is, but for the input of `field-element` and `field-value`.
+  The payload of a value that is a whole operand by the second table is copied,
+  which checks its storage and charges its nodes and bytes; of a relation that
+  stands for a set only the solutions are, and of a list of roots that
+  `complex-root` reads only the root that it selects. `refine`, `alg-root` and
+  `series-coeff` read the stored list or series in place, but for the
+  assumptions of a series, which the coefficient takes and which are copied in
+  the same way. The input of `series-coeff` charges the bytes of its text
+  without the whitespace around it and one unit even when it is no name.
+  `approx` charges the whole text of its `precision` and of its `scope` and one
+  unit before it looks at it, so for a name it makes both charges.
 - **No facts.** `-`, with or without ASCII whitespace around it, is a scope
   without facts in the input of `assume` and in the `scope` of `assumptions` and
   of `approx`. The first two charge 2 units for it, the price of a name of one
