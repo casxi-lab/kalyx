@@ -258,17 +258,19 @@ fn substitute_function_inner(
     bindings: &[(String, FunctionValue)],
     context: &mut Context,
 ) -> Result<FunctionValue> {
-    let (term, condition, scope) = substitute_parts(value, bindings, context)?;
+    let (term, condition, scope) = substitute_parts(value, bindings, false, context)?;
     // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
     // `LimitScope::Value` storage.
     FunctionValue::new(term, condition, scope, context)
 }
 
 /// The term, the condition and the scope of [`substitute_function`], where the
-/// condition may be `false`.
+/// condition may be `false`. `in_defined`, which looks at the term, every pole
+/// stays in it, and neither these nor its functions bring a condition.
 pub(super) fn substitute_parts(
     value: &FunctionValue,
     bindings: &[(String, FunctionValue)],
+    in_defined: bool,
     context: &mut Context,
 ) -> Result<(Term, Term, Assumptions)> {
     context.charge(SUBS_CHARGE)?;
@@ -333,7 +335,7 @@ pub(super) fn substitute_parts(
             condition: Term::truth(true, context)?,
         }
     } else {
-        substitute_tree(value.term(), map.clone(), mode, false, context)?
+        substitute_tree(value.term(), map.clone(), mode, in_defined, context)?
     };
     let sub_cond_res = if map.is_empty() {
         SubstResult {
@@ -344,20 +346,22 @@ pub(super) fn substitute_parts(
         substitute_tree(value.condition(), map, mode, false, context)?
     };
 
-    // Remove any newly exposed cancelled negative-exponent witnesses.
-    let (clean_term, witness_cond) =
-        witness::remove_negative_exponents(&sub_term_res.term, context)?;
-
     all_conds.push(sub_cond_res.term);
     all_conds.push(sub_cond_res.condition);
-    all_conds.push(sub_term_res.condition);
-    if domain::is_truth(&witness_cond) != Some(true) {
-        all_conds.push(witness_cond);
+    let mut term = sub_term_res.term;
+    if !in_defined {
+        // Remove any newly exposed cancelled negative-exponent witnesses.
+        let (clean_term, witness_cond) = witness::remove_negative_exponents(&term, context)?;
+        term = clean_term;
+        all_conds.push(sub_term_res.condition);
+        if domain::is_truth(&witness_cond) != Some(true) {
+            all_conds.push(witness_cond);
+        }
     }
 
     let combined_cond = domain::conjoin(&all_conds, context)?;
     let simplified_cond = refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
-    Ok((clean_term, simplified_cond, target_scope))
+    Ok((term, simplified_cond, target_scope))
 }
 
 /// Validates a binding name against symbol rules and duplicate keys, mapping

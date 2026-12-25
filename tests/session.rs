@@ -2866,8 +2866,11 @@ impl Twice {
 }
 
 /// The names of the random expressions, the requests that bind them and the
-/// texts of their values: two in `x`, and two closed.
-const VALUES_OF_NAMES: [(&str, [&str; 2], &str); 4] = [
+/// texts of their values: two function values, three terms in `x`, and two closed.
+const VALUES_OF_NAMES: [(&str, [&str; 2], &str); 7] = [
+    ("k", ["fexpr", "x + 0/(x + 1)"], "(x + 0/(x + 1))"),
+    ("q", ["fexpr", "log(x + 1)"], "log(x + 1)"),
+    ("l", ["simplify", "log(x)"], "log(x)"),
     (
         "f",
         ["rat-diff", "((x^2 - 1)/(x - 1))^2/2"],
@@ -2927,7 +2930,7 @@ fn draw_twice(
 fn draw_condition(random: &mut Sequence, depth: u32) -> Twice {
     if depth == 0 || random.index(2) == 0 {
         let relation = *random.pick(&["<", "<=", ">", ">=", "==", "!="]);
-        let mut draw = || draw_twice(random, 2, 0..2, (true, false));
+        let mut draw = || draw_twice(random, 2, 3..5, (true, false));
         return draw().join(&draw(), |a, b| format!("{a} {relation} {b}"));
     }
     let left = draw_condition(random, depth - 1);
@@ -2968,8 +2971,8 @@ fn names_in_random_expressions_are_their_written_values() {
         for index in 0..count {
             let twice = match operation {
                 "ineq" => draw_condition(random, 2),
-                "alg" | "complex" => draw_twice(random, 3, 2..4, (false, false)),
-                _ => draw_twice(random, 3, 0..2, (true, operation == "f-subs")),
+                "alg" | "complex" => draw_twice(random, 3, 5..7, (false, false)),
+                _ => draw_twice(random, 3, 3..5, (true, operation == "f-subs")),
             };
             cancelled += usize::from(twice.cancels);
             let points = if role.is_empty() { &[""] } else { &POINTS[..] };
@@ -3011,6 +3014,90 @@ fn names_in_random_expressions_are_their_written_values() {
     }
     assert_eq!(compared, 8_704);
     assert_eq!(session.version(), version);
+}
+
+// The names whose condition stands beside the term, in the first operand of a form
+// and in a `defined`. A value of the session is that of the written text, or, where
+// a pole in a branch that the point leaves out makes that text an error, that of
+// the text with the branch taken: no condition is lost. The other way round, the
+// condition of a whole form refuses points with a value, and a `defined` is false
+// where the condition of a stored function value does not hold.
+#[test]
+fn random_forms_lose_no_condition_of_a_name() {
+    let mut session = Session::new();
+    for (name, [operation, input], _) in VALUES_OF_NAMES {
+        let request = at(&session, operation, input);
+        commit(&mut session, name, &request);
+    }
+    let version = session.version();
+    let answer = |outcome: &Outcome| match outcome.result() {
+        Ok(_) => Some(columns(outcome)),
+        Err(error) => {
+            assert!(matches!(error.kind(), ErrorKind::Fault(_)), "{error:?}");
+            None
+        }
+    };
+    let parts = [
+        ("f-subs", "derivative(_, v, 0)"),
+        ("f-subs", "substitute(_, v = v)"),
+        ("approx", "piecewise(defined(_), 1, 2)"),
+    ];
+    for (seed, (operation, form)) in (0x5EED_0000_0000_1000..).zip(parts) {
+        let random = &mut Sequence::new(seed);
+        let (mut values, mut errors, mut refused) = (0, 0, 0);
+        for index in 0..100 {
+            // A function that is written out stands in for one of the numbers.
+            let twice = draw_twice(random, 3, 0..4, (true, true));
+            let [named, written] =
+                [twice.named, twice.written].map(|text| text.replace("(3)", "log(x)"));
+            for point in [-2, -1, 0, 1, 3] {
+                let mut run = |is_named: bool, text: &str| {
+                    let binding = format!("x = {point}");
+                    let request = Request::new(operation, "x", &form.replace('_', text))
+                        .with_operand("binding", &binding);
+                    let request = match operation {
+                        "approx" => request
+                            .with_operand("precision", "24")
+                            .with_operand("scope", "-"),
+                        _ => request,
+                    };
+                    let context = &mut context(wide());
+                    if is_named {
+                        session.execute(&request.with_context_version(version), context)
+                    } else {
+                        kalyx::execute(&request, context)
+                    }
+                };
+                let check = || {
+                    let found = answer(&run(true, &named));
+                    let expected = answer(&run(false, &written));
+                    if found == expected {
+                        values += usize::from(found.is_some());
+                        errors += usize::from(found.is_none());
+                        return;
+                    }
+                    let is_false = |found: &Vec<String>| found[1].starts_with("[2, 2]");
+                    if found.as_ref().is_none_or(is_false) && operation == "approx" {
+                        assert!(named.contains(['k', 'q']), "{found:?}, not {expected:?}");
+                        refused += 1;
+                    } else if found.is_none() {
+                        refused += 1;
+                    } else {
+                        let mut taken = written.clone();
+                        for bound in -1..=2 {
+                            let holds = if point > bound { "true" } else { "false" };
+                            taken = taken.replace(&format!("x > {bound}"), holds);
+                        }
+                        assert_eq!(found, answer(&run(false, &taken)), "{written}");
+                        values += 1;
+                    }
+                };
+                support::case(format_args!("{form} {index} at {point}: {named}"), check);
+            }
+        }
+        assert_eq!(values + errors + refused, 500);
+        assert!(values > 100 && refused > 5, "{form}: {values}, {refused}");
+    }
 }
 
 // ---------------------------------------------------------------------------
