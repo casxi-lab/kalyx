@@ -725,15 +725,16 @@ with no fallback.
 
 The role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`
 and `f-subs` is optional and read with `scope_input`; in a session it may also
-be the [name of a bound scope](../session/contract.md#bound-names-in-operands).
-In a session that has assumptions, the scope that these operations compute
-under, `scope` in the steps below, is the merge of the assumptions of the
-session with what the request writes, as
-[session-scoped assumptions](../session/contract.md#session-scoped-assumptions)
-states. The merge is the start of step 8, after every operand is read. The
-errors in the text of a `scope` have a byte span into it; those that the session
-brings, `UnknownSymbol` for a name without a binding, `Unsupported` for a value
-of another kind and `ContradictoryAssumptions` for facts that contradict the
+be the [name of a bound scope](../session/contract.md#bound-names-in-operands),
+which takes the place of `parse_scope` in the steps below. In a session that has
+assumptions, the scope that these operations compute under, `scope` in the steps
+below, is the merge of the assumptions of the session with what the request
+writes, as [session-scoped
+assumptions](../session/contract.md#session-scoped-assumptions) states. The
+merge is the start of step 8, after every operand is read. The errors in the
+text of a `scope` have a byte span into it; those that the session brings,
+`UnknownSymbol` for a name without a binding, `Unsupported` for a value of
+another kind and `ContradictoryAssumptions` for facts that contradict the
 session, have the same entry frame and no span.
 
 ### `fexpr`
