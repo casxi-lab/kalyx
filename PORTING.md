@@ -66,9 +66,9 @@ and the notation `krepi@` of a source.
   them are written anew from the
   [encoding contract](docs/components/encoding/contract.md).
 - `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/`
-  shows what a step of an iterator gives and what a stage costs. No code of it is
-  in `Kalyx.Spec.Encoding.Stages` or `Kalyx.Spec.Encoding.Stepping`, which are
-  written anew from the [encoding contract](docs/components/encoding/contract.md).
+  shows what a step of an iterator gives and what a stage costs. No code of it is in
+  `src/encoding/`, `Kalyx.Spec.Encoding.Stages` or `Kalyx.Spec.Encoding.Stepping`, which
+  are written anew from the [encoding contract](docs/components/encoding/contract.md).
   The source also specifies iterators in Lean, in
   `verification/Casxi/Spec/Collections.lean` at the same commit, as step functions
   on a state of any type. Some definitions there and here say the same:

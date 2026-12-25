@@ -56,9 +56,8 @@ held in a `Value`, inside a collection too. The values of
 `src/value/collection/iteration/graph.rs`) are implemented at tier A1: the
 stages without a function with their checked constructors, their forecasts,
 storage costs, equalities, release and [display](#display-of-iterators), and
-the [steps and the list of all elements](#steps-and-materialization). The
-iterators over user functions and the wire encoding of collection values and
-iterators remain planned for release 0.3.
+the [steps and the list of all elements](#steps-and-materialization). The iterators over
+user functions remain planned for release 0.3.
 The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
 the earlier `Outcome` accessors in the
 [command entry](../command/contract.md) are unchanged; `Answer::List`, the
@@ -324,7 +323,10 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
   The check charges one unit for every step and ends at the first level beyond
   the limit (`a_value_of_exactly_max_depth_levels_is_admitted` and
   `one_level_beyond_max_depth_is_refused` in
-  `src/value/collection/iteration/tests.rs`). The encoder does not call it yet.
+  `src/value/collection/iteration/tests.rs`). The encoder calls it for a collection or
+  an iterator and then compares the depth of each term together with the levels around
+  it, so it counts as [the encoding
+  states](../encoding/contract.md#receiving-checks-limits-and-error-mapping).
 - **Runtime exemption bounded by storage and work.** Runtime construction and
   traversal (collection operations, repeated nested bindings, `zip`/`map`/
   `filter` iterator chains, stepping, materialization, and `Drop`, `Clone`,
@@ -341,10 +343,11 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
   nesting depth. On a 2 MiB debug thread stack, an 8,191-deep nested list under
   default `max_nodes = 8192` and a 100,000-deep iterator chain must build,
   step, compare, display, and drop without stack overflow.
-- **Encoding deep runtime values.** Because wire encoding enforces `max_depth`,
-  encoding a runtime value deeper than `128` levels under default limits
-  deterministically fails with `ResourceLimit(LimitField::Depth)`; callers that
-  need to encode deeper values raise `max_depth` explicitly.
+- **Encoding deep runtime values.** Because wire encoding enforces `max_depth`, encoding
+  a runtime value deeper than `128` levels under default limits fails with
+  `ResourceLimit(LimitField::Depth)`, unless a limit of its fields or `max_work` is
+  exceeded first; callers that need to encode deeper values raise `max_depth`
+  explicitly.
 
 ### Nine-field `Limits` mapping and unified session pool
 
@@ -1471,9 +1474,9 @@ The value-model test suites (`src/value/tests.rs`,
    and `docs/semantics.md#value-kinds`, growing to 53 as remaining release 0.3
    kinds land) are registered and all 4 reserved slots reject construction and
    decoding with `FaultKind::Unsupported`. One value of each kind other than the
-   collections is stored, displayed and compared
-   (`src/encoding/tests.rs::every_kind_of_one_value_can_be_stored_and_the_others_are_unsupported`),
-   and the storage costs of the results are summed by hand from their formulas
+   collections is stored, displayed, compared and encoded
+   (`src/encoding/tests.rs::every_kind_of_one_value_can_be_stored_and_encoded`), and the
+   storage costs of the results are summed by hand from their formulas
    (`src/value/payload_tests.rs`).
 2. **Heterogeneous polynomials.** Storing `ErasedPolynomial` values over all
    five base scalar rings in one collection, exact downcasting, direct
@@ -1552,14 +1555,15 @@ The value-model test suites (`src/value/tests.rs`,
      exact-minus-1 budgets, cancellation at every charge point, deadlines, and
      literals nested 100,000 deep on a 2 MiB stack.
    - `max_depth` at parse and encode boundaries only, with literals of exactly
-     `max_depth` and one more
-     (`the_containers_and_the_term_inside_share_max_depth`); the check of the
-     levels of a value has a test at its limit and one a level beyond it. The
-     constructors of iterators and the steps do not check the depth of an
-     iterator; the values that a step makes are checked by their own
-     constructors, so with a limit of 0 the integer of a range or a count is
-     refused and an element of a list is not
-     (`one_level_beyond_max_depth_is_refused`).
+     `max_depth` and one more (`the_containers_and_the_term_inside_share_max_depth`),
+     which the encoding takes and refuses in the same way when a term stands innermost
+     (`every_literal_that_the_default_depth_admits_is_encoded_and_read_back` and
+     `a_literal_one_level_deeper_is_refused_by_the_reader_and_by_the_encoding` in
+     `src/encoding/collection_tests.rs`); the check of the levels of a value has a test
+     at its limit and one a level beyond it. The constructors of iterators and the steps
+     do not check the depth of an iterator; the values that a step makes are checked by
+     their own constructors, so with a limit of 0 the integer of a range or a count is
+     refused and an element of a list is not (`one_level_beyond_max_depth_is_refused`).
 5. **Canonical `binary64` display and zero float formatting.** Exact 28-byte
    integer-formatted output for `+0.0`, `-0.0`, normal, and subnormal values,
    bit-pattern equality distinguishing `+0.0` from `-0.0`, rejection of NaN and

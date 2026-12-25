@@ -69,7 +69,7 @@ fn layered_term() -> Term {
 }
 
 /// Limits with `max_depth` and room for a term of that depth.
-fn roomy(max_depth: u64) -> Limits {
+pub(super) fn roomy(max_depth: u64) -> Limits {
     Limits::new()
         .with_max_depth(max_depth)
         .with_max_work(10_000_000)
@@ -141,7 +141,7 @@ fn least_needs<T>(operation: &impl Fn(&mut Context) -> Result<T>) -> Vec<(LimitF
     needs
 }
 
-fn need(needs: &[(LimitField, u64)], field: LimitField) -> u64 {
+pub(super) fn need(needs: &[(LimitField, u64)], field: LimitField) -> u64 {
     needs
         .iter()
         .find(|(name, _)| *name == field)
@@ -151,7 +151,7 @@ fn need(needs: &[(LimitField, u64)], field: LimitField) -> u64 {
 /// Checks every entry on `value`: each needs exactly its least limits and its
 /// work, fails with one less of any of them, and is cancelled at every charge.
 /// Returns what encoding and decoding need.
-fn check_entries(value: &Value) -> [Vec<(LimitField, u64)>; 2] {
+pub(super) fn check_entries(value: &Value) -> [Vec<(LimitField, u64)>; 2] {
     let bytes = encoded(value);
     let digest = sha256(&bytes);
     let encode = |context: &mut Context| encode_value(value, context);
@@ -224,6 +224,18 @@ fn encoding_a_real_value_of_the_complex_kind_isolates_its_roots() {
     check_boundaries(&needs, encode);
     assert!(need(&needs, LimitField::IntegerBits) > 2);
     assert_eq!(need(&needs, LimitField::Frames), 1);
+}
+
+#[test]
+fn encoding_compares_the_bits_of_a_rational_endpoint_before_the_length_of_the_set() {
+    // The endpoint 1/2 is negated before more than three bytes are written.
+    let end = "02 01 FF 01 FF FF 01 01 FF 02 FF FF";
+    let value = decoded(&hex(&format!("01 13 1A FF 01 FF {end} {end}")));
+    for (bits, field) in [(1, LimitField::IntegerBits), (2, LimitField::InputBytes)] {
+        let limits = Limits::new().with_max_input_bytes(5);
+        let context = &mut context_with(limits.with_max_integer_bits(bits));
+        assert_eq!(exceeded_field(encode_value(&value, context)), field);
+    }
 }
 
 #[test]
@@ -508,7 +520,12 @@ fn the_fields_of_a_payload_cost_and_reach_what_their_value_does() {
         let Some((structured, payload)) = structured_payload(&bytes) else {
             continue;
         };
-        let read = |limits| read_payload(structured, payload, &mut context_with(limits)).map(drop);
+        let read = |limits| {
+            let context = &mut context_with(limits);
+            read_payload(structured, payload, Storage::ZERO, context)?
+                .fields
+                .map(drop)
+        };
         // A number field and its elements have the depth 0.
         let depth = match kind {
             "number-field" | "field-element" => 0,
@@ -576,7 +593,7 @@ fn cost_of_payload(value: &Value) -> Storage {
 
 /// Whether the encoder or the decoder needs more storage for `value` than it
 /// has: one that factors a polynomial or isolates roots does.
-fn computes(value: &Value) -> [bool; 2] {
+pub(super) fn computes(value: &Value) -> [bool; 2] {
     let over_field = value
         .downcast_atom::<ErasedPolynomial>()
         .is_some_and(|polynomial| polynomial.base_ring() == BaseScalarRing::NumberField);
@@ -636,8 +653,8 @@ fn the_encoder_the_decoder_and_the_value_model_use_one_storage_cost() {
     }
 }
 
-/// The largest depth of a term of `value`.
-fn depth_of(value: &Value) -> u64 {
+/// The largest depth of a term of `value`, 0 without a term.
+pub(super) fn depth_of(value: &Value) -> u64 {
     let terms = if let Some(term) = value.downcast_atom::<Term>() {
         vec![term]
     } else if let Some(answer) = value.downcast_atom::<DivremAnswer>() {
@@ -654,10 +671,12 @@ fn depth_of(value: &Value) -> u64 {
         terms.extend([series.center(), series.condition()]);
         terms.extend(series.coefficients().unwrap().iter().map(|(_, term)| term));
         terms
+    } else if let Some(relation) = value.downcast_atom::<RealRelation>() {
+        relation.residual().into_iter().collect()
     } else {
-        panic!("a value without terms: {value:?}")
+        Vec::new()
     };
-    terms.iter().map(|term| term.depth()).max().unwrap()
+    terms.iter().map(|term| term.depth()).max().unwrap_or(0)
 }
 
 #[test]

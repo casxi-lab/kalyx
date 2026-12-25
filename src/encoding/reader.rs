@@ -28,16 +28,23 @@ enum DigitScan {
 }
 
 /// A cursor over the bytes of one encoding.
+#[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
     bytes: &'a [u8],
     // Invariant: position <= bytes.len().
     position: usize,
+    /// The most nodes that a count has said there are, with those before it.
+    declared: u64,
 }
 
 impl<'a> Reader<'a> {
     /// A reader at the start of `bytes`.
     pub(super) const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, position: 0 }
+        Self {
+            bytes,
+            position: 0,
+            declared: 0,
+        }
     }
 
     /// The whole input, read or not.
@@ -48,6 +55,13 @@ impl<'a> Reader<'a> {
     /// The number of bytes read so far.
     pub(super) const fn position(&self) -> usize {
         self.position
+    }
+
+    /// The least nodes that the counts read so far leave room for, with the
+    /// `used` nodes of each. A count that cannot be read counts as the least
+    /// number with as many digits as it has.
+    pub(super) const fn declared_nodes(&self) -> u64 {
+        self.declared
     }
 
     /// The length of the whole input, read or not.
@@ -119,11 +133,37 @@ impl<'a> Reader<'a> {
                 return Err(invalid("a varint has too many digits"));
             }
         };
+        self.pass_digits(length)
+    }
+
+    /// The next `length` digits, which the terminator follows.
+    fn pass_digits(&mut self, length: usize) -> Result<&'a [u8]> {
+        let rest = &self.bytes[self.position..];
         if length > 0 && rest[length - 1] == 0 {
             return Err(invalid("a varint ends in a zero digit"));
         }
         self.position += length + 1;
         Ok(&rest[..length])
+    }
+
+    /// A position, or another number that the parts of the value read before
+    /// bound by `most`.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(InvalidEncoding)` for a truncated or non-canonical varint and for
+    /// a number above `most`, whatever the limits are.
+    pub(super) fn index(&mut self, most: u64) -> Result<u64> {
+        let length = match scan_digits(&self.bytes[self.position..], digit_count(most)) {
+            DigitScan::Ended(length) => length,
+            DigitScan::Truncated => return Err(truncated()),
+            DigitScan::BeyondCap => return Err(beyond_its_bound()),
+        };
+        let value = digits_value(self.pass_digits(length)?);
+        if value > u128::from(most) {
+            return Err(beyond_its_bound());
+        }
+        Ok(value as u64)
     }
 
     /// A size or a count that `field` limits.
@@ -162,8 +202,18 @@ impl<'a> Reader<'a> {
     pub(super) fn count(&mut self, used: u64, context: &Context) -> Result<usize> {
         let held = context.retained().nodes.saturating_add(used);
         let left = context.limits().max_nodes.saturating_sub(held);
+        let digits = written_digits(&self.bytes[self.position..], digit_count(left));
+        self.declare(used.saturating_add(least_with_digits(digits)));
         let count = self.amount(left, used, LimitField::Nodes, u64::MAX, context)?;
+        self.declare(used.saturating_add(count));
         Ok(count as usize)
+    }
+
+    /// Notes that the value has at least `nodes` nodes.
+    fn declare(&mut self, nodes: u64) {
+        if nodes > self.declared {
+            self.declared = nodes;
+        }
     }
 
     /// An amount of at most `limit`. A larger one, with the `used` that comes
@@ -322,6 +372,21 @@ impl<'a> Reader<'a> {
         Ok(big_endian_value(self.take(8)?))
     }
 
+    /// A string: its length in bytes, which `max_input_bytes` limits, and its
+    /// UTF-8 bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`size`](Reader::size), and `Fault(InvalidEncoding)` for bytes that
+    /// are not UTF-8.
+    pub(super) fn text(&mut self, context: &Context) -> Result<&'a str> {
+        let length = self.size(LimitField::InputBytes, context)?;
+        match std::str::from_utf8(self.take(length)?) {
+            Ok(text) => Ok(text),
+            Err(_) => Err(invalid("a string is not UTF-8")),
+        }
+    }
+
     /// An identifier: its length in bytes, which `max_input_bytes` limits, and
     /// its bytes.
     ///
@@ -348,6 +413,11 @@ impl<'a> Reader<'a> {
 /// The fault of an input that ends too early.
 fn truncated() -> Error {
     invalid("the encoded value is truncated")
+}
+
+/// The fault of a number that the parts read before it rule out.
+fn beyond_its_bound() -> Error {
+    invalid("a position is beyond the parts that it counts")
 }
 
 /// Rejects a zero with the sign byte of a negative number.
@@ -378,6 +448,30 @@ fn scan_digits(bytes: &[u8], cap: u64) -> DigitScan {
         index += 1;
     }
     DigitScan::Truncated
+}
+
+/// The number of digits at the start of `bytes`, at most `cap`, whether or not
+/// a terminator follows them.
+fn written_digits(bytes: &[u8], cap: u64) -> u64 {
+    let mut count = 0;
+    while count < cap && (count as usize) < bytes.len() && bytes[count as usize] != TERMINATOR {
+        count += 1;
+    }
+    count
+}
+
+/// The least number with `digits` digits, at most 9; 0 has none.
+fn least_with_digits(digits: u64) -> u64 {
+    if digits == 0 {
+        return 0;
+    }
+    let mut least = 1;
+    let mut index = 1;
+    while index < digits {
+        least *= RADIX;
+        index += 1;
+    }
+    least
 }
 
 /// The most digits of a number of `bits` bits: $\lceil b / 7 \rceil$, since a

@@ -12,7 +12,7 @@ use crate::term::{continues_name, starts_name};
 use crate::{Error, FaultKind, Result, Truth};
 
 /// What the collection trees need of the keys of records and maps.
-pub(super) trait Key: Sized {
+pub(crate) trait Key: Sized {
     /// The logical bytes $b(k)$ that the key adds to the storage cost of its
     /// container; they also bound the work of a comparison.
     fn logical_bytes(&self) -> u64;

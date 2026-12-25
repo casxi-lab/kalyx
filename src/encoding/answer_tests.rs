@@ -6,8 +6,9 @@
 //! [`term_boundary_tests`](super::term_boundary_tests) cover these kinds too.
 
 use super::algebra::{FactorizationFields, FractionFields, QuotientFields, SquarefreeFields};
-use super::answers::{read_fields, started};
+use super::answers::read_fields;
 use super::multivariate::{DivisionFields, FlatFactorFields, FlatPolynomialFields, RingFields};
+use super::payload::started;
 use super::root_lists::{ComplexRootFields, CountFields, RealRootFields};
 use super::sets::{SetFields, read_relation};
 use super::term_tests::{check_round_trip, hex, ordered, real_root, value_of};
@@ -530,7 +531,10 @@ fn read_only(bytes: &[u8], context: &mut Context) -> Result<()> {
         0x0E => read_fields::<FlatFactorFields>(payload, context).map(drop),
         0x12 => read_fields::<ComplexRootFields>(payload, context).map(drop),
         0x13 => read_fields::<SetFields>(payload, context).map(drop),
-        0x14 => read_relation(started(payload, context)?, context).map(drop),
+        0x14 => {
+            let mut state = started(payload, Storage::ZERO, context)?;
+            read_relation(&mut state, context).map(drop)
+        }
         tag => panic!("the tag {tag:02X} is of another module"),
     }
 }
@@ -718,7 +722,7 @@ fn the_examples_of_the_contract_have_their_bytes_and_costs() {
 /// if it is not `InvalidEncoding`.
 type RejectedExample = (&'static str, Limits, Option<LimitField>);
 
-fn rejected_examples() -> Vec<RejectedExample> {
+pub(super) fn rejected_examples() -> Vec<RejectedExample> {
     let defaults = Limits::new();
     let one_node = defaults.with_max_nodes(1);
     let two_bits = defaults.with_max_integer_bits(2);

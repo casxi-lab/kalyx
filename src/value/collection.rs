@@ -43,8 +43,14 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Truth};
 
 use super::Value;
 use display::{Names, write_container, write_quoted};
-use key::Key;
-use tree::{Atom, CostSum, Tree};
+use tree::{Atom, CostSum};
+
+pub(crate) use iteration::{
+    EnumerationKind, Node, Stage, check_depth, own_cost, range_count, zip_forecast,
+};
+pub(crate) use key::Key;
+pub(crate) use literal::finished;
+pub(crate) use tree::{Tree, compare_keys, container};
 
 pub use iteration::{IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue};
 pub use key::MapKey;
@@ -76,26 +82,26 @@ pub struct Text(String);
 
 /// A list: values of any kinds, in the order in which they were given.
 #[derive(Clone)]
-pub struct List(Vec<Tree<Value>>);
+pub struct List(pub(crate) Vec<Tree<Value>>);
 
 /// A tuple: values of any kinds, in order. A tuple is never equal to a list.
 #[derive(Clone)]
-pub struct Tuple(Vec<Tree<Value>>);
+pub struct Tuple(pub(crate) Vec<Tree<Value>>);
 
 /// A record: identifier keys in strictly increasing UTF-8 byte order, each
 /// with a value of any kind.
 #[derive(Clone)]
 pub struct Record {
-    keys: Vec<String>,
-    values: Vec<Tree<Value>>,
+    pub(crate) keys: Vec<String>,
+    pub(crate) values: Vec<Tree<Value>>,
 }
 
 /// A map: typed keys in strictly increasing [`MapKey`] order, each with a
 /// value of any kind. A map is never equal to a record.
 #[derive(Clone)]
 pub struct Map {
-    keys: Vec<MapKey>,
-    values: Vec<Tree<Value>>,
+    pub(crate) keys: Vec<MapKey>,
+    pub(crate) values: Vec<Tree<Value>>,
 }
 
 impl Text {
@@ -369,7 +375,7 @@ fn admitted(cost: CostSum, context: &Context) -> Result<Storage> {
 /// one value; a sum beyond `u64::MAX` exceeds every limit, and the nodes are
 /// reported before the bytes. A constructor adds its parts one by one and so
 /// reports the first addition that exceeds a limit.
-fn grow(total: Storage, part: Storage, context: &Context) -> Result<Storage> {
+pub(crate) fn grow(total: Storage, part: Storage, context: &Context) -> Result<Storage> {
     let nodes = total.nodes.checked_add(part.nodes);
     let bytes = total.bytes.checked_add(part.bytes);
     context.check_bound_at(LimitField::Nodes, nodes, None)?;

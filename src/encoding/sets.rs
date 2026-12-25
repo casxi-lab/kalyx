@@ -245,20 +245,21 @@ pub(super) fn write_relation(
     write_optional_condition(relation.residual().cloned(), writer, context)
 }
 
-/// Reads the fields of a relation after its completeness, which end the payload.
+/// Reads the fields of a relation after its completeness, which end the payload
+/// of `state`.
 ///
 /// # Errors
 ///
 /// As [`AnswerFields::read`].
 pub(super) fn read_relation(
-    mut state: FieldReader<'_>,
+    state: &mut FieldReader<'_>,
     context: &mut Context,
 ) -> Result<RelationFields> {
     let variable = read_name(&mut state.reader, context)?;
     state.add(Storage::new(1, variable.len() as u64 + 8), context)?;
     Ok(RelationFields {
-        solutions: SetFields::read(&mut state, context)?,
-        domain: SetFields::read(&mut state, context)?,
+        solutions: SetFields::read(state, context)?,
+        domain: SetFields::read(state, context)?,
         residual: read_optional_condition(state, context)?,
         variable,
     })

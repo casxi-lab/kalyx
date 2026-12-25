@@ -27,20 +27,24 @@ specified in
 **Status.** Implemented, inside the crate only (`src/encoding.rs` and
 `src/encoding/`): the carrier primitives, the version byte, the tag dispatch,
 the five shared enum code tables, the framing of the three stored classes, the
-content digest, and 43 value kinds: `number` (`0x17`), `binary64` (`0x4C`), the
-four [numerical values](#numerical-values-0x40-to-0x43) (`0x40` to `0x43`),
-[`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`), and the 36
-kinds of
-[terms, algebra, roots and sets](#payload-layouts-of-terms-algebra-roots-and-sets)
-(`0x00` to `0x16`, `0x18` to `0x24`). These are all kinds of the
-[first part](#formal-specification-partition) that the
-[value-kind registry](../value/contract.md#value-kind-registry-table) holds so far.
-Its other kinds, the five collections and `iterator`, fail with
-`FaultKind::Unsupported` in both directions until their payloads are implemented. No
-public entry point calls these functions yet. The internal SHA-256 wrapper
-(`src/digest.rs`, exposing crate-internal `sha256` and `Sha256Hasher`) is
-implemented and verified against NIST CAVP test vectors. The requirement IDs
-`ENC-R01` through `ENC-R12` are carried from the reference stable-encoding
+content digest, and all 49 value kinds that the [value-kind
+registry](../value/contract.md#value-kind-registry-table) holds so far. These are 43
+kinds of the [first part](#formal-specification-partition): `number` (`0x17`),
+`binary64` (`0x4C`), the four [numerical values](#numerical-values-0x40-to-0x43) (`0x40`
+to `0x43`), [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`), and
+the 36 kinds of [terms, algebra, roots and
+sets](#payload-layouts-of-terms-algebra-roots-and-sets) (`0x00` to `0x16`, `0x18` to
+`0x24`); and the six kinds of the second part: the [strings and
+containers](#strings-and-containers-0x44-to-0x48) (`0x44` to `0x48`) and
+[`iterator`](#composite-iterators-user-functions-and-programs) (`0x49`) with the stages
+`0x00` to `0x04` and `0x07`. The other four kinds of this release, `0x4A`, `0x4B`,
+`0x4D` and `0x4F`, are not registered yet, and the code does not have the stages `0x05`
+and `0x06`, which apply a user function: until they are implemented, decoding rejects
+these tags like any unassigned one, with `FaultKind::InvalidEncoding`. No public entry
+point calls these functions yet. The internal SHA-256 wrapper (`src/digest.rs`, exposing
+crate-internal `sha256` and `Sha256Hasher`) is implemented and verified against NIST
+CAVP test vectors. The requirement IDs `ENC-R01` through `ENC-R12` are carried from the
+reference stable-encoding
 contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/requirements.md`
 and are never renumbered or reused.
@@ -195,9 +199,10 @@ The following is rejected only after every limit that decoding
   call (`0x08`, `0x21`) that gives a built-in name to a user function, a variable or a
   parameter with a reserved name, a registered function with a wrong number of
   arguments, or a command that a program may not run;
-- a payload of any other kind that can be read but is not the canonical payload of
-  a value. One that cannot be read is rejected
-  [where reading stops](#checks-of-these-payloads).
+- a payload of any other kind that can be read but is not the canonical payload of a
+  value. One that cannot be read is rejected [where reading
+  stops](#checks-of-these-payloads), or, when it has a length and stands inside another
+  value, [after the rest of the input](#a-payload-inside-another-value).
 
 Other conditions show in the fields themselves and are checked where these are
 read, before the limits that come later: the modulus of a prime field is at least
@@ -214,6 +219,34 @@ and no others. The
 pending value of a `Zip` is any value that can be decoded: that it is the one that
 the left stage gave last is not checked, so an encoding can hold a pending value that
 no iterator of the library has reached.
+
+### Strings and containers (`0x44` to `0x48`)
+
+The payloads of these kinds have no length in front of them. `body` is a value inside
+another one: its tag and what follows it, without a version byte. `uint` and `name` are
+written as in the [payload layouts](#payload-layouts-of-terms-algebra-roots-and-sets)
+below.
+
+| Kind | Payload | Storage cost of the kind itself |
+| --- | --- | --- |
+| `text` (`0x44`) | the number of its UTF-8 bytes: `uint`, the bytes | $(1, 8 + b)$ for $b$ bytes |
+| `list` (`0x45`) | `n: uint`, `n x body` | $(1, 8)$ |
+| `tuple` (`0x46`) | `n: uint`, `n x body` | $(1, 8)$ |
+| `record` (`0x47`) | `n: uint`, `n x (name, body)` | $(1, 8)$, and $(0, \ell)$ for a name of $\ell$ bytes |
+| `map` (`0x48`) | `n: uint`, `n x (key, body)` | $(1, 8)$, and $(0, k)$ for the $k$ [bytes of a key](../value/contract.md#storage-cost-formulas) |
+
+- A text is any UTF-8 string and is not normalized. Bytes that are not UTF-8 fail with
+  `FaultKind::InvalidEncoding`.
+- The names of a `record` are identifiers in strictly ascending order of their UTF-8
+  bytes. They may be `pi`, `i` and `undefined`, since they name no symbol. A name that
+  is not above the one before it fails with `FaultKind::InvalidEncoding`.
+- The keys of a `map` are [stated below](#maps-0x48-and-typed-keys).
+
+| Value | Bytes |
+| --- | --- |
+| the text `aé` | `01 44 03 FF 61 C3 A9` |
+| the list of the `number` 1/2 and `true` | `01 45 02 FF 17 00 01 FF 02 FF 23 11` |
+| the record `{B: 1, a: "x"}` | `01 47 02 FF 01 FF 42 17 00 01 FF 01 FF 01 FF 61 44 01 FF 78` |
 
 ### Maps (`0x48`) and typed keys
 
@@ -305,10 +338,10 @@ no iterator of the library has reached.
       and in a `Map` the function is written like a `user-function` value without its
       tag `0x4A`, since the stage fixes the kind;
     - `0x07 Repeat(value)`, which gives the value body that it holds forever.
-  - `next`, `index` and `positions` name what the stage gives next. There is no
-    stage for "finished": a finished stage is written in its last state, a range
-    that has stepped to or beyond its end with `next = end`, and a finished `Zip`
-    keeps a pending value.
+  - `next`, `index` and `positions` name what the stage gives next. There is no stage
+    for "finished": a finished stage is written in its last state, a range that has
+    stepped to or beyond its end with `next = end`, and a `Zip` that finishes because
+    its right side has no more values keeps its pending value.
   - Any unknown stage tag, out-of-bounds or cyclic stage index, non-canonical
     stage ordering, index permutation, shared/aliased stage reference, unpruned
     unreachable stage, out-of-range cursor, zero step, or invalid enumeration
@@ -860,10 +893,12 @@ a payload cannot grow in this way.
 
 #### Checks of these payloads
 
-Decoding goes through a payload from left to right, with an explicit stack of
-open nodes, and stops at the first check that fails; only step 5 leaves a
-failure to a later step. The kinds without a length skip steps 1, 2 and 4, and
-add their cost in step 6 only.
+Decoding goes through a payload from left to right, with an explicit stack of open
+nodes, and stops at the first check that fails; only step 5 leaves a failure to a later
+step. Inside another value, a payload with a length that fails with `InvalidEncoding` in
+step 3 or 4 ends only its own reading, as [stated
+below](#a-payload-inside-another-value). The kinds without a length skip steps 1, 2 and
+4, and add their cost in step 6 only.
 
 1. The length is compared with `max_input_bytes` (`InputBytes`), and then with
    the bytes that are left (`InvalidEncoding`).
@@ -928,7 +963,9 @@ add their cost in step 6 only.
    library can hold the value.
 
 Encoding makes the checks of steps 1 to 3 on the value in the same order, so it
-needs the length of the payload before it writes the payload.
+needs the length of the payload before it writes the payload. Only the bits of an
+algebraic number that is a rational other than 0 are compared [before these
+steps](#order-of-checks-and-charges).
 
 **Limits of single fields.**
 
@@ -1033,9 +1070,37 @@ Two of these conditions need a definition or a reason:
   check this, but no operation of the library makes a query with the condition
   `false`.
 
-So a payload whose fields cannot be read is rejected where reading stops, and a
-payload that can be read but is not the payload of a value is rejected after
-every limit that decoding reaches.
+So a payload whose fields cannot be read is rejected where reading stops, or, when it
+has a length and stands inside another value, [after the rest of the
+input](#a-payload-inside-another-value). A payload that can be read but is not the
+payload of a value is rejected after every limit that decoding reaches.
+
+##### A payload inside another value
+
+The length says where the bytes after a payload begin. When a value of a kind with a
+length stands inside a container or a stage and its payload cannot be read to its end,
+decoding goes on after the payload: what follows is read, validated and charged, and can
+fail first. When the whole input has passed, decoding fails with `InvalidEncoding`. A
+limit that the payload exceeds before it stops ends the decoding at once, and so does a
+failure in the codes or the length in front of the payload. The nodes of such a payload
+are not validated again. For what follows, it counts with
+
+- the cost of what was read, at least $(1, 1)$. When a count that is compared with the
+  nodes that are left has been read, the payload has at least the nodes that were used
+  before the count plus the count, also when fewer items follow. A count of $d \geq 1$
+  digits that breaks off or ends in a zero digit stands for $255^{d - 1}$, the least
+  number with $d$ digits;
+- the largest depth of the nodes that were read, or 0 without one.
+
+The nodes and the bytes of a value inside another one are compared together with the
+cost of everything that was read before it. A payload with a length compares them [while
+its fields are read](#checks-of-these-payloads), and so does a `polynomial`; a
+`real-algebraic` and a `complex-algebraic` compare the count of their lower coefficients
+with the nodes that are left. So `Nodes` or `StorageBytes` can be reported there before
+the limit of a later field or of the depth, and before a limit of validating the value
+again, although the value by itself would stay within these two limits: decoding
+`[true, true, sin(sin(2^100))]` with `max_nodes` 4 and `max_integer_bits` 64 fails with
+`Nodes`, while the last element alone fails with `IntegerBits`.
 
 #### Cost of the algebra, roots and sets
 
@@ -1522,13 +1587,17 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
 
 - **Check-before-allocate and depth boundary.** Encoding and decoding enforce
   the receiving 9-field `Limits` through `Context`:
-  - Input byte length is checked against `max_input_bytes`, encoded output
-    bytes against `max_output_bytes`, work is charged linearly in input/output
-    size against `max_work` (with the charged amount independent of the
-    `max_work` limit value), integer widths against `max_integer_bits`,
-    exponents/degrees against `max_exponent`, and retained storage against
-    `max_nodes` and `max_storage_bytes` before allocating variable-length
-    containers.
+  - Input byte length is checked against `max_input_bytes`, encoded output bytes against
+    `max_output_bytes`, work is charged against `max_work`, linearly in the input/output
+    size apart from [validating a value
+    again](#receiving-checks-limits-and-error-mapping), from the [number of the
+    remaining values](#order-of-checks-and-charges) of a `Range`, an `Enumeration` or a
+    `Zip`, from the terms of polynomials in several variables, which charge one unit per
+    variable of the ring, and in encoding from finding the index of a real irrational
+    root (with the charged amount independent of the `max_work` limit value), integer
+    widths against `max_integer_bits`, exponents/degrees against `max_exponent`, and
+    retained storage against `max_nodes` and `max_storage_bytes` before allocating
+    variable-length containers.
   - Nesting depth across terms, collection containers, iterator stages, user
     functions with their captures, and the [syntax of functions and
     programs](#syntax-of-functions-and-programs) is enforced at the encode/decode
@@ -1590,25 +1659,32 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   library holds a real irrational `complex-algebraic` with the index among the real
   roots, so encoding isolates all roots of its polynomial to find the
   [index of the wire](#erased-polynomials-0x4e-and-algebraic-numbers). This too is
-  subject to the `Limits` and opens a frame. An encoding made under some
-  `Limits` and no longer than their `max_input_bytes` therefore decodes under them
-  when validating the value again and the storage cost of the decoded value stay
-  within them, and in any case when the kind of the value is neither validated
-  again nor carries isolating data.
+  subject to the `Limits` and opens a frame. An encoding made under some `Limits` and no
+  longer than their `max_input_bytes` therefore decodes under them when their `max_work`
+  covers the decoding, and validating the value again and the storage cost of the
+  decoded value stay within them. The last two always do when no part of the value is
+  validated again or carries isolating data. The work of decoding can exceed that of
+  encoding: for an unfinished `Enumeration` it includes the [number of the remaining
+  values](#order-of-checks-and-charges), which for 200 positions spread evenly over a
+  source of 8,000 elements alone takes more than the default `max_work`. The work of
+  encoding can exceed that of reading a [literal](../syntax/contract.md#charges): the
+  default limits admit reading a list of 5,000 times the integer 1, but not encoding it.
 - **Order of the checks.** Within one value, decoding checks its fields, the
   limits of validating it again, its storage cost, trailing bytes, and last
   whether the library can hold it. Polynomials, the kinds that write the length of
   their payload, containers, iterators, functions, programs and streams are charged
   earlier, while their fields are read. For the kinds that the code covers, the
   [order of checks and charges](#order-of-checks-and-charges) adds the charges.
-  - **Polynomials.** A `polynomial` (`0x4E`) is charged as it is read, since its
-    number of terms is not fixed: the ring header, the limits of validating the
-    prime modulus or the minimal polynomial again, the cost of the header, then the
-    variable, then each term with its cost before the next one, and the name of the
-    variable when no term has charged it. Trailing bytes and the conditions checked
-    last follow. With `max_integer_bits` of 5, a polynomial modulo 7 with a zero
-    coefficient fails with `ResourceLimit`, since validating the modulus comes
-    first, and with 6 it fails with `InvalidEncoding`.
+  - **Polynomials.** A `polynomial` (`0x4E`) is charged as it is read, since its number
+    of terms is not fixed: the ring header, the limits of validating the prime modulus
+    or the minimal polynomial again, the cost of the header, then the variable, then
+    each term with its cost before the next one, and the name of the variable when no
+    term has charged it. The number of the terms is compared with the nodes that are
+    left as soon as it is read, since every term costs at least one, and so is the
+    number of the entries of an `assumption-scope` (`0x4F`). Trailing bytes and the
+    conditions checked last follow. With `max_integer_bits` of 5, a polynomial modulo 7
+    with a zero coefficient fails with `ResourceLimit`, since validating the modulus
+    comes first, and with 6 it fails with `InvalidEncoding`.
   - **Kinds with a length.** The storage cost of each node and of each entry of a
     table is compared with `max_nodes` and `max_storage_bytes` before the next one
     is read, so that a declared size allocates nothing beyond the limits. These two
@@ -1640,10 +1716,12 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     `Filter` that passes over a stage has a wrong index, which fails as stated above. A
     value of the [first part](#formal-specification-partition) inside is read, validated
     and charged as on its own, the outermost node of a term at the level 1, and then its
-    depth is compared with the levels that `max_depth` leaves. The [conditions checked
-    last](#values-that-the-library-can-hold) of the values inside are checked after
-    every limit of the whole value: a value that the library cannot hold ends only its
-    own validation, and the values after it are still read, validated and charged.
+    depth is compared with the levels that `max_depth` leaves. The section on [a payload
+    inside another value](#a-payload-inside-another-value) states what is different
+    there. The [conditions checked last](#values-that-the-library-can-hold) of the
+    values inside are checked after every limit of the whole value: a value that the
+    library cannot hold ends only its own validation, and the values after it are still
+    read, validated and charged.
   - **Functions and programs.** They are charged as they are read too, and first the
     depth is checked. A program then charges `(1, 8)`, and its block is read. Of a
     function the name, the mode, the number of the parameters, which is at most the
@@ -1722,20 +1800,22 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     byte](#term-nodes) that the table does not list fails with `InvalidEncoding`, also
     when it is a reserved tag. The same holds for the code of a node in the [syntax of a
     function or a program](#syntax-of-functions-and-programs).
-  - **Two failures in one input.** A spelling that is not canonical and a condition
-    that shows in the fields fail with `InvalidEncoding` where they are read, also
-    when a later field exceeds a limit: a `real-ball` with the endpoints 1 and 0 and
-    100 working bits does so under `max_integer_bits` of 64. An input that exceeds
-    a limit and otherwise only breaks a
-    [condition checked after every limit](#values-that-the-library-can-hold) fails
-    with `ResourceLimit`. Validating one value of the [first
-    part](#formal-specification-partition) again stops at the first term, number or
-    number field that the library cannot hold. A limit that only the rest of this
-    value would exceed is not reached, so an input with this value alone fails with
-    `InvalidEncoding`, under every larger limit too. A `polynomial` validates its
-    ring before it reads the variable and the terms, and a composite modulus or a
-    number field that does not exist does not stop reading them: a term beyond a
-    limit is still reported.
+  - **Two failures in one input.** A spelling that is not canonical and a condition that
+    shows in the fields fail with `InvalidEncoding` where they are read, also when a
+    later field exceeds a limit: a `real-ball` with the endpoints 1 and 0 and 100
+    working bits does so under `max_integer_bits` of 64. The spelling of a number is
+    judged only within the digits that its bound can need, as "Digits of a number"
+    states. In a [payload with a length inside another
+    value](#a-payload-inside-another-value) such a failure waits for the end of the
+    input. An input that exceeds a limit and otherwise only breaks a [condition checked
+    after every limit](#values-that-the-library-can-hold) fails with `ResourceLimit`.
+    Validating one value of the [first part](#formal-specification-partition) again
+    stops at the first term, number or number field that the library cannot hold. A
+    limit that only the rest of this value would exceed is not reached, so an input with
+    this value alone fails with `InvalidEncoding`, under every larger limit too. A
+    `polynomial` validates its ring before it reads the variable and the terms, and a
+    composite modulus or a number field that does not exist does not stop reading them:
+    a term beyond a limit is still reported.
 - **Exact error mapping.** Decoder rejections map strictly to four library
   error outcomes (never panicking and never returning `FaultKind::Internal`):
   - `ErrorKind::ResourceLimit` (with the corresponding `LimitField`): declared
@@ -1750,10 +1830,10 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   - `ErrorKind::Fault(FaultKind::VerificationFailure)`: a `VerifiableResult`
     (`0xD1`) payload whose receiver re-verification check fails, or canonical
     bytes whose digest is not the [expected digest](#content-digests).
-  - `ErrorKind::Fault(FaultKind::Unsupported)`: decoding one of the four
-    reserved non-constructible value tags (`0xC0..=0xC3`), or, until its
-    payload is implemented, the tag of a registered kind that the **Status**
-    paragraph does not list. Encoding a value of such a kind fails in the same way.
+  - `ErrorKind::Fault(FaultKind::Unsupported)`: decoding one of the four reserved
+    non-constructible value tags (`0xC0..=0xC3`), at the top or inside a value, and
+    encoding a value of a kind that a caller has registered, or one that holds such a
+    value.
   - Context interruption (`ErrorKind::Cancelled` or
     `ErrorKind::DeadlineExceeded`) propagates immediately when observed by a
     charge point.
@@ -1816,6 +1896,8 @@ added here with their code. For the kinds that the code covers:
     charges of the operations of the library: the products, divisions, remainders and
     derivatives of polynomials, their common factors, factorizations and comparisons,
     and the Sturm sequences and the evaluations at a rational. These kinds add to them:
+    - A `squarefree` starts the product of its factors at the constant 1, for two units,
+      also without a factor.
     - A `rational-function` adds one unit for each common factor of the denominator and
       a condition that is looked for.
     - `roots` adds one unit for each entry from the first one of a polynomial on, for
@@ -1852,20 +1934,51 @@ added here with their code. For the kinds that the code covers:
       nor factored, and no root is isolated: with the index 0 its rational charges one
       unit for the negation of the lower coefficient, none when the number is 0, one
       for the real number, and one more when the kind is a complex one.
+  - **Strings, containers and iterators.** The [order of the
+    checks](#receiving-checks-limits-and-error-mapping) of containers and iterators is
+    stated above. A string charges one unit when it is read, and a container or an
+    iterator one when it is opened and one when it is closed. Each key of a `record` or
+    a `map` but the first is compared with the one before it, for one unit and one for
+    each byte that the cheaper of the two keys
+    [costs](../value/contract.md#storage-cost-formulas). A value of the first part
+    inside charges what it charges as the whole value, and one that the library cannot
+    hold one unit more for the `truth` that takes its place until the end.
+    - A stage charges one unit, and one for each position that it reads. An
+      `Enumeration` then charges one unit per position to check its state, for a
+      permutation also one per 64 elements of the source, and when it is `done` one more
+      per position.
+    - The number of the remaining values is computed after the depth and after the rest
+      of the cost of the stage have been compared with their limits, with the charges of
+      the operations on integers. That of a `Range` takes a constant number of
+      operations, one of them a quotient; that of a `Zip` at most one comparison, one
+      addition when a value is pending, and one unit per byte of the smaller number.
+      That of a product or a permutation takes one product and one sum per position, and
+      for a permutation also one unit for each 64 elements of the source at the start,
+      and at each position one for each 64 elements of the source from that position on.
+      For a combination each position takes a sum and the steps of one binomial
+      coefficient, a product and a quotient each: those from the coefficient of the
+      position behind it, or those of a new one, whichever are fewer.
+    - A value that a stage holds, and the whole value at the end, are made by the
+      constructors of the value model, whose charges are linear in the number of the
+      parts and keys of the value, where an iterator inside counts as one part.
 
   Then bytes after the payload are rejected. The last step compares a given
   digest, for one more unit per byte, or verifies a verifiable result; an error
   of the verifier, such as a request failure, is returned as it is.
-- **Encoding** makes the checks of the bits, the depth and the storage first.
-  For a kind of the payload layouts and for a numerical value it writes the payload
-  into a buffer of its own, which `max_input_bytes` bounds when the payload has a
-  length, and reads the fields once as the decoder does, so both sides make the same
-  checks in the same order. There are two exceptions. The code of a `truth` and an
-  `evidence`, and the codes that a `query` and a `relation` have before the length, are
-  neither read again nor charged here. The fields of a `complex-algebraic` are written
-  and read twice, with the charges of both passes, and between the two a real
-  irrational one isolates all roots of its polynomial to find the index of the wire,
-  for two units for the ring and the charges of the isolation.
+- **Encoding** makes the checks of the fields first, and then those of the depth and the
+  storage. For a string, a container and an iterator, "Encoding a value of parts 2 and
+  3" in the [order of the checks](#receiving-checks-limits-and-error-mapping) states the
+  order. For a kind of the payload layouts and for a numerical value it writes the
+  payload into a buffer of its own, which `max_input_bytes` bounds when the payload has
+  a length, and reads the fields once as the decoder does, so both sides make the same
+  checks in the same order. There are three exceptions. An algebraic number that is a
+  rational other than 0 is negated before it is written, so its bits are compared before
+  the fields in front of it and before the length of its payload. The code of a `truth`
+  and an `evidence`, and the codes that a `query` and a `relation` have before the
+  length, are neither read again nor charged here. The fields of a `complex-algebraic`
+  are written and read twice, with the charges of both passes, and between the two a
+  real irrational one isolates all roots of its polynomial to find the index of the
+  wire, for two units for the ring and the charges of the isolation.
   Writing charges one unit per node and per entry of a scope, one per variable of the
   ring for each term of a polynomial in several variables, and $W(x)$, stated below,
   for each integer. For a real irrational root of `complex-roots` the index is counted
@@ -1881,6 +1994,21 @@ added here with their code. For the kinds that the code covers:
   in a coefficient over a number field. Encoding validates no modulus and no minimal
   polynomial again.
 
+  A string, a container or an iterator is gone through once before anything is written,
+  for one unit per step: one for each value, one for the end of each sequence of values
+  and of each stage table, two for each stage, and one for each part of the state of a
+  stage that stands behind its values (the position of a cursor, and `k`, the positions
+  and `done` of an enumeration). Then the check of the [levels of a
+  value](../value/contract.md#depth-enforcement-and-explicit-stack-traversals) charges
+  its steps. A value of the first part inside charges as the whole value does, except
+  that the fields of a `real-algebraic` or a `complex-algebraic` are compared one by one
+  and not read again, for one unit per lower coefficient each time that they are
+  written. The stages of an iterator can be shared in memory, and each is written
+  wherever it stands: when a stage is paired with itself and the pairs again with
+  themselves, $n$ times in all, the table has $2^{n + 1} - 1$ stages. `max_work` bounds
+  this walk, and when the storage cost of the whole value is above its limits, nothing
+  is kept for writing.
+
   Encoding then writes into a buffer that never grows beyond the output that is
   left. Before it converts an integer $x$, it checks that the
   $\lceil \lvert x \rvert / 8 \rceil + 1$ bytes that $x$ needs at least fit in
@@ -1889,9 +2017,11 @@ added here with their code. For the kinds that the code covers:
   charges every byte as output, which also charges one work unit per byte. A
   failure returns no bytes and charges no output. The value digest does the
   same but charges its bytes as work only.
-- A value whose payload does not have the shape of its kind, which
-  `Value::from_atom` does not rule out, is not encoded:
-  `FaultKind::InvalidEncoding`.
+- A value whose payload does not have the shape of its kind, which `Value::from_atom`
+  does not rule out, is not encoded: `FaultKind::InvalidEncoding`. Inside another value
+  this fault, and the `FaultKind::Unsupported` of a kind that a caller has registered,
+  is reported where the value stands: after the limits of the fields before it, and
+  before those of the fields behind it, of the depth and of the storage.
 - The costs of decoded values come from the `StorageCost` of their types; the
   code of the encoding has no cost formula of its own. The entries open no frame of
   their own and reserve no temporary, and what validating or isolating an algebraic
@@ -1907,21 +2037,21 @@ added here with their code. For the kinds that the code covers:
 
 ## Implementation to Lean specification mapping
 
-The definitions of `verification/Kalyx/Spec/Encoding/` for
-[part 1](#formal-specification-partition) correspond to the functions of
-`src/encoding.rs` and `src/encoding/`; the code covers 43 of the 44 kinds of part 1,
-all but `assumption-scope`, and nothing of parts 2 and 3 yet:
+The definitions of `verification/Kalyx/Spec/Encoding/` for [part
+1](#formal-specification-partition) correspond to the functions of `src/encoding.rs` and
+`src/encoding/`; the code covers 43 of the 44 kinds of part 1, all but
+`assumption-scope`:
 
 | Specification | Rust | Notes |
 | --- | --- | --- |
 | `Rejection.invalid`, `.unverified`, `.unsupported`, `.resourceLimit` | `FaultKind::InvalidEncoding`, `VerificationFailure`, `Unsupported`; `ErrorKind::ResourceLimit` with its `LimitField` | |
 | `Byte`, `Dec`, `need`, `rejection`, `Rejection.isResourceLimit`, `isResourceLimitDec` | `u8`, `Result`, `invalid` | A byte of the specification is a natural number, so its decoder also checks that it is below 256. |
-| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf` | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. The last two serve a leaf that no value has. |
+| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf`; `check_beside`, `Standing::admit` and `Input::take` inside another value | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. `rejected_number` and `join_leaf` serve a leaf that no value has. Inside another value the cost of what was read before is added to each comparison. |
 | `sentinel`, `digitBase` | `TERMINATOR`, `RADIX` | |
 | `encodeNat` | `Writer::natural`, `Writer::size`, `Integer::to_base255_digits` | |
 | `digitCount`, `bitCap` | `digit_count`, `digit_cap` | |
 | `readDigits`, `readCapped` | `scan_digits`, `Reader::digits` | |
-| `readField`, `readSize` | `Reader::size`, `Reader::bounded_size`, `Reader::count`, `FieldReader::count`, `FieldReader::power_above` | `bounded_size` adds a fixed width, and `count` leaves out the nodes that are in use. |
+| `readField`, `readSize` | `Reader::size`, `Reader::bounded_size`, `Reader::count`, `FieldReader::count`, `FieldReader::power_above`, `Reader::index` | `bounded_size` adds a fixed width, and `count` leaves out the nodes that are in use. `index` has a bound that no limit sets, so a larger number is `InvalidEncoding`. |
 | `readNatBits` | `Reader::natural`, `Reader::bounded_natural`, `Integer::from_base255_digits` | `bounded_natural` adds the 32 bits of a prime modulus. |
 | `encodeInt`, `decodeInt`, `ofSign` | `Writer::integer`, `Reader::integer`, `Reader::coefficient`, `check_sign` | `coefficient` reads the numerator with the flag `nonzero`, for a minimal polynomial, an element of a number field, a `polynomial` and the polynomials of the [results of the algebra](#fields-of-the-kinds). |
 | `encodeFraction`, `decodeFraction`, `RawFraction.reduce`, `RawFraction.Reduced`, `RawFraction.isReduced`, `RawFraction.toRat`, `RawFraction.toRat_reduce`, `RawFraction.reduced_reduce` | `Writer::rational`, `Reader::rational`, `Rational::new` | A `Rational` is always reduced. The last three names are the number that a fraction denotes and two theorems about it. |
@@ -1935,9 +2065,9 @@ all but `assumption-scope`, and nothing of parts 2 and 3 yet:
 | `allMathStates`, `allTruths`, `allEvidences`, `allCompletenesses`, `allGuarantees`, `NumericMethod.all`, `StoredKind.all`, `ReservedSlot.all`, `StructuredKind.all` | none; the tables of the tests, and `RESERVED_SLOTS` for the slots | The lists over which the specification states its tables. |
 | `StoredKind.byte`, `StoredKind.ofByte` | `StoredClass::code`, `stored_class_from_code` | |
 | `ReservedSlot.ofTag?`, `ReservedSlot.tag`, `isPart1DataTag`, `TopTagClass`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind`, `RESERVED_SLOTS` | `0x4F` (`assumption-scope`) is a tag of the specification that the Rust registry does not hold until the session-scoped assumptions, planned for release 0.3, register it; until then it is unassigned, `FaultKind::InvalidEncoding`. |
-| `EncodingPart`, `encodingPartOf`, `kindsInPart` | `covered_kind` | A registered kind of another part is `Unsupported`. |
+| `EncodingPart`, `encodingPartOf`, `kindsInPart` | `covered_kind` | The code has the kinds of the parts 1 and 2 that the registry holds. The tags of the other kinds are unassigned. |
 | `AlgFlavor`, `AlgFlavor.valueKind`, `AlgFlavor.tag`, `AlgFlavor.ofTag?`, `StructuredKind`, `StructuredKind.valueKind`, `StructuredKind.tag`, `StructuredKind.ofTag?`, `Part1Value.kind`, `Part1Value.tag` | `LeafKind`, `StructuredKind`, `AnswerKind` and the shapes of `src/encoding/terms.rs`; `KindDescriptor` | The Rust `StructuredKind` has the kinds whose fields are terms, and `AnswerKind` those of the [results of the algebra](#fields-of-the-kinds). |
-| `Part1Value.checkClassFits`, `Part1Value.checkFields`, `Part1Value.classFits`, `ErasedPoly.classFits`, `ErasedPoly.checkClassFits`, `Part1Value.FitsBody`, `checkAlgMinPolyFits`, `algMinPolyFitsBool` | `admitted_payload`, `admitted_number`, `write_payload`, `write_leaf`, `write_answer`; in decoding `Reader::natural`, `Term::number`, `read_payload`, `read_leaf`, `read_fields` and `read_relation` | Both sides check the bits and the depth. A `number` has depth 1, so it needs `max_depth` $\ge 1$; a `binary64` has depth 0. For the kinds of the payload layouts and the numerical values both sides run the same functions. For a `polynomial`, `check_polynomial` compares its fields in the order in which `read_polynomial` reads them. |
+| `Part1Value.checkClassFits`, `Part1Value.checkFields`, `Part1Value.classFits`, `ErasedPoly.classFits`, `ErasedPoly.checkClassFits`, `Part1Value.FitsBody`, `checkAlgMinPolyFits`, `algMinPolyFitsBool` | `admitted_payload`, `checked_payload`, `checked_number`, `write_payload`, `write_leaf`, `write_answer`; in decoding `Reader::natural`, `Term::number`, `read_payload`, `read_leaf`, `read_fields` and `read_relation` | Both sides check the bits and the depth. A `number` has depth 1, so it needs `max_depth` $\ge 1$; a `binary64` has depth 0. For the kinds of the payload layouts and the numerical values both sides run the same functions. For a `polynomial`, `check_polynomial` compares its fields in the order in which `read_polynomial` reads them. `checked_payload` leaves the depth and the cost of a kind without a length to its caller. Apart from [isolating the roots](#order-of-checks-and-charges) of a real irrational `complex-algebraic`, the code can name another limit than the specification when it encodes, always with `ResourceLimit`, in these cases. It reads the fields of a whole `real-algebraic` or `complex-algebraic` again as decoding does, so it compares the count of the lower coefficients with `max_nodes` before the coefficients; the specification does not compare this count, and neither does the code for such a number inside another value. For the two algebraic constants the code compares the degree before the count, as on the wire, and the specification the count first: with `max_input_bytes` 1 and `max_exponent` 2 the real root of $x^3 - x - 1$ fails with `Exponent` in the code and with `InputBytes` in the specification. An algebraic number that is a rational other than 0 is negated before it is written, so its bits are compared before the degree 1, and inside a `real-set`, a `relation` or a `complex-roots` also before the fields in front of it and before the length, the nodes and the bytes of the whole payload: with `max_input_bytes` 5 and `max_integer_bits` 1 the set of 1/2 alone fails with `IntegerBits` in the code and with `InputBytes` in the specification. The counts of a `polynomial` and of an `assumption-scope` are compared with the nodes that are left only when they are decoded; for encoding they show in the nodes of the value. |
 | `WireLimits`, `WireLimits.fields`, `wireLimits` | `Reader::bounded_size`, `Reader::amount`, `Reader::degree`, `Reader::exponent` with `EXPONENT_WIDTH` and `MAX_SERIES_POWER`; `BITS_WIDTH`, `PRIME_WIDTH` | The [fixed widths](#receiving-checks-limits-and-error-mapping). The maximum guard of a `precision` counts on top of its bits. |
 | `readPrecision`, `readRealBall`, `readComplexBall`, `readRoundedReal`, `readBits` | `read_precision`, `read_real_ball`, `read_complex_ball`, `read_rounded_real`, `read_bits`, `read_positive_bits` | |
 | `RawFraction.representable`, `RoundingMode.allows` | `Rational::is_dyadic_within`, `Rounding::allows` | |
@@ -1952,8 +2082,8 @@ all but `assumption-scope`, and nothing of parts 2 and 3 yet:
 | `PayloadKind`, `RevalItem`, `Part1Value.revalItem`, `Isolation`, `IsolatingBox` | `ReadPayload`, `PlainFields`, `AnswerFields`, `RelationFields`, `RootIdentity`; the endpoints that `RealAlgebraic` and `ComplexAlgebraic` hold | The payloads that the specification leaves opaque have fields in Rust. Isolating data is never written. |
 | `Reval.accept` | `rebuild`, `PlainFields::validate`, `is_acceptable` and the constructors that `join_structured` calls; `AnswerFields::join`, `join_relation` and `is_consistent` | The [parameter](#parameter-for-the-parts-outside-the-specification) has no part in `number` and `binary64`. |
 | `Reval.cost`, `Reval.depth`, `Part1Value.depth` | `TermPart::cost`, `TermPart::levels`, `PayloadReader`; `FieldReader::add` | Sums of the node formulas of the terms, and of the [costs of the other fields](#cost-of-the-algebra-roots-and-sets), while the payload is read. They equal `Value::storage`, less any isolating data, and the depth of the value. |
-| `Reval.over` | `read_payload`, `AnswerFields::read`, `read_relation` | The first limit that a field, a depth or a cost exceeds. |
-| `Reval.recheck` | `rebuild`, `RealAlgebraic::from_identity`, `ComplexAlgebraic::from_identity`, `decoded_number_field`, `PrimeField::new`; `AnswerFields::join`, `join_relation` | `decoded_number_field` and `PrimeField::new` for the header of a `polynomial`, and the first also for `number-field` and `field-element`. |
+| `Reval.over` | `read_payload`, `AnswerFields::read`, `read_relation`; `Standing::admit`, `CostMeter::add` and `Reader::count` inside another value | The first limit that a field, a depth or a cost exceeds, and for `roots` also the one that [comparing two endpoints](#limits-of-validating-these-kinds-again) exceeds, in encoding too. Inside another value the specification compares a payload with all limits by itself first, then validates it again, and charges it from what is left last. The code adds the cost of what was read before to each comparison while it reads the payload. Both fail with `ResourceLimit`, and the code can name `Nodes` or `StorageBytes` where the specification names the limit of a later field, of the depth or of the validation. |
+| `Reval.recheck` | `rebuild`, `RealAlgebraic::from_identity`, `ComplexAlgebraic::from_identity`, `decoded_number_field`, `PrimeField::new`; `AnswerFields::join`, `join_relation` | `decoded_number_field` and `PrimeField::new` for the header of a `polynomial`, and the first also for `number-field` and `field-element`. Validating again includes comparing the cost of an algebraic number or constant by itself with `max_nodes` and `max_storage_bytes`, which the constructors make. |
 | `Reval.irreducible`, `Reval.root` | `RootIdentity::irreducible_polynomial`, `decoded_number_field`; the two `from_identity` | `None` for a reducible polynomial, for an index without a root and for an embedding index that is not below the degree. |
 | `Reval.isolate` | `isolate_real_roots`, `isolate_irreducible_complex_roots` | The endpoints that they find are charged by `RealAlgebraic::storage` and `ComplexAlgebraic::storage`. |
 | `Part1Value.checkRecheck`, `Part1Value.RecheckFits` | `rebuild`, `read_leaf_value`, `read_answer` | Nothing of a `number` or a `binary64` is validated again. |
@@ -1962,14 +2092,58 @@ all but `assumption-scope`, and nothing of parts 2 and 3 yet:
 | `Evidence.truth` | `Evidence::truth` in `is_consistent` | |
 | `AlgMinPoly.binomialConstant`, `closedForm` | `src/term/algebraic.rs`, in `join_leaf` | |
 | `Part1Value.cost`, `ErasedPoly.cost`, `AlgNumber.cost`, `ratCost`, `algMinPolyCost`, `ratBytes`, `intBytes`, `natBytes`, `opCost`, `polyTermCost`, `polyTermsCost`, `nameCost`, `nfCoeffCost`, `fieldCost`, `ringHeaderCost`, `AlgMinPoly.constantBytes`, `AlgMinPoly.denseBytes`, `NamedConstant.nameBytes`, `joinCost`, `emptyPolyCost` | `StorageCost` of `Rational`, `Term`, `Binary64Value`, of the numerical types, of `ErasedPolynomial`, `NumberField` and `FieldElement`, of the results of the algebra, the lists of roots, the sets and the relations, and of `Value`; `RootIdentity::storage`; `added_cost` and `power_cost` while terms are read | `RootIdentity::storage` is the cost without isolating data, for a number that is rejected or inside a set; `storage_without_index` leaves out the index too, for `complex-roots`. |
-| `encodeBody`, `encode`, `encodeChecked`, `encodeIn` | `write_content`, `write_encoding`, `encode_value` | The parameter `held`, the storage cost of the value at hand, is `Value::storage`. `encodeChecked` compares the fields and this cost. Encoding a real irrational `complex-algebraic` also [isolates the roots](#order-of-checks-and-charges) of its polynomial, whose limits and work the specification does not have. |
+| `encodeBody`, `encode`, `encodeChecked`, `encodeIn` | `write_content`, `checked_payload`, `write_pieces`, `write_encoding`, `encode_value` | The parameter `held`, the storage cost of the value at hand, is `Value::storage`. `encodeChecked` compares the fields and this cost. Encoding a real irrational `complex-algebraic` also [isolates the roots](#order-of-checks-and-charges) of its polynomial, whose limits and work the specification does not have. |
 | `encodeStored`, `encodeStoredChecked`, `encodeStoredIn` | `write_encoding`, `encode_stored` | The parameter `held` is `Value::storage` of the payload. |
 | `Stored`, `Stored.verified` | the class and the value that `encode_stored` takes and `decode_stored` returns | |
-| `decodeValue`, `decodeBody`, `readFields`, `admit`, `decode`, `decodeIn` | `read_version`, `read_value`, `read_structured`, `read_answer`, `decode_value` | |
+| `decodeValue`, `decodeBody`, `readFields`, `admit`, `decode`, `decodeIn` | `read_version`, `read_value`, `read_atom` of `src/encoding.rs`, `read_structured`, `read_answer`, `decode_value` | `Standing` says whether the value is the whole input. |
 | `decodeStored`, `decodeStoredIn` | `decode_stored` with a `ResultVerifier` | |
 | `digest` | `value_digest`, `decode_value_with_digest` | The specification has the digest function as a parameter; here it is `sha256`. |
 | `Schedule`, `chargeMany`, `withObs`, `runIn`, `EncOutcome`, `EncOutcome.ofDec`, `contextLimitsToValue` | `Context::charge`, `Error`, `Limits` | The schedule of a call is the sequence of its [charges](#order-of-checks-and-charges). Its amounts depend on the input, so for an input that breaks a rule it ends with the last charge before the rejection. |
 | `canonRatTerms`, `canonModTerms`, `canonIntTerms`, `canonNfTerms`, `canonicalize`, `Canonical` and `Same` of `AlgMinPoly`, `AlgNumber`, `NfCoeff`, `ErasedPoly`, `Part1Value` and `Stored`, `pairwise_map_filter_deg`, `pairwise_canonRatTerms`, `belowDeg_canonRatTerms`, `Fits`, `StoredFits`, `LimitsLe`, `limitsGenerous`, `quietObs`, `Reval.permissive`, `instDecidableStringLt` | none | Used by the statements, the proofs and the examples of the specification. A value of the library is always in canonical form. |
+
+The definitions for the kinds of part 2 correspond to the following. They are in
+`Stages.lean`, `Collections.lean` and `CollectionCodec.lean`, those of strings, keys and
+flags in `ProgramCodec.lean`, and those of the entry points in
+`CompositeEntryPoints.lean`; the names for costs and for the order of keys are those of
+the value model.
+
+| Specification | Rust | Notes |
+| --- | --- | --- |
+| `DataValue`, `Stage`, `LeafStage`, `StageRow`, `EnumKind`, `Forecast` | `Value` with `Tree`, `Stage`, `OpenRow`, `EnumerationKind`, `IteratorForecast` | The variants of functions, programs, streams and of `apply` have no counterpart yet. |
+| `Measure`, `DataValue.fold`, `foldList`, `foldFields`, `foldEntries`, `foldSources`, `foldLeaf`, `foldPending`, `foldStage`, `LeafStage.map`, `LeafStage.held`, `Stage.held`, `Stage.subtrees`, `Stage.size` | `Walk` of `src/encoding/pieces.rs`; `NestedReader` and `StageTable` | The walk of the encoder and the stack of the decoder replace the recursion. |
+| `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | `isDataTag` holds for `0x4A`, `0x4B`, `0x4D` and `0x4F` too. The registry does not hold these kinds yet, so their tags are unassigned under all limits, also when the input is longer than `max_input_bytes`. |
+| `DataValue.encodeBody`, `encodeParts`, `encodeRow`, `encodeLeaf`, `Stage.rows` | `list_pieces`, `write_pieces`, `RowTable` | The walk lists the pieces of the encoding, and the number of the rows is filled in when the table ends. |
+| `encodeMapKey`, `decodeMapKey`, `MapKey.ltDec`, `Ident.ltDec`, `readEntries` | `write_key`, `read_key_after`, `read_name_after`, `check_ascending` | |
+| `encodeText`, `decodeText` | `Writer::text`, `Reader::text` | |
+| `LeafStage.tag`, `zipTag`, `EnumKind.byte`, `EnumKind.ofByte`, `flagByte`, `flagOfByte` | the constants `*_STAGE`, `enumeration_code`, `enumeration_from_code`, `flag_from_code` | |
+| `Reader`, `readMany`, `storageSum` | `Input`, `Input::take`, `grow` | The specification passes on what is left of the limits, and the code adds up what was used. |
+| `DataValue.decodeAt`, `readParts` | `NestedReader` in `read_nested` | An explicit stack replaces the recursion; `around` is what `maxDepth` has lost. |
+| `readSource` | `Wanted::Source` in `NestedReader::read` | |
+| `readRow`, `readEnumeration`, `readPositions` | `StageTable::begin_row`, `StageTable::place`, `read_choice`, `read_positions` | |
+| `readStages`, `pushRow`, `rowsOf`, `stageOfRows` | `StageTable::complete`, `StageTable::join`, `StageTable::close` | |
+| `EnumKind.axes`, `EnumKind.maxChosen`, `EnumKind.allows`, `EnumKind.admits`, `LeafStage.legal`, `Stage.rootLegal` | `is_choice`, `is_last_choice`, `read_choice`, `check_step` of `src/encoding/stages.rs` | |
+| `EnumKind.tuples`, `EnumKind.onward`, `LeafStage.forecast`, `Stage.forecast`, `rangeCount`, `Forecast.min`, `Forecast.succ` | `remaining_choices`, `forecast_of`, `range_count`, `zip_forecast` | The number of the tuples that are left follows from the positions, without a list of them. |
+| `Stage.own`, `stageCost`, `LeafStage.slots`, `Forecast.bytes`, `DataValue.cost`, `containerOverhead`, `stringCost`, `keyExtra`, `MapKey.storedBytes` | `own_cost` of the stages, `container`, `Key::logical_bytes`, `Value::storage` | |
+| `DataValue.depth`, `Stage.depth`, `deepest` | `check_depth` and the levels of the atoms in `Walk`; `OpenValue::close` and `StageTable::complete` | The value model counts no level for an atom, so the encoder adds that of a term. |
+| `DataValue.checkFields`, `DataValue.fields`, `DataValue.checkClassFits`, `WireField`, `WireField.check`, `MapKey.wireFields`, `Ident.wireField`, `utf8Size`, `LeafStage.numbers`, `Stage.numbers` | `list_pieces`, `check_key`; `Walk::add_text`, `Walk::add_integer` | |
+| `DataValue.Accepted`, `DataValue.checkRecheck`, `DataValue.atoms` | `NestedReader::is_rejected`, `read_atom` of `src/encoding.rs` | The conditions on functions and programs, and the table of commands that they take, have no counterpart yet. |
+| `DataValue.ofInt`, `integerTerm`, `Reval.AcceptsIntegers` | `integer_value` of `src/value/collection/iteration/driver.rs`; `write_term`, `read_part`, `rebuild` | The integers of a range and of a count are values of the kind `term`. That the code [accepts](#parameter-for-the-parts-outside-the-specification) every one of them has no proof yet; `src/encoding/collection_tests.rs` tests it on examples. |
+| `DataValue.encode`, `DataValue.checkOutput`, `DataValue.encodeChecked`, `DataValue.encodeIn` | `list_pieces`, `write_pieces`, `write_encoding`, `encode_value` | `held` is `Value::storage`. The walk compares the fields, then come the depth and `held`, and the output while the bytes are written. Encoding a real irrational `complex-algebraic`, by itself or inside another value, also [isolates the roots](#order-of-checks-and-charges) of its polynomial, whose limits and work the specification [does not have](#registered-part-3-statements). |
+| `StoredValue.encode`, `StoredValue.encodeChecked`, `StoredValue.encodeIn` | `write_encoding` with a `StoredClass`, `encode_stored` | `held` is `Value::storage` of the payload. The [isolation of roots](#registered-part-3-statements) that the specification does not have is made here too. |
+| `StoredValue`, `StoredValue.verified` | the class and the value that `encode_stored` takes and `decode_stored` returns | |
+| `DataValue.decodeBody`, `DataValue.decode`, `DataValue.decodeIn` | `read_version`, `read_value`, `read_nested`, `accepted`, `decode_value` | |
+| `StoredValue.decode`, `StoredValue.decodeIn` | `decode_stored` with a `ResultVerifier` | |
+| `DataValue.digest` | `value_digest`, `decode_value_with_digest` | |
+| `DataValue.canonicalize`, `Stage.sorted`, `sortKeyed`, `DataValue.Canonical`, `DataValue.keysAscend`, `ascending`, `DataValue.Same`, `DataValue.WellFormed`, `DataValue.everywhere`, `DataValue.Spelled`, `LeafStage.spelled`, `DataValue.Fits`, `DataValue.FitsBody`, `DataValue.toVal`, `StoredValue.Same`, `StoredValue.Fits`, `EncOutcome.map`, `StageRow.map`, `StageRow.held`, `StageRow.names`, `Stage.filterless`, `encodeTable`, `instDecidableDataValueAccepted` | none | Used by the statements, the proofs and the examples. A value of the library is always in canonical form. |
+
+The steps of `Stepping.lean` are those of the [value
+model](../value/contract.md#steps-and-materialization) and not of the encoding. Of part
+3 the code has the stored values and the entry points that charge a context, for the
+kinds of the parts 1 and 2. What the files define for functions, programs, streams and
+the stages `Map` and `Filter` has no counterpart yet: all of `Programs.lean`, the
+readers and writers of syntax and of streams in `ProgramCodec.lean`, `encodeFunction`,
+`readFunction` and `readApply`, and what `Stages.lean` and `Collections.lean` define for
+these kinds.
 
 ## Requirements disposition (`ENC-R01` through `ENC-R12`)
 
@@ -1989,20 +2163,19 @@ is accounted for below without renumbering or reuse.
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. |
 | `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via the sole internal wrapper `src/digest.rs` (`sha256`, `Sha256Hasher`) over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts, enforced by `guard` and `kalyx-symbols`). |
 | `ENC-R10` | Snapshot format | Deferred (release 1.0) | Format byte `0xE0` is reserved in the disjoint tag space; environment snapshot encoding and decoding land in release 1.0. |
-| `ENC-R11` | Context-accounted encode and decode | Active (adapted) | Context-taking encode and decode entry points for data values and stored values with deterministic work charging, linear apart from [validating a value again](#receiving-checks-limits-and-error-mapping) and the isolation named under `ENC-R07`; snapshot context entry points deferred to release 1.0 with `ENC-R10`. |
-| `ENC-R12` | Error kinds and monotonicity | Active (adapted) | Maps rejections to `ResourceLimit`, `InvalidEncoding`, `VerificationFailure`, and `Unsupported` (for the reserved tags `0xC0..=0xC3` and, until their payloads are implemented, for the registered kinds that the **Status** paragraph does not list) with strict limit monotonicity and check-order determinism. |
+| `ENC-R11` | Context-accounted encode and decode | Active (adapted) | Context-taking encode and decode entry points for data values and stored values with deterministic work charging, linear apart from [validating a value again](#receiving-checks-limits-and-error-mapping), the [number of the remaining values](#order-of-checks-and-charges) of a `Range`, an `Enumeration` or a `Zip`, the terms of polynomials in several variables, which charge one unit per variable of the ring, the isolation named under `ENC-R07`, and, when a `complex-roots` is encoded, comparing the polynomial of each real irrational root with those of the entries before it; snapshot context entry points deferred to release 1.0 with `ENC-R10`. |
+| `ENC-R12` | Error kinds and monotonicity | Active (adapted) | Maps rejections to `ResourceLimit`, `InvalidEncoding`, `VerificationFailure`, and `Unsupported` (for the reserved tags `0xC0..=0xC3`, and in encoding for a kind that a caller has registered) with strict limit monotonicity and check-order determinism. |
 
 ## Testing obligations (planned)
 
-The unit tests in `src/encoding/tests.rs` and
-`src/encoding/boundary_tests.rs` cover what is implemented: the byte examples
-of `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives,
-`number`, `binary64` and stored values; one test per rejected spelling; the
-five shared code tables and those of the numerical fields; one value of each of the
-44 kinds other than the collections, of which 43 round trip and `iterator` is
-`Unsupported`; and, for a `number` of 4,000 bits and the `binary64` value
-$-0.0$, the exact limits and one less, cancellation at every charge, a passed
-deadline, the state after a failure, and 256 fixed-seed random values with
+The unit tests in `src/encoding/tests.rs` and `src/encoding/boundary_tests.rs` cover
+what is implemented: the byte examples of
+`verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives, `number`,
+`binary64` and stored values; one test per rejected spelling; the five shared code
+tables and those of the numerical fields; one value of each of the 44 kinds other than
+the collections, each with a round trip; and, for a `number` of 4,000 bits and the
+`binary64` value $-0.0$, the exact limits and one less, cancellation at every charge, a
+passed deadline, the state after a failure, and 256 fixed-seed random values with
 mutated encodings.
 
 `src/encoding/term_tests.rs` covers the kinds of the payload layouts, the numerical
@@ -2017,16 +2190,34 @@ their elements, and for the results of the algebra, the lists of roots, the sets
 the relations, and add the
 [order of the checks](#receiving-checks-limits-and-error-mapping). The last one also
 opens all 32 frames of the default limits on a stack of 2 MiB.
-`src/encoding/term_boundary_tests.rs` holds the boundaries of a term with every
-compound shape, of a sum of the largest depth, of a real and a complex root, of
-a series, of a polynomial of three terms over $\mathbb{Q}(\sqrt 2)$, of a complex
-enclosure, of an element of a number field, of a list of complex roots, of a
-factorization in two variables and of a relation; the storage cost that the encoder,
-the decoder and the value model share for each of the 43 kinds, also for polynomials
-that are 0 or constant and for results without a part; the
-[laws of `Reval`](#parameter-for-the-parts-outside-the-specification); inputs with a
-term that is not canonical under every amount of work; decoding while a frame is
-open; and 256 fixed-seed random values of these kinds with mutated encodings.
+`src/encoding/term_boundary_tests.rs` holds the boundaries of a term with every compound
+shape, of a sum of the largest depth, of a real and a complex root, of a series, of a
+polynomial of three terms over $\mathbb{Q}(\sqrt 2)$, of a complex enclosure, of an
+element of a number field, of a list of complex roots, of a factorization in two
+variables and of a relation; the storage cost that the encoder, the decoder and the
+value model share for each of the 43 kinds of part 1, also for polynomials that are 0 or
+constant and for results without a part; the [laws of
+`Reval`](#parameter-for-the-parts-outside-the-specification); inputs with a term that is
+not canonical under every amount of work; decoding while a frame is open; and 256
+fixed-seed random values of these kinds with mutated encodings.
+
+`src/encoding/collection_tests.rs` covers the strings, the containers and the iterators:
+bytes, costs and depths of examples of
+`verification/Kalyx/SpecTests/Encoding/CollectionTests.lean`; rejected keys, tags,
+states and tables; each of the 43 kinds of part 1 inside a list and inside a stage, with
+its cost and its depth; for every kind with a length a payload that no value has inside
+a list, with what may follow it; the limit that is reported when a part exceeds two of
+them; the states of all products of one to three sources with one to four elements each
+and of all permutations and combinations of up to six, each decoded and compared with
+the count and with the steps; iterators that go on after each step like the ones that
+were encoded; two orders of construction with one encoding; the order of the limits, and
+a table of inputs and values that holds the order of the checks limit by limit; the
+integers that a range and a count give, as pending values and as elements of a list,
+each read back; literals of exactly the default `max_depth` and one more; and a list of
+as many numbers as the default `max_nodes` admits.
+`src/encoding/collection_boundary_tests.rs` holds the boundaries of 16 representative
+values in all six entries, chains of 100,000 levels and of 20,000 mixed levels on a
+stack of 2 MiB, and 256 fixed-seed random values with mutated encodings.
 
 When all value kinds are implemented, the test suites must cover:
 
@@ -2200,6 +2391,17 @@ every table of commands, but for the last one, which gives examples:
 | `CompositeContextEntryPoints` | The four entry points that charge a context, for every data value and stored value: their outcome is that of the encoder or the decoder and does not depend on `max_work` once it suffices; what a checked encoder returns for a value that the library can hold decodes to the canonical value when decoding stays within the limits; for every value, a checked encoder returns the encoding when the fields and the depth of the canonical value, the cost at hand and the length of the output stay within the limits, and fails with a `ResourceLimit` otherwise; agreement with Part 1 on its values; and for every value and input, whatever is observed and with or without a deadline, the context afterwards is the one that the charges leave, and the outcome is the failure of the charge that fails or, when none fails, that of the encoder or the decoder. |
 | `SessionKindWitnesses` | Bytes, costs and depths of programs in which every code stands, of functions, of a stream and of a `Map` and a `Filter`, one refusal for each main rule, and the limits that are exceeded first; functions that meet `ApplyLaws`, a `Reval` that accepts the integers of ranges and counts, and a `Zip` that waits with such an integer, whose state decodes. |
 
+One clause of `CompositeContextEntryPoints` is not claimed of the code. The checked
+encoder of the specification fails only when a field, the depth, the cost at hand or the
+length of the output exceeds its limit. That of the code also isolates the roots of the
+polynomial of every real irrational `complex-algebraic` in the value, to find its [index
+on the wire](#erased-polynomials-0x4e-and-algebraic-numbers), and fails with
+`ResourceLimit` when the isolation exceeds a limit. With a `max_frames` of 0 and the
+other limits at their defaults, the specification encodes $\sqrt 2$ as a
+`complex-algebraic` in 14 bytes, and the code fails with `LimitField::Frames`. A value
+without such a number is encoded as the clause says. The next version of the
+specification is to add this step.
+
 ## Extractability
 
 The encoding modules follow the
@@ -2221,7 +2423,11 @@ error-kind monotonicity.
 
 ## Current deviations
 
-None. Every value kind has an exact storage cost formula in its component contract,
-so the storage-cost constant deviation of
+None: the code and the tests follow every rule above. The formal specification leaves
+out one step of the encoder, which the paragraph after the [statements of Part
+3](#registered-part-3-statements) describes.
+
+Every value kind has an exact storage cost formula in its component contract, so the
+storage-cost constant deviation of
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/contract.md`
 does not apply to kalyx.

@@ -346,7 +346,7 @@ fn names_of(mut keys: Vec<MapKey>, range: SyntaxRange) -> Result<Vec<String>> {
 }
 
 /// The value whose stored form is `root`, moved out of it.
-fn finished(mut root: Tree<Value>, context: &mut Context) -> Result<Value> {
+pub(crate) fn finished(mut root: Tree<Value>, context: &mut Context) -> Result<Value> {
     match &mut root {
         Tree::Atom(value) => Ok(value.clone()),
         Tree::Text(text) => Value::from_text(Text(std::mem::take(text)), context),
