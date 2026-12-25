@@ -40,7 +40,7 @@
 
 mod bindings;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use bindings::{Bindings, Change};
 

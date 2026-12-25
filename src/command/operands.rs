@@ -28,6 +28,8 @@
 //! operands are read. What else a session brings to an operand, such as its user
 //! functions, belongs here and in the table.
 
+pub(super) mod stored;
+
 use crate::assumptions::Assumptions;
 use crate::coefficient::NumberField;
 use crate::context::{Context, StorageCost};

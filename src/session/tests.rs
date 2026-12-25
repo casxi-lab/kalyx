@@ -38,27 +38,27 @@ const SESSION_ONLY: [&str; 7] = [
 /// A name of 64 bytes, longer than the storage of a small value.
 const LONG_NAME: &str = "n123456789012345678901234567890123456789012345678901234567890123";
 
-fn context(limits: Limits) -> Context {
+pub(crate) fn context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
 }
 
 /// A context under the default limits.
-fn fresh() -> Context {
+pub(crate) fn fresh() -> Context {
     context(Limits::new())
 }
 
 /// The request `operation` on `input` in the variable `x`, for the present
 /// version of `session`.
-fn at(session: &Session, operation: &str, input: &str) -> Request {
+pub(crate) fn at(session: &Session, operation: &str, input: &str) -> Request {
     Request::new(operation, "x", input).with_context_version(session.version())
 }
 
 /// The operation, the input and the operands by role of a request.
-type RequestTexts<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+pub(crate) type RequestTexts<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
 
 /// The request of `texts` in the variable `x`, for the present version of
 /// `session`.
-fn request(session: &Session, texts: RequestTexts) -> Request {
+pub(crate) fn request(session: &Session, texts: RequestTexts) -> Request {
     let (operation, input, operands) = texts;
     let mut request = at(session, operation, input);
     for (role, text) in operands {
@@ -68,7 +68,7 @@ fn request(session: &Session, texts: RequestTexts) -> Request {
 }
 
 /// Binds `name` to the value of `operation` on `input`, which succeeds.
-fn bind(session: &mut Session, name: &str, operation: &str, input: &str) {
+pub(crate) fn bind(session: &mut Session, name: &str, operation: &str, input: &str) {
     let request = at(session, operation, input);
     let outcome = session.define(name, &request, &mut fresh());
     assert!(outcome.result().is_ok(), "{name}: {outcome:?}");
@@ -76,20 +76,20 @@ fn bind(session: &mut Session, name: &str, operation: &str, input: &str) {
 }
 
 /// The line of `outcome` under the default limits, without its line feed.
-fn line(outcome: &Outcome) -> String {
+pub(crate) fn line(outcome: &Outcome) -> String {
     let bytes = serialize(outcome, &mut fresh()).unwrap();
     let text = String::from_utf8(bytes).unwrap();
     text.strip_suffix('\n').unwrap().to_owned()
 }
 
 /// The line of `request` in `session` under the default limits.
-fn run(session: &mut Session, request: &Request) -> String {
+pub(crate) fn run(session: &mut Session, request: &Request) -> String {
     line(&session.execute(request, &mut fresh()))
 }
 
 /// The text of the value of `operation` on `input` in `session`, which
 /// commits nothing.
-fn value(session: &mut Session, operation: &str, input: &str) -> String {
+pub(crate) fn value(session: &mut Session, operation: &str, input: &str) -> String {
     let request = at(session, operation, input);
     let text = run(session, &request);
     let expected = format!("value\t0\t{}\t0\t", session.version());
@@ -99,14 +99,14 @@ fn value(session: &mut Session, operation: &str, input: &str) -> String {
 }
 
 /// The error of `outcome`, which commits nothing.
-fn error(outcome: Outcome) -> Error {
+pub(crate) fn error(outcome: Outcome) -> Error {
     assert_eq!(outcome.committed_context_version(), None);
     outcome.into_result().unwrap_err()
 }
 
 /// Asserts that `error` is the fault `kind`, without a span, whose cause
 /// frames are `frames`.
-fn assert_fault(error: &Error, kind: FaultKind, frames: &[(&str, u64)]) {
+pub(crate) fn assert_fault(error: &Error, kind: FaultKind, frames: &[(&str, u64)]) {
     assert_eq!(error.kind(), ErrorKind::Fault(kind), "{error:?}");
     assert_eq!(error.span(), None, "{error:?}");
     let found: Vec<(&str, u64)> = error
@@ -118,7 +118,7 @@ fn assert_fault(error: &Error, kind: FaultKind, frames: &[(&str, u64)]) {
 }
 
 /// The exceeded limit of `error`: its field, scope and amount.
-fn exceeded(error: &Error) -> (LimitField, Option<LimitScope>, LimitAmount) {
+pub(crate) fn exceeded(error: &Error) -> (LimitField, Option<LimitScope>, LimitAmount) {
     let exceeded = error
         .exceeded()
         .unwrap_or_else(|| panic!("no limit: {error:?}"));
@@ -151,7 +151,7 @@ fn state(session: &Session) -> State {
 }
 
 /// The storage of the value that `name` has in `session`.
-fn storage_of(session: &Session, name: &str) -> Storage {
+pub(crate) fn storage_of(session: &Session, name: &str) -> Storage {
     session.bindings.get(name).unwrap().storage()
 }
 
@@ -1780,7 +1780,7 @@ const REAL_X: RequestTexts = ("assumptions", "", &[("scope", "x: real")]);
 const SINE: RequestTexts = ("f-series", "sin(x)", &[("center", "0"), ("order", "5")]);
 
 /// Adds the facts of `text` to the assumptions of `session`.
-fn assume(session: &mut Session, text: &str) {
+pub(crate) fn assume(session: &mut Session, text: &str) {
     let request = at(session, "assume", text);
     let outcome = session.execute(&request, &mut fresh());
     assert!(outcome.result().is_ok(), "{text}: {outcome:?}");
@@ -1788,13 +1788,13 @@ fn assume(session: &mut Session, text: &str) {
 }
 
 /// The assumptions of `session` as a scope is displayed.
-fn assumed(session: &Session) -> String {
+pub(crate) fn assumed(session: &Session) -> String {
     let scope = session.bindings.assumptions();
     scope.format_display(&mut fresh()).unwrap()
 }
 
 /// Binds `name` to the value of the request of `texts`, which succeeds.
-fn store(session: &mut Session, name: &str, texts: RequestTexts) {
+pub(crate) fn store(session: &mut Session, name: &str, texts: RequestTexts) {
     let request = request(session, texts);
     let outcome = session.define(name, &request, &mut fresh());
     assert!(outcome.result().is_ok(), "{name}: {outcome:?}");
@@ -1802,7 +1802,7 @@ fn store(session: &mut Session, name: &str, texts: RequestTexts) {
 
 /// A session that binds `S` to the scope `x: real`, `T` to a series, `d` to a
 /// division and `t` to a term.
-fn with_stored_kinds() -> Session {
+pub(crate) fn with_stored_kinds() -> Session {
     let mut session = Session::new();
     store(&mut session, "S", REAL_X);
     store(&mut session, "T", SINE);
@@ -1813,26 +1813,26 @@ fn with_stored_kinds() -> Session {
 
 /// The line of the request of `texts` in `session`, without its kind and the
 /// versions.
-fn fields_in(session: &mut Session, texts: RequestTexts) -> String {
+pub(crate) fn fields_in(session: &mut Session, texts: RequestTexts) -> String {
     let request = request(session, texts);
     after_versions(&run(session, &request))
 }
 
 /// The line of the request of `texts` outside a session, as [`fields_in`].
-fn fields_outside(texts: RequestTexts) -> String {
+pub(crate) fn fields_outside(texts: RequestTexts) -> String {
     let request = request(&Session::new(), texts);
     after_versions(&line(&execute(&request, &mut fresh())))
 }
 
 /// `line` of a value without its kind and the three versions.
-fn after_versions(line: &str) -> String {
+pub(crate) fn after_versions(line: &str) -> String {
     let fields: Vec<&str> = line.split('\t').collect();
     assert!(matches!(fields[0], "value" | "answer"), "{line}");
     fields[4..].join("\t")
 }
 
 /// The error of the request of `texts` in `session`, which it leaves as it was.
-fn refused(session: &mut Session, texts: RequestTexts) -> Error {
+pub(crate) fn refused(session: &mut Session, texts: RequestTexts) -> Error {
     let before = state(session);
     let request = request(session, texts);
     let c = &mut fresh();
@@ -1844,7 +1844,7 @@ fn refused(session: &mut Session, texts: RequestTexts) -> Error {
 
 /// Asserts that `error` is the fault `kind` with a span in the text of the
 /// operand that its one frame names.
-fn assert_in_text(error: &Error, kind: FaultKind, frame: (&str, u64)) {
+pub(crate) fn assert_in_text(error: &Error, kind: FaultKind, frame: (&str, u64)) {
     assert_eq!(error.kind(), ErrorKind::Fault(kind), "{error:?}");
     assert!(error.span().is_some(), "{error:?}");
     assert_eq!(frames(error), [frame], "{error:?}");
@@ -2894,7 +2894,7 @@ fn a_whole_operand_that_is_a_name_reads_its_binding() {
 
 /// For each value kind but `term` and `list` a request whose value has it. The
 /// `list` of `session-vars` is another once the request has bound it.
-const TYPED_VALUES: [(&str, RequestTexts); 27] = [
+pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 27] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
     ("squarefree", ("squarefree", "x^2", &[])),
@@ -3705,7 +3705,7 @@ fn a_cancelled_committed_line_leaves_the_commit() {
 }
 
 /// The frames of `error` as pairs of a name and an operand index.
-fn frames(error: &Error) -> Vec<(&str, u64)> {
+pub(crate) fn frames(error: &Error) -> Vec<(&str, u64)> {
     error
         .frames()
         .iter()
@@ -3841,7 +3841,7 @@ struct Drawn {
 }
 
 /// A session with the bindings, the assumptions and the version of `session`.
-fn copy_of(session: &Session) -> Session {
+pub(crate) fn copy_of(session: &Session) -> Session {
     let mut copy = Session::new();
     for name in session.bindings.names() {
         let value = session.bindings.get(name).unwrap().clone();
