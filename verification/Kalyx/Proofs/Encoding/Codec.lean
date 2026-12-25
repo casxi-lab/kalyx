@@ -64,10 +64,10 @@ private theorem encodeBody_eq_iff_same (v w : Part1Value) :
 private theorem encode_eq_iff_same (v w : Part1Value) : encode v = encode w <-> v.Same w := by
   simp only [encode, List.cons.injEq, true_and, encodeBody_eq_iff_same]
 
-private theorem storedKind_ofByte_byte (k : StoredKind) : StoredKind.ofByte k.byte = some k := by
+public theorem storedKind_ofByte_byte (k : StoredKind) : StoredKind.ofByte k.byte = some k := by
   cases k <;> rfl
 
-private theorem storedKind_ofByte_sound (b : Byte) (k : StoredKind)
+public theorem storedKind_ofByte_sound (b : Byte) (k : StoredKind)
     (h : StoredKind.ofByte b = some k) : b = k.byte := by
   unfold StoredKind.ofByte at h
   split at h <;> simp at h <;> (rw [<- h]; rfl)
@@ -290,7 +290,7 @@ private theorem decodeScopeEntries_withMaxWork (L : Limits) (w : Nat) :
 private theorem fields_withMaxWork (W : WireLimits) (w : Nat) :
     ({ W with maxWork := w } : WireLimits).fields = { W.fields with maxWork := w } := rfl
 
-private theorem wireLimits_withMaxWork (L : Limits) (w : Nat) :
+public theorem wireLimits_withMaxWork (L : Limits) (w : Nat) :
     wireLimits { L with maxWork := w } = { wireLimits L with maxWork := w } := rfl
 
 private theorem decodeErasedPoly_withMaxWork (M : Reval) (W : WireLimits) (w : Nat)
@@ -329,7 +329,7 @@ private theorem checkRecheck_withMaxWork (M : Reval) (L : Limits) (w : Nat) (v :
     v.checkRecheck M { L with maxWork := w } = v.checkRecheck M L :=
   congrArg v.revalItem.bind (funext fun x => M.recheck_work L w x)
 
-private theorem decodeValue_withMaxWork (M : Reval) (W : WireLimits) (w : Nat) (b : Storage)
+public theorem decodeValue_withMaxWork (M : Reval) (W : WireLimits) (w : Nat) (b : Storage)
     (bs : List Byte) :
     decodeValue M { W with maxWork := w } b bs = decodeValue M W b bs := by
   cases bs with
@@ -367,7 +367,7 @@ private theorem encodeStoredChecked_withMaxWork (M : Reval) (held : Storage) (L 
 
 /-! ## Running an entry point on a quiet context -/
 
-private theorem runIn_quiet_of_work {A : Type} (s : Kalyx.Spec.Context.CoreState)
+public theorem runIn_quiet_of_work {A : Type} (s : Kalyx.Spec.Context.CoreState)
     (amounts : List Nat) (r : Dec A) (hv : s.Valid) (hd : s.hasDeadline = false)
     (hle : s.work + amounts.sum <= s.limits.maxWork) :
     (runIn s amounts (fun _ => quietObs) r).1 = EncOutcome.ofDec r /\
@@ -502,7 +502,7 @@ public theorem limitMonotonicity : LimitMonotonicity := by
     exact And.intro hm.1 (And.intro hm.2.1 (And.intro hm.2.2.1
       (And.intro hm.2.2.2 (decMono_resourceLimit hm)))) }
 
-private theorem runIn_withBudget_eq {A B : Type} (sig : Schedule A)
+public theorem runIn_withBudget_eq {A B : Type} (sig : Schedule A)
     (op : Limits -> A -> Dec B) (hop : forall L w x, op { L with maxWork := w } x = op L x)
     (s : Kalyx.Spec.Context.CoreState) (w : Nat) (x : A)
     (hv : s.Valid) (hd : s.hasDeadline = false) (hw : w <= Kalyx.Spec.Context.counterMax)
@@ -524,7 +524,7 @@ private theorem runIn_withBudget_eq {A B : Type} (sig : Schedule A)
   rw [h1, ham, h2, hL', hop L w x]
 
 /-- What a checked encoder has checked when it succeeds. -/
-private theorem checked_ok {o : Option LimitField} {held : Storage} {L : Limits}
+public theorem checked_ok {o : Option LimitField} {held : Storage} {L : Limits}
     {out bs : List Byte}
     (h : (match o with
       | some f => .error (.resourceLimit f)

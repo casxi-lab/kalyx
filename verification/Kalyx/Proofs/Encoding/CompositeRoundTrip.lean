@@ -47,7 +47,7 @@ attribute [local irreducible] readCapped
 
 /-! ## Tags and heads -/
 
-private theorem isDataTag_not_reserved {tag : Byte} (h : isDataTag tag = true) :
+public theorem isDataTag_not_reserved {tag : Byte} (h : isDataTag tag = true) :
     ReservedSlot.ofTag? tag = none := by
   dsimp only [Byte] at tag h ⊢
   unfold ReservedSlot.ofTag?
@@ -1321,7 +1321,7 @@ private theorem fits_iff (M : Reval) (L : Limits) (v : DataValue) :
 
 /-- A plain and good value within the limits is accepted exactly when the library can hold
 it. -/
-private theorem decode_good (M : Reval) (T : CommandTable) (L : Limits) {v : DataValue}
+public theorem decode_good (M : Reval) (T : CommandTable) (L : Limits) {v : DataValue}
     (hv : Plain v) (hg : Good v) (hf : v.Fits M L) :
     DataValue.decode M T L (version :: v.encodeBody) =
       (need (v.Accepted M T) .invalid).map fun _ => v := by

@@ -2088,7 +2088,7 @@
       "name": "Kalyx.Statements.Encoding.CompositeStrictRejection",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeStrictRejection",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder",
@@ -2100,7 +2100,7 @@
       "name": "Kalyx.Statements.Encoding.CompositeLimitMonotonicity",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeLimitMonotonicity",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeDepthBoundary",
@@ -2118,25 +2118,25 @@
       "name": "Kalyx.Statements.Encoding.CompositeCostAgreement",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeCostAgreement",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.IteratorCanonicalStages",
       "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorCanonicalStages",
       "module": "Kalyx.Proofs.Encoding.Iterators",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.IteratorResumption",
       "theorem": "Kalyx.Proofs.Encoding.Iterators.iteratorResumption",
       "module": "Kalyx.Proofs.Encoding.Iterators",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeWitnesses",
       "theorem": "Kalyx.Proofs.Encoding.CollectionWitnesses.compositeWitnesses",
       "module": "Kalyx.Proofs.Encoding.CollectionWitnesses",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.ProgramShapeTable",
@@ -2166,25 +2166,25 @@
       "name": "Kalyx.Statements.Encoding.HigherOrderStages",
       "theorem": "Kalyx.Proofs.Encoding.Programs.higherOrderStages",
       "module": "Kalyx.Proofs.Encoding.Programs",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.StoredCompositeValues",
       "theorem": "Kalyx.Proofs.Encoding.CompositeEntryPoints.storedCompositeValues",
       "module": "Kalyx.Proofs.Encoding.CompositeEntryPoints",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeContextEntryPoints",
       "theorem": "Kalyx.Proofs.Encoding.CompositeEntryPoints.compositeContextEntryPoints",
       "module": "Kalyx.Proofs.Encoding.CompositeEntryPoints",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.SessionKindWitnesses",
       "theorem": "Kalyx.Proofs.Encoding.SessionWitnesses.sessionKindWitnesses",
       "module": "Kalyx.Proofs.Encoding.SessionWitnesses",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Enclosures.RealEnclosuresAndRounding",
