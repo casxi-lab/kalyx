@@ -136,6 +136,30 @@
       "cgroup_memory_peak": 2702823424,
       "run_id": "51605193859",
       "commit": "a688d9a32b42b16f309b32bcb70827e9fd5b687d"
+    },
+    {
+      "part": "target/binary64-directed/1",
+      "disk_peak": 2199695360,
+      "seconds": 346.156,
+      "cgroup_memory_peak": 7950598144,
+      "run_id": "51687794920",
+      "commit": "ed75ff50282c44e680f8887c525e6e545533b860"
+    },
+    {
+      "part": "target/binary64-interval/1",
+      "disk_peak": 2745868288,
+      "seconds": 323.171,
+      "cgroup_memory_peak": 8466636800,
+      "run_id": "51687794920",
+      "commit": "ed75ff50282c44e680f8887c525e6e545533b860"
+    },
+    {
+      "part": "lane/binary64-intervals",
+      "disk_peak": 330616832,
+      "seconds": 462.182,
+      "cgroup_memory_peak": 3362680832,
+      "run_id": "51687794920",
+      "commit": "ed75ff50282c44e680f8887c525e6e545533b860"
     }
   ]
 }
