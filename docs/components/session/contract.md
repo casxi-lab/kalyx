@@ -409,6 +409,10 @@ These kinds can stand in an expression:
 | the input and a `binding` of `approx` | these, and `real-ball`, `complex-ball`, and `rounded-real`, by its exact rational value |
 | the input of `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs` and `mdiff`, the `divisor` of `mdiv`, the `right` of `mgcd` and a `binding` of `msubs` | those of every expression, and `multivariate-polynomial` and `multivariate-factorization` |
 
+A ball stands for one number that it encloses. All places of its name in one
+text stand for the same number, so `B - B` is 0 for a ball `B`; in `input` and
+in each `binding` it is a number of its own.
+
 A name bound to a value of another kind fails with `FaultKind::Unsupported` when
 the building comes to it: also where it cancels, as in `0*r` for a list of roots
 `r`, and in every operand of `or(true, ...)`, but not in a branch of a
@@ -477,23 +481,35 @@ text, or in parentheses, it stands for its terms.
   name.
 - **Names in a branch that is not selected.** Before the operand is built, every
   name in it is looked up and its value written as an expression, in a branch
-  that is not selected as well. A limit, cancellation or the deadline that ends
-  this ends the request. An error that a value causes is reported only when the
-  building comes to its name.
+  that is not selected as well. In an operand that is no function expression,
+  each outermost `derivative` or `substitute` with such a name in its first
+  operand is built then too. A limit, cancellation or the deadline that ends
+  this ends the request, before an error that stands earlier in the text; inside
+  one of these two, at a part without such a name, it has the span of that part.
+  Any other error of a value, or of one of these two, is reported only when the
+  building comes to it.
 - **Assumptions of a stored value.** A stored function value brings the
   assumptions that it was computed under. The assumptions of the session and the
   facts of the `scope` operand are merged first, with a contradiction at the
-  index of `scope`, and then those of the stored values, those of a `binding`
-  with a contradiction at its index and those of `input` with one at the index
-  0. Each is `FaultKind::ContradictoryAssumptions` without a span. `approx`
-  checks all facts of a stored value, like those that the request writes: a fact
-  about a symbol is checked against the number that a `binding` gives it.
+  index of `scope`. Then those of the stored values that the building comes to
+  join them, once the function value that names them is built: those of a
+  `binding` with a contradiction at its index and those of `input` with one at
+  the index 0. `approx` takes those of the bindings first, and `f-subs` those of
+  `input`, from which it then drops the facts about the symbols that it replaces.
+  Each contradiction is `FaultKind::ContradictoryAssumptions` without a span.
+  `approx` checks all facts of a stored value, like those that the request
+  writes: a fact about a symbol is checked against the number that a `binding`
+  gives it.
 - **Charges.** Looking up a name charges its bytes and one unit, once for each
   distinct name of a text that is read as an expression. The numbers of `abs`
   and `rel` and the end points of a ball are such texts, each by itself. The
   walk of the syntax tree charges nothing. Writing a value as an expression
   charges what building its terms does, and the place of a name charges one
-  unit, as a symbol does. Outside a session nothing is looked up, and in a
+  unit, as a symbol does; in a function expression the place of a value that is
+  no `function-value` also charges the walk that finds its domain. `approx`
+  copies a ball, which checks its storage and charges its nodes and bytes, and
+  then walks the values of the names of that text for their symbols. Outside a
+  session nothing is looked up, and in a
   session without bindings an operand that is read as an expression charges
   nothing for its names, while one of the rows with "an error" still charges for
   the name that it is, but for the input of `field-element` and `field-value`.
@@ -716,7 +732,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also a walk for its free symbols and one substitution; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also a walk for its free symbols and one substitution, in a function expression one in the term and one in the condition, which is simplified; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |

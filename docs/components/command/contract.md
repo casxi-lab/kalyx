@@ -2256,7 +2256,9 @@ $d$ nested frames.
   nested category, and, in
   `seeded_10240_requests_follow_a_model_of_the_assumptions` of
   `tests/session.rs`, 256 sessions of 40 requests each with session-scoped
-  assumptions; each error
+  assumptions, and, in
+  `seeded_10240_requests_follow_a_model_of_the_stored_names` of the same file,
+  as many with operands that name stored values; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
   a failing request is reported with its index and the seed, and a panic in one
   of the random sessions with the index and the seed of that session.
