@@ -2274,10 +2274,10 @@ stages `Map` and `Filter`.
      `binary64`, and `FaultKind::Unsupported` for each tag from `0xC0` to `0xC3`.
 2. **Enum code tables.** `src/encoding/tests.rs` fixes every assigned code in the five
    16-code ranges (`MathState`, `Truth`, `Evidence`, `Completeness`, `Guarantee`), in the
-   tables of the numerical fields and among the class bytes of stored values, and tries
-   every other byte, which fails with `FaultKind::InvalidEncoding`. The codes of the
-   other payload fields occur in the byte examples and the round trips of the files
-   above, and an unassigned code of each of these tables is rejected.
+   [payload code tables](#payload-code-tables), among the [codes of the
+   payloads](#codes-of-these-payloads) and among the class bytes of stored values, and
+   tries every other byte, which fails with `FaultKind::InvalidEncoding`. The codes of
+   `random-stream` join them with that kind.
 3. **SHA-256 known-answer tests.** `src/digest.rs` has the NIST CAVP SHA-256 test vectors
    (the empty message, one block, several blocks and a million bytes) and compares a
    message given in parts with the whole one. `src/encoding/tests.rs` compares the digest

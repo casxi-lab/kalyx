@@ -393,10 +393,11 @@ When the planned modules land, their test suites must cover:
    positive and negative tests asserting identical `RandomStream` (`0x4D`)
    states hit the same cache key while stepped counters and forked streams
    produce distinct keys.
-4. **Public encoding entries.** End-to-end tests for `encode_value`,
-   `decode_value`, `value_digest`, `compute_cache_key`, and the commands
-   `encode-value`, `decode-value`, and `value-digest` across all 53
-   constructible value kinds.
+4. **Public encoding entries.** End-to-end tests for `value_digest`,
+   `compute_cache_key`, and the commands `encode-value`, `decode-value`, and
+   `value-digest` across all 53 constructible value kinds. The
+   [encoding contract](../encoding/contract.md#testing-obligations) states the
+   tests of `encode_value` and `decode_value`.
 
 ## Extractability
 
@@ -407,8 +408,9 @@ implemented on the compiled units in `src/program/free.rs`, a file of
 The rest of dependency extraction and cache-key computation are planned for tier
 A1 (tested with a written contract and property-tested against the tier-A2
 `Term::free_symbols` specification), while the underlying canonical binary
-encodings are planned for tier A2 alongside
-[stable value encoding and digests](../encoding/contract.md#extractability).
+encodings are part of
+[stable value encoding and digests](../encoding/contract.md#extractability) at
+tier A2.
 
 ## Current deviations
 
