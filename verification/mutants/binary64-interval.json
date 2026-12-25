@@ -147,7 +147,7 @@
       "function": "src/binary64/directed.rs#div",
       "receipt_sha256": "b765d49b4d2d659542f9b485fd5797c9b48da7bcba05254d71d9c7b68c402c4b",
       "class": "no-theorem",
-      "reason": "The build passes. The extraction of `binary64-interval` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is the hypothesis `DeliversDiv`: it returns, and its two results decode to those of the provider for the directed quotient. With this edit it no longer meets that: the signs of both operands change also when the divisor is positive, so for an inexact quotient the neighbour is taken on the wrong side. No theorem of this target can cover the function, since its behaviour is an assumption here. `binary64-directed` lists it in `proves`, and there the proof of `DivRefines` rejects the same edit."
+      "reason": "The build passes. The extraction of `binary64-interval` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is the hypothesis `DeliversDiv`: it returns, and its two results decode to those of the provider for the directed quotient. With this edit it no longer meets that: the signs of both operands change also when the divisor is positive, so for an inexact quotient that does not overflow the neighbour is taken on the wrong side. No theorem of this target can cover the function, since its behaviour is an assumption here. `binary64-directed` lists it in `proves`, and there the proof of `DivRefines` rejects the same edit."
     },
     {
       "point": "src/binary64/directed.rs:124:20",
@@ -157,7 +157,7 @@
       "function": "src/binary64/directed.rs#div",
       "receipt_sha256": "b765d49b4d2d659542f9b485fd5797c9b48da7bcba05254d71d9c7b68c402c4b",
       "class": "no-theorem",
-      "reason": "The build passes. The extraction of `binary64-interval` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is the hypothesis `DeliversDiv`: it returns, and its two results decode to those of the provider for the directed quotient. With this edit it no longer meets that: the signs do not change when the divisor is negative, so for an inexact quotient the neighbour is taken on the wrong side. No theorem of this target can cover the function, since its behaviour is an assumption here. `binary64-directed` lists it in `proves`, and there the proof of `DivRefines` rejects the same edit."
+      "reason": "The build passes. The extraction of `binary64-interval` cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs of this target. What the statements about its callers assume of it is the hypothesis `DeliversDiv`: it returns, and its two results decode to those of the provider for the directed quotient. With this edit it no longer meets that: the signs do not change when the divisor is negative, so for an inexact quotient that does not overflow the neighbour is taken on the wrong side. No theorem of this target can cover the function, since its behaviour is an assumption here. `binary64-directed` lists it in `proves`, and there the proof of `DivRefines` rejects the same edit."
     },
     {
       "point": "src/binary64/directed.rs:147:7",

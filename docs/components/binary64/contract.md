@@ -863,11 +863,11 @@ Besides the mutants that a target registers, `cargo xtask formal mutants` makes
 small edits of its own, such as another operator or another literal, in the
 functions that the target lists in `proves` or `unclosed`. An edit counts as
 rejected when an error of its build falls inside a theorem that the obligations
-of the target list in `verification/targets.json`. The lists in
-`verification/mutants/` record two hosted runs: `51720350486` on commit
-`06c6f90e9fcb9bac029d9f99fe2b27ceebe3eb3f` for the first three targets of the
-table, and `51445578337` on commit `740037bdc6e1df81d70ae6f50a7ad234eb01b7fd`
-for the last:
+of the target list in `verification/targets.json`. The lists of the four targets
+of this component, in `verification/mutants/`, record two hosted runs:
+`51720350486` on commit `06c6f90e9fcb9bac029d9f99fe2b27ceebe3eb3f` for the first
+three targets of the table, and `51445578337` on commit
+`740037bdc6e1df81d70ae6f50a7ad234eb01b7fd` for the last:
 
 | Target | Generated | Rejected | Listed as survivors | Not translated |
 | --- | --- | --- | --- | --- |
@@ -928,14 +928,19 @@ The runs say nothing about the edits that the tool did not generate:
   that a target cuts: `fma` of `src/binary64/primitive.rs`, `text` of
   `src/binary64/interval.rs`, and the six at which `binary64-directed` is cut.
 
-A rejected edit does not always change what the code computes, since the proofs
-follow the text of the extracted code. Of the rejected edits of run
-`51720350486`, one in `Binary64Interval::multiply` does not. It drops the case
-of a second operand without a negative member when the first straddles zero. The
-cases after it then give the same endpoints, because the lower endpoint of the
-first operand gives only products that are not positive, and the upper one only
-products that are not negative. The edit of `sqrt` above, which
-`binary64-directed` rejects, changes a result only in the case named there.
+Two of the rejected edits of run `51720350486` change little or nothing that a
+caller can observe. The proofs reject them because the statements say more:
+
+- One edit of `Binary64Interval::multiply` drops the case of a second operand
+  without a negative member when the first straddles zero. For two valid
+  intervals, and a caller can make no others, the cases after it give the same
+  endpoints: the lower endpoint of the first operand gives only products that
+  are not positive, and the upper one only products that are not negative.
+  `IntervalMultiplyRefines` covers every stored pair of endpoints, and where
+  those of the second operand are reversed the result can change.
+- The edit of `sqrt` above changes a result only in the case named there. No
+  hypothesis of `SqrtRefines` excludes that case, so `binary64-directed` rejects
+  the edit.
 
 ### Refinement targets for directed rounding and intervals
 
