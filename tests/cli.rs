@@ -257,7 +257,7 @@ fn usage_errors_exit_with_2_and_write_no_line() {
 
 /// The operations that require operands beside the input, each with these
 /// roles, written out apart from the dispatch table.
-const REQUIRED_ROLES: [(&str, &[&str]); 42] = [
+const REQUIRED_ROLES: [(&str, &[&str]); 43] = [
     ("divrem", &["divisor"]),
     ("gcd", &["right"]),
     ("gcdex", &["right"]),
@@ -300,10 +300,17 @@ const REQUIRED_ROLES: [(&str, &[&str]); 42] = [
     ("approx", &["precision", "scope"]),
     ("session-set", &["name", "operation"]),
     ("session-get", &["name"]),
+    ("series-coeff", &["power"]),
 ];
 
 /// The operations that read no input.
-const WITHOUT_INPUT: [&str; 4] = ["poly-ring", "session-get", "session-vars", "session-clear"];
+const WITHOUT_INPUT: [&str; 5] = [
+    "poly-ring",
+    "session-get",
+    "session-vars",
+    "session-clear",
+    "assumptions",
+];
 
 // Every operation of the dispatch table that requires an operand by its role
 // gives a usage error without it: no request runs, the diagnostic names each
@@ -338,7 +345,7 @@ fn a_recognized_operation_without_a_required_operand_is_a_usage_error() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text.lines().count(), REQUIRED_ROLES.len());
     for (line, (name, _)) in text.lines().zip(REQUIRED_ROLES) {
-        let kind = if name.starts_with("session-") {
+        let kind = if operation(name).unwrap().requires_session() {
             "Unsupported"
         } else {
             "Syntax"
@@ -659,7 +666,7 @@ fn an_operation_without_a_form_fails_the_check() {
 
 #[test]
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
-    assert_eq!(REQUESTS.len(), 98);
+    assert_eq!(REQUESTS.len(), 101);
     assert_every_entry_gives(&REQUESTS);
 }
 

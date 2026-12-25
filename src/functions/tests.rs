@@ -1458,6 +1458,65 @@ fn series_handles_nonzero_centers_cuts_hidden_zeros_and_display() {
 }
 
 #[test]
+fn a_series_coefficient_is_the_stored_term_or_zero_below_the_order() {
+    let mut context = ctx();
+    let context = &mut context;
+    let zero = parse("0", context).unwrap();
+    let scope = crate::syntax::parse_scope("x: real, y: nonzero", context).unwrap();
+    let source = FunctionValue::parse("1/(x^2*sin(x)) + 0/y", scope.clone(), context).unwrap();
+    let series = source.series("x", &zero, 2, context).unwrap();
+    let powers: Vec<i64> = series
+        .coefficients()
+        .unwrap()
+        .iter()
+        .map(|(power, _)| *power)
+        .collect();
+    assert_eq!(powers, [-3, -1, 1]);
+    for (power, expected) in [
+        (i64::MIN, "0"),
+        (-4, "0"),
+        (-3, "1"),
+        (-2, "0"),
+        (-1, "1/6"),
+        (0, "0"),
+        (1, "7/360"),
+    ] {
+        let before = context.work_used();
+        let value = series.coefficient(power, context).unwrap();
+        // The search, the zero that is built when no term is there, and the
+        // value.
+        let built = u64::from(expected == "0");
+        assert_eq!(context.work_used() - before, 2 + built, "{power}");
+        assert_eq!(value.term().display(context).unwrap(), expected);
+        let condition = series.condition();
+        assert!(value.condition().equals(condition, context).unwrap());
+        assert_eq!(value.assumptions(), &scope);
+    }
+    let unevaluated = FunctionValue::parse("log(x)", Assumptions::new(), context)
+        .unwrap()
+        .series("x", &zero, 2, context)
+        .unwrap();
+    // The order is compared first.
+    let mut messages = Vec::new();
+    for (series, power) in [
+        (&series, 2),
+        (&series, i64::MAX),
+        (&unevaluated, 2),
+        (&unevaluated, 1),
+        (&unevaluated, -1),
+    ] {
+        let error = series.coefficient(power, context).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+        assert_eq!((error.span(), error.frames().len()), (None, 0));
+        messages.push(error.message().to_owned());
+    }
+    assert_eq!(messages[0], messages[1]);
+    assert_eq!(messages[0], messages[2]);
+    assert_eq!(messages[3], messages[4]);
+    assert_ne!(messages[0], messages[3]);
+}
+
+#[test]
 fn function_substitute_converts_all_26_constructible_masks_and_skips_refine() {
     use crate::assumptions::Property;
     use std::collections::BTreeSet;

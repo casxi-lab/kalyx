@@ -106,8 +106,8 @@ fn stateless_operations() -> Vec<(&'static OperationMeta, Request, Limits)> {
 }
 
 /// The operations that need a session, `session-set`, `session-get`,
-/// `session-vars` and `session-clear`.
-const SESSION_OPERATIONS: usize = 4;
+/// `session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`.
+const SESSION_OPERATIONS: usize = 7;
 
 /// Whether `operation` requires a role of the operand table.
 fn requires_a_role(operation: &OperationMeta) -> bool {
@@ -125,12 +125,18 @@ fn enters_ineq(operation: &str) -> bool {
     matches!(operation, "rel-and" | "rel-or" | "rel-not")
 }
 
-/// A session that binds `a` to 1, at version 1.
+/// A session that binds `a` to 1 and `T` to a series, at version 2.
 fn session_with_a_name() -> Session {
     let mut session = Session::new();
     let outcome = session.define("a", &Request::new("eval", "", "1"), &mut context(wide()));
     assert!(outcome.result().is_ok());
-    assert_eq!(session.version(), 1);
+    let series = Request::new("f-series", "x", "sin(x)")
+        .with_operand("center", "0")
+        .with_operand("order", "5")
+        .with_context_version(1);
+    let outcome = session.define("T", &series, &mut context(wide()));
+    assert!(outcome.result().is_ok());
+    assert_eq!(session.version(), 2);
     session
 }
 
@@ -411,9 +417,9 @@ fn an_unknown_operation_is_unsupported_before_any_work() {
 // A missing operand, an input that is empty or holds only whitespace, fails
 // with `Syntax` and the empty span at the end of the input, for every
 // operation that reads the input, with the operands by role that it requires.
-// `poly-ring` reads no input, so it gives the same value for each, and so do
-// the operations of a session but `session-set`, which reads its input as the
-// operation that it runs does.
+// `poly-ring` reads no input, so it gives the same value for each. Of the
+// operations of a session, `session-set`, which reads its input as the
+// operation that it runs does, `assume` and `series-coeff` read theirs.
 #[test]
 fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
     let blanks = ["", " ", "\t", "\n\r\u{c} \t"];
@@ -439,14 +445,19 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
     assert_eq!(read, 68);
 
     let mut session = session_with_a_name();
-    for input in blanks {
-        let (mut request, _) = representative("session-set");
-        request.context_version = 1;
-        request.input = input.to_owned();
-        let outcome = session.execute(&request, &mut context(Limits::new()));
-        let end = input.len();
-        assert_fault(error(&outcome), FaultKind::Syntax, Span::new(end, end));
-        assert_eq!(session.version(), 1, "nothing is committed");
+    let of_a_session = ["session-set", "assume", "series-coeff"]
+        .map(|name| representative(name).0)
+        .into_iter()
+        .chain([Request::new("assume", "", "")]);
+    for mut request in of_a_session {
+        request.context_version = 2;
+        for input in blanks {
+            request.input = input.to_owned();
+            let outcome = session.execute(&request, &mut context(Limits::new()));
+            let end = input.len();
+            assert_fault(error(&outcome), FaultKind::Syntax, Span::new(end, end));
+            assert_eq!(session.version(), 2, "nothing is committed");
+        }
     }
 }
 
@@ -491,11 +502,11 @@ fn an_operation_without_an_operand_never_falls_back_to_a_result() {
         );
     }
     assert_eq!(without_a_role, 40);
-    // Of the operations of a session, `session-set` and `session-get` require
-    // roles; `session-vars` has no role, and `session-clear` without its
-    // optional one removes every name.
-    for operation in ["session-set", "session-get"] {
-        let request = Request::new(operation, "x", "1").with_context_version(1);
+    // Of the operations of a session, `session-set`, `session-get` and
+    // `series-coeff` require roles; `session-vars` has no role, and those of the
+    // others are optional.
+    for operation in ["session-set", "session-get", "series-coeff"] {
+        let request = Request::new(operation, "x", "1").with_context_version(2);
         let outcome = session_with_a_name().execute(&request, &mut context(Limits::new()));
         assert_fault(error(&outcome), FaultKind::Syntax, None);
         assert!(error(&outcome).frames().is_empty(), "{request:?}");
@@ -552,9 +563,16 @@ fn an_unknown_role_is_unsupported_at_its_index() {
     // In a session the comparison of the versions charges one unit before the
     // entries. `session-set` takes the roles of the operation that it runs, so
     // it knows that a role is unknown only once it has read that name.
-    for operation in ["session-get", "session-vars", "session-clear"] {
+    for operation in [
+        "session-get",
+        "session-vars",
+        "session-clear",
+        "assume",
+        "assumptions",
+        "series-coeff",
+    ] {
         let request = Request::new(operation, "", "")
-            .with_context_version(1)
+            .with_context_version(2)
             .with_operand(UNKNOWN, "a");
         let c = &mut context(Limits::new());
         let outcome = session_with_a_name().execute(&request, c);
@@ -563,7 +581,7 @@ fn an_unknown_role_is_unsupported_at_its_index() {
         assert_eq!(c.work_used(), 2, "{operation}");
     }
     let (request, _) = representative("session-set");
-    let request = request.with_context_version(1).with_operand(UNKNOWN, "a");
+    let request = request.with_context_version(2).with_operand(UNKNOWN, "a");
     let outcome = session_with_a_name().execute(&request, &mut context(Limits::new()));
     assert_fault(error(&outcome), FaultKind::Unsupported, None);
     assert_eq!(frames(error(&outcome)), [("session-set", 3)]);
@@ -573,7 +591,7 @@ fn an_unknown_role_is_unsupported_at_its_index() {
 /// it, a text that it reads, with the other ways whose texts it reads too. No
 /// two ways read the same of these texts, so what a role reads and rejects
 /// shows how it is read.
-const WITNESSES: [(&str, &str, &[&str]); 15] = [
+const WITNESSES: [(&str, &str, &[&str]); 16] = [
     (
         "input",
         "0 + 1",
@@ -585,6 +603,7 @@ const WITNESSES: [(&str, &str, &[&str]); 15] = [
             "rounding",
             "symbol",
             "operation",
+            "assume_mode",
         ],
     ),
     ("scope_input", "x: real", &[]),
@@ -598,6 +617,7 @@ const WITNESSES: [(&str, &str, &[&str]); 15] = [
             "rounding",
             "symbol",
             "operation",
+            "assume_mode",
         ],
     ),
     ("monomial_order", "lex", &[]),
@@ -616,9 +636,16 @@ const WITNESSES: [(&str, &str, &[&str]); 15] = [
     (
         "symbol",
         "a",
-        &["property", "monomial_order", "rounding", "operation"],
+        &[
+            "property",
+            "monomial_order",
+            "rounding",
+            "operation",
+            "assume_mode",
+        ],
     ),
     ("operation", "eval", &[]),
+    ("assume_mode", "merge", &[]),
 ];
 
 // The start symbol that the metadata gives for a role is how the operation
@@ -626,6 +653,8 @@ const WITNESSES: [(&str, &str, &[&str]); 15] = [
 // is otherwise valid: the ways whose texts it reads must be those of its start
 // symbol. A text is rejected when the error names the operand of the role and
 // says that its form is wrong; any other error comes from what the text means.
+// In a session a scope may be a name, so one that no scope is bound to is
+// rejected as a name and not for its form.
 #[test]
 fn every_role_is_read_as_its_metadata_says() {
     let mut accepted = std::collections::BTreeSet::new();
@@ -644,7 +673,7 @@ fn every_role_is_read_as_its_metadata_says() {
     for meta in operations() {
         let execute = |request: &Request, limits: Limits| {
             if meta.requires_session() {
-                let request = request.clone().with_context_version(1);
+                let request = request.clone().with_context_version(2);
                 session_with_a_name().execute(&request, &mut context(limits))
             } else {
                 run(request, limits).0
@@ -689,7 +718,14 @@ fn every_role_is_read_as_its_metadata_says() {
                             error.kind(),
                             ErrorKind::Fault(FaultKind::Syntax | FaultKind::InvalidBinding)
                         ) || (symbol == "operation"
-                            && error.kind() == ErrorKind::Fault(FaultKind::Unsupported));
+                            && error.kind() == ErrorKind::Fault(FaultKind::Unsupported))
+                            || (symbol == "scope_input"
+                                && matches!(
+                                    error.kind(),
+                                    ErrorKind::Fault(
+                                        FaultKind::UnknownSymbol | FaultKind::Unsupported
+                                    )
+                                ));
                         let operand = error.frames().first().map(|frame| frame.operand_index());
                         !(form && operand == Some(position as u64 + 1))
                     }
@@ -704,7 +740,7 @@ fn every_role_is_read_as_its_metadata_says() {
             checked[usize::from(meta.requires_session())] += 1;
         }
     }
-    assert_eq!(checked, [75, 4]);
+    assert_eq!(checked, [75, 7]);
 }
 
 // The command entry adds the entry frame, the operation of the request and
@@ -855,11 +891,27 @@ fn the_default_settings_are_the_only_settings_and_are_accepted() {
     assert_eq!(of_a_session.len(), SESSION_OPERATIONS);
     for operation in of_a_session {
         let (request, limits) = representative(operation);
-        let request = request.with_context_version(1);
+        let request = request.with_context_version(2);
         let execute =
             |request: &Request| session_with_a_name().execute(request, &mut context(limits));
         let given = request.clone().with_settings_version(u64::MAX);
         same_but_for_the_version(&execute(&given), &execute(&request));
+    }
+}
+
+// A session without a binding and without assumptions runs every operation as
+// the stateless entry does: the line is the same, and the work is one unit
+// more, that of the version check.
+#[test]
+fn an_empty_session_runs_every_stateless_operation_at_one_unit_more() {
+    for (meta, request, limits) in stateless_operations() {
+        let (stateless, plain) = run(&request, limits);
+        let mut session = Session::new();
+        let c = &mut context(limits);
+        let outcome = session.execute(&request, c);
+        assert_eq!(line(&outcome), line(&stateless), "{}", meta.name());
+        assert_eq!(c.work_used(), plain.work_used() + 1, "{}", meta.name());
+        assert_eq!((session.version(), session.len()), (0, 0));
     }
 }
 

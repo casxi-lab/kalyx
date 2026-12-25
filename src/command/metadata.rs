@@ -103,10 +103,14 @@ impl RoleMeta {
     /// - `precision`: a number of bits, or the display text of a
     ///   [`Precision`](crate::numerical::Precision);
     /// - `symbol`: one symbol name, without white space;
-    /// - `operation`: the name of an operation that needs no session.
+    /// - `operation`: the name of an operation that `session-set` runs: one that
+    ///   needs no session, or one that commits nothing and has no role `name` or
+    ///   `operation`, such as `assumptions`;
+    /// - `assume_mode`: `merge` or `replace`.
     ///
-    /// The role `scope` of `approx` is read with `scope_input` and takes `-`
-    /// for the empty scope as well.
+    /// The role `scope` of `approx` and of `assumptions` is read with
+    /// `scope_input` and takes `-` for the empty scope as well. In a session,
+    /// every `scope` also takes the name of a stored scope.
     #[must_use]
     pub fn start_symbol(&self) -> &'static str {
         self.start_symbol
@@ -529,6 +533,21 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             RolesOnly,
             V0_3,
             "number of bindings removed from the session, one or all",
+        ),
+        Op::Assume => (
+            Input,
+            V0_3,
+            "assumptions of the session, with facts added or replaced",
+        ),
+        Op::Assumptions => (
+            RolesOnly,
+            V0_3,
+            "assumptions of the session, or given scopes merged",
+        ),
+        Op::SeriesCoeff => (
+            Input,
+            V0_3,
+            "coefficient of one power in a series that the session binds",
         ),
     }
 }

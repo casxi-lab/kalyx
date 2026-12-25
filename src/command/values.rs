@@ -119,7 +119,7 @@ fn stored<T: AtomPayload + Clone>(kind: &str, payload: &T, context: &mut Context
 
 /// A copy of `payload`, whose cost `storage` is checked and charged, one unit
 /// for each node and each byte, before it is made.
-fn copied<T: Clone>(payload: &T, storage: Storage, context: &mut Context) -> Result<T> {
+pub(super) fn copied<T: Clone>(payload: &T, storage: Storage, context: &mut Context) -> Result<T> {
     context.check_storage(storage, LimitScope::Value)?;
     context.charge(storage.nodes.saturating_add(storage.bytes))?;
     Ok(payload.clone())

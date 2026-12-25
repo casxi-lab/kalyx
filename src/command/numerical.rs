@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
+use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
 use crate::numerical::framework::{ApproxInput, approximate_function_value};
 use crate::numerical::{
@@ -208,6 +209,11 @@ pub(super) fn round(
 /// operands (`NAME = EXPR`, `NAME = [lo, hi]`, or
 /// `NAME = ([rlo, rhi], [ilo, ihi])`), giving arity >= 3.
 ///
+/// What the session of the request assumes is merged with `scope`, `-`
+/// included, and checked as `scope` is, but only for the symbols that the
+/// evaluation or the request names: [`with_needed_facts`] drops the others,
+/// which have no value to check.
+///
 /// Converged results return [`Answer::RealBall`] (when the enclosure has zero
 /// point imaginary part) or [`Answer::ComplexBall`], carrying
 /// [`Guarantee::Certified`] and echoed [`NumericMethod::Evaluation`].
@@ -226,10 +232,19 @@ pub(super) fn approx(
     let binding_entries = table.roles.get(2).map_or(&[][..], Vec::as_slice);
 
     let precision = parse_precision_operand(name, table, precision_entry, context)?;
-    let scope = parse_approx_scope_operand(name, scope_entry, context)?;
+    let scope = parse_approx_scope_operand(name, table, scope_entry, context)?;
     let bindings = parse_approx_bindings(name, table, binding_entries, precision.bits(), context)?;
 
-    let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
+    let value = if operands::session_scope(table).is_none() {
+        operands::in_operand(function.build(table, scope, context), name, 0)?
+    } else {
+        let mut named: BTreeSet<String> = bindings.keys().cloned().collect();
+        named.extend(scope.entries().map(|(symbol, _)| String::from(symbol)));
+        let merged = operands::with_session_scope(table, scope, context);
+        let merged = operands::in_operand(merged, name, scope_entry.index)?;
+        let value = operands::in_operand(function.build(table, merged, context), name, 0)?;
+        operands::in_operand(with_needed_facts(&value, named, context), name, 0)?
+    };
     let result = operands::in_operand(
         approximate_function_value(&value, &bindings, &precision, context),
         name,
@@ -262,6 +277,30 @@ pub(super) fn approx(
         }
         Settled::State(state) => Ok(Settled::State(state)),
     }
+}
+
+/// `value` with the assumptions about the symbols of `named` and the free
+/// symbols of its term and of its condition alone.
+fn with_needed_facts(
+    value: &FunctionValue,
+    mut named: BTreeSet<String>,
+    context: &mut Context,
+) -> Result<FunctionValue> {
+    named.extend(value.term().free_symbols(context)?);
+    named.extend(value.condition().free_symbols(context)?);
+    let mut unneeded = BTreeSet::new();
+    for (symbol, _) in value.assumptions().entries() {
+        if !named.contains(symbol) {
+            unneeded.insert(String::from(symbol));
+        }
+    }
+    let needed = value.assumptions().without(&unneeded, context)?;
+    FunctionValue::new(
+        value.term().clone(),
+        value.condition().clone(),
+        needed,
+        context,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +468,7 @@ fn labelled_part<'a>((part, offset): (&'a str, usize), label: &str) -> Option<(&
 
 fn parse_approx_scope_operand(
     name: &'static str,
+    table: &Table<'_>,
     entry: Entry<'_>,
     context: &mut Context,
 ) -> Result<Assumptions> {
@@ -440,7 +480,8 @@ fn parse_approx_scope_operand(
     {
         return Ok(Assumptions::new());
     }
-    operands::in_operand(operands::read_scope(entry.text, context), name, entry.index)
+    let scope = operands::read_scope(table, entry.text, context);
+    operands::in_operand(scope, name, entry.index)
 }
 
 fn parse_approx_bindings(

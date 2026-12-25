@@ -15,7 +15,7 @@ use kalyx::{Limits, Request};
 pub type Row = (&'static [&'static str], &'static str, i32, &'static str);
 
 /// The rows at the start of [`REQUESTS`] that hold one operation each.
-const OPERATIONS_WITH_A_ROW: usize = 72;
+const OPERATIONS_WITH_A_ROW: usize = 75;
 
 /// The request of `session-vars`, which reads nothing.
 const SESSION_VARS: Row = (
@@ -66,7 +66,7 @@ pub fn request(row: &Row) -> (Request, Limits) {
 }
 
 /// The requests.
-pub const REQUESTS: [Row; 98] = [
+pub const REQUESTS: [Row; 101] = [
     (
         &["eval", "1 + 2"],
         "eval\t\t1 + 2",
@@ -678,6 +678,24 @@ pub const REQUESTS: [Row; 98] = [
     (
         &["--operand", "name=a", "session-clear"],
         "session-clear\t\t\t\tname=a",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
+    ),
+    (
+        &["--operand", "mode=merge", "assume", "x: positive"],
+        "assume\t\tx: positive\t\tmode=merge",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
+    ),
+    (
+        &["--operand", "scope=x: real", "assumptions"],
+        "assumptions\t\t\t\tscope=x: real",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
+    ),
+    (
+        &["--operand", "power=3", "series-coeff", "T"],
+        "series-coeff\t\tT\t\tpower=3",
         1,
         "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
     ),

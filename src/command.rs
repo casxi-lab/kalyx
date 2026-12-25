@@ -44,13 +44,13 @@
 //! - `apart` computes the partial fraction decomposition of the input
 //!   univariate rational function over $\mathbb{Q}$ as
 //!   [`Answer::PartialFractions`];
-//! - `f-refine` builds a [`FunctionValue`] from the input and optional literal
+//! - `f-refine` builds a [`FunctionValue`] from the input and optional
 //!   `scope` operand and applies scoped local normalization via
 //!   [`FunctionValue::refine`], returning [`Answer::FunctionValue`];
 //! - `ask` queries whether the canonical [`Term`] of the input satisfies the
-//!   required `property` under an optional literal `scope`, returning
+//!   required `property` under an optional `scope`, returning
 //!   [`Answer::Query`];
-//! - `f-ask` builds a [`FunctionValue`] from the input and optional literal
+//! - `f-ask` builds a [`FunctionValue`] from the input and optional
 //!   `scope` without rewriting and queries its canonical term against the
 //!   required `property`, returning [`Answer::Query`] with its domain condition;
 //! - `poly-ring` constructs a multivariate polynomial ring over $\mathbb{Q}$
@@ -73,13 +73,13 @@
 //!   respect to the request's `variable` and returns
 //!   [`Answer::MultivariatePolynomial`];
 //! - `f-diff` differentiates a [`FunctionValue`] built from the input and
-//!   optional literal `scope` operand with respect to the request's `variable`
+//!   optional `scope` operand with respect to the request's `variable`
 //!   at optional `order` (default `1`), returning [`Answer::FunctionValue`];
 //! - `rat-diff` computes the exact derivative of a univariate rational
 //!   function over $\mathbb{Q}$ with respect to the request's `variable`,
 //!   returning [`Answer::RationalFunction`];
 //! - `f-series` expands a [`FunctionValue`] built from the input and optional
-//!   literal `scope` operand as a truncated Taylor or Laurent series in the
+//!   `scope` operand as a truncated Taylor or Laurent series in the
 //!   request's `variable` about the closed `center` operand up to remainder
 //!   order `order`, returning [`Answer::Series`];
 //! - `alg` evaluates a closed real algebraic expression to its canonical
@@ -95,7 +95,7 @@
 //! - `alg-at` evaluates a univariate rational function in `variable` at a
 //!   closed real algebraic `point` (preserving denominator and removable-hole
 //!   domain conditions), returning [`Answer::RealAlgebraic`];
-//! - `f-subs` builds a [`FunctionValue`] from the input and optional literal
+//! - `f-subs` builds a [`FunctionValue`] from the input and optional
 //!   `scope` operand and simultaneously substitutes zero or more `binding`
 //!   (`name = expr`) operands via [`FunctionValue::substitute`], converting
 //!   replaced-symbol assumptions into conditions and returning
@@ -181,11 +181,20 @@
 //! - `session-vars` returns the bound names in their byte order as
 //!   [`Answer::List`];
 //! - `session-clear` removes the binding of the optional `name`, or every
-//!   binding, and returns the number removed as [`Answer::Term`].
+//!   binding, and returns the number removed as [`Answer::Term`];
+//! - `assume` adds the facts of the input to the assumptions of the session, or
+//!   puts them in their place when the optional `mode` is `replace`, and returns
+//!   the assumptions that result as [`Answer::AssumptionScope`];
+//! - `assumptions` returns the assumptions of the session, or the repeatable
+//!   `scope` operands merged without those, as [`Answer::AssumptionScope`];
+//! - `series-coeff` returns the coefficient of the required `power` in the
+//!   series whose name in the session is the input, as
+//!   [`Answer::FunctionValue`].
 //!
-//! The last four need a session and run only through
+//! The last seven need a session and run only through
 //! [`Session::execute`](crate::session::Session::execute), which also reads
-//! the operands of the other operations with the names that its session binds.
+//! the operands of the other operations with the names that its session binds
+//! and adds the assumptions of the session to every `scope`.
 //!
 //! [`operations`] lists these operations with what each reads of a request,
 //! and [`operation`] finds one by its name.
@@ -1245,7 +1254,8 @@ pub enum Answer {
     /// Distinct and multiplicity-weighted real root counts (`count-roots`).
     RootCount(RootCount),
     /// A function value pairing a canonical term, domain condition, and
-    /// explicit assumption scope (`fexpr`, `f-refine`, `f-diff`, `f-subs`).
+    /// explicit assumption scope (`fexpr`, `f-refine`, `f-diff`, `f-subs`,
+    /// `series-coeff`).
     FunctionValue(FunctionValue),
     /// Complete factorization of a univariate polynomial over $\mathbb{Q}$ (`factor`).
     Factorization(Factorization),
@@ -1303,7 +1313,8 @@ pub enum Answer {
     /// A value of the kind `list`, whose elements [`Value::as_list`] gives: the
     /// names of a session, each a value of the kind `text` (`session-vars`).
     List(Value),
-    /// An assumption scope: what is assumed of each symbol.
+    /// An assumption scope: what is assumed of each symbol (`assume`,
+    /// `assumptions`).
     AssumptionScope(Assumptions),
 }
 
@@ -1590,7 +1601,7 @@ fn result_of(request: &Request, context: &mut Context) -> Result<(Settled<Answer
     if dispatch::requires_session(operation) {
         return Err(dispatch::session_required());
     }
-    let settled = dispatch::run(name, operation, request, None, context)?;
+    let settled = dispatch::run(name, operation, request, context)?;
     Ok((settled, None))
 }
 

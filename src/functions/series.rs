@@ -196,6 +196,37 @@ impl SeriesExpansion {
         self.coefficients.is_some()
     }
 
+    /// The coefficient of $(x - c)^k$ for `power` $k$ below the order: the stored
+    /// term, or 0 when the expansion has none of that power, with the condition
+    /// and the whole assumption scope of the expansion. Charges one unit for the
+    /// binary search.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Unsupported)` for a power that is not below the order, which the
+    /// remainder covers, and then for an unevaluated expansion; and those of
+    /// [`Term::number`] and [`FunctionValue::new`].
+    pub(crate) fn coefficient(&self, power: i64, context: &mut Context) -> Result<FunctionValue> {
+        let unsupported = |message| Err(Error::new(FaultKind::Unsupported, None, message));
+        context.charge(SERIES_CHARGE)?;
+        if u64::try_from(power).is_ok_and(|power| power >= self.order) {
+            return unsupported("the power is not below the order of the series");
+        }
+        let Some(coefficients) = &self.coefficients else {
+            return unsupported("the series has no computed coefficients");
+        };
+        let term = match coefficients.binary_search_by_key(&power, |(exponent, _)| *exponent) {
+            Ok(position) => coefficients[position].1.clone(),
+            Err(_) => Term::number(Rational::from(0_i64), context)?,
+        };
+        FunctionValue::new(
+            term,
+            self.condition.clone(),
+            self.assumptions.clone(),
+            context,
+        )
+    }
+
     /// Formats the expansion as a deterministic single-line visible ASCII
     /// string, charging every emitted byte against `max_output_bytes` and
     /// `max_work` before appending it so a limit failure or cancellation

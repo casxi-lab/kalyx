@@ -7,7 +7,7 @@
 //! table that an operation reads, in its order, each required, optional or
 //! repeatable; every signature reads the input first. Expression operands are
 //! read by `parse` (`input`), `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`,
-//! and `f-series` read their optional literal `scope` role with `parse_scope`
+//! and `f-series` read their optional `scope` role with `parse_scope`
 //! (`scope_input`), `f-diff` reads its optional `order` role with `parse`
 //! (`input`), `f-series` reads its required `center` and `order` roles with
 //! `parse` (`input`), and `ask` and `f-ask` read their required `property`
@@ -20,23 +20,31 @@
 //! This module is the one place of the command entry that reads the text of
 //! an operand with the grammar. In a session, the functions that take the
 //! [`Table`], which carries the bindings, replace each free symbol that the
-//! session binds by its stored term, once and all at the same time; no binding
-//! enters what the others read. Outside a session they do and charge what the
-//! parser does and charges. What else a session brings to the reading of an
-//! operand, such as its user functions, belongs here and in the table.
+//! session binds by its stored term, once and all at the same time, and
+//! [`read_scope`] takes a whole text that is one name as the name of a stored
+//! scope; no binding enters what the others read. Outside a session they do and
+//! charge what the parser does and charges. What else a session brings to an
+//! operand, such as its assumptions or its user functions, belongs here and in
+//! the table.
 
 use crate::assumptions::Assumptions;
 use crate::coefficient::NumberField;
-use crate::context::Context;
+use crate::context::{Context, StorageCost};
 use crate::functions::{FunctionValue, substitute_operand};
 use crate::real_sets::RealSet;
 use crate::session::Bindings;
 use crate::syntax::{self, SyntaxTree};
 use crate::term::Term;
+use crate::value::Value;
 use crate::{CauseFrame, Error, FaultKind, LimitField, Result};
 
+use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
+use super::values::copied;
 use super::{Operand, Request};
+
+/// The message of a name that the session does not bind.
+pub(super) const UNBOUND: &str = "the session holds no binding of this name";
 
 /// The signature of an operation: the roles of the operand table that it
 /// reads, in their order. The input, the operand 0, comes before them.
@@ -74,8 +82,8 @@ pub(super) struct Entry<'a> {
 pub(super) struct Table<'a> {
     /// The entries of each role of the signature.
     pub(super) roles: Vec<Vec<Entry<'a>>>,
-    /// The bindings of the session that runs the request, or `None` for the
-    /// stateless entry.
+    /// The bindings and the assumptions of the session that runs the request, or
+    /// `None` for the stateless entry.
     pub(super) bindings: Option<&'a Bindings>,
     /// The entry with the name of a session operation, which [`start`] checks
     /// before the first operand is read.
@@ -368,9 +376,128 @@ pub(super) fn read_field(text: &str, context: &mut Context) -> Result<NumberFiel
 }
 
 /// Reads `text` as the assumptions of a scope, whose names are the symbols
-/// that the facts are about.
-pub(super) fn read_scope(text: &str, context: &mut Context) -> Result<Assumptions> {
-    syntax::parse_scope(text, context)
+/// that the facts are about, or, in a session, as the name of a stored scope,
+/// which is copied.
+///
+/// # Errors
+///
+/// The errors of `parse_scope`, with their spans, and those of [`stored_whole`],
+/// [`payload_of`] and the copy, without one.
+pub(super) fn read_scope(
+    table: &Table<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<Assumptions> {
+    match stored_whole(table, text, context)? {
+        Some(value) => copied(payload_of(value)?, value.storage(), context),
+        None => syntax::parse_scope(text, context),
+    }
+}
+
+/// [`read_scope`] for an operand that also takes `-`, a scope without facts,
+/// which charges what a name of its one byte charges.
+pub(super) fn read_facts(
+    table: &Table<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<Assumptions> {
+    let (name, _) = trimmed(text);
+    if name == "-" {
+        context.charge(2)?;
+        return Ok(Assumptions::new());
+    }
+    read_scope(table, text, context)
+}
+
+/// The assumptions of the session of `table`, when it assumes anything.
+pub(super) fn session_scope<'a>(table: &Table<'a>) -> Option<&'a Assumptions> {
+    let scope = table.bindings?.assumptions();
+    if scope.is_empty() { None } else { Some(scope) }
+}
+
+/// The scope of a request that wrote the scope `written`, empty when it wrote
+/// none: what its session assumes merged with it, or `written` itself, without a
+/// charge, when there is nothing to merge. An operation calls it once it has
+/// read all its operands.
+///
+/// # Errors
+///
+/// Those of [`Assumptions::merge`], without a span.
+pub(super) fn with_session_scope(
+    table: &Table<'_>,
+    written: Assumptions,
+    context: &mut Context,
+) -> Result<Assumptions> {
+    match session_scope(table) {
+        Some(scope) => scope.merge(&written, context),
+        None => Ok(written),
+    }
+}
+
+/// The value that `text` as a whole names in the session of `table`; `None`,
+/// without a charge, outside a session and for a text that is not one symbol
+/// name, which the caller reads by the grammar.
+///
+/// # Errors
+///
+/// As [`stored_value`].
+fn stored_whole<'a>(
+    table: &Table<'a>,
+    text: &str,
+    context: &mut Context,
+) -> Result<Option<&'a Value>> {
+    let (name, _) = trimmed(text);
+    if table.bindings.is_none() || crate::term::check_name(name).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(stored_value(table, text, context)?))
+}
+
+/// The value bound to the name `text`, which may have white space around it, in
+/// the session of `table`. Charges the bytes of the name and one unit before it
+/// checks the name and looks it up.
+///
+/// # Errors
+///
+/// `Fault(Syntax)` for a text that is no symbol name and `Fault(Unsupported)`
+/// for a reserved name, both with their span in `text`; `Fault(UnknownSymbol)`,
+/// without a span, for a name that is not bound; and the request failures of
+/// the charge.
+pub(super) fn stored_value<'a>(
+    table: &Table<'a>,
+    text: &str,
+    context: &mut Context,
+) -> Result<&'a Value> {
+    let (name, start) = trimmed(text);
+    // `usize` is 64 bits wide on every target of the library.
+    context.charge((name.len() as u64).saturating_add(1))?;
+    if let Err(error) = crate::term::check_name(name) {
+        return Err(error.with_span_offset(start));
+    }
+    match table.bindings.and_then(|bindings| bindings.get(name)) {
+        Some(value) => Ok(value),
+        None => Err(Error::new(FaultKind::UnknownSymbol, None, UNBOUND)),
+    }
+}
+
+/// The payload of `value`, to which the name that is a whole operand is bound;
+/// `Fault(Unsupported)`, without a span, for a value of another kind.
+pub(super) fn payload_of<T: 'static>(value: &Value) -> Result<&T> {
+    match value.downcast_atom() {
+        Some(payload) => Ok(payload),
+        None => Err(Error::new(
+            FaultKind::Unsupported,
+            None,
+            "the value bound to this name is not of a kind that this operand takes",
+        )),
+    }
+}
+
+/// `text` without the ASCII white space around it, and the offset of what is
+/// left.
+fn trimmed(text: &str) -> (&str, usize) {
+    let (start, end) = ascii_trim_bounds(text, 0, text.len());
+    (text.get(start..end).unwrap_or_default(), start)
 }
 
 /// The syntax tree of an operand that becomes a function value once the
