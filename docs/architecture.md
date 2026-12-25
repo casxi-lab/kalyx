@@ -196,7 +196,7 @@ when each release is planned, except where the plan already fixes them.
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, positive normalization and directed/interval, proved for 42 functions under the formal targets `binary64-eft`, `binary64-positive-normalization`, `binary64-directed` and `binary64-interval`, with the behaviour of the functions that the extraction leaves without a body as a premise for the functions that reach them; double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, with the public functions `encode_value` and `decode_value`, and `digest`, crate-internal; implemented for every value kind that the library registers, [contract](components/encoding/contract.md)) | 0.3 | A2 | the public entry points of the encoding (the commands and the cache key, planned), 0.3 |
-| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation without a session returns, with `session-set`, `session-get`, `session-vars` and `session-clear`; the session-scoped assumptions with `assume` and `assumptions`, and `fn`, `call` and `series-coeff`, planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
+| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation returns and for the session-scoped assumptions, with `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`; `fn` and `call` planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
 | User functions and programs (`program`; implemented for the compiled units, which the parser returns, and, crate-internal, for their free names; their evaluation, captures, display and encoding planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
 | Dependency extraction and pure-computation cache keys (`dependencies`, `encoding`; planned, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
 | Standalone interactive REPL (`repl/Cargo.toml`; planned, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
@@ -1384,7 +1384,7 @@ writes keep their fields.
   | `set_input` | an interval or a set of reals | the set operands of `interval`, `set`, `contains` and the set commands |
   | `field_input` | a number field `field(p, k)` | the role `field` |
   | `element_input` | an element `field_element(field(p, k), e)` | the self-contained text of an element read back |
-  | `scope_input` | facts `x: positive, y: real` | the role `scope`, and the assumptions column of an `answer` line read back |
+  | `scope_input` | facts `x: positive, y: real` | the role `scope`, the input of `assume`, and the assumptions column of an `answer` line read back |
 
 - **The call table, at reading.** The parser looks every head up in a call
   table while it reads: the names, the numbers of arguments and the roles
@@ -1587,8 +1587,13 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
   alike, while an operand is data of one operation, so the scope of
   assumptions of an operation is an operand.
 - **The scope.** The role `scope` is optional, and its default holds no
-  facts; only `approx` requires it, and takes `-` for a scope without facts.
-  A scope is written `x: positive, y: real`: each name follows the rule
+  facts, or in a session its
+  [assumptions](components/session/contract.md#session-scoped-assumptions).
+  The operations that compute under the scope also merge these with the facts
+  that a request writes; `assumptions`, which returns a scope, does not. Only
+  `approx` requires the role. `approx`, `assumptions` and the input of `assume` take `-`
+  for a scope without facts. A scope is written `x: positive, y: real`: each
+  name follows the rule
   of [symbol names](components/terms/contract.md#symbol-names) and is not a
   reserved name, and each property is a name of the list of the assumption
   system. Since release 0.3, a `!` before a property states that it does not
@@ -1761,8 +1766,10 @@ line's by the line kind and field 6 (the value kind):
   without facts. The three fields hold printable ASCII. TEXT parses by the
   input grammar or by the display grammar that the table of value kinds
   names for its kind; CONDITION and ASSUMPTIONS read back with
-  `condition_input` and `scope_input`. The condition and the scope are
-  fields of their own, so a display text never holds them.
+  `condition_input` and `scope_input`. The condition and the scope of a
+  value are fields of their own, so its display text never holds them; a
+  value of the kind `assumption-scope` is itself a scope, which is its TEXT,
+  with `-` for one without facts.
 - **The `error-at` line.** Fields 2 to 11 have the meaning and the form of
   fields 2 to 11 of an `error` line: the three versions, the kind, the
   span, the limit, the scope, the allowed value, the amount and the

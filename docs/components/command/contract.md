@@ -293,16 +293,17 @@ has no row for it. Its first callers are the command-line program,
 `src/main.rs`, and the calculator job of krepi, built from a pinned commit of
 the library.
 
-The dispatch table holds 73 operations, and its
+The dispatch table holds 76 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 48 operations read roles of the operand table. 42 of them require at least
-  one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs` and
-  `session-clear` read only roles that a request may leave out. The other 25
-  operations read no role, so every entry of their table is an unknown role.
+- 51 operations read roles of the operand table. 43 of them require at least
+  one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
+  `session-clear`, `assume` and `assumptions` read only roles that a request
+  may leave out. The other 25 operations read no role, so every entry of their
+  table is an unknown role.
 - 15 operations return only terms, written as `value` lines. `session-set`
   returns the value of the operation that it runs, and `session-get` the bound
-  value, each a term or a value of another kind. The other 56 return values of
+  value, each a term or a value of another kind. The other 59 return values of
   other kinds, written as `answer` lines. The value of a request that commits,
   of whatever kind, is written as a `committed` line instead. `factor`, `apart`
   and `approx` may also return a state, written as a `state` line, and so may
@@ -310,8 +311,8 @@ The dispatch table holds 73 operations, and its
 - `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
   enter a nested category of [the fallback line](#the-fallback-line), and so
   does `session-set` when it runs one of them.
-- `session-set`, `session-get`, `session-vars` and `session-clear` run only
-  through `Session::execute`.
+- `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
+  `assumptions` and `series-coeff` run only through `Session::execute`.
 
 User functions and the interactive REPL are not implemented yet, and sessions
 only in part; [current deviations](#current-deviations) states what the code
@@ -448,8 +449,9 @@ re-exports.
   `kalyx::real_roots::FieldElement`, `Answer::Precision` of a
   `kalyx::numerical::Precision`, `Answer::RealBall` of a `RealBallAnswer`,
   `Answer::ComplexBall` of a `ComplexBallAnswer`, `Answer::RoundedReal` of
-  a `kalyx::numerical::RoundedReal`, and `Answer::List` of a
-  `kalyx::value::Value` of the kind `list`.
+  a `kalyx::numerical::RoundedReal`, `Answer::List` of a
+  `kalyx::value::Value` of the kind `list`, and `Answer::AssumptionScope` of a
+  `kalyx::assumptions::Assumptions`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
   `complex-equal`, and `contains`),
@@ -778,7 +780,7 @@ contract of its component, its signature, which gives its roles and so its
 number of operands, the `Answer` that it returns and the version
 in which it first appears. What the operation reads, its steps, its result
 and the order of its errors are stated in the contract that the row links,
-and the test `the_dispatch_table_holds_all_seventy_three_operations` in
+and the test `the_dispatch_table_holds_all_seventy_six_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -797,13 +799,13 @@ message of an unknown operation are those of the table.
 | `roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
 | `count-roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles `lower` and `upper`, optional (defaulting to unbounded), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::RootCount` | `v0.2.0` |
 | `refine` | [real root isolation](../real-roots/contract.md#command-interface) | role `width`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
-| `fexpr` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
+| `fexpr` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
 | `simplify` | [function values](../functions/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
 | `factor` | [rational univariate algebra](../algebra/contract.md#alg-r08) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Factorization` | `v0.2.0` |
 | `apart` | [rational univariate algebra](../algebra/contract.md#alg-r10) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::PartialFractions` | `v0.2.0` |
-| `f-refine` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
-| `ask` | [function values](../functions/contract.md#command-interface) | role `property`, required, read as a `Property` keyword; role `scope`, optional (defaulting to the empty scope), read with `scope_input`; `input`, required, read with `input` | `Answer::Query` | `v0.2.0` |
-| `f-ask` | [function values](../functions/contract.md#command-interface) | role `property`, required, read as a `Property` keyword; role `scope`, optional (defaulting to the empty scope), read with `scope_input`; `input`, required, read with `input` | `Answer::Query` | `v0.2.0` |
+| `f-refine` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
+| `ask` | [function values](../functions/contract.md#command-interface) | role `property`, required, read as a `Property` keyword; role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::Query` | `v0.2.0` |
+| `f-ask` | [function values](../functions/contract.md#command-interface) | role `property`, required, read as a `Property` keyword; role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::Query` | `v0.2.0` |
 | `poly-ring` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` (comma-separated symbol names) and `monomial_order` (`lex`, `grlex`, or `grevlex`), required; `input` and `variable` ignored | `Answer::MultivariateRing` | `v0.2.0` |
 | `mpoly` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; `input`, required, read with `input` | `Answer::MultivariatePolynomial` | `v0.2.0` |
 | `mdiv` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; role `divisor`, repeatable, read with `input`; `input`, required, read with `input` | `Answer::MultivariateDivision` | `v0.2.0` |
@@ -812,16 +814,16 @@ message of an unknown operation are those of the table.
 | `mp-at` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; role `value`, repeatable, read with `input`; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
 | `msubs` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; role `binding`, repeatable (`name = expr`); `input`, required, read with `input` | `Answer::MultivariatePolynomial` | `v0.2.0` |
 | `mdiff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles `variables` and `monomial_order`, required; `input`, required, read with `input`; the typed field `variable` | `Answer::MultivariatePolynomial` | `v0.2.0` |
-| `f-diff` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; role `order`, optional (defaulting to `1`), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::FunctionValue` | `v0.2.0` |
+| `f-diff` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; role `order`, optional (defaulting to `1`), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::FunctionValue` | `v0.2.0` |
 | `rat-diff` | [rational polynomial algebra](../algebra/contract.md#command-entry-operations) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::RationalFunction` | `v0.2.0` |
-| `f-series` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; role `center`, required, read with `input`; role `order`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Series` | `v0.2.0` |
+| `f-series` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; role `center`, required, read with `input`; role `order`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Series` | `v0.2.0` |
 | `alg` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::RealAlgebraic` | `v0.2.0` |
 | `alg-root` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `index`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::RealAlgebraic` | `v0.2.0` |
 | `radical` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `degree`, required, read with `input`; `input`, required, read with `input` | `Answer::RealAlgebraic` | `v0.2.0` |
 | `alg-compare` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `right`, required, read with `input`; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
 | `minpoly` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
 | `alg-at` | [real root isolation and real algebraic numbers](../real-roots/contract.md#command-interface) | role `point`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::RealAlgebraic` | `v0.2.0` |
-| `f-subs` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope), read with `scope_input`; role `binding`, repeatable (`0+`, `name = expr`); `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
+| `f-subs` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; role `binding`, repeatable (`0+`, `name = expr`); `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
 | `subs` | [function values](../functions/contract.md#command-interface) | role `binding`, required repeatable (`>= 1`, `name = expr`); `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
 | `at` | [function values](../functions/contract.md#command-interface) | role `point`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Term` | `v0.2.0` |
 | `complex` | [real root isolation and algebraic numbers](../real-roots/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::ComplexAlgebraic` | `v0.2.0` |
@@ -852,11 +854,14 @@ message of an unknown operation are those of the table.
 | `precision` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); optional paired roles `abs_tolerance` and `rel_tolerance` (read with `input`), `initial_guard_bits` and `max_guard_bits`, and `max_iterations` (arities 2, 4, 6, 7); `input`, required (`bits`) | `Answer::Precision` | `v0.3.0` |
 | `ball` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | roles `real_lower` and `real_upper`, required, read with `input`; optional paired roles `imag_lower` and `imag_upper`, read with `input` (arities 3, 5); `input`, required (`bits`) | `Answer::RealBall` or `Answer::ComplexBall` | `v0.3.0` |
 | `round` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `bits`, required; role `rounding`, required (`nearest`, `down`, `up`, `zero`, or `away`); `input`, required, read with `input` (arity 3) | `Answer::RoundedReal` | `v0.3.0` |
-| `approx` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `precision`, required (`bits` or `precision` display grammar); role `scope`, required (`-` or `scope_input`); role `binding`, repeatable (`NAME = EXPR` or ball literal); `input`, required, read with `input` (arity >= 3) | `Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State` | `v0.3.0` |
-| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session; the roles of that operation; `input`, required, read as that operation reads it, and ignored when that operation does not read it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | the result of the operation that it runs, an `Answer` or `Settled::State` | `v0.3.0` |
+| `approx` | [numerical kernel and evaluation framework](../numerical/contract.md#command-interface) | role `precision`, required (`bits` or `precision` display grammar); role `scope`, required (`-` or `scope_input`, in a session merged with the assumptions of the session); role `binding`, repeatable (`NAME = EXPR` or ball literal); `input`, required, read with `input` (arity >= 3) | `Answer::RealBall`, `Answer::ComplexBall`, or `Settled::State` | `v0.3.0` |
+| `session-set` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; role `operation`, required, the name of an operation that needs no session, or of one that needs a session, commits nothing and has no role `name` or `operation`; the roles of that operation; `input`, required, read as that operation reads it, and ignored when that operation does not read it; the typed field `variable`, for an operation that reads it; `session only`, `mutating` | the result of the operation that it runs, an `Answer` or `Settled::State` | `v0.3.0` |
 | `session-get` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, required, a symbol name; `session only` | the `Answer` of the bound value | `v0.3.0` |
 | `session-vars` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | roles of the table: none; `session only` | `Answer::List` | `v0.3.0` |
 | `session-clear` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `name`, optional, a symbol name; `session only`, `mutating` | `Answer::Term` | `v0.3.0` |
+| `assume` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `mode`, optional (`merge` or `replace`, defaulting to `merge`); `input`, required, read with `scope_input`, or `-` for no facts, or the name of a bound scope; `session only`, `mutating` | `Answer::AssumptionScope` | `v0.3.0` |
+| `assumptions` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `scope`, repeatable (`0+`), read with `scope_input`, or `-` for no facts, or the name of a bound scope; `session only` | `Answer::AssumptionScope` | `v0.3.0` |
+| `series-coeff` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `power`, required, read with `input`; `input`, required, the name of a bound series; `session only` | `Answer::FunctionValue` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -900,8 +905,8 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::Series`, `Answer::RealAlgebraic`, `Answer::ComplexAlgebraic`,
 `Answer::ComplexRoots`, `Answer::RealSet`, `Answer::RealRelation`,
 `Answer::NumberField`, `Answer::FieldElement`, `Answer::Precision`,
-`Answer::RealBall`, `Answer::ComplexBall`, `Answer::RoundedReal` or
-`Answer::List`;
+`Answer::RealBall`, `Answer::ComplexBall`, `Answer::RoundedReal`,
+`Answer::List` or `Answer::AssumptionScope`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,
@@ -1265,9 +1270,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 771$, the message of an unknown operation; $d = 1$;
+   $M = 806$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1062$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1097$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -1754,11 +1759,13 @@ baseline after every run.
   the role `scope` and the text `x: real`, a role that `eval` does not read, so
   that the request fails with `Unsupported` with the entry frame of the index 1
   and publishes an `error-at` line. It also builds cases of the number fields,
-  the numerical operations, the numerical kernel and the value model, and three
+  the numerical operations, the numerical kernel and the value model, and five
   sequences of requests, each run in a new session with a context for every
   request: one that assigns, replaces and reads values, lists their names,
   exceeds a limit and clears them, one whose `committed` line does not fit its
-  limits, and one whose first commit does not. It then tests its own measurement
+  limits, one whose first commit does not, one that adds to and replaces the
+  assumptions of the session and reads them, and one whose change of the
+  assumptions does not fit its limits. It then tests its own measurement
   and allocates the room in which it records the runs, and the live bytes after
   that are the baseline. Each case then runs 100 times. A run of a case with one
   request creates a context with the limits of the case, executes the request,
@@ -1909,7 +1916,7 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_seventy_three_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_seventy_six_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
   operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and
@@ -1921,13 +1928,20 @@ with `Unsupported` before any work.
   `command_entry_negative_examples_for_all_six_real_algebraic_commands`,
   `all_11_complex_commands_have_positive_and_negative_cases`, and
   `all_eleven_real_set_commands_positive_and_negative_cases` in
-  `tests/command.rs`; and, for the four session operations, in
+  `tests/command.rs`; and, for the seven session operations, in
   `src/session/tests.rs` `typed_values_are_stored_at_their_own_cost`,
-  `session_set_wraps_no_session_operation`, `session_get_reads_one_binding`,
-  `session_get_refuses_an_unbound_name`,
+  `session_set_wraps_no_operation_that_commits_or_shares_its_roles`,
+  `session_set_stores_the_value_of_a_read_only_session_operation`,
+  `session_get_reads_one_binding`, `session_get_refuses_an_unbound_name`,
   `session_vars_lists_names_in_byte_order`, `session_vars_reads_no_role`,
-  `session_clear_removes_one_binding` and
-  `session_clear_refuses_an_invalid_name`.
+  `session_clear_removes_one_binding`,
+  `session_clear_refuses_an_invalid_name`,
+  `assume_merges_replaces_and_clears`,
+  `the_errors_of_assume_have_their_frames_and_spans`,
+  `assumptions_gives_the_session_or_the_written_scopes`,
+  `the_errors_of_assumptions_name_their_entry`,
+  `a_coefficient_is_that_of_a_power_below_the_order` and
+  `the_input_of_series_coeff_is_one_name`.
 
 ### CMD-R05
 
@@ -2232,8 +2246,12 @@ $d$ nested frames.
   operations, 1,000 seeded random number-field requests across
   `number-field`, `field-element`, and `field-value` on a 2 MiB stack, and, in
   `random_sessions_do_not_panic` of `src/session/tests.rs`, 256 sessions of 40
-  requests each from fixed seeds, with the four session operations, in which
-  `session-set` enters every nested category; each error
+  requests each from fixed seeds, with `session-set`, `session-get`,
+  `session-vars` and `session-clear`, in which `session-set` enters every
+  nested category, and, in
+  `seeded_10240_requests_follow_a_model_of_the_assumptions` of
+  `tests/session.rs`, 256 sessions of 40 requests each with session-scoped
+  assumptions; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
   a failing request is reported with its index and the seed, and a panic in one
   of the random sessions with the index and the seed of that session.
@@ -2379,18 +2397,13 @@ yet, the first of them only in part:
 - **Sessions.** `kalyx::session::Session` has all its methods, and steps 2b and
   9 of [the request and its order](#the-request-and-its-order),
   `committed_context_version()` and the `committed` line are implemented, for
-  bindings of every kind of value that an operation without a session returns.
-  Two things are missing:
-  - `assume`, `assumptions`, `fn`, `call` and `series-coeff`, five of the
-    nine session-only operations of
-    [the dispatch table](#the-dispatch-table). A
-    request that names one, through either entry, fails at step 2 as every
-    unknown operation does, with `Fault(Unsupported)` and, through `execute`,
-    the message that lists the operations of the table instead of the fixed
-    text of step 2.
-  - Session-scoped assumptions. A session holds none, so only its bindings
-    count against `max_nodes` and `max_storage_bytes` and are checked in
-    step 9.
+  bindings of every kind of value that an operation returns and for the
+  session-scoped assumptions. Two of the nine session-only operations of
+  [the dispatch table](#the-dispatch-table), `fn` and `call`, are missing. A
+  request that names one, through either entry, fails at step 2 as every
+  unknown operation does, with `Fault(Unsupported)` and, through `execute`,
+  the message that lists the operations of the table instead of the fixed
+  text of step 2.
 - **User functions.** [The fallback line](#the-fallback-line) and
   [Table 2](#table-2-the-limits-and-who-enforces-them) state how their calls
   use `max_frames`. No operation defines or calls one.

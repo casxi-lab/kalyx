@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::assumptions::Assumptions;
 use crate::context::{CancelFlag, CancelProbe, Clock};
 use crate::session::Session;
 use crate::term::{Term, TermKind};
@@ -95,7 +96,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_seventy_three_operations() {
+fn the_dispatch_table_holds_all_seventy_six_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -172,6 +173,9 @@ fn the_dispatch_table_holds_all_seventy_three_operations() {
             ("session-get", CommandOperation::SessionGet),
             ("session-vars", CommandOperation::SessionVars),
             ("session-clear", CommandOperation::SessionClear),
+            ("assume", CommandOperation::Assume),
+            ("assumptions", CommandOperation::Assumptions),
+            ("series-coeff", CommandOperation::SeriesCoeff),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -202,7 +206,9 @@ fn the_dispatch_table_holds_all_seventy_three_operations() {
             "squarefree" => "`Answer::Squarefree`",
             "roots" | "refine" => "`Answer::Roots`",
             "count-roots" => "`Answer::RootCount`",
-            "fexpr" | "f-refine" | "f-diff" | "f-subs" => "`Answer::FunctionValue`",
+            "fexpr" | "f-refine" | "f-diff" | "f-subs" | "series-coeff" => {
+                "`Answer::FunctionValue`"
+            }
             "factor" => "`Answer::Factorization`",
             "apart" => "`Answer::PartialFractions`",
             "rat-diff" => "`Answer::RationalFunction`",
@@ -231,6 +237,7 @@ fn the_dispatch_table_holds_all_seventy_three_operations() {
             }
             "session-get" => "the `Answer` of the bound value",
             "session-vars" => "`Answer::List`",
+            "assume" | "assumptions" => "`Answer::AssumptionScope`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 {
@@ -349,6 +356,9 @@ session-set | v0.3.0 | variable input | name required symbol, operation required
 session-get | v0.3.0 | - | name required symbol
 session-vars | v0.3.0 | - | -
 session-clear | v0.3.0 | - | name optional symbol
+assume | v0.3.0 | input | mode optional assume_mode
+assumptions | v0.3.0 | - | scope repeatable scope_input
+series-coeff | v0.3.0 | input | power required input
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
@@ -427,11 +437,17 @@ fn the_metadata_matches_the_dispatch_table() {
         assert!(summaries.insert(summary), "{name}: {summary}");
         let needs_session = matches!(
             name,
-            "session-set" | "session-get" | "session-vars" | "session-clear"
+            "session-set"
+                | "session-get"
+                | "session-vars"
+                | "session-clear"
+                | "assume"
+                | "assumptions"
+                | "series-coeff"
         );
         assert_eq!(meta.requires_session(), needs_session, "{name}");
         assert_eq!(text.contains("`session only`"), needs_session, "{name}");
-        let mutates = matches!(name, "session-set" | "session-clear");
+        let mutates = matches!(name, "session-set" | "session-clear" | "assume");
         assert_eq!(text.contains("`mutating`"), mutates, "{name}");
         // `session-set` takes the roles of the operation that it runs beside
         // its own, so no other operation has a role of these names.
@@ -442,7 +458,7 @@ fn the_metadata_matches_the_dispatch_table() {
             );
         }
     }
-    for name in ["assume", "fn", "assumptions", "call", "series-coeff"] {
+    for name in ["fn", "call"] {
         assert!(CONTRACT.contains(&format!("`{name}`")), "{name}");
         assert!(operation(name).is_none(), "{name}");
     }
@@ -1325,6 +1341,34 @@ fn a_cancellation_at_any_charge_point_writes_a_whole_line_or_nothing() {
     }
 }
 
+// No stateless request returns a scope, so its lines are written from outcomes.
+// The text has no braces, `-` stands for a scope without facts, and the
+// condition and the assumptions of the line stay `-`.
+#[test]
+fn the_lines_of_an_assumption_scope_hold_its_facts_or_a_hyphen() {
+    let c = &mut context(Limits::new());
+    let facts = crate::syntax::parse_scope("y: !real, x: positive & !integer", c).unwrap();
+    for (scope, text) in [
+        (facts, "x: positive, x: !integer, y: !real"),
+        (Assumptions::new(), "-"),
+    ] {
+        let mut answered = outcome(Ok(Settled::Value(Answer::AssumptionScope(scope))));
+        let fields = format!("assumption-scope\t{text}\t-\t-\n");
+        assert_eq!(line(&answered).0, format!("answer\t1\t2\t3\t{fields}"));
+        answered.committed_context_version = Some(3);
+        let (committed, length) = line(&answered);
+        assert_eq!(committed, format!("committed\t1\t2\t3\t3\t{fields}"));
+
+        assert_whole_line_or_nothing(&|c| serialize(&answered, c));
+        let short = &mut context(Limits::new().with_max_output_bytes(length - 1));
+        let error = serialize(&answered, short).unwrap_err();
+        assert_eq!(
+            error.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The representative lines of the serialization
 
@@ -1519,7 +1563,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 771;
+const M: u64 = 806;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -2059,10 +2103,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_062);
+    assert_eq!(B, 1_097);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1062$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1097$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2203,6 +2247,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::ComplexBall(_) => "ComplexBall",
         Answer::RoundedReal(_) => "RoundedReal",
         Answer::List(_) => "List",
+        Answer::AssumptionScope(_) => "AssumptionScope",
     }
 }
 
@@ -2238,6 +2283,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::ComplexBall(_) => "complex-ball",
         Answer::RoundedReal(_) => "rounded-real",
         Answer::List(_) => "list",
+        Answer::AssumptionScope(_) => "assumption-scope",
     }
 }
 
@@ -2622,6 +2668,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         complex_ball_answer,
         rounded_real_answer,
         list_answer,
+        Answer::AssumptionScope(Assumptions::new()),
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2654,7 +2701,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 8] = [
+    const VALUE_MODEL_KINDS: [&str; 9] = [
         "text",
         "list",
         "tuple",
@@ -2663,8 +2710,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "iterator",
         "binary64",
         "polynomial",
+        "assumption-scope",
     ];
-    // A list is an answer too, and its row stands with the collection kinds.
+    // A list and a scope are answers too, and their rows stand with the kinds
+    // of release 0.3.
     let mut expected: Vec<&str> = answers
         .iter()
         .map(answer_kind)
@@ -2837,6 +2886,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a value-model erased polynomial, `ErasedPolynomial`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`assumption-scope`" => (
+                "the answer `Answer::AssumptionScope`".to_owned(),
+                "the input grammar reads it back",
+            ),
             "`call`" => (
                 "a shape in a term, `TermKind::Call` (`CallClass::Registered`)".to_owned(),
                 "the input grammar reads it back",
@@ -2877,7 +2930,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_seventy_three_operations();
+    the_dispatch_table_holds_all_seventy_six_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2930,8 +2983,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 49 value kinds, all 73 registered operations, updated
-// fallback-line bounds (M = 771, B = 1,062 <= 65,536), and public API lists.
+// Checks the 50 value kinds, all 76 registered operations, updated
+// fallback-line bounds (M = 806, B = 1,097 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2939,13 +2992,13 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 49);
-    assert_eq!(OPERATIONS.len(), 73);
-    assert_eq!((M, B), (771, 1_062));
+    assert_eq!(rows.len(), 50);
+    assert_eq!(OPERATIONS.len(), 76);
+    assert_eq!((M, B), (806, 1_097));
 }
 
-// Verifies the 73-operation dispatch table, 49 value kinds, fallback-line
-// bounds (M = 771, B = 1,062 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 76-operation dispatch table, 50 value kinds, fallback-line
+// bounds (M = 806, B = 1,097 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]

@@ -721,14 +721,28 @@ belong to this component. `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`,
 `Request::variable` as its expansion variable, and `at` reads
 `Request::variable` as its rational-function variable; for all ten, a missing
 or whitespace-only `input` fails with `Fault(Syntax)` at the end of `input`
-with no fallback. Scope operands take literal `scope_input` syntax only;
-session scope names are not supported in this release.
+with no fallback.
+
+The role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`
+and `f-subs` is optional and read with `scope_input`; in a session it may also
+be the [name of a bound scope](../session/contract.md#bound-names-in-operands),
+which takes the place of `parse_scope` in the steps below. In a session that has
+assumptions, the scope that these operations compute under, `scope` in the steps
+below, is the merge of the assumptions of the session with what the request
+writes, as [session-scoped
+assumptions](../session/contract.md#session-scoped-assumptions) states. The
+merge is the start of step 8, after every operand is read. The errors in the
+text of a `scope` have a byte span into it; those that the session brings,
+`UnknownSymbol` for a name without a binding, `Unsupported` for a value of
+another kind and `ContradictoryAssumptions` for facts that contradict the
+session, have the same entry frame and no span.
 
 ### `fexpr`
 
 - **Signature.** `input` (required, read with `input`); optional non-repeatable
   table role `scope` (read with `scope_input`, defaulting to the empty
-  `Assumptions` scope). Does not read `variable`.
+  `Assumptions` scope, and in a session to its assumptions). Does not read
+  `variable`.
 - **Steps.** After command-entry steps 1–4:
   1. When the operand table is non-empty, step 6 checks the total bytes of
      `input` and `scope` against `max_input_bytes` (no span, no frame).
@@ -742,11 +756,12 @@ session scope names are not supported in this release.
      `scope`.
 - **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
   as an eight-field `answer` line with `KIND = function-value`.
-- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
-  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
-  `DeadlineExceeded`, and `Internal`. Errors in `input` carry the entry frame
-  `("fexpr", 0)`; errors in `scope` carry `("fexpr", entry.index)` with a byte
-  span into the `scope` operand.
+- **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
+  `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
+  `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,
+  and `Internal`. Errors in `input` carry the entry frame
+  `("fexpr", 0)`; errors in `scope` carry `("fexpr", entry.index)`, and those of
+  its text a byte span into the operand.
 
 ### `simplify`
 
@@ -766,30 +781,32 @@ session scope names are not supported in this release.
 
 - **Signature.** `input` (required, read with `input`); optional non-repeatable
   table role `scope` (read with `scope_input`, defaulting to the empty
-  `Assumptions` scope). Does not read `variable`.
+  `Assumptions` scope, and in a session to its assumptions). Does not read
+  `variable`.
 - **Steps.** After command-entry steps 1–4:
   1. When the operand table is non-empty, step 6 checks the total bytes of
      `input` and `scope` against `max_input_bytes` (no span, no frame).
   2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`, then
-     reads optional literal `scope` (operand `entry.index`) with `parse_scope`.
+     reads optional `scope` (operand `entry.index`) with `parse_scope`.
   3. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`, then
      applies scoped local normalization via
      `FunctionValue::refine(&Assumptions::new(), context)`.
 - **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
   as an eight-field `answer` line with `KIND = function-value`.
-- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
-  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
-  `DeadlineExceeded`, and `Internal`. Errors in `input` carry `("f-refine", 0)`;
-  errors in `scope` carry `("f-refine", entry.index)` with a byte span into the
-  `scope` operand.
+- **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
+  `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
+  `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,
+  and `Internal`. Errors in `input` carry `("f-refine", 0)`;
+  errors in `scope` carry `("f-refine", entry.index)`, and those of its text a
+  byte span into the operand.
 
 ### `ask`
 
 - **Signature.** `input` (required, read with `input`); required non-repeatable
   table role `property` (ASCII-whitespace-trimmed lowercase keyword parsed via
   `Property::from_str`); optional non-repeatable table role `scope` (read with
-  `scope_input`, defaulting to the empty `Assumptions` scope). Does not read
-  `variable`.
+  `scope_input`, defaulting to the empty `Assumptions` scope, and in a session
+  to its assumptions). Does not read `variable`.
 - **Steps.** After command-entry steps 1–4:
   1. Step 6 checks the total bytes of `input`, `property`, and optional `scope`
      against `max_input_bytes` (no span, no frame).
@@ -797,29 +814,30 @@ session scope names are not supported in this release.
      charges `entry.text.len() + 1` work units and parses `property` (operand
      `entry.index`) via `Property::from_str` (invalid keywords fail with
      `Fault(Syntax)` carrying the trimmed byte span and frame
-     `("ask", entry.index)`), and parses optional literal `scope` (operand
+     `("ask", entry.index)`), and parses optional `scope` (operand
      `entry.index`) via `parse_scope`.
   3. Step 8 calls `scope.query(&term, property, context)` and constructs
      `QueryAnswer` with `(truth, evidence, None, scope)`.
 - **Result.** `Settled::Value(Answer::Query(QueryAnswer))`, written as an
   eight-field `answer` line with `KIND = query` and `CONDITION = -`.
-- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
-  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
-  `DeadlineExceeded`, and `Internal`.
+- **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
+  `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
+  `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,
+  and `Internal`.
 
 ### `f-ask`
 
 - **Signature.** `input` (required, read with `input`); required non-repeatable
   table role `property` (ASCII-whitespace-trimmed lowercase keyword parsed via
   `Property::from_str`); optional non-repeatable table role `scope` (read with
-  `scope_input`, defaulting to the empty `Assumptions` scope). Does not read
-  `variable`.
+  `scope_input`, defaulting to the empty `Assumptions` scope, and in a session
+  to its assumptions). Does not read `variable`.
 - **Steps.** After command-entry steps 1–4:
   1. Step 6 checks the total bytes of `input`, `property`, and optional `scope`
      against `max_input_bytes` (no span, no frame).
   2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`,
      charges `entry.text.len() + 1` work units and parses `property` (operand
-     `entry.index`) via `Property::from_str`, and parses optional literal
+     `entry.index`) via `Property::from_str`, and parses optional
      `scope` (operand `entry.index`) via `parse_scope`.
   3. Step 8 builds `FunctionValue` from the parsed syntax tree and `scope`
      (accumulating domain conditions and removing negative-exponent witnesses,
@@ -830,16 +848,18 @@ session scope names are not supported in this release.
 - **Result.** `Settled::Value(Answer::Query(QueryAnswer))`, written as an
   eight-field `answer` line with `KIND = query` and
   `CONDITION = fv.condition()`.
-- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
-  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
-  `DeadlineExceeded`, and `Internal`.
+- **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
+  `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
+  `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,
+  and `Internal`.
 
 ### `f-diff`
 
 - **Signature.** `input` (required, read with `input`); optional non-repeatable
   table role `scope` (read with `scope_input`, defaulting to the empty
-  `Assumptions` scope); optional non-repeatable table role `order` (read with
-  `input`, defaulting to `1`); typed field `variable`.
+  `Assumptions` scope, and in a session to its assumptions); optional
+  non-repeatable table role `order` (read with `input`, defaulting to `1`);
+  typed field `variable`.
 - **Steps.** After command-entry steps 1–4:
   1. Step 5 validates `Request::variable` as a non-reserved symbol identifier
      (`Fault(Syntax)` for invalid names, `Fault(Unsupported)` for `pi`, `i`, or
@@ -850,7 +870,7 @@ session scope names are not supported in this release.
      `input` and all table operands against `max_input_bytes` (no span, no
      frame).
   3. Step 7 reads operands in signature order: `input` (operand 0) into a
-     syntax tree with `read_tree`, optional literal `scope` (operand
+     syntax tree with `read_tree`, optional `scope` (operand
      `entry.index`) with `parse_scope`, and optional `order` (operand
      `entry.index`) with `parse` (zero charge when omitted). When `order` is
      present, the canonical `Term` must be a nonnegative exact integer: any
@@ -865,10 +885,10 @@ session scope names are not supported in this release.
      (operand 0) without invoking `FunctionValue::refine` auto-refinement.
 - **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
   as an eight-field `answer` line with `KIND = function-value`.
-- **Errors.** `Syntax`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
-  `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`,
-  `DeadlineExceeded`, and `Internal`. Errors in `input`, building, or
-  differentiation carry `("f-diff", 0)`; errors in `scope` or `order` carry
+- **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`, `NonIntegerExponent`,
+  `Unsupported`, `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`,
+  `Cancelled`, `DeadlineExceeded`, and `Internal`. Errors in `input`, building,
+  or differentiation carry `("f-diff", 0)`; errors in `scope` or `order` carry
   `("f-diff", entry.index)`.
 - **Conventions.** As stated in `FEX-R11`, `execute("f-diff")` does not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
@@ -880,9 +900,9 @@ session scope names are not supported in this release.
 
 - **Signature.** `input` (required, read with `input`); optional non-repeatable
   table role `scope` (read with `scope_input`, defaulting to the empty
-  `Assumptions` scope); required non-repeatable table role `center` (read with
-  `input`); required non-repeatable table role `order` (read with `input`);
-  typed field `variable`.
+  `Assumptions` scope, and in a session to its assumptions); required
+  non-repeatable table role `center` (read with `input`); required
+  non-repeatable table role `order` (read with `input`); typed field `variable`.
 - **Steps.** After command-entry steps 1–4:
   1. Step 5 validates `Request::variable` as a non-reserved symbol identifier
      (`Fault(Syntax)` for invalid names, `Fault(Unsupported)` for `pi`, `i`, or
@@ -892,7 +912,7 @@ session scope names are not supported in this release.
   2. Step 6 checks the total bytes of `input` and all table operands against
      `max_input_bytes` (no span, no frame).
   3. Step 7 reads operands in signature order: `input` (operand 0) into a
-     syntax tree with `read_tree`, optional literal `scope` (operand
+     syntax tree with `read_tree`, optional `scope` (operand
      `entry.index`) with `parse_scope`, required `center` (operand
      `entry.index`) with `parse` (condition text fails with `Fault(Syntax)` at
      `entry.index`; any free symbol fails with `Fault(UnknownSymbol)` without a
@@ -927,15 +947,16 @@ session scope names are not supported in this release.
 
 - **Signature.** `input` (required, read with `input`); optional non-repeatable
   table role `scope` (read with `scope_input`, defaulting to the empty
-  `Assumptions` scope); repeatable table role `binding` (`0+` entries of the
-  form `name = expr`, parsed by the shared command binding parser in
-  `src/command/bindings.rs`). Does not read `variable`.
+  `Assumptions` scope, and in a session to its assumptions); repeatable table
+  role `binding` (`0+` entries of the form `name = expr`, parsed by the shared
+  command binding parser in `src/command/bindings.rs`). Does not read
+  `variable`.
 - **Steps.** After command-entry steps 1–4:
   1. When the operand table is non-empty, step 6 checks the total bytes of
      `input` and all table operands against `max_input_bytes` (no span, no
      frame).
   2. Step 7 reads `input` (operand 0) into a syntax tree with `read_tree`,
-     reads optional literal `scope` (operand `entry.index`) with `parse_scope`,
+     reads optional `scope` (operand `entry.index`) with `parse_scope`,
      and parses each `binding` entry left-to-right via the shared binding
      parser (`src/command/bindings.rs`): missing `=`, comparison operators
      (`!=`, `<=`, `>=`, `==`), empty or invalid identifier name, reserved name
@@ -952,9 +973,10 @@ session scope names are not supported in this release.
 - **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
   as an eight-field `answer` line with `KIND = function-value` (no new value
   kind).
-- **Errors.** `Syntax`, `InvalidBinding`, `ContradictoryAssumptions`,
-  `OutsideDomain`, `DivisionByZero`, `NonIntegerExponent`, `Unsupported`,
-  `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Internal`.
+- **Errors.** `Syntax`, `UnknownSymbol`, `InvalidBinding`,
+  `ContradictoryAssumptions`, `OutsideDomain`, `DivisionByZero`,
+  `NonIntegerExponent`, `Unsupported`, `ResourceLimit`, `Cancelled`,
+  `DeadlineExceeded`, and `Internal`.
 
 ### `subs`
 

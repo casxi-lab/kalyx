@@ -338,6 +338,25 @@ pub(super) fn write_optional_condition(
     }
 }
 
+/// The payload of a scope that is a value of its own: the count and the entries.
+/// Compares the length of each name with its limit first, in the order of the
+/// wire, and leaves the count to the nodes of the value.
+///
+/// # Errors
+///
+/// `ResourceLimit` for a name, and the request failures of the charges.
+pub(super) fn write_scope(entries: &[(String, u8)], context: &mut Context) -> Result<Vec<u8>> {
+    let mut index = 0;
+    while index < entries.len() {
+        context.check(LimitField::InputBytes, entries[index].0.len() as u64)?;
+        index += 1;
+    }
+    let mut writer = Writer::scratch();
+    writer.size(entries.len() as u64, context)?;
+    write_scope_entries(entries, &mut writer, context)?;
+    Ok(writer.into_bytes())
+}
+
 /// Writes each entry of a scope, its name and its mask, for one unit each.
 fn write_scope_entries(
     entries: &[(String, u8)],
@@ -544,9 +563,7 @@ impl PayloadReader<'_> {
             }
             PayloadField::Scope => {
                 let before = self.meter.cost();
-                let count = self.reader.count(self.meter.used_nodes(), context)?;
-                self.add(SCOPE_COST, context)?;
-                self.read_scope_entries(count, context)?;
+                self.fields.scope = read_scope(&mut self.meter, &mut self.reader, context)?;
                 self.scope_cost = self.meter.cost().saturating_sub(before);
                 Ok(())
             }
@@ -607,24 +624,6 @@ impl PayloadReader<'_> {
             PRESENT => Ok(true),
             _ => Err(invalid("unassigned code of an optional field")),
         }
-    }
-
-    /// Reads `count` entries of a scope: each a name, above the one before it,
-    /// and a mask, one of those that a scope can hold.
-    fn read_scope_entries(&mut self, count: usize, context: &Context) -> Result<()> {
-        while self.fields.scope.len() < count {
-            let name = read_name(&mut self.reader, context)?;
-            if let Some((previous, _)) = self.fields.scope.last() {
-                check_ascending_name(previous, &name)?;
-            }
-            let mask = self.reader.byte()?;
-            if Assumptions::mask_basis(mask).is_none() {
-                return Err(invalid("a class mask that no assumption scope holds"));
-            }
-            self.add(Storage::new(1, name.len() as u64 + 1), context)?;
-            self.fields.scope.push((name, mask));
-        }
-        Ok(())
     }
 
     /// Reads `count` coefficients of a series, each after its exponent;
@@ -755,6 +754,37 @@ pub(super) fn read_leaf(
     let part = read_part(shape, 0, reader, context)?;
     context.check(LimitField::Depth, part.levels())?;
     Ok(WireNode { part, start })
+}
+
+/// Reads a scope: the count, and then each entry, a name above the one before it
+/// and a mask, one of those that a scope can hold. Whether the cost is compared
+/// with the limits as it grows is up to `meter`.
+///
+/// # Errors
+///
+/// `Fault(InvalidEncoding)` for an entry that no scope has; and `ResourceLimit`
+/// for the count, a name or, when `meter` compares it, the cost.
+pub(super) fn read_scope(
+    meter: &mut CostMeter,
+    reader: &mut Reader<'_>,
+    context: &Context,
+) -> Result<Vec<(String, u8)>> {
+    let count = reader.count(meter.used_nodes(), context)?;
+    meter.add(SCOPE_COST, context)?;
+    let mut entries: Vec<(String, u8)> = Vec::new();
+    while entries.len() < count {
+        let name = read_name(reader, context)?;
+        if let Some((previous, _)) = entries.last() {
+            check_ascending_name(previous, &name)?;
+        }
+        let mask = reader.byte()?;
+        if Assumptions::mask_basis(mask).is_none() {
+            return Err(invalid("a class mask that no assumption scope holds"));
+        }
+        meter.add(Storage::new(1, name.len() as u64 + 1), context)?;
+        entries.push((name, mask));
+    }
+    Ok(entries)
 }
 
 // ---------------------------------------------------------------------------

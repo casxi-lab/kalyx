@@ -48,6 +48,7 @@ map	G01	light	ok	01 t48 n03FF [ t00 c00 ( t17 c00 n01FF n01FF ) | t01 c00 n01FF 
 iterator	G01	light	ok	01 t49 n01FF [ t00 ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) n01FF ]
 binary64	G01	light	ok	01 t4C 3FF8000000000000
 polynomial	G01	light	ok	01 t4E c00 n01FF 78 n02FF [ nFF c01 n03FF n01FF | n02FF c00 n01FF n01FF ]
+assumption-scope	G01	light	ok	01 t4F n02FF [ n01FF 78 c0A | n01FF 79 c0A ]
 polynomial-prime-field	G02	light	ok	01 t4E c01 n07FF n01FF 78 n02FF [ nFF n03FF | n01FF n01FF ]
 polynomial-number-field	G02	heavy	ok	01 t4E c02 n02FF n01FF [ nFF c01 n02FF n01FF ] c01 n01FF n01FF 78 n02FF [ nFF n01FF [ nFF c00 n02FF n01FF ] | n01FF n01FF [ n01FF c00 n01FF n01FF ] ]
 polynomial-integers	G02	light	ok	01 t4E c03 n01FF 78 n02FF [ nFF c01 n03FF | n02FF c00 n01FF ]
@@ -84,7 +85,6 @@ reserved-tag-c3	G09	malformed	Unsupported	01 tC3
 unassigned-tag-4a	G09	malformed	InvalidEncoding	01 t4A
 unassigned-tag-4b	G09	malformed	InvalidEncoding	01 t4B
 unassigned-tag-4d	G09	malformed	InvalidEncoding	01 t4D
-unassigned-tag-4f	G09	malformed	InvalidEncoding	01 t4F
 unassigned-tag-d0	G09	malformed	InvalidEncoding	01 tD0
 text-not-utf8	G10	malformed	InvalidEncoding	01 t44 n01FF C3
 text-length-one-more	G10	malformed	InvalidEncoding	01 t44 n02FF 61

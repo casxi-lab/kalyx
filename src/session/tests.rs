@@ -1,34 +1,38 @@
 //! Unit tests of the session environment: its entries, the check of the
 //! version, the order and the storage of a commit, the rules of the names,
-//! the replacement of bound names in operands, the values of every kind, what a
-//! read costs, and the failure of representative and random requests at every
-//! charge.
+//! the replacement of bound names in operands, the assumptions of a session and
+//! the operands that are one name, the values of every kind, what a read costs,
+//! and the failure of representative and random requests at every charge.
 //!
 //! They stand beside the module because they set the version of a session,
 //! count the bindings that a read looks at and read the storage pool.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::assumptions::Assumptions;
 use crate::command::{Answer, serialize};
 use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::value::{List, Text, Value, find_kind};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
-    MathState, Outcome, Request, Result, Settled, execute,
+    MathState, Outcome, Request, Result, Settled, Span, execute,
 };
 
 use super::Session;
 use super::bindings::visits;
 
 /// The operations that need a session.
-const SESSION_ONLY: [&str; 4] = [
+const SESSION_ONLY: [&str; 7] = [
     "session-set",
     "session-clear",
     "session-get",
     "session-vars",
+    "assume",
+    "assumptions",
+    "series-coeff",
 ];
 
 /// A name of 64 bytes, longer than the storage of a small value.
@@ -124,9 +128,12 @@ fn exceeded(error: &Error) -> (LimitField, Option<LimitScope>, LimitAmount) {
     (*field, exceeded.scope(), exceeded.amount())
 }
 
-/// What a session holds: its version and, for each name, the text and the
-/// storage of the value.
-fn state(session: &Session) -> (u64, Storage, Vec<(String, String, Storage)>) {
+/// The version of a session, its storage, the text and the storage of the
+/// value of each name, and its assumptions.
+type State = (u64, Storage, Vec<(String, String, Storage)>, Assumptions);
+
+/// What a session holds.
+fn state(session: &Session) -> State {
     let c = &mut fresh();
     let mut bindings = Vec::new();
     for name in session.list_names(session.version(), c).unwrap() {
@@ -134,7 +141,13 @@ fn state(session: &Session) -> (u64, Storage, Vec<(String, String, Storage)>) {
         let text = value.display(c).unwrap();
         bindings.push((name, text, value.storage()));
     }
-    (session.version(), session.bindings.total(), bindings)
+    let assumptions = session.bindings.assumptions().clone();
+    (
+        session.version(),
+        session.bindings.total(),
+        bindings,
+        assumptions,
+    )
 }
 
 /// The storage of the value that `name` has in `session`.
@@ -143,7 +156,8 @@ fn storage_of(session: &Session, name: &str) -> Storage {
 }
 
 /// Asserts that `session` binds `names` and no other, and that it counts the
-/// storage of their values and the bytes of the names, and nothing else.
+/// storage of their values, the bytes of the names and the storage of its
+/// assumptions if it has any, and nothing else.
 fn assert_total(session: &Session, names: &[&str]) {
     assert_eq!(session.len(), names.len());
     let mut total = Storage::ZERO;
@@ -151,6 +165,10 @@ fn assert_total(session: &Session, names: &[&str]) {
         total = total
             .saturating_add(storage_of(session, name))
             .saturating_add(Storage::new(0, name.len() as u64));
+    }
+    let assumptions = session.bindings.assumptions();
+    if !assumptions.is_empty() {
+        total = total.saturating_add(assumptions.storage());
     }
     assert_eq!(session.bindings.total(), total);
 }
@@ -832,9 +850,15 @@ fn session_set_needs_a_name_and_an_operation() {
 }
 
 #[test]
-fn session_set_wraps_no_session_operation() {
+fn session_set_wraps_no_operation_that_commits_or_shares_its_roles() {
     let mut session = Session::new();
-    for name in SESSION_ONLY.into_iter().chain(["solve"]) {
+    for name in [
+        "session-set",
+        "session-clear",
+        "session-get",
+        "assume",
+        "solve",
+    ] {
         let request = Request::new("session-set", "x", "1")
             .with_operand("name", "a")
             .with_operand("operation", name);
@@ -1747,10 +1771,1130 @@ fn nested_assignments_stop_at_max_depth() {
 }
 
 // ---------------------------------------------------------------------------
+// The assumptions
+
+/// The request whose value is the scope `x: real`.
+const REAL_X: RequestTexts = ("assumptions", "", &[("scope", "x: real")]);
+
+/// The request whose value is the series of the sine at 0, up to the order 5.
+const SINE: RequestTexts = ("f-series", "sin(x)", &[("center", "0"), ("order", "5")]);
+
+/// Adds the facts of `text` to the assumptions of `session`.
+fn assume(session: &mut Session, text: &str) {
+    let request = at(session, "assume", text);
+    let outcome = session.execute(&request, &mut fresh());
+    assert!(outcome.result().is_ok(), "{text}: {outcome:?}");
+    assert_eq!(outcome.committed_context_version(), Some(session.version()));
+}
+
+/// The assumptions of `session` as a scope is displayed.
+fn assumed(session: &Session) -> String {
+    let scope = session.bindings.assumptions();
+    scope.format_display(&mut fresh()).unwrap()
+}
+
+/// Binds `name` to the value of the request of `texts`, which succeeds.
+fn store(session: &mut Session, name: &str, texts: RequestTexts) {
+    let request = request(session, texts);
+    let outcome = session.define(name, &request, &mut fresh());
+    assert!(outcome.result().is_ok(), "{name}: {outcome:?}");
+}
+
+/// A session that binds `S` to the scope `x: real`, `T` to a series, `d` to a
+/// division and `t` to a term.
+fn with_stored_kinds() -> Session {
+    let mut session = Session::new();
+    store(&mut session, "S", REAL_X);
+    store(&mut session, "T", SINE);
+    store(&mut session, "d", ("divrem", "x^2", &[("divisor", "x")]));
+    store(&mut session, "t", ("simplify", "x + 1", &[]));
+    session
+}
+
+/// The line of the request of `texts` in `session`, without its kind and the
+/// versions.
+fn fields_in(session: &mut Session, texts: RequestTexts) -> String {
+    let request = request(session, texts);
+    after_versions(&run(session, &request))
+}
+
+/// The line of the request of `texts` outside a session, as [`fields_in`].
+fn fields_outside(texts: RequestTexts) -> String {
+    let request = request(&Session::new(), texts);
+    after_versions(&line(&execute(&request, &mut fresh())))
+}
+
+/// `line` of a value without its kind and the three versions.
+fn after_versions(line: &str) -> String {
+    let fields: Vec<&str> = line.split('\t').collect();
+    assert!(matches!(fields[0], "value" | "answer"), "{line}");
+    fields[4..].join("\t")
+}
+
+/// The error of the request of `texts` in `session`, which it leaves as it was.
+fn refused(session: &mut Session, texts: RequestTexts) -> Error {
+    let before = state(session);
+    let request = request(session, texts);
+    let c = &mut fresh();
+    let found = error(session.execute(&request, c));
+    assert_eq!(state(session), before, "{texts:?}");
+    assert_eq!(c.retained(), Storage::ZERO, "{texts:?}");
+    found
+}
+
+/// Asserts that `error` is the fault `kind` with a span in the text of the
+/// operand that its one frame names.
+fn assert_in_text(error: &Error, kind: FaultKind, frame: (&str, u64)) {
+    assert_eq!(error.kind(), ErrorKind::Fault(kind), "{error:?}");
+    assert!(error.span().is_some(), "{error:?}");
+    assert_eq!(frames(error), [frame], "{error:?}");
+}
+
+#[test]
+fn assume_merges_replaces_and_clears() {
+    const REPLACE: &[(&str, &str)] = &[("mode", "replace")];
+    for (held, input, operands, expected) in [
+        ("", "x: positive", &[][..], "x: positive"),
+        ("x: real", "y: integer", &[], "x: real, y: integer"),
+        ("x: real", "-", &[], "x: real"),
+        ("x: real", "x: real", &[], "x: real"),
+        ("x: real", "x: complex&!real", REPLACE, "x: !real"),
+        ("x: real", "-", REPLACE, "-"),
+        ("", "x: complex&!real", &[], "x: !real"),
+        ("", "-", &[], "-"),
+        // White space around the hyphen and the mode is skipped.
+        ("x: real", " -\t", &[("mode", " replace\n")], "-"),
+        (
+            "x: real",
+            "x: !zero",
+            &[("mode", "merge")],
+            "x: real, x: nonzero",
+        ),
+    ] {
+        let mut session = Session::new();
+        if !held.is_empty() {
+            assume(&mut session, held);
+        }
+        let version = session.version();
+        let request = request(&session, ("assume", input, operands));
+        let next = version + 1;
+        assert_eq!(
+            run(&mut session, &request),
+            format!("committed\t0\t{version}\t0\t{next}\tassumption-scope\t{expected}\t-\t-"),
+            "{input}"
+        );
+        assert_eq!(session.version(), next);
+        assert_eq!(assumed(&session), expected);
+        assert_total(&session, &[]);
+    }
+}
+
+#[test]
+fn assume_reads_a_stored_scope() {
+    let mut session = with_stored_kinds();
+    assume(&mut session, "y: integer");
+    assume(&mut session, "S");
+    assert_eq!(assumed(&session), "x: real, y: integer");
+    let replace = ("assume", " S ", &[("mode", "replace")][..]);
+    let request = request(&session, replace);
+    assert!(session.execute(&request, &mut fresh()).result().is_ok());
+    assert_eq!(assumed(&session), "x: real");
+    // The scope is copied, and its binding stays.
+    assert_total(&session, &["S", "T", "d", "t"]);
+
+    let found = refused(&mut session, ("assume", "n", &[]));
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("assume", 0)]);
+    let found = refused(&mut session, ("assume", "d", &[]));
+    assert_fault(&found, FaultKind::Unsupported, &[("assume", 0)]);
+}
+
+#[test]
+fn a_binding_and_an_assumption_of_one_name_are_apart() {
+    let mut session = Session::new();
+    bind(&mut session, "x", "eval", "2");
+    // The name in a fact is a symbol, also when a value is bound to it.
+    assume(&mut session, "x: negative");
+    assert_eq!(assumed(&session), "x: negative");
+    assert_eq!(value(&mut session, "eval", "x"), "2");
+    bind(&mut session, "x", "eval", "3");
+    assert_eq!(assumed(&session), "x: negative");
+    assert_total(&session, &["x"]);
+}
+
+#[test]
+fn the_errors_of_assume_have_their_frames_and_spans() {
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    // The text contradicts itself, or is no scope.
+    let found = refused(&mut session, ("assume", "y: real&!real", &[]));
+    assert_in_text(&found, FaultKind::ContradictoryAssumptions, ("assume", 0));
+    let found = refused(&mut session, ("assume", "x: prime", &[]));
+    assert_in_text(&found, FaultKind::Syntax, ("assume", 0));
+    // The text contradicts the session, which has no place in it.
+    let found = refused(&mut session, ("assume", "x: negative", &[]));
+    assert_fault(
+        &found,
+        FaultKind::ContradictoryAssumptions,
+        &[("assume", 0)],
+    );
+    // The mode comes after the input and before the merge.
+    for (input, mode, span) in [
+        ("x: real", "drop", (0, 4)),
+        ("x: negative", " drop ", (1, 5)),
+        ("-", "", (0, 0)),
+        ("-", "Replace", (0, 7)),
+    ] {
+        let found = refused(&mut session, ("assume", input, &[("mode", mode)]));
+        assert_in_text(&found, FaultKind::Syntax, ("assume", 1));
+        assert_eq!(found.span(), Span::new(span.0, span.1), "{mode:?}");
+    }
+    let found = refused(&mut session, ("assume", "x: prime", &[("mode", "drop")]));
+    assert_in_text(&found, FaultKind::Syntax, ("assume", 0));
+}
+
+// The parser checks the length of an input without an operand table. The two
+// inputs of `assume` that it does not read fail as those that it does.
+#[test]
+fn every_input_of_assume_is_checked_against_its_limit() {
+    let mut session = with_stored_kinds();
+    let before = state(&session);
+    for input in ["-", "S", " S ", "x: real", "n"] {
+        let bytes = input.len() as u64;
+        let limits = Limits::new().with_max_input_bytes(bytes - 1);
+        let request = at(&session, "assume", input);
+        let found = error(session.execute(&request, &mut context(limits)));
+        let amount = LimitAmount::Required(bytes);
+        assert_eq!(exceeded(&found), (LimitField::InputBytes, None, amount));
+        assert_eq!(found.span(), Span::new(0, input.len()));
+        assert_eq!(frames(&found), [("assume", 0)]);
+        // With a table the sum of the texts is checked before any is read.
+        let request = request.with_operand("mode", "");
+        let found = error(session.execute(&request, &mut context(limits)));
+        assert_eq!(exceeded(&found), (LimitField::InputBytes, None, amount));
+        assert_eq!((found.span(), frames(&found).len()), (None, 0));
+    }
+    assert_eq!(state(&session), before);
+}
+
+#[test]
+fn assume_of_another_version_is_stale() {
+    let mut session = Session::new();
+    assume(&mut session, "x: real");
+    let before = state(&session);
+    for version in [0, 2] {
+        let request = at(&session, "assume", "y: real").with_context_version(version);
+        let found = error(session.execute(&request, &mut fresh()));
+        assert_fault(&found, FaultKind::StaleEnvironment, &[]);
+        assert_eq!(state(&session), before);
+    }
+}
+
+// Step 8 holds the assumptions that the session gives up beside the new ones,
+// so no request reaches a storage failure at step 9; the commit is called here
+// by itself.
+#[test]
+fn assume_at_the_last_version_is_internal_before_storage() {
+    let mut session = Session::new();
+    assume(&mut session, "x: real");
+    let scope = crate::syntax::parse_scope("x: real, y: real", &mut fresh()).unwrap();
+    assert_eq!(scope.storage(), Storage::new(3, 12));
+    let commit = |session: &mut Session, limits: Limits| {
+        session.commit(super::Change::Assume(scope.clone()), &context(limits))
+    };
+    let tight = Limits::new().with_max_storage_bytes(11);
+    session.version = u64::MAX - 1;
+    let before = state(&session);
+    let found = commit(&mut session, tight).unwrap_err();
+    assert_eq!(
+        exceeded(&found),
+        (
+            LimitField::StorageBytes,
+            Some(LimitScope::Value),
+            LimitAmount::Required(12)
+        )
+    );
+    assert!(found.frames().is_empty());
+    assert_eq!(state(&session), before);
+
+    session.version = u64::MAX;
+    let before = state(&session);
+    let found = commit(&mut session, tight).unwrap_err();
+    assert_fault(&found, FaultKind::Internal, &[]);
+    let found = refused(&mut session, ("assume", "y: real", &[]));
+    assert_fault(&found, FaultKind::Internal, &[]);
+    assert_eq!(state(&session), before);
+
+    session.version = u64::MAX - 1;
+    assert_eq!(commit(&mut session, Limits::new()).unwrap(), u64::MAX);
+    assert_eq!(assumed(&session), "x: real, y: real");
+}
+
+#[test]
+fn assumptions_gives_the_session_or_the_written_scopes() {
+    for (held, scopes, expected) in [
+        ("-", &[][..], "-"),
+        ("x: real, y: integer", &[], "x: real, y: integer"),
+        // The scopes of the request stand alone.
+        ("y: real", &["x: positive"], "x: positive"),
+        ("y: real", &["S", "x: positive"], "x: positive"),
+        ("y: real", &["x: complex&!real"], "x: !real"),
+        ("y: real", &["-"], "-"),
+        (
+            "x: negative",
+            &["x: positive", " - ", "z: zero"],
+            "x: positive, z: zero",
+        ),
+    ] {
+        let mut session = with_stored_kinds();
+        assume(&mut session, held);
+        let before = state(&session);
+        // The input and the variable are not read.
+        let mut request = Request::new("assumptions", "2 +", "(").with_context_version(before.0);
+        for scope in scopes {
+            request = request.with_operand("scope", scope);
+        }
+        for _ in 0..2 {
+            let c = &mut fresh();
+            let outcome = session.execute(&request, c);
+            assert_eq!(outcome.committed_context_version(), None);
+            assert_eq!(c.retained(), Storage::ZERO);
+            assert_eq!(
+                line(&outcome),
+                format!(
+                    "answer\t0\t{}\t0\tassumption-scope\t{expected}\t-\t-",
+                    before.0
+                )
+            );
+            assert_eq!(state(&session), before);
+        }
+    }
+}
+
+#[test]
+fn the_errors_of_assumptions_name_their_entry() {
+    let mut session = with_stored_kinds();
+    let mut refused = |scopes: &[&str]| {
+        let operands: Vec<(&str, &str)> = scopes.iter().map(|text| ("scope", *text)).collect();
+        refused(&mut session, ("assumptions", "", &operands))
+    };
+    let found = refused(&["x: weird"]);
+    assert_in_text(&found, FaultKind::Syntax, ("assumptions", 1));
+    let contradictory = FaultKind::ContradictoryAssumptions;
+    let found = refused(&["x: real", "x: !real"]);
+    assert_fault(&found, contradictory, &[("assumptions", 2)]);
+    let found = refused(&["y: real", "S", "x: !real", "-"]);
+    assert_fault(&found, contradictory, &[("assumptions", 3)]);
+    let found = refused(&["n"]);
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("assumptions", 1)]);
+    let found = refused(&["S", "d"]);
+    assert_fault(&found, FaultKind::Unsupported, &[("assumptions", 2)]);
+    // Every scope is read before the first two are merged.
+    let found = refused(&["x: real", "x: !real", "n"]);
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("assumptions", 3)]);
+}
+
+#[test]
+fn session_set_stores_the_value_of_a_read_only_session_operation() {
+    let mut session = Session::new();
+    assume(&mut session, "y: real");
+    let request = Request::new("assumptions", "", "")
+        .with_operand("scope", "x: real")
+        .with_context_version(1);
+    let set = Request::new("session-set", "", "")
+        .with_operand("name", "S")
+        .with_operand("operation", "assumptions")
+        .with_operand("scope", "x: real")
+        .with_context_version(1);
+    let mut defined = copy_of(&session);
+    let expected = "committed\t0\t1\t0\t2\tassumption-scope\tx: real\t-\t-";
+    assert_eq!(run(&mut session, &set), expected);
+    assert_eq!(line(&defined.define("S", &request, &mut fresh())), expected);
+    assert_eq!(state(&defined), state(&session));
+    assert_eq!(
+        fields_in(&mut session, ("session-get", "", &[("name", "S")])),
+        "assumption-scope\tx: real\t-\t-"
+    );
+    // The errors have the frame of `session-set` at the entry of its table.
+    let found = error(
+        session.define(
+            "S",
+            &request
+                .clone()
+                .with_operand("scope", "n")
+                .with_context_version(2),
+            &mut fresh(),
+        ),
+    );
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("session-set", 4)]);
+
+    // The names are those before the commit.
+    let mut session = Session::new();
+    bind(&mut session, "a", "eval", "1");
+    store(&mut session, "v", ("session-vars", "", &[]));
+    assert_eq!(
+        fields_in(&mut session, ("session-get", "", &[("name", "v")])),
+        "list\tlist(\"a\")\t-\t-"
+    );
+    assert_total(&session, &["a", "v"]);
+    let operands = &[("name", "v"), ("operation", "session-get")];
+    let found = refused(&mut session, ("session-set", "", operands));
+    assert_fault(&found, FaultKind::Unsupported, &[("session-set", 2)]);
+}
+
+#[test]
+fn a_request_uses_the_assumptions_of_its_session() {
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    let found = fields_in(&mut session, ("f-refine", "sqrt(x^2)", &[]));
+    let positive = &[("scope", "x: positive")];
+    assert_eq!(found, fields_outside(("f-refine", "sqrt(x^2)", positive)));
+    let fields: Vec<&str> = found.split('\t').collect();
+    assert_eq!((fields[1], fields[3]), ("x", "x: positive"));
+    // A scope that the request writes is merged with them.
+    let mut session = Session::new();
+    assume(&mut session, "x: real");
+    assert_eq!(
+        fields_in(&mut session, ("f-refine", "sqrt(x^2)", positive)),
+        found
+    );
+    // The value of `y` must be real, which becomes a condition on `x`.
+    let mut session = Session::new();
+    assume(&mut session, "y: real");
+    let found = fields_in(&mut session, ("f-subs", "y", &[("binding", "y = x")]));
+    let written = &[("scope", "y: real"), ("binding", "y = x")];
+    assert_eq!(found, fields_outside(("f-subs", "y", written)));
+    let fields: Vec<&str> = found.split('\t').collect();
+    assert_eq!(fields[1], "x");
+    assert!(fields[2].contains('x'), "{found}");
+
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    let found = refused(&mut session, ("f-refine", "x", &[("scope", "x: negative")]));
+    assert_fault(
+        &found,
+        FaultKind::ContradictoryAssumptions,
+        &[("f-refine", 1)],
+    );
+}
+
+/// A request of each operation with an optional `scope`, without it.
+const WITHOUT_SCOPE: [RequestTexts; 7] = [
+    ("fexpr", "sqrt(x^2)", &[]),
+    ("f-refine", "sqrt(x^2)", &[]),
+    ("ask", "x^2", &[("property", "nonnegative")]),
+    ("f-ask", "x^2", &[("property", "nonnegative")]),
+    ("f-diff", "sin(x)", &[]),
+    ("f-series", "exp(x)", &[("center", "0"), ("order", "3")]),
+    ("f-subs", "x + y", &[("binding", "x = 2")]),
+];
+
+#[test]
+fn an_omitted_scope_is_that_of_the_session() {
+    for (operation, input, operands) in WITHOUT_SCOPE {
+        let mut session = Session::new();
+        let without = fields_in(&mut session, (operation, input, operands));
+        assume(&mut session, "x: real");
+        let omitted = fields_in(&mut session, (operation, input, operands));
+        let mut written = operands.to_vec();
+        written.push(("scope", "x: real"));
+        let texts = (operation, input, &written[..]);
+        assert_eq!(omitted, fields_in(&mut session, texts), "{operation}");
+        assert_eq!(omitted, fields_outside(texts), "{operation}");
+        // The replaced symbol leaves the scope of `f-subs` with its fact.
+        assert_eq!(omitted != without, operation != "f-subs", "{operation}");
+    }
+}
+
+#[test]
+fn approx_checks_the_assumptions_that_it_needs() {
+    let none: &[(&str, &str)] = &[("precision", "53"), ("scope", "-")];
+    let at_two: &[(&str, &str)] = &[("precision", "53"), ("scope", "-"), ("binding", "x = 2")];
+    let outside = |found: &Error| assert_fault(found, FaultKind::OutsideDomain, &[("approx", 0)]);
+    let mut session = Session::new();
+    assume(&mut session, "x: negative");
+    outside(&refused(&mut session, ("approx", "x", at_two)));
+    // A value that the request gives is checked, whether the input holds the
+    // symbol or not.
+    outside(&refused(&mut session, ("approx", "3", at_two)));
+
+    // A symbol without a value in the request is left out, and the line does
+    // not show the assumptions.
+    let mut session = Session::new();
+    assume(&mut session, "y: positive");
+    let root = ("approx", "sqrt(2)", none);
+    assert_eq!(fields_in(&mut session, root), fields_outside(root));
+    let with_y = ("approx", "x + y", at_two);
+    let found = refused(&mut session, with_y);
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+    // All that the request itself writes is checked, as without a session.
+    let written = [("precision", "53"), ("scope", "y: real")];
+    let found = refused(&mut session, ("approx", "sqrt(2)", &written));
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+    // A symbol that cancels is not in the value, and one in a branch that the
+    // evaluation does not take is.
+    let cancelled = ("approx", "y - y + 1", none);
+    assert_eq!(
+        fields_in(&mut session, cancelled),
+        fields_outside(cancelled)
+    );
+    let branches = ("approx", "piecewise(x > 0, x, y)", at_two);
+    assert_eq!(
+        fields_outside(branches),
+        fields_outside(("approx", "2", none))
+    );
+    let found = refused(&mut session, branches);
+    assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+
+    // The facts are checked in the order of their names, so that of a symbol
+    // which only the input holds, in its term or in its condition, comes first.
+    let mut session = Session::new();
+    assume(&mut session, "a: positive, x: negative");
+    for input in ["a + x", "x + 0/a"] {
+        let found = refused(&mut session, ("approx", input, at_two));
+        assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+    }
+
+    // A name that the session binds is replaced before anything is checked.
+    let mut session = Session::new();
+    bind(&mut session, "x", "eval", "2");
+    assume(&mut session, "x: negative");
+    assert_eq!(
+        fields_in(&mut session, ("approx", "x", none)),
+        fields_outside(("approx", "2", none))
+    );
+}
+
+#[test]
+fn a_stored_value_keeps_its_scope() {
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    store(&mut session, "f", ("fexpr", "x", &[]));
+    let read: RequestTexts = ("session-get", "", &[("name", "f")]);
+    let stored = fields_in(&mut session, read);
+    assert!(stored.ends_with("\tx: positive"), "{stored}");
+    let clear = request(&session, ("assume", "-", &[("mode", "replace")]));
+    assert!(session.execute(&clear, &mut fresh()).result().is_ok());
+    assert_eq!(assumed(&session), "-");
+    assert_eq!(fields_in(&mut session, read), stored);
+}
+
+#[test]
+fn an_operation_without_a_scope_ignores_the_assumptions() {
+    let requests: [RequestTexts; 2] = [
+        ("roots", "x^2 - 2", &[]),
+        ("divrem", "x^2", &[("divisor", "x - 1")]),
+    ];
+    for texts in requests {
+        let work = |session: &mut Session| {
+            let request = request(session, texts);
+            let c = &mut fresh();
+            let line = line(&session.execute(&request, c));
+            (after_versions(&line), c.work_used())
+        };
+        let mut session = Session::new();
+        let without = work(&mut session);
+        assume(&mut session, "x: positive");
+        assert_eq!(work(&mut session), without);
+    }
+}
+
+#[test]
+fn a_substituted_value_outside_the_assumptions_fails() {
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    let found = refused(&mut session, ("f-subs", "x", &[("binding", "x = -1")]));
+    assert_fault(&found, FaultKind::OutsideDomain, &[("f-subs", 0)]);
+    let written = &[("scope", "x: positive"), ("binding", "x = -1")];
+    let request = request(&Session::new(), ("f-subs", "x", written));
+    let outside = error(execute(&request, &mut fresh()));
+    assert_fault(&outside, FaultKind::OutsideDomain, &[("f-subs", 0)]);
+}
+
+// The operations with a scope read all their operands, then merge the scope
+// with the assumptions of the session, then compute.
+#[test]
+fn a_scope_meets_the_session_after_every_operand() {
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    let scope = ("scope", "x: negative");
+    let precision = ("precision", "53");
+    let later: [(RequestTexts, FaultKind, u64); 4] = [
+        (
+            ("f-diff", "x", &[scope, ("order", "1/2")]),
+            FaultKind::OutsideDomain,
+            2,
+        ),
+        (
+            ("f-series", "x", &[scope, ("center", "0"), ("order", "1/2")]),
+            FaultKind::OutsideDomain,
+            3,
+        ),
+        (
+            ("f-subs", "x", &[scope, ("binding", "x")]),
+            FaultKind::InvalidBinding,
+            2,
+        ),
+        (
+            ("approx", "x", &[precision, scope, ("binding", "x")]),
+            FaultKind::InvalidBinding,
+            3,
+        ),
+    ];
+    for (texts, kind, index) in later {
+        let found = refused(&mut session, texts);
+        assert_eq!(found.kind(), ErrorKind::Fault(kind), "{found:?}");
+        assert_eq!(frames(&found), [(texts.0, index)]);
+    }
+    let merged: [(RequestTexts, u64); 6] = [
+        (("f-diff", "x", &[scope]), 1),
+        (("f-subs", "x", &[scope, ("binding", "x = 2")]), 1),
+        (
+            ("approx", "x", &[precision, scope, ("binding", "x = 2")]),
+            2,
+        ),
+        // The input is not computed before the merge.
+        (("fexpr", "0^(-1)", &[scope]), 1),
+        (("approx", "0^(-1)", &[precision, scope]), 2),
+        (("ask", "x", &[("property", "real"), scope]), 2),
+    ];
+    for (texts, index) in merged {
+        let found = refused(&mut session, texts);
+        assert_fault(
+            &found,
+            FaultKind::ContradictoryAssumptions,
+            &[(texts.0, index)],
+        );
+    }
+}
+
+#[test]
+fn clearing_keeps_the_assumptions() {
+    let clear: [fn(&mut Session); 4] = [
+        |session| {
+            let request = at(session, "session-clear", "");
+            assert!(session.execute(&request, &mut fresh()).result().is_ok());
+        },
+        |session| {
+            let request = at(session, "session-clear", "").with_operand("name", "a");
+            assert!(session.execute(&request, &mut fresh()).result().is_ok());
+        },
+        |session| {
+            assert!(
+                session
+                    .remove("a", session.version(), &mut fresh())
+                    .unwrap()
+            )
+        },
+        |session| assert_eq!(session.clear(session.version(), &mut fresh()).unwrap(), 1),
+    ];
+    for clear in clear {
+        let mut session = Session::new();
+        bind(&mut session, "a", "eval", "1/3");
+        assume(&mut session, "x: positive, y: real");
+        let version = session.version();
+        clear(&mut session);
+        assert_eq!(session.version(), version + 1);
+        assert_eq!(assumed(&session), "x: positive, y: real");
+        // Only the bindings are counted, and only the assumptions retained.
+        assert_eq!((session.len(), session.is_empty()), (0, true));
+        assert_eq!(session.bindings.total(), Storage::new(3, 12));
+        assert!(
+            session
+                .list_names(version + 1, &mut fresh())
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn assumptions_share_the_storage_pool() {
+    let limits = |bytes| Limits::new().with_max_storage_bytes(bytes);
+    let required = |bytes| {
+        let amount = LimitAmount::Required(bytes);
+        (LimitField::StorageBytes, Some(LimitScope::Value), amount)
+    };
+    // The scope of two symbols costs 12 bytes, which fill the session.
+    let mut session = Session::new();
+    let fill = at(&session, "assume", "x: real, y: real");
+    let found = error(session.execute(&fill, &mut context(limits(11))));
+    assert_eq!(exceeded(&found), required(12));
+    assert_eq!(frames(&found), [("assume", 0)]);
+    assert_eq!(
+        (session.version(), session.bindings.total()),
+        (0, Storage::ZERO)
+    );
+    let outcome = session.execute(&fill, &mut context(limits(12)));
+    assert_eq!(outcome.committed_context_version(), Some(1));
+    assert_eq!(session.bindings.total(), Storage::new(3, 12));
+
+    // Fewer facts stand beside the old ones until the commit.
+    let before = state(&session);
+    let fewer = request(&session, ("assume", "x: real", &[("mode", "replace")]));
+    let found = error(session.execute(&fewer, &mut context(limits(12))));
+    assert_eq!(exceeded(&found), required(12 + 10));
+    assert_eq!(frames(&found), [("assume", 0)]);
+    assert_eq!(state(&session), before);
+    let outcome = session.execute(&fewer, &mut context(limits(12 + 10)));
+    assert_eq!(outcome.committed_context_version(), Some(2));
+
+    // A binding counts beside the assumptions.
+    let before = state(&session);
+    let set = at(&session, "eval", "2");
+    let least = {
+        let mut session = copy_of(&session);
+        store(&mut session, "a", ("eval", "2", &[]));
+        session.bindings.total().bytes
+    };
+    let found = error(session.define("a", &set, &mut context(limits(least - 1))));
+    assert_eq!(exceeded(&found), required(least));
+    assert_eq!(state(&session), before);
+    let outcome = session.define("a", &set, &mut context(limits(least)));
+    assert_eq!(outcome.committed_context_version(), Some(3));
+    assert_total(&session, &["a"]);
+}
+
+#[test]
+fn a_session_without_assumptions_counts_none() {
+    let mut session = Session::new();
+    assume(&mut session, "-");
+    assert_eq!(session.bindings.total(), Storage::ZERO);
+    bind(&mut session, "a", "eval", "1");
+    let total = session.bindings.total();
+    assert_eq!(
+        total,
+        storage_of(&session, "a").saturating_add(Storage::new(0, 1))
+    );
+    assume(&mut session, "x: real");
+    let more = total.saturating_add(Storage::new(2, 10));
+    assert_eq!(session.bindings.total(), more);
+    let clear = request(&session, ("assume", "-", &[("mode", "replace")]));
+    assert!(session.execute(&clear, &mut fresh()).result().is_ok());
+    assert_eq!(session.bindings.total(), total);
+}
+
+#[test]
+fn a_refused_assumption_changes_nothing() {
+    let mut session = with_stored_kinds();
+    assume(&mut session, "x: real, y: real");
+    let before = state(&session);
+    let held = session.bindings.total();
+    let requests: [(RequestTexts, u64); 4] = [
+        // The session, then a copy of its assumptions, or the merge.
+        (("assumptions", "", &[]), 12),
+        (("assume", "-", &[]), 12),
+        (("assume", "z: real", &[]), 14),
+        (("assume", "S", &[("mode", "replace")]), 10),
+    ];
+    for (texts, bytes) in requests {
+        let request = request(&session, texts);
+        let limits = Limits::new().with_max_storage_bytes(held.bytes + bytes - 1);
+        let c = &mut context(limits);
+        let found = error(session.execute(&request, c));
+        let amount = LimitAmount::Required(held.bytes + bytes);
+        assert_eq!(
+            exceeded(&found),
+            (LimitField::StorageBytes, Some(LimitScope::Value), amount),
+            "{texts:?}"
+        );
+        assert_eq!(frames(&found), [(texts.0, 0)]);
+        assert_eq!(c.retained(), Storage::ZERO);
+        assert_eq!(state(&session), before);
+    }
+}
+
+// An answer without facts still has the storage of a scope, next to what the
+// session holds, however the scope is written.
+#[test]
+fn a_scope_without_facts_needs_its_storage() {
+    let mut session = with_stored_kinds();
+    let written: RequestTexts = ("assumptions", "", &[("scope", " - ")]);
+    let read: RequestTexts = ("assumptions", "", &[("scope", "x: complex")]);
+    for held in ["", "x: real"] {
+        if !held.is_empty() {
+            assume(&mut session, held);
+        }
+        let held = session.bindings.total();
+        for texts in [written, read] {
+            let request = request(&session, texts);
+            let fits = Limits::new()
+                .with_max_nodes(held.nodes + 1)
+                .with_max_storage_bytes(held.bytes + 8);
+            let c = &mut context(fits);
+            assert!(session.execute(&request, c).result().is_ok(), "{texts:?}");
+            for (limits, field, amount) in [
+                (
+                    fits.with_max_nodes(held.nodes),
+                    LimitField::Nodes,
+                    held.nodes + 1,
+                ),
+                (
+                    fits.with_max_storage_bytes(held.bytes + 7),
+                    LimitField::StorageBytes,
+                    held.bytes + 8,
+                ),
+            ] {
+                let found = error(session.execute(&request, &mut context(limits)));
+                let amount = LimitAmount::Required(amount);
+                assert_eq!(exceeded(&found), (field, Some(LimitScope::Value), amount));
+                assert_eq!(frames(&found), [("assumptions", 1)], "{texts:?}");
+            }
+        }
+    }
+}
+
+// The display of every scope is read back by `assume` and by the role `scope`
+// of `assumptions`: one for each set of facts that a symbol can have, one with
+// a symbol for each of them, and the one without facts.
+#[test]
+fn every_mask_reads_back_from_its_display() {
+    let c = &mut fresh();
+    let masks: Vec<u8> = (0..=63)
+        .filter(|mask| Assumptions::mask_basis(*mask).is_some())
+        .collect();
+    assert_eq!(masks.len(), 26);
+    let mut entries: Vec<Vec<(String, u8)>> = masks
+        .iter()
+        .map(|mask| vec![(String::from("x"), *mask)])
+        .collect();
+    entries.push(
+        masks
+            .iter()
+            .map(|mask| (format!("x{mask}"), *mask))
+            .collect(),
+    );
+    entries.push(Vec::new());
+    for entries in entries {
+        let scope = Assumptions::from_entries(&entries, c).unwrap();
+        let text = scope.format_display(c).unwrap();
+        let mut session = Session::new();
+        assume(&mut session, &text);
+        assert_eq!(session.bindings.assumptions(), &scope, "{text}");
+        let read = request(&session, ("assumptions", "", &[("scope", text.as_str())]));
+        let outcome = session.execute(&read, c);
+        let Ok(Settled::Value(Answer::AssumptionScope(found))) = outcome.result() else {
+            panic!("{text}: {outcome:?}");
+        };
+        assert_eq!(found, &scope, "{text}");
+    }
+}
+
+/// What the requests on the assumptions and on names charge: the version,
+/// one unit for each entry of the table, one more for each byte of a name, a
+/// hyphen or a mode and one for each of those texts, one for each node and byte
+/// of a scope that is copied, and one for a merge and for each symbol of it.
+#[test]
+fn the_charges_of_the_assumptions_are_exact() {
+    let work = |session: &Session, texts: RequestTexts| {
+        let mut session = copy_of(session);
+        let request = request(&session, texts);
+        let c = &mut fresh();
+        let outcome = session.execute(&request, c);
+        assert!(outcome.result().is_ok(), "{outcome:?}");
+        c.work_used()
+    };
+    let empty = Session::new();
+    // A scope without facts costs 1 node and 8 bytes, and `x: real` 2 and 10.
+    assert_eq!(work(&empty, ("assume", "-", &[])), 1 + 2 + 9);
+    let merge = ("assume", "-", &[("mode", "merge")][..]);
+    assert_eq!(work(&empty, merge), 1 + 1 + 2 + 6 + 9);
+    assert_eq!(work(&empty, ("assumptions", "", &[])), 1 + 9);
+    let hyphen = ("assumptions", "", &[("scope", " - ")][..]);
+    assert_eq!(work(&empty, hyphen), 1 + 1 + 2);
+
+    let mut session = with_stored_kinds();
+    assert_eq!(work(&session, ("assume", " S ", &[])), 1 + 2 + 12 + 12);
+    let name = ("assumptions", "", &[("scope", "S")][..]);
+    assert_eq!(work(&session, name), 1 + 1 + 2 + 12);
+    let twice = ("assumptions", "", &[("scope", "S"), ("scope", "S")][..]);
+    assert_eq!(work(&session, twice), 1 + 2 + 2 * (2 + 12) + 2);
+    let plain = work(&session, ("fexpr", "2", &[]));
+    let approx: RequestTexts = ("approx", "2", &[("precision", "16"), ("scope", "-")]);
+    let approx_plain = work(&session, approx);
+    assume(&mut session, "x: real, y: real");
+    // The merge visits two symbols.
+    assert_eq!(work(&session, ("fexpr", "2", &[])), plain + 1 + 2);
+    let replace = ("assume", "S", &[("mode", "replace")][..]);
+    assert_eq!(work(&session, replace), 1 + 1 + 2 + 12 + 8 + 12);
+    assert_eq!(work(&session, ("assume", "S", &[])), 1 + 2 + 12 + 3 + 15);
+    assert!(work(&session, approx) > approx_plain + 1 + 2);
+
+    // Each operation merges once: with one fact in the session this costs as much
+    // as the same fact in a named scope, but for the entry, the name and the copy.
+    let named = with_stored_kinds();
+    let mut assumed = with_stored_kinds();
+    assume(&mut assumed, "x: real");
+    for (operation, input, operands) in WITHOUT_SCOPE {
+        let mut written = operands.to_vec();
+        written.push(("scope", "S"));
+        let omitted = work(&assumed, (operation, input, operands));
+        let written = work(&named, (operation, input, &written));
+        assert_eq!(omitted - (1 + 1), written - (1 + 2 + 12), "{operation}");
+    }
+
+    // The coefficient of a series copies its scope: `y: real` costs one node and
+    // two bytes more than no facts.
+    let coefficient: RequestTexts = ("series-coeff", "T", &[("power", "3")]);
+    let mut session = Session::new();
+    store(&mut session, "T", SINE);
+    let plain = work(&session, coefficient);
+    let operands = &[("center", "0"), ("order", "5"), ("scope", "y: real")];
+    store(&mut session, "T", ("f-series", "sin(x)", operands));
+    assert_eq!(work(&session, coefficient), plain + 1 + 2);
+}
+
+/// How often each operand index is the one of the error when the request of
+/// `texts` has less work than it needs, over every such `max_work`.
+fn stopped_at(session: &Session, texts: RequestTexts) -> BTreeMap<u64, u64> {
+    let request = request(session, texts);
+    let c = &mut fresh();
+    assert!(copy_of(session).execute(&request, c).result().is_ok());
+    let mut counts = BTreeMap::new();
+    for max_work in 1..c.work_used() {
+        let c = &mut context(Limits::new().with_max_work(max_work));
+        let found = error(copy_of(session).execute(&request, c));
+        // The variable and a required role have no frame.
+        if let [(name, index)] = frames(&found)[..] {
+            assert_eq!(name, texts.0);
+            *counts.entry(index).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+#[test]
+fn a_merge_that_is_stopped_names_the_written_scope() {
+    let without = Session::new();
+    let mut session = Session::new();
+    assume(&mut session, "x: positive");
+    // The operand of the scope, or 0 without one, and the work of the merge.
+    let requests: [(RequestTexts, u64, u64); 3] = [
+        (("fexpr", "2", &[]), 0, 1 + 1),
+        (("fexpr", "2", &[("scope", "y: real")]), 1, 1 + 2),
+        (
+            ("approx", "2", &[("precision", "16"), ("scope", "-")]),
+            2,
+            1 + 1,
+        ),
+    ];
+    for (texts, index, merge) in requests {
+        let plain = stopped_at(&without, texts);
+        let merged = stopped_at(&session, texts);
+        assert!(plain.keys().eq(merged.keys()), "{texts:?}: {merged:?}");
+        assert_eq!(merged[&index], plain[&index] + merge, "{texts:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Operands that are one name
+
+#[test]
+fn a_coefficient_of_a_stored_series_can_be_stored() {
+    let mut session = with_stored_kinds();
+    let version = session.version();
+    let operands = &[("name", "c"), ("operation", "series-coeff"), ("power", "3")];
+    let request = request(&session, ("session-set", "T", operands));
+    let outcome = session.execute(&request, &mut fresh());
+    assert_eq!(outcome.committed_context_version(), Some(version + 1));
+    let read = fields_in(&mut session, ("session-get", "", &[("name", "c")]));
+    let fields: Vec<&str> = read.split('\t').collect();
+    assert_eq!(fields[..2], ["function-value", "-1/6"]);
+}
+
+#[test]
+fn a_coefficient_is_that_of_a_power_below_the_order() {
+    let mut session = with_stored_kinds();
+    store(&mut session, "k", ("eval", "3", &[]));
+    for (power, expected) in [
+        ("1", "1"),
+        ("3", "-1/6"),
+        ("k", "-1/6"),
+        ("0", "0"),
+        ("2", "0"),
+        ("4", "0"),
+        ("-2", "0"),
+    ] {
+        let found = fields_in(&mut session, ("series-coeff", " T ", &[("power", power)]));
+        let fields: Vec<&str> = found.split('\t').collect();
+        assert_eq!(fields[..2], ["function-value", expected], "{power}");
+    }
+    for (power, kind, index) in [
+        ("5", FaultKind::Unsupported, 0),
+        ("9", FaultKind::Unsupported, 0),
+        ("1/2", FaultKind::OutsideDomain, 1),
+        ("x", FaultKind::OutsideDomain, 1),
+    ] {
+        let found = refused(&mut session, ("series-coeff", "T", &[("power", power)]));
+        assert_fault(&found, kind, &[("series-coeff", index)]);
+    }
+    // The order can be that of the lowest term and more, or 0.
+    let to_zero = [("center", "0"), ("order", "0")];
+    store(&mut session, "V", ("f-series", "1/x", &to_zero));
+    let lowest = fields_in(&mut session, ("series-coeff", "V", &[("power", "-1")]));
+    assert!(lowest.starts_with("function-value\t1\t"), "{lowest}");
+    let found = refused(&mut session, ("series-coeff", "V", &[("power", "0")]));
+    assert_fault(&found, FaultKind::Unsupported, &[("series-coeff", 0)]);
+
+    // The magnitude of the power is limited, on both sides of zero, before it is
+    // compared with the order.
+    let width = crate::functions::MAX_SERIES_POWER;
+    let beyond = width + 1;
+    for power in [beyond.to_string(), format!("-{beyond}")] {
+        let request = request(&session, ("series-coeff", "T", &[("power", &power)]));
+        for limits in [Limits::new(), Limits::new().with_max_exponent(u64::MAX)] {
+            let found = error(session.execute(&request, &mut context(limits)));
+            let field = LimitField::Exponent;
+            let amount = LimitAmount::Required(beyond);
+            assert_eq!(exceeded(&found), (field, None, amount));
+            let allowed = found.exceeded().unwrap().allowed();
+            assert_eq!(allowed, limits.get(field).min(width));
+            assert_eq!(frames(&found), [("series-coeff", 1)]);
+        }
+    }
+    let found = refused(&mut session, ("series-coeff", "T", &[("power", "10^25")]));
+    let amount = LimitAmount::Bound(u64::MAX);
+    assert_eq!(exceeded(&found), (LimitField::Exponent, None, amount));
+    assert_eq!(frames(&found), [("series-coeff", 1)]);
+
+    // An expansion that was not computed has no coefficient of any power.
+    let unevaluated = [("center", "0"), ("order", "3")];
+    store(&mut session, "U", ("f-series", "log(x)", &unevaluated));
+    let found = refused(&mut session, ("series-coeff", "U", &[("power", "0")]));
+    assert_fault(&found, FaultKind::Unsupported, &[("series-coeff", 0)]);
+}
+
+#[test]
+fn the_input_of_series_coeff_is_one_name() {
+    let mut session = with_stored_kinds();
+    // The name comes before the power.
+    for (input, kind, span) in [
+        ("T + 1", FaultKind::Syntax, (1, 2)),
+        (" 2T ", FaultKind::Syntax, (1, 2)),
+        ("\tpi ", FaultKind::Unsupported, (1, 3)),
+        ("i", FaultKind::Unsupported, (0, 1)),
+    ] {
+        let found = refused(&mut session, ("series-coeff", input, &[("power", "1/0")]));
+        assert_in_text(&found, kind, ("series-coeff", 0));
+        assert_eq!(found.span(), Span::new(span.0, span.1), "{input:?}");
+    }
+    for (input, kind) in [
+        ("n", FaultKind::UnknownSymbol),
+        ("S", FaultKind::Unsupported),
+        ("t", FaultKind::Unsupported),
+    ] {
+        let found = refused(&mut session, ("series-coeff", input, &[("power", "1/0")]));
+        assert_fault(&found, kind, &[("series-coeff", 0)]);
+    }
+    let found = refused(&mut session, ("series-coeff", "T", &[("power", "1/0")]));
+    assert_in_text(&found, FaultKind::DivisionByZero, ("series-coeff", 1));
+}
+
+/// Stands in the texts of a request where [`named`] puts the text under test.
+const NAME: &str = "NAME";
+
+/// The request of `texts` with `text` in place of [`NAME`].
+fn named(session: &Session, texts: RequestTexts, text: &str) -> Request {
+    let (operation, input, operands) = texts;
+    let put = |given| if given == NAME { text } else { given };
+    let operands: Vec<_> = operands
+        .iter()
+        .map(|(role, given)| (*role, put(*given)))
+        .collect();
+    request(session, (operation, put(input), &operands))
+}
+
+// Every operand that takes the name of a stored scope or a stored series: the
+// name gives what the scope written in its place gives, a name that is not
+// bound and one of another kind, an expression among them, fail without a span,
+// and the messages tell these two apart and are the same at every operand.
+#[test]
+fn a_whole_operand_that_is_a_name_reads_its_binding() {
+    let scope = ("scope", NAME);
+    let real = ("property", "real");
+    let center = ("center", "0");
+    let order = ("order", "3");
+    let precision = ("precision", "53");
+    // The request, the index of the operand and a part of the line with the
+    // name `S`.
+    let scopes: [(RequestTexts, u64, &str); 10] = [
+        (("fexpr", "sqrt(x^2)", &[scope]), 1, "\tx: real"),
+        (("f-refine", "sqrt(x^2)", &[scope]), 1, "\tabs(x)\t"),
+        (("ask", "x", &[real, scope]), 2, "\ttrue; "),
+        (("f-ask", "x", &[real, scope]), 2, "\ttrue; "),
+        (("f-diff", "sin(x)", &[scope]), 1, "\tcos(x)\t"),
+        (
+            ("f-series", "exp(x)", &[center, order, scope]),
+            3,
+            "\tx: real",
+        ),
+        (("f-subs", "x", &[scope, ("binding", "x = y")]), 1, "\ty\t"),
+        (
+            ("approx", "x", &[precision, scope, ("binding", "x = 2")]),
+            2,
+            "[2, 2]",
+        ),
+        (("assume", NAME, &[]), 0, "\tx: real\t"),
+        (("assumptions", "", &[scope]), 1, "\tx: real\t"),
+    ];
+    let mut session = with_stored_kinds();
+    let unbound = refused(&mut session, ("session-get", "", &[("name", "n")]));
+    let unbound = String::from(unbound.message());
+    let mut others = BTreeSet::new();
+    let mut check = |texts: RequestTexts, index: u64, names: &[&str]| {
+        for name in names {
+            let request = named(&session, texts, name);
+            let found = error(copy_of(&session).execute(&request, &mut fresh()));
+            let frame = &[(texts.0, index)];
+            if *name == "n" {
+                assert_fault(&found, FaultKind::UnknownSymbol, frame);
+                assert_eq!(found.message(), unbound, "{texts:?}");
+            } else {
+                assert_fault(&found, FaultKind::Unsupported, frame);
+                others.insert(String::from(found.message()));
+            }
+        }
+    };
+    for (texts, index, part) in scopes {
+        let written = named(&session, texts, "x: real");
+        let expected = run(&mut copy_of(&session), &written);
+        assert!(expected.contains(part), "{expected}");
+        for name in ["S", " S\n"] {
+            let request = named(&session, texts, name);
+            assert_eq!(run(&mut copy_of(&session), &request), expected);
+        }
+        check(texts, index, &["n", "d", "t", "T"]);
+
+        // A reserved name is no name of a binding, and outside a session no
+        // text is: the grammar reads both.
+        let frame = (texts.0, index);
+        let reserved = named(&session, texts, "pi");
+        let found = error(copy_of(&session).execute(&reserved, &mut fresh()));
+        assert_in_text(&found, FaultKind::Unsupported, frame);
+        if !SESSION_ONLY.contains(&texts.0) {
+            let outside = error(execute(&reserved, &mut fresh()));
+            assert_in_text(&outside, FaultKind::Unsupported, frame);
+            assert_eq!(outside.span(), found.span());
+            let unread = named(&session, texts, "S");
+            let outside = error(execute(&unread, &mut fresh()));
+            assert_in_text(&outside, FaultKind::Syntax, frame);
+        }
+    }
+    let coefficient: RequestTexts = ("series-coeff", NAME, &[("power", "3")]);
+    check(coefficient, 0, &["n", "d", "t", "S"]);
+    let request = named(&session, coefficient, "T");
+    let found = after_versions(&run(&mut session, &request));
+    assert!(found.starts_with("function-value\t-1/6\t"), "{found}");
+
+    assert_eq!(others.len(), 1, "{others:?}");
+    assert!(!others.contains(&unbound));
+}
+
+// ---------------------------------------------------------------------------
 // The values of every kind
 
-/// For each value kind but `term` and `list` a request whose value has it.
-const TYPED_VALUES: [(&str, RequestTexts); 26] = [
+/// For each value kind but `term` and `list` a request whose value has it. The
+/// `list` of `session-vars` is another once the request has bound it.
+const TYPED_VALUES: [(&str, RequestTexts); 27] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
     ("squarefree", ("squarefree", "x^2", &[])),
@@ -1836,6 +2980,10 @@ const TYPED_VALUES: [(&str, RequestTexts); 26] = [
         "rounded-real",
         ("round", "7/4", &[("bits", "2"), ("rounding", "nearest")]),
     ),
+    (
+        "assumption-scope",
+        ("assumptions", "", &[("scope", "x: real, y: !integer")]),
+    ),
 ];
 
 // A value of each kind of an answer is bound, read back by both entries and
@@ -1878,7 +3026,7 @@ fn typed_values_are_stored_at_their_own_cost() {
         assert_eq!(value.storage(), other.storage(), "{kind}");
         assert_total(&session, &["v", "w"]);
     }
-    assert_eq!(kinds.len(), 27);
+    assert_eq!(kinds.len(), 28);
 
     let mut session = Session::new();
     bind(&mut session, "t", "simplify", "x + 1");
@@ -1961,8 +3109,7 @@ fn small_list() -> Value {
 }
 
 // No operation of this release computes a list of other values than the
-// names, and `session-vars` is not one that `session-set` runs, so this test
-// commits its list as step 9 does.
+// names, so this test commits its list as step 9 does.
 #[test]
 fn collection_values_are_stored_whole() {
     let list = small_list();
@@ -2179,7 +3326,25 @@ fn call(session: &mut Session, texts: RequestTexts, c: &mut Context) -> Result<(
     session.execute(&request, c).into_result().map(|_| ())
 }
 
-const REPRESENTATIVES: [Representative; 13] = [
+/// A session that assumes `facts`.
+fn assuming(facts: &str) -> Session {
+    let mut session = Session::new();
+    assume(&mut session, facts);
+    session
+}
+
+/// A session that binds `S` to the scope `x: real` and assumes `facts`, if there
+/// are any.
+fn with_stored_scope(facts: &str) -> Session {
+    let mut session = Session::new();
+    if !facts.is_empty() {
+        assume(&mut session, facts);
+    }
+    store(&mut session, "S", REAL_X);
+    session
+}
+
+const REPRESENTATIVES: [Representative; 23] = [
     Representative {
         id: "B01",
         build: Session::new,
@@ -2296,6 +3461,100 @@ const REPRESENTATIVES: [Representative; 13] = [
         points: 1,
         least: (0, 0),
     },
+    Representative {
+        id: "I01",
+        build: Session::new,
+        call: |session, c| {
+            call(
+                session,
+                ("assume", "x: positive&!integer, y: !real", &[]),
+                c,
+            )
+        },
+        points: 23,
+        least: (3, 12),
+    },
+    Representative {
+        id: "I02",
+        build: || assuming("x: real"),
+        call: |session, c| call(session, ("assume", "x: positive", &[]), c),
+        points: 11,
+        least: (4, 20),
+    },
+    Representative {
+        id: "I03",
+        build: || assuming("x: real, y: real"),
+        call: |session, c| call(session, ("assume", "-", &[("mode", "replace")]), c),
+        points: 5,
+        least: (4, 20),
+    },
+    Representative {
+        id: "I04",
+        build: || with_stored_scope(""),
+        call: |session, c| call(session, ("assume", "S", &[]), c),
+        points: 4,
+        least: (4, 21),
+    },
+    Representative {
+        id: "I05",
+        build: || assuming("x: real"),
+        call: |session, c| call(session, ("assumptions", "", &[]), c),
+        points: 2,
+        least: (4, 20),
+    },
+    Representative {
+        id: "I06",
+        build: || with_stored_scope("y: real"),
+        call: |session, c| {
+            let operands = &[("scope", "S"), ("scope", "x: positive")];
+            call(session, ("assumptions", "", operands), c)
+        },
+        points: 14,
+        least: (6, 31),
+    },
+    Representative {
+        id: "I07",
+        build: || with_stored_scope(""),
+        call: |session, c| {
+            let operands = &[
+                ("name", "S"),
+                ("operation", "assumptions"),
+                ("scope", "S"),
+                ("scope", "x: positive"),
+            ];
+            call(session, ("session-set", "", operands), c)
+        },
+        points: 21,
+        least: (4, 21),
+    },
+    Representative {
+        id: "I08",
+        build: || {
+            let mut session = Session::new();
+            store(&mut session, "T", SINE);
+            session
+        },
+        call: |session, c| call(session, ("series-coeff", "T", &[("power", "3")]), c),
+        points: 13,
+        least: (14, 101),
+    },
+    Representative {
+        id: "I09",
+        build: || with_stored_scope("x: positive"),
+        call: |session, c| call(session, ("f-refine", "sqrt(x^2)", &[("scope", "S")]), c),
+        points: 77,
+        least: (10, 54),
+    },
+    Representative {
+        id: "I10",
+        build: || assuming("x: positive, y: real"),
+        call: |session, c| {
+            let operands = &[("precision", "16"), ("scope", "-"), ("binding", "x = 2")];
+            call(session, ("approx", "x", operands), c)
+        },
+        points: 125,
+        least: (9, 53),
+    },
 ];
 
 /// The least value of the storage limit that `limits` sets under which the
@@ -2321,8 +3580,8 @@ fn least_storage(case: &Representative, field: LimitField, limits: fn(u64) -> Li
 // Every representative call commits or returns its whole result under exactly
 // the work and the storage that it needs, and fails under one unit less, at a
 // cancellation at each of its charge points and at an expiry at each reading
-// of the clock. Every failure leaves the bindings, the version and the
-// retained storage as they were.
+// of the clock. Every failure leaves the bindings, the assumptions, the version
+// and the retained storage as they were.
 #[test]
 fn representative_requests_roll_back() {
     let mut measured = Vec::new();
@@ -2581,7 +3840,7 @@ struct Drawn {
     fails: bool,
 }
 
-/// A session with the bindings and the version of `session`.
+/// A session with the bindings, the assumptions and the version of `session`.
 fn copy_of(session: &Session) -> Session {
     let mut copy = Session::new();
     for name in session.bindings.names() {
@@ -2589,6 +3848,8 @@ fn copy_of(session: &Session) -> Session {
         let change = super::Change::Bind(String::from(name), value);
         copy.bindings.apply(change);
     }
+    let assumptions = session.bindings.assumptions().clone();
+    copy.bindings.apply(super::Change::Assume(assumptions));
     copy.version = session.version;
     copy
 }

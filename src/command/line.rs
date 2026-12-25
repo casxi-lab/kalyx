@@ -110,6 +110,12 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
         Ok(Settled::Value(Answer::List(list))) => {
             write_precharged_answer_line(outcome, b"list", |ctx| list.display(ctx), context)
         }
+        Ok(Settled::Value(Answer::AssumptionScope(scope))) => write_precharged_answer_line(
+            outcome,
+            b"assumption-scope",
+            |ctx| scope.format_display(ctx),
+            context,
+        ),
         Ok(Settled::Value(Answer::Divrem(answer))) => write_precharged_answer_line(
             outcome,
             b"divrem",

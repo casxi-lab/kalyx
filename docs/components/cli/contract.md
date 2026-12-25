@@ -112,8 +112,9 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   `kalyx::command::serialize`.
 - **`[OPTS] OPERATION`:** The same with an empty `INPUT`, only for an
   operation of the dispatch table that reads no input: `poly-ring`, and
-  `session-get`, `session-vars` and `session-clear`, which need a session and
-  fail with `Unsupported` in this mode. An `INPUT` that such an operation is
+  `session-get`, `session-vars`, `session-clear` and `assumptions`, which need a
+  session and fail with `Unsupported` in this mode. An `INPUT` that such an
+  operation is
   given is ignored.
 - Any unknown option, non-UTF-8 argument, or form with more than two positional
   operands after `OPERATION` is a usage error (exit `2`).
@@ -337,7 +338,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   that the grammar reads, it is the
   [start symbol](../../semantics.md#grammar) (`input`, `scope_input`,
   `condition_input`, `set_input` or `field_input`). For any other text it is one
-  of ten names, which are not start symbols:
+  of eleven names, which are not start symbols:
 
   | Name | What the text is |
   | --- | --- |
@@ -349,14 +350,18 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   | `rounding` | `nearest`, `down`, `up`, `zero` or `away` |
   | `precision` | a number of bits, or the display text of a `precision` value |
   | `symbol` | one symbol name, without white space |
-  | `operation` | the name of an operation that needs no session |
+  | `operation` | the name of an operation that `session-set` runs: one that needs no session, or one that needs a session, commits nothing and has no role `name` or `operation` |
+  | `assume_mode` | `merge` or `replace`, with or without ASCII whitespace around it |
 
-  The role `scope` of `approx` is `scope_input` and takes `-` for the empty
-  scope as well.
+  The role `scope` of `approx` and of `assumptions` is `scope_input` and takes
+  `-` for the empty scope as well. In a session a role with `scope_input` also
+  takes the
+  [name of a bound scope](../session/contract.md#bound-names-in-operands).
 - `requires_session()` is `true` exactly for the
   [session-only operations](../command/contract.md#the-dispatch-table) of the
-  table, today `session-set`, `session-get`, `session-vars` and
-  `session-clear`. The roles of `session-set` are its own, `name` and
+  table, today `session-set`, `session-get`, `session-vars`, `session-clear`,
+  `assume`, `assumptions` and `series-coeff`. The roles of `session-set` are its
+  own, `name` and
   `operation`; its table also holds the roles of the operation that it runs.
 - `operations()` returns one entry per operation in the single dispatch table
   in canonical dispatch-table order, with zero heap allocation and zero global

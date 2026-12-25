@@ -18,7 +18,6 @@ use crate::number::Rational;
 use crate::polynomial::{Polynomial, PolynomialRing};
 use crate::real_roots::{self, ComplexAlgebraic, RealAlgebraic, RealRoots};
 use crate::real_sets::{self, RealRelation};
-use crate::session::Bindings;
 use crate::term::Term;
 use crate::{
     CauseFrame, Context, Error, ErrorKind, Evidence, FaultKind, LimitField, Result, Settled, Span,
@@ -179,10 +178,16 @@ pub(super) enum CommandOperation {
     SessionVars,
     /// `session-clear`: removal of one or every binding of the session.
     SessionClear,
+    /// `assume`: facts added to the assumptions of the session or put in their place.
+    Assume,
+    /// `assumptions`: the assumptions of the session, or the given scopes merged.
+    Assumptions,
+    /// `series-coeff`: one coefficient of a series that the session binds.
+    SeriesCoeff,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 73] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 76] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -256,6 +261,9 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 73] = [
     ("session-get", CommandOperation::SessionGet),
     ("session-vars", CommandOperation::SessionVars),
     ("session-clear", CommandOperation::SessionClear),
+    ("assume", CommandOperation::Assume),
+    ("assumptions", CommandOperation::Assumptions),
+    ("series-coeff", CommandOperation::SeriesCoeff),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -514,7 +522,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars and session-clear",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions and series-coeff",
     ))
 }
 
@@ -586,6 +594,9 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::SessionGet => super::session::GET_SIGNATURE,
         CommandOperation::SessionVars => super::session::VARS_SIGNATURE,
         CommandOperation::SessionClear => super::session::CLEAR_SIGNATURE,
+        CommandOperation::Assume => super::session::ASSUME_SIGNATURE,
+        CommandOperation::Assumptions => super::session::ASSUMPTIONS_SIGNATURE,
+        CommandOperation::SeriesCoeff => super::session::SERIES_COEFF_SIGNATURE,
     }
 }
 
@@ -598,6 +609,17 @@ pub(super) const fn requires_session(operation: CommandOperation) -> bool {
             | CommandOperation::SessionGet
             | CommandOperation::SessionVars
             | CommandOperation::SessionClear
+            | CommandOperation::Assume
+            | CommandOperation::Assumptions
+            | CommandOperation::SeriesCoeff
+    )
+}
+
+/// Whether `operation` commits a change of the session that runs it.
+pub(super) const fn mutates(operation: CommandOperation) -> bool {
+    matches!(
+        operation,
+        CommandOperation::SessionSet | CommandOperation::SessionClear | CommandOperation::Assume
     )
 }
 
@@ -611,18 +633,15 @@ pub(super) fn session_required() -> Error {
     )
 }
 
-/// Runs `operation`, named `name` in the table, on `request`: steps 3 to 8
-/// of the order of a request, with the names that `bindings` binds when the
-/// request runs in a session.
+/// Runs `operation`, named `name` in the table, on `request` outside a
+/// session: steps 3 to 8 of the order of a request.
 pub(super) fn run(
     name: &'static str,
     operation: CommandOperation,
     request: &Request,
-    bindings: Option<&Bindings>,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    let mut table = operands::check_table(name, &signature(operation), &request.operands, context)?;
-    table.bindings = bindings;
+    let table = operands::check_table(name, &signature(operation), &request.operands, context)?;
     run_checked(name, operation, table, request, context)
 }
 
@@ -712,7 +731,10 @@ pub(super) fn run_checked(
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars
-        | CommandOperation::SessionClear => Err(session_required()),
+        | CommandOperation::SessionClear
+        | CommandOperation::Assume
+        | CommandOperation::Assumptions
+        | CommandOperation::SeriesCoeff => Err(session_required()),
     }
 }
 
@@ -955,7 +977,8 @@ fn fexpr(
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
-    let scope = read_optional_scope(name, table, 0, context)?;
+    let written = read_optional_scope(name, table, 0, context)?;
+    let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
     Ok(Settled::Value(Answer::FunctionValue(value)))
 }
@@ -1013,7 +1036,7 @@ fn apart(
     }
 }
 
-/// `f-refine`: builds a `FunctionValue` from the input and optional literal
+/// `f-refine`: builds a `FunctionValue` from the input and optional
 /// `scope` operand, then applies scoped local normalization via
 /// `FunctionValue::refine`; the variable of the request is not read.
 fn f_refine(
@@ -1024,14 +1047,15 @@ fn f_refine(
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
-    let scope = read_optional_scope(name, table, 0, context)?;
+    let written = read_optional_scope(name, table, 0, context)?;
+    let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
     let refined = operands::in_operand(value.refine(&Assumptions::new(), context), name, 0)?;
     Ok(Settled::Value(Answer::FunctionValue(refined)))
 }
 
 /// `ask`: parses the input into a canonical [`Term`] and queries whether it
-/// satisfies the required `property` under an optional literal `scope`; the
+/// satisfies the required `property` under an optional `scope`; the
 /// variable of the request is not read.
 fn ask(
     name: &'static str,
@@ -1042,13 +1066,14 @@ fn ask(
     operands::start(name, table, request, context)?;
     let term = operands::in_operand(operands::read_term(table, &request.input, context), name, 0)?;
     let property = read_required_property(name, table, 0, context)?;
-    let scope = read_optional_scope(name, table, 1, context)?;
+    let written = read_optional_scope(name, table, 1, context)?;
+    let scope = merge_session_scope(name, table, written, context)?;
     let (truth, evidence) = operands::in_operand(scope.query(&term, property, context), name, 0)?;
     let answer = operands::in_operand(QueryAnswer::new(truth, evidence, None, scope), name, 0)?;
     Ok(Settled::Value(Answer::Query(answer)))
 }
 
-/// `f-ask`: builds a `FunctionValue` from the input and optional literal
+/// `f-ask`: builds a `FunctionValue` from the input and optional
 /// `scope` without auto-rewriting, then queries its canonical term against the
 /// required `property` and returns its preserved domain condition; the
 /// variable of the request is not read.
@@ -1061,7 +1086,8 @@ fn f_ask(
     operands::start(name, table, request, context)?;
     let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
     let property = read_required_property(name, table, 0, context)?;
-    let scope = read_optional_scope(name, table, 1, context)?;
+    let written = read_optional_scope(name, table, 1, context)?;
+    let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
     let (truth, evidence) = operands::in_operand(
         value.assumptions().query(value.term(), property, context),
@@ -1081,7 +1107,7 @@ fn f_ask(
     Ok(Settled::Value(Answer::Query(answer)))
 }
 
-/// `f-diff`: builds a `FunctionValue` from the input and optional literal
+/// `f-diff`: builds a `FunctionValue` from the input and optional
 /// `scope` operand, then differentiates it with respect to `request.variable`
 /// `order` times (defaulting to `1`) via `FunctionValue::differentiate`.
 fn f_diff(
@@ -1099,9 +1125,10 @@ fn f_diff(
     operands::start(name, table, request, context)?;
     // Step 7: read operands in signature order: input, optional scope, optional order.
     let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
-    let scope = read_optional_scope(name, table, 0, context)?;
+    let written = read_optional_scope(name, table, 0, context)?;
     let order = read_optional_order(name, table, 1, context)?;
     // Step 8: build FunctionValue and differentiate without auto-refinement.
+    let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
     let result = operands::in_operand(
         value.differentiate(&request.variable, order, context),
@@ -1130,7 +1157,7 @@ fn rat_diff(
     Ok(Settled::Value(Answer::RationalFunction(derivative)))
 }
 
-/// `f-series`: builds a `FunctionValue` from the input and optional literal
+/// `f-series`: builds a `FunctionValue` from the input and optional
 /// `scope` operand, then expands it as a truncated Taylor or Laurent series in
 /// `request.variable` about the closed `center` term up to remainder order
 /// `order` via `FunctionValue::series`.
@@ -1150,10 +1177,11 @@ fn f_series(
     // Step 7: read operands in signature order: input, optional scope,
     // required center, required order.
     let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
-    let scope = read_optional_scope(name, table, 0, context)?;
+    let written = read_optional_scope(name, table, 0, context)?;
     let center = read_required_center(name, table, 1, context)?;
     let order = read_required_series_order(name, table, 2, context)?;
     // Step 8: build FunctionValue and expand without auto-refinement.
+    let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
     let expansion = operands::in_operand(
         value.series(&request.variable, &center, order, context),
@@ -1337,7 +1365,7 @@ fn alg_at(
     }
 }
 
-/// `f-subs`: builds a `FunctionValue` from the input and optional literal
+/// `f-subs`: builds a `FunctionValue` from the input and optional
 /// `scope` operand, parses zero or more `binding` (`name = expr`) operands via
 /// the shared binding parser, and applies `FunctionValue::substitute`;
 /// `variable` is ignored.
@@ -1349,7 +1377,7 @@ fn f_subs(
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
-    let scope = read_optional_scope(name, table, 0, context)?;
+    let written = read_optional_scope(name, table, 0, context)?;
     let Some(binding_entries) = table.roles.get(1) else {
         return Err(Error::new(
             FaultKind::Internal,
@@ -1364,6 +1392,7 @@ fn f_subs(
             name, table, entry, &mut seen, context,
         )?);
     }
+    let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
     if bindings.is_empty() {
         return Ok(Settled::Value(Answer::FunctionValue(value)));
@@ -2399,20 +2428,22 @@ fn read_optional_order(
     }
 }
 
-/// Reads an optional literal `scope` role operand at `role_index`, defaulting
-/// to the empty [`Assumptions`] scope when omitted.
+/// Reads an optional `scope` role operand at `role_index`, defaulting to the
+/// empty [`Assumptions`] scope when omitted. The operand index of the entry, 0
+/// without one, comes with it for the errors of [`merge_session_scope`].
 fn read_optional_scope(
     name: &'static str,
     table: &Table<'_>,
     role_index: usize,
     context: &mut Context,
-) -> Result<Assumptions> {
+) -> Result<(Assumptions, u64)> {
     match table.roles.get(role_index) {
         Some(entries) => match entries.first() {
             Some(entry) => {
-                operands::in_operand(operands::read_scope(entry.text, context), name, entry.index)
+                let scope = operands::read_scope(table, entry.text, context);
+                Ok((operands::in_operand(scope, name, entry.index)?, entry.index))
             }
-            None => Ok(Assumptions::new()),
+            None => Ok((Assumptions::new(), 0)),
         },
         None => Err(Error::new(
             FaultKind::Internal,
@@ -2420,6 +2451,19 @@ fn read_optional_scope(
             "missing role table entry for optional scope",
         )),
     }
+}
+
+/// The first part of step 8 of an operation that computes under a scope: what
+/// its session assumes, merged with the scope that [`read_optional_scope`] read at
+/// the operand `index`, which the errors name.
+fn merge_session_scope(
+    name: &'static str,
+    table: &Table<'_>,
+    (written, index): (Assumptions, u64),
+    context: &mut Context,
+) -> Result<Assumptions> {
+    let scope = operands::with_session_scope(table, written, context);
+    operands::in_operand(scope, name, index)
 }
 
 /// Reads a required `property` role operand at `role_index`.

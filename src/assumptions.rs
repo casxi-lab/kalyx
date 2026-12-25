@@ -580,6 +580,21 @@ impl Assumptions {
         Ok(out)
     }
 
+    /// The text of `self` where it stands as a value of its own: that of
+    /// [`Assumptions::format_scope`], or `-` for a scope without facts, for which
+    /// the grammar has no text. Charges every output byte before it is written.
+    ///
+    /// # Errors
+    ///
+    /// As [`Assumptions::format_scope`].
+    pub(crate) fn format_display(&self, context: &mut Context) -> Result<String> {
+        if self.is_empty() {
+            context.charge_output(1)?;
+            return Ok(String::from("-"));
+        }
+        self.format_scope(context)
+    }
+
     /// Queries whether `term` satisfies `property` under `self`.
     ///
     /// Traverses `term` iteratively using an explicit heap stack (no native

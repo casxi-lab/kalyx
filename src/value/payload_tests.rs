@@ -1,7 +1,7 @@
-//! Unit tests of the payloads that the numerical values, the number fields and
-//! the results of the algebra and root operations are: the display text of
-//! each kind, its charge, the two equalities, and the storage costs of the
-//! contracts of the results, summed by hand.
+//! Unit tests of the payloads that the numerical values, the number fields, the
+//! results of the algebra and root operations and the assumption scopes are: the
+//! display text of each kind, its charge, the two equalities, and the storage
+//! costs of the contracts of the results, summed by hand.
 
 use super::tests::{atom_of, check_equality, make_context, term_of};
 use super::{List, Value};
@@ -21,6 +21,7 @@ use crate::real_roots::{
     ComplexRoots, FieldElement, RealRoots, isolate_complex_roots, isolate_real_roots,
 };
 use crate::real_sets::solve_condition;
+use crate::syntax::parse_scope;
 use crate::term::{Relation, Term};
 use crate::{Context, ErrorKind, Guarantee, LimitField, LimitId, Limits, Settled, Truth};
 
@@ -223,6 +224,14 @@ fn example(name: &str, other: bool) -> Value {
             let left = pick(other, "sin(x)", "2*sin(x)");
             atom_of(name, solve(left, Relation::Gt, "0"))
         }
+        "assumption-scope" => {
+            let source = pick(
+                other,
+                "y: !real, x: positive & !integer",
+                "y: !real, x: positive",
+            );
+            atom_of(name, parse_scope(source, context).unwrap())
+        }
         _ => panic!("no example of the kind {name}"),
     }
 }
@@ -304,6 +313,8 @@ payload_tests! {
         "union(Iio(-1), Ioi(1))", Truth::False;
     a_relation_is_a_payload: "relation",
         "completeness=unsolved; solutions=union(); domain=reals(); residual=sin(x) > 0", Truth::Unknown;
+    a_scope_is_a_payload: "assumption-scope",
+        "x: positive, x: !integer, y: !real", Truth::False;
 }
 
 #[test]

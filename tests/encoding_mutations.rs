@@ -76,7 +76,7 @@ fn the_seed_table_has_the_seeds_of_each_group_and_of_every_kind() {
         assert_eq!(is_valid(seed), seed.group <= "G08", "{}", seed.name);
     }
     let sizes: Vec<i32> = groups.into_values().collect();
-    assert_eq!(sizes, [49, 4, 5, 4, 3, 5, 3, 2, 12, 10, 4, 6, 5, 10, 4]);
+    assert_eq!(sizes, [50, 4, 5, 4, 3, 5, 3, 2, 11, 10, 4, 6, 5, 10, 4]);
     let names: HashSet<&str> = seeds.iter().map(|seed| seed.name).collect();
     assert_eq!(names.len(), SEEDS);
 

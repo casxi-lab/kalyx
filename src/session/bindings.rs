@@ -1,32 +1,38 @@
-//! The named values of a session with their storage.
+//! The named values and the assumptions of a session with their storage.
 
 use std::collections::BTreeMap;
 
+use crate::assumptions::Assumptions;
 use crate::context::{Storage, StorageCost};
 use crate::value::Value;
 
-/// The bindings of a session: its values by name, in the byte order of the
-/// names, and the storage of all of them.
+/// The bindings and the assumptions of a session: its values by name, in the
+/// byte order of the names, what its requests assume of the symbols, and the
+/// storage of all of them.
 ///
 /// The total is kept beside the values and changed with them, so reading it
 /// visits no binding.
 #[derive(Debug, Default)]
 pub(crate) struct Bindings {
     values: BTreeMap<String, Value>,
-    // Invariant: the sum of `binding_storage` over `values`.
+    assumptions: Assumptions,
+    // Invariant: the sum of `binding_storage` over `values` and of
+    // `scope_storage` of `assumptions`.
     total: Storage,
 }
 
-/// A change of the bindings that a request computed and that step 9 of its
-/// order commits.
+/// A change of the bindings or of the assumptions that a request computed and
+/// that step 9 of its order commits.
 #[derive(Debug)]
 pub(crate) enum Change {
     /// Binds the name to the value, in place of a value that it had.
     Bind(String, Value),
     /// Removes the binding of the name, if there is one.
     Remove(String),
-    /// Removes every binding.
+    /// Removes every binding; the assumptions stay.
     Clear,
+    /// Puts these assumptions in place of those of the session.
+    Assume(Assumptions),
 }
 
 /// What the binding of `name` to `value` retains: the storage of the value,
@@ -36,6 +42,16 @@ fn binding_storage(name: &str, value: &Value) -> Storage {
     value
         .storage()
         .saturating_add(Storage::new(0, name.len() as u64))
+}
+
+/// What the assumptions `scope` of a session retain: nothing without a fact, so
+/// a session that assumes nothing counts its bindings alone.
+fn scope_storage(scope: &Assumptions) -> Storage {
+    if scope.is_empty() {
+        Storage::ZERO
+    } else {
+        scope.storage()
+    }
 }
 
 impl Bindings {
@@ -49,9 +65,14 @@ impl Bindings {
         self.values.is_empty()
     }
 
-    /// The storage of all bindings.
+    /// The storage of all bindings and of the assumptions.
     pub(crate) const fn total(&self) -> Storage {
         self.total
+    }
+
+    /// What the requests of the session assume.
+    pub(crate) const fn assumptions(&self) -> &Assumptions {
+        &self.assumptions
     }
 
     /// The value bound to `name`, found with a number of comparisons that is
@@ -71,19 +92,24 @@ impl Bindings {
         })
     }
 
-    /// The storage of all bindings once `change` is applied, where a binding
-    /// that is replaced or removed no longer counts.
+    /// The storage of all bindings and of the assumptions once `change` is
+    /// applied, where a binding that is replaced or removed no longer counts, nor
+    /// do assumptions that are replaced.
     pub(crate) fn total_after(&self, change: &Change) -> Storage {
         match change {
             Change::Bind(name, value) => self
                 .total_without(name)
                 .saturating_add(binding_storage(name, value)),
             Change::Remove(name) => self.total_without(name),
-            Change::Clear => Storage::ZERO,
+            Change::Clear => scope_storage(&self.assumptions),
+            Change::Assume(scope) => self
+                .total
+                .saturating_sub(scope_storage(&self.assumptions))
+                .saturating_add(scope_storage(scope)),
         }
     }
 
-    /// The storage of all bindings but the one of `name`.
+    /// The storage of all but the binding of `name`.
     fn total_without(&self, name: &str) -> Storage {
         match self.get(name) {
             Some(value) => self.total.saturating_sub(binding_storage(name, value)),
@@ -104,6 +130,10 @@ impl Bindings {
                 let removed = self.values.len();
                 self.values.clear();
                 removed
+            }
+            Change::Assume(scope) => {
+                self.assumptions = scope;
+                0
             }
         }
     }

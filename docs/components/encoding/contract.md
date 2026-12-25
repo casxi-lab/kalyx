@@ -26,18 +26,19 @@ pure-computation cache key, the planned library entries `value_digest` and
 **Status.** Implemented (`src/encoding.rs` and `src/encoding/`): the [public
 entries](#public-entries) `encode_value` and `decode_value`, the carrier primitives, the
 version byte, the tag dispatch, the five shared enum code tables, the framing of the
-three stored classes, the content digest, and all 49 value kinds that the [value-kind
-registry](../value/contract.md#value-kind-registry-table) holds so far. These are 43
+three stored classes, the content digest, and all 50 value kinds that the [value-kind
+registry](../value/contract.md#value-kind-registry-table) holds so far. These are the 44
 kinds of the [first part](#formal-specification-partition): `number` (`0x17`),
 `binary64` (`0x4C`), the four [numerical values](#numerical-values-0x40-to-0x43) (`0x40`
-to `0x43`), [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`), and
-the 36 kinds of [terms, algebra, roots and
+to `0x43`), [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`),
+[`assumption-scope`](#assumption-scopes-0x4f) (`0x4F`), and the 36 kinds of [terms,
+algebra, roots and
 sets](#payload-layouts-of-terms-algebra-roots-and-sets) (`0x00` to `0x16`, `0x18` to
 `0x24`); and the six kinds of the second part: the [strings and
 containers](#strings-and-containers-0x44-to-0x48) (`0x44` to `0x48`) and
 [`iterator`](#composite-iterators-user-functions-and-programs) (`0x49`) with the stages
-`0x00` to `0x04` and `0x07`. The other four kinds of this release, `0x4A`, `0x4B`,
-`0x4D` and `0x4F`, are not registered yet, and the code does not have the stages `0x05`
+`0x00` to `0x04` and `0x07`. The other three kinds of this release, `0x4A`, `0x4B`
+and `0x4D`, are not registered yet, and the code does not have the stages `0x05`
 and `0x06`, which apply a user function: until they are implemented, decoding rejects
 these tags like any unassigned one, with `FaultKind::InvalidEncoding`. The functions for
 stored values and for content digests are inside the crate, and no public entry calls
@@ -55,10 +56,10 @@ and are never renumbered or reused.
   - Canonical binary data-value encoding and decoding for the 53 constructible
     value kinds of the
     [value-kind registry table](../value/contract.md#value-kind-registry-table).
-    49 of them are implemented, among them the collections, `iterator`, `binary64`
-    and `polynomial`. The other four are [planned](#not-yet): `user-function`
-    (`0x4A`), `program` (`0x4B`), `random-stream` (`0x4D`) and `assumption-scope`
-    (`0x4F`), and so are the stages `Map` and `Filter` of an iterator.
+    50 of them are implemented, among them the collections, `iterator`, `binary64`,
+    `polynomial` and `assumption-scope`. The other three are [planned](#not-yet):
+    `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`), and so
+    are the stages `Map` and `Filter` of an iterator.
   - Recognition and deterministic `FaultKind::Unsupported` rejection of the 4
     reserved non-constructible value tags (`0xC0..=0xC3`).
   - Stored-value framing for the three stored classes (`Data`,
@@ -1898,6 +1899,9 @@ added here with their code. For the kinds that the code covers:
     validation of a number field, whose charges are listed below. After the last byte
     the constructors of the coefficients, of the ring and of the polynomial build the
     value, with their own charges.
+  - An `assumption-scope` reads its entries for no other unit and compares their cost.
+    `Assumptions::from_entries` then builds the scope, for one unit per entry, and
+    `Value::from_atom` checks its storage, for one unit.
   - A kind of the [payload layouts](#checks-of-these-payloads) follows the steps
     listed there. Reading its fields charges one unit for the
     reduction of each fraction. Validating charges one unit per node, the charges of
@@ -2013,7 +2017,9 @@ added here with their code. For the kinds that the code covers:
   A `polynomial` is not written twice: each field is compared with its limit in the
   order of the wire, for one unit per written term, also in a minimal polynomial and
   in a coefficient over a number field. Encoding validates no modulus and no minimal
-  polynomial again.
+  polynomial again. An `assumption-scope` is not read again either: the length of each
+  name is compared with `max_input_bytes` in the order of the wire, for no unit, before
+  the payload is written.
 
   A string, a container or an iterator is gone through once before anything is written,
   for one unit per step: one for each value, one for the end of each sequence of values
@@ -2060,14 +2066,13 @@ added here with their code. For the kinds that the code covers:
 
 The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 1](#formal-specification-partition) correspond to the functions of `src/encoding.rs` and
-`src/encoding/`; the code covers 43 of the 44 kinds of part 1, all but
-`assumption-scope`:
+`src/encoding/`; the code covers all 44 kinds of part 1:
 
 | Specification | Rust | Notes |
 | --- | --- | --- |
 | `Rejection.invalid`, `.unverified`, `.unsupported`, `.resourceLimit` | `FaultKind::InvalidEncoding`, `VerificationFailure`, `Unsupported`; `ErrorKind::ResourceLimit` with its `LimitField` | |
 | `Byte`, `Dec`, `need`, `rejection`, `Rejection.isResourceLimit`, `isResourceLimitDec` | `u8`, `Result`, `invalid` | A byte of the specification is a natural number, so its decoder also checks that it is below 256. |
-| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf`; `check_beside`, `Standing::admit` and `Input::take` inside another value | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. `rejected_number` and `join_leaf` serve a leaf that no value has. Inside another value the cost of what was read before is added to each comparison. |
+| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf`; `check_beside`, `Standing::admit` and `Input::take` inside another value, and `check_beside` also for an `assumption-scope` that is a value of its own | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. `rejected_number` and `join_leaf` serve a leaf that no value has. Inside another value the cost of what was read before is added to each comparison. |
 | `sentinel`, `digitBase` | `TERMINATOR`, `RADIX` | |
 | `encodeNat` | `Writer::natural`, `Writer::size`, `Integer::to_base255_digits` | |
 | `digitCount`, `bitCap` | `digit_count`, `digit_cap` | |
@@ -2085,7 +2090,7 @@ The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 | `Evidence`, `Completeness`, `Guarantee`, `encodeMathState`, `decodeMathStateByte`, `encodeTruth`, `decodeTruthByte`, `encodeEvidence`, `decodeEvidenceByte`, `encodeCompleteness`, `decodeCompletenessByte`, `encodeGuarantee`, `decodeGuaranteeByte`, `readEnumByte` | `math_state_code`, `math_state_from_code`, and the pairs `truth_*`, `evidence_*`, `completeness_*` and `guarantee_*` | The completeness is that of a `relation`. |
 | `allMathStates`, `allTruths`, `allEvidences`, `allCompletenesses`, `allGuarantees`, `NumericMethod.all`, `StoredKind.all`, `ReservedSlot.all`, `StructuredKind.all` | none; the tables of the tests, and `RESERVED_SLOTS` for the slots | The lists over which the specification states its tables. |
 | `StoredKind.byte`, `StoredKind.ofByte` | `StoredClass::code`, `stored_class_from_code` | |
-| `ReservedSlot.ofTag?`, `ReservedSlot.tag`, `isPart1DataTag`, `TopTagClass`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind`, `RESERVED_SLOTS` | `0x4F` (`assumption-scope`) is a tag of the specification that the Rust registry does not hold until the session-scoped assumptions, planned for release 0.3, register it; until then it is unassigned, `FaultKind::InvalidEncoding`. |
+| `ReservedSlot.ofTag?`, `ReservedSlot.tag`, `isPart1DataTag`, `TopTagClass`, `classifyTopTag` | `resolve_constructible_tag`, `covered_kind`, `RESERVED_SLOTS` | The registry holds the 44 kinds of part 1. |
 | `EncodingPart`, `encodingPartOf`, `kindsInPart` | `covered_kind` | The code has the kinds of the parts 1 and 2 that the registry holds. The tags of the other kinds are unassigned. |
 | `AlgFlavor`, `AlgFlavor.valueKind`, `AlgFlavor.tag`, `AlgFlavor.ofTag?`, `StructuredKind`, `StructuredKind.valueKind`, `StructuredKind.tag`, `StructuredKind.ofTag?`, `Part1Value.kind`, `Part1Value.tag` | `LeafKind`, `StructuredKind`, `AnswerKind` and the shapes of `src/encoding/terms.rs`; `KindDescriptor` | The Rust `StructuredKind` has the kinds whose fields are terms, and `AnswerKind` those of the [results of the algebra](#fields-of-the-kinds). |
 | `Part1Value.checkClassFits`, `Part1Value.checkFields`, `Part1Value.classFits`, `ErasedPoly.classFits`, `ErasedPoly.checkClassFits`, `Part1Value.FitsBody`, `checkAlgMinPolyFits`, `algMinPolyFitsBool` | `admitted_payload`, `checked_payload`, `checked_number`, `write_payload`, `write_leaf`, `write_answer`; in decoding `Reader::natural`, `Term::number`, `read_payload`, `read_leaf`, `read_fields` and `read_relation` | Both sides check the bits and the depth. A `number` has depth 1, so it needs `max_depth` $\ge 1$; a `binary64` has depth 0. For the kinds of the payload layouts and the numerical values both sides run the same functions. For a `polynomial`, `check_polynomial` compares its fields in the order in which `read_polynomial` reads them. `checked_payload` leaves the depth and the cost of a kind without a length to its caller. Apart from [isolating the roots](#order-of-checks-and-charges) of a real irrational `complex-algebraic`, the code can name another limit than the specification when it encodes, always with `ResourceLimit`, in these cases. It reads the fields of a whole `real-algebraic` or `complex-algebraic` again as decoding does, so it compares the count of the lower coefficients with `max_nodes` before the coefficients; the specification does not compare this count, and neither does the code for such a number inside another value. For the two algebraic constants the code compares the degree before the count, as on the wire, and the specification the count first: with `max_input_bytes` 1 and `max_exponent` 2 the real root of $x^3 - x - 1$ fails with `Exponent` in the code and with `InputBytes` in the specification. An algebraic number that is a rational other than 0 is negated before it is written, so its bits are compared before the degree 1, and inside a `real-set`, a `relation` or a `complex-roots` also before the fields in front of it and before the length, the nodes and the bytes of the whole payload: with `max_input_bytes` 5 and `max_integer_bits` 1 the set of 1/2 alone fails with `IntegerBits` in the code and with `InputBytes` in the specification. The counts of a `polynomial` and of an `assumption-scope` are compared with the nodes that are left only when they are decoded; for encoding they show in the nodes of the value. |
@@ -2099,7 +2104,7 @@ The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 | `decodeErasedPoly`, `decodePolyTail`, `decodePolyTerms`, `decodeModCoeff`, `decodeNfCoeff`, `degreeAbove`, `checkSortedTerms` | `read_polynomial`, `read_ring`, `WirePolynomial::read_pairs`, `WirePolynomial::read_coefficient`, `check_ascending_degree` | The cost is compared after the header, after each term and after the name of a variable that no term has charged. |
 | `AlgMinPoly`, `AlgNumber`, `NfCoeff` | `NumberField` and `RootIdentity`; `RealAlgebraic` and `ComplexAlgebraic`; `FieldElement` | |
 | `encodeAlgMinPoly`, `decodeAlgMinPoly`, `decodeNfTerms`, `encodeEmbedding`, `decodeEmbedding`, `readAlgebraic` | `write_monic`, `write_terms`, `write_embedding`, `read_field`, `read_terms` | Shared by `polynomial`, `number-field` and `field-element`; the algebraic numbers use the first two, `read_terms` and `read_identity`. |
-| `propertyMasks`, `PropertyMask`, `PropertyMask.ofByte`, `encodeScopeEntries`, `identAbove`, `decodeScopeEntries`, `readScope`, `scopeCost` | `Assumptions::mask_basis`, `write_scope_entries`, `check_ascending_name`, `read_scope_entries` | Only for the scope of a `query` and of the other kinds that carry one; `assumption-scope` itself is not in the code yet. |
+| `propertyMasks`, `PropertyMask`, `PropertyMask.ofByte`, `encodeScopeEntries`, `identAbove`, `decodeScopeEntries`, `readScope`, `scopeCost` | `Assumptions::mask_basis`, `write_scope`, `write_scope_entries`, `check_ascending_name`, `read_scope` | For an `assumption-scope`, and for the scope of a `query` and of the other kinds that carry one. The cost of an `assumption-scope` is compared when all its entries have been read. |
 | `PayloadKind`, `RevalItem`, `Part1Value.revalItem`, `Isolation`, `IsolatingBox` | `ReadPayload`, `PlainFields`, `AnswerFields`, `RelationFields`, `RootIdentity`; the endpoints that `RealAlgebraic` and `ComplexAlgebraic` hold | The payloads that the specification leaves opaque have fields in Rust. Isolating data is never written. |
 | `Reval.accept` | `rebuild`, `PlainFields::validate`, `is_acceptable` and the constructors that `join_structured` calls; `AnswerFields::join`, `join_relation` and `is_consistent` | The [parameter](#parameter-for-the-parts-outside-the-specification) has no part in `number` and `binary64`. |
 | `Reval.cost`, `Reval.depth`, `Part1Value.depth` | `TermPart::cost`, `TermPart::levels`, `PayloadReader`; `FieldReader::add` | Sums of the node formulas of the terms, and of the [costs of the other fields](#cost-of-the-algebra-roots-and-sets), while the payload is read. They equal `Value::storage`, less any isolating data, and the depth of the value. |
@@ -2132,7 +2137,7 @@ the value model.
 | --- | --- | --- |
 | `DataValue`, `Stage`, `LeafStage`, `StageRow`, `EnumKind`, `Forecast` | `Value` with `Tree`, `Stage`, `OpenRow`, `EnumerationKind`, `IteratorForecast` | The variants of functions, programs, streams and of `apply` have no counterpart yet. |
 | `Measure`, `DataValue.fold`, `foldList`, `foldFields`, `foldEntries`, `foldSources`, `foldLeaf`, `foldPending`, `foldStage`, `LeafStage.map`, `LeafStage.held`, `Stage.held`, `Stage.subtrees`, `Stage.size` | `Walk` of `src/encoding/pieces.rs`; `NestedReader` and `StageTable` | The walk of the encoder and the stack of the decoder replace the recursion. |
-| `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | `isDataTag` holds for `0x4A`, `0x4B`, `0x4D` and `0x4F` too. The registry does not hold these kinds yet, so their tags are unassigned under all limits, also when the input is longer than `max_input_bytes`. |
+| `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | `isDataTag` holds for `0x4A`, `0x4B` and `0x4D` too. The registry does not hold these kinds yet, so their tags are unassigned under all limits, also when the input is longer than `max_input_bytes`. |
 | `DataValue.encodeBody`, `encodeParts`, `encodeRow`, `encodeLeaf`, `Stage.rows` | `list_pieces`, `write_pieces`, `RowTable` | The walk lists the pieces of the encoding, and the number of the rows is filled in when the table ends. |
 | `encodeMapKey`, `decodeMapKey`, `MapKey.ltDec`, `Ident.ltDec`, `readEntries` | `write_key`, `read_key_after`, `read_name_after`, `check_ascending` | |
 | `encodeText`, `decodeText` | `Writer::text`, `Reader::text` | |
@@ -2177,10 +2182,10 @@ The files of the last column are in `src/encoding/` unless their path says other
 
 | Requirement | Summary | Release 0.3 status | Notes and disposition | Tests |
 | --- | --- | --- | --- | --- |
-| `ENC-R01` | Classes and sameness | Active (adapted) | Covers the 53 constructible data-value kinds of releases 0.1 to 0.3 (plus 4 reserved slots), of which 49 are implemented and `user-function`, `program`, `random-stream` and `assumption-scope` [planned](#not-yet), and stored classes `Data` (`0xD0`), `VerifiableResult` (`0xD1`), and `ExpensiveResult` (`0xD2`). Exact matrices deferred to 0.4, arrays to 0.5, typed tables and `distribution` to 0.6, `quantity`/`date`/`geometry` to 0.7. | `tests.rs::every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported`, `tests.rs::every_kind_of_one_value_can_be_stored_and_encoded`, `tests.rs::the_class_bytes_of_stored_values_are_fixed`, `tests.rs::stored_values_have_a_class_byte_and_round_trip`, `tests.rs::the_reserved_quantity_tag_is_unsupported`, `tests.rs::the_reserved_date_tag_is_unsupported`, `tests.rs::the_reserved_distribution_tag_is_unsupported`, `tests.rs::the_reserved_geometry_tag_is_unsupported` |
-| `ENC-R02` | Canonical encoder | Active | Total canonical encoder for the 53 constructible value kinds, implemented for the 49 that the registry holds; equal canonical values produce byte-identical codes and equal codes imply equal values. | `tests.rs::equal_numbers_have_equal_encodings_however_they_were_built`, `tests.rs::a_binary64_value_from_its_bits_and_from_a_scalar_has_one_encoding`, `term_tests.rs::two_orders_of_construction_have_one_encoding` (one for each of 41 kinds), `collection_tests.rs::equal_values_have_equal_bytes_however_they_were_made` |
+| `ENC-R01` | Classes and sameness | Active (adapted) | Covers the 53 constructible data-value kinds of releases 0.1 to 0.3 (plus 4 reserved slots), of which 50 are implemented and `user-function`, `program` and `random-stream` [planned](#not-yet), and stored classes `Data` (`0xD0`), `VerifiableResult` (`0xD1`), and `ExpensiveResult` (`0xD2`). Exact matrices deferred to 0.4, arrays to 0.5, typed tables and `distribution` to 0.6, `quantity`/`date`/`geometry` to 0.7. | `tests.rs::every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported`, `tests.rs::every_kind_of_one_value_can_be_stored_and_encoded`, `tests.rs::the_class_bytes_of_stored_values_are_fixed`, `tests.rs::stored_values_have_a_class_byte_and_round_trip`, `tests.rs::the_reserved_quantity_tag_is_unsupported`, `tests.rs::the_reserved_date_tag_is_unsupported`, `tests.rs::the_reserved_distribution_tag_is_unsupported`, `tests.rs::the_reserved_geometry_tag_is_unsupported` |
+| `ENC-R02` | Canonical encoder | Active | Total canonical encoder for the 53 constructible value kinds, implemented for the 50 that the registry holds; equal canonical values produce byte-identical codes and equal codes imply equal values. | `tests.rs::equal_numbers_have_equal_encodings_however_they_were_built`, `tests.rs::a_binary64_value_from_its_bits_and_from_a_scalar_has_one_encoding`, `term_tests.rs::two_orders_of_construction_have_one_encoding` (one for each of 42 kinds), `collection_tests.rs::equal_values_have_equal_bytes_however_they_were_made` |
 | `ENC-R03` | Three formats | Active (partial; snapshots deferred to 1.0) | Version byte fixed at `0x01`; disjoint 1-byte second-byte space (`0x00..=0xBF` data values, `0xC0..=0xCF` reserved slots, `0xD0..=0xDF` stored classes, `0xE0..=0xEF` envelopes/snapshots, `0xFF` reserved escape). Supersedes earlier draft bytes `16..=18` and `32`. | `tests.rs::the_byte_after_the_version_has_one_meaning`, `tests.rs::an_unknown_version_is_rejected`, `tests.rs::an_unassigned_tag_of_the_first_releases_is_rejected`, `tests.rs::a_tag_of_a_later_release_is_rejected`, `tests.rs::an_unassigned_reserved_slot_is_rejected`, `tests.rs::a_stored_class_byte_is_not_a_value_tag`, `tests.rs::an_unassigned_stored_class_byte_is_rejected`, `tests.rs::the_environment_snapshot_byte_is_rejected`, `tests.rs::the_multibyte_escape_byte_is_rejected`, `collection_tests.rs::reserved_and_unassigned_tags_inside_a_value_are_told_apart` |
-| `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. | `round_trip_tests.rs::random_values_round_trip` (a module with one test for each of 49 kinds), `round_trip_tests.rs::the_plans_are_the_registered_kinds_and_draw_3060_values`, `seed_tests.rs::every_valid_seed_is_the_encoding_of_its_value`, `term_tests.rs::a_value_round_trips` (one for each of 41 kinds), `collection_tests.rs::decoded_iterators_go_on_like_the_encoded_ones` |
+| `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. | `round_trip_tests.rs::random_values_round_trip` (a module with one test for each of 50 kinds), `round_trip_tests.rs::the_plans_are_the_registered_kinds_and_draw_3124_values`, `seed_tests.rs::every_valid_seed_is_the_encoding_of_its_value`, `term_tests.rs::a_value_round_trips` (one for each of 42 kinds), `collection_tests.rs::decoded_iterators_go_on_like_the_encoded_ones` |
 | `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected, with `FaultKind::InvalidEncoding` unless a limit is exceeded first. | `tests.rs::every_proper_prefix_of_an_encoding_is_rejected`, `tests.rs::a_byte_after_the_value_is_rejected`, `tests.rs::a_number_with_a_zero_as_last_digit_is_rejected`, `tests.rs::a_negative_zero_is_rejected`, `tests.rs::a_fraction_with_a_common_factor_is_rejected`, `term_tests.rs::a_term_that_its_constructor_does_not_return_is_rejected`, `term_tests.rs::every_proper_prefix_and_every_longer_input_is_rejected`, `collection_tests.rs::keys_out_of_order_or_of_an_unknown_form_are_rejected`, `collection_tests.rs::states_that_no_iterator_has_are_rejected_as_no_encoding`, `collection_tests.rs::a_stage_table_is_the_post_order_of_one_tree`, `seed_tests.rs::every_malformed_seed_fails_with_the_error_of_its_row`, and the tests of `ENC-R06` |
 | `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors. The tests decode 10,000 deterministic mutations of 126 seeds, and the allocation check 2,000 others under a counting allocator, with a bound on the live bytes of each decoding and none left behind. | `tests/encoding_mutations.rs::mutations_0_to_2499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_2500_to_4999_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_5000_to_7499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_7500_to_9999_give_a_value_or_a_known_error`, `boundary_tests.rs::random_values_round_trip_and_random_mutations_are_rejected_without_a_panic`, `term_boundary_tests.rs::random_values_of_every_kind_round_trip_and_mutations_never_panic`, `collection_boundary_tests.rs::random_collections_round_trip_and_random_mutations_are_rejected_without_a_panic`, `checks/allocation/src/encoding.rs::check_mutations` and `checks/allocation/src/encoding.rs::check_declared_counts` (run by the program of the check) |
 | `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation. Encoders and decoders use explicit stacks and open no frame, so `max_frames` bounds only [validating a value again](#receiving-checks-limits-and-error-mapping) and the isolation that finds the index of a real irrational `complex-algebraic`. | `boundary_tests.rs::a_wide_number_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `boundary_tests.rs::a_wide_integer_without_room_for_its_least_bytes_fails_before_its_charge`, `numeric_tests.rs::the_fixed_widths_of_numerical_fields_hold_under_every_limit`, `term_boundary_tests.rs::a_term_of_every_layer_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `term_boundary_tests.rs::a_sum_at_the_depth_limit_round_trips_and_a_deeper_one_fails_on_a_two_mebibyte_stack`, `term_boundary_tests.rs::the_encoder_the_decoder_and_the_value_model_use_one_storage_cost`, `collection_tests.rs::decoding_reports_the_first_limit_that_a_part_exceeds`, `collection_tests.rs::an_encoding_reports_all_fields_and_then_the_depth_the_nodes_the_bytes_and_the_output`, `collection_tests.rs::every_literal_that_the_default_depth_admits_is_encoded_and_read_back`, `collection_tests.rs::a_literal_one_level_deeper_is_refused_by_the_reader_and_by_the_encoding`, `collection_tests.rs::a_large_declared_count_ends_at_the_nodes`, `collection_boundary_tests.rs::a_value_of_most_kinds_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `collection_boundary_tests.rs::a_hundred_thousand_levels_round_trip_on_a_two_mebibyte_stack` |
@@ -2196,16 +2201,16 @@ The unit tests in `src/encoding/tests.rs` and `src/encoding/boundary_tests.rs` c
 what is implemented: the byte examples of
 `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives, `number`,
 `binary64` and stored values; one test per rejected spelling; the code tables
-of the shared types and of the payload fields; one value of each of the 44 kinds other than
+of the shared types and of the payload fields; one value of each of the 45 kinds other than
 the collections, each with a round trip; and, for a `number` of 4,000 bits and the
 `binary64` value $-0.0$, the exact limits and one less, cancellation at every charge, a
 passed deadline, the state after a failure, and 256 fixed-seed random values with
 mutated encodings.
 
 `src/encoding/term_tests.rs` covers the kinds of the payload layouts, the numerical
-values and `polynomial`: for each of these 41 kinds two orders of construction with
-one encoding and a round trip. For the terms, the algebraic numbers and the results
-made of terms it has every example and every rejected input of
+values, `polynomial` and `assumption-scope`: for each of these 42 kinds two orders of
+construction with one encoding and a round trip. For the terms, the algebraic numbers and
+the results made of terms it has every example and every rejected input of
 [their layouts](#payload-layouts-of-terms-algebra-roots-and-sets), and
 one test per condition that is checked last. `src/encoding/numeric_tests.rs`,
 `src/encoding/polynomial_tests.rs` and `src/encoding/answer_tests.rs` do the same for
@@ -2219,7 +2224,7 @@ shape, of a sum of the largest depth, of a real and a complex root, of a series,
 polynomial of three terms over $\mathbb{Q}(\sqrt 2)$, of a complex enclosure, of an
 element of a number field, of a list of complex roots, of a factorization in two
 variables and of a relation; the storage cost that the encoder, the decoder and the
-value model share for each of the 43 kinds of part 1, also for polynomials that are 0 or
+value model share for each of the 44 kinds of part 1, also for polynomials that are 0 or
 constant and for results without a part; the [laws of
 `Reval`](#parameter-for-the-parts-outside-the-specification); inputs with a term that is
 not canonical under every amount of work; decoding while a frame is open; and 256
@@ -2228,7 +2233,7 @@ fixed-seed random values of these kinds with mutated encodings.
 `src/encoding/collection_tests.rs` covers the strings, the containers and the iterators:
 bytes, costs and depths of examples of
 `verification/Kalyx/SpecTests/Encoding/CollectionTests.lean`; rejected keys, tags,
-states and tables; each of the 43 kinds of part 1 inside a list and inside a stage, with
+states and tables; each of the 44 kinds of part 1 inside a list and inside a stage, with
 its cost and its depth; for every kind with a length a payload that no value has inside
 a list, with what may follow it; the limit that is reported when a part exceeds two of
 them; the states of all products of one to three sources with one to four elements each
@@ -2243,14 +2248,14 @@ as many numbers as the default `max_nodes` admits.
 values in all six entries, chains of 100,000 levels and of 20,000 mixed levels on a
 stack of 2 MiB, and 256 fixed-seed random values with mutated encodings.
 
-Of the following suites, 1, 4 and 5 cover all 49 kinds that the library holds. Their
+Of the following suites, 1, 4 and 5 cover all 50 kinds that the library holds. Their
 lists are compared with `VALUE_KINDS`, so they fail when a kind is registered without its
 tests. The kinds and stages that are [not there yet](#not-yet) join them with their code:
-user functions with sorted captures, programs, random streams, assumption scopes, and the
-stages `Map` and `Filter`.
+user functions with sorted captures, programs, random streams, and the stages `Map` and
+`Filter`.
 
 1. **Full value-kind round trip and unique spelling.**
-   `src/encoding/round_trip_tests.rs` draws 3,060 random values, 8 to 256 of each kind.
+   `src/encoding/round_trip_tests.rs` draws 3,124 random values, 8 to 256 of each kind.
    The seed of a kind is `0x4B41_4C59_5856_0000` plus its tag.
    - Each value is encoded, decoded and encoded again. The copy equals the value and has
      its kind and its cost, the two encodings are the same bytes, and their number is at
@@ -2287,11 +2292,11 @@ stages `Map` and `Filter`.
    message given in parts with the whole one. `src/encoding/tests.rs` compares the digest
    of a value with that of its encoding, computed outside the library.
 4. **Deterministic mutations on the stable toolchain.** `tests/encoding_mutations.rs`
-   changes the 126 seeds of `tests/support/encoding_seeds.tsv`: 75 encodings, with one of
+   changes the 126 seeds of `tests/support/encoding_seeds.tsv`: 76 encodings, with one of
    each kind, the other rings of a `polynomial`, the stages and states of iterators, empty
-   and nested containers and values of depth 128; and 51 malformed inputs.
-   `src/encoding/seed_tests.rs` compares each of the 75 with the encoding of a value that
-   it constructs, and each of the 51 with its error. `tests/support/encoding_mutations.rs`
+   and nested containers and values of depth 128; and 50 malformed inputs.
+   `src/encoding/seed_tests.rs` compares each of the 76 with the encoding of a value that
+   it constructs, and each of the 50 with its error. `tests/support/encoding_mutations.rs`
    has the six operators:
    1. flip a bit, or replace a byte;
    2. truncate, half of the time at the start of a field;
@@ -2535,8 +2540,8 @@ error-kind monotonicity.
 | Capability | Planned release | Notes |
 | --- | --- | --- |
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
-| The kinds `user-function` (`0x4A`), `program` (`0x4B`), `random-stream` (`0x4D`) and `assumption-scope` (`0x4F`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. |
-| The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like the four kinds: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
+| The kinds `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. |
+| The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like the three kinds: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
 | Public entries for content digests and the cache key (`value_digest`, `compute_cache_key`), and the commands `encode-value`, `decode-value` and `value-digest` | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states them. The function for digests is implemented inside the crate. |
 | Public entries for stored values | none assigned | The functions that write and read them are implemented inside the crate. |
 

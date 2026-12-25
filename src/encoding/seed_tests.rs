@@ -377,6 +377,7 @@ fn seed_value(name: &str) -> Value {
         "number" => number(-7, 2),
         "binary64" => binary64(0x3FF8_0000_0000_0000),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => numeric(name),
+        "assumption-scope" => value_of(name, positive(&["y", "x"])),
         "term"
         | "divrem"
         | "gcdex"
@@ -456,7 +457,7 @@ fn spelled(bytes: &[u8]) -> String {
 fn every_valid_seed_is_the_encoding_of_its_value() {
     let rows = rows();
     let valid: Vec<_> = rows.iter().filter(|row| row.1 == "ok").collect();
-    assert_eq!(valid.len(), 75);
+    assert_eq!(valid.len(), 76);
     let mut wrong = String::new();
     for (name, _, bytes) in valid {
         let value = seed_value(name);
@@ -476,7 +477,7 @@ fn every_valid_seed_is_the_encoding_of_its_value() {
 fn every_malformed_seed_fails_with_the_error_of_its_row() {
     let rows = rows();
     let malformed: Vec<_> = rows.iter().filter(|row| row.1 != "ok").collect();
-    assert_eq!(malformed.len(), 51);
+    assert_eq!(malformed.len(), 50);
     let mut wrong = String::new();
     for (name, expected, bytes) in malformed {
         let found = match decode_value(bytes, &mut default_context()) {

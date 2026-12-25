@@ -309,8 +309,8 @@ pub fn wrapped(shell: &str, body: &str) -> String {
 
 /// Tags that belong to no value: unassigned ones, among them those of the
 /// classes of stored values and of a snapshot.
-const UNASSIGNED_TAGS: [u8; 13] = [
-    0x4A, 0x4B, 0x4D, 0x4F, 0x25, 0x50, 0x60, 0xC4, 0xD0, 0xD1, 0xD2, 0xE0, 0xFF,
+const UNASSIGNED_TAGS: [u8; 12] = [
+    0x4A, 0x4B, 0x4D, 0x25, 0x50, 0x60, 0xC4, 0xD0, 0xD1, 0xD2, 0xE0, 0xFF,
 ];
 
 /// Numbers at the bounds of the default and the tight limits and of machine

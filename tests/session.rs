@@ -1,7 +1,9 @@
 //! The session environment, as code outside the library sees it: the rows of
 //! `tests/fixtures/environment.tsv` in one session, and the 17 session tests
 //! of the earlier implementation that kalyx has a counterpart of, written
-//! anew for its public interface.
+//! anew for its public interface. After them come the requests of
+//! `tests/fixtures/stored_names_regression.tsv`, and random sessions against a
+//! model of their assumptions.
 //!
 //! A test that kalyx answers in another way than the earlier implementation
 //! says so where it does: a session checks no binding that a request does not
@@ -18,18 +20,27 @@
 
 #[path = "support/session_replay.rs"]
 mod session_replay;
+#[allow(
+    dead_code,
+    reason = "the test support module also serves other integration test files"
+)]
+mod support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use kalyx::algebra::RationalFunction;
-use kalyx::command::Answer;
+use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::session::Session;
+use kalyx::syntax::parse_scope;
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled,
 };
 
 use session_replay::{Row, Step, replay, text};
+use support::Sequence;
 
 fn context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -692,6 +703,1040 @@ fn values_that_write_no_variable_count_its_name_once() {
         }
     }
     assert_eq!(measured, expected);
+}
+
+// ---------------------------------------------------------------------------
+// The requests of the forms without stored names
+
+/// A place in a request where an operand is written as a whole: the
+/// operation, the variable, the input and the operand table of a request that
+/// succeeds; the operand of the place, `input` or a role; and a text that the
+/// place does not read and that is no name either. The table is written as in
+/// line mode, and no text of it holds a `;`.
+type Place = [&'static str; 6];
+
+const BROKEN_TERM: &str = "1 + )";
+const BROKEN_SET: &str = "Icc(0, )";
+const BROKEN_CONDITION: &str = "x > )";
+const BROKEN_SCOPE: &str = "x:";
+const BROKEN_FIELD: &str = "field(t^2 + 1, )";
+const BROKEN_PRECISION: &str = "53 bits";
+
+/// The places whose requests the fixture records, one in a line.
+#[rustfmt::skip]
+const PLACES: [Place; 75] = [
+    ["refine", "x", "x^2 - 2", "width=1/100", "input", BROKEN_TERM],
+    ["alg-root", "x", "(x - 1)^3 * (x + 2)", "index=1", "input", BROKEN_TERM],
+    ["complex-roots", "x", "x^2 + 1", "", "input", BROKEN_TERM],
+    ["complex-root", "x", "x^2 + 1", "index=1", "input", BROKEN_TERM],
+    ["set", "", "union(Icc(-1, 1), Ioo(1, 2))", "", "input", BROKEN_SET],
+    ["interval", "", "Icc(0, 1)", "", "input", BROKEN_SET],
+    ["set-union", "", "Icc(0, 1)", "right=Icc(2, 3)", "input", BROKEN_SET],
+    ["set-union", "", "Icc(-1, 1)", "right=Ioo(1, 2)", "right", BROKEN_SET],
+    ["set-intersect", "", "Icc(0, 1)", "right=Ioi(0)", "input", BROKEN_SET],
+    ["set-intersect", "", "Icc(-1, 1)", "right=Ico(1, 2)", "right", BROKEN_SET],
+    ["set-difference", "", "Icc(0, 1)", "right=Ioi(0)", "input", BROKEN_SET],
+    ["set-difference", "", "Icc(-1, 1)", "right=Icc(0, 0)", "right", BROKEN_SET],
+    ["set-complement", "", "Icc(0, 0)", "", "input", BROKEN_SET],
+    ["contains", "", "Icc(0, 1)", "point=1/2", "input", BROKEN_SET],
+    ["rel-not", "x", "1/x > 0", "", "input", BROKEN_CONDITION],
+    ["rel-and", "x", "x > 0", "right=x < 1", "input", BROKEN_CONDITION],
+    ["rel-and", "x", "1/x > 0", "right=x <= 2", "right", BROKEN_CONDITION],
+    ["rel-or", "x", "x > 0", "right=x < -1", "input", BROKEN_CONDITION],
+    ["rel-or", "t", "t^2 < 1", "right=t >= 1", "right", BROKEN_CONDITION],
+    ["fexpr", "", "sqrt(x^2)", "scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-refine", "", "sqrt(x^2)", "scope=x: positive", "scope", BROKEN_SCOPE],
+    ["ask", "", "x", "property=real;scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-ask", "", "x", "property=positive;scope=x: negative", "scope", BROKEN_SCOPE],
+    ["f-diff", "x", "sin(x)", "scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-series", "x", "exp(x)", "center=0;order=3;scope=x: real", "scope", BROKEN_SCOPE],
+    ["f-subs", "", "x", "scope=x: real;binding=x = y", "scope", BROKEN_SCOPE],
+    ["approx", "", "x", "precision=53;scope=x: real;binding=x = 2", "scope", BROKEN_SCOPE],
+    ["at", "x", "(x^2 - 1)/(x - 1)", "point=2", "input", BROKEN_TERM],
+    ["rat-diff", "x", "(x^2 - 1)/(x - 1)", "", "input", BROKEN_TERM],
+    ["apart", "x", "1/(x^2 - 1)", "", "input", BROKEN_TERM],
+    ["alg-at", "t", "t^2 + 1", "point=root(t^2 - 2, 1)", "input", BROKEN_TERM],
+    ["complex-at", "t", "t^2 + 1", "point=i", "input", BROKEN_TERM],
+    ["alg", "", "root(x^2 - 2, 1)", "", "input", BROKEN_TERM],
+    ["radical", "", "-8", "degree=3", "input", BROKEN_TERM],
+    ["minpoly", "t", "root(x^2 - 2, 1)", "", "input", BROKEN_TERM],
+    ["alg-compare", "", "root(x^2 - 2, 1)", "right=1", "input", BROKEN_TERM],
+    ["alg-compare", "", "1", "right=root(x^2 - 2, 1)", "right", BROKEN_TERM],
+    ["alg-at", "x", "x^2", "point=root(t^2 - 2, 1)", "point", BROKEN_TERM],
+    ["contains", "", "Icc(0, 2)", "point=root(x^2 - 2, 1)", "point", BROKEN_TERM],
+    ["complex", "", "1 + 2*i", "", "input", BROKEN_TERM],
+    ["conjugate", "", "1 + i", "", "input", BROKEN_TERM],
+    ["norm2", "", "3 + 4*i", "", "input", BROKEN_TERM],
+    ["principal-root", "", "-8", "degree=3", "input", BROKEN_TERM],
+    ["complex-minpoly", "t", "1 + i", "", "input", BROKEN_TERM],
+    ["complex-real", "", "3 + 4*i", "", "input", BROKEN_TERM],
+    ["complex-imag", "", "3 + 4*i", "", "input", BROKEN_TERM],
+    ["complex-equal", "", "i", "right=-i", "input", BROKEN_TERM],
+    ["complex-equal", "", "1 + i", "right=1 + i", "right", BROKEN_TERM],
+    ["complex-at", "x", "x^2", "point=1 + i", "point", BROKEN_TERM],
+    ["number-field", "x", "x^2 + 1", "embedding=i", "embedding", BROKEN_TERM],
+    ["fexpr", "", "sqrt(x^2)", "", "input", BROKEN_TERM],
+    ["f-refine", "", "sqrt(x^2)", "scope=x: real", "input", BROKEN_TERM],
+    ["f-ask", "", "sqrt(x^2)", "property=real;scope=x: real", "input", BROKEN_TERM],
+    ["f-diff", "x", "sin(x)", "", "input", BROKEN_TERM],
+    ["f-series", "x", "log(x)", "center=1;order=3", "input", BROKEN_TERM],
+    ["f-subs", "", "sin(x)", "binding=x = y", "input", BROKEN_TERM],
+    ["f-subs", "", "sqrt(y)", "binding=y = sin(x)", "binding", BROKEN_TERM],
+    ["approx", "", "sin(x)", "precision=32;scope=-;binding=x = 1/2", "input", BROKEN_TERM],
+    ["approx", "", "x", "precision=53;scope=-;binding=x = 1/3", "binding", BROKEN_TERM],
+    ["mpoly", "", "x + y", "variables=x, y;monomial_order=lex", "input", BROKEN_TERM],
+    ["mdiv", "", "x + y", "variables=x, y;monomial_order=lex;divisor=x", "input", BROKEN_TERM],
+    ["mdiv", "", "x^2 - y^2", "variables=x, y;monomial_order=lex;divisor=x + y", "divisor", BROKEN_TERM],
+    ["mgcd", "", "x + y", "variables=x, y;monomial_order=lex;right=x^2 - y^2", "input", BROKEN_TERM],
+    ["mgcd", "", "x^2 - y^2", "variables=x, y;monomial_order=lex;right=x + y", "right", BROKEN_TERM],
+    ["mfactor", "", "x^2 - y^2", "variables=x, y;monomial_order=lex", "input", BROKEN_TERM],
+    ["mp-at", "", "x + y", "variables=x, y;monomial_order=lex;value=1;value=2", "input", BROKEN_TERM],
+    ["msubs", "", "x + y", "variables=x, y;monomial_order=lex;binding=x = y", "input", BROKEN_TERM],
+    ["msubs", "", "x", "variables=x, y;monomial_order=lex;binding=x = x + y", "binding", BROKEN_TERM],
+    ["mdiff", "x", "x^2*y + 3*y^3", "variables=x, y;monomial_order=lex", "input", BROKEN_TERM],
+    ["field-element", "", "a^(-1)", "field=field(t^2 + 1, 1)", "field", BROKEN_FIELD],
+    ["field-value", "", "a^2", "field=field(t^2 + 1, 1)", "field", BROKEN_FIELD],
+    ["field-element", "", "a^3", "field=field(t^2 + 1, 1)", "input", BROKEN_TERM],
+    ["field-value", "", "-a", "field=field(t^2 + 1, 1)", "input", BROKEN_TERM],
+    ["approx", "", "sqrt(2)", "precision=30;scope=-", "precision", BROKEN_PRECISION],
+    ["simplify", "", "x + x", "", "input", BROKEN_TERM],
+];
+
+/// The name that stands for a whole operand: no reserved name, no word of the
+/// input syntax, no variable of a request and never bound here.
+const UNBOUND: &str = "stored";
+
+/// The places, by operation and operand, where a session looks a name up
+/// before it reads a text, so that a name without a binding is an
+/// `UnknownSymbol` there and no `Syntax` error: every `scope`. The operands
+/// that hold a real set, a condition, a number field or a precision are still
+/// read as a text; they join the list once a session looks names up there. All
+/// other places hold an expression, in which such a name is a symbol.
+const LOOKED_UP: &[(&str, &str)] = &[
+    ("fexpr", "scope"),
+    ("f-refine", "scope"),
+    ("ask", "scope"),
+    ("f-ask", "scope"),
+    ("f-diff", "scope"),
+    ("f-series", "scope"),
+    ("f-subs", "scope"),
+    ("approx", "scope"),
+];
+
+/// The header of `tests/fixtures/stored_names_regression.tsv`.
+const REGRESSION_HEADER: &str =
+    "row\tplace\toperand\tcase\toperation\tvariable\tinput\toperands\twork\tline";
+
+/// The request of one row of the fixture.
+struct Earlier {
+    /// The number of the place, counted from 1.
+    place: usize,
+    operand: &'static str,
+    case: &'static str,
+    operation: &'static str,
+    variable: &'static str,
+    input: String,
+    operands: String,
+}
+
+impl Earlier {
+    /// The request of the place `place`, with `text` for its operand when there
+    /// is one. In a binding, the operand is what follows the `=`.
+    fn new(place: usize, case: &'static str, text: Option<&str>) -> Self {
+        let [operation, variable, input, operands, operand, _] = PLACES[place - 1];
+        let (mut input, mut operands) = (String::from(input), String::from(operands));
+        match text {
+            None => {}
+            Some(text) if operand == "input" => input = String::from(text),
+            Some(text) => {
+                let entries = operands.split(';').map(|entry| {
+                    let (role, old) = entry.split_once('=').unwrap();
+                    if role != operand {
+                        return String::from(entry);
+                    }
+                    match old.split_once(" = ") {
+                        Some((name, _)) => format!("{role}={name} = {text}"),
+                        None => format!("{role}={text}"),
+                    }
+                });
+                operands = entries.collect::<Vec<_>>().join(";");
+            }
+        }
+        Self {
+            place,
+            operand,
+            case,
+            operation,
+            variable,
+            input,
+            operands,
+        }
+    }
+
+    fn request(&self) -> Request {
+        let request = Request::new(self.operation, self.variable, &self.input);
+        self.operands
+            .split_terminator(';')
+            .fold(request, |request, entry| {
+                let (role, text) = entry.split_once('=').unwrap();
+                request.with_operand(role, text)
+            })
+    }
+
+    /// The columns of the row `row` before its results.
+    fn columns(&self, row: usize) -> String {
+        let Self {
+            place,
+            operand,
+            case,
+            operation,
+            variable,
+            input,
+            operands,
+        } = self;
+        format!("{row}\t{place}\t{operand}\t{case}\t{operation}\t{variable}\t{input}\t{operands}")
+    }
+}
+
+/// The requests of the fixture: at each place a text that it reads, a name and
+/// a text that it does not read; `true` and `false` where a condition stands,
+/// which are truth values there and no names; and `a` for an element of a
+/// number field, where it is the generator of the field.
+fn earlier_requests() -> Vec<Earlier> {
+    let mut rows = Vec::new();
+    for (index, [operation, _, _, _, operand, broken]) in PLACES.into_iter().enumerate() {
+        let mut push = |case, text| rows.push(Earlier::new(index + 1, case, text));
+        push("valid", None);
+        push("name", Some(UNBOUND));
+        push("broken", Some(broken));
+        if operation.starts_with("rel-") {
+            push("true", Some("true"));
+            push("false", Some("false"));
+        }
+        if operation.starts_with("field-") && operand == "input" {
+            push("generator", Some("a"));
+        }
+    }
+    rows
+}
+
+/// The output line of `outcome` under the default limits, without its line
+/// feed.
+fn line(outcome: &Outcome) -> String {
+    let mut line = String::from_utf8(serialize(outcome, &mut fresh()).unwrap()).unwrap();
+    assert_eq!(line.pop(), Some('\n'), "{line:?}");
+    line
+}
+
+/// The fields of `line`, which `tab` separates, but for the message of an
+/// error: it is text for people, and another wording changes no answer.
+fn fields_but_message<'a>(line: &'a str, tab: &str) -> Vec<&'a str> {
+    let mut fields: Vec<&str> = line.split(tab).collect();
+    if fields[0].starts_with("error") {
+        fields.remove(10);
+    }
+    fields
+}
+
+#[test]
+fn requests_of_earlier_forms_are_unchanged() {
+    let rows = earlier_requests();
+    assert_eq!(rows.len(), 237);
+    let mut recorded = include_str!("fixtures/stored_names_regression.tsv").lines();
+    assert_eq!(recorded.next(), Some(REGRESSION_HEADER));
+    let recorded: Vec<&str> = recorded.collect();
+    assert_eq!(recorded.len(), rows.len());
+    for (index, (row, recorded)) in rows.iter().zip(recorded).enumerate() {
+        let columns = row.columns(index + 1);
+        let results = recorded
+            .strip_prefix(&columns)
+            .and_then(|rest| rest.strip_prefix('\t'))
+            .unwrap_or_else(|| panic!("the fixture has another request: {recorded}"));
+        let (work, answer) = results.split_once('\t').unwrap();
+        let work: u64 = work.parse().unwrap();
+        let answer = fields_but_message(answer, "\\t");
+
+        let request = row.request();
+        let c = &mut fresh();
+        let stateless = line(&kalyx::execute(&request, c));
+        assert_eq!(fields_but_message(&stateless, "\t"), answer, "{columns}");
+        assert_eq!(c.work_used(), work, "{columns}");
+
+        // A session without bindings and assumptions gives the same line and
+        // charges one unit more, for its version.
+        let mut session = Session::new();
+        let c = &mut fresh();
+        let stateful = line(&session.execute(&request, c));
+        let stateful = fields_but_message(&stateful, "\t");
+        if row.case == "name" && LOOKED_UP.contains(&(row.operation, row.operand)) {
+            // Here it does not read the name as a text but looks it up, which
+            // charges its bytes and one unit, and finds no binding.
+            let roles: Vec<&str> = request.operands.iter().map(|o| o.role.as_str()).collect();
+            let index = roles.iter().position(|role| *role == row.operand).unwrap() + 1;
+            let expected = format!("error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\t{index}");
+            assert_eq!(stateful.join("\t"), expected, "{columns}");
+            let read = &mut fresh();
+            assert!(parse_scope(UNBOUND, read).is_err());
+            let lookup = UNBOUND.len() as u64 + 1;
+            let expected = work + 1 - read.work_used() + lookup;
+            assert_eq!(c.work_used(), expected, "{columns}");
+        } else {
+            assert_eq!(stateful, answer, "{columns}");
+            assert_eq!(c.work_used(), work + 1, "{columns}");
+        }
+        assert_eq!(session.version(), 0, "{columns}");
+    }
+}
+
+// The results of the fixture are those of the library itself, so its rows show
+// a change and not an error. `tests/fixtures/README.md` names the commit that
+// wrote it and the command that writes it again, to a file of its own.
+#[test]
+#[ignore = "writes a file, which is compared with the fixture by hand"]
+fn write_the_regression_fixture() {
+    let mut fixture = format!("{REGRESSION_HEADER}\n");
+    for (index, row) in earlier_requests().iter().enumerate() {
+        let columns = row.columns(index + 1);
+        let c = &mut fresh();
+        let outcome = kalyx::execute(&row.request(), c);
+        match row.case {
+            "valid" => assert!(outcome.result().is_ok(), "{columns}: {outcome:?}"),
+            "broken" => assert!(outcome.result().is_err(), "{columns}: {outcome:?}"),
+            _ => {}
+        }
+        // A `\t` stands for a tab in the last column, so no line may hold a
+        // backslash of its own.
+        let line = line(&outcome);
+        assert!(!line.contains(['\\', '\n', '\r']), "{columns}: {line:?}");
+        let line = line.replace('\t', "\\t");
+        writeln!(fixture, "{columns}\t{}\t{line}", c.work_used()).unwrap();
+    }
+    let path = std::env::var_os("REGRESSION_FIXTURE").map_or_else(
+        || Path::new(env!("CARGO_TARGET_TMPDIR")).join("stored_names_regression.tsv"),
+        PathBuf::from,
+    );
+    std::fs::write(path, fixture).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// The assumptions of a session against a model of them
+
+/// The six classes of the complex numbers that the properties are made of, a
+/// bit for each: 0, the positive and the negative integers, the other positive
+/// and the other negative real numbers, and the numbers that are not real.
+const ZERO: u8 = 1;
+const POSITIVE_INTEGER: u8 = 2;
+const NEGATIVE_INTEGER: u8 = 4;
+const OTHER_POSITIVE: u8 = 8;
+const OTHER_NEGATIVE: u8 = 16;
+const NOT_REAL: u8 = 32;
+const EVERY_CLASS: u8 = 63;
+
+/// The nine properties with the classes that have each.
+const PROPERTIES: [(&str, u8); 9] = [
+    ("complex", EVERY_CLASS),
+    (
+        "real",
+        ZERO | POSITIVE_INTEGER | NEGATIVE_INTEGER | OTHER_POSITIVE | OTHER_NEGATIVE,
+    ),
+    ("integer", ZERO | POSITIVE_INTEGER | NEGATIVE_INTEGER),
+    ("positive", POSITIVE_INTEGER | OTHER_POSITIVE),
+    ("negative", NEGATIVE_INTEGER | OTHER_NEGATIVE),
+    ("nonnegative", ZERO | POSITIVE_INTEGER | OTHER_POSITIVE),
+    ("nonpositive", ZERO | NEGATIVE_INTEGER | OTHER_NEGATIVE),
+    ("zero", ZERO),
+    (
+        "nonzero",
+        POSITIVE_INTEGER | NEGATIVE_INTEGER | OTHER_POSITIVE | OTHER_NEGATIVE | NOT_REAL,
+    ),
+];
+
+/// What a scope says: for each symbol the classes that are left for it. A
+/// symbol for which all six are left is not there.
+type Facts = BTreeMap<String, u8>;
+
+/// The classes of a property, or those of its complement after a `!`.
+fn classes(literal: &str) -> u8 {
+    let name = literal.strip_prefix('!').unwrap_or(literal);
+    let property = PROPERTIES.iter().find(|(known, _)| *known == name);
+    let (_, classes) = property.unwrap_or_else(|| panic!("no property: {literal:?}"));
+    if name == literal {
+        *classes
+    } else {
+        EVERY_CLASS & !classes
+    }
+}
+
+/// Leaves for `symbol` only those of `classes`, or gives `None` when that
+/// leaves nothing.
+fn narrow(facts: &mut Facts, symbol: &str, classes: u8) -> Option<()> {
+    let left = facts.get(symbol).unwrap_or(&EVERY_CLASS) & classes;
+    if left == 0 {
+        return None;
+    }
+    if left != EVERY_CLASS {
+        facts.insert(String::from(symbol), left);
+    }
+    Some(())
+}
+
+/// The facts of a well-formed scope, `-` for none, or `None` when they
+/// contradict each other. This reads the texts that the tests write and those
+/// that the library shows, without its parser.
+fn facts(text: &str) -> Option<Facts> {
+    let mut facts = Facts::new();
+    if text == "-" {
+        return Some(facts);
+    }
+    for fact in text.split(',') {
+        let (symbol, literals) = fact
+            .split_once(':')
+            .unwrap_or_else(|| panic!("no scope: {text:?}"));
+        for literal in literals.split('&') {
+            narrow(&mut facts, symbol.trim(), classes(literal.trim()))?;
+        }
+    }
+    Some(facts)
+}
+
+/// The facts of `left` and `right` together, or `None` when they contradict
+/// each other.
+fn both(left: &Facts, right: &Facts) -> Option<Facts> {
+    let mut facts = left.clone();
+    for (symbol, classes) in right {
+        narrow(&mut facts, symbol, *classes)?;
+    }
+    Some(facts)
+}
+
+/// A value of the model: a term by its text, or a scope by its facts.
+#[derive(Clone, Debug, PartialEq)]
+enum Held {
+    Term(String),
+    Scope(Facts),
+}
+
+impl Held {
+    /// Whether `text` shows this value.
+    fn is_shown_by(&self, text: &str) -> bool {
+        match self {
+            Self::Term(term) => term == text,
+            Self::Scope(scope) => facts(text).as_ref() == Some(scope),
+        }
+    }
+}
+
+/// What the model expects of a request.
+#[derive(Clone, Debug, PartialEq)]
+enum Expected {
+    /// A fault with or without a span, at the operand of this index.
+    Fault(FaultKind, bool, u64),
+    /// A value that the request commits or returns.
+    Value(Held),
+    /// A value under the scope of these facts and, for a query, its text.
+    Under(Facts, Option<&'static str>),
+    /// The enclosure, the state or the error at the input that `approx` ends in,
+    /// which the model does not compute.
+    Numerical,
+}
+
+/// An input that is read without an error and has no value.
+const POLE: &str = "0^(-1)";
+
+/// The texts that `session-set` evaluates, with those of their values.
+const NUMBERS: [(&str, &str); 3] = [("1 + 2", "3"), ("7/2", "7/2"), ("2^5", "32")];
+
+/// The right sides of the bindings with the classes that each may be in; `w`
+/// is a symbol without assumptions.
+const VALUES: [(&str, u8); 5] = [
+    ("w", EVERY_CLASS),
+    ("0", ZERO),
+    ("2", POSITIVE_INTEGER),
+    ("-1", NEGATIVE_INTEGER),
+    ("1/2", OTHER_POSITIVE),
+];
+
+/// The operands of `role` in `request`, with their operand indices.
+fn operands<'a>(request: &'a Request, role: &'a str) -> impl Iterator<Item = (u64, &'a str)> {
+    (1..)
+        .zip(&request.operands)
+        .filter(move |(_, operand)| operand.role == role)
+        .map(|(index, operand)| (index, operand.text.as_str()))
+}
+
+/// The one operand of `role` in `request`.
+fn operand<'a>(request: &'a Request, role: &'a str) -> &'a str {
+    operands(request, role).next().unwrap().1
+}
+
+/// The state of a session, as its contract describes it.
+#[derive(Clone, Default)]
+struct Model {
+    version: u64,
+    assumptions: Facts,
+    bindings: BTreeMap<String, Held>,
+}
+
+impl Model {
+    /// Runs `request` and gives what it must end in. Only a request that
+    /// commits changes the model.
+    fn run(&mut self, request: &Request) -> Expected {
+        match self.step(request) {
+            Ok(expected) | Err(expected) => expected,
+        }
+    }
+
+    fn step(&mut self, request: &Request) -> std::result::Result<Expected, Expected> {
+        let value = match request.operation.as_str() {
+            "assume" => {
+                self.assumptions = self.assumed(request)?;
+                Held::Scope(self.assumptions.clone())
+            }
+            "session-set" => {
+                let value = if operand(request, "operation") == "eval" {
+                    let (_, shown) = NUMBERS
+                        .iter()
+                        .find(|(text, _)| *text == request.input)
+                        .unwrap();
+                    Held::Term(String::from(*shown))
+                } else {
+                    Held::Scope(self.stated(request)?)
+                };
+                let name = String::from(operand(request, "name"));
+                self.bindings.insert(name, value.clone());
+                value
+            }
+            "session-clear" => {
+                let before = self.bindings.len();
+                match operands(request, "name").next() {
+                    Some((_, name)) => drop(self.bindings.remove(name)),
+                    None => self.bindings.clear(),
+                }
+                Held::Term((before - self.bindings.len()).to_string())
+            }
+            "assumptions" => return Ok(Expected::Value(Held::Scope(self.stated(request)?))),
+            _ => return self.computed(request),
+        };
+        self.version += 1;
+        Ok(Expected::Value(value))
+    }
+
+    /// The facts of the operand `text` at `index`, where a name stands for the
+    /// scope that it binds. `dash` says whether `-` is no facts there.
+    fn scope(&self, text: &str, index: u64, dash: bool) -> std::result::Result<Facts, Expected> {
+        let fault = |kind, span| Err(Expected::Fault(kind, span, index));
+        if text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return match self.bindings.get(text) {
+                Some(Held::Scope(facts)) => Ok(facts.clone()),
+                Some(Held::Term(_)) => fault(FaultKind::Unsupported, false),
+                None => fault(FaultKind::UnknownSymbol, false),
+            };
+        }
+        if text == BROKEN_SCOPE || (text == "-" && !dash) {
+            return fault(FaultKind::Syntax, true);
+        }
+        match facts(text) {
+            Some(facts) => Ok(facts),
+            None => fault(FaultKind::ContradictoryAssumptions, true),
+        }
+    }
+
+    /// The assumptions after `assume`. Both operands are read before the facts
+    /// meet those of the session.
+    fn assumed(&self, request: &Request) -> std::result::Result<Facts, Expected> {
+        let written = self.scope(&request.input, 0, true)?;
+        match operands(request, "mode").next() {
+            Some((_, "replace")) => Ok(written),
+            None | Some((_, "merge")) => {
+                let conflict = Expected::Fault(FaultKind::ContradictoryAssumptions, false, 0);
+                both(&self.assumptions, &written).ok_or(conflict)
+            }
+            Some((index, _)) => Err(Expected::Fault(FaultKind::Syntax, true, index)),
+        }
+    }
+
+    /// The scope that `assumptions` gives: that of the session, or the scopes
+    /// of the request together and without it. All of them are read before the
+    /// first two are merged.
+    fn stated(&self, request: &Request) -> std::result::Result<Facts, Expected> {
+        let mut scopes = Vec::new();
+        for (index, text) in operands(request, "scope") {
+            scopes.push((index, self.scope(text, index, true)?));
+        }
+        let mut scopes = scopes.into_iter();
+        let Some((_, mut stated)) = scopes.next() else {
+            return Ok(self.assumptions.clone());
+        };
+        for (index, scope) in scopes {
+            let conflict = Expected::Fault(FaultKind::ContradictoryAssumptions, false, index);
+            stated = both(&stated, &scope).ok_or(conflict)?;
+        }
+        Ok(stated)
+    }
+
+    /// The outcome of an operation with a `scope`. Every operand is read before
+    /// the scope meets the assumptions of the session, and the input gets its
+    /// value after that, except for `ask`, which reads a term.
+    fn computed(&self, request: &Request) -> std::result::Result<Expected, Expected> {
+        let operation = request.operation.as_str();
+        let pole = Expected::Fault(FaultKind::DivisionByZero, true, 0);
+        if request.input == BROKEN_TERM {
+            return Err(Expected::Fault(FaultKind::Syntax, true, 0));
+        }
+        if request.input == POLE && operation == "ask" {
+            return Err(pole);
+        }
+        let mut written = (0, Facts::new());
+        if let Some((index, text)) = operands(request, "scope").next() {
+            written = (index, self.scope(text, index, operation == "approx")?);
+        }
+        for role in ["center", "order", "binding"] {
+            for (index, text) in operands(request, role) {
+                if text.ends_with(BROKEN_TERM) {
+                    return Err(Expected::Fault(FaultKind::Syntax, true, index));
+                }
+            }
+        }
+        let (index, written) = written;
+        let conflict = Expected::Fault(FaultKind::ContradictoryAssumptions, false, index);
+        let mut scope = both(&self.assumptions, &written).ok_or(conflict)?;
+        if request.input == POLE {
+            return Err(pole);
+        }
+        let mut answer = None;
+        match operation {
+            "approx" => return Ok(Expected::Numerical),
+            "ask" | "f-ask" => {
+                let left = scope.get(&request.input).unwrap_or(&EVERY_CLASS);
+                let asked = classes(operand(request, "property"));
+                answer = Some(match (left & asked, left & !asked) {
+                    (0, _) => "false; evidence: refuted",
+                    (_, 0) => "true; evidence: proved",
+                    _ => "unknown; evidence: unknown",
+                });
+            }
+            "f-subs" => {
+                // What the scope says of a replaced symbol must be true of its
+                // value, and then leaves the scope.
+                for (_, binding) in operands(request, "binding") {
+                    let (symbol, text) = binding.split_once(" = ").unwrap();
+                    let (_, value) = VALUES.iter().find(|(value, _)| *value == text).unwrap();
+                    if scope.remove(symbol).unwrap_or(EVERY_CLASS) & value == 0 {
+                        return Err(Expected::Fault(FaultKind::OutsideDomain, false, 0));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(Expected::Under(scope, answer))
+    }
+
+    /// Checks that `session` has the version, the assumptions and the bindings
+    /// of the model, and that reading the assumptions commits nothing.
+    fn check(&self, session: &mut Session) {
+        assert_eq!(session.version(), self.version);
+        let request = at(session, "assumptions", "");
+        let outcome = session.execute(&request, &mut fresh());
+        let assumptions = Expected::Value(Held::Scope(self.assumptions.clone()));
+        check_outcome(&outcome, &request, &assumptions, None);
+        let names = session.list_names(self.version, &mut fresh()).unwrap();
+        assert!(names.iter().eq(self.bindings.keys()), "{names:?}");
+        for (name, value) in &self.bindings {
+            let shown = stored(session, name).unwrap();
+            assert!(value.is_shown_by(&shown), "{name}: {shown} for {value:?}");
+        }
+    }
+}
+
+/// Checks `outcome` of `request` against `expected` and the version `committed`
+/// that it must have committed, if any.
+fn check_outcome(
+    outcome: &Outcome,
+    request: &Request,
+    expected: &Expected,
+    committed: Option<u64>,
+) {
+    assert_eq!(outcome.committed_context_version(), committed);
+    match (expected, outcome.result()) {
+        (Expected::Fault(kind, span, index), Err(error)) => {
+            assert_eq!(error.kind(), ErrorKind::Fault(*kind), "{error:?}");
+            assert_eq!(error.span().is_some(), *span, "{error:?}");
+            let frames = error.frames().iter();
+            let frames: Vec<_> = frames.map(|f| (f.name(), f.operand_index())).collect();
+            assert_eq!(frames, [(request.operation.as_str(), *index)], "{error:?}");
+        }
+        (Expected::Numerical, Err(error)) => {
+            let refused = [FaultKind::Internal, FaultKind::ContradictoryAssumptions];
+            let refused = refused.map(ErrorKind::Fault);
+            assert!(!refused.contains(&error.kind()), "{error:?}");
+            assert_eq!(error.frames()[0].operand_index(), 0, "{error:?}");
+        }
+        (Expected::Numerical, Ok(_)) => {}
+        (Expected::Value(_) | Expected::Under(..), Ok(_)) => {
+            let line = line(outcome);
+            let fields: Vec<&str> = line.split('\t').collect();
+            let value = match committed {
+                Some(_) => fields.strip_prefix(&["committed"]).map(|rest| &rest[4..]),
+                None => fields.strip_prefix(&["answer"]).map(|rest| &rest[3..]),
+            };
+            let Some([kind, text, condition, assumptions]) = value else {
+                panic!("another line: {line}");
+            };
+            match expected {
+                Expected::Value(held) => {
+                    let named = match held {
+                        Held::Term(_) => "term",
+                        Held::Scope(_) => "assumption-scope",
+                    };
+                    assert_eq!(
+                        [*kind, *condition, *assumptions],
+                        [named, "-", "-"],
+                        "{line}"
+                    );
+                    assert!(held.is_shown_by(text), "{line} for {held:?}");
+                }
+                Expected::Under(scope, answer) => {
+                    assert_eq!(facts(assumptions).as_ref(), Some(scope), "{line}");
+                    assert!(answer.is_none_or(|answer| answer == *text), "{line}");
+                }
+                _ => {}
+            }
+        }
+        _ => panic!("{outcome:?} instead of {expected:?}"),
+    }
+}
+
+/// A scope for a random request: mostly facts about one or two of three
+/// symbols, or a name that may bind one.
+fn draw_scope(random: &mut Sequence) -> String {
+    match random.index(32) {
+        0 => String::from(BROKEN_SCOPE),
+        1 | 2 => String::from("-"),
+        3..12 => String::from(*random.pick(&["p", "p", "p", "q", "q", "q", "n", "u"])),
+        _ => {
+            let facts = (0..=random.index(2)).map(|_| {
+                let symbol = random.pick(&["x", "y", "z"]);
+                let literals = (0..=random.index(4) / 3).map(|_| {
+                    let sign = random.pick(&["", "", "", "!"]);
+                    let (property, _) = random.pick(&PROPERTIES);
+                    format!("{sign}{property}")
+                });
+                format!("{symbol}: {}", literals.collect::<Vec<_>>().join("&"))
+            });
+            facts.collect::<Vec<_>>().join(", ")
+        }
+    }
+}
+
+/// A random request of an operation with a `scope`. One in 16 has an input
+/// without a value, one in 16 an input that is not read, and one in five of
+/// those with an operand after the scope a last one that is not read.
+fn draw_computation(random: &mut Sequence) -> Request {
+    let (operation, input) = *random.pick(&[
+        ("fexpr", "x*y + sin(z)"),
+        ("f-refine", "sqrt(x^2) + z"),
+        ("ask", "x"),
+        ("f-ask", "y"),
+        ("f-diff", "x^2*y + sin(x)"),
+        ("f-series", "exp(x) + y"),
+        ("f-subs", "x + 2*y"),
+        ("approx", "x + y/3"),
+    ]);
+    let input = match random.index(16) {
+        0 => POLE,
+        1 => BROKEN_TERM,
+        _ => input,
+    };
+    let mut table: Vec<(&str, String)> = Vec::new();
+    match operation {
+        "ask" | "f-ask" => table.push(("property", String::from(random.pick(&PROPERTIES).0))),
+        "f-diff" if random.index(2) == 0 => table.push(("order", String::from("2"))),
+        "f-series" => {
+            table.push(("order", String::from("3")));
+            table.push(("center", String::from("0")));
+        }
+        "approx" => table.push(("precision", String::from("16"))),
+        _ => {}
+    }
+    if operation == "f-subs" || operation == "approx" {
+        let count = if operation == "approx" {
+            2
+        } else {
+            random.index(3)
+        };
+        for symbol in &["x", "y"][..count] {
+            let (value, _) = random.pick(&VALUES);
+            table.push(("binding", format!("{symbol} = {value}")));
+        }
+    }
+    if let Some((role, text)) = table.last_mut()
+        && ["order", "center", "binding"].contains(role)
+        && random.index(5) == 0
+    {
+        *text = match text.split_once(" = ") {
+            Some((symbol, _)) => format!("{symbol} = {BROKEN_TERM}"),
+            None => String::from(BROKEN_TERM),
+        };
+    }
+    if operation == "approx" || random.index(4) > 0 {
+        let place = random.index(table.len() + 1);
+        table.insert(place, ("scope", draw_scope(random)));
+    }
+    with_table(Request::new(operation, "x", input), &table)
+}
+
+/// `request` with the entries of `table`.
+fn with_table(request: Request, table: &[(&str, String)]) -> Request {
+    table.iter().fold(request, |request, (role, text)| {
+        request.with_operand(role, text)
+    })
+}
+
+/// A request of a random session. The names `p` and `q` mostly bind scopes, `n`
+/// mostly a number, and `u` nothing.
+fn draw(random: &mut Sequence) -> Request {
+    let scopes = |random: &mut Sequence, most: usize| -> Vec<(&str, String)> {
+        (0..random.index(most + 1))
+            .map(|_| ("scope", draw_scope(random)))
+            .collect()
+    };
+    let set = |name: &str, operation: &str, input: &str| {
+        Request::new("session-set", "", input)
+            .with_operand("name", name)
+            .with_operand("operation", operation)
+    };
+    match random.index(16) {
+        0..4 => {
+            let request = Request::new("assume", "", &draw_scope(random));
+            match random.index(16) {
+                0..6 => request.with_operand("mode", "replace"),
+                6..9 => request.with_operand("mode", "merge"),
+                9 => request.with_operand("mode", "drop"),
+                _ => request,
+            }
+        }
+        4 | 5 => with_table(Request::new("assumptions", "", ""), &scopes(random, 3)),
+        6 | 7 => {
+            let name = random.pick(&["p", "p", "q", "q", "n"]);
+            with_table(set(name, "assumptions", ""), &scopes(random, 2))
+        }
+        8 => {
+            let name = random.pick(&["n", "n", "q"]);
+            set(name, "eval", random.pick(&NUMBERS).0)
+        }
+        9 => {
+            let request = Request::new("session-clear", "", "");
+            match random.pick(&["p", "q", "n", "n", "u", ""]) {
+                &"" => request,
+                name => request.with_operand("name", name),
+            }
+        }
+        _ => draw_computation(random),
+    }
+}
+
+/// What the test counts of `request`, which finds the state `model` and ends in
+/// `expected`: its operation, what a success computes under, and the kind of a
+/// fault with the error that it comes before.
+fn labels(model: &Model, request: &Request, expected: &Expected) -> Vec<String> {
+    let operation = request.operation.as_str();
+    let detail = match operation {
+        "assume" => operands(request, "mode").next(),
+        "session-set" => operands(request, "operation").next(),
+        "session-clear" => operands(request, "name").next().map(|_| (0, "of a name")),
+        _ => None,
+    };
+    let mut labels = vec![match detail {
+        Some((_, detail)) => format!("{operation} {detail}"),
+        None => String::from(operation),
+    }];
+    let Expected::Fault(kind, span, index) = expected else {
+        if !matches!(expected, Expected::Value(_)) && !model.assumptions.is_empty() {
+            labels.push(String::from(match operands(request, "scope").next() {
+                Some(_) => "a scope beside assumptions",
+                None => "assumptions without a scope",
+            }));
+        }
+        return labels;
+    };
+    let within = if *span { " with a span" } else { "" };
+    labels.push(format!("{kind:?}{within}"));
+    if *kind == FaultKind::ContradictoryAssumptions {
+        if !span && request.input == POLE {
+            labels.push(String::from("a contradiction before the pole of the input"));
+        }
+    } else if let Some(entry) = index.checked_sub(1) {
+        // Without the operand of the error, the scopes contradict each other.
+        let mut shorter = request.clone();
+        shorter.operands.remove(usize::try_from(entry).unwrap());
+        let conflict = FaultKind::ContradictoryAssumptions;
+        if let Expected::Fault(kind, false, _) = model.clone().run(&shorter)
+            && kind == conflict
+        {
+            labels.push(format!("{operation}: an error before a contradiction"));
+        }
+    }
+    labels
+}
+
+/// The seed of the first random session; each has the next one.
+const SEED: u64 = 0x5EED_0000_0000_0C00;
+const SESSIONS: u64 = 256;
+const REQUESTS: u64 = 40;
+
+/// The least number of requests of each label, about two thirds of what the
+/// seed gives, so that a change of the generator does not leave one out.
+const LEAST: [(&str, u64); 33] = [
+    ("fexpr", 310),
+    ("f-refine", 310),
+    ("ask", 300),
+    ("f-ask", 310),
+    ("f-diff", 300),
+    ("f-series", 300),
+    ("f-subs", 310),
+    ("approx", 320),
+    ("assume", 640),
+    ("assume merge", 340),
+    ("assume replace", 650),
+    ("assume drop", 100),
+    ("assumptions", 850),
+    ("session-set assumptions", 860),
+    ("session-set eval", 440),
+    ("session-clear", 80),
+    ("session-clear of a name", 330),
+    ("a scope beside assumptions", 570),
+    ("assumptions without a scope", 330),
+    ("ContradictoryAssumptions", 300),
+    ("ContradictoryAssumptions with a span", 490),
+    ("UnknownSymbol", 950),
+    ("Unsupported", 170),
+    ("Syntax with a span", 600),
+    ("DivisionByZero with a span", 100),
+    ("OutsideDomain", 30),
+    ("a contradiction before the pole of the input", 11),
+    ("assume: an error before a contradiction", 13),
+    ("assumptions: an error before a contradiction", 8),
+    ("f-diff: an error before a contradiction", 2),
+    ("f-series: an error before a contradiction", 4),
+    ("f-subs: an error before a contradiction", 1),
+    ("approx: an error before a contradiction", 6),
+];
+
+// The model reads the texts by itself and computes with sets of classes, so it
+// shares nothing with the parser, the merge and the display of the library.
+#[test]
+fn seeded_10240_requests_follow_a_model_of_the_assumptions() {
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    for index in 0..SESSIONS {
+        let random = &mut Sequence::new(SEED + index);
+        let mut session = Session::new();
+        let mut model = Model::default();
+        for step in 0..REQUESTS {
+            let request = draw(random).with_context_version(session.version());
+            let before = model.clone();
+            let expected = model.run(&request);
+            let committed = (model.version > before.version).then_some(model.version);
+            let check = || {
+                let outcome = session.execute(&request, &mut fresh());
+                check_outcome(&outcome, &request, &expected, committed);
+                model.check(&mut session);
+            };
+            support::case(
+                format_args!("request {step} of session {index}: {request:?}"),
+                check,
+            );
+            for label in labels(&before, &request, &expected) {
+                *counts.entry(label).or_default() += 1;
+            }
+        }
+    }
+    for (label, least) in LEAST {
+        let found = counts.get(label).copied().unwrap_or(0);
+        assert!(found >= least, "{label}: {found} requests");
+    }
+}
+
+/// The scopes to read back, as texts with their facts: for each set of classes
+/// that one or two literals leave, one name and every pair of names; no facts
+/// at all; and 200 random scopes of three to six names.
+fn scopes_of_names() -> Vec<(String, Facts)> {
+    let mut literals = Vec::new();
+    for (property, _) in PROPERTIES {
+        literals.push(String::from(property));
+        literals.push(format!("!{property}"));
+    }
+    let mut masks: BTreeMap<u8, String> = BTreeMap::new();
+    for one in &literals {
+        for other in &literals {
+            let left = classes(one) & classes(other);
+            if left != 0 && left != EVERY_CLASS {
+                masks
+                    .entry(left)
+                    .or_insert_with(|| format!("{one}&{other}"));
+            }
+        }
+    }
+    assert_eq!(masks.len(), 26);
+    let masks: Vec<(u8, String)> = masks.into_iter().collect();
+
+    let scope = |named: &[(&str, &(u8, String))]| {
+        let texts: Vec<String> = named
+            .iter()
+            .map(|(name, (_, literals))| format!("{name}: {literals}"))
+            .collect();
+        let facts = named
+            .iter()
+            .map(|(name, (left, _))| (String::from(*name), *left));
+        (texts.join(", "), facts.collect())
+    };
+    let mut scopes = vec![(String::from("-"), Facts::new())];
+    for one in &masks {
+        scopes.push(scope(&[("x", one)]));
+        scopes.extend(masks.iter().map(|other| scope(&[("x", one), ("y", other)])));
+    }
+    let random = &mut Sequence::new(0x5EED_0000_0000_0D00);
+    for _ in 0..200 {
+        let mut names = vec!["x", "y", "X", "x1", "x_1", "xy", "_x", "alpha"];
+        let named: Vec<_> = (0..3 + random.index(4))
+            .map(|_| {
+                let name = names.swap_remove(random.index(names.len()));
+                (name, random.pick(&masks))
+            })
+            .collect();
+        scopes.push(scope(&named));
+    }
+    scopes
+}
+
+// Reading a text back gives the same text, and the test reads it once more by
+// itself: a display that left a fact out would also be stable.
+#[test]
+fn every_scope_of_two_names_reads_back() {
+    let scopes = scopes_of_names();
+    assert_eq!(scopes.len(), 1 + 26 + 676 + 200);
+    let run = |session: &mut Session, operation, input: &str, operand: (&str, &str)| {
+        let request = at(session, operation, input).with_operand(operand.0, operand.1);
+        text(&session.execute(&request, &mut fresh()))
+    };
+    let (mut first, mut second) = (Session::new(), Session::new());
+    let replace = ("mode", "replace");
+    for (written, expected) in scopes {
+        let committed = run(&mut first, "assume", &written, replace);
+        let shown = value(&mut first, "assumptions", "");
+        assert_eq!(committed, shown, "{written}");
+        assert_eq!(
+            facts(&shown).as_ref(),
+            Some(&expected),
+            "{written}: {shown}"
+        );
+        assert_eq!(shown == "-", expected.is_empty(), "{written}: {shown}");
+        // The second session still holds the scope before this one, which
+        // neither answer may take over.
+        let read = run(&mut second, "assumptions", "", ("scope", &shown));
+        assert_eq!(read, shown, "{written}");
+        let assumed = run(&mut second, "assume", &shown, replace);
+        assert_eq!(assumed, shown, "{written}");
+    }
 }
 
 // ---------------------------------------------------------------------------

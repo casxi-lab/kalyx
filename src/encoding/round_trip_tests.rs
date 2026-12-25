@@ -1,4 +1,4 @@
-//! Random values of every kind, encoded and decoded: for each of the 49 kinds a
+//! Random values of every kind, encoded and decoded: for each of the 50 kinds a
 //! fixed seed and a fixed number of values. Each value and its copy have the same
 //! structure, kind and cost, and the copy has the same encoding. The cost of the
 //! kinds in [`ISOLATED`] can differ, by the bytes of intervals that no encoding
@@ -83,7 +83,7 @@ struct Plan {
 macro_rules! round_trips {
     ($($test:ident: $name:literal, $tag:literal, $count:literal, $distinct:literal,
         $variants:expr, $draw:expr;)*) => {
-        const PLANS: [Plan; 49] = [$(Plan {
+        const PLANS: [Plan; 50] = [$(Plan {
             name: $name,
             tag: $tag,
             count: $count,
@@ -312,6 +312,13 @@ round_trips! {
         let value = polynomial_tests::polynomial(ring, &name, &pairs(random, 40));
         Some((value, vec![format!("{ring:?}")]))
     };
+    assumption_scope: "assumption-scope", 0x4F, 64, 48, [
+        "0 symbols", "1 symbols", "2 symbols", "3 symbols", "4 symbols",
+    ], |random, _| {
+        let scope = any_scope(random);
+        let variants = vec![format!("{} symbols", scope.entries().count())];
+        Some((value_of("assumption-scope", scope), variants))
+    };
 }
 
 /// The variants of the two kinds of enclosures: every guarantee and every
@@ -492,7 +499,7 @@ fn check_roots(copy: &Value, value: &Value) {
 }
 
 #[test]
-fn the_plans_are_the_registered_kinds_and_draw_3060_values() {
+fn the_plans_are_the_registered_kinds_and_draw_3124_values() {
     let plans: BTreeSet<_> = PLANS.iter().map(|plan| (plan.tag, plan.name)).collect();
     let kinds: BTreeSet<_> = VALUE_KINDS
         .iter()
@@ -500,7 +507,7 @@ fn the_plans_are_the_registered_kinds_and_draw_3060_values() {
         .collect();
     assert_eq!(plans, kinds);
     assert_eq!(plans.len(), PLANS.len());
-    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_060);
+    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_124);
 }
 
 #[test]
@@ -642,6 +649,23 @@ fn any_name(random: &mut Sequence, most: i64) -> String {
         }
         check_name(&name).is_ok().then_some(name)
     })
+}
+
+/// A scope of at most four symbols, each with one or two properties that hold or
+/// do not; a property that contradicts the first one is left out.
+fn any_scope(random: &mut Sequence) -> Assumptions {
+    let mut scope = Assumptions::new();
+    for _ in 0..random.next_in(0, 4) {
+        let name = any_name(random, 8);
+        for _ in 0..random.next_in(1, 2) {
+            let property = *random.pick(&Property::ALL);
+            let holds = random.next_in(0, 1) == 0;
+            if let Ok(narrower) = scope.with(&name, property, holds, &mut room()) {
+                scope = narrower;
+            }
+        }
+    }
+    scope
 }
 
 /// A condition of at most `depth` levels of connectives.

@@ -311,6 +311,7 @@ fn atom_kind(tag: u8) -> Result<AtomKind> {
         0x43 => Ok(AtomKind::Numeric(NumericKind::RoundedReal)),
         BINARY64_TAG => Ok(AtomKind::Binary64),
         0x4E => Ok(AtomKind::Polynomial),
+        0x4F => Ok(AtomKind::Leaf(LeafKind::Scope)),
         _ => Err(Error::new(
             FaultKind::Unsupported,
             None,
@@ -341,9 +342,10 @@ fn admitted_payload<'a>(
 /// it is read again. `is_whole` says that no other value stands around `value`.
 ///
 /// Charges nothing for a `number`, a `binary64`, a `truth` and an `evidence`,
-/// and one unit per term that is written for a `polynomial`, also for those of
-/// its ring and its coefficients; for the other kinds, the charges of writing
-/// the payload and one unit per byte for reading it once.
+/// one unit per term that is written for a `polynomial`, also for those of its
+/// ring and its coefficients, and the charges of writing the payload for an
+/// `assumption-scope`; for the other kinds, these charges and one unit per byte
+/// for reading it once.
 fn checked_payload<'a>(
     atom: AtomKind,
     value: &'a Value,

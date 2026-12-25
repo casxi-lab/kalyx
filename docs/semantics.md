@@ -933,9 +933,9 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 `multivariate-ring`, `multivariate-polynomial`, `multivariate-division`,
 `multivariate-factorization`, `series`, `real-algebraic`, `complex-algebraic`,
 `complex-roots`, `real-set`, `relation`, `number-field`, `field-element`,
-`precision`, `real-ball`, `complex-ball`, `rounded-real`, `list`, and kinds that
-later releases add) are written with an `answer` line when their request does
-not commit. The fields after the versions:
+`precision`, `real-ball`, `complex-ball`, `rounded-real`, `list`,
+`assumption-scope`, and kinds that later releases add) are written with an
+`answer` line when their request does not commit. The fields after the versions:
 
 | Field | Bytes |
 | --- | --- |
@@ -1111,9 +1111,9 @@ and in fields 5 to 11 of an `error-at` line:
   | Operand table | an entry with an unknown role; a second entry of a role that is not repeatable; an operation that `session-set` does not run; a missing required role |
   | Variable | a variable that is not a symbol name or is reserved |
   | Byte sum | with a nonempty operand table, a sum over `max_input_bytes` |
-  | Operands | a name that a session cannot bind, and for `session-get` a name that it does not bind; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; an error of replacing the bound names of an operand by their stored terms |
-  | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value, or the answer of `session-vars` or `session-clear`, exceeds |
-  | Commit, in a session | a version that cannot advance; bindings that exceed `max_nodes` or `max_storage_bytes` |
+  | Operands | a name that a session cannot bind; for `session-get`, and for a scope or a series that an operand names, a name that the session does not bind, and for the latter also a name bound to a value of another kind; a scope that contradicts the assumptions of the session or, in `assumptions`, a scope before it; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; an error of replacing the bound names of an operand by their stored terms |
+  | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value, or the answer of `session-vars`, `session-clear`, `assume` or `assumptions`, exceeds |
+  | Commit, in a session | a version that cannot advance; bindings and session-scoped assumptions that exceed `max_nodes` or `max_storage_bytes` |
 
   The request failure of a charge has the span `-` as well, unless the parser
   or the building of a function value from text charges. This holds for the
@@ -1170,7 +1170,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars and session-clear
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions and series-coeff
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -1228,7 +1228,9 @@ line) of every kind is read back by the input grammar, with the round-trip
 tests that the row names, or by a display grammar that the row names with
 its parse test; field 9 of `real-ball` and `complex-ball` `answer` lines
 and field 10 of `real-ball` and `complex-ball` `committed` lines are
-display-only and exempt from this read-back rule.
+display-only and exempt from this read-back rule. The text `-` of an
+`assumption-scope` without facts is no text of the grammar: the input of
+`assume` and the role `scope` of `assumptions` and `approx` read it back.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the
@@ -1299,6 +1301,7 @@ the table.
 | `iterator` | a value-model iterator, `IteratorValue` | [value model](components/value/contract.md#iterators) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-iterators) | `tests/value.rs::iterator_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::iterator_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `binary64` | a value-model scalar, `Binary64Value` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#canonical-display-of-binary64-values) | `tests/value.rs::binary64_value_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::binary64_value_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `polynomial` | a value-model erased polynomial, `ErasedPolynomial` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial) | `tests/value.rs::erased_polynomial_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::erased_polynomial_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
+| `assumption-scope` | the answer `Answer::AssumptionScope` | [assumption system](components/assumptions/contract.md) | `answer` | none | none | [display](components/assumptions/contract.md#text-of-a-scope) | `tests/value.rs::assumption_scope_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::assumption_scope_display_reads_back` | [encoding](components/encoding/contract.md) |
 
 ## The command-line program
 
@@ -1325,7 +1328,7 @@ of the forms and rules of this section are not implemented yet:
 | `[--limits LIMITS] [--work N] [--deadline DURATION] repl` | Interactive REPL: dispatches to the companion `kalyx-repl` executable (using Unix `exec` image replacement), running stateful requests through `Session::execute` with the given per-request default limits and deadline. Rejects `--var`, `--operand` and trailing positional arguments as usage errors. |
 | `[OPTS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT` (with the variable from `--var`, or empty if omitted). |
 | `[OPTS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
-| `[OPTS] OPERATION` | Argument mode for an operation that reads no input: its request, with the empty input. These operations are `poly-ring`, and `session-get`, `session-vars` and `session-clear`, which need a session and fail with `Unsupported` here. |
+| `[OPTS] OPERATION` | Argument mode for an operation that reads no input: its request, with the empty input. These operations are `poly-ring`, and `session-get`, `session-vars`, `session-clear` and `assumptions`, which need a session and fail with `Unsupported` here. |
 
 `LIMITS` has the format of the `limits` column of the
 [answer vectors](../vectors/README.md#format): `-` for the default limits,

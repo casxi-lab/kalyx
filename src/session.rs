@@ -1,14 +1,15 @@
-//! The session environment: named values that requests bind and read, under a
-//! version that every change advances.
+//! The session environment: named values that requests bind and read, and what
+//! they assume of the symbols, under a version that every change advances.
 //!
 //! A [`Session`] runs requests as the stateless [`execute`](crate::execute)
-//! does, and keeps the values that `session-set` binds. A symbol of an operand
-//! that the session binds is replaced by its stored term when the operand is
-//! read. A request names the version of the session that it was written for,
-//! and fails before it computes anything when the session has another. It
-//! computes its whole result on the bindings as they are and only then
-//! commits, so one that fails, is cancelled or ends in a mathematical state
-//! leaves the session as it was.
+//! does, and keeps the values that `session-set` binds and the assumptions that
+//! `assume` adds. A symbol of an operand that the session binds is replaced by
+//! its stored term when the operand is read, and an operation that computes
+//! under a scope assumes what the session assumes as well. A request names the
+//! version of the session that it was written for, and fails before it computes
+//! anything when the session has another. It computes its whole result on the
+//! session as it is and only then commits, so one that fails, is cancelled or
+//! ends in a mathematical state leaves the session as it was.
 //!
 //! ```
 //! use kalyx::command::serialize;
@@ -51,12 +52,12 @@ use crate::{
     Outcome, Request, Result, Settled,
 };
 
-/// Named values and the version that counts their changes.
+/// Named values, assumptions and the version that counts their changes.
 ///
-/// A new session has the version 0 and no binding. The session holds no
-/// context, limits or clock: every method that charges takes the context of
-/// its request last, and the bindings count against the limits of that
-/// context for as long as a request runs.
+/// A new session has the version 0, no binding and no assumption. The session
+/// holds no context, limits or clock: every method that charges takes the
+/// context of its request last, and the bindings and the assumptions count
+/// against the limits of that context for as long as a request runs.
 ///
 /// A session holds reference-counted values, so it cannot move to another
 /// thread:
@@ -72,7 +73,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// A session without bindings, at version 0.
+    /// A session without bindings and assumptions, at version 0.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -84,13 +85,13 @@ impl Session {
         self.version
     }
 
-    /// The number of bindings; charges nothing.
+    /// The number of bindings, without the assumptions; charges nothing.
     #[must_use]
     pub fn len(&self) -> usize {
         self.bindings.len()
     }
 
-    /// Whether the session has no binding; charges nothing.
+    /// Whether the session has no binding, whatever it assumes; charges nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.bindings.is_empty()
@@ -101,14 +102,14 @@ impl Session {
     ///
     /// The steps are those of the stateless [`execute`](crate::execute) with
     /// two more: after the operation is found, one unit is charged and the
-    /// versions are compared, and `session-set` and `session-clear` commit a
-    /// value at the end, which advances the version by one and gives the
-    /// outcome its [committed version](Outcome::committed_context_version).
+    /// versions are compared, and `session-set`, `session-clear` and `assume`
+    /// commit a value at the end, which advances the version by one and gives
+    /// the outcome its [committed version](Outcome::committed_context_version).
     /// A commit stays when the line of the outcome does not fit its limits.
     ///
-    /// While the request runs, the storage of the bindings counts against
-    /// `max_nodes` and `max_storage_bytes`; `session-clear` counts only the
-    /// bindings that it keeps.
+    /// While the request runs, the storage of the bindings and of the
+    /// assumptions counts against `max_nodes` and `max_storage_bytes`;
+    /// `session-clear` counts only what it keeps, the assumptions among it.
     ///
     /// # Errors
     ///
@@ -119,7 +120,8 @@ impl Session {
     /// - `Fault(Internal)` for a commit on a session whose version is
     ///   `u64::MAX`;
     /// - `ResourceLimit` naming `max_nodes` or `max_storage_bytes`, at the
-    ///   scope `Value`, when the bindings after the commit do not fit.
+    ///   scope `Value`, when the bindings and the assumptions after the commit
+    ///   do not fit.
     pub fn execute(&mut self, request: &Request, context: &mut Context) -> Outcome {
         Outcome::of(request, self.run(request, context))
     }
@@ -198,8 +200,8 @@ impl Session {
 
     /// Removes the binding of `name` and returns whether there was one. A
     /// success is a commit, also when there was none: it advances the version
-    /// by one. It removes a binding only: the session-scoped assumptions that are
-    /// planned are not bindings, so they will stay.
+    /// by one. It removes a binding only: the assumptions of the session are not
+    /// bindings, so they stay.
     ///
     /// # Errors
     ///
@@ -221,8 +223,8 @@ impl Session {
 
     /// Removes every binding and returns their number. A success is a commit,
     /// also on a session without bindings: it advances the version by one. It
-    /// removes and counts bindings only: the session-scoped assumptions that are
-    /// planned are not bindings, so they will stay.
+    /// removes and counts bindings only: the assumptions of the session are not
+    /// bindings, so they stay.
     ///
     /// # Errors
     ///
@@ -236,7 +238,7 @@ impl Session {
     }
 
     /// The steps of `request` in their order: the settings and the operation,
-    /// step 2b, steps 3 to 8 on the bindings as they are, and the commit. The
+    /// step 2b, steps 3 to 8 on the session as it is, and the commit. The
     /// version is there when the request committed.
     fn run(
         &mut self,
@@ -265,7 +267,7 @@ impl Session {
     }
 
     /// Step 9 of the order of a request: checks the version, then the storage
-    /// of the bindings after `change`, applies the change and returns the new
+    /// of the session after `change`, applies the change and returns the new
     /// version. Neither check charges, and a failure of either changes
     /// nothing.
     fn commit(&mut self, change: Change, context: &Context) -> Result<u64> {
@@ -330,7 +332,7 @@ pub(crate) fn check_name(name: &str, context: &mut Context) -> Result<()> {
     }
 }
 
-/// Reserves `total`, the storage of the bindings, in `context`, as far as the
+/// Reserves `total`, the storage of the session, in `context`, as far as the
 /// limits have room for it, and returns the rest that has none: a session may
 /// hold more than the limits of a later request allow. The caller restores a
 /// mark that it took before, so the token is dropped.

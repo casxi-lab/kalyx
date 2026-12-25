@@ -88,13 +88,14 @@ use kalyx::numerical::{
 };
 use kalyx::polynomial::PolynomialRing;
 use kalyx::session::Session;
+use kalyx::syntax::parse_scope;
 use kalyx::value::{
     Binary64Value, ErasedPolynomial, IteratorForecast, IteratorValue, List, Map, MapKey, Record,
-    Text, Tuple, Value, truth_from_bool,
+    Text, Tuple, Value, find_kind, truth_from_bool,
 };
 use kalyx::{
-    Context, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled, Truth,
-    execute, parse,
+    Context, Error, ErrorKind, FaultKind, Guarantee, Limits, MathState, Outcome, Request, Settled,
+    Truth, execute, parse,
 };
 
 /// The case of a request with an operand table, which the check runs after
@@ -1050,8 +1051,8 @@ fn stepped(iterator: &IteratorValue, context: &mut Context) -> kalyx::Result<Ite
     }
 }
 
-/// The result of an iterator case: `ok` with its summary when `run` answers
-/// true.
+/// The result of an iterator case or of the case of a scope: `ok` with its
+/// summary when `run` answers true.
 fn iterator_result(
     run: impl FnOnce() -> kalyx::Result<(bool, String)>,
 ) -> (&'static str, Option<Vec<u8>>) {
@@ -1183,7 +1184,37 @@ fn value_iterator_refused(context: &mut Context) -> (&'static str, Option<Vec<u8
     })
 }
 
-fn value_model_cases() -> [NumericCase; 12] {
+/// The scope of three symbols, merged from two scopes that both hold `x`, as a
+/// value of its own.
+fn scope_value(context: &mut Context) -> kalyx::Result<Value> {
+    let Some(kind) = find_kind("assumption-scope") else {
+        return Err(Error::new(FaultKind::Internal, None, "no such value kind"));
+    };
+    let first = parse_scope("a: integer, x: positive", context)?;
+    let second = parse_scope("x: !integer, y: !real", context)?;
+    Value::from_atom(kind, first.merge(&second, context)?, context)
+}
+
+/// Makes a scope twice as a value, copies, compares and displays it, and lets
+/// two merges fail at their last symbol, after they copied the others: at a
+/// limit of the nodes and at a contradiction.
+fn value_assumption_scope(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    iterator_result(|| {
+        let value = scope_value(context)?;
+        let other = scope_value(context)?;
+        let copy = value.clone_checked(context)?;
+        let mut passed = copy.equal(&other, context)? == Truth::True;
+        passed &= copy.stored_eq(&other, context)?;
+        let nodes = Limits::new().with_max_nodes(value.storage().nodes - 1);
+        passed &= scope_value(&mut Context::new(nodes, CancelFlag::new())).is_err();
+        let positive = parse_scope("a: integer, x: positive", context)?;
+        let negative = parse_scope("b: integer, x: negative", context)?;
+        passed &= positive.merge(&negative, context).is_err();
+        Ok((passed, copy.display(context)?))
+    })
+}
+
+fn value_model_cases() -> [NumericCase; 13] {
     let limits = Limits::new().with_max_work(5_000_000);
     [
         NumericCase {
@@ -1258,6 +1289,12 @@ fn value_model_cases() -> [NumericCase; 12] {
             expected: "ok",
             limits,
             job: value_iterator_refused,
+        },
+        NumericCase {
+            id: "value_assumption_scope",
+            expected: "ok",
+            limits,
+            job: value_assumption_scope,
         },
     ]
 }
@@ -1365,9 +1402,89 @@ fn session_commit_failure(context: &mut Context) -> (&'static str, Option<Vec<u8
     )
 }
 
+/// The request of `assume` of `facts`, in place of the assumptions of the
+/// session.
+fn assume_only(facts: &str) -> Request {
+    Request::new("assume", "", facts).with_operand("mode", "replace")
+}
+
+/// A session that adds to its assumptions, reads and replaces them, fails to
+/// change them, lets two operations use them, and reads a scope and a series
+/// that it binds by their names.
+fn session_assumptions(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let assume = |facts| Request::new("assume", "", facts);
+    let read = || Request::new("assumptions", "", "");
+    let series = assign("t", "f-series", "sin(x)")
+        .with_operand("center", "0")
+        .with_operand("order", "5");
+    let refine = Request::new("f-refine", "x", "sqrt(x^2)").with_operand("scope", "s");
+    let number = Request::new("approx", "x", "x")
+        .with_operand("precision", "16")
+        .with_operand("scope", "-")
+        .with_operand("binding", "x = 2");
+    session_case(
+        &[
+            (series, limits, "ok"),
+            (
+                Request::new("series-coeff", "", "t").with_operand("power", "3"),
+                limits,
+                "ok",
+            ),
+            (assume("x: positive"), limits, "ok"),
+            (assume("y: real"), limits, "ok"),
+            (assume("x: negative"), limits, "ContradictoryAssumptions"),
+            (assume("x: prime"), limits, "Syntax"),
+            (assume("s"), limits, "UnknownSymbol"),
+            (assume("t"), limits, "Unsupported"),
+            (read(), limits, "ok"),
+            (
+                assign("s", "assumptions", "").with_operand("scope", "z: real"),
+                limits,
+                "ok",
+            ),
+            (assume("s"), limits, "ok"),
+            (refine, limits, "ok"),
+            (number, limits, "ok"),
+            (assume_only("-"), limits, "ok"),
+            (read(), limits, "ok"),
+        ],
+        2,
+    )
+}
+
+/// Two replacements of the assumptions that fail before the commit: at the charge
+/// of the copy of the new scope, the last one of the request, and because the
+/// empty scope of 8 bytes, once it is read, does not fit next to the 10 bytes of
+/// `x: real`. A change of the assumptions cannot fail at the storage check of the commit, which counts the
+/// new scope without the old one and so no more than the copy did.
+fn session_assume_commit_failure(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let mut whole = Context::new(limits, CancelFlag::new());
+    let outcome = Session::new().execute(&assume_only("y: real"), &mut whole);
+    if result_kind(&outcome) != "ok" {
+        return ("mismatch", None);
+    }
+    let short = limits.with_max_work(whole.work_used().saturating_sub(1));
+    session_case(
+        &[
+            (assume_only("x: real"), limits, "ok"),
+            (assume_only("y: real"), short, "ResourceLimit"),
+            (
+                assume_only("-"),
+                limits.with_max_storage_bytes(17),
+                "ResourceLimit",
+            ),
+            (Request::new("assumptions", "", ""), limits, "ok"),
+            (assume_only("-"), limits.with_max_storage_bytes(18), "ok"),
+        ],
+        0,
+    )
+}
+
 /// The session cases checked for zero leaked bytes across `RUNS` repeated
 /// runs.
-fn session_cases() -> [NumericCase; 3] {
+fn session_cases() -> [NumericCase; 5] {
     let limits = Limits::new();
     [
         NumericCase {
@@ -1387,6 +1504,18 @@ fn session_cases() -> [NumericCase; 3] {
             expected: "ok",
             limits,
             job: session_commit_failure,
+        },
+        NumericCase {
+            id: "session_assumptions",
+            expected: "ok",
+            limits,
+            job: session_assumptions,
+        },
+        NumericCase {
+            id: "session_assume_commit_failure",
+            expected: "ok",
+            limits,
+            job: session_assume_commit_failure,
         },
     ]
 }
@@ -1558,6 +1687,7 @@ fn result_kind(outcome: &Outcome) -> &'static str {
             ErrorKind::Fault(FaultKind::Unsupported) => "Unsupported",
             ErrorKind::Fault(FaultKind::Internal) => "Internal",
             ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain",
+            ErrorKind::Fault(FaultKind::ContradictoryAssumptions) => "ContradictoryAssumptions",
             _ => "another kind",
         },
     }
@@ -2649,8 +2779,8 @@ mod tests {
     }
 
     // Verifies the value-model cases (`Value`, `Binary64Value`,
-    // `ErasedPolynomial`, `Truth`, the five collection kinds) produce
-    // deterministic summaries (zero-leak accounting runs in the
+    // `ErasedPolynomial`, `Truth`, the five collection kinds, `Assumptions`)
+    // produce deterministic summaries (zero-leak accounting runs in the
     // single-threaded `kalyx-allocation-check` binary).
     #[test]
     fn checks_allocation_value_model_cases_are_deterministic() {

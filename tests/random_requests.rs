@@ -3057,7 +3057,7 @@ fn function_diff_and_rat_diff_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 1_062);
+            assert_eq!(max_fallback_bytes, 1_097);
 
             let mut successes = [0_u64; 2];
             let mut errors = [0_u64; 2];
@@ -3444,7 +3444,7 @@ fn f_series_1000_seeded_random_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 1_062);
+            assert_eq!(max_fallback_bytes, 1_097);
 
             let mut evaluated = 0_u64;
             let mut unevaluated = 0_u64;
@@ -3529,7 +3529,7 @@ fn random_requests_include_alg_at_with_bounded_nested_frames() {
     let nested = nested_frames();
     assert_eq!(nested, 1);
     let max_fallback_bytes = fallback_bound();
-    assert_eq!(max_fallback_bytes, 1_062);
+    assert_eq!(max_fallback_bytes, 1_097);
 
     let mut alg_at_total = 0_u64;
     let mut alg_at_nested = 0_u64;
@@ -3728,7 +3728,7 @@ fn seeded_1000_random_real_algebraic_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 1_062);
+            assert_eq!(max_fallback_bytes, 1_097);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -3992,7 +3992,7 @@ fn seeded_1000_random_subs_f_subs_and_at_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 1_062);
+            assert_eq!(max_fallback_bytes, 1_097);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -4251,7 +4251,7 @@ fn seeded_1000_random_complex_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 1_062);
+            assert_eq!(max_fallback_bytes, 1_097);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -4394,7 +4394,7 @@ fn seeded_1000_random_complex_requests_never_panic() {
 fn random_requests_cover_rel_ops_and_contains_nested_frames() {
     let nested = nested_frames();
     let max_fallback_bytes = fallback_bound();
-    assert_eq!(max_fallback_bytes, 1_062);
+    assert_eq!(max_fallback_bytes, 1_097);
 
     let mut counts: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut nested_hits: BTreeMap<&'static str, u64> = BTreeMap::new();
@@ -4568,7 +4568,7 @@ fn seeded_1000_random_real_set_requests_never_panic() {
         .spawn(|| {
             let nested = nested_frames();
             let max_fallback_bytes = fallback_bound();
-            assert_eq!(max_fallback_bytes, 1_062);
+            assert_eq!(max_fallback_bytes, 1_097);
 
             let mut values = 0_u64;
             let mut errors = 0_u64;
@@ -5088,7 +5088,7 @@ fn generate_numerical_request(rng: &mut SplitMix64) -> Request {
 #[test]
 fn random_requests_cover_256_seeded_numerical_command_requests() {
     let nested = nested_frames();
-    let max_fallback_bytes = 1_062_usize;
+    let max_fallback_bytes = 1_097_usize;
 
     let handle = std::thread::Builder::new()
         .name("numerical-commands-random-2mib".to_owned())
@@ -5339,7 +5339,7 @@ fn generate_approx_request(rng: &mut SplitMix64) -> Request {
 #[test]
 fn random_requests_cover_256_seeded_approx_requests() {
     let nested = nested_frames();
-    let max_fallback_bytes = 1_062_usize;
+    let max_fallback_bytes = 1_097_usize;
 
     let handle = std::thread::Builder::new()
         .name("approx-random-2mib".to_owned())

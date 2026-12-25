@@ -16,6 +16,7 @@ use crate::algebra::{
     Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
     RationalFunction, SquarefreeDecomposition, format_multivariate_ring,
 };
+use crate::assumptions::Assumptions;
 use crate::coefficient::{CoefficientRing, NumberField, Rationals};
 use crate::command::{
     ComplexBallAnswer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer, QueryAnswer,
@@ -390,6 +391,14 @@ atom_payload!(
     FieldElement::stored_text
 );
 
+// The classes that a scope leaves to each symbol decide it.
+atom_payload!(
+    Assumptions,
+    same_scope,
+    Truth::False,
+    Assumptions::format_display
+);
+
 // The names of the variables and the canonical polynomials, constants and roots
 // of a result of algebra decide it, and so do the canonical intervals of a set.
 atom_payload!(SquarefreeDecomposition, Truth::False);
@@ -463,6 +472,13 @@ fn same_complex(
 /// Whether two evidence values are the same; charges one unit.
 fn same_evidence(left: &Evidence, right: &Evidence, context: &mut Context) -> Result<bool> {
     context.charge(1)?;
+    Ok(left == right)
+}
+
+/// Whether two scopes have the same facts about every symbol; charges one unit
+/// per node of `left`.
+fn same_scope(left: &Assumptions, right: &Assumptions, context: &mut Context) -> Result<bool> {
+    context.charge(left.storage().nodes)?;
     Ok(left == right)
 }
 

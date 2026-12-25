@@ -19,12 +19,17 @@
 //! dispatch table of the command entry registers every command that it selects
 //! by name, and pending otherwise. The replay reads the three files once and
 //! replays the rows of an enabled slice, each row that it runs as one request
-//! through `execute`. It compares only the answer, read with `parse` and
+//! through `execute`, but for the cases of `assume` and `assumptions`, which
+//! run in a session. It compares only the answer, read with `parse` and
 //! compared by canonical form, the result state and the error kind, never
 //! display text or work, and reports a row that no request can express yet as a
 //! difference. A scope, a ring and the operands of a command become entries of
 //! the operand table of the request, and a condition and a scope of an answer
 //! are split from its text. The rows of the pending slices are counted.
+//!
+//! A case of `assume` or `assumptions` runs through `Session::execute` in a new
+//! session, a case of `assume` as up to two requests. Its answer is a scope,
+//! whose text is compared, since it is canonical.
 //!
 //! The rows about the command line itself, its usage errors, its help and the
 //! place of its options, run through the program instead of `execute`:
@@ -55,7 +60,7 @@ use full_vectors::{CLI_CASES, File, INTEGRATION_TESTS, LIBRARY, ROOT_CALLS};
 use kalyx::algebra::{RationalFunction, yun_squarefree};
 use kalyx::assumptions::Assumptions;
 use kalyx::coefficient::{CoefficientRing, Rationals};
-use kalyx::command::{Answer, serialize};
+use kalyx::command::{Answer, operation, serialize};
 use kalyx::context::CancelFlag;
 use kalyx::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRing};
 use kalyx::number::Rational;
@@ -66,6 +71,7 @@ use kalyx::real_roots::{
     evaluate_algebraic_term, evaluate_complex_term, isolate_real_roots,
     number_field_from_embedding,
 };
+use kalyx::session::Session;
 use kalyx::syntax::{parse_condition, parse_real_set, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
@@ -425,8 +431,8 @@ static SLICES: [Slice; 23] = [
     },
     Slice {
         name: "session_environment",
-        state: SliceState::Pending,
-        cli: CliSelector::Commands(&["assume", "assumptions"]),
+        state: SliceState::Enabled,
+        cli: CliSelector::Commands(&SESSION_COMMANDS),
         requests: &[],
         operations: &[],
         rows: [4, 0, 0],
@@ -465,20 +471,11 @@ fn slice(name: &str) -> &'static Slice {
         .unwrap_or_else(|| panic!("no slice {name}"))
 }
 
-/// Whether the dispatch table of the command entry registers `command`. The
-/// entry fails a request whose operation the table does not hold with
-/// `Unsupported`, without a span and before any work, and charges work for
-/// every operation that it holds before that operation can fail on the
-/// input `x`.
+/// Whether the dispatch table of the command entry registers `command`, read
+/// from its metadata: `execute` fails an operation that needs a session as it
+/// fails a name that the table does not hold.
 fn registered(command: &str) -> bool {
-    let mut context = Context::new(Limits::new(), CancelFlag::new());
-    let outcome = execute(&Request::new(command, "x", "x"), &mut context);
-    let unknown = matches!(
-        outcome.result(),
-        Err(error) if error.kind() == ErrorKind::Fault(FaultKind::Unsupported)
-            && error.span().is_none()
-    );
-    !(unknown && context.work_used() == 0)
+    operation(command).is_some()
 }
 
 /// Whether `slice` is marked enabled and every command that it selects by
@@ -1253,12 +1250,118 @@ fn is_name(text: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
+/// The commands of the cases that run in a session.
+const SESSION_COMMANDS: [&str; 2] = ["assume", "assumptions"];
+
+/// The requests of a case of `SESSION_COMMANDS`, which run one after another in
+/// a new session. The argument of `assumptions` is a scope, the entry of the
+/// role `scope`. The arguments of `assume` are a scope, a name, a property and
+/// `true` or `false`, for the scope with one fact more: the scope is assumed
+/// first, unless it is empty, and then the fact, with a `!` before the
+/// property for `false`. `Err` says why a case has no such requests.
+fn session_requests(row: &Row) -> Result<Vec<Request>, String> {
+    let scope = |text: &str| scope_argument(text).ok_or_else(|| format!("no scope: {text}"));
+    let arguments = row_arguments(row);
+    match arguments.as_slice() {
+        [
+            "assume",
+            assumed,
+            name,
+            property,
+            holds @ ("true" | "false"),
+        ] => {
+            let sign = if *holds == "true" { "" } else { "!" };
+            let fact = format!("{name}: {sign}{property}");
+            let steps = scope(assumed)?.into_iter().chain([fact]);
+            Ok(steps
+                .map(|facts| Request::new("assume", "x", &facts))
+                .collect())
+        }
+        ["assumptions", written] => {
+            let request = Request::new("assumptions", "x", "");
+            Ok(vec![match scope(written)? {
+                Some(facts) => request.with_operand("scope", &facts),
+                None => request,
+            }])
+        }
+        _ => Err(format!("no request of a session: {arguments:?}")),
+    }
+}
+
+/// Runs `request` on the present version of `session` under the default
+/// limits, and returns its outcome and its line.
+fn run_in_session(session: &mut Session, request: Request) -> (Outcome, String) {
+    let request = request.with_context_version(session.version());
+    let mut context = Context::new(Limits::new(), CancelFlag::new());
+    let outcome = session.execute(&request, &mut context);
+    let line = serialize(&outcome, &mut context).expect("the outcome has a line");
+    (outcome, String::from_utf8(line).expect("a line is UTF-8"))
+}
+
+/// The line of `assumptions` in `session`, which holds the version of the
+/// session and all its assumptions.
+fn assumed(session: &mut Session) -> String {
+    run_in_session(session, Request::new("assumptions", "x", "")).1
+}
+
+/// Replays a case of `SESSION_COMMANDS` in a new session and compares its last
+/// request with the row. An answer must be the expected scope, written without
+/// its braces and as `-` when it is empty, in a `committed` line for `assume`
+/// and in an `answer` line for `assumptions`. A failure must leave the version
+/// and the assumptions of the session as they were.
+fn session_case(row: &Row) -> Result<(), String> {
+    let mut session = Session::new();
+    let mut requests = session_requests(row)?;
+    let last = requests.pop().ok_or("a case without a request")?;
+    for request in requests {
+        let (outcome, line) = run_in_session(&mut session, request);
+        if outcome.result().is_err() {
+            return Err(format!("the scope of the case is not assumed: {line:?}"));
+        }
+    }
+    let before = assumed(&mut session);
+    let kind = if last.operation == "assume" {
+        "committed"
+    } else {
+        "answer"
+    };
+    let (outcome, line) = run_in_session(&mut session, last);
+    let as_expected = match (named(row.text("kind")), outcome.result()) {
+        (Some(Named::Answer), Ok(_)) => {
+            let scope = row
+                .get("stdout")
+                .and_then(|stdout| scope_argument(stdout.strip_suffix('\n').unwrap_or(stdout)))
+                .ok_or("the row has no scope")?;
+            let text = scope.unwrap_or_else(|| "-".to_owned());
+            let fields: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
+            fields[0] == kind && fields.ends_with(&["assumption-scope", text.as_str(), "-", "-"])
+        }
+        (Some(Named::Error(expected)), Err(error)) => {
+            error.kind() == expected && assumed(&mut session) == before
+        }
+        _ => false,
+    };
+    if as_expected {
+        return Ok(());
+    }
+    Err(format!(
+        "expected {} {:?} after {before:?}, observed {line:?} and then {:?}",
+        row.text("kind"),
+        row.get("stdout").unwrap_or_default(),
+        assumed(&mut session)
+    ))
+}
+
 /// Replays a command-line case as its request; its expectation is its
 /// `kind` and, for `ok`, its standard output without the final line feed. A
-/// case of `PROGRAM_CASES` runs through the program instead.
+/// case of `PROGRAM_CASES` runs through the program instead, and a case of
+/// `SESSION_COMMANDS` in a session.
 fn cli_case(row: &Row) -> Disposition {
     if let Some(case) = program_case(row.text("id")) {
         return Disposition::Program(replay_through_program(case, row));
+    }
+    if SESSION_COMMANDS.contains(&row.text("command")) {
+        return Disposition::Compared(session_case(row));
     }
     let (request, limits, field) = match cli_request(row) {
         Ok(request) => request,
@@ -4017,9 +4120,9 @@ fn the_rows_of_no_slice_are_the_sessions_and_the_unnamed_rows() {
     );
 }
 
-// The registration of a command is read from the command entry: the three
-// operations of release 0.1 are registered, and names that the dispatch
-// table does not hold are not.
+// The registration of a command is read from the metadata of the dispatch
+// table: the commands of the enabled slices are registered, those that need a
+// session too, and names that the table does not hold are not.
 #[test]
 fn a_command_is_registered_when_the_command_entry_runs_it() {
     for command in [
@@ -4057,6 +4160,8 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "precision",
         "ball",
         "round",
+        "assume",
+        "assumptions",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -5127,9 +5232,9 @@ fn assert_known_numerical_evaluation_differences(replay: &Replay) {
     );
 }
 
-/// The `(slice, compared, program, budget)` replay counts of the 19 enabled
+/// The `(slice, compared, program, budget)` replay counts of the 20 enabled
 /// slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 19] = [
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 20] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -5148,6 +5253,7 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 19] = [
     ("numerical_rounding", 0, 0, 1),
     ("numerical_evaluation", 326, 0, 1),
     ("binary64_scalar_fixtures", 0, 0, 0),
+    ("session_environment", 4, 0, 0),
     ("command_line", 0, 8, 0),
 ];
 
@@ -5913,17 +6019,9 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 19);
-    assert_eq!(
-        pending,
-        [
-            "collections",
-            "session_environment",
-            "programs",
-            "terminal_session",
-        ]
-    );
-    assert_eq!(rows, [36, 0, 0]);
+    assert_eq!(enabled_count, 20);
+    assert_eq!(pending, ["collections", "programs", "terminal_session"]);
+    assert_eq!(rows, [32, 0, 0]);
     assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)
@@ -6289,6 +6387,75 @@ fn frozen_conditions_scopes_and_rings_become_fields_and_roles() {
         ring_argument("Q[]:lex"),
         Some((String::new(), "lex".to_owned()))
     );
+}
+
+// The four cases of `assume` and `assumptions` as requests: the scope of a case
+// of `assume` is a request of its own when it is not empty, and `false` in
+// place of `true` gives the negated property.
+#[test]
+fn the_cases_of_a_session_become_its_requests() {
+    let requests = |vectors: &Vectors| -> Vec<(String, Vec<Request>)> {
+        let selection = select(slice("session_environment"), vectors);
+        let requests = |row: &&Row| (row.text("id").to_owned(), session_requests(row).unwrap());
+        selection.cli.iter().map(requests).collect()
+    };
+    let assume = |facts: &str| Request::new("assume", "x", facts);
+    let read = |facts: &str| Request::new("assumptions", "x", "").with_operand("scope", facts);
+    let mut expected: Vec<(String, Vec<Request>)> = [
+        ("assume-adds-property", vec![assume("x: integer")]),
+        (
+            "assume-rejects-contradiction",
+            vec![assume("x: positive"), assume("x: negative")],
+        ),
+        ("assumptions-parses-scope", vec![read("x: positive")]),
+        (
+            "assumptions-rejects-unknown-property",
+            vec![read("x: weird")],
+        ),
+    ]
+    .map(|(name, requests)| (format!("symbolic/{name}"), requests))
+    .into();
+    assert_eq!(requests(vectors()), expected);
+
+    let negated = Vectors::read(
+        &corrupted(
+            &CLI_CASES,
+            "symbolic/assume-adds-property",
+            "args",
+            r"{}\tx\tinteger\tfalse",
+        ),
+        LIBRARY.bytes,
+        ROOT_CALLS.bytes,
+    );
+    expected[0].1 = vec![assume("x: !integer")];
+    assert_eq!(requests(&negated), expected);
+}
+
+// A corrupted expectation of a case that runs in a session is one difference:
+// another scope of `assume` and of `assumptions`, another kind of error, and an
+// answer where the session fails.
+#[test]
+fn a_corrupted_case_of_a_session_fails_the_replay() {
+    let sessions = slice("session_environment");
+    assert!(replay(&select(sessions, vectors())).differences.is_empty());
+    for (id, column, value) in [
+        ("symbolic/assume-adds-property", "stdout", r"{x:real}\n"),
+        ("symbolic/assumptions-parses-scope", "stdout", r"{}\n"),
+        ("symbolic/assume-rejects-contradiction", "kind", "Syntax"),
+        (
+            "symbolic/assumptions-rejects-unknown-property",
+            "kind",
+            "ContradictoryAssumptions",
+        ),
+    ] {
+        let vectors = Vectors::read(
+            &corrupted(&CLI_CASES, id, column, value),
+            LIBRARY.bytes,
+            ROOT_CALLS.bytes,
+        );
+        let replay = replay(&select(sessions, &vectors));
+        assert_eq!(replay.differing_ids, [(CLI_CASES.name, id.to_owned())]);
+    }
 }
 
 /// The bytes of `file` with the field `column` of the row `id` set to
