@@ -2418,6 +2418,11 @@ fn a_form_fails_where_a_value_leaves_a_part_without_one() {
         ),
         (
             "fexpr",
+            "derivative(piecewise(j > 0, 1/z, v), v, 1)",
+            "function-value\tderivative(v, v, 1)\tdefined(derivative(v, v, 1))\t-",
+        ),
+        (
+            "fexpr",
             "derivative(piecewise(false, k, 1), v, 0)",
             "function-value\t1\ttrue\t-",
         ),
@@ -2455,6 +2460,89 @@ fn a_form_fails_where_a_value_leaves_a_part_without_one() {
     );
     let found = refused(&mut session, ("f-subs", "derivative(g, v, 0)", hole));
     assert_fault(&found, FaultKind::OutsideDomain, &[("f-subs", 0)]);
+}
+
+// Beside a form with a name, and inside it, the rest of the text means what it does
+// in the written text: a value that is a `derivative` in the symbol of that name
+// keeps its pole where it cancels, and a condition that has no value at a point
+// selects no branch there.
+#[test]
+fn a_form_leaves_what_is_beside_its_names_as_written() {
+    let empty = &mut Session::new();
+    let kind = |session: &mut Session, texts: RequestTexts| {
+        let request = request(session, texts);
+        let outcome = session.execute(&request, &mut fresh());
+        let result = outcome.result().as_ref().map_err(|error| error.kind());
+        result.map(|_| after_versions(&line(&outcome)))
+    };
+    let session = &mut Session::new();
+    let slope = "derivative(1/x, x, 1)";
+    bind(session, "d", "simplify", slope);
+    bind(session, "x", "simplify", "5");
+    let outside = Err(ErrorKind::Fault(FaultKind::OutsideDomain));
+    for input in [
+        "0*D + derivative(X, v, 0)",
+        "D^0 + derivative(X, v, 0)",
+        "D - D + derivative(X, v, 0)",
+        "derivative(0*D + X, v, 0)",
+    ] {
+        let named = input.replace('D', "d").replace('X', "x");
+        let written = input.replace('D', slope).replace('X', "5");
+        let above = [&named, &written].map(|text| format!("{text} > 0"));
+        for (operation, [named, written], operands) in [
+            ("simplify", [&named, &written], &[][..]),
+            ("at", [&named, &written], &[("point", "0")]),
+            ("at", [&named, &written], &[("point", "2")]),
+            ("ineq", above.each_ref(), &[]),
+        ] {
+            let found = kind(session, (operation, named, operands));
+            let expected = kind(empty, (operation, written, operands));
+            assert_eq!(found, expected, "{operation} {named}");
+            let is_hole = operands == [("point", "0")];
+            assert_eq!(found == outside, is_hole, "{operation} {named}");
+        }
+    }
+    let session = &mut Session::new();
+    bind(session, "u", "simplify", "x + y");
+    bind(session, "y", "simplify", "2");
+    bind(session, "k", "simplify", "2");
+    let part = "piecewise(defined(piecewise(1/(x - 1) != 0, 3, t)), 5, 6)";
+    let at_1 = &[
+        WIDE,
+        NO_FACTS,
+        ("binding", "x = 1"),
+        ("binding", "t = 5"),
+        ("binding", "y = 0"),
+    ];
+    for (named, written, expected) in [
+        (
+            "_ + derivative(u*y, v, 0)",
+            "_ + derivative((x + y)*2, v, 0)",
+            "[8, 8]",
+        ),
+        ("derivative(_*k, v, 0)", "derivative(_*2, v, 0)", "[12, 12]"),
+    ] {
+        let [named, written] = [named, written].map(|text| text.replace('_', part));
+        let found = kind(session, ("approx", &named, at_1));
+        assert_eq!(found, kind(empty, ("approx", &written, at_1)), "{named}");
+        assert!(found.is_ok_and(|line| line.contains(expected)), "{named}");
+    }
+    let input = "derivative(piecewise(1/(x - 1) != 0, 3, t)*k, w, 1)";
+    for point in ["x = 1", "x = 3"] {
+        let operands = &[("binding", point)];
+        let found = kind(session, ("f-subs", input, operands));
+        let written = input.replace('k', "2");
+        assert_eq!(
+            found,
+            kind(empty, ("f-subs", &written, operands)),
+            "{point}"
+        );
+        assert_eq!(found == outside, point == "x = 1", "{point}");
+    }
+    // Without a name there the condition is simplified, as in the last release.
+    let input = "derivative(piecewise(1/(q*x) != 0, x, v), v, 1)";
+    let found = fields_in(session, ("f-subs", input, &[("binding", "q = 2")]));
+    assert!(found.contains("piecewise(x != 0, x, v)"), "{found}");
 }
 
 // In a function expression the condition of a name in the first operand of a form

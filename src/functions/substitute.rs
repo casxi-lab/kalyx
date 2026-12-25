@@ -1204,7 +1204,10 @@ fn piecewise_after_cond<'a>(
             "missing piecewise condition on substitution stack",
         ));
     };
-    if let SubstMode::Function { target_scope, .. } = mode {
+    // Without a column for its condition, a condition that has no value stays as it is.
+    let in_form = matches!(mode, SubstMode::Function { in_form: true, .. });
+    let decides = !in_form || !opaque || cond_res.term.free_symbols(context)?.is_empty();
+    if decides && let SubstMode::Function { target_scope, .. } = mode {
         cond_res.term = refine::simplify_condition_only(&cond_res.term, target_scope, context)?;
     }
     match domain::is_truth(&cond_res.term) {

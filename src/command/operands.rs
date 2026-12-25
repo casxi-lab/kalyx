@@ -517,10 +517,16 @@ impl<'a> Names<'a> {
         }
         for (position, (name, value)) in self.values.iter_mut().enumerate() {
             let Ok(value) = value else { continue };
+            // A `derivative` in the value keeps the name as its variable, and what drops
+            // it keeps a pole with that name; the pole with the symbol stands beside.
+            let poles = Term::product(&pole_bases(&value.term, context)?, context)?;
+            let poles = poles.power(-1, context)?.power(0, context)?;
             let condition = value.stored.as_mut().map(|stored| &mut stored.0);
             for term in condition.into_iter().chain([&mut value.term]) {
                 *term = replaced(term, &others, context)?;
             }
+            let poles = replaced(&poles, &others, context)?;
+            value.term = Term::product(&[value.term.clone(), poles], context)?;
             if inner.contains(&position) {
                 self.back[0].insert(name.clone(), value.term.clone());
                 let poles = pole_bases(&value.term, context)?;

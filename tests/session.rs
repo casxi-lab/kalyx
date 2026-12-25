@@ -3041,6 +3041,11 @@ fn random_forms_lose_no_condition_of_a_name() {
         ("f-subs", "derivative(_, v, 0)"),
         ("f-subs", "substitute(_, v = v)"),
         ("approx", "piecewise(defined(_), 1, 2)"),
+        // The condition of the inner `piecewise` has no value at 1.
+        (
+            "approx",
+            "derivative(piecewise(defined(piecewise(1/(x - 1) != 0, 3, _)), 1, 2), v, 0)",
+        ),
     ];
     for (seed, (operation, form)) in (0x5EED_0000_0000_1000..).zip(parts) {
         let random = &mut Sequence::new(seed);
@@ -3078,7 +3083,7 @@ fn random_forms_lose_no_condition_of_a_name() {
                     }
                     let is_false = |found: &Vec<String>| found[1].starts_with("[2, 2]");
                     if found.as_ref().is_none_or(is_false) {
-                        let has_condition = named.contains(['k', 'q']) || operation == "f-subs";
+                        let has_condition = named.contains(['k', 'q']) || form.contains(", v");
                         assert!(has_condition, "{found:?}, not {expected:?}");
                         refused += 1;
                     } else {
@@ -3197,12 +3202,14 @@ fn a_form_with_a_number_for_a_name_has_its_value_or_fails() {
         "piecewise(t > 2, N, 1/(N - 1))",
     ];
     type Holds = fn(bool, i64) -> bool;
-    let conditions: [(&str, Holds); 6] = [
+    let conditions: [(&str, Holds); 7] = [
         ("defined(_)", |part, _| part),
         ("not(defined(_))", |part, _| !part),
         ("or(defined(_), t > 2)", |part, t| part || t > 2),
         ("and(defined(_), t > 2)", |part, t| part && t > 2),
         ("defined(piecewise(t != 2, _, 5))", |part, t| part || t == 2),
+        // The condition of this one has no value itself at 2.
+        ("defined(piecewise(1/(t - 2) != 0, 3, _))", |_, t| t != 2),
         ("not(defined(piecewise(t > 2, 5, _)))", |part, t| {
             !part && t <= 2
         }),
@@ -3252,7 +3259,7 @@ fn a_form_with_a_number_for_a_name_has_its_value_or_fails() {
             }
         }
     }
-    assert_eq!(values + errors, 972);
+    assert_eq!(values + errors, 1_134);
     assert!(values > 300 && errors > 300, "{values}, {errors}");
 }
 
