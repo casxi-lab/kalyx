@@ -109,7 +109,10 @@ that the extraction cuts behave) and `binary64-interval` (16 functions of
 `src/binary64/interval.rs`; the proofs about `product` and seven methods of
 `Binary64Interval`, `new`, `add`, `subtract`, `multiply`, `reciprocal`, `divide`
 and `sqrt`, take as premises, which are not proved in that target, how the five
-directed helpers and `text`, which the extraction cuts, behave, as the
+directed helpers and `text`, which the extraction cuts, behave, and the
+statements that the results enclose the exact ones and which endpoints they
+have, like the vectors of the functions that reach a directed helper, also take
+`Primitives.Refines`, as the
 [binary64 contract](components/binary64/contract.md#hypotheses-of-the-targets-for-directed-rounding-and-intervals)
 states). Its other two targets, `function-registry-lookup` and
 `function-registry-items`, are planned, and a function does not count as proved

@@ -43,7 +43,8 @@ and `sub`, `mul` and `fma`); for the directed `add`, `sub`, `mul`, `div` and
 `sqrt`, that of the six private functions through which they reach the
 primitives and `two_sum`; and for `product`, `new`, `add`, `subtract`,
 `multiply`, `reciprocal`, `divide` and `sqrt` of the intervals, that of the
-directed helpers and of `text`.
+directed helpers and of `text`. `binary64-interval` assumes of the helpers what
+`binary64-directed` proves, under its own premises, of its own translation.
 All reproducibility and fixture replay assertions established by this contract
 claim **host bit-exactness only**; target device verdicts are deferred to
 downstream system verification.
