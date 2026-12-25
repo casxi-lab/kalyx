@@ -1144,7 +1144,7 @@ fn command_numerical_module_has_zero_floating_point_types_or_formatting() {
 }
 
 // ---------------------------------------------------------------------------
-// Ported numerical evaluation tests (12 adapted tests from the earlier
+// Ported numerical evaluation tests (13 adapted tests from the earlier
 // implementation's `tests/numerics/evaluation.rs`; zero `f64`/libm, fake clock,
 // and explicit iteration parameters).
 
@@ -1153,12 +1153,14 @@ mod evaluation {
     use std::process::Command;
 
     use kalyx::command::{Answer, serialize};
-    use kalyx::context::{CancelFlag, Clock};
+    use kalyx::context::{CancelFlag, Clock, StorageCost};
     use kalyx::number::{Integer, Rational};
     use kalyx::numerical::{
         ComplexBall, ComplexKernel, NumericMethod, NumericStatus, Precision, RealBall, Rounding,
         approximate, assess_real, dispatch_complex, round_rational,
     };
+    use kalyx::session::Session;
+    use kalyx::value::Value;
     use kalyx::{
         Context, ErrorKind, FaultKind, Guarantee, LimitField, LimitId, Limits, MathState, Request,
         Settled, execute,
@@ -1911,6 +1913,87 @@ mod evaluation {
                 root_err.exceeded().unwrap().id(),
                 &LimitId::Field(LimitField::Exponent)
             );
+        }
+
+        /// Binds `name` in `session` to the value of `request` and returns it.
+        fn store(session: &mut Session, name: &str, request: Request) -> Value {
+            let request = request.with_context_version(session.version());
+            let outcome = session.define(name, &request, &mut eval_ctx());
+            let version = session.version();
+            assert_eq!(outcome.committed_context_version(), Some(version), "{name}");
+            let value = session.get(name, version, &mut eval_ctx()).unwrap();
+            value.unwrap()
+        }
+
+        // The values of kalyx have no equality, so the copy is compared with the
+        // original by its kind, its storage and its text.
+        #[test]
+        fn precise_and_approximate_domains_are_explicit_and_owned() {
+            let c = &mut eval_ctx();
+            let mut session = Session::new();
+            let precision = Request::new("precision", "", "32").with_operand("rounding", "nearest");
+            store(&mut session, "P", precision);
+            store(&mut session, "a", Request::new("alg", "", "sqrt(2)"));
+            store(&mut session, "z", Request::new("complex", "", "1 + i"));
+
+            // Only a converged result is a value that a name can be bound to.
+            let original = store(&mut session, "n", approx_req("P", "-", "sin(a) + z", &[]));
+            assert_eq!(original.kind_name(), "complex-ball");
+            let copy = store(&mut session, "copy", Request::new("simplify", "", "n"));
+            assert_eq!(copy.kind_name(), original.kind_name());
+            assert_eq!(copy.storage(), original.storage());
+            assert_eq!(copy.display(c).unwrap(), original.display(c).unwrap());
+
+            // An enclosure is no exact number, so only `approx` computes with it.
+            let version = session.version();
+            let exact = Request::new("eval", "", "n + 1").with_context_version(version);
+            let error = session.execute(&exact, c).into_result().unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+            let approximate = approx_req("P", "-", "n + 1", &[]).with_context_version(version);
+            let outcome = session.execute(&approximate, c);
+            assert!(matches!(
+                outcome.result(),
+                Ok(Settled::Value(Answer::ComplexBall(_)))
+            ));
+
+            // A definition that fails leaves the session as it was.
+            let again = approx_req("P", "-", "sin(a) + z", &[]);
+            let current = again.clone().with_context_version(version);
+            let twice =
+                approx_req("P", "-", "a", &["a = 1", "a = 2"]).with_context_version(version);
+            let stale = again.with_context_version(version - 1);
+            let none = Limits::new().with_max_work(0);
+            for (request, limits, kind) in [
+                (
+                    &twice,
+                    Limits::new(),
+                    ErrorKind::Fault(FaultKind::InvalidBinding),
+                ),
+                (&current, none, ErrorKind::ResourceLimit),
+                (
+                    &stale,
+                    Limits::new(),
+                    ErrorKind::Fault(FaultKind::StaleEnvironment),
+                ),
+            ] {
+                let c = &mut Context::new(limits, CancelFlag::new());
+                let outcome = session.define("n", request, c);
+                assert_eq!(outcome.committed_context_version(), None);
+                assert_eq!(outcome.into_result().unwrap_err().kind(), kind);
+                assert_eq!(session.version(), version);
+            }
+            let kept = session.get("n", version, c).unwrap().unwrap();
+            assert_eq!(kept.display(c).unwrap(), original.display(c).unwrap());
+
+            // A read checks the storage of the value and not the width of its
+            // integers: the tolerances of `P` have denominators of 32 bits.
+            let narrow = Limits::new().with_max_integer_bits(16);
+            let c = &mut Context::new(narrow, CancelFlag::new());
+            let precision = session.get("P", version, c).unwrap().unwrap();
+            let short = Limits::new().with_max_nodes(precision.storage().nodes - 1);
+            let c = &mut Context::new(short, CancelFlag::new());
+            let error = session.get("P", version, c).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ResourceLimit);
         }
     }
 }
