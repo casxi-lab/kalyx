@@ -21,9 +21,9 @@
 //! `( x )` holds a value inside another one, from its tag on. A lone `-` is the
 //! empty input.
 //!
-//! Mutation `index` of a run depends on the seed of the run plus `index` only.
-//! Its operator is `index mod 6`, its seed row `index / 6 mod 126`, and it is
-//! decoded under the default or under the tight limits, by the parity of
+//! The random choices of mutation `index` depend on the seed of the run plus
+//! `index` only. Its operator is `index mod 6`, its seed row `index / 6 mod 126`,
+//! and it is decoded under the default or under the tight limits, by the parity of
 //! `index / 6 + index / 756`. Every 1,512 mutations in a row thus go through all
 //! operators, all seeds and both limits.
 
@@ -313,17 +313,26 @@ const UNASSIGNED_TAGS: [u8; 13] = [
     0x4A, 0x4B, 0x4D, 0x4F, 0x25, 0x50, 0x60, 0xC4, 0xD0, 0xD1, 0xD2, 0xE0, 0xFF,
 ];
 
-/// Numbers at the bounds of the default limits and of machine integers.
-const BOUNDS: [u128; 19] = [
+/// Numbers at the bounds of the default and the tight limits and of machine
+/// integers.
+const BOUNDS: [u128; 27] = [
     0,
     1,
     128,
     129,
+    256,
+    257,
+    1_024,
+    1_025,
     4_096,
     4_097,
     8_191,
     8_192,
     8_193,
+    16_384,
+    16_385,
+    20_000,
+    20_001,
     65_536,
     65_537,
     262_144,
