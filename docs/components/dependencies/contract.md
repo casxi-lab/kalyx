@@ -29,14 +29,16 @@ random streams to
 to [terms](../terms/contract.md#conditions-formal-calls-and-free-symbols), and
 request accounting to [context](../context/contract.md).
 
-**Status.** Planned for release 0.3, but for the
+**Status.** Planned for release 0.3, but for two parts. The library entries
+`encode_value` and `decode_value` of `kalyx::encoding` are implemented, as the
+[encoding contract](../encoding/contract.md#public-entries) states. So are the
 [rules of direct extraction](#formal-direct-extraction-rules) on the four
 compiled units: the crate-internal methods `free_names` in
 `src/program/free.rs`, of [user functions and programs](../program/contract.md),
 follow them, and only their tests call them yet. No Rust implementation module
-exists yet for `kalyx::dependencies` or the canonical encoding/cache-key API in
-`kalyx::encoding` (the internal SHA-256 wrapper `src/digest.rs` is
-implemented).
+exists yet for `kalyx::dependencies`, and `kalyx::encoding` has neither
+`compute_cache_key` nor a public `value_digest` (the function for the digest and
+the internal SHA-256 wrapper `src/digest.rs` are implemented inside the crate).
 
 ## Scope
 
@@ -52,9 +54,9 @@ implemented).
     external file/device requests, and `RandomStream` (`0x4D`) canonical wire
     bytes included in the key.
   - Public external encoding and cache-key entry names in `kalyx::encoding`
-    (`encode_value`, `decode_value`, `value_digest`, `compute_cache_key`) and
-    in the single dispatch table (`encode-value`, `decode-value`,
-    `value-digest`).
+    (`encode_value` and `decode_value`, implemented; `value_digest` and
+    `compute_cache_key`) and in the single dispatch table (`encode-value`,
+    `decode-value`, `value-digest`).
 - **Excluded or deferred, with owners.**
   - Multi-hop dependency DAG assembly, dirty propagation, cache storage and
     eviction, reactive recomputation, multi-step transactions, and undo:
@@ -312,12 +314,14 @@ capture-by-freeze calls, local functions, and commands:
   stream state and parameters produce the same key; advancing the counter or
   forking alters the `0x4D` bytes and yields a distinct key.
 
-### Public encoding and cache-key entry names (planned)
+### Public encoding and cache-key entry names
 
 External callers and command-line users access canonical value encoding,
 content digests, and pure-computation cache keys through these public entry
 names (all charging library functions take `context: &mut Context` last per
-[convention 1](../../conventions/public-api.md#1-request-context-last)):
+[convention 1](../../conventions/public-api.md#1-request-context-last)).
+`encode_value` and `decode_value` are implemented, for the 49 value kinds that
+the registry holds so far; the other names are planned:
 
 - **Library entries (`kalyx::encoding`):**
   - `encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>>`
