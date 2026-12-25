@@ -548,8 +548,9 @@ the start of that operand.
   - An error of the parser, such as `FaultKind::Syntax` or
     `FaultKind::DivisionByZero`, keeps its kind and its span. An empty text
     fails with `FaultKind::Syntax` and the empty span at its end.
-  - An error that a stored value causes has no span. A name bound to a value
-    that no expression takes fails with `FaultKind::Unsupported`.
+  - An error of building the term at a part of the text that holds a name with a
+    stored value has no span. A name bound to a value that no expression takes
+    fails with `FaultKind::Unsupported`.
   - A term that is not a number fails with `FaultKind::UnknownSymbol`, without
     a span: one that holds a symbol, and also a closed one that does not reduce
     to a number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
@@ -635,11 +636,11 @@ the order of the table, and the first error ends the request:
     an empty one included, comes before the errors of the roles, and an error of
     its value, such as a division by zero, after them, as
     [the order of reading](../command/contract.md#the-order-of-reading) states.
-    Both are at the operand 0. An error of the parser or of building the
-    function value has its span, and an error at a part of the text that holds a
-    name with a stored value has none. In a session that has assumptions,
-    `scope` is merged with them between the two, after the last `binding` is
-    read and before the value of `input` is built.
+    Both are at the operand 0. An error of the parser has its span, and so has
+    one of building the function value but at a part of the text that holds a
+    name with a stored value. In a session that has assumptions, `scope` is
+    merged with them between the two, after the last `binding` is read and
+    before the value of `input` is built.
   - **Errors.** The sections below state those of the roles and those of the
     evaluation.
 
@@ -718,9 +719,9 @@ Then the right side is read. Its first characters decide what it is:
   which the names that the session binds have their stored values, a stored ball
   and a rounded number included. Its errors keep their kind, such as
   `FaultKind::Syntax` for `x = 1+` and `FaultKind::DivisionByZero` for
-  `x = 1/0`. Those of the parser and of building the function value have a span,
-  and those at a part of the text that holds a name with a stored value have
-  none.
+  `x = 1/0`. Those of the parser have a span, and so have those of building the
+  function value but at a part of the text that holds a name with a stored
+  value.
 
 In a ball, ASCII whitespace is free beside a bracket, a parenthesis and a comma,
 and no other whitespace is: with a no-break space between `(` and `[`, the text

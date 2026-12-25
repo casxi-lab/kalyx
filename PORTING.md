@@ -127,19 +127,20 @@ and the notation `krepi@` of a source.
   names in one pass) are the reference of `src/session.rs`,
   `src/session/bindings.rs`, `src/command/session.rs`, `src/command/values.rs`
   and the reading of operands in `src/command/operands.rs`,
-  `src/command/operands/stored.rs` and `src/command/operands/terms.rs`, which are written
-  anew from the [session contract](docs/components/session/contract.md). Lines
-  718 to 731 and 834 to 870 of `src/environment.rs`, lines 144 to 171 of
+  `src/command/operands/stored.rs` and `src/command/operands/terms.rs`, which
+  are written anew from the
+  [session contract](docs/components/session/contract.md). Lines 718 to 731 and
+  834 to 870 of `src/environment.rs`, lines 144 to 171 of
   `src/environment/encode.rs`, lines 48 to 72 of
   `src/environment/user/members.rs` and lines 110 to 135 of
   `src/environment/numerical.rs` of that commit show which kinds of stored
   values stand in an expression and which stand for a whole operand. Unlike the
   reference, a name that cancels keeps the domain condition of its value, a
-  stored value in another variable, monomial order or number field than the
-  request has is `FaultKind::VariableMismatch`, a read checks no other binding,
-  an overflow of the version is `FaultKind::Internal` and comes before the
-  storage, a removal of nothing commits, and the storage of the bindings and of
-  the session-scoped assumptions counts in every request, in `session-clear`
+  stored value in another variable, monomial order or number field than its
+  operand must have is `FaultKind::VariableMismatch`, a read checks no other
+  binding, an overflow of the version is `FaultKind::Internal` and comes before
+  the storage, a removal of nothing commits, and the storage of the bindings and
+  of the session-scoped assumptions counts in every request, in `session-clear`
   only that of the bindings that it keeps and of the assumptions. The rest of
   both files, the operations and value kinds of the earlier command layer, has
   its counterpart in the command entry and in the value model.
