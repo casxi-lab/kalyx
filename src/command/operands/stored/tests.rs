@@ -405,12 +405,18 @@ fn what_a_whole_name_is_read_as() {
     assert_eq!(fields_in(&mut session, texts), fields_outside(texts));
 }
 
-// A relation in another variable and an element of another field do not fit
-// the request, at the index of the operand; two embeddings of one polynomial
-// are two fields.
+// A relation in another variable, an element of another field and a polynomial
+// in another monomial order do not fit the request, at the index of the operand;
+// two embeddings of one polynomial are two fields.
 #[test]
 fn a_stored_value_of_another_variable_or_field_does_not_fit() {
-    let session = with_whole_values();
+    let mut session = with_whole_values();
+    let ring = |order| [("variables", "x, y"), ("monomial_order", order)];
+    store(&mut session, "p", ("mpoly", "x + y", &ring("grlex")));
+    for text in ["p", " p\n"] {
+        let found = refused(&mut session, ("mpoly", text, &ring("lex")));
+        assert_fault(&found, FaultKind::VariableMismatch, &[("mpoly", 0)]);
+    }
     let relations: [(RequestTexts, u64); 5] = [
         (("rel-not", "q", &[]), 0),
         (("rel-and", "q", &[("right", "y > 0")]), 0),
@@ -436,6 +442,29 @@ fn a_stored_value_of_another_variable_or_field_does_not_fit() {
     let texts: RequestTexts = ("field-element", "d", &[("field", "n")]);
     let found = error_in(&session, &request(&session, texts));
     assert_fault(&found, FaultKind::Unsupported, &[("field-element", 0)]);
+}
+
+// A set has no variable, so a relation stands for its solutions in a request in
+// another one as well.
+#[test]
+fn a_relation_in_another_variable_stands_for_its_solutions() {
+    let session = with_whole_values();
+    let sets: [RequestTexts; 4] = [
+        ("set", NAME, &[]),
+        ("set-complement", NAME, &[]),
+        ("contains", NAME, &[("point", "1")]),
+        ("set-intersect", "Icc(-1, 1)", &[("right", NAME)]),
+    ];
+    for texts in sets {
+        let answer = |text| {
+            let mut request = put(&session, texts, text);
+            request.variable = String::from("y");
+            let outcome = copy_of(&session).execute(&request, &mut fresh());
+            assert!(outcome.result().is_ok(), "{texts:?}: {outcome:?}");
+            run(&mut copy_of(&session), &request)
+        };
+        assert_eq!(answer("q"), answer("Ioi(0)"), "{texts:?}");
+    }
 }
 
 // The solutions that a relation holds are all of them only when it is solved
@@ -537,10 +566,57 @@ fn simplify_returns_a_stored_value_as_it_is() {
     store(&mut session, "names", ("session-vars", "", &[]));
     let names = fields_in(&mut session, ("simplify", "names", &[]));
     assert!(names.starts_with("list\t"), "{names}");
-    assert_eq!(fields_in(&mut session, ("simplify", "t", &[])), "1 + x");
     assert_eq!(fields_in(&mut session, ("simplify", "n", &[])), "n");
     let found = refused(&mut session, ("simplify", "r + 1", &[]));
     assert_fault(&found, FaultKind::Unsupported, &[("simplify", 0)]);
+}
+
+// The values of four kinds are read as the terms that stand for them, and the
+// term of a rational function keeps its condition.
+#[test]
+fn simplify_reads_a_stored_value_of_four_kinds_as_a_term() {
+    let values: [(&str, RequestTexts, &str); 4] = [
+        ("term", ("simplify", "x + 1", &[]), "1 + x"),
+        (
+            "rational-function",
+            ("rat-diff", "((x^2 - 1)/(x - 1))^2/2", &[]),
+            "1 + x + 0*(-1 + x)^(-1)",
+        ),
+        (
+            "factorization",
+            ("factor", "x^2 - 1", &[]),
+            "(-1 + x)*(1 + x)",
+        ),
+        (
+            "squarefree",
+            ("squarefree", "2*(x - 1)*(x + 3)^2", &[]),
+            "2*(-1 + x)*(3 + x)^2",
+        ),
+    ];
+    let mut session = Session::new();
+    for (kind, texts, expected) in values {
+        store(&mut session, "v", texts);
+        let version = session.version();
+        let value = session.get("v", version, &mut fresh()).unwrap().unwrap();
+        assert_eq!(value.kind_name(), kind);
+        for text in ["v", " v\t"] {
+            let found = run(
+                &mut copy_of(&session),
+                &request(&session, ("simplify", text, &[])),
+            );
+            let line = format!("value\t0\t{version}\t0\t{expected}");
+            assert_eq!(found.trim_end(), line, "{kind}");
+        }
+        store(&mut session, "term", ("simplify", "v", &[]));
+        let at_one: RequestTexts = ("at", "term", &[("point", "1")]);
+        if kind == "rational-function" {
+            let found = refused(&mut session, at_one);
+            assert_fault(&found, FaultKind::OutsideDomain, &[("at", 0)]);
+        } else {
+            let expected = if kind == "term" { "2" } else { "0" };
+            assert_eq!(fields_in(&mut session, at_one), expected);
+        }
+    }
 }
 
 // An operation without a role checks the bytes of its input when it reads it.

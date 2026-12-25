@@ -467,12 +467,14 @@ text, or in parentheses, it stands for its terms.
   `ineq`, as every error of reading a condition there. The message says whether
   the session holds no binding of the name, the operand does not take a value of
   this kind, or the relation is not solved completely.
-- **Errors in an expression.** An error at a part of the text that holds no name
-  with a stored value has the span of that part, as outside a session. Every
-  other error of building the operand, a limit, cancellation and the deadline
-  included, has the entry frame of the operand and no span. The first error in
-  the order of the building is reported: in `1/0 + r`, for a list of roots `r`,
-  the division by zero, and in `r + 1/0` the name.
+- **Errors in an expression.** An error of reading the text, such as a syntax
+  error, has its span wherever it is. An error of building the operand has the
+  span of its part of the text, as outside a session, when no name with a stored
+  value is written there. Every other error of building it, a limit,
+  cancellation and the deadline included, has the entry frame of the operand and
+  no span. The first error in the order of the building is reported: in
+  `1/0 + r`, for a list of roots `r`, the division by zero, and in `r + 1/0` the
+  name.
 - **Names in a branch that is not selected.** Before the operand is built, every
   name in it is looked up and its value written as an expression, in a branch
   that is not selected as well. A limit, cancellation or the deadline that ends
@@ -714,7 +716,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; the walk of its $t$ nodes that finds the names is not charged | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also a walk for its free symbols and one substitution; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
@@ -807,10 +809,11 @@ planned:
    at its operand index and without a span, or reads such a name as an
    expression where it takes one, and is read by the parser outside a session
    with the same result and work as before. A value in another variable,
-   monomial order or number field than the request has fails with
-   `FaultKind::VariableMismatch`, and a relation that is not solved completely
-   is no set. The coefficients of `series-coeff` include a negative power, a
-   missing term, a power at the order and a series that is not evaluated.
+   monomial order or number field than the operand must have fails with
+   `FaultKind::VariableMismatch`, a relation that stands for a set may be in any
+   variable, and one that is not solved completely is no set. The coefficients
+   of `series-coeff` include a negative power, a missing term, a power at the
+   order and a series that is not evaluated.
 7. **What `session-set` runs.** `session-vars`, `assumptions` and `series-coeff`
    are run and their values stored, also through `Session::define`; every
    session-only operation that commits, and `session-get`, fails at the operand
@@ -819,9 +822,9 @@ planned:
    domain condition and the kind of error of the request with the stored values
    written out, for expressions, conditions and function expressions. A name
    that cancels keeps its condition; a name in a branch of an undecided
-   `piecewise` puts its condition on that branch alone; an error at a part of
-   the text that holds a name with a stored value has no span; and random
-   requests are compared with those that write the values out.
+   `piecewise` puts its condition on that branch alone; an error of building the
+   operand at a part of the text that holds a name with a stored value has no
+   span; and random requests are compared with those that write the values out.
 
 ## Extractability
 
