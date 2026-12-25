@@ -231,7 +231,7 @@ private theorem readDigits_never_unv_uns (field : LimitField) :
             | _ => simp [Except.map] }
       { simp [hs, hb] } }
 
-private theorem readCapped_never_unv_uns (field : LimitField) (cap : Nat) (bs : List Byte) :
+public theorem readCapped_never_unv_uns (field : LimitField) (cap : Nat) (bs : List Byte) :
     Ne (readCapped (.resourceLimit field) cap bs) (.error .unverified) /\
     Ne (readCapped (.resourceLimit field) cap bs) (.error .unsupported) := by
   have hd := readDigits_never_unv_uns field cap bs
