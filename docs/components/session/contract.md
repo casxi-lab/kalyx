@@ -405,10 +405,11 @@ of the session.
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where
   `x` is not 0, while `defined(0*log(x))` is true everywhere. In a larger
   operand of `defined` the condition of a stored function value counts in the
-  same way, in the branch of its name. A function that is written beside it,
-  also in the condition of a `piecewise`, or that the term of another value has,
-  counts only while the term still has it: for this `k`, `defined(0*log(y) + k)`
-  is true where `x` is not 0, whatever `y` is.
+  same way, in the branch of its name, and the condition of that `piecewise`
+  then has to have a value. A function that is written beside it, also in the
+  condition of another `piecewise`, or that the term of another value has, counts
+  only while the term still has it: for this `k`, `defined(0*log(y) + k)` is true
+  where `x` is not 0, whatever `y` is.
 - **Exponents.** A name in an exponent, in an order or in the index of a `root`
   or a `croot` stands for its value when that is a number: after `k` is bound to
   `2`, `x^k` is `x^2`. The first operand of `derivative` and `substitute` is the
@@ -421,7 +422,15 @@ of the session.
   the whole request fails, also when that part is in a `defined`: after `n` is
   bound to `0`, `approx` of
   `derivative(piecewise(defined(piecewise(t != 2, 1/n, 5)), 3, 4), v, 0)` fails
-  with `FaultKind::OutsideDomain`, whatever `t` is.
+  with `FaultKind::OutsideDomain`, whatever `t` is. This is not so where the call
+  captures a symbol of one of the values. No value enters then: they all stay
+  beside the call, in a `substitute` around it, and a part without a value is no
+  error there. After `y` is bound to `1/(x - 1)`, `simplify` of
+  `derivative(t/n + y, x, 1)` has a result, and `approx` leaves it undecided.
+  A function of a name that cancels before the values enter leaves no error
+  either: `eval` of `derivative(0*log(n), v, 0)` is `0`, while the written text
+  fails. In a function expression a `derivative` of the order 0 does fail there,
+  unless it is in a `defined`.
   - In a function expression they enter as in
     [`f-subs`](../functions/contract.md#fex-r13), which keeps the condition of
     every value. The condition of a name in that operand is one of the whole
@@ -443,9 +452,14 @@ of the session.
     after it, which is the same in the whole operand. The result shows it where
     the call captures a symbol of the value: after `y` is bound to `1/(x - 1)`,
     `simplify` of `derivative(0*y, x, 1)` is
-    `substitute(derivative(0*y_^(-1), x, 1), y_ = -1 + x)`. A function of a name
-    that cancels before the values enter leaves no error: with `n` as above,
-    `eval` of `derivative(0*log(n), v, 0)` is `0`, while the written text fails.
+    `substitute(derivative(0*y_^(-1), x, 1), y_ = -1 + x)`. Such a symbol can
+    also stand for a symbol of a value that is itself a name in the operand.
+  - A symbol that a `substitute` replaces is not kept apart from a name with the
+    same text in the first operand of another call. Where that `substitute`
+    cancels, the result can then have a condition too many, or lack one: after
+    `a` is bound to `x - 5`, `simplify` of
+    `0*substitute(1/a, a = 3) + derivative(a, v, 0)` is
+    `-5 + x + 0*(-5 + x)^(-1)`. Another symbol in the `substitute` avoids that.
 
 These kinds can stand in an expression:
 
@@ -784,7 +798,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; when the first operand of a `derivative` or a `substitute` has such a name also a walk of the values of all names for their symbols, one substitution in each value that has the symbol of a name there, for each name there the product of its value and 0 and a walk of it for the poles, for each outermost of these calls one substitution, in a function expression one in the term and one in the condition, which is simplified, and a walk of what is built, with at most two more substitutions where a name there is left in it; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; when the first operand of a `derivative` or a `substitute` has such a name also a walk of the values of all names for their symbols, one substitution in each value that has the symbol of a name there, for the value of each name of the operand the product of it and 0 and a walk of it for the poles, and once more for each name there, for each outermost of these calls one substitution, in a function expression one in the term and one in the condition, which is simplified, and a walk of what is built, with at most two more substitutions where a name there is left in it; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
