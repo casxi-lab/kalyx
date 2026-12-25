@@ -1,5 +1,5 @@
-//! Canonical binary encoding of values: one byte string per value, a strict
-//! decoder, stored-value framing and content digests.
+//! Canonical binary encoding of values: one byte string per value, and a strict
+//! decoder. The framing of stored values and the content digests are not public.
 //!
 //! An encoded value is the version byte, the wire tag of the value kind and
 //! the payload of the kind. The decoder accepts exactly the bytes that the
@@ -29,14 +29,6 @@
 //! that maps the formal specification to these functions, and the error mapping
 //! are stated in the component contract, `docs/components/encoding/contract.md`.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "crate-internal until the public encoding entries of release 0.3 call it; remove this attribute with them"
-    )
-)]
-
 mod algebra;
 #[cfg(test)]
 mod answer_tests;
@@ -64,6 +56,10 @@ mod positions;
 mod reader;
 mod results;
 mod root_lists;
+#[cfg(test)]
+mod round_trip_tests;
+#[cfg(test)]
+mod seed_tests;
 mod sets;
 mod stages;
 #[cfg(test)]
@@ -182,10 +178,10 @@ fn invalid(message: &str) -> Error {
 /// The canonical encoding of `value`: the version byte, the tag and the
 /// payload.
 ///
-/// Checks all fields of `value` against their limits, then the whole against
-/// `max_depth`, `max_nodes` and `max_storage_bytes`, then writes it, charging
-/// one work unit per machine word of each integer before converting it, and
-/// last charges every byte as output.
+/// Checks the fields, the depth and the storage cost of `value` against their
+/// limits, in the order that the component contract states for each kind, charging
+/// one work unit per machine word of each integer before converting it, and last
+/// charges every byte as output.
 ///
 /// # Errors
 ///
@@ -193,7 +189,7 @@ fn invalid(message: &str) -> Error {
 /// `Fault(InvalidEncoding)` for a value whose payload is not of its kind;
 /// `ResourceLimit` naming the exceeded field; and the request failures of the
 /// charges.
-pub(crate) fn encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>> {
+pub fn encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>> {
     write_encoding(None, value, context)?.finish(context)
 }
 
@@ -203,6 +199,13 @@ pub(crate) fn encode_value(value: &Value, context: &mut Context) -> Result<Vec<u
 /// # Errors
 ///
 /// As [`encode_value`].
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no public entry writes or reads stored values yet"
+    )
+)]
 pub(crate) fn encode_stored(
     class: StoredClass,
     value: &Value,
@@ -221,6 +224,13 @@ pub(crate) fn encode_stored(
 /// # Errors
 ///
 /// As [`encode_value`].
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "awaits the library entry for the digest of a value"
+    )
+)]
 pub(crate) fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]> {
     let bytes = write_encoding(None, value, context)?.into_bytes();
     context.charge(bytes.len() as u64)?;
@@ -436,7 +446,7 @@ fn write_content(payload: &Payload<'_>, writer: &mut Writer, context: &mut Conte
 /// `Fault(InvalidEncoding)` for bytes that are not the canonical encoding of
 /// a value; `Fault(Unsupported)` for a reserved tag; `ResourceLimit` naming the
 /// exceeded field; and the request failures of the charges.
-pub(crate) fn decode_value(bytes: &[u8], context: &mut Context) -> Result<Value> {
+pub fn decode_value(bytes: &[u8], context: &mut Context) -> Result<Value> {
     let mut reader = Reader::new(bytes);
     read_version(&mut reader)?;
     read_value(reader, context)
@@ -449,6 +459,13 @@ pub(crate) fn decode_value(bytes: &[u8], context: &mut Context) -> Result<Value>
 ///
 /// As [`decode_value`], and `Fault(VerificationFailure)` for canonical bytes
 /// with another digest.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "awaits a caller that holds the digest of an encoding"
+    )
+)]
 pub(crate) fn decode_value_with_digest(
     bytes: &[u8],
     expected: &[u8; 32],
@@ -475,6 +492,13 @@ pub(crate) fn decode_value_with_digest(
 ///
 /// As [`decode_value`]; `Fault(VerificationFailure)` when `verifier` rejects
 /// the value; and the errors of `verifier`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no public entry writes or reads stored values yet"
+    )
+)]
 pub(crate) fn decode_stored<V: ResultVerifier>(
     bytes: &[u8],
     verifier: &mut V,

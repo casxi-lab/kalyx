@@ -258,8 +258,11 @@ numerical evaluation on top of them. Its limits are:
   return and holds assumptions about symbols. In an expression only a name bound
   to an expression can stand; a name bound to a scope can be given for a whole
   `scope`, and one bound to a series for the input of `series-coeff`.
-  There is no REPL, user-defined function or public value encoding
-  yet, and the command-line program answers each request independently.
+  There is no REPL and no user-defined function yet, and the
+  command-line program answers each request independently.
+- **Value encoding.** The library writes a value as canonical bytes and reads
+  them back (`kalyx::encoding::encode_value` and `decode_value`); no command
+  does so yet.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.

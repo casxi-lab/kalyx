@@ -18,7 +18,7 @@ use crate::{Guarantee, Limits};
 
 use std::cmp::Ordering;
 
-const ROUNDINGS: [Rounding; 5] = [
+pub(super) const ROUNDINGS: [Rounding; 5] = [
     Rounding::NearestEven,
     Rounding::Up,
     Rounding::Down,

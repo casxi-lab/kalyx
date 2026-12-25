@@ -1,0 +1,127 @@
+name	group	class	expected	fields
+term	G01	light	ok	01 t00 l04FF { t1B n01FF 78 }
+divrem	G01	light	ok	01 t01 l0AFF { t1B n01FF 78 t17 c00 n01FF n01FF }
+gcdex	G01	light	ok	01 t02 l12FF { t17 c01 n01FF n01FF t17 c00 n01FF n01FF t17 c00 n01FF n01FF }
+squarefree	G01	heavy	ok	01 t03 l26FF { n01FF 78 c00 n02FF n01FF n02FF [ n01FF n02FF [ nFF c00 n01FF n01FF | n01FF c00 n01FF n01FF ] | n02FF n01FF [ n01FF c00 n01FF n01FF ] ] }
+roots	G01	heavy	ok	01 t04 l3BFF { n01FF 78 n02FF [ n01FF c01 n02FF n01FF c01 n01FF n01FF n02FF [ nFF c01 n02FF n01FF | n02FF c00 n01FF n01FF ] | n01FF c00 n01FF n01FF c00 n02FF n01FF n02FF [ nFF c01 n02FF n01FF | n02FF c00 n01FF n01FF ] ] }
+root-count	G01	light	ok	01 t05 l04FF { n02FF n03FF }
+function-value	G01	light	ok	01 t06 l1EFF { t1C n03FF 6C6F67 n01FF [ t1B n01FF 78 ] t22 c02 c01 t1B n01FF 78 t17 c00 nFF n01FF n01FF [ n01FF 78 c0A ] }
+factorization	G01	heavy	ok	01 t07 l2CFF { n01FF 78 c00 n01FF n01FF n02FF [ n01FF n02FF [ nFF c01 n01FF n01FF | n01FF c00 n01FF n01FF ] | n01FF n02FF [ nFF c00 n01FF n01FF | n01FF c00 n01FF n01FF ] ] }
+partial-fractions	G01	heavy	ok	01 t08 l30FF { n01FF 78 nFF n01FF [ n01FF n01FF [ nFF c00 n01FF n01FF ] n02FF [ nFF c01 n01FF n01FF | n01FF c00 n01FF n01FF ] ] n01FF [ n02FF [ nFF c01 n01FF n01FF | n01FF c00 n01FF n01FF ] ] }
+rational-function	G01	heavy	ok	01 t09 l1FFF { n01FF 78 n01FF [ nFF c00 n01FF n01FF ] n01FF [ n01FF c00 n01FF n01FF ] n01FF [ n01FF [ n01FF c00 n01FF n01FF ] ] }
+query	G01	light	ok	01 t0A c12 c23 l17FF { c01 t22 c02 c01 t1B n01FF 78 t17 c00 nFF n01FF n02FF [ n01FF 78 c0A | n01FF 79 c0A ] }
+multivariate-ring	G01	light	ok	01 t0B l0BFF { n02FF [ n01FF 78 | n01FF 79 ] c03 n01FF }
+multivariate-polynomial	G01	light	ok	01 t0C l1FFF { n02FF [ n01FF 78 | n01FF 79 ] c02 n02FF [ nFF c00 n02FF n01FF | n02FF [ nFF n01FF | n01FF n02FF ] c00 n01FF n01FF ] }
+multivariate-division	G01	light	ok	01 t0D l20FF { n02FF [ n01FF 78 | n01FF 79 ] c00 n01FF [ n01FF [ n01FF [ n01FF n01FF ] c00 n01FF n01FF ] ] n01FF [ nFF c00 n01FF n01FF ] }
+multivariate-factorization	G01	heavy	ok	01 t0E l37FF { n02FF [ n01FF 78 | n01FF 79 ] c00 c00 n02FF n01FF n02FF [ n02FF n01FF [ n01FF [ nFF n01FF ] c00 n01FF n01FF ] | n01FF n02FF [ n01FF [ n01FF n01FF ] c00 n01FF n01FF | n01FF [ nFF n01FF ] c00 n01FF n01FF ] ] }
+series	G01	light	ok	01 t0F l2FFF { n01FF 78 n02FF t1C n03FF 657870 n01FF [ t1B n01FF 78 ] t22 c01 nFF t17 c00 nFF n01FF c01 n02FF [ c00 nFF t17 c00 n01FF n01FF | c00 n01FF t17 c00 n01FF n01FF ] t22 c01 }
+real-algebraic	G01	heavy	ok	01 t10 n02FF n01FF [ nFF c01 n02FF n01FF ] n01FF
+complex-algebraic	G01	heavy	ok	01 t11 n02FF n01FF [ nFF c00 n01FF n01FF ] n01FF
+complex-roots	G01	heavy	ok	01 t12 l20FF { n01FF 78 n02FF [ n01FF n02FF n01FF [ nFF c00 n01FF n01FF ] nFF | n01FF n02FF n01FF [ nFF c00 n01FF n01FF ] n01FF ] }
+real-set	G01	heavy	ok	01 t13 l20FF { n02FF [ c02 n01FF nFF nFF c01 n01FF n01FF [ nFF c01 n01FF n01FF ] nFF | c01 n01FF n01FF [ nFF c01 n02FF n01FF ] nFF c03 ] }
+relation	G01	heavy	ok	01 t14 c31 l24FF { n01FF 78 n01FF [ c01 n01FF nFF nFF c03 ] n01FF [ c00 c03 ] c01 t22 c02 c04 t1C n03FF 73696E n01FF [ t1B n01FF 78 ] t17 c00 nFF n01FF }
+number-field	G01	heavy	ok	01 t15 l0DFF { n02FF n01FF [ nFF c01 n02FF n01FF ] c01 n01FF }
+field-element	G01	heavy	ok	01 t16 l1CFF { n02FF n01FF [ nFF c01 n02FF n01FF ] c01 n01FF n02FF [ nFF c00 n01FF n01FF | n01FF c00 n01FF n01FF ] }
+number	G01	light	ok	01 t17 c01 n07FF n02FF
+constant	G01	light	ok	01 t18 c00
+algebraic-constant	G01	heavy	ok	01 t19 n03FF n02FF [ nFF c01 n01FF n01FF | n01FF c01 n01FF n01FF ] nFF
+complex-algebraic-constant	G01	heavy	ok	01 t1A n03FF n02FF [ nFF c01 n01FF n01FF | n01FF c01 n01FF n01FF ] n01FF
+symbol	G01	light	ok	01 t1B n01FF 78
+call	G01	light	ok	01 t1C l0BFF { n03FF 73696E n01FF [ t1B n01FF 78 ] }
+piecewise	G01	light	ok	01 t1D l15FF { t22 c02 c04 t1B n01FF 78 t17 c00 nFF n01FF t1B n01FF 78 t17 c00 nFF n01FF }
+formal-call	G01	light	ok	01 t1E l12FF { c00 n01FF 78 n02FF t1C n03FF 73696E n01FF [ t1B n01FF 78 ] }
+power	G01	light	ok	01 t1F l07FF { c01 n02FF t1B n01FF 78 }
+product	G01	light	ok	01 t20 l0FFF { c00 n02FF n01FF n02FF [ t1B n01FF 78 | t1B n01FF 79 ] }
+sum	G01	light	ok	01 t21 l19FF { c00 n03FF n01FF n02FF [ c00 n01FF n01FF | c00 n02FF n01FF ] [ t1B n01FF 78 | t1B n01FF 79 ] }
+condition	G01	light	ok	01 t22 l16FF { c06 n02FF [ t22 c02 c04 t1B n01FF 78 t17 c00 nFF n01FF | t22 c03 c02 t1B n01FF 78 ] }
+truth	G01	light	ok	01 t23 c11
+evidence	G01	light	ok	01 t24 c20
+precision	G01	light	ok	01 t40 n28FF c00 c00 nFF n01FF c00 n01FF n02FF n08FF n10FF n64FF
+real-ball	G01	light	ok	01 t41 c00 nFF n01FF c00 n01FF n01FF c41 n35FF n40FF n40FF c00
+complex-ball	G01	light	ok	01 t42 c00 nFF n01FF c00 n01FF n01FF c01 n02FF n01FF c00 nFF n01FF c42 n35FF n40FF n40FF n3CFF c00
+rounded-real	G01	light	ok	01 t43 c00 n01FF n02FF c00 n35FF c00
+text	G01	light	ok	01 t44 n03FF 61C3A9
+list	G01	light	ok	01 t45 n02FF [ ( t17 c00 n01FF n02FF ) | ( t23 c11 ) ]
+tuple	G01	light	ok	01 t46 n02FF [ ( t17 c00 n01FF n02FF ) | ( t23 c11 ) ]
+record	G01	light	ok	01 t47 n02FF [ n01FF 42 ( t17 c00 n01FF n01FF ) | n01FF 61 ( t44 n01FF 78 ) ]
+map	G01	light	ok	01 t48 n03FF [ t00 c00 ( t17 c00 n01FF n01FF ) | t01 c00 n01FF ( t17 c00 n02FF n01FF ) | t02 n01FF 61 ( t23 c11 ) ]
+iterator	G01	light	ok	01 t49 n01FF [ t00 ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) n01FF ]
+binary64	G01	light	ok	01 t4C 3FF8000000000000
+polynomial	G01	light	ok	01 t4E c00 n01FF 78 n02FF [ nFF c01 n03FF n01FF | n02FF c00 n01FF n01FF ]
+assumption-scope	G01	light	ok	01 t4F n02FF [ n01FF 78 c0A | n01FF 79 c0A ]
+polynomial-prime-field	G02	light	ok	01 t4E c01 n07FF n01FF 78 n02FF [ nFF n03FF | n01FF n01FF ]
+polynomial-number-field	G02	heavy	ok	01 t4E c02 n02FF n01FF [ nFF c01 n02FF n01FF ] c01 n01FF n01FF 78 n02FF [ nFF n01FF [ nFF c00 n02FF n01FF ] | n01FF n01FF [ n01FF c00 n01FF n01FF ] ]
+polynomial-integers	G02	light	ok	01 t4E c03 n01FF 78 n02FF [ nFF c01 n03FF | n02FF c00 n01FF ]
+polynomial-residue-ring	G02	light	ok	01 t4E c04 n06FF n01FF 78 n02FF [ nFF n05FF | n01FF n01FF ]
+iterator-range	G03	light	ok	01 t49 n01FF [ t01 c00 nFF c00 n02FF c00 n01FF ]
+iterator-counter	G03	light	ok	01 t49 n01FF [ t02 c00 nFF c00 n01FF ]
+iterator-zip	G03	light	ok	01 t49 n03FF [ t01 c00 nFF c00 n03FF c00 n01FF | t02 c00 nFF c00 n01FF | t03 nFF n01FF c00 ]
+iterator-product	G03	light	ok	01 t49 n01FF [ t04 c00 n02FF [ ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) | ( t45 n01FF [ ( t17 c00 n03FF n01FF ) ] ) ] nFF [ nFF | nFF ] c00 ]
+iterator-repeat	G03	light	ok	01 t49 n01FF [ t07 ( t44 n01FF 61 ) ]
+iterator-permutation	G04	light	ok	01 t49 n01FF [ t04 c01 n01FF [ ( t45 n03FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) | ( t17 c00 n03FF n01FF ) ] ) ] n02FF [ nFF | n01FF ] c00 ]
+iterator-combination	G04	light	ok	01 t49 n01FF [ t04 c02 n01FF [ ( t45 n03FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) | ( t17 c00 n03FF n01FF ) ] ) ] n02FF [ nFF | n02FF ] c00 ]
+iterator-product-finished	G04	light	ok	01 t49 n01FF [ t04 c00 n02FF [ ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) | ( t45 n01FF [ ( t17 c00 n03FF n01FF ) ] ) ] nFF [ n01FF | nFF ] c01 ]
+iterator-product-without-sources	G04	light	ok	01 t49 n01FF [ t04 c00 nFF nFF c00 ]
+iterator-zip-waiting	G05	light	ok	01 t49 n03FF [ t00 ( t45 n01FF [ ( t17 c00 n01FF n01FF ) ] ) n01FF | t00 ( t45 n01FF [ ( t17 c00 n07FF n01FF ) ] ) nFF | t03 nFF n01FF c01 ( t17 c00 n01FF n01FF ) ]
+iterator-zip-nested	G05	light	ok	01 t49 n05FF [ t01 c00 nFF c00 n03FF c00 n01FF | t02 c00 nFF c00 n01FF | t03 nFF n01FF c00 | t07 ( t44 n01FF 61 ) | t03 n02FF n03FF c00 ]
+iterator-zip-finished-waiting	G05	light	ok	01 t49 n03FF [ t00 ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) n02FF | t00 ( t45 n01FF [ ( t17 c00 n07FF n01FF ) ] ) n01FF | t03 nFF n01FF c01 ( t17 c00 n02FF n01FF ) ]
+text-empty	G06	light	ok	01 t44 nFF
+list-empty	G06	light	ok	01 t45 nFF
+tuple-empty	G06	light	ok	01 t46 nFF
+record-empty	G06	light	ok	01 t47 nFF
+map-empty	G06	light	ok	01 t48 nFF
+list-of-map-of-record	G07	light	ok	01 t45 n01FF [ ( t48 n01FF [ t02 n01FF 61 ( t47 n01FF [ n01FF 62 ( t23 c11 ) ] ) ] ) ]
+cursor-over-iterator	G07	light	ok	01 t49 n01FF [ t00 ( t45 n01FF [ ( t49 n01FF [ t02 c00 nFF c00 n01FF ] ) ] ) nFF ]
+map-of-polynomial	G07	light	ok	01 t48 n01FF [ t01 c00 n01FF ( t4E c00 n01FF 78 n02FF [ nFF c01 n03FF n01FF | n02FF c00 n01FF n01FF ] ) ]
+lists-of-depth-128	G08	light	ok	01 t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t44 nFF ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ]
+lists-and-repeats-of-depth-128	G08	light	ok	01 t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t45 n01FF [ ( t49 n01FF [ t07 ( t44 nFF ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ]
+empty-input	G09	malformed	InvalidEncoding	-
+version-only	G09	malformed	InvalidEncoding	01
+version-2	G09	malformed	InvalidEncoding	02 t23 c11
+reserved-tag-c0	G09	malformed	Unsupported	01 tC0
+reserved-tag-c1	G09	malformed	Unsupported	01 tC1
+reserved-tag-c2	G09	malformed	Unsupported	01 tC2
+reserved-tag-c3	G09	malformed	Unsupported	01 tC3
+unassigned-tag-4a	G09	malformed	InvalidEncoding	01 t4A
+unassigned-tag-4b	G09	malformed	InvalidEncoding	01 t4B
+unassigned-tag-4d	G09	malformed	InvalidEncoding	01 t4D
+unassigned-tag-d0	G09	malformed	InvalidEncoding	01 tD0
+text-not-utf8	G10	malformed	InvalidEncoding	01 t44 n01FF C3
+text-length-one-more	G10	malformed	InvalidEncoding	01 t44 n02FF 61
+record-names-descending	G10	malformed	InvalidEncoding	01 t47 n02FF [ n01FF 61 ( t23 c11 ) | n01FF 42 ( t23 c11 ) ]
+record-name-twice	G10	malformed	InvalidEncoding	01 t47 n02FF [ n01FF 61 ( t23 c11 ) | n01FF 61 ( t23 c11 ) ]
+record-name-empty	G10	malformed	InvalidEncoding	01 t47 n01FF [ nFF ( t23 c11 ) ]
+record-name-1a	G10	malformed	InvalidEncoding	01 t47 n01FF [ n02FF 3161 ( t23 c11 ) ]
+map-keys-descending	G10	malformed	InvalidEncoding	01 t48 n02FF [ t01 c00 n02FF ( t23 c11 ) | t01 c00 n01FF ( t23 c11 ) ]
+map-key-twice	G10	malformed	InvalidEncoding	01 t48 n02FF [ t01 c00 n01FF ( t23 c11 ) | t01 c00 n01FF ( t23 c11 ) ]
+map-key-tag-03	G10	malformed	InvalidEncoding	01 t48 n01FF [ t03 c00 ( t23 c11 ) ]
+map-key-boolean-02	G10	malformed	InvalidEncoding	01 t48 n01FF [ t00 c02 ( t23 c11 ) ]
+list-of-reserved-tag	G11	malformed	Unsupported	01 t45 n01FF [ ( tC0 ) ]
+list-of-unassigned-tag	G11	malformed	InvalidEncoding	01 t45 n01FF [ ( t4A ) ]
+list-of-reserved-name	G11	malformed	InvalidEncoding	01 t45 n01FF [ ( t1B n02FF 7069 ) ]
+list-of-unreadable-payload	G11	malformed	InvalidEncoding	01 t45 n01FF [ ( t00 l03FF { t17 c00 01 } ) ]
+cursor-beyond-the-end	G12	malformed	InvalidEncoding	01 t49 n01FF [ t00 ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) n03FF ]
+cursor-over-tuple	G12	malformed	InvalidEncoding	01 t49 n01FF [ t00 ( t46 nFF ) nFF ]
+range-with-step-0	G12	malformed	InvalidEncoding	01 t49 n01FF [ t01 c00 nFF c00 n02FF c00 nFF ]
+stage-tag-05	G12	malformed	InvalidEncoding	01 t49 n01FF [ t05 nFF ]
+stage-tag-06	G12	malformed	InvalidEncoding	01 t49 n01FF [ t06 nFF ]
+stage-tag-08	G12	malformed	InvalidEncoding	01 t49 n01FF [ t08 c00 nFF c00 n01FF ]
+stage-table-empty	G13	malformed	InvalidEncoding	01 t49 nFF
+stage-children-exchanged	G13	malformed	InvalidEncoding	01 t49 n03FF [ t02 c00 nFF c00 n01FF | t02 c00 nFF c00 n01FF | t03 n01FF nFF c00 ]
+stage-child-shared	G13	malformed	InvalidEncoding	01 t49 n02FF [ t02 c00 nFF c00 n01FF | t03 nFF nFF c00 ]
+stage-row-without-parent	G13	malformed	InvalidEncoding	01 t49 n04FF [ t02 c00 nFF c00 n01FF | t02 c00 nFF c00 n01FF | t02 c00 nFF c00 n01FF | t03 nFF n01FF c00 ]
+stage-child-beyond-the-rows	G13	malformed	InvalidEncoding	01 t49 n03FF [ t02 c00 nFF c00 n01FF | t02 c00 nFF c00 n01FF | t03 n03FF n01FF c00 ]
+position-beyond-the-source	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c00 n01FF [ ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) ] nFF [ n02FF ] c00 ]
+permutation-with-position-twice	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c01 n01FF [ ( t45 n03FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) | ( t17 c00 n03FF n01FF ) ] ) ] n02FF [ n01FF | n01FF ] c00 ]
+combination-not-ascending	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c02 n01FF [ ( t45 n03FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) | ( t17 c00 n03FF n01FF ) ] ) ] n02FF [ n01FF | nFF ] c00 ]
+done-before-the-last-positions	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c00 n01FF [ ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) ] nFF [ nFF ] c01 ]
+done-02	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c00 n01FF [ ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) ] nFF [ n01FF ] c02 ]
+product-with-k-1	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c00 n01FF [ ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) ] n01FF [ nFF ] c00 ]
+combination-of-two-sources	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c02 n02FF [ ( t45 n03FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) | ( t17 c00 n03FF n01FF ) ] ) | ( t45 n03FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) | ( t17 c00 n03FF n01FF ) ] ) ] n01FF [ nFF ] c00 ]
+product-with-empty-source	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c00 n02FF [ ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) | ( t45 nFF ) ] nFF [ nFF | nFF ] c00 ]
+second-source-is-a-tuple	G14	malformed	InvalidEncoding	01 t49 n01FF [ t04 c00 n02FF [ ( t45 n01FF [ ( t17 c00 n01FF n01FF ) ] ) | ( t46 n01FF [ ( t17 c00 n01FF n01FF ) ] ) ] nFF [ nFF | nFF ] c00 ]
+second-source-is-reserved	G14	malformed	Unsupported	01 t49 n01FF [ t04 c00 n02FF [ ( t45 n01FF [ ( t17 c00 n01FF n01FF ) ] ) | ( tC0 ) ] nFF [ nFF | nFF ] c00 ]
+sources-one-over-the-nodes	G15	malformed	ResourceLimit	01 t49 n01FF [ t04 c00 n2020FF ]
+sources-within-the-nodes	G15	malformed	InvalidEncoding	01 t49 n01FF [ t04 c00 n1F20FF ]
+list-count-2-to-the-64-less-1	G15	malformed	ResourceLimit	01 t45 n00081C3846381C0801FF
+lists-of-depth-129	G15	malformed	ResourceLimit	01 t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t45 n01FF [ ( t44 nFF ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ] ) ]

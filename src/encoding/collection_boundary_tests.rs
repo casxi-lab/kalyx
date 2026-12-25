@@ -406,7 +406,7 @@ fn random_items(random: &mut Sequence, levels: u64, most: i64) -> Vec<(Value, Va
 }
 
 /// A random value, and the same one from the other order of construction.
-fn random_nested(random: &mut Sequence, levels: u64) -> (Value, Value) {
+pub(super) fn random_nested(random: &mut Sequence, levels: u64) -> (Value, Value) {
     if levels == 0 {
         let leaf = random_leaf(random);
         return (leaf.clone(), leaf);

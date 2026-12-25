@@ -217,7 +217,8 @@ value), each variant maps to a fixed lowercase ASCII keyword:
 charge every output byte before writing it. None of these sub-values has an
 independent input syntax in this release. Their fixed codes in the
 [stable value encoding](../encoding/contract.md#shared-result-enum-code-ranges)
-are implemented inside the crate; no public operation calls the encoding yet.
+are implemented; `kalyx::encoding::encode_value` writes them in the values that
+hold these results.
 
 ## Requirements
 

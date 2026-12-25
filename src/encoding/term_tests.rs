@@ -66,7 +66,7 @@ fn substitution(target: &str, bindings: &[(&str, &str)]) -> Term {
 
 /// The polynomial with these `(degree, coefficient)` pairs, added in this
 /// order.
-fn polynomial(pairs: &[(u64, i64)]) -> Polynomial<Rationals> {
+pub(super) fn polynomial(pairs: &[(u64, i64)]) -> Polynomial<Rationals> {
     let context = &mut default_context();
     let ring = PolynomialRing::new(Rationals, "x", context).unwrap();
     let x = ring.generator(context).unwrap();

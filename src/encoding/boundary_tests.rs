@@ -301,7 +301,7 @@ fn random_value(random: &mut Sequence) -> Value {
     }
 }
 
-fn random_word(random: &mut Sequence) -> u64 {
+pub(super) fn random_word(random: &mut Sequence) -> u64 {
     let mut word = 0_u64;
     for _ in 0..3 {
         // Each draw gives 31 random bits.
@@ -310,7 +310,7 @@ fn random_word(random: &mut Sequence) -> u64 {
     word
 }
 
-fn random_integer(random: &mut Sequence) -> Integer {
+pub(super) fn random_integer(random: &mut Sequence) -> Integer {
     let context = &mut default_context();
     let mut value = Integer::from(random.next_in(-300, 300));
     for _ in 0..random.next_in(0, 4) {

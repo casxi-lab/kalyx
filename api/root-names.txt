@@ -35,6 +35,7 @@ binary64
 coefficient
 command
 context
+encoding
 execute
 functions
 multivariate
