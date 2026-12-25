@@ -1,5 +1,5 @@
-//! Canonical binary encoding of values: one byte string per value, a strict
-//! decoder, stored-value framing and content digests.
+//! Canonical binary encoding of values: one byte string per value, and a strict
+//! decoder. The framing of stored values and the content digests are not public.
 //!
 //! An encoded value is the version byte, the wire tag of the value kind and
 //! the payload of the kind. The decoder accepts exactly the bytes that the
@@ -178,10 +178,10 @@ fn invalid(message: &str) -> Error {
 /// The canonical encoding of `value`: the version byte, the tag and the
 /// payload.
 ///
-/// Checks all fields of `value` against their limits, then the whole against
-/// `max_depth`, `max_nodes` and `max_storage_bytes`, then writes it, charging
-/// one work unit per machine word of each integer before converting it, and
-/// last charges every byte as output.
+/// Checks the fields, the depth and the storage cost of `value` against their
+/// limits, in the order that the component contract states for each kind, charging
+/// one work unit per machine word of each integer before converting it, and last
+/// charges every byte as output.
 ///
 /// # Errors
 ///

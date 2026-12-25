@@ -2182,7 +2182,7 @@ The files of the last column are in `src/encoding/` unless their path says other
 | `ENC-R03` | Three formats | Active (partial; snapshots deferred to 1.0) | Version byte fixed at `0x01`; disjoint 1-byte second-byte space (`0x00..=0xBF` data values, `0xC0..=0xCF` reserved slots, `0xD0..=0xDF` stored classes, `0xE0..=0xEF` envelopes/snapshots, `0xFF` reserved escape). Supersedes earlier draft bytes `16..=18` and `32`. | `tests.rs::the_byte_after_the_version_has_one_meaning`, `tests.rs::an_unknown_version_is_rejected`, `tests.rs::an_unassigned_tag_of_the_first_releases_is_rejected`, `tests.rs::a_tag_of_a_later_release_is_rejected`, `tests.rs::an_unassigned_reserved_slot_is_rejected`, `tests.rs::a_stored_class_byte_is_not_a_value_tag`, `tests.rs::an_unassigned_stored_class_byte_is_rejected`, `tests.rs::the_environment_snapshot_byte_is_rejected`, `tests.rs::the_multibyte_escape_byte_is_rejected`, `collection_tests.rs::reserved_and_unassigned_tags_inside_a_value_are_told_apart` |
 | `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. | `round_trip_tests.rs::random_values_round_trip` (a module with one test for each of 49 kinds), `round_trip_tests.rs::the_plans_are_the_registered_kinds_and_draw_3060_values`, `seed_tests.rs::every_valid_seed_is_the_encoding_of_its_value`, `term_tests.rs::a_value_round_trips` (one for each of 41 kinds), `collection_tests.rs::decoded_iterators_go_on_like_the_encoded_ones` |
 | `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected, with `FaultKind::InvalidEncoding` unless a limit is exceeded first. | `tests.rs::every_proper_prefix_of_an_encoding_is_rejected`, `tests.rs::a_byte_after_the_value_is_rejected`, `tests.rs::a_number_with_a_zero_as_last_digit_is_rejected`, `tests.rs::a_negative_zero_is_rejected`, `tests.rs::a_fraction_with_a_common_factor_is_rejected`, `term_tests.rs::a_term_that_its_constructor_does_not_return_is_rejected`, `term_tests.rs::every_proper_prefix_and_every_longer_input_is_rejected`, `collection_tests.rs::keys_out_of_order_or_of_an_unknown_form_are_rejected`, `collection_tests.rs::states_that_no_iterator_has_are_rejected_as_no_encoding`, `collection_tests.rs::a_stage_table_is_the_post_order_of_one_tree`, `seed_tests.rs::every_malformed_seed_fails_with_the_error_of_its_row`, and the tests of `ENC-R06` |
-| `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors. The tests decode 10,000 deterministic mutations of 126 seeds, and the allocation check 2,000 others under a counting allocator, with a bound on the live bytes of each decoding and none left behind. | `tests/encoding_mutations.rs::mutations_0_to_2499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_2500_to_4999_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_5000_to_7499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_7500_to_9999_give_a_value_or_a_known_error`, `boundary_tests.rs::random_values_round_trip_and_random_mutations_are_rejected_without_a_panic`, `term_boundary_tests.rs::random_values_of_every_kind_round_trip_and_mutations_never_panic`, `collection_boundary_tests.rs::random_collections_round_trip_and_random_mutations_are_rejected_without_a_panic`, `checks/allocation/src/encoding.rs::check_mutations` and `checks/allocation/src/encoding.rs::check_large_count` (run by the program of the check) |
+| `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors. The tests decode 10,000 deterministic mutations of 126 seeds, and the allocation check 2,000 others under a counting allocator, with a bound on the live bytes of each decoding and none left behind. | `tests/encoding_mutations.rs::mutations_0_to_2499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_2500_to_4999_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_5000_to_7499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_7500_to_9999_give_a_value_or_a_known_error`, `boundary_tests.rs::random_values_round_trip_and_random_mutations_are_rejected_without_a_panic`, `term_boundary_tests.rs::random_values_of_every_kind_round_trip_and_mutations_never_panic`, `collection_boundary_tests.rs::random_collections_round_trip_and_random_mutations_are_rejected_without_a_panic`, `checks/allocation/src/encoding.rs::check_mutations` and `checks/allocation/src/encoding.rs::check_declared_counts` (run by the program of the check) |
 | `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation. Encoders and decoders use explicit stacks and open no frame, so `max_frames` bounds only [validating a value again](#receiving-checks-limits-and-error-mapping) and the isolation that finds the index of a real irrational `complex-algebraic`. | `boundary_tests.rs::a_wide_number_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `boundary_tests.rs::a_wide_integer_without_room_for_its_least_bytes_fails_before_its_charge`, `numeric_tests.rs::the_fixed_widths_of_numerical_fields_hold_under_every_limit`, `term_boundary_tests.rs::a_term_of_every_layer_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `term_boundary_tests.rs::a_sum_at_the_depth_limit_round_trips_and_a_deeper_one_fails_on_a_two_mebibyte_stack`, `term_boundary_tests.rs::the_encoder_the_decoder_and_the_value_model_use_one_storage_cost`, `collection_tests.rs::decoding_reports_the_first_limit_that_a_part_exceeds`, `collection_tests.rs::an_encoding_reports_all_fields_and_then_the_depth_the_nodes_the_bytes_and_the_output`, `collection_tests.rs::every_literal_that_the_default_depth_admits_is_encoded_and_read_back`, `collection_tests.rs::a_literal_one_level_deeper_is_refused_by_the_reader_and_by_the_encoding`, `collection_tests.rs::a_large_declared_count_ends_at_the_nodes`, `collection_boundary_tests.rs::a_value_of_most_kinds_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `collection_boundary_tests.rs::a_hundred_thousand_levels_round_trip_on_a_two_mebibyte_stack` |
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. | `tests.rs::only_a_verifiable_result_is_verified_and_its_failure_is_reported`, `tests.rs::malformed_stored_values_are_rejected_before_verification`, `tests.rs::an_error_of_the_verifier_ends_the_decoding_as_it_is`, `round_trip_tests.rs::changed_bytes_fail_with_the_expected_digest_and_as_stored_values` |
 | `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via the sole internal wrapper `src/digest.rs` (`sha256`, `Sha256Hasher`) over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts, enforced by `guard` and `kalyx-symbols`). | `tests.rs::value_digests_are_the_sha_256_of_the_encoding_through_the_one_wrapper`, `tests.rs::a_canonical_value_with_another_digest_fails_verification`, `round_trip_tests.rs::changed_bytes_fail_with_the_expected_digest_and_as_stored_values`, `src/digest.rs::nist_cavp_sha256_empty`, `src/digest.rs::nist_cavp_sha256_abc`, `src/digest.rs::nist_cavp_sha256_448_bit`, `src/digest.rs::nist_cavp_sha256_896_bit`, `src/digest.rs::nist_cavp_sha256_one_million_a`, `src/digest.rs::incremental_streaming_matches_one_shot_across_chunk_boundaries` |
@@ -2195,8 +2195,8 @@ The files of the last column are in `src/encoding/` unless their path says other
 The unit tests in `src/encoding/tests.rs` and `src/encoding/boundary_tests.rs` cover
 what is implemented: the byte examples of
 `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives, `number`,
-`binary64` and stored values; one test per rejected spelling; the five shared code
-tables and those of the numerical fields; one value of each of the 44 kinds other than
+`binary64` and stored values; one test per rejected spelling; the code tables
+of the shared types and of the payload fields; one value of each of the 44 kinds other than
 the collections, each with a round trip; and, for a `number` of 4,000 bits and the
 `binary64` value $-0.0$, the exact limits and one less, cancellation at every charge, a
 passed deadline, the state after a failure, and 256 fixed-seed random values with
@@ -2255,12 +2255,15 @@ stages `Map` and `Filter`.
    - Each value is encoded, decoded and encoded again. The copy equals the value and has
      its kind and its cost, the two encodings are the same bytes, and their number is at
      most three times the sum of the nodes and the bytes of the cost, plus 12.
-   - The cost has one exception. A `real-algebraic`, a `complex-algebraic`, a
-     `complex-roots`, a `real-set` and a `relation` hold an interval or a rectangle around
-     each irrational root, which counts in the cost and is not written, so the copy can
-     cost [another number of bytes](#receiving-checks-limits-and-error-mapping). For these
-     five kinds (`ISOLATED` in the file) the copy has the nodes of the value, and
-     decoding the same bytes twice gives the same cost.
+   - The cost has one exception. The interval around an irrational real root counts in the
+     cost and is not written. A root that was found in a reducible polynomial can have
+     another interval than its copy, which is isolated in the minimal polynomial, so the
+     copy can cost [another number of bytes](#receiving-checks-limits-and-error-mapping).
+     The two kinds that take such roots here, `real-algebraic` and `real-set` (`ISOLATED`
+     in the file), are compared by the nodes of the cost only.
+   - Neither the encoding nor equality shows that interval, nor the rectangle around a root
+     that is not real, so they are compared too: every irrational real root of a copy lies
+     between the ends of the interval of the value, and the rectangles are the same.
    - A draw that gives no value of the kind is repeated, up to 64 draws, and never
      replaced by a fixed value. For each kind the test states how many different
      encodings there are at least and which variants occur, such as the five rings of a
@@ -2304,12 +2307,12 @@ stages `Map` and `Filter`.
    stages, when it can stand there, and a seed without a part that its operator needs is
    put in a list. When an operator changes a payload that has a length, it corrects the
    length half of the time, but for operators 1 and 4, which keep the number of bytes.
-   - Mutation $i$ of a run depends on the seed of the run plus $i$ only. It uses operator
-     $i \bmod 6 + 1$ and row $\lfloor i / 6 \rfloor \bmod 126 + 1$ of the seeds. It is
-     decoded under the tight limits when $\lfloor i / 6 \rfloor + \lfloor i / 756 \rfloor$
-     is odd, and otherwise under the default ones, so every 1,512 mutations in a row go
-     through all operators with all seeds under both. The tight limits are the default
-     ones but for these:
+   - The random choices of mutation $i$ depend on the seed of the run plus $i$ only. It
+     uses operator $i \bmod 6 + 1$ and row $\lfloor i / 6 \rfloor \bmod 126 + 1$ of the
+     seeds. It is decoded under the tight limits when $\lfloor i / 6 \rfloor + \lfloor i /
+     756 \rfloor$ is odd, and otherwise under the default ones, so every 1,512 mutations in
+     a row go through all operators with all seeds under both. The tight limits are the
+     default ones but for these:
 
      | Limit | Default | Tight |
      | --- | --- | --- |
@@ -2346,8 +2349,11 @@ stages `Map` and `Filter`.
      of the library and the growth of its buffers. This is a bound of the check and no
      promise to a caller: `Limits` bound the logical costs of a request, not the bytes
      that it allocates.
-   - A list that declares $2^{64} - 1$ elements is refused under both limits with at most
-     16,384 live bytes more than before.
+   - Seven inputs that declare a count and have nothing behind it are refused under both
+     limits with at most 16,384 live bytes more than before: a list of $2^{64} - 1$
+     elements; a list, a tuple, a record, a map and the stages of an iterator with 8,000
+     entries; and a product of 8,191 sources. The default limits admit the last six
+     counts, so no room is made for entries that are not read.
    - One value of each kind is encoded, decoded and encoded again; encoded with a
      `max_output_bytes` of one less than it needs, which fails with `ResourceLimit` and
      charges no output; and cancelled in the middle and at the last check of its encoding
