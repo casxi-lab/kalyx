@@ -1,12 +1,15 @@
 //! Unit tests of the copy of a payload: nothing is copied before the check of
-//! its storage and its charge have succeeded.
+//! its storage and its charge have succeeded; and of the two conversions of a
+//! scope, which no stateless request gives.
 
 use std::cell::Cell;
 
-use crate::context::{CancelFlag, Storage};
+use crate::assumptions::Assumptions;
+use crate::context::{CancelFlag, Storage, StorageCost};
+use crate::syntax::parse_scope;
 use crate::{Context, ErrorKind, LimitAmount, LimitField, LimitId, LimitScope, Limits};
 
-use super::copied;
+use super::{Answer, answer_of, copied, value_of};
 
 /// A payload that counts its clones.
 struct Counted<'a>(&'a Cell<u64>);
@@ -83,5 +86,27 @@ fn a_payload_is_copied_after_its_check_and_its_charge() {
         };
         assert_eq!(error.kind(), kind);
         assert_eq!((clones.get(), c.work_used()), (0, 0), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_scope_becomes_a_value_of_its_kind_and_comes_back() {
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    let facts = parse_scope("ab: !real, x: positive", c).unwrap();
+    for (scope, cost) in [
+        (Assumptions::new(), Storage::new(1, 8)),
+        (facts, Storage::new(3, 8 + 3 + 2)),
+    ] {
+        assert_eq!(scope.storage(), cost);
+        let value = value_of(&Answer::AssumptionScope(scope.clone()), c).unwrap();
+        assert_eq!(
+            (value.kind_name(), value.storage()),
+            ("assumption-scope", cost)
+        );
+        assert_eq!(value.downcast_atom::<Assumptions>(), Some(&scope));
+        match answer_of(value, c).unwrap() {
+            Answer::AssumptionScope(read) => assert_eq!(read, scope),
+            other => panic!("{other:?}"),
+        }
     }
 }

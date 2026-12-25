@@ -10,7 +10,7 @@ use super::answer_tests::rejected_examples;
 use super::boundary_tests::with_limit;
 use super::pieces::Walk;
 use super::positions::remaining_choices;
-use super::term_boundary_tests::{computes, depth_of};
+use super::term_boundary_tests::{TWO_ENTRIES, WRONG_MASK, computes, depth_of};
 use super::term_tests::{KINDS, built, hex, root, term, value_of};
 use super::tests::{
     assert_rejected, assert_same, binary64, context_with, decoded, default_context, encoded,
@@ -269,6 +269,8 @@ fn keys_out_of_order_or_of_an_unknown_form_are_rejected() {
         format!("48 01 FF 00 02 {YES}"),
         format!("48 01 FF 01 01 FF {YES}"),
         format!("48 01 FF 02 01 FF C3 {YES}"),
+        // A scope is no key.
+        format!("48 01 FF 4F FF {YES}"),
         String::from("44 01 FF C3"),
         String::from("44 04 FF 61 C3 A9"),
         String::from("45 01 FF 50"),
@@ -295,7 +297,7 @@ fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
         }
     }
     // The kinds and the stages that no release has yet are unassigned.
-    for tag in ["4A", "4B", "4D", "4F", "60", "D0", "FF"] {
+    for tag in ["4A", "4B", "4D", "60", "D0", "FF"] {
         assert_invalid(&format!("45 01 FF {tag}"));
         assert_invalid(tag);
     }
@@ -795,11 +797,12 @@ fn list_body(elements: &[&str]) -> Vec<u8> {
 
 #[test]
 fn an_atom_that_the_library_cannot_hold_is_rejected_after_everything_else() {
-    // A reserved name; a payload with an unknown shape; one that ends early; a
-    // query whose evidence establishes another truth value; an algebraic number
-    // of a reducible polynomial.
+    // A reserved name, of a symbol and in a scope; a payload with an unknown
+    // shape; one that ends early; a query whose evidence establishes another
+    // truth value; an algebraic number of a reducible polynomial.
     let held_by_no_value = [
         "1B 02 FF 70 69",
+        "4F 01 FF 02 FF 70 69 0A",
         "00 01 FF FF",
         "00 03 FF 17 00 01",
         "0A 10 20 02 FF 00 FF",
@@ -834,15 +837,19 @@ fn an_atom_that_the_library_cannot_hold_is_rejected_after_everything_else() {
         let bytes = hex(&format!("01 49 01 FF 07 45 02 FF {atom} C0"));
         assert_rejected(&bytes, FaultKind::Unsupported);
     }
-    // What stands before the payload ends the reading.
+    // What stands before the payload ends the reading, and so does a field of a
+    // kind without a length, such as the mask of a scope.
     for atom in [
         "23 13",
         "17 00 02 FF 02 FF",
         "00 09 FF 17",
         "0A 13 20 01 FF 00",
+        "4F 01 FF 01 FF 78 3F",
     ] {
         let result = decode_value(&list_body(&[atom, "C0"]), &mut default_context());
         assert_eq!(fault(result), FaultKind::InvalidEncoding, "{atom}");
+        let bytes = hex(&format!("01 49 01 FF 07 45 02 FF {atom} C0"));
+        assert_rejected(&bytes, FaultKind::InvalidEncoding);
     }
 }
 
@@ -958,6 +965,68 @@ fn the_fields_of_an_atom_are_compared_with_the_storage_that_the_values_before_it
     }
 }
 
+/// Checks a scope at `place`, inside a value of which one node and `held` bytes
+/// come before it: its count and its cost are compared together with them, the
+/// cost only when all entries have been read.
+fn check_scope_at(place: &str, held: u64) {
+    let limits = Limits::new();
+    let read = |scope: &str, limits| {
+        let bytes = hex(&format!("01 {place} {scope}"));
+        decode_value(&bytes, &mut context_with(limits))
+    };
+    for (scope, limits, field) in [
+        (WRONG_MASK, limits.with_max_nodes(2), LimitField::Nodes),
+        (TWO_ENTRIES, limits.with_max_nodes(3), LimitField::Nodes),
+        (
+            TWO_ENTRIES,
+            limits.with_max_storage_bytes(held + 11),
+            LimitField::StorageBytes,
+        ),
+    ] {
+        assert_eq!(exceeded_field(read(scope, limits)), field, "{place}");
+    }
+    for limits in [
+        limits.with_max_nodes(3),
+        limits.with_max_storage_bytes(held + 11),
+    ] {
+        let rejected = fault(read(WRONG_MASK, limits));
+        assert_eq!(rejected, FaultKind::InvalidEncoding, "{place}");
+    }
+    let value = read(TWO_ENTRIES, limits).unwrap();
+    assert_eq!(encoded(&value), hex(&format!("01 {place} {TWO_ENTRIES}")));
+}
+
+#[test]
+fn a_scope_in_a_container_is_compared_with_what_stands_around_it() {
+    for (place, held) in [
+        ("45 01 FF", 8),
+        ("47 01 FF 01 FF 61", 9),
+        ("48 01 FF 02 01 FF 61", 9),
+    ] {
+        check_scope_at(place, held);
+        // Nothing else of these values costs anything.
+        let exact = Limits::new()
+            .with_max_nodes(4)
+            .with_max_storage_bytes(held + 12);
+        let value = read_under(exact, &format!("{place} {TWO_ENTRIES}")).unwrap();
+        assert_eq!(value.storage(), Storage::new(4, held + 12), "{place}");
+    }
+    // By itself the scope fits three nodes, and with two its mask is judged.
+    let read = |body: &str, nodes| read_under(Limits::new().with_max_nodes(nodes), body);
+    assert!(read(TWO_ENTRIES, 3).is_ok());
+    assert_eq!(fault(read(WRONG_MASK, 2)), FaultKind::InvalidEncoding);
+    // The list and the 20 values before the scope leave its count one node.
+    let elements = format!("45 15 FF {} {WRONG_MASK}", [YES; 20].join(" "));
+    assert_eq!(exceeded_field(read(&elements, 22)), LimitField::Nodes);
+    assert_eq!(fault(read(&elements, 23)), FaultKind::InvalidEncoding);
+    assert_eq!(fault(read(WRONG_MASK, 22)), FaultKind::InvalidEncoding);
+}
+
+#[test]
+fn a_scope_in_a_stage_is_compared_with_what_stands_around_it() {
+    check_scope_at("49 01 FF 07", 8);
+}
+
 #[test]
 fn decoding_reports_the_first_limit_that_a_part_exceeds() {
     let limits = Limits::new().with_max_depth(1);
@@ -1009,9 +1078,19 @@ fn decoding_compares_a_length_or_an_integer_before_it_reads_on() {
         ("48 01 FF 02 15 FF", 20),
         ("44 05 00 FF", 254),
         ("44 05 00", 254),
+        ("4F 01 FF 15 FF", 20),
+        ("45 01 FF 4F 01 FF 15 FF", 20),
+        ("49 01 FF 07 4F 01 FF 15 FF", 20),
     ];
     check_refusals(LimitField::InputBytes, &rows);
-    let rows = [("45 05 00 FF", 255), ("45 05 00", 255)];
+    let rows = [
+        ("45 05 00 FF", 255),
+        ("45 05 00", 255),
+        ("4F 05 00 FF", 254),
+        ("4F 05 00", 254),
+        ("45 01 FF 4F 05 00 FF", 255),
+        ("49 01 FF 07 4F 05 00 FF", 255),
+    ];
     check_refusals(LimitField::Nodes, &rows);
     // The number 510, which has 9 bits, before a code that does not exist, and as
     // a key that is also out of order.
@@ -1039,6 +1118,9 @@ fn decoding_charges_each_part_before_it_reads_on() {
         ("49 01 FF 04 00 02 FF 45 FF 46", 15),
         ("49 01 FF 04 01 02 FF 45 FF 45 FF FF 00", 23),
         ("49 01 FF 04 02 02 FF 45 FF 45 FF FF 00", 23),
+        ("45 02 FF 4F FF C4", 15),
+        ("45 02 FF 4F 01 FF 02 FF 70 69 0A C4", 18),
+        ("49 02 FF 07 4F FF 08", 31),
     ];
     check_refusals(LimitField::StorageBytes, &rows);
     // Whether the rows are one tree is checked before the tag behind them.
@@ -1535,7 +1617,17 @@ fn an_iterator_whose_shared_stages_double_at_each_level_ends_at_the_work_limit()
 
 #[test]
 fn a_large_declared_count_ends_at_the_nodes() {
-    for before in ["45", "46", "47", "48", "49", "49 01 FF 04 00"] {
+    for before in [
+        "45",
+        "46",
+        "47",
+        "48",
+        "49",
+        "49 01 FF 04 00",
+        "4F",
+        "45 01 FF 4F",
+        "49 01 FF 07 4F",
+    ] {
         let read = |count: &str| {
             let bytes = hex(&format!("01 {before} {count}"));
             decode_value(&bytes, &mut default_context())

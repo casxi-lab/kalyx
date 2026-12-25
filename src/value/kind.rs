@@ -282,13 +282,14 @@ pub const KIND_POLYNOMIAL: KindDescriptor =
 /// Static table of built-in constructible value kinds currently implemented in
 /// kalyx: all 37 existing kinds from releases 0.1 and 0.2 (`0x00..=0x24`), the
 /// 4 merged release 0.3 numerical kinds (`0x40..=0x43`), the 5 collection kinds
-/// (`0x44..=0x48`), `iterator` (`0x49`), `binary64` (`0x4C`), and `polynomial`
-/// (`0x4E`). The grammar of the collection literals is read by
-/// [`parse_literal`](crate::syntax::parse_literal).
+/// (`0x44..=0x48`), `iterator` (`0x49`), `binary64` (`0x4C`), `polynomial`
+/// (`0x4E`), and `assumption-scope` (`0x4F`). The grammar of the collection
+/// literals is read by [`parse_literal`](crate::syntax::parse_literal), and that
+/// of a scope by [`parse_scope`](crate::syntax::parse_scope).
 ///
 /// There is no separate `boolean` kind: booleans are unified into `truth`
 /// (`0x23`).
-pub const VALUE_KINDS: [KindDescriptor; 49] = [
+pub const VALUE_KINDS: [KindDescriptor; 50] = [
     KIND_TERM,
     KindDescriptor::builtin("divrem", 0x01, KindOrigin::Existing0102, false),
     KindDescriptor::builtin("gcdex", 0x02, KindOrigin::Existing0102, false),
@@ -358,6 +359,7 @@ pub const VALUE_KINDS: [KindDescriptor; 49] = [
     KIND_ITERATOR,
     KIND_BINARY64,
     KIND_POLYNOMIAL,
+    KindDescriptor::builtin("assumption-scope", 0x4F, KindOrigin::Release03, true),
 ];
 
 /// The four reserved non-constructible future value-kind slots (`0xC0..=0xC3`).

@@ -13,6 +13,7 @@ use crate::algebra::{
     Factorization, MultivariateDivision, MultivariateFactorization, PartialFractions,
     RationalFunction, SquarefreeDecomposition,
 };
+use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
@@ -104,6 +105,7 @@ conversions! {
     RealBall(RealBallAnswer) = "real-ball",
     ComplexBall(ComplexBallAnswer) = "complex-ball",
     RoundedReal(RoundedReal) = "rounded-real",
+    AssumptionScope(Assumptions) = "assumption-scope",
 }
 
 /// The value of the kind named `kind` with a copy of `payload`.

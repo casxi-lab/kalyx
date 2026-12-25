@@ -6,8 +6,8 @@
 //! The representative values are a term with a layer of every compound shape, a
 //! sum of the largest depth, the real root of $x^3 - 2$ as a real and as a
 //! complex number, the expansion of $\exp(x)$ at 0 to order 8, a polynomial of
-//! three terms over $\mathbb{Q}(\sqrt 2)$, a complex enclosure, and an element
-//! of a cubic number field.
+//! three terms over $\mathbb{Q}(\sqrt 2)$, a complex enclosure, an element of a
+//! cubic number field, and an assumption scope.
 
 use super::boundary_tests::{
     HELD, check_boundaries, check_decoding, mutated, random_limits, run, with_limit,
@@ -44,7 +44,7 @@ use crate::real_roots::{
 use crate::real_sets::{RealRelation, RealSet};
 use crate::term::{Relation, TermPart};
 use crate::test_support::{Sequence, case};
-use crate::value::{AtomPayload, BaseScalarRing, find_kind};
+use crate::value::{AtomPayload, BaseScalarRing, List, find_kind};
 use crate::{ErrorKind, Evidence, LimitId, Limits, Truth};
 
 /// The fields of the limits other than the work.
@@ -322,6 +322,144 @@ fn a_difference_of_squares_round_trips_on_a_two_mebibyte_stack() {
 }
 
 #[test]
+fn a_scope_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let empty = value_of("assumption-scope", Assumptions::new());
+    for (value, longest) in [(built("assumption-scope", false), 1), (empty, 0)] {
+        let needs = check_entries(&value);
+        let cost = value.storage();
+        for need_of in &needs {
+            assert_eq!(need(need_of, LimitField::Nodes), cost.nodes + HELD.nodes);
+            assert_eq!(
+                need(need_of, LimitField::StorageBytes),
+                cost.bytes + HELD.bytes
+            );
+            assert_eq!(need(need_of, LimitField::Depth), 0);
+            assert_eq!(need(need_of, LimitField::Frames), 0);
+        }
+        // Encoding compares the names and not the count.
+        assert_eq!(need(&needs[0], LimitField::InputBytes), longest);
+    }
+}
+
+#[test]
+fn a_scope_charges_for_its_bytes_and_its_entries() {
+    // Decoding charges each byte, each entry and the value; encoding the count,
+    // each entry with its name, and each byte.
+    for (value, length, entries) in [
+        (built("assumption-scope", false), 16, 3),
+        (value_of("assumption-scope", Assumptions::new()), 3, 0),
+    ] {
+        let context = &mut default_context();
+        let bytes = encode_value(&value, context).unwrap();
+        assert_eq!(bytes.len() as u64, length);
+        assert_eq!(context.work_used(), 1 + 2 * entries + length);
+        let context = &mut default_context();
+        decode_value(&bytes, context).unwrap();
+        assert_eq!(context.work_used(), length + entries + 1);
+    }
+}
+
+/// The scope of two symbols of one byte, which costs $(3, 12)$.
+pub(super) const TWO_ENTRIES: &str = "4F 02 FF 01 FF 61 0A 01 FF 62 0A";
+
+/// The same with a mask that no scope has.
+pub(super) const WRONG_MASK: &str = "4F 02 FF 01 FF 61 0A 01 FF 62 3F";
+
+/// A scope of the symbol `pi`, whose name is reserved.
+const RESERVED_NAME: &str = "4F 01 FF 02 FF 70 69 0A";
+
+#[test]
+fn decoding_a_scope_compares_its_cost_when_all_its_entries_have_been_read() {
+    let rejected = Outcome::Settled(Err(ErrorKind::Fault(FaultKind::InvalidEncoding)));
+    let limits = Limits::new();
+    let exceeded = [
+        // The count comes first, and is not yet the cost of the scope.
+        (TWO_ENTRIES, limits.with_max_nodes(1), LimitField::Nodes),
+        (WRONG_MASK, limits.with_max_nodes(1), LimitField::Nodes),
+        (TWO_ENTRIES, limits.with_max_nodes(2), LimitField::Nodes),
+        (
+            TWO_ENTRIES,
+            limits.with_max_storage_bytes(11),
+            LimitField::StorageBytes,
+        ),
+        (
+            TWO_ENTRIES,
+            limits.with_max_nodes(2).with_max_storage_bytes(0),
+            LimitField::Nodes,
+        ),
+        // A reserved name is found after the cost, and so is a byte behind the
+        // scope.
+        (RESERVED_NAME, limits.with_max_nodes(1), LimitField::Nodes),
+        (
+            RESERVED_NAME,
+            limits.with_max_storage_bytes(10),
+            LimitField::StorageBytes,
+        ),
+        (
+            "4F FF 00",
+            limits.with_max_storage_bytes(7),
+            LimitField::StorageBytes,
+        ),
+        // The length of a name comes before its bytes.
+        (
+            "4F 01 FF 15 FF",
+            limits.with_max_input_bytes(20),
+            LimitField::InputBytes,
+        ),
+    ];
+    for (body, limits, field) in exceeded {
+        let result = outcome(&hex(&format!("01 {body}")), limits);
+        assert_eq!(result, Outcome::Exceeded(field), "{body}");
+    }
+    for (body, limits) in [
+        // An entry that cannot be read ends the reading before the cost.
+        (WRONG_MASK, limits.with_max_nodes(2)),
+        (WRONG_MASK, limits.with_max_storage_bytes(0)),
+        (
+            RESERVED_NAME,
+            limits.with_max_nodes(2).with_max_storage_bytes(11),
+        ),
+        ("4F FF 00", limits.with_max_storage_bytes(8)),
+        ("4F 01 FF 15 FF", limits.with_max_input_bytes(21)),
+    ] {
+        let result = outcome(&hex(&format!("01 {body}")), limits);
+        assert_eq!(result, rejected, "{body}");
+    }
+    let exact = limits.with_max_nodes(3).with_max_storage_bytes(12);
+    for (body, limits) in [(TWO_ENTRIES, exact), ("4F FF", limits.with_max_depth(0))] {
+        let bytes = hex(&format!("01 {body}"));
+        assert_eq!(outcome(&bytes, limits), Outcome::Settled(Ok(bytes)));
+    }
+}
+
+#[test]
+fn encoding_a_scope_compares_its_names_before_its_cost_and_never_its_count() {
+    let scope = |names: &[&str]| {
+        let entries: Vec<(String, u8)> =
+            names.iter().map(|name| (String::from(*name), 7)).collect();
+        let scope = Assumptions::from_entries(&entries, &mut default_context());
+        value_of("assumption-scope", scope.unwrap())
+    };
+    let listed = |scope: &Value| {
+        let context = &mut default_context();
+        let list = List::from_values(core::slice::from_ref(scope), context).unwrap();
+        Value::from_list(list, context).unwrap()
+    };
+    let (long, three) = (scope(&["a", "omega"]), scope(&["a", "b", "c"]));
+    let no_nodes = Limits::new().with_max_nodes(0);
+    for value in [long.clone(), listed(&long)] {
+        for (length, field) in [(4, LimitField::InputBytes), (5, LimitField::Nodes)] {
+            let context = &mut context_with(no_nodes.with_max_input_bytes(length));
+            assert_eq!(exceeded_field(encode_value(&value, context)), field);
+        }
+    }
+    for value in [three.clone(), listed(&three)] {
+        let context = &mut context_with(Limits::new().with_max_input_bytes(1));
+        assert_eq!(encode_value(&value, context).unwrap(), encoded(&value));
+    }
+}
+
+#[test]
 fn a_relation_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
     let value = built("relation", false);
     for needs in check_entries(&value) {
@@ -382,6 +520,9 @@ fn samples() -> Vec<Vec<u8>> {
         "01 02 14 FF 1B 01 FF 78 1B 01 FF 78 20 00 02 FF 01 FF 01 FF 1B 01 FF 78",
     ] {
         samples.push(hex(bytes));
+    }
+    for body in [WRONG_MASK, RESERVED_NAME] {
+        samples.push(hex(&format!("01 {body}")));
     }
     samples.push(sized("01 01", &format!("{UNORDERED_SUM} {}", long_name())));
     samples
@@ -559,6 +700,7 @@ fn cost_of_payload(value: &Value) -> Storage {
         value.as_truth().map(|_| Storage::new(1, 1)),
         of::<Binary64Value>(value),
         of::<Evidence>(value),
+        of::<Assumptions>(value),
         of::<Term>(value),
         of::<DivremAnswer>(value),
         of::<GcdexAnswer>(value),
@@ -887,6 +1029,7 @@ fn random_value(name: &str, random: &mut Sequence) -> Value {
             let polynomial = [(3, 1), (1, 1), (0, constant.abs() + 1)];
             value_of(name, root(&polynomial, random.next_in(0, 2) as u64))
         }
+        "assumption-scope" => value_of(name, random_scope(random)),
         "polynomial" | "number-field" | "field-element" => {
             polynomial_tests::random_value(name, random)
         }

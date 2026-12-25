@@ -1,7 +1,8 @@
 //! Unit tests of the encodings of terms, algebraic numbers and term results:
 //! for each kind, one encoding whatever the order of construction and a round
 //! trip; the byte examples of the component contract; and the rejection of the
-//! payloads that no value has. The tests for each kind cover the numerical
+//! payloads that no value has. Assumption scopes are tested here too, as values
+//! and in the results that carry one. The tests for each kind cover the numerical
 //! values, the polynomials, the number fields, the results of the algebra, the
 //! roots, the sets and the relations too, whose other tests are in
 //! [`numeric_tests`](super::numeric_tests),
@@ -9,7 +10,8 @@
 //! [`answer_tests`](super::answer_tests). The limits are tested in
 //! [`term_boundary_tests`](super::term_boundary_tests).
 
-use super::payload::read_leaf;
+use super::fields::CostMeter;
+use super::payload::{read_leaf, read_scope};
 use super::terms::read_identity;
 use super::tests::{
     assert_rejected, assert_same, context_with, decoded, default_context, encoded, exceeded_field,
@@ -209,6 +211,7 @@ pub(super) fn built(name: &str, reversed: bool) -> Value {
         "truth" => Value::from_truth(truth_from_bool(true), context).unwrap(),
         "evidence" => value_of(name, Evidence::NumericEvidence),
         "term" | "sum" => value_of(name, inner),
+        "assumption-scope" => value_of(name, assumed),
         "polynomial" | "number-field" | "field-element" => polynomial_tests::built(name, reversed),
         "complex-roots"
         | "factorization"
@@ -244,7 +247,7 @@ pub(super) fn check_round_trip(value: &Value) {
 macro_rules! kind_tests {
     ($($module:ident = $name:literal,)*) => {
         /// The kinds of this module.
-        pub(super) const KINDS: [&str; 41] = [$($name),*];
+        pub(super) const KINDS: [&str; 42] = [$($name),*];
 
         $(
         mod $module {
@@ -308,6 +311,7 @@ kind_tests! {
     relation = "relation",
     root_count = "root-count",
     multivariate_ring = "multivariate-ring",
+    assumption_scope = "assumption-scope",
 }
 
 /// A value, its encoding, and its cost in nodes and bytes where it does not
@@ -550,7 +554,44 @@ fn a_scope_with_each_of_the_masks_round_trips() {
         .collect();
     assert_eq!(entries.len(), 26);
     let scope = Assumptions::from_entries(&entries, &mut default_context()).unwrap();
+    check_round_trip(&value_of("assumption-scope", scope.clone()));
     check_round_trip(&query(Truth::False, Evidence::Refuted, None, scope));
+}
+
+#[test]
+fn a_scope_is_its_count_and_its_entries_and_costs_a_node_for_each() {
+    let abc = [(String::from("abc"), 1)];
+    let abc = Assumptions::from_entries(&abc, &mut default_context()).unwrap();
+    for (value, bytes, nodes, storage) in [
+        (Assumptions::new(), "01 4F FF", 1, 8),
+        (
+            scope(&[("x", Property::Positive)]),
+            "01 4F 01 FF 01 FF 78 0A",
+            2,
+            10,
+        ),
+        (abc, "01 4F 01 FF 03 FF 61 62 63 01", 2, 12),
+        (
+            scope(&[
+                ("x", Property::Positive),
+                ("z", Property::Real),
+                ("n", Property::Integer),
+            ]),
+            "01 4F 03 FF 01 FF 6E 07 01 FF 78 0A 01 FF 7A 1F",
+            4,
+            14,
+        ),
+    ] {
+        let value = value_of("assumption-scope", value);
+        let bytes = hex(bytes);
+        assert_eq!(encoded(&value), bytes, "{value:?}");
+        assert_eq!(value.storage(), Storage::new(nodes, storage), "{value:?}");
+        check_round_trip(&value);
+        for length in 0..bytes.len() {
+            assert_rejected(&bytes[..length], FaultKind::InvalidEncoding);
+        }
+        assert_rejected(&[&bytes[..], &[0x00]].concat(), FaultKind::InvalidEncoding);
+    }
 }
 
 #[test]
@@ -607,6 +648,7 @@ fn assert_all_rejected(inputs: &[(&str, Vec<u8>)]) {
                 .map(drop),
             None => match bytes[1] {
                 0x10 | 0x11 => read_identity(Some(0), &mut reader, context).map(drop),
+                0x4F => read_scope(&mut CostMeter::summing(0), &mut reader, context).map(drop),
                 shape => read_leaf(shape, &mut reader, context).map(drop),
             },
         };
@@ -706,6 +748,7 @@ fn a_reserved_name_is_rejected_wherever_a_name_stands() {
                 "a scope",
                 sized("01 06", &format!("{X} 22 01 01 FF {name} 0A")),
             ),
+            ("a scope of its own", hex(&format!("01 4F 01 FF {name} 0A"))),
             (
                 "a scope of a query",
                 sized("01 0A 11 20", &format!("00 01 FF {name} 0A")),
@@ -918,6 +961,34 @@ fn a_field_that_no_term_has_is_rejected_where_it_is_read() {
             sized("01 0A 11 20", "00 02 FF 01 FF 78 0A 01 FF 78 0A"),
         ),
         (
+            "a scope with a mask of no class",
+            hex("01 4F 01 FF 01 FF 78 00"),
+        ),
+        (
+            "a scope with a mask of every class",
+            hex("01 4F 01 FF 01 FF 78 3F"),
+        ),
+        (
+            "a scope with a mask that no facts leave",
+            hex("01 4F 01 FF 01 FF 78 09"),
+        ),
+        (
+            "a scope with its names out of order",
+            hex("01 4F 02 FF 01 FF 79 0A 01 FF 78 0A"),
+        ),
+        (
+            "a scope with a name twice",
+            hex("01 4F 02 FF 01 FF 78 0A 01 FF 78 0A"),
+        ),
+        (
+            "a scope with a digit as a name",
+            hex("01 4F 01 FF 01 FF 31 0A"),
+        ),
+        (
+            "a scope with fewer entries than it counts",
+            hex("01 4F 02 FF 01 FF 78 0A"),
+        ),
+        (
             "a payload longer than the input",
             hex("01 00 05 FF 1B 01 FF 78"),
         ),
@@ -1104,6 +1175,7 @@ fn a_payload_that_is_not_of_its_kind_is_not_encoded() {
         value_of("complex-algebraic", real_root(&[(2, 1), (0, -2)], 0)),
         value_of("truth", Evidence::Proved),
         value_of("evidence", Truth::True),
+        value_of("assumption-scope", Truth::True),
     ];
     for value in values {
         let context = &mut default_context();

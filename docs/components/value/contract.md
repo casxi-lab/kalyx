@@ -25,11 +25,12 @@ and canonical wire serialization and digests to
 `src/value/polynomial.rs`, `src/value/binary64.rs`, and the isolated private
 atom adapter `src/value/atom.rs`) is implemented at tier A2 (specification
 checked against `verification/Kalyx/Spec/Value/*`) for the extensible
-value-kind registry (49 active built-in kinds matching all 49 rows of
+value-kind registry (50 active built-in kinds matching all 50 rows of
 `docs/semantics.md#value-kinds`: the 37 existing release 0.1--0.2 kinds, the 4
 numerical kinds, the 5 collection kinds `0x44..=0x48`, `iterator` `0x49`,
-`binary64` `0x4C`, and `polynomial` `0x4E`, together with the 4 reserved
-non-constructible slots in `RESERVED_SLOTS` for 53 slots total),
+`binary64` `0x4C`, `polynomial` `0x4E`, and `assumption-scope` `0x4F`, together
+with the 4 reserved non-constructible slots in `RESERVED_SLOTS` for 54 slots
+total),
 closed five-ring `ErasedPolynomial` (including canonical display), finite
 `Binary64Value` with pure-integer 28-byte display, unified `Truth` helpers,
 cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
@@ -45,7 +46,7 @@ every kind. Only ten functions of `src/value/collection/tree.rs` and
 `src/value/collection/text.rs` are at tier A3 (implementation proved), under the
 formal target `collection-tree-text`; what is proved of six of them rests on
 [assumptions](#proof-target-of-the-tree-and-text-core) that are not proved. The
-other 44 active kinds each have a payload type, so an answer of every kind can be
+other 45 active kinds each have a payload type, so an answer of every kind can be
 held in a `Value`, inside a collection too. The values of
 [literals](../syntax/contract.md#the-values-of-literals)
 (`src/value/collection/literal.rs`), the second stage of
@@ -61,9 +62,10 @@ user functions remain planned for release 0.3.
 The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
 the earlier `Outcome` accessors in the
 [command entry](../command/contract.md) are unchanged; `Answer::List`, the
-answer of `session-vars`, holds a `Value` of the kind `list`. The requirement
-IDs `COL-R01` through `COL-R20` are carried from the reference collection
-contract at
+answer of `session-vars`, holds a `Value` of the kind `list`, and
+`Answer::AssumptionScope`, the answer of `assume` and `assumptions`, an
+`Assumptions`. The requirement IDs `COL-R01` through `COL-R20` are carried from
+the reference collection contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
 
@@ -285,6 +287,7 @@ different stored forms.
 | `squarefree`, `factorization`, `partial-fractions`, `rational-function` | the name of the variable and every number, polynomial, multiplicity, power and condition | `False`: two quotients that differ only in their conditions are two values |
 | `multivariate-ring`, `multivariate-polynomial`, `multivariate-division`, `multivariate-factorization` | the ring, which is the names of its variables in their order and the monomial order, and every number, polynomial and multiplicity | `False` |
 | `root-count` | the two counts | `False` |
+| `assumption-scope` | the class mask of every symbol | `False` |
 | `complex-roots` | the name of the variable, the completeness, and each root as a `complex-algebraic` with its multiplicity | `False` |
 | `real-set` | the canonical intervals | `False` |
 | `roots` | the name of the variable, the completeness, and for each root its isolating interval, defining polynomial and multiplicity | `Unknown`: the same roots have other intervals after `RealRoots::refine` |
@@ -355,12 +358,12 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
   `max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`,
   `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_frames`),
   preserving the tenth reserved slot.
-- **Unified session pool without hidden ratios.** Session bindings, open
-  frames, reserved temporaries, and values being admitted share the unified
-  `max_nodes` and `max_storage_bytes` pool directly through
-  `Context::check_storage`, with no separate binding-count field and no hidden
-  proportional sub-caps. Every binding accounts for at least 1 node plus its
-  name bytes.
+- **Unified session pool without hidden ratios.** Session bindings,
+  session-scoped assumptions, open frames, reserved temporaries, and values
+  being admitted share the unified `max_nodes` and `max_storage_bytes` pool
+  directly through `Context::check_storage`, with no separate binding-count
+  field and no hidden proportional sub-caps. Every binding accounts for at
+  least 1 node plus its name bytes.
 - **Mapping of reference resource names.** The 22 unique resource-limit names
   (42 check sites) in the reference collection subset
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78`) map to `LimitField`
@@ -1053,12 +1056,13 @@ Release 0.3 freezes 53 constructible value kinds (37 existing kinds from
 releases 0.1 and 0.2 plus 16 new kinds for release 0.3) and 4 reserved
 non-constructible slots, totaling 57 registered slots. Rows for the 16 new
 kinds are added to [the table of value kinds](../../semantics.md#value-kinds)
-as their implementing modules land; that table currently lists 49 constructible
-kinds (the 37 existing kinds from releases 0.1 and 0.2 plus the 12 implemented
+as their implementing modules land; that table currently lists 50 constructible
+kinds (the 37 existing kinds from releases 0.1 and 0.2 plus the 13 implemented
 release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
-`text`, `list`, `tuple`, `record`, `map`, `iterator`, `binary64`, and
-`polynomial`), matching the 49 active built-in entries in `VALUE_KINDS` alongside
-the 4 reserved non-constructible slots in `RESERVED_SLOTS` (53 slots total). The
+`text`, `list`, `tuple`, `record`, `map`, `iterator`, `binary64`, `polynomial`,
+and `assumption-scope`), matching the 50 active built-in entries in `VALUE_KINDS`
+alongside the 4 reserved non-constructible slots in `RESERVED_SLOTS` (54 slots
+total). The
 input syntax of the five collection kinds in the table below is read by
 [`parse_literal`](../syntax/contract.md#collection-and-string-literals); no
 command reads it yet, so the only collection value that a request gives is the
@@ -1126,7 +1130,7 @@ through the library.
 | 50 | `binary64` | Value model / scalar float | `0x4C` | No (library API / wire decode) | `binary64(0x<16-hex>)` (fixed 28 bytes, pure integer bit shifts, distinguishes `+0.0` and `-0.0`) |
 | 51 | `random-stream` | Reproducible randomness | `0x4D` | No (random stream commands) | Deterministic descriptor `random-stream(<alg>, key=..., counter=..., path=...)` |
 | 52 | `polynomial` | Value model (`ErasedPolynomial`) | `0x4E` | No (library / erased polynomial) | Canonical `<domain_header>:<var>:<sparse_terms>` with explicit parent domain header and canonical term order |
-| 53 | `assumption-scope` | Assumptions and sessions | `0x4F` | Yes (`assumptions { ... }`) | Canonical symbol-sorted scope `{x: ..., y: ...}` matching the assumptions field of an answer line (the Scope column of `docs/semantics.md`) |
+| 53 | `assumption-scope` | Assumptions and sessions | `0x4F` | Yes (`scope_input`, and `-` for no facts) | The [text of the scope](../assumptions/contract.md#text-of-a-scope) without braces, sorted by symbol, as in the assumptions field of an answer line, and `-` for a scope without facts |
 
 ### Reserved non-constructible slots (4 slots, tags `0xC0..=0xC3`)
 
@@ -1183,7 +1187,7 @@ values and iterators (`src/value/collection.rs`,
 | `KindDescriptor`, `KindDescriptor::extension`, `id`, `name`, `tag`, `origin`, `has_input_syntax` | `Kinds.lean`: `KindDescriptor`, `ValueKind.descriptor` | Static descriptor entry; `extension` validates `0x60..=0xBF` without enum churn. |
 | `ReservedSlot`, `RESERVED_SLOTS`, `name`, `tag`, `target_release` | `Kinds.lean`: `reservedSlotTags` (`[0xC0, 0xC1, 0xC2, 0xC3]`) | Four reserved non-constructible future slots (`quantity`, `date`, `distribution`, `geometry`). |
 | `TagClass`, `classify_tag` | `Kinds.lean`: `TagClass`, `classifyTag` | Partitions 1-byte tags into `Active`, `Reserved`, or `Unassigned`. |
-| `KIND_TERM`, `KIND_TRUTH`, `KIND_TEXT`, `KIND_LIST`, `KIND_TUPLE`, `KIND_RECORD`, `KIND_MAP`, `KIND_ITERATOR`, `KIND_BINARY64`, `KIND_POLYNOMIAL`, `VALUE_KINDS` | `Kinds.lean`: `ValueKind.all`, `ValueKind.descriptor`, `totalRegisteredSlots` | Active built-in descriptor constants and table (49 active built-ins + 4 reserved = 53 slots; reaches 53 + 4 = 57 as remaining release 0.3 kinds land). |
+| `KIND_TERM`, `KIND_TRUTH`, `KIND_TEXT`, `KIND_LIST`, `KIND_TUPLE`, `KIND_RECORD`, `KIND_MAP`, `KIND_ITERATOR`, `KIND_BINARY64`, `KIND_POLYNOMIAL`, `VALUE_KINDS` | `Kinds.lean`: `ValueKind.all`, `ValueKind.descriptor`, `totalRegisteredSlots` | Active built-in descriptor constants and table (50 active built-ins + 4 reserved = 54 slots; reaches 53 + 4 = 57 as remaining release 0.3 kinds land). |
 | `is_kind_name` | `Kinds.lean`: `isKindName`, `isAsciiLower`, `isAsciiDigit` | Canonical lowercase ASCII kind-name syntax predicate. |
 | `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
 | `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
@@ -1245,7 +1249,7 @@ $O(\mathrm{storage})$, while the bare release 0.2 `PolynomialRing::storage` in
 | 31 | `Enclosure` | Active: `complex-ball` (`0x42`) and `real-ball` (`0x41`) | `0x42` / `0x41` | 0.3 |
 | 32 | `Numeric` | Active: `real-ball` (`0x41`) / `complex-ball` (`0x42`) with `Settled::State` for non-converged outcomes | `0x41` / `0x42` | 0.3 |
 | 33 | `RoundedReal` | Active: `rounded-real` | `0x43` | 0.3 |
-| 34 | `Assumptions` | Active (planned in 0.3): `assumption-scope` (`kalyx::assumptions::Assumptions` in 0.2) | `0x4F` | 0.2 / 0.3 |
+| 34 | `Assumptions` | Active: `assumption-scope` (`kalyx::assumptions::Assumptions` in 0.2) | `0x4F` | 0.2 / 0.3 |
 | 35 | `Function` | Active: `function-value` | `0x06` | 0.2 |
 | 36 | `EquationSolutions` | Deferred (symbolic equation solver; univariate real inequalities use `relation` `0x14`) | -- | 0.4--0.5 |
 | 37 | `Truth` | Active: `truth` (unified three-valued truth) | `0x23` | 0.2 / 0.3 |
@@ -1470,7 +1474,7 @@ The value-model test suites (`src/value/tests.rs`,
 
 1. **Extensible kind registration.** Adding a test-only value kind via the
    descriptor table and isolated atom adapter without modifying a central enum;
-   verifying all implemented constructible kinds (currently 49 in `VALUE_KINDS`
+   verifying all implemented constructible kinds (currently 50 in `VALUE_KINDS`
    and `docs/semantics.md#value-kinds`, growing to 53 as remaining release 0.3
    kinds land) are registered and all 4 reserved slots reject construction and
    decoding with `FaultKind::Unsupported`. One value of each kind other than the

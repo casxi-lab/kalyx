@@ -17,9 +17,12 @@ use crate::value::{AtomPayload, KindDescriptor, Value};
 use crate::{Context, Evidence, LimitField, Result, Truth};
 
 use super::codes::{evidence_code, evidence_from_code, truth_code, truth_from_code};
-use super::fields::{AtomRead, FieldParts, SparseTerms, Standing, check_beside};
+use super::fields::{AtomRead, CostMeter, FieldParts, SparseTerms, Standing, check_beside};
 use super::invalid;
-use super::payload::{PlainFields, StructuredKind, WireNode, broken, read_leaf, rebuild, settled};
+use super::payload::{
+    PlainFields, StructuredKind, WireNode, broken, read_leaf, read_scope, rebuild, settled,
+    write_scope,
+};
 use super::polynomials::check_rational_terms;
 use super::reader::Reader;
 use super::terms::{read_identity, read_part, write_identity, write_shape};
@@ -39,6 +42,8 @@ pub(super) enum LeafKind {
     /// A term without children of the shape with this byte, which is the tag of
     /// the kind.
     LeafShape(u8),
+    /// An assumption scope.
+    Scope,
 }
 
 impl LeafKind {
@@ -46,7 +51,11 @@ impl LeafKind {
     pub(super) const fn depth(self) -> u64 {
         match self {
             Self::LeafShape(_) => 1,
-            Self::TruthCode | Self::EvidenceCode | Self::RealNumber | Self::ComplexNumber => 0,
+            Self::TruthCode
+            | Self::EvidenceCode
+            | Self::RealNumber
+            | Self::ComplexNumber
+            | Self::Scope => 0,
         }
     }
 }
@@ -424,7 +433,8 @@ fn is_above(leading: Option<&LeadingTerm<'_>>, degree: i64) -> bool {
 /// the checks that a receiver makes while it reads the fields; the depth and
 /// the storage cost are left to the caller. For a value inside another one, the
 /// terms of a minimal polynomial are not compared with `max_nodes` either,
-/// which the cost of the whole value will be.
+/// which the cost of the whole value will be. The count of a scope is compared
+/// with it in neither place.
 ///
 /// # Errors
 ///
@@ -476,6 +486,10 @@ pub(super) fn write_leaf(
                 read_part(shape, 0, &mut Reader::new(&payload), context)?;
                 Ok(Some(payload))
             }
+            None => Ok(None),
+        },
+        LeafKind::Scope => match value.downcast_atom::<Assumptions>() {
+            Some(scope) => Ok(Some(write_scope(&scope.entry_list(), context)?)),
             None => Ok(None),
         },
     }
@@ -558,6 +572,19 @@ pub(super) fn read_leaf_value(
         LeafKind::LeafShape(shape) => {
             let node = read_leaf(shape, reader, context)?;
             join_leaf(node, descriptor, standing, reader.input(), context)
+        }
+        LeafKind::Scope => {
+            let mut meter = CostMeter::summing(standing.held().nodes);
+            let entries = read_scope(&mut meter, reader, context)?;
+            // What is left to reject is a reserved name, which the cost precedes.
+            check_beside(standing.held(), meter.cost(), context)?;
+            match settled(Assumptions::from_entries(&entries, context))? {
+                Some(scope) => {
+                    let value = Value::from_atom(descriptor, scope, context)?;
+                    Ok(AtomRead::of(value, 0))
+                }
+                None => Ok(AtomRead::rejected(meter.cost(), 0)),
+            }
         }
     }
 }

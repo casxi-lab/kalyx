@@ -1,6 +1,7 @@
 //! Public integration tests for `kalyx::value`:
 //! - P0 display determinism, output-byte bounds, and display-grammar read-back
-//!   for `iterator` (`0x49`), `binary64` (`0x4C`) and `polynomial` (`0x4E`).
+//!   for `iterator` (`0x49`), `binary64` (`0x4C`) and `polynomial` (`0x4E`), and
+//!   the first two with input-grammar read-back for `assumption-scope` (`0x4F`).
 //! - Shared resource-bounding tests covering the 6 representative inputs
 //!   (`Term`, `Truth`, `ErasedPolynomial` over `Q[x]`, `ErasedPolynomial` over
 //!   `F_p[x]`, `Binary64Value`, and a deep wrapped value) across `construct`,
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use kalyx::algebra::factor_univariate;
+use kalyx::assumptions::{Assumptions, Property};
 use kalyx::binary64::Binary64;
 use kalyx::coefficient::{
     CoefficientRing, Integers, NumberField, PrimeField, Rationals, ResidueRing,
@@ -28,11 +30,12 @@ use kalyx::coefficient::{
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::PolynomialRing;
+use kalyx::syntax::parse_scope;
 use kalyx::term::Term;
 use kalyx::value::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, ErasedPolynomial,
     IteratorValue, KIND_BINARY64, KIND_POLYNOMIAL, KindDescriptor, List, Map, MapKey, Record, Text,
-    Tuple, Value, is_finite_bits, truth_from_bool,
+    Tuple, Value, find_kind, is_finite_bits, truth_from_bool,
 };
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Settled, Truth, parse,
@@ -359,6 +362,101 @@ fn text_value_display_determinism_and_output_bounds() {
     check_value_display(&whole, &joined, expected);
     let empty = text_value("", c);
     check_value_display(&empty, &whole.slice(3, 3, c).unwrap(), "\"\"");
+}
+
+/// `scope` as a value of its own.
+fn scope_value(scope: Assumptions, context: &mut Context) -> Value {
+    let kind = find_kind("assumption-scope").unwrap();
+    Value::from_atom(kind, scope, context).unwrap()
+}
+
+#[test]
+fn assumption_scope_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let mut facts = [
+        ("y", Property::Real, false),
+        ("x", Property::Integer, false),
+        ("x", Property::Positive, true),
+        ("alpha", Property::Nonzero, true),
+    ];
+    let make = |facts: &[(&str, Property, bool)], c: &mut Context| {
+        let scope = facts
+            .iter()
+            .fold(Assumptions::new(), |scope, (name, property, holds)| {
+                scope.with(name, *property, *holds, c).unwrap()
+            });
+        scope_value(scope, c)
+    };
+    let forward = make(&facts, c);
+    facts.reverse();
+    let reversed = make(&facts, c);
+    let expected = "alpha: nonzero, x: positive, x: !integer, y: !real";
+    check_value_display(&forward, &reversed, expected);
+    // What is assumed of no symbol is not empty text.
+    let unconstrained = make(&[("x", Property::Complex, true)], c);
+    check_value_display(&make(&[], c), &unconstrained, "-");
+}
+
+/// The text of the scope of `x` for each set of classes that facts about one
+/// symbol can leave it.
+const SCOPES_OF_ONE_SYMBOL: [&str; 26] = [
+    "x: zero",
+    "x: integer, x: positive",
+    "x: integer, x: nonnegative",
+    "x: integer, x: negative",
+    "x: integer, x: nonpositive",
+    "x: integer, x: nonzero",
+    "x: integer",
+    "x: positive, x: !integer",
+    "x: positive",
+    "x: nonnegative",
+    "x: negative, x: !integer",
+    "x: negative",
+    "x: nonpositive",
+    "x: real, x: !integer",
+    "x: real, x: nonzero",
+    "x: real",
+    "x: !real",
+    "x: !positive, x: !negative",
+    "x: !integer, x: !negative",
+    "x: !nonpositive",
+    "x: !negative",
+    "x: !integer, x: !positive",
+    "x: !nonnegative",
+    "x: !positive",
+    "x: !integer",
+    "x: nonzero",
+];
+
+#[test]
+fn assumption_scope_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    let mut scopes: Vec<Assumptions> = Vec::new();
+    let mut texts = SCOPES_OF_ONE_SYMBOL.map(str::to_owned).to_vec();
+    // The same classes again, each for a symbol of its own in one scope.
+    let renamed = |(index, text): (usize, &&str)| text.replace("x:", &format!("s{index:02}:"));
+    let joined: Vec<String> = SCOPES_OF_ONE_SYMBOL
+        .iter()
+        .enumerate()
+        .map(renamed)
+        .collect();
+    texts.push(joined.join(", "));
+    for text in texts {
+        let scope = parse_scope(&text, c).unwrap();
+        let shown = scope_value(scope.clone(), c).display(c).unwrap();
+        assert_eq!(shown, text);
+        assert_eq!(parse_scope(&shown, c).unwrap(), scope);
+        assert!(!scopes.contains(&scope), "{text}");
+        scopes.push(scope);
+    }
+    assert_eq!(scopes.last().map(Assumptions::len), Some(26));
+
+    // The text of a scope without facts is none of the grammar, so where a
+    // request may give one, its operand reads `-` itself.
+    let shown = scope_value(Assumptions::new(), c).display(c).unwrap();
+    assert_eq!(shown, "-");
+    let error = parse_scope(&shown, c).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
 }
 
 /// The values `1`, `"é"` and `list(2, 3)`.

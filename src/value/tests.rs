@@ -80,15 +80,15 @@ fn make_number_field(
 }
 
 #[test]
-fn all_49_semantics_value_kinds_have_registry_entries() {
+fn all_50_semantics_value_kinds_have_registry_entries() {
     let semantics_kinds = semantics_value_kind_names();
     assert_eq!(
         semantics_kinds.len(),
-        49,
-        "expected 37 release 0.1-0.2 kinds, 4 numerical kinds, 5 collection kinds, iterator, binary64 and polynomial"
+        50,
+        "expected 37 release 0.1-0.2 kinds, 4 numerical kinds, 5 collection kinds, iterator, binary64, polynomial and assumption-scope"
     );
 
-    let expected_49: [(&str, u8, KindOrigin); 49] = [
+    let expected_50: [(&str, u8, KindOrigin); 50] = [
         ("term", 0x00, KindOrigin::Existing0102),
         ("divrem", 0x01, KindOrigin::Existing0102),
         ("gcdex", 0x02, KindOrigin::Existing0102),
@@ -138,15 +138,16 @@ fn all_49_semantics_value_kinds_have_registry_entries() {
         ("iterator", 0x49, KindOrigin::Release03),
         ("binary64", 0x4C, KindOrigin::Release03),
         ("polynomial", 0x4E, KindOrigin::Release03),
+        ("assumption-scope", 0x4F, KindOrigin::Release03),
     ];
 
-    let expected_names: Vec<String> = expected_49
+    let expected_names: Vec<String> = expected_50
         .iter()
         .map(|(name, _, _)| (*name).to_owned())
         .collect();
     assert_eq!(semantics_kinds, expected_names);
 
-    for (name, tag, origin) in expected_49 {
+    for (name, tag, origin) in expected_50 {
         assert!(is_kind_name(name), "invalid kind name {name}");
         let by_name = find_kind(name).unwrap_or_else(|| panic!("missing kind {name}"));
         assert_eq!(by_name.name(), name);
@@ -160,9 +161,9 @@ fn all_49_semantics_value_kinds_have_registry_entries() {
         assert_eq!(KindId::from_name(name).unwrap(), by_name.id());
     }
 
-    // 49 active built-in kinds + 4 reserved slots = 53 slots total.
-    assert_eq!(VALUE_KINDS.len(), 49);
-    assert_eq!(VALUE_KINDS.len() + RESERVED_SLOTS.len(), 53);
+    // 50 active built-in kinds + 4 reserved slots = 54 slots total.
+    assert_eq!(VALUE_KINDS.len(), 50);
+    assert_eq!(VALUE_KINDS.len() + RESERVED_SLOTS.len(), 54);
     assert_eq!(find_kind("iterator"), Some(KIND_ITERATOR));
     assert!(!KIND_ITERATOR.has_input_syntax());
     assert_eq!(find_kind("binary64"), Some(KIND_BINARY64));
@@ -173,6 +174,7 @@ fn all_49_semantics_value_kinds_have_registry_entries() {
     assert_eq!(find_kind_by_tag(0x4E), Some(KIND_POLYNOMIAL));
     assert_eq!(KIND_POLYNOMIAL.origin(), KindOrigin::Release03);
     assert!(!KIND_POLYNOMIAL.has_input_syntax());
+    assert!(find_kind("assumption-scope").is_some_and(|kind| kind.has_input_syntax()));
     for collection in [KIND_TEXT, KIND_LIST, KIND_TUPLE, KIND_RECORD, KIND_MAP] {
         assert_eq!(find_kind(collection.name()), Some(collection));
         assert!(collection.has_input_syntax(), "{}", collection.name());

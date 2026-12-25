@@ -367,6 +367,30 @@ fn format_scope_orders_names_and_signs() {
     assert_eq!(crate::syntax::parse_scope(&text, c).unwrap(), scope);
 }
 
+// A value of its own is never empty text: without facts it is `-`, which the
+// grammar does not read, and with facts it is the text of the scope.
+#[test]
+fn format_display_writes_a_hyphen_for_a_scope_without_facts() {
+    let c = &mut ctx();
+    let unconstrained = crate::syntax::parse_scope("x: complex", c).unwrap();
+    for scope in [Assumptions::new(), unconstrained] {
+        let exact = &mut Context::new(Limits::new().with_max_output_bytes(1), CancelFlag::new());
+        assert_eq!(scope.format_display(exact).unwrap(), "-");
+        assert_eq!(exact.output_used(), 1);
+        let none = &mut Context::new(Limits::new().with_max_output_bytes(0), CancelFlag::new());
+        let err = scope.format_display(none).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+    }
+    let err = crate::syntax::parse_scope("-", c).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
+
+    let scope = crate::syntax::parse_scope("b: !real, a: positive", c).unwrap();
+    let used = c.output_used();
+    let text = scope.format_display(c).unwrap();
+    assert_eq!(c.output_used() - used, text.len() as u64);
+    assert_eq!(text, scope.format_scope(c).unwrap());
+}
+
 // Repeated properties, properties that others imply, and negations of the
 // properties that have a name for their negation.
 #[test]

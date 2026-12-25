@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::assumptions::Assumptions;
 use crate::context::{CancelFlag, CancelProbe, Clock};
 use crate::session::Session;
 use crate::term::{Term, TermKind};
@@ -1325,6 +1326,34 @@ fn a_cancellation_at_any_charge_point_writes_a_whole_line_or_nothing() {
     }
 }
 
+// No stateless request returns a scope, so its lines are written from outcomes.
+// The text has no braces, `-` stands for a scope without facts, and the
+// condition and the assumptions of the line stay `-`.
+#[test]
+fn the_lines_of_an_assumption_scope_hold_its_facts_or_a_hyphen() {
+    let c = &mut context(Limits::new());
+    let facts = crate::syntax::parse_scope("y: !real, x: positive & !integer", c).unwrap();
+    for (scope, text) in [
+        (facts, "x: positive, x: !integer, y: !real"),
+        (Assumptions::new(), "-"),
+    ] {
+        let mut answered = outcome(Ok(Settled::Value(Answer::AssumptionScope(scope))));
+        let fields = format!("assumption-scope\t{text}\t-\t-\n");
+        assert_eq!(line(&answered).0, format!("answer\t1\t2\t3\t{fields}"));
+        answered.committed_context_version = Some(3);
+        let (committed, length) = line(&answered);
+        assert_eq!(committed, format!("committed\t1\t2\t3\t3\t{fields}"));
+
+        assert_whole_line_or_nothing(&|c| serialize(&answered, c));
+        let short = &mut context(Limits::new().with_max_output_bytes(length - 1));
+        let error = serialize(&answered, short).unwrap_err();
+        assert_eq!(
+            error.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes)
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The representative lines of the serialization
 
@@ -2203,6 +2232,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::ComplexBall(_) => "ComplexBall",
         Answer::RoundedReal(_) => "RoundedReal",
         Answer::List(_) => "List",
+        Answer::AssumptionScope(_) => "AssumptionScope",
     }
 }
 
@@ -2238,6 +2268,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::ComplexBall(_) => "complex-ball",
         Answer::RoundedReal(_) => "rounded-real",
         Answer::List(_) => "list",
+        Answer::AssumptionScope(_) => "assumption-scope",
     }
 }
 
@@ -2622,6 +2653,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         complex_ball_answer,
         rounded_real_answer,
         list_answer,
+        Answer::AssumptionScope(Assumptions::new()),
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2654,7 +2686,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 8] = [
+    const VALUE_MODEL_KINDS: [&str; 9] = [
         "text",
         "list",
         "tuple",
@@ -2663,8 +2695,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "iterator",
         "binary64",
         "polynomial",
+        "assumption-scope",
     ];
-    // A list is an answer too, and its row stands with the collection kinds.
+    // A list and a scope are answers too, and their rows stand with the kinds
+    // of release 0.3.
     let mut expected: Vec<&str> = answers
         .iter()
         .map(answer_kind)
@@ -2837,6 +2871,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a value-model erased polynomial, `ErasedPolynomial`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`assumption-scope`" => (
+                "the answer `Answer::AssumptionScope`".to_owned(),
+                "the input grammar reads it back",
+            ),
             "`call`" => (
                 "a shape in a term, `TermKind::Call` (`CallClass::Registered`)".to_owned(),
                 "the input grammar reads it back",
@@ -2929,7 +2967,7 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 49 value kinds, all 73 registered operations, updated
+// Checks the 50 value kinds, all 73 registered operations, updated
 // fallback-line bounds (M = 771, B = 1,062 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
@@ -2938,12 +2976,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 49);
+    assert_eq!(rows.len(), 50);
     assert_eq!(OPERATIONS.len(), 73);
     assert_eq!((M, B), (771, 1_062));
 }
 
-// Verifies the 73-operation dispatch table, 49 value kinds, fallback-line
+// Verifies the 73-operation dispatch table, 50 value kinds, fallback-line
 // bounds (M = 771, B = 1,062 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).

@@ -1303,6 +1303,8 @@ pub enum Answer {
     /// A value of the kind `list`, whose elements [`Value::as_list`] gives: the
     /// names of a session, each a value of the kind `text` (`session-vars`).
     List(Value),
+    /// An assumption scope: what is assumed of each symbol.
+    AssumptionScope(Assumptions),
 }
 
 /// The outcome of a request: the versions of the request and its result.
