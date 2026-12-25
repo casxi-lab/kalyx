@@ -365,8 +365,10 @@ An operand that is an expression, a condition or a function expression is read
 to its end as a syntax tree. Then each name in it that the session binds stands
 for its stored value at the place where it is written, all at the same time, and
 only then is the operand built. So its value, its domain condition and the kind
-of its error are those of the text with the stored values written out; the text
-of the result may differ. This happens at step 7, one operand after the other,
+of its error are those of the text with the stored values written out, except
+where the list below says otherwise of `defined`, of the first operand of
+`derivative` and `substitute`, and of limits; the text of the result may differ.
+This happens at step 7, one operand after the other,
 for every operation of the dispatch table, inside `session-set` as well. For the
 input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and
 `approx`, step 7 only reads the text: its names get their values at step 8, when
@@ -392,7 +394,8 @@ merged with the assumptions of the session.
 - **Exponents.** A name in an exponent or an order stands for its value when
   that is a number: after `k` is bound to `2`, `x^k` is `x^2`. The first operand
   of `derivative` and `substitute` is the exception, since it is built before
-  the values enter.
+  the values enter: `derivative(x^k, x, 1)` fails with
+  `FaultKind::NonIntegerExponent`.
 - **`derivative` and `substitute`.** The first operand of these two is built
   with its names, and the values enter the result, so neither captures a symbol
   of a stored value. The condition of a name that cancels there is one of the
@@ -449,8 +452,8 @@ stored value then is the operand:
 | the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` | an error |
 | the input of `series-coeff`, which can be nothing else | `series` | an error |
 
-An operand of the last row of the table of kinds, that of `mpoly` and the
-operations like it, is an expression also when it is one name. A
+The operands of `mpoly` and of the operations like it, in the last row of the
+table of kinds, are expressions also when they are one name. A
 `multivariate-polynomial` or `multivariate-factorization` that is the whole
 operand must have the variables and the order of the request; inside a larger
 text, or in parentheses, it stands for its terms.
@@ -497,10 +500,11 @@ text, or in parentheses, it stands for its terms.
   `binding` with a contradiction at its index and those of `input` with one at
   the index 0. `approx` takes those of the bindings first, and `f-subs` those of
   `input`, from which it then drops the facts about the symbols that it replaces.
-  Each contradiction is `FaultKind::ContradictoryAssumptions` without a span.
-  `approx` checks all facts of a stored value, like those that the request
-  writes: a fact about a symbol is checked against the number that a `binding`
-  gives it.
+  Two stored values in one `binding` that contradict each other fail when that
+  operand is read, so before the scope is merged. Each contradiction is
+  `FaultKind::ContradictoryAssumptions` without a span. `approx` checks all
+  facts of a stored value, like those that the request writes: a fact about a
+  symbol is checked against the number that a `binding` gives it.
 - **Charges.** Looking up a name charges its bytes and one unit, once for each
   distinct name of a text that is read as an expression. The numbers of `abs`
   and `rel` and the end points of a ball are such texts, each by itself. The
@@ -839,11 +843,11 @@ planned:
    of `operation`.
 8. **Names inside expressions.** A request in a session has the value, the
    domain condition and the kind of error of the request with the stored values
-   written out, for expressions, conditions and function expressions. A name
-   that cancels keeps its condition; a name in a branch of an undecided
-   `piecewise` puts its condition on that branch alone; an error of building the
-   operand at a part of the text that holds a name with a stored value has no
-   span; and random requests are compared with those that write the values out. A
+   written out, for expressions, conditions and function expressions, with the
+   exceptions that the section states. A name that cancels keeps its condition;
+   a name in a branch of an undecided `piecewise` puts its condition on that
+   branch alone; an error of building the operand at a part of the text that
+   holds a name with a stored value has no span; and random requests are compared with those that write the values out. A
    stored function value brings its assumptions, whose contradictions are at the
    operand that names it, and a ball stands for one number in each text of
    `approx`, whatever other symbols the request holds.
