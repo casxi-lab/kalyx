@@ -51,14 +51,19 @@ public theorem sessionKindWitnesses : SessionKindWitnesses := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ⟨rfl, ?_, ?_⟩, ?_, ?_, ?_, ⟨?_, ?_⟩, ⟨rfl, ?_⟩, applyLaws_squares,
     ⟨rfl, mapBehind, ?_, rfl⟩, ⟨rfl, rfl⟩, fun _ => rfl, ⟨rfl, ?_⟩⟩
+  -- The sixteen witnesses: ten programs, two functions, a stream and three iterators.
   iterate 16 exact witnessed (by decide +kernel) rfl rfl rfl rfl rfl rfl rfl rfl (by decide)
   · refine List.forall_mem_cons.mpr ⟨?_, List.forall_mem_singleton.mpr ?_⟩
+    -- The two programs that are accepted: with a word `pi`, and with a symbol `true`.
     all_goals exact reads rfl rfl rfl (by decide +kernel) rfl rfl (by decide +kernel)
+  -- The two lists of what is `invalid`: eleven values, then six bodies.
   iterate 2
     · repeat refine List.forall_mem_cons.mpr ⟨of_endsWith (by decide +kernel), ?_⟩
       exact List.forall_mem_nil _
+  -- A repeated key, a repeated name, a reserved tag, a stage of another row, a tagged function.
   iterate 5 exact of_endsWith (by decide +kernel)
   · exact reads rfl rfl rfl rfl rfl rfl (by decide +kernel)
+  -- The limits of the depth, of an integer after `let pi`, of the operands and of a counter.
   iterate 4 exact of_endsWith (by decide +kernel)
   · exact reads rfl rfl rfl rfl rfl rfl (by decide +kernel)
   · exact of_endsWith (by decide +kernel)
