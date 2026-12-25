@@ -16,10 +16,6 @@ import Mathlib.Util.CountHeartbeats
 
 One theorem for each registered statement of `Kalyx.Statements.Encoding.Collections`, put
 together from the modules that prove it.
-
-`CompositeStrictRejection`, `CompositeLimitMonotonicity` and `CompositeCostAgreement` are
-planned: their proofs are `sorry` until a proof pull request proves them, and
-`verification/statements.json` registers them as `planned`.
 -/
 
 namespace Kalyx.Proofs.Encoding.Collections
@@ -42,8 +38,8 @@ public theorem compositeInjectivityAndDigests : CompositeInjectivityAndDigests :
   CompositeRoundTrip.compositeInjectivityAndDigests
 
 /-- Proves `CompositeStrictRejection`. -/
-public theorem compositeStrictRejection : CompositeStrictRejection := by
-  sorry
+public theorem compositeStrictRejection : CompositeStrictRejection :=
+  Truncation.compositeStrictRejection
 
 /-- Proves `MapKeyTagAndCanonicalOrder`. -/
 public theorem mapKeyTagAndCanonicalOrder : MapKeyTagAndCanonicalOrder :=
@@ -54,8 +50,8 @@ public theorem mapKeyTagAndCanonicalOrder : MapKeyTagAndCanonicalOrder :=
     decode_map_ascends, decode_record_ascends, decode_unordered⟩
 
 /-- Proves `CompositeLimitMonotonicity`. -/
-public theorem compositeLimitMonotonicity : CompositeLimitMonotonicity := by
-  sorry
+public theorem compositeLimitMonotonicity : CompositeLimitMonotonicity :=
+  CompositeMonotonicity.compositeLimitMonotonicity
 
 /-- Proves `CompositeDepthBoundary`. -/
 public theorem compositeDepthBoundary : CompositeDepthBoundary :=
@@ -66,7 +62,8 @@ public theorem compositeExtendsPartOne : CompositeExtendsPartOne :=
   CompositePartOne.compositeExtendsPartOne
 
 /-- Proves `CompositeCostAgreement`. -/
-public theorem compositeCostAgreement : CompositeCostAgreement := by
-  sorry
+public theorem compositeCostAgreement : CompositeCostAgreement :=
+  ⟨CompositeCosts.toVal_agrees, CompositeCosts.exists_costing, CompositeCosts.exists_toVal,
+    CompositeCosts.cost_kinds, Stepping.forecast_steps⟩
 
 end Kalyx.Proofs.Encoding.Collections
