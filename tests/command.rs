@@ -720,6 +720,7 @@ fn every_role_is_read_as_its_metadata_says() {
                         ) || (symbol == "operation"
                             && error.kind() == ErrorKind::Fault(FaultKind::Unsupported))
                             || (symbol == "scope_input"
+                                && meta.requires_session()
                                 && matches!(
                                     error.kind(),
                                     ErrorKind::Fault(
