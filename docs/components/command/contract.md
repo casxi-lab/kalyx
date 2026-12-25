@@ -1771,6 +1771,9 @@ baseline after every run.
   case and publish a line, the same line as the first run of its case. The
   program prints nothing before the last run, since the first print keeps a
   buffer for the rest of the process, and exits with 1 when a run fails.
+  The program also runs cases of the value encoding, which are not requests; the
+  [encoding contract](../encoding/contract.md#testing-obligations) states them and the
+  bound on the memory that the decoder may use.
 - **The resource profile.** Run with `profile`, the same program measures
   the heap peak and the native stack of every case of the vector file and of
   deep inputs at several values of `max_depth`, the stack in child processes

@@ -31,6 +31,12 @@
 //! and a job that frees all that it allocates must leave 0, so that a
 //! measurement that always gives 0 fails the check instead of passing it.
 //!
+//! Then, still before these cases, it checks the encoding of values, which
+//! `checks/allocation/src/encoding.rs` describes: mutated encodings are decoded
+//! within a bound on the live bytes, and a value of every kind is encoded and
+//! decoded, also with a failure on the way. Its summary is printed with the
+//! others at the end.
+//!
 //! `profile` prints, for each case of the vector file, the peak of the live
 //! bytes above the baseline during one run, the blocks that the run
 //! allocates and the stack that the run uses; and the same for deep inputs
@@ -46,6 +52,22 @@
 //! This crate is not part of the kalyx package: the package forbids `unsafe`
 //! code in every target, and a global allocator implements an unsafe trait.
 //! The allocator wrapper is the only `unsafe` code here.
+
+mod encoding;
+#[allow(
+    clippy::panic,
+    dead_code,
+    reason = "the module is shared with the mutation tests of the package, which use all of it, and it stops the check when the seed table is wrong"
+)]
+#[path = "../../../tests/support/encoding_mutations.rs"]
+mod encoding_mutations;
+#[allow(
+    clippy::unwrap_used,
+    dead_code,
+    reason = "the module is shared with the integration tests of the package, which use all of it and unwrap setup values"
+)]
+#[path = "../../../tests/support/mod.rs"]
+mod support;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Read;
@@ -1693,6 +1715,7 @@ fn check() -> ExitCode {
         eprintln!("allocation: the leak self-test failed");
         return ExitCode::from(1);
     }
+    let (encoding_failures, encoding_summary) = encoding::check();
     // Every run is recorded in room allocated before the baseline, so that
     // recording it allocates nothing.
     let mut runs: Vec<Run> = Vec::with_capacity(cases.len() * RUNS);
@@ -1824,7 +1847,10 @@ fn check() -> ExitCode {
     } else {
         eprintln!("allocation: {failed} of {total} runs failed");
     }
-    ExitCode::from(status(failed))
+    for line in encoding_summary {
+        println!("allocation: {line}");
+    }
+    ExitCode::from(status(failed + encoding_failures))
 }
 
 // ---------------------------------------------------------------------------

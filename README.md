@@ -255,8 +255,11 @@ numerical evaluation on top of them. Its limits are:
 - **Sessions and REPL.** The library has a session
   (`kalyx::session::Session`), which binds names to the values that operations
   without a session return; only a name bound to an expression can stand in an
-  operand. There is no REPL, user-defined function or public value encoding
-  yet, and the command-line program answers each request independently.
+  operand. There is no REPL and no user-defined function yet, and the
+  command-line program answers each request independently.
+- **Value encoding.** The library writes a value as canonical bytes and reads
+  them back (`kalyx::encoding::encode_value` and `decode_value`); no command
+  does so yet.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.

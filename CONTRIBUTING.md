@@ -166,6 +166,10 @@ its number-field, numerical, value-model and session cases, each 100 times,
 under the limits of the case and under a counting global allocator, and fails
 unless every run leaves the live bytes of the process at their baseline, as the
 [contract of the command entry](docs/components/command/contract.md#the-allocation-check)
+states. It also checks the value encoding: it decodes 2,000 mutated encodings
+within a bound on the live bytes, and encodes and decodes a value of every kind
+100 times, also with a failure on the way, as the
+[encoding contract](docs/components/encoding/contract.md#testing-obligations)
 states. A global allocator implements the unsafe trait `GlobalAlloc`, and
 the kalyx package forbids `unsafe` code in every target, so the check is the
 package `checks/allocation/`, a workspace of its own outside the package that
