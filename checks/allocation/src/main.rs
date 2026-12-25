@@ -31,11 +31,11 @@
 //! and a job that frees all that it allocates must leave 0, so that a
 //! measurement that always gives 0 fails the check instead of passing it.
 //!
-//! After these cases it checks the encoding of values, which
+//! Then, still before these cases, it checks the encoding of values, which
 //! `checks/allocation/src/encoding.rs` describes: mutated encodings are decoded
 //! within a bound on the live bytes, and a value of every kind is encoded and
-//! decoded, also with a failure on the way. The baselines of these runs are
-//! taken after the first print.
+//! decoded, also with a failure on the way. Its summary is printed with the
+//! others at the end.
 //!
 //! `profile` prints, for each case of the vector file, the peak of the live
 //! bytes above the baseline during one run, the blocks that the run
@@ -1715,6 +1715,7 @@ fn check() -> ExitCode {
         eprintln!("allocation: the leak self-test failed");
         return ExitCode::from(1);
     }
+    let (encoding_failures, encoding_summary) = encoding::check();
     // Every run is recorded in room allocated before the baseline, so that
     // recording it allocates nothing.
     let mut runs: Vec<Run> = Vec::with_capacity(cases.len() * RUNS);
@@ -1846,7 +1847,10 @@ fn check() -> ExitCode {
     } else {
         eprintln!("allocation: {failed} of {total} runs failed");
     }
-    ExitCode::from(status(failed + encoding::check()))
+    for line in encoding_summary {
+        println!("allocation: {line}");
+    }
+    ExitCode::from(status(failed + encoding_failures))
 }
 
 // ---------------------------------------------------------------------------

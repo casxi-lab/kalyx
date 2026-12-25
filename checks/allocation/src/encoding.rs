@@ -7,8 +7,12 @@
 //! - **Values.** A value of every kind is encoded, decoded and encoded again;
 //!   encoded with one byte of output too few; and cancelled in the middle and at
 //!   the end of either direction, 100 times each. Nothing is left behind.
-//! - **A large count.** A list that declares $2^{64} - 1$ elements in 12 bytes
-//!   is refused within [`REFUSED_BYTES`].
+//! - **Declared counts.** Inputs of a few bytes that declare a count, a list of
+//!   $2^{64} - 1$ elements among them, and have nothing behind it are refused
+//!   within [`REFUSED_BYTES`]: no room is made for elements that are not read.
+//!
+//! The module prints failures only and returns the lines of its summary, since the
+//! first print keeps a buffer for the rest of the process.
 //!
 //! The bound follows from the sizes of the types of the library and the growth
 //! of its buffers. It is a bound of this check and no promise to a caller: the
@@ -22,7 +26,7 @@ use kalyx::value::{VALUE_KINDS, Value};
 use kalyx::{Context, Error, ErrorKind, Limits};
 
 use crate::encoding_mutations::{
-    Plan, SEEDS, Seed, Spelling, judged, mutated, seeds, tight_limits,
+    Plan, SEEDS, Seed, Spelling, Verdict, judged, mutated, seeds, tight_limits,
 };
 use crate::{CancelAfter, LIVE, PEAK, RUNS, Run, Still, failures, measure};
 
@@ -32,11 +36,22 @@ const MUTATIONS: u64 = 2_000;
 /// The seed of the generated mutations.
 const RUN: u64 = 0x5EED_0000_0014_0200;
 
-/// The most live bytes that refusing the list with a large count may add.
+/// The most live bytes that refusing an input that only declares a count may add.
 const REFUSED_BYTES: u64 = 16_384;
 
-/// The seed with a large count.
-const LARGE_COUNT: &str = "list-count-2-to-the-64-less-1";
+/// The seeds that declare a count without its elements: one beyond every limit,
+/// and the sources of a product, as many as the default `max_nodes` admits.
+const COUNT_SEEDS: [&str; 2] = ["list-count-2-to-the-64-less-1", "sources-within-the-nodes"];
+
+/// Containers and an iterator that declare 8,000 entries, which the default limits
+/// admit, without any.
+const COUNTS: [(&str, &str); 5] = [
+    ("list", "01 t45 n5F1FFF"),
+    ("tuple", "01 t46 n5F1FFF"),
+    ("record", "01 t47 n5F1FFF"),
+    ("map", "01 t48 n5F1FFF"),
+    ("iterator", "01 t49 n5F1FFF"),
+];
 
 /// The most live bytes that decoding `length` bytes under `limits` may add.
 fn bound(length: usize, limits: &Limits) -> u64 {
@@ -83,7 +98,9 @@ fn decoding(input: &[u8], limits: Limits, bound: u64) -> Decoding {
     let mut context = Context::new(limits, CancelFlag::new());
     let result = decode_value(input, &mut context);
     let peak = PEAK.load(Ordering::SeqCst).saturating_sub(before);
-    let is_sound = context.retained() == Storage::default() && judged(input, &result).is_ok();
+    // Only the entries with a digest or a class of storage verify a value.
+    let is_sound = context.retained() == Storage::default()
+        && judged(input, &result).is_ok_and(|verdict| verdict != Verdict::VerificationFailure);
     drop(result);
     drop(context);
     Decoding {
@@ -108,9 +125,9 @@ fn report(name: &str, input: &[u8], limits: Limits, decoding: &Decoding) {
     eprintln!("allocation: {name}: {decoding:?}, {verdict:?}, input {input:02X?}");
 }
 
-/// Decodes the mutations under both limits and prints a summary; returns the
-/// number of failures.
-fn check_mutations(seeds: &[Seed]) -> usize {
+/// Decodes the mutations under both limits and adds a summary to `lines`; returns
+/// the number of failures.
+fn check_mutations(seeds: &[Seed], lines: &mut Vec<String>) -> usize {
     let mut decodings = Vec::new();
     let mut used = [false; SEEDS];
     // For the default and the tight limits, the decoding with the largest share
@@ -144,43 +161,46 @@ fn check_mutations(seeds: &[Seed]) -> usize {
         .iter()
         .zip(used)
         .filter(|(seed, is_used)| *is_used && seed.group == "G01");
-    println!(
-        "allocation: {MUTATIONS} mutations of encoded values of {} kinds, each decoded under 2 sets of limits",
+    lines.push(format!(
+        "{MUTATIONS} mutations of encoded values of {} kinds, each decoded under 2 sets of limits",
         kinds.count()
-    );
+    ));
     for (name, largest) in ["default", "tight"].into_iter().zip(largest) {
         if let Some((most, index)) = largest {
-            println!(
-                "allocation: under the {name} limits the largest peak of a mutation is {} of {} bytes, {} thousandths, in mutation {index}",
+            lines.push(format!(
+                "under the {name} limits the largest peak of a mutation is {} of {} bytes, {} thousandths, in mutation {index}",
                 most.peak,
                 most.bound,
                 most.share()
-            );
+            ));
         }
     }
     failed(&decodings, 2 * MUTATIONS as usize) + unused.len()
 }
 
-/// Decodes the list with a large count, under both limits; returns the number of
-/// failures.
-fn check_large_count(seeds: &[Seed]) -> usize {
+/// Decodes the inputs that only declare a count, under both limits, and adds a
+/// summary to `lines`; returns the number of failures.
+fn check_declared_counts(seeds: &[Seed], lines: &mut Vec<String>) -> usize {
     let mut decodings = Vec::new();
-    for seed in seeds.iter().filter(|seed| seed.name == LARGE_COUNT) {
-        let input = Spelling::read(seed.fields).bytes;
+    let named = seeds.iter().filter(|seed| COUNT_SEEDS.contains(&seed.name));
+    let named = named.map(|seed| (seed.name, seed.fields));
+    for (name, fields) in named.chain(COUNTS) {
+        let input = Spelling::read(fields).bytes;
         for limits in [Limits::new(), tight_limits()] {
             let found = decoding(&input, limits, REFUSED_BYTES);
             if found.is_failed() {
-                report(seed.name, &input, limits, &found);
+                report(name, &input, limits, &found);
             }
             decodings.push(found);
         }
     }
     let peak = decodings.iter().map(|decoding| decoding.peak).max();
-    println!(
-        "allocation: a list of 2^64 - 1 declared elements is refused with a peak of {} bytes",
+    lines.push(format!(
+        "{} inputs that only declare a count, up to 2^64 - 1, are refused with a peak of {} bytes",
+        COUNT_SEEDS.len() + COUNTS.len(),
         peak.unwrap_or(0)
-    );
-    failed(&decodings, 2)
+    ));
+    failed(&decodings, 2 * (COUNT_SEEDS.len() + COUNTS.len()))
 }
 
 // ---------------------------------------------------------------------------
@@ -325,9 +345,9 @@ fn cancelled(case: &ValueCase) -> (&'static str, Option<Vec<u8>>) {
     last
 }
 
-/// Runs the jobs of every value and prints a summary; returns the number of
-/// failures.
-fn check_values(seeds: &[Seed]) -> usize {
+/// Runs the jobs of every value and adds a summary to `lines`; returns the number
+/// of failures.
+fn check_values(seeds: &[Seed], lines: &mut Vec<String>) -> usize {
     let cases = match value_cases(seeds) {
         Ok(cases) => cases,
         Err(error) => {
@@ -366,26 +386,29 @@ fn check_values(seeds: &[Seed]) -> usize {
             failed += 1;
         }
     }
-    println!(
-        "allocation: values of {} kinds, encoded, decoded and encoded again, encoded with one byte of output too few, and cancelled, {RUNS} runs each, {} runs",
+    lines.push(format!(
+        "values of {} kinds, encoded, decoded and encoded again, encoded with one byte of output too few, and cancelled, {RUNS} runs each, {} runs",
         cases.len(),
         runs.len()
-    );
+    ));
     failed
 }
 
-/// The checks of the encoding; returns the number of failures.
-pub(crate) fn check() -> usize {
-    let seeds = seeds();
-    let failed = check_mutations(&seeds) + check_large_count(&seeds) + check_values(&seeds);
-    if failed == 0 {
-        println!(
-            "allocation: every encoding and decoding left 0 bytes behind, and every mutation stayed within its bound"
-        );
+/// The checks of the encoding; returns the number of failures and the lines of the
+/// summary.
+pub(crate) fn check() -> (usize, Vec<String>) {
+    let (seeds, mut lines) = (seeds(), Vec::new());
+    let failed = check_mutations(&seeds, &mut lines)
+        + check_declared_counts(&seeds, &mut lines)
+        + check_values(&seeds, &mut lines);
+    lines.push(if failed == 0 {
+        String::from(
+            "every encoding and decoding left 0 bytes behind, and every one of the mutations and the declared counts stayed within its bound",
+        )
     } else {
-        eprintln!("allocation: {failed} failures of encoding and decoding");
-    }
-    failed
+        format!("{failed} failures of encoding and decoding")
+    });
+    (failed, lines)
 }
 
 #[cfg(test)]
