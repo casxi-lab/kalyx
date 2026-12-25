@@ -2070,19 +2070,19 @@
       "name": "Kalyx.Statements.Encoding.CompositeCanonicalization",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeCanonicalization",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeRoundTripAndSoundness",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeRoundTripAndSoundness",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeInjectivityAndDigests",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeInjectivityAndDigests",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeStrictRejection",
@@ -2094,7 +2094,7 @@
       "name": "Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder",
       "theorem": "Kalyx.Proofs.Encoding.Collections.mapKeyTagAndCanonicalOrder",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeLimitMonotonicity",
@@ -2106,13 +2106,13 @@
       "name": "Kalyx.Statements.Encoding.CompositeDepthBoundary",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeDepthBoundary",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeExtendsPartOne",
       "theorem": "Kalyx.Proofs.Encoding.Collections.compositeExtendsPartOne",
       "module": "Kalyx.Proofs.Encoding.Collections",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.CompositeCostAgreement",
@@ -2142,25 +2142,25 @@
       "name": "Kalyx.Statements.Encoding.ProgramShapeTable",
       "theorem": "Kalyx.Proofs.Encoding.Programs.programShapeTable",
       "module": "Kalyx.Proofs.Encoding.Programs",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.ProgramSyntaxCodec",
       "theorem": "Kalyx.Proofs.Encoding.Programs.programSyntaxCodec",
       "module": "Kalyx.Proofs.Encoding.Programs",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.UserFunctionEncoding",
       "theorem": "Kalyx.Proofs.Encoding.Programs.userFunctionEncoding",
       "module": "Kalyx.Proofs.Encoding.Programs",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.RandomStreamEncoding",
       "theorem": "Kalyx.Proofs.Encoding.Programs.randomStreamEncoding",
       "module": "Kalyx.Proofs.Encoding.Programs",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Encoding.HigherOrderStages",

@@ -2162,10 +2162,15 @@ Part 1 registers 15 statements in `verification/statements.json` under the
 ### Registered Part 2 statements
 
 Part 2 registers 12 statements in `verification/statements.json` under the same lane.
-With Part 3 they cover its kinds and stages too, and they are planned statements again
-until their proofs do so. Like those of Part 1 they hold for every
-[parameter](#parameter-for-the-parts-outside-the-specification) `Reval`, and those about
-decoding for every table of commands, but for `CompositeWitnesses`, which gives
+With Part 3 they cover its kinds and stages too. Six are proved so:
+`CompositeCanonicalization`, `CompositeRoundTripAndSoundness`,
+`CompositeInjectivityAndDigests`, `MapKeyTagAndCanonicalOrder`,
+`CompositeDepthBoundary` and `CompositeExtendsPartOne`. The other six,
+`CompositeStrictRejection`, `CompositeLimitMonotonicity`, `CompositeCostAgreement`,
+`IteratorCanonicalStages`, `IteratorResumption` and `CompositeWitnesses`, are planned
+statements again until their proofs do so. Like those of Part 1 the statements hold for
+every [parameter](#parameter-for-the-parts-outside-the-specification) `Reval`, and those
+about decoding for every table of commands, but for `CompositeWitnesses`, which gives
 examples:
 
 | Statement of `Kalyx.Statements.Encoding` | Content |
@@ -2186,7 +2191,10 @@ examples:
 ### Registered Part 3 statements
 
 Part 3 registers the statements of this table in `verification/statements.json` under
-the same lane. They are planned statements, which have no proof yet. They are about
+the same lane. The first four, `ProgramShapeTable`, `ProgramSyntaxCodec`,
+`UserFunctionEncoding` and `RandomStreamEncoding`, are proved. The other four,
+`HigherOrderStages`, `StoredCompositeValues`, `CompositeContextEntryPoints` and
+`SessionKindWitnesses`, are planned statements, which have no proof yet. They are about
 every parameter `Reval` and every table of commands, but for the last one, which gives
 examples:
 
