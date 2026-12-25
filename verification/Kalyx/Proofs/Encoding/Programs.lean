@@ -22,10 +22,8 @@ are exactly those statements:
   `only_syntax`, which goes through the readers once more for the errors that they give;
 * `userFunctionEncoding`: with `readFresh_repeat` and `readEntries_unordered`, by which a name
   that may not stand where it is read ends the reading, whatever follows it;
-* `randomStreamEncoding`: from what `readStream_encode` says of the order of the checks.
-
-`HigherOrderStages` is planned: its proof is `sorry` until a proof pull request proves it, and
-`verification/statements.json` registers it as `planned`.
+* `randomStreamEncoding`: from what `readStream_encode` says of the order of the checks;
+* `higherOrderStages`: from the definitions, and from what `on_apply` says of conditions.
 -/
 
 namespace Kalyx.Proofs.Encoding.Programs
@@ -446,7 +444,7 @@ private theorem decode_table (M : Reval) (T T' : CommandTable) (L : Limits) (bs 
         simp only [dec_bind_assoc]; rfl
   rw [hr T, hr T']
   cases r with
-  | error e => exact ⟨fun v h => (by cases h), fun e' _ h => h⟩
+  | error e => exact ⟨fun v h => (by cases h), fun e' _ h => by cases h; rfl⟩
   | ok v =>
     refine ⟨fun w h => ?_, fun e he h => ?_⟩
     · rw [ok_bind] at h
@@ -854,6 +852,26 @@ public theorem randomStreamEncoding : RandomStreamEncoding := by
 
 /-- Proves `HigherOrderStages`. -/
 public theorem higherOrderStages : HigherOrderStages := by
-  sorry
+  refine ⟨fun s f => ⟨rfl, ?_⟩, fun l r p => ⟨fun h => ?_, fun h => ?_⟩, fun M T k s f =>
+    ⟨?_, ?_, ?_⟩, fun k s f base i => ⟨rfl, ?_⟩, fun apply k s f => rfl, fun apply l r v =>
+      ⟨fun h => ?_, fun h => ?_⟩⟩
+  · simp only [Stage.forecast]
+    cases s.forecast with
+    | exact n => cases n <;> rfl
+    | never | unknown => rfl
+  · simp only [Stage.forecast, h]
+    cases p <;> cases r.forecast with
+    | exact n => cases n <;> rfl
+    | never | unknown => rfl
+  · simp only [Stage.forecast, h]
+    cases p <;> cases l.forecast with
+    | exact n => cases n <;> rfl
+    | never | unknown => rfl
+  · dsimp only; rw [wellFormed_iff, wellFormed_iff, wellFormed_iff]; exact on_apply _ k s f
+  · dsimp only; rw [canonical_iff, canonical_iff, canonical_iff]; exact on_apply _ k s f
+  · dsimp only; rw [accepted_iff, accepted_iff, accepted_iff]; exact on_apply _ k s f
+  · rw [encodeBody_function]; cases k <;> exact rowBytes_apply _ i f
+  · simp only [Stage.advance]; split <;> simp_all
+  · simp only [Stage.advance]; split <;> simp_all
 
 end Kalyx.Proofs.Encoding.Programs

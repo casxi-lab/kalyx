@@ -13,6 +13,7 @@ import Mathlib.Util.CountHeartbeats
 
 Proves `CompositeExtendsPartOne`. `decodeAt_other` says what the decoder does with a tag
 that is none of the nine new ones: it is the one of the first part, followed by the depth.
+`decodeBody_other` says the same of a whole body, for data values and for stored ones.
 -/
 
 namespace Kalyx.Proofs.Encoding.CompositePartOne
@@ -44,7 +45,7 @@ private theorem fitsBody_atom (M : Reval) (L : Limits) (a : Part1Value) :
 /-! ## Other tags than the nine new ones -/
 
 /-- The tags of the kinds that are new behind the first part. -/
-private abbrev newTags : List Byte :=
+public abbrev newTags : List Byte :=
   [0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4D]
 
 /-- An atom, or a tag that is unknown, is left to the decoder of the first part. -/
@@ -63,7 +64,7 @@ public theorem decodeAt_other (M : Reval) (W : WireLimits) (d : Nat) (b : Storag
   simp only [hr, hn, hs, ite_false]
   rfl
 
-private theorem isDataTag_eq {tag : Byte} (h : Not (tag ∈ newTags)) :
+public theorem isDataTag_eq {tag : Byte} (h : Not (tag ∈ newTags)) :
     isDataTag tag = isPart1DataTag tag := by
   have hk : forall k : ValueKind, Not (k.descriptor.tag ∈ newTags) ->
       true = (encodingPartOf k == .part1) := by
@@ -76,12 +77,33 @@ private theorem isDataTag_eq {tag : Byte} (h : Not (tag ∈ newTags)) :
     rw [<- beq_iff_eq.mp he] at h
     exact hk k h
 
+public theorem map_bind {A B C : Type} (r : Dec A) (f : A -> Dec B) (g : B -> C) :
+    (r.bind f).map g = r.bind fun a => (f a).map g := by cases r <;> rfl
+
+/-- A body with such a tag is one of the first part. -/
+public theorem decodeBody_other (M : Reval) (T : CommandTable) (L : Limits) {tag : Byte}
+    (hr : ReservedSlot.ofTag? tag = none) (ht : Not (tag ∈ newTags)) (rest : List Byte) :
+    DataValue.decodeBody M T L (tag :: rest) = (decodeBody M L (tag :: rest)).map .atom := by
+  have map_ok {A B : Type} (a : A) (g : A -> B) : (Except.ok a : Dec A).map g = .ok (g a) := rfl
+  rw [DataValue.decodeBody, decodeBody, decodeAt_other M _ _ _ hr ht]
+  cases hv : decodeValue M (wireLimits L) (Storage.mk L.maxNodes L.maxStorageBytes)
+      (tag :: rest) with
+  | error e => rfl
+  | ok p =>
+    have hs := decodeValue_sound M _ _ _ p.1 p.2.1 p.2.2 hv
+    have hd := ((checkClassFits_eq_none_iff M _ p.1).mp
+      ((classFits_eq_true_iff M _ p.1).mp hs.2.1)).2
+    simp only [ok_bind, need_pos (show p.1.depth M <= L.maxDepth from hd), map_bind, map_ok]
+    refine congrArg _ (funext fun _ => ?_)
+    by_cases ha : Accepted M p.1
+    · simp only [need_pos ha]
+      rw [need_pos ((accepted_atom M T p.1).mpr ha)]
+    · simp only [need_neg ha]
+      rw [need_neg (mt (accepted_atom M T p.1).mp ha)]
+
 private theorem decode_other (M : Reval) (T : CommandTable) (L : Limits) (bs : List Byte)
     (h : forall t, bs[1]? = some t -> Not (t ∈ newTags)) :
     DataValue.decode M T L bs = (decode M L bs).map .atom := by
-  have map_bind {A B C : Type} (r : Dec A) (f : A -> Dec B) (g : B -> C) :
-      (r.bind f).map g = r.bind fun a => (f a).map g := by cases r <;> rfl
-  have map_ok {A B : Type} (a : A) (g : A -> B) : (Except.ok a : Dec A).map g = .ok (g a) := rfl
   match bs, h with
   | [], _ | [_], _ => rfl
   | v :: tag :: rest, h =>
@@ -91,23 +113,7 @@ private theorem decode_other (M : Reval) (T : CommandTable) (L : Limits) (bs : L
     cases hr : ReservedSlot.ofTag? tag with
     | some _ => rfl
     | none =>
-      simp only [map_bind]
-      refine congrArg _ (funext fun _ => congrArg _ (funext fun _ => ?_))
-      rw [DataValue.decodeBody, decodeBody, decodeAt_other M _ _ _ hr ht]
-      cases hv : decodeValue M (wireLimits L) (Storage.mk L.maxNodes L.maxStorageBytes)
-          (tag :: rest) with
-      | error e => rfl
-      | ok p =>
-        have hs := decodeValue_sound M _ _ _ p.1 p.2.1 p.2.2 hv
-        have hd := ((checkClassFits_eq_none_iff M _ p.1).mp
-          ((classFits_eq_true_iff M _ p.1).mp hs.2.1)).2
-        simp only [ok_bind, need_pos (show p.1.depth M <= L.maxDepth from hd), map_bind, map_ok]
-        refine congrArg _ (funext fun _ => ?_)
-        by_cases ha : Accepted M p.1
-        · simp only [need_pos ha]
-          rw [need_pos ((accepted_atom M T p.1).mpr ha)]
-        · simp only [need_neg ha]
-          rw [need_neg (mt (accepted_atom M T p.1).mp ha)]
+      simp only [map_bind, decodeBody_other M T L hr ht]
 
 /-- Proves `CompositeExtendsPartOne`. -/
 public theorem compositeExtendsPartOne : CompositeExtendsPartOne := by
