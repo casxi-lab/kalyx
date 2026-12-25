@@ -14,9 +14,9 @@
 //! conversions of [`conversion`] build on [`Binary64`] and `primitive`. The
 //! rules are stated in `docs/components/binary64/contract.md`.
 //!
-//! Scalar operations take their operands by value and no request context. A NaN
-//! is distinguished only as NaN: no function reads its sign or payload, and a
-//! NaN returned by a scalar function may have any NaN bit pattern.
+//! Scalar operations take their operands by value and no request context. The
+//! sign and payload of a NaN affect only the answer of `sign_bit` and the bits
+//! of a NaN that is returned or shown; a returned NaN may have any NaN pattern.
 
 pub mod conversion;
 pub mod directed;
