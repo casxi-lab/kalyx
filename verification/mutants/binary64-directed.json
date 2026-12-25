@@ -1,0 +1,52 @@
+{
+  "schema": 3,
+  "target": "binary64-directed",
+  "commit": "06c6f90e9fcb9bac029d9f99fe2b27ceebe3eb3f",
+  "operators": [
+    "ordering",
+    "equality",
+    "arithmetic",
+    "bitwise",
+    "logical",
+    "negation",
+    "literal",
+    "condition",
+    "method"
+  ],
+  "runs": [
+    {
+      "run": "1798172385-7-0",
+      "run_id": "51720350486",
+      "operators": [
+        "ordering",
+        "equality",
+        "arithmetic",
+        "bitwise",
+        "logical",
+        "negation",
+        "literal",
+        "condition",
+        "method"
+      ],
+      "part": null,
+      "generated": 55,
+      "receipt_sha256": "a44689c1678870e4df82a1295270164e7c49cc1c4ba6c37662cf6984f0d04b72",
+      "qualification_sha256": "1562a3600227ddb32a58acba11a7e63b7e33c758955f2a1b59591031fffd0f07"
+    }
+  ],
+  "generated": 55,
+  "killed": 54,
+  "unbuildable": 0,
+  "not_unique": 36,
+  "survivors": [],
+  "untranslated": [
+    {
+      "point": "src/binary64.rs:207:28",
+      "operator": "logical",
+      "find": "(magnitude_a == 0 &&",
+      "replace": "(magnitude_a == 0 ||",
+      "receipt_sha256": "a44689c1678870e4df82a1295270164e7c49cc1c4ba6c37662cf6984f0d04b72",
+      "reason": "generated build: KalyxGen/Binary64Directed/Funs.lean:340:17: Application type mismatch: The argument; KalyxGen/Binary64Directed/Funs.lean:331:19: Application type mismatch: The argument; KalyxGen/Binary64Directed/Funs.lean:315:15: Application type mismatch: The argument; …"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 {
   "schema": 3,
   "target": "binary64-eft",
-  "commit": "740037bdc6e1df81d70ae6f50a7ad234eb01b7fd",
+  "commit": "06c6f90e9fcb9bac029d9f99fe2b27ceebe3eb3f",
   "operators": [
     "ordering",
     "equality",
@@ -15,8 +15,8 @@
   ],
   "runs": [
     {
-      "run": "1798064381-7-0",
-      "run_id": "51445578337",
+      "run": "1798172362-7-0",
+      "run_id": "51720350486",
       "operators": [
         "ordering",
         "equality",
@@ -30,222 +30,22 @@
       ],
       "part": null,
       "generated": 71,
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "qualification_sha256": "beb3ea9cba91b171bf9c893dda5002fcc1c342c667127b5b21ff50249c1da69d"
+      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
+      "qualification_sha256": "1562a3600227ddb32a58acba11a7e63b7e33c758955f2a1b59591031fffd0f07"
     }
   ],
   "generated": 71,
-  "killed": 47,
+  "killed": 67,
   "unbuildable": 0,
   "not_unique": 33,
   "survivors": [
-    {
-      "point": "src/binary64.rs:127:12",
-      "operator": "bitwise",
-      "find": "& SIGN",
-      "replace": "| SIGN",
-      "function": "src/binary64.rs#sign_bit",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.sign_bit_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:127:19",
-      "operator": "equality",
-      "find": "!=",
-      "replace": "==",
-      "function": "src/binary64.rs#sign_bit",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.sign_bit_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:127:22",
-      "operator": "literal",
-      "find": "!= 0",
-      "replace": "!= 1",
-      "function": "src/binary64.rs#sign_bit",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.sign_bit_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:132:12",
-      "operator": "bitwise",
-      "find": "& MAGNITUDE >",
-      "replace": "| MAGNITUDE >",
-      "function": "src/binary64.rs#is_nan",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_nan_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:132:24",
-      "operator": "ordering",
-      "find": " >",
-      "replace": " >=",
-      "function": "src/binary64.rs#is_nan",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_nan_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:137:12",
-      "operator": "bitwise",
-      "find": "& MAGNITUDE == INFINITY",
-      "replace": "| MAGNITUDE == INFINITY",
-      "function": "src/binary64.rs#is_infinite",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_infinite_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:137:24",
-      "operator": "equality",
-      "find": "MAGNITUDE == INFINITY",
-      "replace": "MAGNITUDE != INFINITY",
-      "function": "src/binary64.rs#is_infinite",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_infinite_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:142:12",
-      "operator": "bitwise",
-      "find": "& MAGNITUDE <",
-      "replace": "| MAGNITUDE <",
-      "function": "src/binary64.rs#is_finite",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_finite_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:142:24",
-      "operator": "ordering",
-      "find": "MAGNITUDE <",
-      "replace": "MAGNITUDE <=",
-      "function": "src/binary64.rs#is_finite",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_finite_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:147:12",
-      "operator": "bitwise",
-      "find": " a.bits & MAGNITUDE == 0",
-      "replace": " a.bits | MAGNITUDE == 0",
-      "function": "src/binary64.rs#is_zero",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_zero_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:147:24",
-      "operator": "equality",
-      "find": " a.bits & MAGNITUDE == 0",
-      "replace": " a.bits & MAGNITUDE != 0",
-      "function": "src/binary64.rs#is_zero",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_zero_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:147:27",
-      "operator": "literal",
-      "find": " a.bits & MAGNITUDE == 0",
-      "replace": " a.bits & MAGNITUDE == 1",
-      "function": "src/binary64.rs#is_zero",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.is_zero_eq`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:153:22",
-      "operator": "bitwise",
-      "find": " ^",
-      "replace": " |",
-      "function": "src/binary64.rs#negate",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in two helper lemmas: `Kalyx.Proofs.Binary64.BitsRefinement.negate_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine` uses, and `Kalyx.Proofs.Binary64.EftRefinement.negate_datum`, which `Kalyx.Proofs.Binary64.EftRefinement.twoProductRefines` uses. These lemmas are not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:203:21",
-      "operator": "ordering",
-      "find": "< magnitude_b",
-      "replace": "<= magnitude_b",
-      "function": "src/binary64.rs#less",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.less_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:205:21",
-      "operator": "ordering",
-      "find": "< magnitude_a",
-      "replace": "<= magnitude_a",
-      "function": "src/binary64.rs#less",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.less_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:207:9",
-      "operator": "negation",
-      "find": "  !",
-      "replace": "  ",
-      "function": "src/binary64.rs#less",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.less_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:207:23",
-      "operator": "equality",
-      "find": "(magnitude_a ==",
-      "replace": "(magnitude_a !=",
-      "function": "src/binary64.rs#less",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.less_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:207:26",
-      "operator": "literal",
-      "find": "(magnitude_a == 0",
-      "replace": "(magnitude_a == 1",
-      "function": "src/binary64.rs#less",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.less_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:207:43",
-      "operator": "equality",
-      "find": "magnitude_b == 0)",
-      "replace": "magnitude_b != 0)",
-      "function": "src/binary64.rs#less",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.less_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
-    {
-      "point": "src/binary64.rs:207:46",
-      "operator": "literal",
-      "find": "magnitude_b == 0)",
-      "replace": "magnitude_b == 1)",
-      "function": "src/binary64.rs#less",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
-      "class": "no-theorem",
-      "reason": "The proofs do reject this edit: the build exits with 1, with its errors in the helper lemma `Kalyx.Proofs.Binary64.BitsRefinement.less_spec`, which `Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine` uses. The lemma is not among the theorems of the obligations, and only an error inside one of those counts as a rejection, so the run lists the edit as a survivor. `cargo xtask formal check` accepts no other class for a function of `unclosed`; this function does have a theorem."
-    },
     {
       "point": "src/binary64/primitive.rs:33:39",
       "operator": "arithmetic",
       "find": ") +",
       "replace": ") -",
       "function": "src/binary64/primitive.rs#add",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
+      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
       "class": "no-theorem",
       "reason": "The build passes. The extraction cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs. Its behaviour is an assumption, a premise of the statements about its callers, and no theorem can cover it."
     },
@@ -255,7 +55,7 @@
       "find": ") - ",
       "replace": ") + ",
       "function": "src/binary64/primitive.rs#sub",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
+      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
       "class": "no-theorem",
       "reason": "The build passes. The extraction cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs. Its behaviour is an assumption, a premise of the statements about its callers, and no theorem can cover it."
     },
@@ -265,7 +65,7 @@
       "find": ") *",
       "replace": ") +",
       "function": "src/binary64/primitive.rs#mul",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
+      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
       "class": "no-theorem",
       "reason": "The build passes. The extraction cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs. Its behaviour is an assumption, a premise of the statements about its callers, and no theorem can cover it."
     }
@@ -276,7 +76,7 @@
       "operator": "logical",
       "find": "(magnitude_a == 0 &&",
       "replace": "(magnitude_a == 0 ||",
-      "receipt_sha256": "95ddb0f8eefd892d53e8bac3c4ce43e1eab044df04c4dbcd97c0545c6f70d6de",
+      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
       "reason": "generated build: KalyxGen/Binary64Eft/Funs.lean:250:17: Application type mismatch: The argument; KalyxGen/Binary64Eft/Funs.lean:241:19: Application type mismatch: The argument; KalyxGen/Binary64Eft/Funs.lean:225:15: Application type mismatch: The argument; …"
     }
   ]
