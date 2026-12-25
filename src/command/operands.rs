@@ -7,7 +7,7 @@
 //! table that an operation reads, in its order, each required, optional or
 //! repeatable; every signature reads the input first. Expression operands are
 //! read by `parse` (`input`), `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`,
-//! and `f-series` read their optional `scope` role with `parse_scope`
+//! `f-series` and `f-subs` read their optional `scope` role with `parse_scope`
 //! (`scope_input`), `f-diff` reads its optional `order` role with `parse`
 //! (`input`), `f-series` reads its required `center` and `order` roles with
 //! `parse` (`input`), and `ask` and `f-ask` read their required `property`
@@ -23,9 +23,10 @@
 //! session binds by its stored term, once and all at the same time, and
 //! [`read_scope`] takes a whole text that is one name as the name of a stored
 //! scope; no binding enters what the others read. Outside a session they do and
-//! charge what the parser does and charges. What else a session brings to an
-//! operand, such as its assumptions or its user functions, belongs here and in
-//! the table.
+//! charge what the parser does and charges. The table also gives the assumptions
+//! of the session, which [`with_session_scope`] merges with a scope once the
+//! operands are read. What else a session brings to an operand, such as its user
+//! functions, belongs here and in the table.
 
 use crate::assumptions::Assumptions;
 use crate::coefficient::NumberField;
@@ -36,7 +37,7 @@ use crate::session::Bindings;
 use crate::syntax::{self, SyntaxTree};
 use crate::term::Term;
 use crate::value::Value;
-use crate::{CauseFrame, Error, FaultKind, LimitField, Result};
+use crate::{CauseFrame, Error, FaultKind, LimitField, LimitScope, Result};
 
 use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
@@ -395,7 +396,8 @@ pub(super) fn read_scope(
 }
 
 /// [`read_scope`] for an operand that also takes `-`, a scope without facts,
-/// which charges what a name of its one byte charges.
+/// which charges what a name of its one byte charges and has its storage checked
+/// as that of every other scope is.
 pub(super) fn read_facts(
     table: &Table<'_>,
     text: &str,
@@ -404,7 +406,9 @@ pub(super) fn read_facts(
     let (name, _) = trimmed(text);
     if name == "-" {
         context.charge(2)?;
-        return Ok(Assumptions::new());
+        let empty = Assumptions::new();
+        context.check_storage(empty.storage(), LimitScope::Value)?;
+        return Ok(empty);
     }
     read_scope(table, text, context)
 }

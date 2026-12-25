@@ -751,10 +751,11 @@ The bindings give the symbols their values:
 ### The evaluation of `approx`
 
 An attempt at one working precision checks the facts of `scope`, merged with
-those of the session, in the byte
-order of their names, then the domain condition of `input`, and then computes
-the value. The errors of these steps are at the operand 0 and have no span. They
-include:
+those facts of the session that
+[the section on `scope`](#the-precision-and-the-scope-of-approx) keeps, in the
+byte order of their names, then the domain condition of `input`, and then
+computes the value. The errors of these steps are at the operand 0 and have no
+span. They include:
 
 - `FaultKind::UnknownSymbol` for a symbol that the attempt reaches and that has
   no value. A name that the request writes in `scope`, without a `binding`,

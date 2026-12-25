@@ -2503,6 +2503,46 @@ fn a_refused_assumption_changes_nothing() {
     }
 }
 
+// An answer without facts still has the storage of a scope, next to what the
+// session holds, however the scope is written.
+#[test]
+fn a_scope_without_facts_needs_its_storage() {
+    let mut session = with_stored_kinds();
+    let written: RequestTexts = ("assumptions", "", &[("scope", " - ")]);
+    let read: RequestTexts = ("assumptions", "", &[("scope", "x: complex")]);
+    for held in ["", "x: real"] {
+        if !held.is_empty() {
+            assume(&mut session, held);
+        }
+        let held = session.bindings.total();
+        for texts in [written, read] {
+            let request = request(&session, texts);
+            let fits = Limits::new()
+                .with_max_nodes(held.nodes + 1)
+                .with_max_storage_bytes(held.bytes + 8);
+            let c = &mut context(fits);
+            assert!(session.execute(&request, c).result().is_ok(), "{texts:?}");
+            for (limits, field, amount) in [
+                (
+                    fits.with_max_nodes(held.nodes),
+                    LimitField::Nodes,
+                    held.nodes + 1,
+                ),
+                (
+                    fits.with_max_storage_bytes(held.bytes + 7),
+                    LimitField::StorageBytes,
+                    held.bytes + 8,
+                ),
+            ] {
+                let found = error(session.execute(&request, &mut context(limits)));
+                let amount = LimitAmount::Required(amount);
+                assert_eq!(exceeded(&found), (field, Some(LimitScope::Value), amount));
+                assert_eq!(frames(&found), [("assumptions", 1)], "{texts:?}");
+            }
+        }
+    }
+}
+
 // The display of every scope is read back by `assume` and by the role `scope`
 // of `assumptions`: one for each set of facts that a symbol can have, one with
 // a symbol for each of them, and the one without facts.
@@ -2687,6 +2727,14 @@ fn a_coefficient_is_that_of_a_power_below_the_order() {
         let found = refused(&mut session, ("series-coeff", "T", &[("power", power)]));
         assert_fault(&found, kind, &[("series-coeff", index)]);
     }
+    // The order can be that of the lowest term and more, or 0.
+    let to_zero = [("center", "0"), ("order", "0")];
+    store(&mut session, "V", ("f-series", "1/x", &to_zero));
+    let lowest = fields_in(&mut session, ("series-coeff", "V", &[("power", "-1")]));
+    assert!(lowest.starts_with("function-value\t1\t"), "{lowest}");
+    let found = refused(&mut session, ("series-coeff", "V", &[("power", "0")]));
+    assert_fault(&found, FaultKind::Unsupported, &[("series-coeff", 0)]);
+
     // The magnitude of the power is limited, on both sides of zero, before it is
     // compared with the order.
     let width = crate::functions::MAX_SERIES_POWER;
@@ -2703,6 +2751,10 @@ fn a_coefficient_is_that_of_a_power_below_the_order() {
             assert_eq!(frames(&found), [("series-coeff", 1)]);
         }
     }
+    let found = refused(&mut session, ("series-coeff", "T", &[("power", "10^25")]));
+    let amount = LimitAmount::Bound(u64::MAX);
+    assert_eq!(exceeded(&found), (LimitField::Exponent, None, amount));
+    assert_eq!(frames(&found), [("series-coeff", 1)]);
 
     // An expansion that was not computed has no coefficient of any power.
     let unevaluated = [("center", "0"), ("order", "3")];

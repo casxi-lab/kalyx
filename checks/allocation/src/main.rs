@@ -1453,11 +1453,10 @@ fn session_assumptions(context: &mut Context) -> (&'static str, Option<Vec<u8>>)
     )
 }
 
-/// Two replacements of the assumptions that fail before the commit, where the
-/// new scope is copied, once for the answer and once for the session: at the
-/// charge of the copy, the last one of the request, and because the empty scope
-/// of 8 bytes does not fit next to the 10 bytes of `x: real`. A change of the
-/// assumptions cannot fail at the storage check of the commit, which counts the
+/// Two replacements of the assumptions that fail before the commit: at the charge
+/// of the copy of the new scope, the last one of the request, and because the
+/// empty scope of 8 bytes, once it is read, does not fit next to the 10 bytes of
+/// `x: real`. A change of the assumptions cannot fail at the storage check of the commit, which counts the
 /// new scope without the old one and so no more than the copy did.
 fn session_assume_commit_failure(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
     let limits = *context.limits();

@@ -365,7 +365,8 @@ its stored term, all at the same time. This happens at step 7, one operand
 after the other, for every operation of the dispatch table, inside `session-set`
 as well. For the input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`,
 `f-subs` and `approx`, step 7 only reads the text: its names are replaced at
-step 8, when the function value is built, after the other operands are read.
+step 8, when the function value is built, after the other operands are read and
+the scope is merged with the assumptions of the session.
 
 - A symbol of a stored term is not looked up again: after `a` is bound to
   `x + 1` and `x` to `2`, `a + x` is `x + 3`.
@@ -420,8 +421,8 @@ without ASCII whitespace around it, and the stored value then is the operand:
 - **No facts.** `-`, with or without ASCII whitespace around it, is a scope
   without facts in the input of `assume` and in the `scope` of `assumptions` and
   of `approx`. The first two charge 2 units for it, the price of a name of one
-  byte. The other operations leave `scope` out instead, and `-` there fails with
-  `FaultKind::Syntax`.
+  byte, and check its storage of one node and 8 bytes. The other operations
+  leave `scope` out instead, and `-` there fails with `FaultKind::Syntax`.
 
 `src/command/operands.rs` is the one place of the command entry that reads the
 text of an operand, and it takes the bindings from the checked operand table;
@@ -463,12 +464,15 @@ against it.
 - **When they are merged.** At the start of step 8, after the last operand is
   read and before the operation builds or computes its value. So a contradiction
   with the session comes after every error of the reading, those of the operands
-  behind `scope` included, and before every error of the value of `input`. In a
-  session with `x: positive` and with the `scope` `x: negative`, `f-diff` with
-  the `order` `1 +` fails with `FaultKind::Syntax` at the operand of `order`,
-  and `fexpr` of `0^(-1)` with `FaultKind::ContradictoryAssumptions` instead of
-  `FaultKind::DivisionByZero`. A session without assumptions merges nothing,
-  checks nothing and charges nothing for it.
+  behind `scope` included, and before every error of the value of `input`, but
+  for `ask`: it reads `input` first and as a term, not as a function value, so
+  there `0^(-1)` fails with `FaultKind::DivisionByZero` before `property` and
+  `scope` are read. In a session with `x: positive` and with the `scope` `x:
+  negative`, `f-diff` with the `order` `1 +` fails with `FaultKind::Syntax` at
+  the operand of `order`, and `fexpr` of `0^(-1)` with
+  `FaultKind::ContradictoryAssumptions` instead of `FaultKind::DivisionByZero`.
+  A session without assumptions merges nothing, checks nothing and charges
+  nothing for it.
 - **Contradictions.** Facts that leave a symbol no value fail with
   `FaultKind::ContradictoryAssumptions`. Within one text they are an error of
   that text and have its span. A text that contradicts the assumptions of the
@@ -605,7 +609,7 @@ for each distinct symbol of the two.
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
 | The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also the walks of the term and of its condition for their free symbols, one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
-| `assume` | reading the input and the bytes of `mode` with one unit, one merge unless the session has no assumptions or `mode` is `replace`, and one copy of the new scope | no |
+| `assume` | reading the input, the bytes of a `mode` that is given with one unit, one merge unless the session has no assumptions or `mode` is `replace`, and one copy of the new scope | no |
 | `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and one merge for each entry after the first | no |
 | `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, one copy of the assumptions of the series, and one unit for the function value; without a term of that power also one for the term 0 | $O(\log n)$ comparisons |
 
@@ -662,7 +666,8 @@ cover, with the user functions that are still planned:
    removal of bindings leaves the assumptions; each of the operations with a
    role `scope` gives the same result for the assumptions of the session as for
    the same facts written in the request; a contradiction with the session comes
-   after the errors of the operands and before those of the value of `input`;
+   after the errors of the operands and before those of the value of `input`,
+   which `ask` builds while it reads its operands;
    `approx` checks the facts about the symbols that
    [the section above](#session-scoped-assumptions) lists and no others; a
    stored value keeps its scope; assumptions without a fact count no storage,

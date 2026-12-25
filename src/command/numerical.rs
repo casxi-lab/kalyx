@@ -205,7 +205,8 @@ pub(super) fn round(
 
 /// `approx`: evaluates `input` numerically to a certified enclosure under
 /// required `precision` (`bits` or `precision` display grammar), required
-/// `scope` (`-` for empty scope, or `scope_input`), and repeatable `binding`
+/// `scope` (`-` for empty scope, `scope_input`, or in a session the name of a
+/// stored scope), and repeatable `binding`
 /// operands (`NAME = EXPR`, `NAME = [lo, hi]`, or
 /// `NAME = ([rlo, rhi], [ilo, ihi])`), giving arity >= 3.
 ///
