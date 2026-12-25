@@ -5,11 +5,11 @@
 //! does, and keeps the values that `session-set` binds and the assumptions that
 //! `assume` adds. A symbol of an operand that the session binds is replaced by
 //! its stored term when the operand is read, and an operation with the role
-//! `scope` assumes what the session assumes as well. A request names the version of the session that it was written for,
-//! and fails before it computes anything when the session has another. It
-//! computes its whole result on the session as it is and only then
-//! commits, so one that fails, is cancelled or ends in a mathematical state
-//! leaves the session as it was.
+//! `scope` assumes what the session assumes as well. A request names the
+//! version of the session that it was written for, and fails before it computes
+//! anything when the session has another. It computes its whole result on the
+//! session as it is and only then commits, so one that fails, is cancelled or
+//! ends in a mathematical state leaves the session as it was.
 //!
 //! ```
 //! use kalyx::command::serialize;

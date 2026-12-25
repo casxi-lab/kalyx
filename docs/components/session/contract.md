@@ -598,10 +598,10 @@ for each distinct symbol of the two.
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
-| The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also @@WORK-APPROX@@ | no |
+| The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also the walks of the term and of its condition for their free symbols, one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
 | `assume` | reading the input and the bytes of `mode` with one unit, one merge unless the session has no assumptions or `mode` is `replace`, and one copy of the new scope | no |
-| `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and @@WORK-ASSUMPTIONS@@ | no |
-| `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, and @@WORK-COEFF@@ | $O(\log n)$ comparisons |
+| `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and one merge for each entry after the first | no |
+| `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, and one for the function value; without a term of that power also one for the term 0 | $O(\log n)$ comparisons |
 
 A read looks at no binding that it does not name and checks none of them again:
 a value that was admitted under the limits of one request stays bound under the
@@ -617,11 +617,14 @@ through the public interface, `operands_are_read_in_one_place` and
 `a_second_place_that_reads_operands_is_found` in `src/command/tests.rs` the
 check that every operand is read in one place, and `checks/allocation/` the
 check that a session leaves no memory behind. In `tests/command.rs`,
-@@TEST-E12@@ runs every operation without a session in a session without
-bindings and assumptions, which gives the result of the stateless entry for one
-unit more, and in `tests/session.rs` @@TEST-T01@@ compares random requests about
-the assumptions with an independent model and @@TEST-N01@@ the forms of release
-0.2 with their recorded lines and work. The test suites of the component must
+`an_empty_session_runs_every_stateless_operation_at_one_unit_more` runs every
+operation without a session in a session without bindings and assumptions, which
+gives the result of the stateless entry for one unit more. In
+`tests/session.rs`, `seeded_10240_requests_follow_a_model_of_the_assumptions`
+compares random requests about the assumptions with an independent model, and
+`requests_of_earlier_forms_are_unchanged` compares requests of the forms that
+hold no stored scope with their recorded lines, but for the messages of the
+errors, and with their recorded work. The test suites of the component must
 cover, with the user functions that are still planned:
 
 1. **Versioning and `StaleEnvironment`.** `Session::new()` starts at version
