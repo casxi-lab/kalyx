@@ -235,10 +235,11 @@ error, `Error::message()`, and the span is that of the error in the line:
 
 A request that fails in any other case, with an error without a span or in a
 line without a fifth field, has its result line and no diagnostic, as in release
-0.2. A value or a state that has no line has the diagnostic of release 0.2, with
-the number of the line and no span. When the result line cannot be written, the
-program reports that and stops with status `3`, without the span. Argument mode
-has no line, and its diagnostics have no span.
+0.2. A value or a state that has no line has a diagnostic with the number of the
+line and no span, also as in release 0.2, but the text of the diagnostic names
+the deadline of the request beside its limits. When the result line cannot be
+written, the program reports that and stops with status `3`, without the span.
+Argument mode has no line, and its diagnostics have no span.
 
 ## Output parity, diagnostic spans, missing operands, and exit codes
 
