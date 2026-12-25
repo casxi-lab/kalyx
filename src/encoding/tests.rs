@@ -4,14 +4,25 @@
 //! tested in [`boundary_tests`](super::boundary_tests).
 
 use super::codes::*;
+use super::collection_tests::{after, choices, elements, ints, repeat, valued, zip};
 use super::numeric_tests::METHODS;
-use super::term_tests::{KINDS, built};
+use super::polynomial_tests::{field, field_value, polynomial};
+use super::term_tests::{KINDS, built, term, value_of};
 use super::*;
+use crate::assumptions::Assumptions;
+use crate::coefficient::Rationals;
+use crate::command::QueryAnswer;
 use crate::context::{CancelFlag, Storage};
 use crate::digest::call_counter::sha256_calls;
+use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::Integer;
 use crate::numerical::Rounding;
-use crate::value::{IteratorValue, RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag};
+use crate::real_roots::RealAlgebraic;
+use crate::real_sets::{Endpoint, RealSet};
+use crate::term::Relation;
+use crate::value::{
+    BaseScalarRing, EnumerationKind, IteratorValue, RESERVED_SLOTS, VALUE_KINDS, find_kind_by_tag,
+};
 use crate::{
     Completeness, ErrorKind, Evidence, Guarantee, LimitId, Limits, MathState, Truth, parse,
 };
@@ -814,6 +825,189 @@ fn the_codes_of_the_fields_of_numerical_values_are_fixed() {
     assert_codes(&relations, ordering_code, ordering_from_code);
     let methods: Vec<_> = METHODS.into_iter().zip(0..).collect();
     assert_codes(&methods, method_code, method_from_code);
+}
+
+/// The encoding of every value of `table` has the code next to it at the index
+/// `at`, and every byte that is no code of the table is rejected there.
+fn assert_coded(table: &[(Value, u8)], at: usize) {
+    for (value, code) in table {
+        let bytes = encoded(value);
+        assert_eq!(bytes[at], *code, "{value:?}");
+        assert_same(&decoded(&bytes), value);
+    }
+    let bytes = encoded(&table[0].0);
+    for byte in 0..=u8::MAX {
+        if table.iter().all(|(_, code)| *code != byte) {
+            let mut changed = bytes.clone();
+            changed[at] = byte;
+            let result = decode_value(&changed, &mut default_context());
+            assert_eq!(fault(result), FaultKind::InvalidEncoding, "{byte:#04X}");
+        }
+    }
+}
+
+#[test]
+fn the_codes_of_terms_and_conditions_are_fixed() {
+    let context = &mut default_context();
+    let (x, zero) = (term("x"), term("0"));
+    let constants = [("pi", 0x00), ("i", 0x01)].map(|(name, code)| {
+        let constant = Term::constant(name, &mut default_context()).unwrap();
+        (value_of("constant", constant), code)
+    });
+    assert_coded(&constants, 2);
+
+    let derivative = Term::derivative(&term("sin(x)"), "x", &term("2"), context).unwrap();
+    let substitution = Term::substitute(&x, &[("x", zero.clone())], context).unwrap();
+    let heads = [(derivative, 0x00), (substitution, 0x01)];
+    assert_coded(
+        &heads.map(|(call, code)| (value_of("formal-call", call), code)),
+        4,
+    );
+
+    let condition = |(condition, code): (Term, u8)| (value_of("condition", condition), code);
+    let relations = [
+        (Relation::Eq, 0x00),
+        (Relation::Ne, 0x01),
+        (Relation::Lt, 0x02),
+        (Relation::Le, 0x03),
+        (Relation::Gt, 0x04),
+        (Relation::Ge, 0x05),
+    ];
+    let relations = relations.map(|(relation, code)| {
+        let compared = Term::comparison(relation, &x, &zero, &mut default_context());
+        condition((compared.unwrap(), code))
+    });
+    assert_coded(&relations, 5);
+    let properties = [
+        ("complex", 0x00),
+        ("real", 0x01),
+        ("integer", 0x02),
+        ("positive", 0x03),
+        ("negative", 0x04),
+        ("nonnegative", 0x05),
+        ("nonpositive", 0x06),
+        ("zero", 0x07),
+        ("nonzero", 0x08),
+    ];
+    let properties = properties.map(|(name, code)| {
+        let property = Term::property(name, &x, &mut default_context());
+        condition((property.unwrap(), code))
+    });
+    assert_coded(&properties, 5);
+
+    let real = Term::property("real", &x, context).unwrap();
+    let defined = Term::defined(&x, context).unwrap();
+    let both = [real.clone(), defined.clone()];
+    let forms = [
+        (Term::truth(false, context).unwrap(), 0x00),
+        (Term::truth(true, context).unwrap(), 0x01),
+        (
+            Term::comparison(Relation::Eq, &x, &zero, context).unwrap(),
+            0x02,
+        ),
+        (real.clone(), 0x03),
+        (defined, 0x04),
+        (Term::not(&real, context).unwrap(), 0x05),
+        (Term::and(&both, context).unwrap(), 0x06),
+        (Term::or(&both, context).unwrap(), 0x07),
+    ];
+    assert_coded(&forms.map(condition), 4);
+
+    // The condition is an optional field.
+    let query = |condition: Option<Term>| {
+        let (truth, evidence) = (Truth::Unknown, Evidence::Unknown);
+        let answer = QueryAnswer::new(truth, evidence, condition, Assumptions::new());
+        value_of("query", answer.unwrap())
+    };
+    assert_coded(&[(query(None), 0x00), (query(Some(real)), 0x01)], 6);
+}
+
+#[test]
+fn the_codes_of_sets_rings_and_fields_are_fixed() {
+    let zero = || {
+        let number = RealAlgebraic::from_rational(&Rational::from(0_i64), &mut default_context());
+        Endpoint::Finite(number.unwrap())
+    };
+    let set = |lower: (Endpoint, bool), upper: (Endpoint, bool)| {
+        let context = &mut default_context();
+        let interval = RealSet::interval(lower.0, upper.0, lower.1, upper.1, context);
+        value_of("real-set", interval.unwrap())
+    };
+    let below = || (Endpoint::NegativeInfinity, false);
+    let above = || (Endpoint::PositiveInfinity, false);
+    // Only a lower endpoint has the code 0x00 and only an upper one 0x03.
+    let lower = [
+        (set(below(), above()), 0x00),
+        (set((zero(), false), above()), 0x01),
+        (set((zero(), true), above()), 0x02),
+    ];
+    assert_coded(&lower, 6);
+    let upper = [
+        (set(below(), above()), 0x03),
+        (set(below(), (zero(), false)), 0x01),
+        (set(below(), (zero(), true)), 0x02),
+    ];
+    assert_coded(&upper, 7);
+
+    let orders = [
+        (MonomialOrder::Lex, 0x00),
+        (MonomialOrder::GradedLex, 0x01),
+        (MonomialOrder::GradedReverseLex, 0x02),
+        (MonomialOrder::block(1), 0x03),
+    ];
+    let orders = orders.map(|(order, code)| {
+        let context = &mut default_context();
+        let ring = MultivariateRing::new(Rationals, &["x", "y"], order, context);
+        (value_of("multivariate-ring", ring.unwrap()), code)
+    });
+    assert_coded(&orders, 12);
+
+    let rings = [
+        (BaseScalarRing::Rationals, 0x00),
+        (BaseScalarRing::PrimeField, 0x01),
+        (BaseScalarRing::NumberField, 0x02),
+        (BaseScalarRing::Integers, 0x03),
+        (BaseScalarRing::ResidueRing, 0x04),
+    ];
+    assert_coded(
+        &rings.map(|(ring, code)| (polynomial(ring, "x", &[(1, 1)]), code)),
+        2,
+    );
+    let embeddings = [(None, 0x00), (Some(1), 0x01)];
+    let embeddings = embeddings.map(|(index, code)| {
+        let field = field("x", &[(2, 1), (0, -2)], index);
+        (field_value(field), code)
+    });
+    assert_coded(&embeddings, 14);
+}
+
+#[test]
+fn the_codes_of_iterator_stages_are_fixed() {
+    let kinds = [
+        (EnumerationKind::Product, 0x00),
+        (EnumerationKind::Permutation, 0x01),
+        (EnumerationKind::Combination, 0x02),
+    ];
+    let source = [ints(&[1, 2])];
+    assert_coded(
+        &kinds.map(|(kind, code)| (valued(choices(kind, &source, 1)), code)),
+        5,
+    );
+
+    // The last byte of an enumeration says whether it is finished, and that of a
+    // zip without a waiting value that there is none.
+    let single = choices(EnumerationKind::Product, &[ints(&[1])], 1);
+    let last = encoded(&valued(single.clone())).len() - 1;
+    assert_coded(
+        &[0, 1].map(|steps| (valued(after(steps, &single)), steps as u8)),
+        last,
+    );
+    let pair = zip(&repeat(&number(1, 1)), &elements(&ints(&[])));
+    let last = encoded(&valued(pair.clone())).len() - 1;
+    assert_coded(
+        &[0, 1].map(|steps| (valued(after(steps, &pair)), steps as u8)),
+        last,
+    );
 }
 
 #[test]
