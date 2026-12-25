@@ -35,22 +35,20 @@ handling to [standalone interactive REPL](../repl/contract.md).
 in `src/command/values.rs` and the reading of operands in
 `src/command/operands.rs`. `Session` has all the methods of
 [the interface](#interface); the operations `session-set`, `session-get`,
-`session-vars` and `session-clear`, the `committed` line and the storage pool
-are there, and a binding holds a value of any kind that an operation without a
-session returns. The operations `assume`, `assumptions`, `fn`, `call` and
-`series-coeff` and the session-scoped assumptions are planned for release 0.3.
-The code is written anew for kalyx; the environment of the earlier
-implementation served as a
+`session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`, the
+session-scoped assumptions, the `committed` line and the storage pool are there,
+and a binding holds a value of any kind that an operation returns. The
+operations `fn` and `call` are planned for release 0.3. The code is written anew
+for kalyx; the environment of the earlier implementation served as a
 [reference](../../../PORTING.md#read-as-a-reference-not-ported). The co-signed
 `Session` execution signatures, step 2b and step 9 rules,
-`Outcome::committed_context_version()`, and `committed` output line are fixed
-in [command entry](../command/contract.md).
+`Outcome::committed_context_version()`, and `committed` output line are fixed in
+[command entry](../command/contract.md).
 
 ## Scope
 
-- **Included in release 0.3.** The session-scoped assumptions, the operations
-  `assume`, `assumptions`, `fn`, `call` and `series-coeff`, and the scan of the
-  dependencies of the library are still planned, as
+- **Included in release 0.3.** The operations `fn` and `call` and the scan of
+  the dependencies of the library are still planned, as
   [Current deviations](#current-deviations) states.
   - Stateful `kalyx::session::Session` storing named `kalyx::value::Value`
     bindings (in deterministic UTF-8 byte order via `BTreeMap`), session-scoped
@@ -255,18 +253,18 @@ and are never registered in the dispatch table.
 | `fn` | `session only`, `mutating` | Compile and bind a `user-function` (`0x4A`) in `Session` ([user functions and programs](../program/contract.md)) | Kind `user-function`, canonical user-function display text, `-`, `-` |
 | `session-get` | `session only`, read-only | Look up a named value binding in `Session` | Non-mutating (never emits `committed`) |
 | `session-vars` | `session only`, read-only | List bound names in UTF-8 ascending order as `list` of `text` | Non-mutating (never emits `committed`) |
-| `assumptions` | `session only`, read-only | Return the current session-scoped `assumption-scope` | Non-mutating (never emits `committed`) |
+| `assumptions` | `session only`, read-only | Return the session-scoped `assumption-scope`, or, with the role `scope`, the merge of the scopes that the request writes, without the assumptions of the session | Non-mutating (never emits `committed`) |
 | `call` | `session only`, read-only | Invoke a session-bound user function ([user functions and programs](../program/contract.md)) | Non-mutating (never emits `committed`) |
 | `series-coeff` | `session only`, read-only | Return one coefficient of a series that a name of the session binds | Non-mutating (never emits `committed`) |
 
 - **Session-scoped assumptions.** Session assumptions use the canonical
   `Assumptions` representation of
   [assumption system](../assumptions/contract.md) (value kind
-  `assumption-scope`, wire tag `0x4F`). When a request supplies a per-request
-  `scope` operand inside `Session::execute`, the effective scope merges the
-  session assumptions with the request `scope` facts; any contradiction between
-  them fails with `FaultKind::ContradictoryAssumptions` without mutating the
-  session.
+  `assumption-scope`, wire tag `0x4F`). Inside `Session::execute` an operation
+  with a `scope` operand computes under them, merged with the facts that the
+  request writes, and a contradiction between the two fails with
+  `FaultKind::ContradictoryAssumptions` without mutating the session, as
+  [below](#session-scoped-assumptions) in full.
 
 ### Roles of the implemented operations
 
@@ -276,14 +274,20 @@ and are never registered in the dispatch table.
 | `session-get` | `name`, required | none |
 | `session-vars` | none | none |
 | `session-clear` | `name`, optional: without it every binding is removed | none |
+| `assume` | `mode`, optional: `merge`, the default, or `replace` | the input: facts, `-` for no facts, or the name of a bound scope |
+| `assumptions` | `scope`, any number: each facts, `-` for no facts, or the name of a bound scope | none |
+| `series-coeff` | `power`, required: the exponent, an integer | the input: the name of a bound series |
 
 - **What `session-set` runs.** `operation` names an operation of the dispatch
-  table that needs no session. Any other name, a session-only operation
-  included, fails with `FaultKind::Unsupported` at the operand index of the
-  `operation` entry. The operation takes the variable, the input and its own
-  roles from the `session-set` request, and an error in it has the entry frame
-  `session-set`, the operation of the request, with the operand index in that
-  request.
+  table that needs no session, or one that needs a session, commits nothing and
+  has no role `name` or `operation` of its own: `session-vars`, `assumptions`
+  and `series-coeff`. Any other name, such as `session-get`, `assume` or
+  `session-set` itself, fails with `FaultKind::Unsupported` at the operand index
+  of the `operation` entry. The operation takes the variable, the input and its
+  own roles from the `session-set` request and sees the session as it is before
+  the commit. An error in it has the entry frame `session-set`, the operation of
+  the request, with the operand index in that request. `Session::define` is such
+  a request, so it runs the same operations.
 - **The order of the table.** Step 3 charges one unit for each entry in the
   order of the table before it compares the role. An entry before
   `operation` whose role is not `name` or `operation` is kept, and judged when
@@ -310,11 +314,48 @@ and are never registered in the dispatch table.
   the operand index of `name`; `Session::get` returns `Ok(None)`.
   `session-clear` of a name without a binding commits with the count 0, as
   `Session::remove` commits with `false`.
-- **What `session-vars` returns.** A value of the kind `list` whose elements
-  are the bound names, each of the kind `text`, in ascending UTF-8 byte order,
-  and the empty list in a session without bindings. The operation reads neither
-  the input nor the variable, whatever they hold, and rejects the first entry
-  of a table with `FaultKind::Unsupported` at the operand index 1.
+- **What `session-vars` returns.** A value of the kind `list` whose elements are
+  the bound names, each of the kind `text`, in ascending UTF-8 byte order, and
+  the empty list in a session without bindings. The operation reads neither the
+  input nor the variable, whatever they hold, and rejects the first entry of a
+  table with `FaultKind::Unsupported` at the operand index 1. Run by
+  `session-set`, it lists the names that are bound before the commit, so the
+  name that the list is bound to is not one of them unless it was bound already.
+- **What `assume` commits.** The facts of the input, written with the start
+  symbol `scope_input`, change the assumptions of the session as `mode` says and
+  as [session-scoped assumptions](#session-scoped-assumptions) states. The
+  operation reads the input and then `mode`, which is `merge` or `replace` with
+  or without ASCII whitespace around it; any other text fails with
+  `FaultKind::Syntax` at its operand index, with a span. The change comes after
+  both. The answer is a value of the kind `assumption-scope` with all the
+  assumptions after the commit, not only the facts of the request. Without an
+  entry `mode` the operand table is empty, and then the length of the input is
+  checked against `max_input_bytes` before it is read, with the error that the
+  parser gives for a text that is too long, also when the input is `-` or a
+  name.
+- **What `assumptions` returns.** A value of the kind `assumption-scope`:
+  without the role `scope`, the assumptions of the session, and with it the
+  merge of the scopes that the request writes. These are merged with each other
+  only and not with the assumptions of the session, so the request shows what
+  they say together, and `session-set` can bind a scope that does not depend on
+  the session. Every entry is read, in the order of the table, before the first
+  two are merged. A contradiction then has no span and the operand index of the
+  entry that contradicts those before it; so an error in the text of a third
+  entry comes before a contradiction between the first two. The operation reads
+  neither the input nor the variable and commits nothing.
+- **What `series-coeff` returns.** The coefficient of one power of a series that
+  the session binds, as a value of the kind `function-value` with the condition
+  and all the assumptions of the series. The input is the name of the series, as
+  [below](#bound-names-in-operands), and `power` an expression. A `power` that
+  is no integer fails with `FaultKind::OutsideDomain`, and one whose absolute
+  value exceeds the bound on the `order` of
+  [`f-series`](../functions/contract.md#f-series) with
+  `ErrorKind::ResourceLimit` naming `max_exponent`, both at the operand index of
+  `power` and without a span. A power at or above the order of the series fails
+  with `FaultKind::Unsupported`, since the series does not say what its
+  coefficient is, and so does every power of a series that is not evaluated,
+  both at the operand index 0. The coefficient of a lower power that has no term
+  is 0, that of a negative power below the first term included.
 
 ### Bound names in operands
 
@@ -332,24 +373,131 @@ step 8, when the function value is built, after the other operands are read.
   `x` is bound to `2`, `diff` of `x^2` in `x` is the derivative of `4`, which
   is `0`.
 - A text that names a symbol is not replaced: the variable of the request, the
-  left side of a `binding`, the entries of `variables` and the symbols of a
-  `scope`. The generator `a` of a number field in `field-element` and
+  left side of a `binding`, the entries of `variables` and the symbols in the
+  facts of a `scope`. The generator `a` of a number field in `field-element` and
   `field-value` and the variable inside `root(...)` and `croot(...)` belong to
   their operand and are not names of the session. The end points of a real set
   and the parts of a `field` operand are evaluated while they are read, so a
   name in them fails as it does outside a session.
 - A function expression is built from its text first, so a part that cancels
   leaves its domain condition, and the stored terms then enter the term and the
-  condition. The assumptions of a `scope` operand hold for the symbols that
-  remain.
+  condition. The assumptions of a `scope` operand and of the session hold for
+  the symbols that remain.
 - An error of the replacement, such as `FaultKind::DivisionByZero`, has the
-  entry frame of its operand and no span. A name bound to a value that is not
-  an expression fails with `FaultKind::Unsupported`.
+  entry frame of its operand and no span. A name in an expression that is bound
+  to a value that is not an expression fails with `FaultKind::Unsupported`.
+
+Some operands take a value that no expression has, a scope or a series. In a
+session the whole text of such an operand may be the name of a binding, with or
+without ASCII whitespace around it, and the stored value then is the operand:
+
+| Operand | Kind of the value |
+| --- | --- |
+| the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` |
+| the input of `series-coeff`, which can be nothing else | `series` |
+
+- **What counts as a name.** One symbol name that is not reserved. No scope of
+  the grammar has this form, so the rule changes no text that the parser
+  accepts. Any other text of a scope but `-` is read by the parser, with the
+  result, the spans and the charges that it has outside a session. For the input
+  of `series-coeff`, any other text is an error: a reserved name fails with
+  `FaultKind::Unsupported`, and a text that is no symbol name, an empty one
+  included, with `FaultKind::Syntax`, both with a span.
+- **Errors.** A name without a binding fails with `FaultKind::UnknownSymbol`, as
+  in `session-get`, and a name bound to a value of another kind, an expression
+  included, with `FaultKind::Unsupported`. Both are at the index of the operand
+  and have no span, since the text itself is right. The message says which it
+  was: that the session holds no binding of the name, or that the operand does
+  not take a value of this kind.
+- **Charges.** Looking up a name charges its bytes and one unit, also in a
+  session without bindings. A scope is then copied, which checks its storage and
+  charges its nodes and bytes, and a series is only read. The input of
+  `series-coeff` charges the bytes of its text without the whitespace around it
+  and one unit even when it is no name. `approx` charges the whole text of its
+  `scope` and one unit before it looks at it, so for a name it makes both
+  charges.
+- **No facts.** `-`, with or without ASCII whitespace around it, is a scope
+  without facts in the input of `assume` and in the `scope` of `assumptions` and
+  of `approx`. The first two charge 2 units for it, the price of a name of one
+  byte. The other operations leave `scope` out instead, and `-` there fails with
+  `FaultKind::Syntax`.
 
 `src/command/operands.rs` is the one place of the command entry that reads the
 text of an operand, and it takes the bindings from the checked operand table;
-the user functions of a later change join there. Outside a session, and in one
-without bindings, reading charges and returns what the parser does.
+the user functions of a later change join there. Outside a session reading
+charges and returns what the parser does, and so does reading in a session
+without bindings, but for a scope or a series that is written as a name.
+
+### Session-scoped assumptions
+
+Beside its bindings a session holds one scope of assumptions: facts about
+symbols, such as `x: positive`. A new session has none. The operations that
+compute under a scope use these facts, so a host states them once instead of in
+each request. A fact is about a symbol and not about a binding: a name may have
+a fact and a value at the same time, and neither changes the other or is checked
+against it.
+
+- **Changing them.** Only `assume` changes the assumptions. With the `mode`
+  `merge`, the default, the facts of its input are added to those of the
+  session, and with `replace` they take the place of all of them. No request
+  takes a single fact back: it replaces the assumptions by those that are to
+  stay, and `-` with `replace` leaves none. A request that changes nothing
+  commits all the same and advances the version. `session-clear`,
+  `Session::remove` and `Session::clear` leave the assumptions as they are, and
+  `Session::len` and `Session::is_empty` count bindings only.
+- **Which requests use them.** `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`,
+  `f-series`, `f-subs` and `approx`, the operations that compute under the scope
+  of a role `scope`, as requests of their own and inside `session-set`. In a
+  session they compute under the *effective scope*, the merge of the assumptions
+  of the session with the facts that the request writes. A request that leaves
+  `scope` out writes none, and neither does `-` in `approx`, whose `scope` is
+  required, so both compute under the assumptions of the session alone. A
+  request can add facts for itself and cannot leave out one of the session. Its
+  result is that of a request that writes the effective scope, with the same
+  condition and the same assumptions; `approx` is the one that checks less, as
+  stated below. The operations without a role `scope`, such as `simplify` or
+  `roots`, do not use the assumptions, and `assumptions` with the role `scope`
+  is the exception stated [above](#roles-of-the-implemented-operations): it
+  leaves those of the session out.
+- **When they are merged.** At the start of step 8, after the last operand is
+  read and before the operation builds or computes its value. So a contradiction
+  with the session comes after every error of the reading, those of the operands
+  behind `scope` included, and before every error of the value of `input`. In a
+  session with `x: positive` and with the `scope` `x: negative`, `f-diff` with
+  the `order` `1 +` fails with `FaultKind::Syntax` at the operand of `order`,
+  and `fexpr` of `0^(-1)` with `FaultKind::ContradictoryAssumptions` instead of
+  `FaultKind::DivisionByZero`. A session without assumptions merges nothing,
+  checks nothing and charges nothing for it.
+- **Contradictions.** Facts that leave a symbol no value fail with
+  `FaultKind::ContradictoryAssumptions`. Within one text they are an error of
+  that text and have its span. A text that contradicts the assumptions of the
+  session is right in itself, so that error has no span. Its entry frame has the
+  index of the operand that states the facts: that of the `scope` entry, and 0
+  for `assume`. The limits, cancellation and the deadline end a merge at the
+  same index, or at 0 when the request writes no `scope`. After any failure the
+  assumptions, the bindings, the version and the retained storage are what they
+  were.
+- **What `approx` checks.** `approx` compares the facts of its scope with
+  numbers, so it needs a value for each symbol that it checks a fact of. It
+  checks the facts of the effective scope about
+  - a symbol that the `scope` of the request states a fact about,
+  - a name that a `binding` of the request gives a value, and
+  - a symbol that is free in `input` or in its domain condition once the names
+    that the session binds are replaced,
+
+  and leaves out the other facts of the session, which say nothing about the
+  request and would only ask for values that it does not have. So in a session
+  with `x: negative` and `y: positive`, `approx` of `x` with the `binding`
+  `x = 2` fails with `FaultKind::OutsideDomain`, and `approx` of `sqrt(2)` is
+  what it is without assumptions. In a session that binds `x` to `2`, `approx`
+  of `x` checks no fact about `x`, since the replacement leaves no `x`. The
+  facts only decide whether there is a value: they do not change it, and its
+  line does not show them.
+- **Stored values keep their scope.** A value that `session-set` binds keeps the
+  assumptions that its operation gave it under the effective scope of that
+  request. A later change of the assumptions of the session neither computes the
+  value again nor changes its assumptions, so `session-get` shows it with the
+  facts that it depends on, even after the session has given them up.
 
 ## Unified storage pool and dependency-closure boundary
 
@@ -360,49 +508,61 @@ without bindings, reading charges and returns what the parser does.
   temporaries, and newly admitted values share `max_nodes` and
   `max_storage_bytes` directly through `Context::check_storage`. A binding
   accounts for the cached `Storage` of its value, which has at least 1 node,
-  plus the UTF-8 bytes of its name. Session state counts against every request
-  run through `Session::execute`, and step 9 verifies the post-commit total at
-  `LimitScope::Value` before committing.
-- **How a request holds the bindings.** After step 2b, `Session::execute`
-  reserves the storage of all bindings in the context of the request
-  (`Context::reserve`), as far as the limits have room, so every check of
-  storage in steps 3 to 8 counts them with the new values. Step 9 gives the
-  reservation back and then checks the total after the commit, in which a
-  replaced or removed binding no longer counts, its name included. A session
-  may hold more than the limits of a later request allow. That request then
-  fails at its first check of storage, and `Session::execute` adds what the
-  reservation left out to the amount of the error, so `Required` is the exact
-  sum of the bindings and the new storage; a sum beyond `u64::MAX` is
-  `Bound(u64::MAX)`. No check is added for it.
-- **Clearing.** `session-clear` reserves only the bindings that it keeps, and
-  nothing when these alone exceed the limits; step 9 then reports that. So a
-  session that exceeds the limits of a request can still be cleared by it.
-  The number of removed bindings, which the request returns, counts with what
-  is reserved: when the bindings that stay fit and that number does not fit
-  beside them, the request fails with `ErrorKind::ResourceLimit` at the operand
-  index 0, and the amount is the exact sum. When nothing is reserved, that
-  check counts the number alone, so under a `max_nodes` of 0 the amount is
-  `Required(1)` and leaves out the bindings that stay. `remove` and `clear`
-  check no storage. `session-clear`, with or without `name`, `remove` and
-  `clear` remove bindings only: the planned session-scoped assumptions are not
-  bindings, so they stay and still count against the storage, and the number of
-  removed bindings counts bindings only.
+  plus the UTF-8 bytes of its name. The session-scoped assumptions account for
+  their
+  [own `Storage`](../assumptions/contract.md#storage-cost-and-work-charging),
+  and for nothing at all while they hold no fact, so a session that never uses
+  them has the storage of its bindings. Session state counts against every
+  request run through `Session::execute`, and step 9 verifies the post-commit
+  total at `LimitScope::Value` before committing.
+- **How a request holds the session.** After step 2b, `Session::execute`
+  reserves the storage of all bindings and of the assumptions in the context of
+  the request (`Context::reserve`), as far as the limits have room, so every
+  check of storage in steps 3 to 8 counts them with the new values. Step 9 gives
+  the reservation back and then checks the total after the commit, in which a
+  replaced or removed binding no longer counts, its name included, nor do
+  replaced assumptions. A session may hold more than the limits of a later
+  request allow. That request then fails at its first check of storage, and
+  `Session::execute` adds what the reservation left out to the amount of the
+  error, so `Required` is the exact sum of what the session holds and the new
+  storage; a sum beyond `u64::MAX` is `Bound(u64::MAX)`. No check is added for
+  it.
+- **Changing the assumptions.** `assume` holds the old and the new assumptions
+  at the same time until its commit, as `session-set` holds the old value of a
+  name that it binds again. In a full session a request that replaces the
+  assumptions by fewer facts can therefore end with `ErrorKind::ResourceLimit`,
+  at the operand index 0. The check of step 9 counts no more than the checks
+  before it, so `assume` never fails there for its storage.
+- **Clearing.** `session-clear` reserves only what stays, the bindings that it
+  keeps and the assumptions, and nothing when these alone exceed the limits;
+  step 9 then reports that. So a session whose bindings exceed the limits of a
+  request can still be cleared by it. The number of removed bindings, which the
+  request returns, counts with what is reserved: when what stays fits and that
+  number does not fit beside it, the request fails with
+  `ErrorKind::ResourceLimit` at the operand index 0, and the amount is the exact
+  sum. When nothing is reserved, that check counts the number alone, so under a
+  `max_nodes` of 0 the amount is `Required(1)` and leaves out what stays.
+  `remove` and `clear` check no storage. `session-clear`, with or without
+  `name`, `remove` and `clear` remove bindings only: the session-scoped
+  assumptions are not bindings, so they stay and still count against the
+  storage, and the number of removed bindings counts bindings only.
 - **Binding a value and reading it back.** A term and a list are
-  reference-counted, so the answer of a request and the binding share them. No
-  operation that `session-set` runs returns a list yet. The payload of every
-  other kind is copied once when `session-set` binds it and once when
-  `session-get` reads it back. So as long as the caller keeps the outcome of
-  such a `session-set`, the answer in it and the copy of the session are both
-  in memory, and the storage pool counts only the copy. The storage of the
-  value is checked and its nodes and bytes are charged before each copy, so
-  when a limit, cancellation or the deadline stops the charge nothing is
-  copied, the bindings, the version and the retained storage stay as they were,
-  and no part of a line is written. The copy of `session-get` is charged once:
-  it is the one of the row "Reading a value back" under
-  [Complexity](#complexity). `session-get` counts its copy with the
-  bindings of the session, as every value of a request. `Session::get` returns
-  the stored value itself, which is shared, and checks its storage alone, so it
-  can read a value that `session-get` cannot under the same limits.
+  reference-counted, so the answer of a request and the binding share them. The
+  payload of every other kind is copied once when `session-set` binds it and
+  once when `session-get` reads it back. So as long as the caller keeps the
+  outcome of such a `session-set`, the answer in it and the copy of the session
+  are both in memory, and the storage pool counts only the copy. The storage of
+  the value is checked and its nodes and bytes are charged before each copy, so
+  when a limit, cancellation or the deadline stops the charge nothing is copied,
+  the bindings, the version and the retained storage stay as they were, and no
+  part of a line is written. The copy of `session-get` is charged once: it is
+  the one of the row "Reading a value back" under [Complexity](#complexity).
+  `session-get` counts its copy with the bindings of the session, as every value
+  of a request. `Session::get` returns the stored value itself, which is shared,
+  and checks its storage alone, so it can read a value that `session-get` cannot
+  under the same limits. A scope is copied in the same way when its name stands
+  for an operand, when `assumptions` returns the assumptions of the session, and
+  when `assume` keeps one copy for the session and gives one in its answer.
 - **The list of names.** `session-vars` counts its list with the bindings of
   the session: one node and eight bytes for the list, and for each name one
   node, eight bytes and the bytes of the name. The storage of the whole list is
@@ -421,14 +581,16 @@ without bindings, reading charges and returns what the parser does.
 ### Complexity
 
 $n$ is the number of bindings, $m$ the bytes of a name and $t$ the size of an
-operand. A comparison of two names reads at most $m + 1$ bytes.
+operand. A comparison of two names reads at most $m + 1$ bytes. The copy of a
+scope charges its nodes and bytes, and a merge of two scopes one unit and one
+for each distinct symbol of the two.
 
 | Step | Work | Depends on $n$ |
 | --- | --- | --- |
 | `new`, `version`, `len`, `is_empty` | constant, uncharged | no |
 | Step 2b, the version of a typed method | one unit | no |
-| Holding the bindings, the checks of step 9 | constant for the total, which is kept with the bindings, and one lookup; uncharged | one lookup |
-| Finding a name (`get`, `session-get`, each distinct free symbol of an operand) | $m + 1$ units | $O(\log n)$ comparisons |
+| Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, and for `assume` the symbols of both scopes; uncharged | one lookup |
+| Finding a name (`get`, `session-get`, each distinct free symbol of an operand, a scope or a series written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
 | Replacing the names of an operand | the walk of its $t$ nodes, then `substitute_term` | only through the lookups |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
@@ -436,6 +598,10 @@ operand. A comparison of two names reads at most $m + 1$ bytes.
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
+| The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also @@WORK-APPROX@@ | no |
+| `assume` | reading the input and the bytes of `mode` with one unit, one merge unless the session has no assumptions or `mode` is `replace`, and one copy of the new scope | no |
+| `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and @@WORK-ASSUMPTIONS@@ | no |
+| `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, and @@WORK-COEFF@@ | $O(\log n)$ comparisons |
 
 A read looks at no binding that it does not name and checks none of them again:
 a value that was admitted under the limits of one request stays bound under the
@@ -450,8 +616,13 @@ a payload, `tests/session.rs` the requests that a session runs one after another
 through the public interface, `operands_are_read_in_one_place` and
 `a_second_place_that_reads_operands_is_found` in `src/command/tests.rs` the
 check that every operand is read in one place, and `checks/allocation/` the
-check that a session leaves no memory behind. The test suites of the component
-must cover, with the operations and value kinds that are still planned:
+check that a session leaves no memory behind. In `tests/command.rs`,
+@@TEST-E12@@ runs every operation without a session in a session without
+bindings and assumptions, which gives the result of the stateless entry for one
+unit more, and in `tests/session.rs` @@TEST-T01@@ compares random requests about
+the assumptions with an independent model and @@TEST-N01@@ the forms of release
+0.2 with their recorded lines and work. The test suites of the component must
+cover, with the user functions that are still planned:
 
 1. **Versioning and `StaleEnvironment`.** `Session::new()` starts at version
    `0`; every mutating commit advances version by 1 and sets
@@ -462,25 +633,49 @@ must cover, with the operations and value kinds that are still planned:
    session state unchanged; cancellation and `max_work = 0` at step 2b fail
    before `StaleEnvironment`.
 2. **Step 9 pre-commit ordering and rollback.** At `version == u64::MAX`,
-   mutating requests and `remove`/`clear` fail with `FaultKind::Internal`
-   before storage checks and leave the session unchanged; post-commit
-   `max_nodes` and `max_storage_bytes` excess fails at scope `Value` with
-   atomic rollback (including exact replacement-credit accounting);
-   `Settled::State` and step 8 `Err(_)` outcomes never commit.
+   mutating requests and `remove`/`clear` fail with `FaultKind::Internal` before
+   storage checks and leave the session unchanged; post-commit `max_nodes` and
+   `max_storage_bytes` excess fails at scope `Value` with atomic rollback
+   (including exact replacement-credit accounting); `Settled::State` and step 8
+   `Err(_)` outcomes never commit. A failure of `assume` at any charge and at
+   any limit leaves the assumptions, the bindings, the version and the retained
+   storage as they were.
 3. **Commit-before-`serialize` and `committed` lines.** 9-field `committed`
    lines for `term` and 8-field `answer` kinds, 10-field `committed` lines for
    `real-ball` and `complex-ball`, and verification that a `serialize` failure
    under tight `max_output_bytes` does not roll back a completed commit.
 4. **Stateless rejection and session-scoped assumptions.** Calling each of the
    nine session-only operations through stateless `execute` fails at step 2
-   before any charge with `FaultKind::Unsupported` and a fixed message that
-   does not name the operation; merging session assumptions with request
-   `scope` operands detects contradictions and preserves rollback on failure.
+   before any charge with `FaultKind::Unsupported` and a fixed message that does
+   not name the operation; merging session assumptions with request `scope`
+   operands detects contradictions and preserves rollback on failure. `assume`
+   adds, replaces and removes facts and commits when nothing changes; the
+   removal of bindings leaves the assumptions; each of the operations with a
+   role `scope` gives the same result for the assumptions of the session as for
+   the same facts written in the request; a contradiction with the session comes
+   after the errors of the operands and before those of the value of `input`;
+   `approx` checks the facts about the symbols that
+   [the section above](#session-scoped-assumptions) lists and no others; a
+   stored value keeps its scope; assumptions without a fact count no storage,
+   and a session without assumptions changes neither the result nor the work of
+   an operation that computes under a scope.
 5. **Determinism and `Context` hygiene.** Identical sequences under identical
    limits yield identical work and `serialize` bytes across runs; `list_names`
    and `session-vars` return strict UTF-8 ascending order; repository `guard`
    confirms zero `Context` creation inside library code and zero signal crates
    in the library non-test dependency closure.
+6. **Names for whole operands.** Each operand of the table under
+   [bound names in operands](#bound-names-in-operands) reads the stored value of
+   the right kind, fails with `FaultKind::UnknownSymbol` for a name without a
+   binding and with `FaultKind::Unsupported` for a value of another kind, both
+   at its operand index and without a span, and is read by the parser outside a
+   session with the same result and work as before; the coefficients of
+   `series-coeff` include a negative power, a missing term, a power at the order
+   and a series that is not evaluated.
+7. **What `session-set` runs.** `session-vars`, `assumptions` and `series-coeff`
+   are run and their values stored, also through `Session::define`; every
+   session-only operation that commits, and `session-get`, fails at the operand
+   of `operation`.
 
 ## Extractability
 
@@ -493,9 +688,8 @@ of.
 
 ## Current deviations
 
-- Session-scoped assumptions and the session operations `assume`,
-  `assumptions`, `fn`, `call` and `series-coeff` have no implementation yet, as
-  the Status says; they are planned for release 0.3.
+- The session operations `fn` and `call` have no implementation yet, as the
+  Status says; they are planned for release 0.3.
 - The [repository guard](../../../CONTRIBUTING.md#guard) scans only the code of
   the package, for disallowed interfaces and for `std` paths that are not
   permitted, and checks the dependencies by the names of their packages. Of
