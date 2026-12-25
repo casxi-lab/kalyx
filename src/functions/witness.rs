@@ -8,9 +8,10 @@ use std::cmp::Ordering;
 
 use crate::number::Rational;
 use crate::term::{CallClass, CondShape, Relation, Term, TermKind};
-use crate::{Context, Error, FaultKind, LimitField, Result};
+use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result};
 
 use super::domain;
+use super::substitute::substitute_operand;
 
 /// One rewriting region (the root term or one branch of a `piecewise`).
 struct Region {
@@ -127,11 +128,47 @@ pub(crate) fn strict_negative_bases(roots: &[Term], context: &mut Context) -> Re
 }
 
 /// The bases of all negative powers in `term`, also of those in a branch or in a
-/// condition: 0 times `term` keeps them, and has a value only where none is 0.
+/// condition: a product of 0 and `term` has a value only where none is 0. Those in the
+/// first operand of a `substitute` have its values for the symbols that it binds.
 pub(crate) fn pole_bases(term: &Term, context: &mut Context) -> Result<Vec<Term>> {
-    let zero = Term::number(Rational::from(0_i64), context)?;
-    let product = Term::product(&[zero, term.clone()], context)?;
-    strict_negative_bases(&[product], context)
+    let mut found = Vec::new();
+    // Each call with the bindings and the position of the one around it, 0 for none.
+    let mut calls = vec![(Vec::new(), 0)];
+    let mut stack = vec![(term, 0)];
+    while let Some((term, call)) = stack.pop() {
+        context.charge(1)?;
+        if !term.has_negative_power() {
+            continue;
+        }
+        if let Some((base, ..=-1)) = term.as_power() {
+            let (mut base, mut call) = (base.clone(), call);
+            while call > 0 {
+                let (pairs, around) = &calls[call];
+                base = match substitute_operand(&base, pairs, true, context) {
+                    Err(error) if matches!(error.kind(), ErrorKind::Fault(_)) => {
+                        Term::number(Rational::from(0_i64), context)?
+                    }
+                    result => result?,
+                };
+                call = *around;
+            }
+            found.push(base);
+        }
+        let mut operands = term.children();
+        if let (Some(count), Some((target, values))) =
+            (term.substitute_binding_count(), operands.split_first())
+        {
+            let pairs = (0..count).filter_map(|index| term.substitute_binding(index));
+            let pairs = pairs.map(|(name, value)| (String::from(name), value.clone()));
+            stack.push((target, calls.len()));
+            calls.push((pairs.collect(), call));
+            operands = values;
+        }
+        stack.extend(operands.iter().map(|operand| (operand, call)));
+    }
+    let is_pole = |base: &Term| base.as_number().is_none_or(Rational::is_zero);
+    found.retain(|base| is_pole(base) && base.kind() != TermKind::Constant);
+    sort_and_dedup_terms(&found, context)
 }
 
 /// Pushes value operands of an unconditionally strict condition atom onto

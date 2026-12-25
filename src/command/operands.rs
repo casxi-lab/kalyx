@@ -498,43 +498,57 @@ impl<'a> Names<'a> {
     /// its poles, is then left in what `text` builds only where a product or a power
     /// that dropped the form kept a pole with it. `back` has its value for there, and
     /// then the names for the others.
+    ///
+    /// Beside a form a value that has a `substitute` enters only then, wherever its
+    /// name is, since what drops such a call keeps the poles with the symbols that it
+    /// binds. A text without a form has the values from the start, as if written.
     fn set_apart(&mut self, text: &str, context: &mut Context) -> Result<()> {
-        let inner = self.forms.values().flatten().map(|name| name.1);
-        let inner: BTreeSet<usize> = inner.collect();
-        if inner.is_empty() {
+        if self.forms.is_empty() {
             return Ok(());
         }
+        let mut held = BTreeSet::new();
+        for (position, (_, value)) in self.values.iter().enumerate() {
+            if let Ok(value) = value
+                && has_substitute(&value.term, context)?
+            {
+                held.insert(position);
+            }
+        }
+        let inner = self.forms.values().flatten().map(|name| name.1);
+        let named = &inner.collect() | &held;
         let symbols = self.symbols(context)?;
         let mut used = &words(text) | &symbols;
         let mut others = BTreeMap::new();
-        for position in &inner {
+        for position in &named {
             let name = &self.values[*position].0;
             if symbols.contains(name) {
                 let other = fresh_symbol(name, &mut used);
                 others.insert(name.clone(), Term::symbol(&other, context)?);
-                self.back[1].insert(other, Term::symbol(name, context)?);
+                self.back[4].insert(other, Term::symbol(name, context)?);
             }
         }
         for (position, (name, value)) in self.values.iter_mut().enumerate() {
             let Ok(value) = value else { continue };
-            // A `derivative` in the value keeps the name as its variable, and what drops
-            // it keeps a pole with that name; the pole with the symbol stands beside.
-            let poles = Term::product(&pole_bases(&value.term, context)?, context)?;
-            let poles = poles.power(-1, context)?.power(0, context)?;
             let condition = value.stored.as_mut().map(|stored| &mut stored.0);
             for term in condition.into_iter().chain([&mut value.term]) {
                 *term = replaced(term, &others, context)?;
             }
-            let poles = replaced(&poles, &others, context)?;
-            value.term = Term::product(&[value.term.clone(), poles], context)?;
-            if inner.contains(&position) {
-                self.back[0].insert(name.clone(), value.term.clone());
+            if named.contains(&position) {
+                let mut alone = Term::symbol(name, context)?;
+                let held = held.contains(&position);
+                let at = if held { 2 } else { 0 };
+                self.back[at + 1].insert(name.clone(), value.term.clone());
                 let poles = pole_bases(&value.term, context)?;
-                if !poles.is_empty() {
-                    let mark = fresh_symbol(name, &mut used);
-                    self.back[0].insert(mark.clone(), Term::product(&poles, context)?);
-                    self.poles.insert(position, (mark, poles));
+                if held || !poles.is_empty() {
+                    let mut mark = fresh_symbol(name, &mut used);
+                    while !used.insert(format!("{mark}_")) {
+                        mark = fresh_symbol(name, &mut used);
+                    }
+                    self.back[at + 1].insert(mark.clone(), Term::product(&poles, context)?);
+                    alone = beside(&alone, &mark, context)?;
+                    self.back[at].insert(mark.clone(), Term::symbol(&mark, context)?);
                 }
+                self.named.insert(position, (alone, poles));
             }
         }
         Ok(())
@@ -545,9 +559,9 @@ impl<'a> Names<'a> {
     ///
     /// The names in the first operand of a form are symbols, which their values
     /// replace once it is built, so that no symbol of a value is captured. The poles
-    /// of a value stand beside its name as a power $(m^{-1})^0$ of a symbol $m$ that
-    /// neither `text` nor a value has, so that they stay where the name cancels, as
-    /// those of a written value do.
+    /// of a value stand in a call around its name, as those of a symbol that neither
+    /// `text` nor a value has, so that they stay where the name cancels, as those of
+    /// a written value do, and only there.
     fn build(&mut self, text: &str, mut tree: SyntaxTree, context: &mut Context) -> Result<Term> {
         self.set_apart(text, context)?;
         // The forms move behind the root, and a node for the built one stays.
@@ -560,38 +574,43 @@ impl<'a> Names<'a> {
         let mut terms = SyntaxTerms::new(tree);
         for (&node, &position) in &self.nodes {
             let value = self.values[position].1.clone();
-            terms.place(node, value.map(|value| value.term))?;
+            let held = self.held(position).cloned();
+            terms.place(node, value.map(|value| held.unwrap_or(value.term)))?;
         }
         for &(node, position) in self.forms.values().flatten() {
-            let mut named = Term::symbol(&self.values[position].0, context)?;
-            if let Some((mark, _)) = self.poles.get(&position) {
-                let one = Term::symbol(mark, context)?.power(-1, context)?;
-                named = Term::product(&[named, one.power(0, context)?], context)?;
-            }
-            terms.place(node, Ok(named))?;
+            terms.place(node, Ok(self.named[&position].0.clone()))?;
         }
-        let [values, others] = &self.back;
         for (moved, &form) in (count..).zip(self.forms.keys()) {
-            let term = terms.term(text, moved, context);
-            let term = term.and_then(|term| replaced(&term, values, context));
+            let mut term = terms.term(text, moved, context);
+            for values in &self.back[..2] {
+                term = term.and_then(|term| replaced(&term, values, context));
+            }
             terms.place(form, fault_apart(term)?)?;
         }
-        let term = terms.term(text, count.saturating_sub(1), context)?;
-        let term = replaced(&replaced(&term, values, context)?, others, context)?;
+        let mut term = terms.term(text, count.saturating_sub(1), context)?;
+        for back in &self.back {
+            term = replaced(&term, back, context)?;
+        }
         context.check_storage(term.storage(), LimitScope::Value)?;
         Ok(term)
     }
 
-    /// The symbols of these values.
+    /// The symbols of these values, also those that a call in one binds.
     fn symbols(&self, context: &mut Context) -> Result<BTreeSet<String>> {
         let mut symbols = BTreeSet::new();
+        let mut terms = Vec::new();
         for value in self.values.iter().filter_map(|value| value.1.as_ref().ok()) {
-            symbols.extend(value.term.free_symbols(context)?);
+            terms.push(&value.term);
             if let Some((condition, assumptions)) = &value.stored {
-                symbols.extend(condition.free_symbols(context)?);
+                terms.push(condition);
                 let entries = assumptions.entries();
                 symbols.extend(entries.map(|(symbol, _)| String::from(symbol)));
             }
+        }
+        while let Some(term) = terms.pop() {
+            context.charge(1)?;
+            symbols.extend(term.as_symbol().map(String::from));
+            terms.extend(term.children());
         }
         Ok(symbols)
     }
@@ -644,6 +663,31 @@ fn replaced(term: &Term, pairs: &BTreeMap<String, Term>, context: &mut Context) 
         return Ok(term.clone());
     }
     substitute_operand(term, &pairs, true, context)
+}
+
+/// The value `term` in a call that keeps a pole at 0 of the symbol `mark` where the
+/// value cancels.
+fn beside(term: &Term, mark: &str, context: &mut Context) -> Result<Term> {
+    let pole = Term::symbol(mark, context)?.power(-1, context)?;
+    let bound = format!("{mark}_");
+    let value = Term::symbol(&bound, context)?;
+    let value = Term::product(&[value, pole.power(0, context)?], context)?;
+    Term::substitute(&value, &[(&bound, term.clone())], context)
+}
+
+/// Whether a `substitute` in `term` has a pole.
+fn has_substitute(term: &Term, context: &mut Context) -> Result<bool> {
+    let mut terms = vec![term];
+    while let Some(term) = terms.pop() {
+        if term.has_negative_power() {
+            context.charge(1)?;
+            if term.as_substitute_target().is_some() {
+                return Ok(true);
+            }
+            terms.extend(term.children());
+        }
+    }
+    Ok(false)
 }
 
 /// The words of `text`, among which are all its names.

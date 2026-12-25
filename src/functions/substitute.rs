@@ -100,7 +100,7 @@ enum SubstStep<'a> {
         opaque: bool,
     },
     FinishDerivative {
-        variable: &'a str,
+        variable: String,
         in_defined: bool,
     },
     FinishSubstitute {
@@ -500,7 +500,7 @@ fn run_step<'a>(
         SubstStep::FinishDerivative {
             variable,
             in_defined,
-        } => finish_derivative(variable, in_defined, mode, results, context),
+        } => finish_derivative(&variable, in_defined, mode, results, context),
         SubstStep::FinishSubstitute {
             inner_names,
             in_defined,
@@ -719,15 +719,18 @@ fn visit_call<'a>(
                 });
                 return Ok(());
             }
+            let (SubstMode::TermOnly { in_form } | SubstMode::Function { in_form, .. }) = mode;
             if let Some((expr, variable, order)) = node.as_derivative() {
                 let active = active_bindings(binding_stack)?.clone();
                 let Some(inner_bindings) =
-                    classify_derivative_bindings(expr, variable, &active, context)?
+                    classify_derivative_bindings(expr, variable, &active, in_form, context)?
                 else {
                     return wrap_formal_node(node, &active, in_defined, mode, results, context);
                 };
+                let at = inner_bindings.get(variable);
+                let at = at.and_then(|at| at.term.as_symbol());
                 work.push(SubstStep::FinishDerivative {
-                    variable,
+                    variable: String::from(at.unwrap_or(variable)),
                     in_defined,
                 });
                 // Visit `order` under the outer bindings, and `expr` under the
@@ -761,6 +764,20 @@ fn visit_call<'a>(
                     rhs_terms.push(val);
                 }
                 let active = active_bindings(binding_stack)?.clone();
+                // A call that binds `m_` beside the pole of `m` is only its value once
+                // `m` stands for itself.
+                if let ([name], [value]) = (&inner_names[..], &rhs_terms[..])
+                    && let Some(mark) = name.strip_suffix('_')
+                    && in_form
+                    && active.get(mark).and_then(|at| at.term.as_symbol()) == Some(mark)
+                {
+                    work.push(SubstStep::Visit {
+                        node: value,
+                        opaque,
+                        in_defined,
+                    });
+                    return Ok(());
+                }
                 let Some(inner_bindings) =
                     classify_substitute_bindings(target, &inner_bound_set, &active, context)?
                 else {
@@ -806,23 +823,30 @@ fn classify_derivative_bindings(
     expr: &Term,
     variable: &str,
     active: &BindingMap,
+    in_form: bool,
     context: &mut Context,
 ) -> Result<Option<BindingMap>> {
     if active.is_empty() {
         return Ok(Some(BTreeMap::new()));
     }
     let free_expr: BTreeSet<String> = expr.free_symbols(context)?.into_iter().collect();
+    // At the symbol that stands for its variable in a form, the call is the one in
+    // that symbol.
+    let bare = |symbol: &str| symbol.trim_end_matches('_') == variable.trim_end_matches('_');
+    let at = active.get(variable).and_then(|at| at.term.as_symbol());
+    let at = at.filter(|at| in_form && bare(at));
+    let at = at.filter(|at| !free_expr.contains(*at) && free_expr.contains(variable));
     let mut inner = BTreeMap::new();
     for (key, entry) in active {
         context.charge(SUBS_CHARGE)?;
         if !free_expr.contains(key) {
             continue;
         }
-        if key == variable {
+        if key == variable && at.is_none() {
             return Ok(None);
         }
         let free_rhs: BTreeSet<String> = entry.term.free_symbols(context)?.into_iter().collect();
-        if free_rhs.contains(variable) {
+        if key != variable && free_rhs.contains(at.unwrap_or(variable)) {
             return Ok(None);
         }
         inner.insert(key.clone(), entry.clone());
@@ -1204,9 +1228,12 @@ fn piecewise_after_cond<'a>(
             "missing piecewise condition on substitution stack",
         ));
     };
-    // Without a column for its condition, a condition that has no value stays as it is.
-    let in_form = matches!(mode, SubstMode::Function { in_form: true, .. });
-    let decides = !in_form || !opaque || cond_res.term.free_symbols(context)?.is_empty();
+    // Without a column for its condition, a condition that can lack a value stays as it is.
+    let has_column = !opaque || !matches!(mode, SubstMode::Function { in_form: true, .. });
+    let cond = &cond_res.term;
+    let decides = has_column
+        || cond.free_symbols(context)?.is_empty()
+            && refine::erased_term_domain(std::slice::from_ref(cond), context)?.is_empty();
     if decides && let SubstMode::Function { target_scope, .. } = mode {
         cond_res.term = refine::simplify_condition_only(&cond_res.term, target_scope, context)?;
     }

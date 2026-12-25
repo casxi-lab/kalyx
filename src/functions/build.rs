@@ -5,6 +5,7 @@
 //! and charge every visited node. Assumptions are merged here, never consulted.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use crate::assumptions::Assumptions;
 use crate::number::Rational;
@@ -117,12 +118,25 @@ pub(crate) struct Names<'a> {
     /// The assumptions of the names that the building of a function value came to,
     /// in the order of the names.
     pub(crate) reached: Vec<&'a Assumptions>,
-    /// The bases of the poles of each value whose name is in a form, if it has any,
-    /// by the position of the name, with a symbol for their product.
-    pub(crate) poles: BTreeMap<usize, (String, Vec<Term>)>,
+    /// By the position of each name that is a symbol until its value enters, what
+    /// stands for it, and the bases of the poles of the value.
+    pub(crate) named: BTreeMap<usize, (Term, Vec<Term>)>,
     /// What replaces the symbols that are left once the whole text is built, one
-    /// after the other.
-    pub(crate) back: [BTreeMap<String, Term>; 2],
+    /// after the other. The first two are for the names in a form: the symbols for
+    /// their poles by themselves, which ends the calls around these names, then the
+    /// values and the poles. The next two are the same for the names that are symbols
+    /// everywhere, and the last gives the symbols of the values their names again.
+    pub(crate) back: [BTreeMap<String, Term>; 5],
+}
+
+impl Names<'_> {
+    /// What stands for the name at `position` until all the rest is built, if its
+    /// value does not enter before.
+    pub(crate) fn held(&self, position: usize) -> Option<&Term> {
+        let name = &self.values[position].0;
+        self.back[3].get(name)?;
+        self.named.get(&position).map(|named| &named.0)
+    }
 }
 
 /// Those of `pairs` whose name is a symbol of one of `terms`.
@@ -202,6 +216,10 @@ enum SyntaxStep {
 /// Builds a [`FunctionValue`] from the postorder syntax tree `tree` of `source`,
 /// in which `names` stand for their values. The assumptions of those that the
 /// building comes to are merged with `assumptions`.
+///
+/// Where no name that is a symbol everywhere leaves a pole, the whole is built once
+/// more with their values from the start, since the conditions of a value that
+/// enters late are much longer.
 pub(crate) fn build_from_syntax(
     source: &str,
     tree: SyntaxTree,
@@ -255,8 +273,18 @@ pub(crate) fn build_from_syntax(
         whole,
     )?;
     let mut built = unscoped(clean_term, final_cond);
-    for back in &names.back {
-        let back = pairs_in(back, &[&built.term, &built.condition], context)?;
+    for index in 0..names.back.len() {
+        let parts = [&built.term, &built.condition];
+        let held = index == 3 && !names.back[3].is_empty();
+        if held && pairs_in(&names.back[2], &parts, context)?.is_empty() {
+            for from in [2, 3] {
+                let mut values = mem::take(&mut names.back[from]);
+                names.back[from - 2].append(&mut values);
+            }
+            let tree = crate::syntax::read_tree(source, context)?;
+            return build_from_syntax(source, tree, names, assumptions, context);
+        }
+        let back = pairs_in(&names.back[index], &parts, context)?;
         if !back.is_empty() {
             let truth = Term::truth(true, context)?;
             let back = back.into_iter();
@@ -312,7 +340,7 @@ fn run_named_step(
         context.charge_at(BUILD_CHARGE, range.span())?;
         let value = names.values[*position].1.as_ref();
         let value = value.map_err(Error::clone)?;
-        if let Some((condition, _)) = &value.stored {
+        let mut built = if let Some((condition, _)) = &value.stored {
             *latest = Some(range.start);
             BuiltValue {
                 term: value.term.clone(),
@@ -321,7 +349,11 @@ fn run_named_step(
             }
         } else {
             term_value(&value.term, opaque, in_defined, context)?
+        };
+        if let Some(held) = names.held(*position) {
+            built.term = held.clone();
         }
+        built
     } else if !inner.is_empty() {
         *latest = Some(range.start);
         let node = take_node(nodes, index, range)?;
@@ -366,7 +398,7 @@ fn finish_form(
     context: &mut Context,
 ) -> Result<BuiltValue> {
     let mut built = finish_syntax_node(source, node, in_defined, vals, context)?;
-    let mut bindings = Vec::new();
+    let (mut bindings, mut held) = (Vec::new(), vec![built.condition]);
     for position in inner {
         let (name, value) = &names.values[position];
         let value = value.clone()?;
@@ -374,13 +406,16 @@ fn finish_form(
             Some((condition, _)) => unscoped(value.term, condition),
             None => unscoped_value(&value.term, context)?,
         };
-        let poles = names.poles.get(&position).map_or(&[][..], |poles| &poles.1);
-        let mut conditions = domain::nonzero_conditions(poles, context)?;
+        let mut conditions = domain::nonzero_conditions(&names.named[&position].1, context)?;
         conditions.push(value.condition);
         value.condition = domain::conjoin(&conditions, context)?;
-        bindings.push((name.clone(), value));
+        if names.held(position).is_some() {
+            held.push(value.condition);
+        } else {
+            bindings.push((name.clone(), value));
+        }
     }
-    let form = unscoped(built.term, built.condition);
+    let form = unscoped(built.term, domain::conjoin(&held, context)?);
     (built.term, built.condition, _) =
         substitute_parts(&form, &bindings, Some(in_defined), context)?;
     Ok(built)
