@@ -391,48 +391,61 @@ of the session.
   another kind enters as the text that writes it, with its poles in its negative
   powers, and the rules of
   [these poles](../terms/contract.md#negative-exponents-and-witnesses) hold as
-  for a written text. They are weaker around a `piecewise`: a pole in a branch
-  can count for the whole expression, and one beside the `piecewise` can get
-  lost when a branch holds it too. So the two kinds can differ there. With `f`
-  as above and `g` bound to the function value of `x + 1 + 0/(x - 1)`, `f-subs`
-  of `0*piecewise(x > 0, 0, g)` at `x = 1` is `0`, and with `f` in the place of
-  `g` it fails with `FaultKind::OutsideDomain`, as the text written out does. A
-  condition that does not hold fails with `FaultKind::OutsideDomain`, also where
-  the text written out fails with `FaultKind::DivisionByZero`.
+  for a written text, as they do for the poles that the term of a
+  `function-value` still has. They are weaker around a `piecewise`: a pole in a
+  branch can count for the whole expression, and one beside the `piecewise` can
+  get lost when a branch holds it too. So the two kinds can differ there. With
+  `f` as above and `g` bound to the function value of `x + 1 + 0/(x - 1)`,
+  `f-subs` of `0*piecewise(x > 0, 0, g)` at `x = 1` is `0`, and with `f` in the
+  place of `g` it fails with `FaultKind::OutsideDomain`, as the text written out
+  does. A condition that does not hold fails with `FaultKind::OutsideDomain`,
+  also where the text written out fails with `FaultKind::DivisionByZero`.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds
   and its term is defined. For `k` bound to the function value of `0*log(x)`,
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where
   `x` is not 0, while `defined(0*log(x))` is true everywhere. In a larger
   operand of `defined` the condition of a stored function value counts in the
-  same way, in the branch of its name. A function that is written beside it, or
-  that the term of another value has, counts only while the term still has it:
-  for this `k`, `defined(0*log(y) + k)` is true where `x` is not 0, whatever `y`
-  is.
+  same way, in the branch of its name. A function that is written beside it,
+  also in the condition of a `piecewise`, or that the term of another value has,
+  counts only while the term still has it: for this `k`, `defined(0*log(y) + k)`
+  is true where `x` is not 0, whatever `y` is.
 - **Exponents.** A name in an exponent, in an order or in the index of a `root`
   or a `croot` stands for its value when that is a number: after `k` is bound to
   `2`, `x^k` is `x^2`. The first operand of `derivative` and `substitute` is the
   exception, since it is built before the values enter: `derivative(x^k, x, 1)`
-  fails with `FaultKind::NonIntegerExponent`, and a name as the index of a root
-  there with `FaultKind::OutsideDomain`.
+  fails with `FaultKind::NonIntegerExponent`, and a name as an order or as the
+  index of a root there with `FaultKind::OutsideDomain`.
 - **`derivative` and `substitute`.** The first operand of these two is built
   with its names, and the values enter the result, so neither captures a symbol
-  of a stored value.
+  of a stored value. Where a value leaves a part of the result without a value,
+  the whole request fails, also when that part is in a `defined`: after `n` is
+  bound to `0`, `approx` of
+  `derivative(piecewise(defined(piecewise(t != 2, 1/n, 5)), 3, 4), v, 0)` fails
+  with `FaultKind::OutsideDomain`, whatever `t` is.
   - In a function expression they enter as in
     [`f-subs`](../functions/contract.md#fex-r13), which keeps the condition of
     every value. The condition of a name in that operand is one of the whole
-    call, together with the poles of its value: in whatever branch the name is
-    written, also in a `defined`, and also where it cancels or is absorbed. The
+    call, together with the poles of its value: in whatever branch that is built
+    the name is written, also in a `defined`, also where it cancels or is
+    absorbed, and also where a branch of the value itself avoids the pole. The
     call can therefore fail with `FaultKind::OutsideDomain` at a point where the
-    written text has a value: after `k` is bound to the function value of
-    `x + 0/(x + 1)`, `approx` of `derivative(piecewise(x > 0, k, 1), y, 0)`
-    fails at `x = -1`. It fails so, and not with `FaultKind::DivisionByZero`,
-    also where a value puts a pole there.
+    written text has a value, and a `defined` around the call is false there:
+    after `k` is bound to the function value of `x + 0/(x + 1)`, `approx` of
+    `derivative(piecewise(x > 0, k, 1), y, 0)` fails at `x = -1`. It fails so,
+    and not with `FaultKind::DivisionByZero`, also where a value puts a pole
+    there. A branch that the values do not select is no part of the result, and
+    what it has beside the names is no error: with `n` as above and `j` bound to
+    `-1`, `fexpr` of `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is `1`, while
+    the written text fails.
   - In every other operand the poles of a value stay at the places of its name,
-    as in the written text, also where the name cancels. A symbol of its own
-    brings them there, the name with one `_` or more after it. The result shows
-    it where the call captures a symbol of the value: after `y` is bound to
-    `1/(x - 1)`, `simplify` of `derivative(0*y, x, 1)` is
-    `substitute(derivative(0*y_^(-1), x, 1), y_ = -1 + x)`.
+    as in the written text, also where the name cancels. A symbol that neither
+    the text nor a value has brings them there, the name with one `_` or more
+    after it, which is the same in the whole operand. The result shows it where
+    the call captures a symbol of the value: after `y` is bound to `1/(x - 1)`,
+    `simplify` of `derivative(0*y, x, 1)` is
+    `substitute(derivative(0*y_^(-1), x, 1), y_ = -1 + x)`. A function of a name
+    that cancels before the values enter leaves no error: with `n` as above,
+    `eval` of `derivative(0*log(n), v, 0)` is `0`, while the written text fails.
 
 These kinds can stand in an expression:
 
@@ -771,7 +784,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; for each outermost `derivative` or `substitute` with such a name in its first operand also, for each of these names, the product of its value and 0 and a walk of it for the poles, and one substitution, in a function expression one in the term and one in the condition, which is simplified; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; when the first operand of a `derivative` or a `substitute` has such a name also a walk of the values of all names for their symbols, one substitution in each value that has the symbol of a name there, for each name there the product of its value and 0 and a walk of it for the poles, for each outermost of these calls one substitution, in a function expression one in the term and one in the condition, which is simplified, and a walk of what is built, with at most two more substitutions where a name there is left in it; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |

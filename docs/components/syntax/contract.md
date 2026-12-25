@@ -301,7 +301,7 @@ A caller inside the crate can read an input, and then have a term of its own
 used where the input has a name or another part. `read_tree` and
 `read_condition_tree`, crate-internal, read an `input` and a `condition_input`
 into their syntax tree and build nothing. `SyntaxTerms`, which holds such a tree
-and builds the term of a node by its index, has three methods for this:
+and builds the term of a node by its index, has two methods for this:
 
 - `place(index, value)` puts `value`, a term or an error, in the place of the
   node, which may be of any kind. When the building reaches the node, it charges
@@ -313,8 +313,6 @@ and builds the term of a node by its index, has three methods for this:
   The method fails with `Fault(Internal)`, without a span, when the tree has no
   such node, or when the node is built or has a term or an error in its place
   already.
-- `node(index)` gives the node while it is in the tree, so that a caller can build
-  its operands one by one.
 - `is_built(index)` tells whether the node has left the tree, whatever fails
   afterwards. A leaf and a node with a value in its place leave it when their
   turn comes, before their charge, a `piecewise` before its condition is built,
@@ -329,8 +327,10 @@ and builds the term of a node by its index, has three methods for this:
   `piecewise(1/0 > 0, x, y)` at the division with the `piecewise` built, but not
   the comparison.
 
-`src/command/operands.rs` uses them for the names that a session binds, as the
+`src/command/operands.rs` uses `read_condition_tree` and `place` for the names
+that a session binds, as the
 [session contract](../session/contract.md#bound-names-in-operands) states.
+Nothing outside the tests calls `is_built` yet.
 
 ### Lexical modes
 
