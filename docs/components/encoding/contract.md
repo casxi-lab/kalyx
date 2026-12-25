@@ -2256,11 +2256,12 @@ stages `Map` and `Filter`.
      its kind and its cost, the two encodings are the same bytes, and their number is at
      most three times the sum of the nodes and the bytes of the cost, plus 12.
    - The cost has one exception. The interval around an irrational real root counts in the
-     cost and is not written. A root that was found in a reducible polynomial can have
-     another interval than its copy, which is isolated in the minimal polynomial, so the
-     copy can cost [another number of bytes](#receiving-checks-limits-and-error-mapping).
-     The two kinds that take such roots here, `real-algebraic` and `real-set` (`ISOLATED`
-     in the file), are compared by the nodes of the cost only.
+     cost and is not written. `RealAlgebraic::from_root` isolates the root in the
+     polynomial that it is given, which can be reducible, and the copy is isolated in the
+     minimal polynomial, so the copy can cost
+     [another number of bytes](#receiving-checks-limits-and-error-mapping). The two kinds
+     with roots from this function here, `real-algebraic` and `real-set` (`ISOLATED` in
+     the file), are compared by the nodes of the cost only.
    - Neither the encoding nor equality shows that interval, nor the rectangle around a root
      that is not real, so they are compared too: every irrational real root of a copy lies
      between the ends of the interval of the value, and the rectangles are the same.
@@ -2353,7 +2354,8 @@ stages `Map` and `Filter`.
      limits with at most 16,384 live bytes more than before: a list of $2^{64} - 1$
      elements; a list, a tuple, a record, a map and the stages of an iterator with 8,000
      entries; and a product of 8,191 sources. The default limits admit the last six
-     counts, so no room is made for entries that are not read.
+     counts, and these inputs fail with `InvalidEncoding` at the first missing entry, so no
+     room is made for entries that are not read.
    - One value of each kind is encoded, decoded and encoded again; encoded with a
      `max_output_bytes` of one less than it needs, which fails with `ResourceLimit` and
      charges no output; and cancelled in the middle and at the last check of its encoding

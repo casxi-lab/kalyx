@@ -74,8 +74,8 @@ struct Decoding {
     bound: u64,
     /// The live bytes after it, less those before it.
     left: i128,
-    /// Whether the result is one that the contract allows and the context
-    /// retains nothing.
+    /// Whether the result is one that the contract and the check allow and the
+    /// context retains nothing.
     is_sound: bool,
 }
 
@@ -90,17 +90,22 @@ impl Decoding {
     }
 }
 
-/// Decodes `input` under `limits`. The peak is read before the result is judged,
-/// since encoding a value again has another bound.
-fn decoding(input: &[u8], limits: Limits, bound: u64) -> Decoding {
+/// Decodes `input` under `limits`, with a result that `accepts` holds for. The peak
+/// is read before the result is judged, since encoding a value again has another
+/// bound.
+fn decoding(
+    input: &[u8],
+    limits: Limits,
+    bound: u64,
+    accepts: impl Fn(Verdict) -> bool,
+) -> Decoding {
     let before = LIVE.load(Ordering::SeqCst);
     PEAK.store(before, Ordering::SeqCst);
     let mut context = Context::new(limits, CancelFlag::new());
     let result = decode_value(input, &mut context);
     let peak = PEAK.load(Ordering::SeqCst).saturating_sub(before);
-    // Only the entries with a digest or a class of storage verify a value.
-    let is_sound = context.retained() == Storage::default()
-        && judged(input, &result).is_ok_and(|verdict| verdict != Verdict::VerificationFailure);
+    let is_sound =
+        context.retained() == Storage::default() && judged(input, &result).is_ok_and(accepts);
     drop(result);
     drop(context);
     Decoding {
@@ -141,7 +146,10 @@ fn check_mutations(seeds: &[Seed], lines: &mut Vec<String>) -> usize {
             .into_iter()
             .zip(&mut largest)
         {
-            let found = decoding(&input, limits, bound(input.len(), &limits));
+            // Only the entries with a digest or a class of storage verify a value.
+            let found = decoding(&input, limits, bound(input.len(), &limits), |verdict| {
+                verdict != Verdict::VerificationFailure
+            });
             if found.is_failed() {
                 let name = format!("mutation {index} of {}", seeds[plan.seed].name);
                 report(&name, &input, limits, &found);
@@ -186,8 +194,18 @@ fn check_declared_counts(seeds: &[Seed], lines: &mut Vec<String>) -> usize {
     let named = named.map(|seed| (seed.name, seed.fields));
     for (name, fields) in named.chain(COUNTS) {
         let input = Spelling::read(fields).bytes;
-        for limits in [Limits::new(), tight_limits()] {
-            let found = decoding(&input, limits, REFUSED_BYTES);
+        // The default limits admit every count but that of the first seed, so that
+        // the missing entries and not the count end the decoding.
+        let ending = if name == COUNT_SEEDS[0] {
+            Verdict::ResourceLimit
+        } else {
+            Verdict::InvalidEncoding
+        };
+        for (limits, expected) in [
+            (Limits::new(), ending),
+            (tight_limits(), Verdict::ResourceLimit),
+        ] {
+            let found = decoding(&input, limits, REFUSED_BYTES, |verdict| verdict == expected);
             if found.is_failed() {
                 report(name, &input, limits, &found);
             }

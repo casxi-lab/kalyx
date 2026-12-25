@@ -54,10 +54,10 @@ use crate::{ErrorKind, Evidence, Guarantee, Truth};
 /// its tag.
 const SEED: u64 = 0x4B41_4C59_5856_0000;
 
-/// The kinds with a real root that these tests find in a polynomial that can be
-/// reducible. The interval around a root counts in the cost and is not written: the
-/// root has the interval of that polynomial, and its copy one that is isolated in
-/// the minimal polynomial.
+/// The kinds with a root from [`RealAlgebraic::from_root`], which isolates it in the
+/// polynomial that it is given, here one that can be reducible. The interval counts
+/// in the cost and is not written, and the copy has one that is isolated in the
+/// minimal polynomial.
 const ISOLATED: [&str; 2] = ["real-algebraic", "real-set"];
 
 /// The most draws for one value, or for one part of it.
@@ -449,7 +449,9 @@ fn roots(value: &Value) -> Vec<ComplexAlgebraic> {
     let ends = |set: &RealSet| {
         let intervals = set.intervals().iter();
         let ends = intervals.flat_map(|interval| [interval.lower(), interval.upper()]);
-        ends.filter_map(Endpoint::as_finite).map(real).collect()
+        ends.filter_map(Endpoint::as_finite)
+            .map(real)
+            .collect::<Vec<_>>()
     };
     if let Some(number) = value.downcast_atom::<RealAlgebraic>() {
         vec![real(number)]
@@ -460,7 +462,7 @@ fn roots(value: &Value) -> Vec<ComplexAlgebraic> {
     } else if let Some(set) = value.downcast_atom::<RealSet>() {
         ends(set)
     } else if let Some(relation) = value.downcast_atom::<RealRelation>() {
-        ends(relation.solutions())
+        [ends(relation.domain()), ends(relation.solutions())].concat()
     } else {
         Vec::new()
     }
