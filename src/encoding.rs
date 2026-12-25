@@ -58,6 +58,8 @@ mod results;
 mod root_lists;
 #[cfg(test)]
 mod round_trip_tests;
+#[cfg(test)]
+mod seed_tests;
 mod sets;
 mod stages;
 #[cfg(test)]
