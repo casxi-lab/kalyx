@@ -2472,103 +2472,103 @@
       "name": "Kalyx.Statements.Registry.RecordsFollowKeys",
       "theorem": "Kalyx.Proofs.Registry.Records.recordsFollowKeys",
       "module": "Kalyx.Proofs.Registry.Records",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.LookupFindsNames",
       "theorem": "Kalyx.Proofs.Registry.Records.lookupFindsNames",
       "module": "Kalyx.Proofs.Registry.Records",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.CallErrorOrder",
       "theorem": "Kalyx.Proofs.Registry.Records.callErrorOrder",
       "module": "Kalyx.Proofs.Registry.Records",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.DomainsExact",
       "theorem": "Kalyx.Proofs.Registry.Domains.domainsExact",
       "module": "Kalyx.Proofs.Registry.Domains",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.CutsExact",
       "theorem": "Kalyx.Proofs.Registry.Cuts.cutsExact",
       "module": "Kalyx.Proofs.Registry.Cuts",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.PrincipalRanges",
       "theorem": "Kalyx.Proofs.Registry.Values.principalRanges",
       "module": "Kalyx.Proofs.Registry.Values",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.PointValues",
       "theorem": "Kalyx.Proofs.Registry.Values.pointValues",
       "module": "Kalyx.Proofs.Registry.Values",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.Symmetries",
       "theorem": "Kalyx.Proofs.Registry.Symmetries.symmetries",
       "module": "Kalyx.Proofs.Registry.Symmetries",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.ZerosAndPoles",
       "theorem": "Kalyx.Proofs.Registry.Analytic.zerosAndPoles",
       "module": "Kalyx.Proofs.Registry.Analytic",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.DerivativesOnRegions",
       "theorem": "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions",
       "module": "Kalyx.Proofs.Registry.Derivatives",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.AnalyticityHolds",
       "theorem": "Kalyx.Proofs.Registry.Analytic.analyticityHolds",
       "module": "Kalyx.Proofs.Registry.Analytic",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.InferenceHolds",
       "theorem": "Kalyx.Proofs.Registry.Slots.inferenceHolds",
       "module": "Kalyx.Proofs.Registry.Slots",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.NumericalSlots",
       "theorem": "Kalyx.Proofs.Registry.Numerical.numericalSlots",
       "module": "Kalyx.Proofs.Registry.Numerical",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.IdentitiesHold",
       "theorem": "Kalyx.Proofs.Registry.Identities.identitiesHold",
       "module": "Kalyx.Proofs.Registry.Identities",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.ExemptSlotsEmpty",
       "theorem": "Kalyx.Proofs.Registry.Slots.exemptSlotsEmpty",
       "module": "Kalyx.Proofs.Registry.Slots",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.VerifiedFacts",
       "theorem": "Kalyx.Proofs.Registry.Verified.verifiedFacts",
       "module": "Kalyx.Proofs.Registry.Verified",
-      "state": "planned"
+      "state": "proved"
     },
     {
       "name": "Kalyx.Statements.Registry.FalseFactsRejected",
       "theorem": "Kalyx.Proofs.Registry.Rejections.falseFactsRejected",
       "module": "Kalyx.Proofs.Registry.Rejections",
-      "state": "planned"
+      "state": "proved"
     }
   ]
 }

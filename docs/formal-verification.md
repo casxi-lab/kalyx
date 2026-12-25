@@ -51,9 +51,8 @@ replays the hand-written Lean: today the qualification proofs and the
 definitions that they use, and the specifications of the coefficient fields, of
 the term core, of the polynomials and of the multivariate polynomials with
 their statements, replays and the theorems of their statements, whose state
-`verification/statements.json` records (365 proved statements and 63 planned
-ones: 17 about the function registry, and 46 about the refinement of directed
-rounding and the intervals).
+`verification/statements.json` records (382 proved statements and 46 planned
+ones, all about the refinement of directed rounding and the intervals).
 `verification/open.json` holds 25 open obligations, in the
 contracts of four of the five carried A3 target components (1 targeted at
 release `0.3` and 24 deferred to release `0.4`); `cargo xtask formal check`
@@ -104,8 +103,8 @@ not proved, as the
 states). Its other four targets, `function-registry-lookup`,
 `function-registry-items`, `binary64-directed` and `binary64-interval`, are
 planned, and a function does not count as proved by being listed in one of them.
-`verification/statements.json` registers 365 proved statements and 63 planned
-statements (`sorry` count 63, statement hash
+`verification/statements.json` registers 382 proved statements and 46 planned
+statements (`sorry` count 0, statement hash
 `ddb29a9f3988610189e272e5fb8953fb36e07b25`) across the registered
 specifications. An A2 component is described as "specification checked", never
 as "verified". Composition and linking theorems (tier A4) remain unassigned
@@ -119,7 +118,7 @@ and unclosed.
 | Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`, including `Guarantee`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None (no A3 target; Chinese remaindering in `number` is planned for A2 in release `0.4`) |
 | Errors and result states (`error`) | A3 (implementation proved) for 9 functions: the 4 of the result-state core under the formal target `result-states`, with 13 proved statements in `Kalyx.Proofs.ResultStates.*` (7 about the specification, 6 of the refinement), and the 5 that build and read the errors of the request context (`Error::resource_limit`, `cancelled` and `deadline_exceeded`, `LimitExceeded::new` and `id`) under `context-budget-core`, where it is a premise and not proved that the two functions that build the texts return normally; A1 (tested with a written contract) for the rest | No open obligation ([errors contract](components/errors/contract.md#open-obligations)) |
 | Context and limits (`context`) | A3 (implementation proved) for 38 functions under the formal target `context-budget-core`, with 19 proved statements in `Kalyx.Proofs.ContextBudgetCore.*`: the 31 of the accounting core in `src/context.rs` and 7 in `src/context/` that they reach, where it is a premise and not proved that the four functions that the extraction cuts return normally ([context contract](components/context/contract.md#refinement-of-the-accounting-core)); A1 (tested with a written contract) for the rest | 16 [open entries](components/context/contract.md#open-obligations), all deferred to `0.4`: the frame table, the two constructors and `Context::fmt` |
-| Function registry (`registry`) | A1 (tested with a written contract) | A3 planned for the registry core (targets `function-registry-lookup` and `function-registry-items`, registered as planned): 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
+| Function registry (`registry`) | A1 (tested with a written contract); its specification has 17 proved statements in `Kalyx.Proofs.Registry.*` | A3 planned for the registry core (targets `function-registry-lookup` and `function-registry-items`, registered as planned): 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
 | Coefficient-field interface and fields (`coefficient`) | A2 (specification checked; 28 proved statements in `Kalyx.Proofs.Fields`); A3 (implementation proved) for the 6 functions of the `u32` prime-field core, under the formal target `prime-field` | 7 open entries for the rest of the prime fields, all deferred to `0.4` ([numbers contract](components/numbers/contract.md#open-obligations)) |
 | Term core and canonical forms (`term`) | A2 (specification checked; 42 proved statements in `Kalyx.Proofs.Terms.*`) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked; 58 proved statements in `Kalyx.Proofs.Polynomials.*`) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest | None (no A3 target) |
@@ -285,9 +284,9 @@ and expanded open-obligation counts are in
 | `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean into 15 component lanes, each with its components and its budget: `fields` (600 s), `terms` (900 s), `polynomials` (840 s), `multivariate` (780 s), `value` (900 s), `context` (600 s), `context-budget` (900 s), `binary64` (900 s), `binary64-intervals` (900 s), `encoding` (900 s), `enclosures` (900 s), `result-states` (600 s), `series` (900 s), `collections` (900 s) and `registry` (900 s); the first five also list their own two-segment `Statements`, `SpecTests` and (for `fields`) `Proofs` modules, and the budgets of the first four come from hosted run `50396935367` (`9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/shards.json` | Schema-1 shard measurement record, with an entry for each measured part of the gate (the qualification, a component lane or a part of a proof target): its wall time, disk peak and cgroup memory peak, and the hosted run and the commit they come from |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
-| `verification/statements.json` | The statement hash (`ddb29a9f3988610189e272e5fb8953fb36e07b25`) and the 365 proved and 63 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
+| `verification/statements.json` | The statement hash (`ddb29a9f3988610189e272e5fb8953fb36e07b25`) and the 382 proved and 46 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
 | `verification/open.json` | The 25 open obligations (1 at stage `0.3`, 24 at stage `0.4`) that the contracts of four of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
-| `verification/mutants/` | The lists of the source mutants that `cargo xtask formal mutants` generated for a formal target on `main`, one file for each target, with the counts, the run, and a class and a reason for each survivor. `result-states` has no list, since its functions hold nothing that the tool edits, and `collection-tree-text` has no list yet. `formal check` names the functions with a survivor of the class `no-theorem`; what this means for `binary64-eft` is in the [binary64 contract](components/binary64/contract.md#generated-source-mutants-of-the-formal-targets), and for `series-kernels` in the [numerical contract](components/numerical/contract.md#generated-source-mutants-of-the-series-targets) |
+| `verification/mutants/` | The lists of the source mutants that `cargo xtask formal mutants` generated for a formal target on `main`, one file for each target, with the counts, the run, and a class and a reason for each survivor. `result-states` has no list, since its functions hold nothing that the tool edits. `formal check` names the functions with a survivor of the class `no-theorem`; what this means for `binary64-eft` is in the [binary64 contract](components/binary64/contract.md#generated-source-mutants-of-the-formal-targets), and for `series-kernels` in the [numerical contract](components/numerical/contract.md#generated-source-mutants-of-the-series-targets); for `collection-tree-text` the reason of its one survivor says it |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |
 
