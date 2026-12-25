@@ -227,6 +227,18 @@ fn encoding_a_real_value_of_the_complex_kind_isolates_its_roots() {
 }
 
 #[test]
+fn encoding_compares_the_bits_of_a_rational_endpoint_before_the_length_of_the_set() {
+    // The endpoint 1/2 is negated before more than three bytes are written.
+    let end = "02 01 FF 01 FF FF 01 01 FF 02 FF FF";
+    let value = decoded(&hex(&format!("01 13 1A FF 01 FF {end} {end}")));
+    for (bits, field) in [(1, LimitField::IntegerBits), (2, LimitField::InputBytes)] {
+        let limits = Limits::new().with_max_input_bytes(5);
+        let context = &mut context_with(limits.with_max_integer_bits(bits));
+        assert_eq!(exceeded_field(encode_value(&value, context)), field);
+    }
+}
+
+#[test]
 fn a_series_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
     let value = exponential_series();
     let series = value.downcast_atom::<SeriesExpansion>().unwrap();

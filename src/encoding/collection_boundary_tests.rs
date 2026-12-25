@@ -11,6 +11,7 @@ use super::collection_tests::{
     after, ample, choices, counter, elements, in_lists, int, ints, key, list, map, range, record,
     repeat, text, truth, tuple, valued, wide, zip,
 };
+use super::positions::remaining_choices;
 use super::term_boundary_tests::{check_entries, need};
 use super::term_tests::{hex, real_root, term, value_of};
 use super::tests::{
@@ -251,6 +252,33 @@ fn every_representative_value_fills_the_output_exactly() {
         assert_eq!(exceeded_field(result), LimitField::OutputBytes);
         assert_eq!(context.output_used(), 0);
     }
+}
+
+#[test]
+fn the_default_work_does_not_encode_every_literal_or_read_every_encoding() {
+    // Each element of the literal is a term, whose payload encoding reads back.
+    let source = format!("[{}1]", "1,".repeat(4_999));
+    let value = parse_literal(&source, &mut default_context()).unwrap();
+    let result = encode_value(&value, &mut default_context());
+    assert_eq!(exceeded_field(result), LimitField::Work);
+    // Encoding writes the positions 0, 40, 80 and so on. Decoding also counts the
+    // choices that are left, which alone takes more than the default work.
+    let positions: Vec<usize> = (0..200).map(|index| index * 40).collect();
+    let kind = EnumerationKind::Combination;
+    let counted = remaining_choices(kind, &[8_000], &positions, &mut default_context());
+    assert_eq!(exceeded_field(counted), LimitField::Work);
+    let mut bytes = hex("01 49 01 FF 04 02 01 FF 45 5F 1F FF");
+    bytes.extend(hex("17 00 01 FF 01 FF").repeat(8_000));
+    for number in [200].iter().chain(&positions) {
+        bytes.extend(Integer::from(*number as u64).to_base255_digits());
+        bytes.push(0xFF);
+    }
+    bytes.push(0x00);
+    let result = decode_value(&bytes, &mut default_context());
+    assert_eq!(exceeded_field(result), LimitField::Work);
+    let more = Limits::new().with_max_work(1_000_000);
+    let value = decode_value(&bytes, &mut context_with(more)).unwrap();
+    assert_eq!(encode_value(&value, &mut default_context()).unwrap(), bytes);
 }
 
 // ---------------------------------------------------------------------------

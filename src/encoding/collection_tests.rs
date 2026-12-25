@@ -11,7 +11,7 @@ use super::boundary_tests::with_limit;
 use super::pieces::Walk;
 use super::positions::remaining_choices;
 use super::term_boundary_tests::{computes, depth_of};
-use super::term_tests::{KINDS, built, hex, term, value_of};
+use super::term_tests::{KINDS, built, hex, root, term, value_of};
 use super::tests::{
     assert_rejected, assert_same, binary64, context_with, decoded, default_context, encoded,
     exceeded_field, fault, number,
@@ -253,6 +253,8 @@ fn keys_out_of_order_or_of_an_unknown_form_are_rejected() {
     // The baselines are accepted.
     decoded(&hex(&format!("01 47 02 FF 01 FF 42 {YES} 01 FF 61 {YES}")));
     decoded(&hex(&format!("01 48 02 FF 00 00 {YES} 01 00 FF {YES}")));
+    // A text key may be a name that a symbol cannot have, here `pi`.
+    decoded(&hex(&format!("01 48 01 FF 02 02 FF 70 69 {YES}")));
     for body in [
         format!("47 02 FF 01 FF 61 {YES} 01 FF 42 {YES}"),
         format!("47 02 FF 01 FF 61 {YES} 01 FF 61 {YES}"),
@@ -434,6 +436,9 @@ fn states_that_no_iterator_has_are_rejected_as_no_encoding() {
         format!("49 01 FF 04 01 01 FF 45 01 FF {YES} FF 00"),
         String::from("49 01 FF 04 01 FF FF 00"),
         format!("49 01 FF 04 02 02 FF {three} {three} 01 FF FF 00"),
+        format!("49 01 FF 04 01 02 FF {three} {three} 01 FF FF 00"),
+        format!("49 01 FF 04 00 02 FF {three} {three} 01 FF FF FF 00"),
+        format!("49 01 FF 04 02 01 FF {three} FF 00"),
         format!("49 01 FF 04 02 01 FF {source} 03 FF FF 01 FF 02 FF 00"),
         // Positions behind the source, repeated, and not ascending.
         format!("49 01 FF 04 00 01 FF {source} FF 02 FF 00"),
@@ -441,6 +446,8 @@ fn states_that_no_iterator_has_are_rejected_as_no_encoding() {
         format!("49 01 FF 04 01 01 FF {three} 02 FF 01 FF 01 FF 00"),
         format!("49 01 FF 04 02 01 FF {three} 02 FF 01 FF FF 00"),
         format!("49 01 FF 04 02 01 FF {three} 02 FF 01 FF 01 FF 00"),
+        format!("49 01 FF 04 01 01 FF {three} 03 FF FF 01 FF FF 00"),
+        format!("49 01 FF 04 02 01 FF {three} 03 FF FF 02 FF 01 FF 00"),
         // An empty factor, done before the last positions, a third flag.
         format!("49 01 FF 04 00 02 FF {source} 45 FF FF FF FF 00"),
         format!("49 01 FF 04 00 01 FF {source} FF FF 01"),
@@ -448,6 +455,7 @@ fn states_that_no_iterator_has_are_rejected_as_no_encoding() {
         format!("49 01 FF 04 02 01 FF {three} 02 FF FF 02 FF 01"),
         format!("49 01 FF 04 00 01 FF {source} FF 01 FF 02"),
         format!("49 01 FF 04 03 01 FF {source} FF FF 00"),
+        format!("49 01 FF 04 C0 01 FF {source} FF FF 00"),
         // The stages of functions, an unassigned one, and a reserved tag there.
         String::from("49 01 FF 05 FF"),
         String::from("49 01 FF 06 FF"),
@@ -503,9 +511,12 @@ fn a_stage_table_is_the_post_order_of_one_tree() {
     for children in ["03 FF 01 FF", "FF 03 FF"] {
         assert_eq!(fault(read(children)), FaultKind::InvalidEncoding);
     }
-    for children in ["FF 01 FF", "01 FF FF", "02 FF 01 FF"] {
+    for children in ["FF 01 FF", "01 FF FF", "02 FF 01 FF", "FF 02 FF"] {
         assert_eq!(exceeded_field(read(children)), LimitField::Nodes);
     }
+    // The value that waits is not compared with its side, here an empty list.
+    let row = format!("00 45 FF FF 00 45 FF FF 03 FF 01 FF 01 {YES}");
+    decoded(&hex(&format!("01 49 03 FF {row}")));
 }
 
 #[test]
@@ -584,6 +595,59 @@ fn decoded_iterators_go_on_like_the_encoded_ones() {
         zip(&counter(0, 1), &counter(9, 9)),
     ] {
         check_every_state(&endless, 9);
+    }
+}
+
+#[test]
+fn integers_that_a_range_and_a_count_give_round_trip_as_terms_in_a_list_and_in_a_zip() {
+    // Each integer with the digits of its magnitude and the storage bytes of the
+    // pairs below on a range and on a count. The digits of $2^{64} = (255 + 1)^8$
+    // are binomial coefficients, and so are those of $2^{128}$ with carries.
+    let power = |bits| Integer::from(1_u64).shl_bits(bits);
+    let wide_digits = "01 08 1C 38 46 38 1C 08 01 FF";
+    let wider_digits = "01 10 78 32 25 28 78 FB A4 0F 94 40 34 39 7A 10 01 FF";
+    for (integer, digits, in_range, in_count) in [
+        (Integer::from(0_i64), "FF", 86, 80),
+        (1_i64.into(), "01 FF", 85, 80),
+        ((-1_i64).into(), "01 FF", 85, 80),
+        (254_i64.into(), "FE FF", 99, 94),
+        (255_i64.into(), "00 01 FF", 99, 94),
+        ((-300_i64).into(), "2D 01 FF", 101, 96),
+        (power(64), wide_digits, 213, 208),
+        (power(128).negated(), wider_digits, 341, 336),
+    ] {
+        let signed = |negative: bool| format!("{:02X} {digits}", u8::from(negative));
+        let node = format!("17 {} 01 FF", signed(integer.is_negative()));
+        let term = format!("00 {:02X} FF {node}", hex(&node).len());
+        // Both sources give 2n and then n, in steps of -n, and stand at 0; for 0
+        // they give 1 and 0 and stand at -1.
+        let (stride, reached, step_bytes) = if integer.is_zero() {
+            (Integer::from(1_i64), "01 01 FF", String::from("01 01 FF"))
+        } else {
+            (integer.clone(), "00 FF", signed(!integer.is_negative()))
+        };
+        let start = integer.add(&stride, &mut wide()).unwrap();
+        let end = integer.subtract(&stride, &mut wide()).unwrap();
+        let back = stride.negated();
+        let bounded = IteratorValue::range(start.clone(), end, back.clone(), &mut wide());
+        let endless = IteratorValue::counter(start, back, &mut wide());
+        let range_row = format!("01 {reached} {reached} {step_bytes}");
+        let count_row = format!("02 {reached} {step_bytes}");
+        for (source, row, nodes, storage) in [
+            (bounded.unwrap(), range_row, 10, in_range),
+            (endless.unwrap(), count_row, 9, in_count),
+        ] {
+            let (IteratorStep::Yield(given), _) = step(&after(1, &source)) else {
+                panic!("the second step gives the integer");
+            };
+            let bytes = format!("01 45 01 FF {term}");
+            assert_needs(&list(&[given]), &bytes, 2, integer.bits() + 12, 2);
+            // After three steps the integer waits for the other side.
+            let pairs = zip(&source, &counter(0, 1));
+            let bytes = format!("01 49 03 FF {row} 02 00 01 FF 00 01 FF 03 FF 01 FF 01 {term}");
+            assert_needs(&valued(after(3, &pairs)), &bytes, nodes, storage, 2);
+            check_every_state(&pairs, 6);
+        }
     }
 }
 
@@ -919,6 +983,176 @@ fn decoding_reports_the_first_limit_that_a_part_exceeds() {
     }
 }
 
+/// Decodes `body`, which stands after the version byte, under `limits`.
+fn read_under(limits: Limits, body: &str) -> Result<Value> {
+    decode_value(&hex(&format!("01 {body}")), &mut context_with(limits))
+}
+
+/// Checks that each input exceeds `field` at its amount, and that with one more
+/// the reading comes to what no encoding has at that place.
+fn check_refusals(field: LimitField, rows: &[(&str, u64)]) {
+    for &(body, amount) in rows {
+        let read = |amount| read_under(with_limit(Limits::new(), field, amount), body);
+        assert_eq!(exceeded_field(read(amount)), field, "{body}");
+        let later = fault(read(amount + 1));
+        assert_eq!(later, FaultKind::InvalidEncoding, "{body}");
+    }
+}
+
+#[test]
+fn decoding_compares_a_length_or_an_integer_before_it_reads_on() {
+    // Strings without their bytes, and two digits where the smaller limit needs
+    // only one, so that the wrong spelling is not judged.
+    let rows = [
+        ("44 15 FF", 20),
+        ("47 01 FF 15 FF", 20),
+        ("48 01 FF 02 15 FF", 20),
+        ("44 05 00 FF", 254),
+        ("44 05 00", 254),
+    ];
+    check_refusals(LimitField::InputBytes, &rows);
+    let rows = [("45 05 00 FF", 255), ("45 05 00", 255)];
+    check_refusals(LimitField::Nodes, &rows);
+    // The number 510, which has 9 bits, before a code that does not exist, and as
+    // a key that is also out of order.
+    let rows = [
+        ("17 00 05 00 FF", 7),
+        ("17 00 05 00", 7),
+        ("49 01 FF 02 00 00 02 FF 02", 8),
+        ("49 01 FF 01 00 00 02 FF 02", 8),
+        ("49 01 FF 01 00 FF 00 00 02 FF 02", 8),
+        ("49 02 FF 02 00 FF 00 00 02 FF 08", 8),
+        ("48 01 FF 01 00 00 02 FF C4", 8),
+        ("48 02 FF 02 FF 44 FF 01 00 00 02 FF", 8),
+    ];
+    check_refusals(LimitField::IntegerBits, &rows);
+}
+
+#[test]
+fn decoding_charges_each_part_before_it_reads_on() {
+    let rows = [
+        ("44 FF 00", 7),
+        ("45 02 FF 44 FF C4", 15),
+        ("48 01 FF 00 00 C4", 8),
+        ("48 02 FF 00 00 44 FF 03", 16),
+        ("49 02 FF 07 44 FF 08", 31),
+        ("49 01 FF 04 00 02 FF 45 FF 46", 15),
+        ("49 01 FF 04 01 02 FF 45 FF 45 FF FF 00", 23),
+        ("49 01 FF 04 02 02 FF 45 FF 45 FF FF 00", 23),
+    ];
+    check_refusals(LimitField::StorageBytes, &rows);
+    // Whether the rows are one tree is checked before the tag behind them.
+    let two = "49 02 FF 01 00 FF 00 02 FF 00 01 FF 01 00 FF 00 02 FF 00 01 FF";
+    let inside = format!("45 02 FF {two} C0");
+    let rows = [
+        // The source of a stage before the state, and the state before the cost.
+        ("49 01 FF 00 45 01 FF 23 11 02 FF", 2),
+        ("49 01 FF 04 00 01 FF 45 01 FF 23 11 01 FF FF 00", 2),
+        ("49 01 FF 04 01 01 FF 45 01 FF 23 11 FF 00", 2),
+        (two, 8),
+        (inside.as_str(), 9),
+    ];
+    check_refusals(LimitField::Nodes, &rows);
+}
+
+/// Checks inputs of the form `[before, wrong, right, after]`: the wrong field is
+/// rejected, and with the right one the input exceeds `field` at `amount`.
+fn check_wrong_fields(field: LimitField, amount: u64, rows: &[[&str; 4]]) {
+    let limits = with_limit(Limits::new(), field, amount);
+    for [before, wrong, right, after] in rows {
+        let read = |part| read_under(limits, &format!("{before} {part} {after}"));
+        let rejected = fault(read(wrong));
+        assert_eq!(rejected, FaultKind::InvalidEncoding, "{before} {wrong}");
+        assert_eq!(exceeded_field(read(right)), field, "{before} {right}");
+    }
+}
+
+#[test]
+fn a_wrong_field_is_rejected_before_its_cost_and_before_what_follows_it() {
+    // A key is compared with the one before it, and then charged.
+    let rows = [
+        ["47 02 FF 01 FF 61 44 FF 01 FF", "5A", "62", "44 FF"],
+        ["48 02 FF 02 01 FF 61 44 FF 02 01 FF", "5A", "62", "44 FF"],
+        ["45 02 FF 44 FF 44 01 FF", "C3", "61", ""],
+    ];
+    check_wrong_fields(LimitField::StorageBytes, 17, &rows);
+    // The last row counts four sources, and three nodes are left.
+    let rows = [
+        ["49 01 FF 01 00 FF 00 02 FF 00", "FF", "01 FF", ""],
+        ["49 01 FF 04", "03", "00", "04 FF"],
+    ];
+    check_wrong_fields(LimitField::Nodes, 4, &rows);
+    // The integer 510 follows.
+    let (number, count) = ("17 00 00 02 FF 01 FF", "02 00 00 02 FF 00 01 FF");
+    let rows = [
+        ["45 02 FF 44 01 FF", "C3", "61", number],
+        ["47 01 FF 01 FF", "31", "61", number],
+        ["48 01 FF 02 01 FF", "C3", "61", number],
+        ["49 02 FF 00 45 FF", "01 FF", "FF", count],
+        ["49 01 FF 01", "01 FF", "00 FF", "00 00 02 FF 00 01 FF"],
+        ["49 02 FF 01 00 FF 00 02 FF 00", "FF", "01 FF", count],
+    ];
+    check_wrong_fields(LimitField::IntegerBits, 8, &rows);
+    // The rows that a zip names before its depth and its cost.
+    let ranges = "49 03 FF 01 00 FF 00 02 FF 00 01 FF 01 00 FF 00 02 FF 00 01 FF 03";
+    let rows = ["01 FF FF", "FF FF", "01 FF 01 FF"].map(|wrong| [ranges, wrong, "FF 01 FF", "00"]);
+    check_wrong_fields(LimitField::Nodes, 9, &rows);
+    check_wrong_fields(LimitField::Depth, 1, &rows);
+}
+
+#[test]
+fn decoding_compares_the_tag_then_the_depth_then_the_nodes_and_then_the_bytes() {
+    let tight = Limits::new().with_max_storage_bytes(7).with_max_nodes(0);
+    for tag in ["45", "46", "47", "48", "49"] {
+        let read = |limits| exceeded_field(read_under(limits, &format!("{tag} FF")));
+        assert_eq!(read(tight.with_max_depth(0)), LimitField::Depth, "{tag}");
+        assert_eq!(read(tight), LimitField::Nodes, "{tag}");
+        assert_eq!(read(tight.with_max_nodes(1)), LimitField::StorageBytes);
+        // The count may use up the nodes that are left.
+        check_refusals(LimitField::Nodes, &[(&format!("{tag} 06 FF"), 6)]);
+    }
+    // A value with no level left for it, after `used` bytes.
+    let waiting = "49 03 FF 02 00 FF 00 01 FF 02 00 FF 00 01 FF 03 FF 01 FF 01";
+    let places = [("45 01 FF", 8), ("47 01 FF 01 FF 61", 9), (waiting, 58)];
+    for (place, used) in places {
+        let read = |bytes, value: &str| {
+            let limits = Limits::new().with_max_depth(1);
+            let limits = limits.with_max_storage_bytes(bytes);
+            read_under(limits, &format!("{place} {value}"))
+        };
+        assert_eq!(fault(read(used + 7, "C0")), FaultKind::Unsupported);
+        for (bytes, value, field) in [
+            (used + 7, "45 FF", LimitField::Depth),
+            (used + 7, "44 FF", LimitField::StorageBytes),
+            // What stands around it is charged before, and an atom before its depth.
+            (used - 1, "45 FF", LimitField::StorageBytes),
+            (used + 5, "17 00 01 FF 01 FF", LimitField::Depth),
+        ] {
+            let result = read(bytes, value);
+            assert_eq!(exceeded_field(result), field, "{place} {value}");
+        }
+    }
+}
+
+#[test]
+fn an_algebraic_number_in_a_list_takes_a_frame_in_both_directions() {
+    // Encoding a real number of the complex kind isolates the roots of $x^2 - 2$
+    // to find its index among all of them.
+    let value = list(&[value_of("complex-algebraic", root(&[(2, 1), (0, -2)], 1))]);
+    let bytes = hex("01 45 01 FF 11 02 FF 01 FF FF 01 02 FF 01 FF 01 FF");
+    let limits = |frames| Limits::new().with_max_frames(frames);
+    let encode = |frames| encode_value(&value, &mut context_with(limits(frames)));
+    assert_eq!(exceeded_field(encode(0)), LimitField::Frames);
+    assert_eq!(encode(1).unwrap(), bytes);
+    assert_same(&decoded(&bytes), &value);
+    // Decoding factors the polynomial of a constant before it compares the depth.
+    for (frames, field) in [(0, LimitField::Frames), (32, LimitField::Depth)] {
+        let limits = limits(frames).with_max_depth(1);
+        let result = read_under(limits, "45 01 FF 19 02 FF 01 FF FF 01 02 FF 01 FF 01 FF");
+        assert_eq!(exceeded_field(result), field);
+    }
+}
+
 #[test]
 fn a_payload_whose_count_cannot_be_read_counts_as_the_least_such_number() {
     // An `and` whose count has some digits and then ends, or ends in a zero.
@@ -994,6 +1228,60 @@ fn an_encoding_reports_all_fields_and_then_the_depth_the_nodes_the_bytes_and_the
     let tight = Limits::new().with_max_input_bytes(5).with_max_depth(0);
     let result = encode_value(&named, &mut context_with(tight));
     assert_eq!(exceeded_field(result), LimitField::InputBytes);
+}
+
+/// $2^{64}$ as a `number`, which has 65 bits.
+const WIDE_NUMBER: &str = "17 00 01 08 1C 38 46 38 1C 08 01 FF 01 FF";
+
+#[test]
+fn encoding_and_decoding_report_different_limits_of_one_value() {
+    // Encoding compares all fields first; decoding meets the second list, or the
+    // count of the numbers, before any number.
+    let lists = format!("01 45 01 FF 45 01 FF {WIDE_NUMBER}");
+    let numbers = format!("01 45 0A FF {}", [WIDE_NUMBER; 10].join(" "));
+    for (bytes, field, amount) in [
+        (hex(&lists), LimitField::Depth, 1),
+        (hex(&numbers), LimitField::Nodes, 3),
+    ] {
+        let value = decoded(&bytes);
+        let both = |bits| {
+            let limits = Limits::new().with_max_integer_bits(bits);
+            let limits = with_limit(limits, field, amount);
+            let encoding = encode_value(&value, &mut context_with(limits));
+            let decoding = decode_value(&bytes, &mut context_with(limits));
+            [exceeded_field(encoding), exceeded_field(decoding)]
+        };
+        assert_eq!(both(64), [LimitField::IntegerBits, field]);
+        assert_eq!(both(65), [field, field]);
+    }
+}
+
+#[test]
+fn encoding_compares_the_fields_in_the_order_of_the_wire() {
+    let first = |body: &str| {
+        let value = decoded(&hex(&format!("01 {body}")));
+        let tight = Limits::new().with_max_input_bytes(4);
+        let context = &mut context_with(tight.with_max_integer_bits(64));
+        exceeded_field(encode_value(&value, context))
+    };
+    let (long, text) = ("05 FF 61 62 63 64 65", "44 05 FF 61 62 63 64 65");
+    for places in [
+        "45 02 FF x y",
+        "47 02 FF 01 FF 42 x 01 FF 61 y",
+        "48 02 FF 00 01 x 01 00 01 FF y",
+        "49 03 FF 07 x 07 y 03 FF 01 FF 00",
+        "49 03 FF 07 x 02 00 FF 00 01 FF 03 FF 01 FF 01 y",
+        "49 01 FF 04 00 02 FF 45 01 FF x 45 01 FF y FF FF FF 00",
+    ] {
+        let body = |x: &str, y: &str| places.replace('x', x).replace('y', y);
+        assert_eq!(first(&body(text, WIDE_NUMBER)), LimitField::InputBytes);
+        assert_eq!(first(&body(WIDE_NUMBER, text)), LimitField::IntegerBits);
+    }
+    // A name and a key stand before their value.
+    for before in ["47 01 FF", "48 01 FF 02"] {
+        let body = format!("{before} {long} {WIDE_NUMBER}");
+        assert_eq!(first(&body), LimitField::InputBytes, "{before}");
+    }
 }
 
 #[test]
