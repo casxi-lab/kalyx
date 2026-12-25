@@ -494,9 +494,10 @@ impl<'a> Names<'a> {
     }
 
     /// Gives each name in a form another symbol in the values that have it, so that
-    /// a value has no symbol which a value still replaces. A name is then left in
-    /// what `text` builds only where a product or a power that dropped the form kept
-    /// a pole with it, and `back` puts its value there, then the names for the others.
+    /// a value has no symbol which a value still replaces. A name, or the symbol for
+    /// its poles, is then left in what `text` builds only where a product or a power
+    /// that dropped the form kept a pole with it. `back` has its value for there, and
+    /// then the names for the others.
     fn set_apart(&mut self, text: &str, context: &mut Context) -> Result<()> {
         let inner = self.forms.values().flatten().map(|name| name.1);
         let inner: BTreeSet<usize> = inner.collect();

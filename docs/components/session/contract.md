@@ -432,11 +432,11 @@ of the session.
     written text has a value, and a `defined` around the call is false there:
     after `k` is bound to the function value of `x + 0/(x + 1)`, `approx` of
     `derivative(piecewise(x > 0, k, 1), y, 0)` fails at `x = -1`. It fails so,
-    and not with `FaultKind::DivisionByZero`, also where a value puts a pole
-    there. A branch that the values do not select is no part of the result, and
-    what it has beside the names is no error: with `n` as above and `j` bound to
-    `-1`, `fexpr` of `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is `1`, while
-    the written text fails.
+    and not with `FaultKind::DivisionByZero`, also where a value makes a divisor
+    in that operand 0. A branch that the values do not select is no part of the
+    result, and what it has beside the names is no error: with `n` as above and
+    `j` bound to `-1`, `fexpr` of `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is
+    `1`, while the written text fails.
   - In every other operand the poles of a value stay at the places of its name,
     as in the written text, also where the name cancels. A symbol that neither
     the text nor a value has brings them there, the name with one `_` or more
