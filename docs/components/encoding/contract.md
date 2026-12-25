@@ -1878,6 +1878,9 @@ added here with their code. For the kinds that the code covers:
     validation of a number field, whose charges are listed below. After the last byte
     the constructors of the coefficients, of the ring and of the polynomial build the
     value, with their own charges.
+  - An `assumption-scope` reads its entries for no other unit and compares their cost.
+    `Assumptions::from_entries` then builds the scope, for one unit per entry, and
+    `Value::from_atom` checks its storage, for one unit.
   - A kind of the [payload layouts](#checks-of-these-payloads) follows the steps
     listed there. Reading its fields charges one unit for the
     reduction of each fraction. Validating charges one unit per node, the charges of
@@ -1993,7 +1996,9 @@ added here with their code. For the kinds that the code covers:
   A `polynomial` is not written twice: each field is compared with its limit in the
   order of the wire, for one unit per written term, also in a minimal polynomial and
   in a coefficient over a number field. Encoding validates no modulus and no minimal
-  polynomial again.
+  polynomial again. An `assumption-scope` is not read again either: the length of each
+  name is compared with `max_input_bytes` in the order of the wire, for no unit, before
+  the payload is written.
 
   A string, a container or an iterator is gone through once before anything is written,
   for one unit per step: one for each value, one for the end of each sequence of values
@@ -2046,7 +2051,7 @@ The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 | --- | --- | --- |
 | `Rejection.invalid`, `.unverified`, `.unsupported`, `.resourceLimit` | `FaultKind::InvalidEncoding`, `VerificationFailure`, `Unsupported`; `ErrorKind::ResourceLimit` with its `LimitField` | |
 | `Byte`, `Dec`, `need`, `rejection`, `Rejection.isResourceLimit`, `isResourceLimitDec` | `u8`, `Result`, `invalid` | A byte of the specification is a natural number, so its decoder also checks that it is below 256. |
-| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf`; `check_beside`, `Standing::admit` and `Input::take` inside another value | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. `rejected_number` and `join_leaf` serve a leaf that no value has. Inside another value the cost of what was read before is added to each comparison. |
+| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf`; `check_beside`, `Standing::admit` and `Input::take` inside another value, and `check_beside` also for an `assumption-scope` that is a value of its own | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. `rejected_number` and `join_leaf` serve a leaf that no value has. Inside another value the cost of what was read before is added to each comparison. |
 | `sentinel`, `digitBase` | `TERMINATOR`, `RADIX` | |
 | `encodeNat` | `Writer::natural`, `Writer::size`, `Integer::to_base255_digits` | |
 | `digitCount`, `bitCap` | `digit_count`, `digit_cap` | |
