@@ -456,7 +456,7 @@ fn chosen<'a>(
     if near.is_empty() {
         random.pick(places)
     } else {
-        *random.pick(&near)
+        near[random.index(near.len())]
     }
 }
 
