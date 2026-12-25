@@ -467,12 +467,14 @@ text, or in parentheses, it stands for its terms.
   `ineq`, as every error of reading a condition there. The message says whether
   the session holds no binding of the name, the operand does not take a value of
   this kind, or the relation is not solved completely.
-- **Errors in an expression.** An error at a part of the text that holds no name
-  with a stored value has the span of that part, as outside a session. Every
-  other error of building the operand, a limit, cancellation and the deadline
-  included, has the entry frame of the operand and no span. The first error in
-  the order of the building is reported: in `1/0 + r`, for a list of roots `r`,
-  the division by zero, and in `r + 1/0` the name.
+- **Errors in an expression.** An error of reading the text, such as a syntax
+  error, has its span wherever it is. An error of building the operand has the
+  span of its part of the text, as outside a session, when no name with a stored
+  value is written there. Every other error of building it, a limit,
+  cancellation and the deadline included, has the entry frame of the operand and
+  no span. The first error in the order of the building is reported: in
+  `1/0 + r`, for a list of roots `r`, the division by zero, and in `r + 1/0` the
+  name.
 - **Names in a branch that is not selected.** Before the operand is built, every
   name in it is looked up and its value written as an expression, in a branch
   that is not selected as well. A limit, cancellation or the deadline that ends
