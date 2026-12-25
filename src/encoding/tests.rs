@@ -828,20 +828,19 @@ fn the_codes_of_the_fields_of_numerical_values_are_fixed() {
 }
 
 /// The encoding of every value of `table` has the code next to it at the index
-/// `at`, and every byte that is no code of the table is rejected there.
+/// `at`, and there every byte that is no code of the table is rejected.
 fn assert_coded(table: &[(Value, u8)], at: usize) {
     for (value, code) in table {
         let bytes = encoded(value);
         assert_eq!(bytes[at], *code, "{value:?}");
         assert_same(&decoded(&bytes), value);
-    }
-    let bytes = encoded(&table[0].0);
-    for byte in 0..=u8::MAX {
-        if table.iter().all(|(_, code)| *code != byte) {
-            let mut changed = bytes.clone();
-            changed[at] = byte;
-            let result = decode_value(&changed, &mut default_context());
-            assert_eq!(fault(result), FaultKind::InvalidEncoding, "{byte:#04X}");
+        for byte in 0..=u8::MAX {
+            if table.iter().all(|(_, code)| *code != byte) {
+                let mut changed = bytes.clone();
+                changed[at] = byte;
+                let result = decode_value(&changed, &mut default_context());
+                assert_eq!(fault(result), FaultKind::InvalidEncoding, "{changed:02X?}");
+            }
         }
     }
 }

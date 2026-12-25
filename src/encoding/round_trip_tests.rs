@@ -2,7 +2,7 @@
 //! fixed seed and a fixed number of values. Each value and its copy have the same
 //! structure, kind and cost, and the copy has the same encoding. The cost of the
 //! kinds in [`ISOLATED`] can differ, by the bytes of intervals that no encoding
-//! holds.
+//! holds. Each irrational root of the copy lies where that of the value does.
 //!
 //! A draw that does not give a value of the kind is repeated, at most [`TRIES`]
 //! times, and never replaced by a fixed value. Each kind states how many
@@ -13,6 +13,7 @@
 //! the entries that report `VerificationFailure`: the one that expects a digest
 //! and the one for stored values.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use super::answer_tests::{self, flat_answer, real_roots, solved};
@@ -39,7 +40,7 @@ use crate::numerical::{
     ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, round_rational,
 };
 use crate::polynomial::PolynomialRing;
-use crate::real_roots::{ComplexAlgebraic, RealAlgebraic, RealRoots, RootCount};
+use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots, RootCount};
 use crate::real_sets::{Endpoint, RealRelation, RealSet};
 use crate::term::{CondShape, Relation, TermPart, check_name};
 use crate::test_support::{Sequence, case};
@@ -53,17 +54,11 @@ use crate::{ErrorKind, Evidence, Guarantee, Truth};
 /// its tag.
 const SEED: u64 = 0x4B41_4C59_5856_0000;
 
-/// The kinds that hold an interval or a rectangle around each irrational root. It
-/// counts in the cost and is not written: a root that was found in a polynomial
-/// with other roots can have another one than its copy, which is isolated in the
-/// minimal polynomial.
-const ISOLATED: [&str; 5] = [
-    "real-algebraic",
-    "complex-algebraic",
-    "complex-roots",
-    "real-set",
-    "relation",
-];
+/// The kinds with a real root that these tests find in a polynomial that can be
+/// reducible. The interval around a root counts in the cost and is not written: the
+/// root has the interval of that polynomial, and its copy one that is isolated in
+/// the minimal polynomial.
+const ISOLATED: [&str; 2] = ["real-algebraic", "real-set"];
 
 /// The most draws for one value, or for one part of it.
 const TRIES: usize = 64;
@@ -181,7 +176,7 @@ round_trips! {
         "1 intervals", "2 intervals", "an irrational endpoint",
     ], any_real_set;
     relation: "relation", 0x14, 16, 14, [
-        "Complete", "PartialWithResidual", "Unsolved",
+        "Complete", "PartialWithResidual", "Unsolved", "an irrational endpoint",
     ], any_relation;
     number_field: "number-field", 0x15, 32, 28, [
         "degree 2", "degree 3", "an embedding", "no embedding",
@@ -435,11 +430,10 @@ fn checked_encoding(value: &Value) -> Vec<u8> {
     assert_eq!(copy.kind_id(), value.kind_id());
     if ISOLATED.contains(&value.descriptor().name()) {
         assert_eq!(copy.storage().nodes, value.storage().nodes);
-        let other = decode_value(&bytes, &mut room()).unwrap();
-        assert_eq!(copy.storage(), other.storage());
     } else {
         assert_eq!(copy.storage(), value.storage());
     }
+    check_roots(&copy, value);
     assert_eq!(encode_value(&copy, &mut room()).unwrap(), bytes);
     // Every encoding is at most three times the cost, and its header. An element
     // or a key alone can exceed that by up to 3 bytes; the node and the 8 bytes
@@ -447,6 +441,52 @@ fn checked_encoding(value: &Value) -> Vec<u8> {
     let cost = value.storage();
     assert!(bytes.len() as u64 <= 3 * (cost.nodes + cost.bytes) + 12);
     bytes
+}
+
+/// The algebraic numbers that `value` holds, apart from those in a term.
+fn roots(value: &Value) -> Vec<ComplexAlgebraic> {
+    let real = |number: &RealAlgebraic| ComplexAlgebraic::from_real(number, &mut room()).unwrap();
+    let ends = |set: &RealSet| {
+        let intervals = set.intervals().iter();
+        let ends = intervals.flat_map(|interval| [interval.lower(), interval.upper()]);
+        ends.filter_map(Endpoint::as_finite).map(real).collect()
+    };
+    if let Some(number) = value.downcast_atom::<RealAlgebraic>() {
+        vec![real(number)]
+    } else if let Some(number) = value.downcast_atom::<ComplexAlgebraic>() {
+        vec![number.clone()]
+    } else if let Some(roots) = value.downcast_atom::<ComplexRoots>() {
+        roots.roots().iter().map(|r| r.value().clone()).collect()
+    } else if let Some(set) = value.downcast_atom::<RealSet>() {
+        ends(set)
+    } else if let Some(relation) = value.downcast_atom::<RealRelation>() {
+        ends(relation.solutions())
+    } else {
+        Vec::new()
+    }
+}
+
+/// Checks the data around the roots of `copy`, which neither its encoding nor its
+/// equality with `value` shows: a real root of the copy lies inside the interval of
+/// that of the value, and any other root has the same rectangle.
+fn check_roots(copy: &Value, value: &Value) {
+    let (copies, roots) = (roots(copy), roots(value));
+    assert_eq!(copies.len(), roots.len());
+    for (copy, root) in copies.iter().zip(&roots) {
+        let (Some(copied), Some(real)) = (copy.as_real(), root.as_real()) else {
+            assert_eq!(copy.isolating_rectangle(), root.isolating_rectangle());
+            continue;
+        };
+        if real.as_rational().is_some() {
+            continue;
+        }
+        let (lower, upper) = real.isolating_interval();
+        let [above, below] = [lower, upper].map(|end| {
+            let end = RealAlgebraic::from_rational(end, &mut room()).unwrap();
+            copied.compare(&end, &mut room()).unwrap()
+        });
+        assert_eq!((above, below), (Ordering::Greater, Ordering::Less));
+    }
 }
 
 #[test]
@@ -777,24 +817,28 @@ fn any_real_set(random: &mut Sequence, _index: usize) -> Option<Drawn> {
     let second = RealSet::interval(root, Endpoint::PositiveInfinity, holds_root, false, context);
     let set = first.union(&second.unwrap(), context).unwrap();
     let value = value_of("real-set", set);
-    let intervals = value.downcast_atom::<RealSet>()?.intervals();
-    let mut variants = vec![format!("{} intervals", intervals.len())];
-    let is_irrational = |endpoint: Option<&RealAlgebraic>| {
-        endpoint.is_some_and(|number| number.as_rational().is_none())
-    };
-    if intervals.iter().any(|interval| {
-        is_irrational(interval.lower().as_finite()) || is_irrational(interval.upper().as_finite())
-    }) {
+    let set = value.downcast_atom::<RealSet>()?;
+    let mut variants = vec![format!("{} intervals", set.intervals().len())];
+    if has_irrational_end(set) {
         variants.push(String::from("an irrational endpoint"));
     }
     Some((value, variants))
+}
+
+fn has_irrational_end(set: &RealSet) -> bool {
+    let intervals = set.intervals().iter();
+    let mut ends = intervals.flat_map(|interval| [interval.lower(), interval.upper()]);
+    ends.any(|end| {
+        end.as_finite()
+            .is_some_and(|end| end.as_rational().is_none())
+    })
 }
 
 /// The solution of a quadratic comparison, of one that is not rational, or of
 /// the disjunction of both, in turn.
 fn any_relation(random: &mut Sequence, index: usize) -> Option<Drawn> {
     let [a, b, c] = [0; 3].map(|_| random.next_in(-9, 9));
-    let quadratic = format!("(x - ({a}))*(x - ({b}))");
+    let quadratic = format!("x^2 + ({a})*x + ({b})");
     let sine = format!("sin(x) + ({c})");
     let comparisons = [
         (quadratic.as_str(), *random.pick(&RELATIONS)),
@@ -805,8 +849,12 @@ fn any_relation(random: &mut Sequence, index: usize) -> Option<Drawn> {
         1 => solved(&comparisons[1..], false),
         _ => solved(&comparisons, false),
     };
-    let completeness = value.downcast_atom::<RealRelation>()?.completeness();
-    Some((value, vec![format!("{completeness:?}")]))
+    let relation = value.downcast_atom::<RealRelation>()?;
+    let mut variants = vec![format!("{:?}", relation.completeness())];
+    if has_irrational_end(relation.solutions()) {
+        variants.push(String::from("an irrational endpoint"));
+    }
+    Some((value, variants))
 }
 
 /// The number field of a polynomial that is irreducible by the criterion of
