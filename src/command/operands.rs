@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Context, StorageCost};
-use crate::functions::{FunctionValue, NamedValue, Names, substitute_operand, with_zero_products};
+use crate::functions::{FunctionValue, NamedValue, Names, pole_bases, substitute_operand};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
 use crate::real_sets::RealSet;
@@ -499,8 +499,9 @@ impl<'a> Names<'a> {
             let value = self.values[position].1.clone();
             terms.place(node, value.map(|value| value.term))?;
         }
+        let mut used = words(text);
         for (&form, inner) in &self.forms {
-            let term = self.build_form(text, form, inner, &mut terms, context);
+            let term = self.build_form(text, form, inner, &mut used, &mut terms, context);
             terms.place(form, fault_apart(term)?)?;
         }
         let term = terms.term(text, root, context)?;
@@ -511,15 +512,35 @@ impl<'a> Names<'a> {
     /// The term of the node `form` with the names `inner` in its first operand.
     /// It is built with these names as symbols, which their values then replace in
     /// one step with the right sides of a `substitute`, so that no symbol of a
-    /// value is captured. The poles of a name that the form drops stay beside it.
+    /// value is captured. The poles of a value stand beside its name as a power
+    /// $(m^{-1})^0$ of a symbol $m$ that `text` does not have, so that they stay
+    /// where the name cancels, as those of a written value do.
     fn build_form(
         &self,
         text: &str,
         form: usize,
         inner: &[(usize, usize)],
+        used: &mut BTreeSet<String>,
         terms: &mut SyntaxTerms,
         context: &mut Context,
     ) -> Result<Term> {
+        let mut marks = BTreeMap::new();
+        for position in inner.iter().map(|name| name.1).collect::<BTreeSet<_>>() {
+            let (name, value) = &self.values[position];
+            let bases = pole_bases(&value.clone()?.term, context)?;
+            if !bases.is_empty() {
+                let mark = fresh_symbol(name, used);
+                let one = Term::symbol(&mark, context)?.power(-1, context)?;
+                let one = one.power(0, context)?;
+                let named = Term::product(&[Term::symbol(name, context)?, one], context)?;
+                marks.insert(position, (named, (mark, Term::product(&bases, context)?)));
+            }
+        }
+        for (node, position) in inner {
+            if let Some((named, _)) = marks.get(position) {
+                terms.place(*node, Ok(named.clone()))?;
+            }
+        }
         let mut values = Vec::new();
         let built = match terms.node(form).map(|node| &node.shape) {
             Some(&SyntaxShape::Derivative {
@@ -545,19 +566,13 @@ impl<'a> Names<'a> {
             }
             _ => terms.term(text, form, context)?,
         };
-        let free = built.free_symbols(context)?;
-        let mut lost = Vec::new();
         let reached = inner.iter().filter(|(node, _)| terms.is_built(*node));
         for position in reached.map(|name| name.1).collect::<BTreeSet<_>>() {
             let (name, value) = &self.values[position];
-            let value = value.clone()?.term;
-            if free.binary_search(name).is_err() {
-                lost.push(value.clone());
-            }
-            values.push((name.clone(), value));
+            values.push((name.clone(), value.clone()?.term));
+            values.extend(marks.remove(&position).map(|(_, mark)| mark));
         }
-        let term = substitute_operand(&built, &values, context)?;
-        with_zero_products(term, &lost, context)
+        substitute_operand(&built, &values, context)
     }
 
     /// The balls among the values of these names, each by a symbol that now stands
@@ -581,9 +596,8 @@ impl<'a> Names<'a> {
         if found.is_empty() {
             return Ok(balls);
         }
-        let mut used = taken.clone();
-        let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
-        used.extend(words.map(String::from));
+        let mut used = words(text);
+        used.extend(taken.iter().cloned());
         for (_, value) in &self.values {
             let Ok(value) = value else { continue };
             used.extend(value.term.free_symbols(context)?);
@@ -594,13 +608,9 @@ impl<'a> Names<'a> {
             }
         }
         for (position, ball) in found {
-            let mut symbol = format!("{}_", self.values[position].0);
-            while used.contains(&symbol) {
-                symbol.push('_');
-            }
+            let symbol = fresh_symbol(&self.values[position].0, &mut used);
             let term = Term::symbol(&symbol, context)?;
             self.values[position].1 = Ok(NamedValue { term, stored: None });
-            used.insert(symbol.clone());
             balls.insert(symbol, ApproxInput::Enclosure(Box::new(ball)));
         }
         Ok(balls)
@@ -614,6 +624,22 @@ impl<'a> Names<'a> {
         });
         if named { error.without_span() } else { error }
     }
+}
+
+/// The words of `text`, among which are all its names.
+fn words(text: &str) -> BTreeSet<String> {
+    let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+    words.map(String::from).collect()
+}
+
+/// `name` with as many `_` after it as make it none of `used`, which then has it.
+fn fresh_symbol(name: &str, used: &mut BTreeSet<String>) -> String {
+    let mut symbol = format!("{name}_");
+    while used.contains(&symbol) {
+        symbol.push('_');
+    }
+    used.insert(symbol.clone());
+    symbol
 }
 
 /// `result` with a fault as a value; a request failure is an error at once.

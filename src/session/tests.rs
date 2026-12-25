@@ -2170,10 +2170,14 @@ fn a_form_takes_its_values_once_it_is_built() {
             assert_eq!(value.display(c).unwrap(), expected, "{operation} {input}");
         }
     }
-    // The pole of a value that cancels there stays, and only then.
+    // The pole of a value that cancels there stays, and only then. It has a symbol of
+    // its own, which the text shows where the variable captures one of the value.
     let mut session = with_values();
+    let line = fields_in(&mut session, ("simplify", "derivative(0*pole, t, 1)", &[]));
+    assert_eq!(line, "derivative(0*(-1 + x)^(-1), t, 1)");
     let line = fields_in(&mut session, ("simplify", "derivative(0*pole, x, 1)", &[]));
-    assert!(line.contains("0*(-1 + x)^(-1)"), "{line}");
+    let of_x = "substitute(derivative(0*pole_^(-1), x, 1), pole_ = -1 + x)";
+    assert_eq!(line, of_x);
     let line = fields_in(&mut session, ("simplify", "derivative(y*pole, y, 1)", &[]));
     assert!(!line.contains("0*"), "{line}");
     // In a function expression that pole is in the condition.
@@ -2189,6 +2193,69 @@ fn a_form_takes_its_values_once_it_is_built() {
     let request = ("fexpr", "derivative(m*x, x, 1)", &[][..]);
     let line = fields_in(&mut session, request);
     assert_eq!(line, format!("function-value\t{kept}\tdefined({kept})\t-"));
+}
+
+// A name in the first operand of a form can cancel at one place and stay in a
+// branch at another. Its pole at the first place is not lost with it.
+#[test]
+fn a_pole_stays_where_a_name_cancels_and_stays_elsewhere() {
+    let mut session = Session::new();
+    let (pole, hole) = ("(1/(x - 1))", "(x + 1 + 0/(x - 1))");
+    bind(&mut session, "y", "simplify", pole);
+    store(&mut session, "e", ("fexpr", pole, &[]));
+    let whole = ("rat-diff", "((x^2 - 1)/(x - 1))^2/2", &[][..]);
+    store(&mut session, "f", whole);
+    let forms = [
+        "derivative(_, v, 0)",
+        "substitute(_, v = 2)",
+        "derivative(derivative(_, v, 0), t, 0)",
+        "derivative(substitute(_, v = 2), t, 0)",
+        "substitute(v*derivative(_, t, 0), v = 2)",
+        "1 + derivative(_, v, 0)^2",
+    ];
+    let answer = |session: &mut Session, input: &str, point: &str| {
+        let operands = [("binding", point)];
+        let request = request(session, ("f-subs", input, &operands));
+        let outcome = session.execute(&request, &mut fresh());
+        let kind = outcome.result().as_ref().map_err(|error| error.kind());
+        kind.map(|_| String::from(line(&outcome).splitn(5, '\t').last().unwrap()))
+    };
+    let outside = Err(ErrorKind::Fault(FaultKind::OutsideDomain));
+    for (operand, is_dropped) in [
+        ("(0*U + 1)*piecewise(x > 2, U, 1)", false),
+        ("(U - U + 1)*piecewise(x > 2, U, 1)", false),
+        ("cos(0*U)*piecewise(x > 2, U, 1)", false),
+        ("piecewise(x > 2, U, 0*U + 1)", false),
+        ("piecewise(x > 2, U, piecewise(x > 1, U, U^0))", false),
+        ("v*(0*U + 1)*piecewise(x > 2, U, 1)", false),
+        // The written text drops the pole here, since a branch has it as well.
+        ("U^0*piecewise(x > 2, U, 1)", true),
+        ("(U - U)^0*piecewise(x > 2, U, 1)", true),
+        ("0*U + piecewise(x > 2, U, 1)", true),
+        ("U - U + piecewise(x > 2, U, 1)", true),
+    ] {
+        for form in forms {
+            let input = form.replace('_', operand);
+            for (name, text) in [("y", pole), ("e", pole), ("f", hole)] {
+                let [named, written] = [name, text].map(|text| input.replace('U', text));
+                let empty = &mut Session::new();
+                // The point that the pole excludes, and one on each side.
+                assert_eq!(answer(&mut session, &named, "x = 1"), outside, "{named}");
+                let expected = answer(empty, &written, "x = 1");
+                assert_eq!(expected == outside, !is_dropped, "{written}");
+                for point in ["x = 0", "x = 3"] {
+                    let expected = answer(empty, &written, point);
+                    assert!(expected.is_ok(), "{written} at {point}");
+                    assert_eq!(answer(&mut session, &named, point), expected, "{named}");
+                }
+                if name != "e" {
+                    let found = fields_in(&mut session, ("simplify", &named, &[]));
+                    let expected = fields_outside(("simplify", &written, &[]));
+                    assert_eq!(found, expected, "{named}");
+                }
+            }
+        }
+    }
 }
 
 // In a function expression the condition of a name in the first operand of a form

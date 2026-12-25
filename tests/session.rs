@@ -3016,12 +3016,12 @@ fn names_in_random_expressions_are_their_written_values() {
     assert_eq!(session.version(), version);
 }
 
-// The names whose condition stands beside the term, in the first operand of a form
-// and in a `defined`. A value of the session is that of the written text, or, where
-// a pole in a branch that the point leaves out makes that text an error, that of
-// the text with the branch taken: no condition is lost. The other way round, the
-// condition of a whole form refuses points with a value, and a `defined` is false
-// where the condition of a stored function value does not hold.
+// The names in the first operand of a form and in a `defined`. A form has the value
+// of the written text or none: the conditions and the poles of its names are those
+// of the whole form. A `defined` is the one of the written text, or false where the
+// condition of a stored function value does not hold, or that of the text with the
+// branch taken, where a pole in a branch that the point leaves out makes the
+// written text false.
 #[test]
 fn random_forms_lose_no_condition_of_a_name() {
     let mut session = Session::new();
@@ -3047,7 +3047,7 @@ fn random_forms_lose_no_condition_of_a_name() {
         let (mut values, mut errors, mut refused) = (0, 0, 0);
         for index in 0..100 {
             // A function that is written out stands in for one of the numbers.
-            let twice = draw_twice(random, 3, 0..4, (true, true));
+            let twice = draw_twice(random, 3, 0..5, (true, true));
             let [named, written] =
                 [twice.named, twice.written].map(|text| text.replace("(3)", "log(x)"));
             for point in [-2, -1, 0, 1, 3] {
@@ -3077,12 +3077,13 @@ fn random_forms_lose_no_condition_of_a_name() {
                         return;
                     }
                     let is_false = |found: &Vec<String>| found[1].starts_with("[2, 2]");
-                    if found.as_ref().is_none_or(is_false) && operation == "approx" {
-                        assert!(named.contains(['k', 'q']), "{found:?}, not {expected:?}");
-                        refused += 1;
-                    } else if found.is_none() {
+                    if found.as_ref().is_none_or(is_false) {
+                        let has_condition = named.contains(['k', 'q']) || operation == "f-subs";
+                        assert!(has_condition, "{found:?}, not {expected:?}");
                         refused += 1;
                     } else {
+                        // A form has no value where the written text has none.
+                        assert_eq!(operation, "approx", "{found:?}");
                         let mut taken = written.clone();
                         for bound in -1..=2 {
                             let holds = if point > bound { "true" } else { "false" };
@@ -3097,6 +3098,62 @@ fn random_forms_lose_no_condition_of_a_name() {
         }
         assert_eq!(values + errors + refused, 500);
         assert!(values > 100 && refused > 5, "{form}: {values}, {refused}");
+    }
+}
+
+// Outside a function expression a form has no condition beside its term. So the
+// poles of a value have to stay where its name is written, as in the written text,
+// also where the name cancels at one place and stays in a branch at another.
+#[test]
+fn random_forms_keep_the_poles_of_a_name_at_its_places() {
+    let mut session = Session::new();
+    for (name, [operation, input], _) in VALUES_OF_NAMES {
+        let request = at(&session, operation, input);
+        commit(&mut session, name, &request);
+    }
+    let version = session.version();
+    let forms = [
+        "derivative(_, v, 0)",
+        "derivative(_, v, 1)",
+        "substitute(_, v = 2)",
+        "derivative(substitute(_, v = 2), t, 0)",
+        "piecewise(x > 0, derivative(_, v, 0), 1)",
+    ];
+    for (seed, form) in (0x5EED_0000_0000_1100..).zip(forms) {
+        let random = &mut Sequence::new(seed);
+        let (mut same, mut errors) = (0, 0);
+        for _ in 0..300 {
+            let twice = draw_twice(random, 3, 2..5, (true, true));
+            let mut run = |text: &str, version: Option<u64>| {
+                let request = Request::new("simplify", "", &form.replace('_', text));
+                let context = &mut context(wide());
+                let outcome = match version {
+                    Some(version) => {
+                        session.execute(&request.with_context_version(version), context)
+                    }
+                    None => kalyx::execute(&request, context),
+                };
+                match outcome.result() {
+                    Ok(_) => Ok(columns(&outcome)[1..].to_vec()),
+                    Err(error) => Err(error.kind()),
+                }
+            };
+            let found = run(&twice.named, Some(version));
+            let expected = run(&twice.written, None);
+            errors += usize::from(found.is_err());
+            // Only a power of a power of a pole can be written in two ways, such as
+            // `(y^2)^(-1)` as `((-1 + x)^(-1))^(-2)` or as `((-1 + x)^(-2))^(-1)`.
+            if found == expected {
+                same += 1;
+            } else {
+                let is_nested = |text: &String| text.contains(")^(-1))^") || text.contains("))^(-");
+                let nested = |found: &Vec<String>| is_nested(&found[0]);
+                let text = &twice.named;
+                assert!(found.as_ref().is_ok_and(nested), "{text}: {found:?}");
+                assert!(expected.as_ref().is_ok_and(nested), "{text}: {expected:?}");
+            }
+        }
+        assert!(same > 295 && errors > 0, "{form}: {same}, {errors}");
     }
 }
 

@@ -63,6 +63,7 @@ pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
 pub use substitute::substitute_term;
 pub(crate) use substitute::{substitute_operand, with_zero_products};
+pub(crate) use witness::pole_bases;
 
 #[cfg(test)]
 pub(crate) use differentiate::{differentiate_registry_slot_counts, reset_differentiate_counters};

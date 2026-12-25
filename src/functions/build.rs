@@ -19,7 +19,7 @@ use crate::{Context, Error, FaultKind, Result};
 
 use super::FunctionValue;
 use super::domain;
-use super::substitute::{substitute_parts, with_zero_products};
+use super::substitute::substitute_parts;
 use super::witness;
 
 /// Work units charged per syntax or term build step.
@@ -306,8 +306,8 @@ fn run_named_step(
 /// Finishes the `derivative` or the `substitute` of `node`, whose first operand
 /// has the names of `inner` as symbols. The values replace them in one step with
 /// the right sides of a `substitute`, so that no symbol of a value is captured.
-/// The poles of a name that the form drops stay beside it. `in_defined` is that of
-/// [`finish_syntax_node`].
+/// The condition and the poles of each value count for the whole form, also where
+/// its name cancels. `in_defined` is that of [`finish_syntax_node`].
 fn finish_form(
     source: &str,
     node: SyntaxNode,
@@ -346,24 +346,23 @@ fn finish_form(
         _ => {}
     }
     let built = finish_syntax_node(source, node, in_defined, vals, context)?;
-    let free = built.term.free_symbols(context)?;
-    let mut lost = Vec::new();
     for position in inner {
         let (name, value) = &names.values[position];
         let value = value.clone()?;
-        let value = match value.stored {
+        let mut value = match value.stored {
             Some(stored) => unscoped(value.term, stored.condition().clone()),
             None => unscoped_value(&value.term, in_defined, context)?,
         };
-        if free.binary_search(name).is_err() {
-            lost.push(value.term.clone());
-        }
+        let poles = witness::pole_bases(&value.term, context)?;
+        let mut conditions = domain::nonzero_conditions(&poles, context)?;
+        conditions.push(value.condition);
+        value.condition = domain::conjoin(&conditions, context)?;
         bindings.push((name.clone(), value));
     }
     let form = unscoped(built.term, built.condition);
     let (term, condition, _) = substitute_parts(&form, &bindings, in_defined, context)?;
     Ok(BuiltValue {
-        term: with_zero_products(term, &lost, context)?,
+        term,
         condition: domain::conjoin(&[condition, order_condition], context)?,
         had_undefined_branch: built.had_undefined_branch,
     })

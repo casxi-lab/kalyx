@@ -126,6 +126,14 @@ pub(crate) fn strict_negative_bases(roots: &[Term], context: &mut Context) -> Re
     sort_and_dedup_terms(&found, context)
 }
 
+/// The bases of all negative powers in `term`, also of those in a branch or in a
+/// condition: 0 times `term` keeps them, and has a value only where none is 0.
+pub(crate) fn pole_bases(term: &Term, context: &mut Context) -> Result<Vec<Term>> {
+    let zero = Term::number(Rational::from(0_i64), context)?;
+    let product = Term::product(&[zero, term.clone()], context)?;
+    strict_negative_bases(&[product], context)
+}
+
 /// Pushes value operands of an unconditionally strict condition atom onto
 /// `stack` (a comparison or property predicate under zero or more `not`s).
 fn push_strict_condition_operands(
