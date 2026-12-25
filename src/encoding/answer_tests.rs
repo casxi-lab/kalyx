@@ -149,7 +149,11 @@ fn fractions_of(quotient: &RationalFunction) -> Value {
 
 /// The polynomial with these terms, given as exponents and coefficients, in the
 /// ring of [`plane`], the last one first when `reversed` says so.
-fn flat_answer(order: MonomialOrder, terms: &[([u32; 2], i64)], reversed: bool) -> Value {
+pub(super) fn flat_answer(
+    order: MonomialOrder,
+    terms: &[([u32; 2], i64)],
+    reversed: bool,
+) -> Value {
     let (ring, context) = (plane(order), &mut default_context());
     let mut terms: Vec<(&[u32], Rational)> = terms
         .iter()
@@ -171,7 +175,7 @@ fn division(dividend: &MultivariatePolynomial<Rationals>, divisors: &[&str]) -> 
     value_of("multivariate-division", division)
 }
 
-fn real_roots(source: &str) -> Value {
+pub(super) fn real_roots(source: &str) -> Value {
     let roots = isolate_real_roots(&line(), &expand(source), &mut default_context());
     value_of("roots", roots.unwrap())
 }
@@ -197,7 +201,7 @@ fn union(first: &RealSet, second: &RealSet) -> RealSet {
 const ABOVE_ALL: (Endpoint, bool) = (Endpoint::PositiveInfinity, false);
 
 /// The solution in `x` of the disjunction of these comparisons with 0.
-fn solved(comparisons: &[(&str, Relation)], reversed: bool) -> Value {
+pub(super) fn solved(comparisons: &[(&str, Relation)], reversed: bool) -> Value {
     let context = &mut default_context();
     let zero = parse("0", context).unwrap();
     let operands: Vec<Term> = comparisons

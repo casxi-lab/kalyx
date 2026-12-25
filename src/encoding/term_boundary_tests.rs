@@ -742,7 +742,7 @@ fn a_context_with_an_open_frame_decodes_as_one_with_smaller_limits() {
 
 /// A term of at most `depth` levels of random operations, or a symbol where the
 /// operation has no value.
-fn random_term(random: &mut Sequence, depth: u32) -> Term {
+pub(super) fn random_term(random: &mut Sequence, depth: u32) -> Term {
     let context = &mut default_context();
     let leaf = |random: &mut Sequence| {
         let name = *random.pick(&["x", "y", "z_1", "alpha"]);
@@ -825,7 +825,7 @@ fn random_integers<const N: usize>(random: &mut Sequence) -> [i64; N] {
     std::array::from_fn(|_| random.next_in(-9, 9))
 }
 
-fn random_scope(random: &mut Sequence) -> Assumptions {
+pub(super) fn random_scope(random: &mut Sequence) -> Assumptions {
     let mut scope = Assumptions::new();
     for name in ["x", "y", "a", "k_2"] {
         let property = *random.pick(&Property::ALL);

@@ -56,6 +56,8 @@ mod positions;
 mod reader;
 mod results;
 mod root_lists;
+#[cfg(test)]
+mod round_trip_tests;
 mod sets;
 mod stages;
 #[cfg(test)]

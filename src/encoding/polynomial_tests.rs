@@ -91,11 +91,11 @@ fn element(field: &NumberField, pairs: &[(u64, i64)]) -> NumberFieldElement {
     field.from_polynomial(&remainder, context).unwrap()
 }
 
-fn field_value(field: NumberField) -> Value {
+pub(super) fn field_value(field: NumberField) -> Value {
     value_of("number-field", field)
 }
 
-fn element_value(field: &NumberField, pairs: &[(u64, i64)]) -> Value {
+pub(super) fn element_value(field: &NumberField, pairs: &[(u64, i64)]) -> Value {
     let paired = FieldElement::new(field.clone(), element(field, pairs), &mut default_context());
     value_of("field-element", paired.unwrap())
 }
@@ -107,7 +107,7 @@ fn erased(polynomial: Result<ErasedPolynomial>) -> Value {
 /// The polynomial over `ring` in the variable `name` with these terms, added in
 /// this order; over the number field the coefficient of a term $c x^k$ is
 /// $c + k a$.
-fn polynomial(ring: BaseScalarRing, name: &str, pairs: &[(u64, i64)]) -> Value {
+pub(super) fn polynomial(ring: BaseScalarRing, name: &str, pairs: &[(u64, i64)]) -> Value {
     let context = &mut default_context();
     erased(match ring {
         BaseScalarRing::Rationals => {
