@@ -130,10 +130,31 @@ and the notation `krepi@` of a source.
   anew from the [session contract](docs/components/session/contract.md). Unlike
   the reference, a read checks no other binding, an overflow of the version is
   `FaultKind::Internal` and comes before the storage, a removal of nothing
-  commits, and the storage of the bindings counts in every request, in
-  `session-clear` only that of the bindings that it keeps. The rest of both
+  commits, and the storage of the bindings and of the session-scoped assumptions
+  counts in every request, in `session-clear` only that of the bindings that it
+  keeps and of the assumptions. The rest of both
   files, the operations and value kinds of the earlier command layer, has its
   counterpart in the command entry and in the value model.
+- `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/functions.rs`
+  (lines 61 to 88 and 260 to 270: a scope that is given by the name of a
+  binding, and the commands `assumptions` and `assume`) shows which errors a
+  name gives and that `assumptions` returns the scope that it is given. No code
+  of it is in `src/command/session.rs`, `src/command/operands.rs` or
+  `src/session/bindings.rs`, which are written anew from the
+  [session contract](docs/components/session/contract.md#session-scoped-assumptions).
+  The environment of the source holds no assumptions of its own: `assume`
+  returns the scope of its first operand with some facts more, which a caller
+  may bind. Here it changes the assumptions of the session.
+- `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/symbolic/functions/series.rs`
+  (lines 38 to 70, `coefficient`) is the reference of the coefficient that
+  `series-coeff` takes from a series, in `src/functions/series.rs`, which is
+  written anew from the
+  [session contract](docs/components/session/contract.md#roles-of-the-implemented-operations).
+  As there, a power at or above the order and a series that is not evaluated are
+  errors, and a lower power without a term has the coefficient 0. Unlike there,
+  the bound on the power is checked when the operand is read, before the order,
+  and every coefficient has the condition and all the assumptions of the series,
+  where a coefficient 0 of the source loses those of the expansion variable.
 - `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/Casxi/Proofs/Binary64NormalizationWords.lean`
   has a function `pack` on extracted words, which computes what `packMantissa`
   computes on a natural number; the specification of the source,

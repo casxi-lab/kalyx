@@ -72,8 +72,9 @@ the command-line program `kalyx`:
   [output lines](docs/semantics.md#output-lines).
 
 The command-line program `kalyx` runs every operation of the dispatch table
-except the four that need a session, `session-set`, `session-get`,
-`session-vars` and `session-clear`, which fail with `Unsupported` there. An
+except the seven that need a session, `session-set`, `session-get`,
+`session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`,
+which fail with `Unsupported` there. An
 operation name, an optional variable and one input expression make a
 request; operations that take additional operands (such as scopes, properties,
 bindings, second polynomials, multivariate ring specifications, root indices
@@ -154,8 +155,8 @@ operation; `kalyx --help` lists the roles of every operation, and the
 [dispatch table](docs/components/command/contract.md#the-dispatch-table) links
 the contract of each. An operation without an operand that it requires is a
 usage error. The operations that read no input take no `INPUT`: `poly-ring`,
-and `session-get`, `session-vars` and `session-clear`, which work only in a
-session.
+and `session-get`, `session-vars`, `session-clear` and `assumptions`, which work
+only in a session.
 
 ```sh
 kalyx --operand divisor='x - 1' divrem x 'x^2 + 1'
@@ -254,8 +255,10 @@ numerical evaluation on top of them. Its limits are:
   `Completeness`.
 - **Sessions and REPL.** The library has a session
   (`kalyx::session::Session`), which binds names to the values that operations
-  without a session return; only a name bound to an expression can stand in an
-  operand. There is no REPL, user-defined function or public value encoding
+  return and holds assumptions about symbols. In an expression only a name bound
+  to an expression can stand; a name bound to a scope can be given for a whole
+  `scope`, and one bound to a series for the input of `series-coeff`.
+  There is no REPL, user-defined function or public value encoding
   yet, and the command-line program answers each request independently.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request

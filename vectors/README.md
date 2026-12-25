@@ -568,13 +568,15 @@ by the slices below. A test checks these numbers.
 
 A slice is enabled when its entry in `SLICES` is marked enabled and the
 dispatch table of the command entry registers every command that it selects by
-name. The test reads this from the command entry, which fails a request whose
-operation the table does not hold with `Unsupported`, without a span and
-before any work. The other slices are marked pending (so slices with no
+name. The test looks each name up in the metadata of that table
+(`kalyx::command::operation`), since `execute` fails an operation that needs a
+session as it fails a name that the table does not hold. The other slices are
+marked pending (so slices with no
 dispatch commands or row-id subsets remain pending until explicitly enabled):
 the test counts their rows, prints the counts and checks them, and replays
 none of them. The test reads the three files once and replays the rows of an
 enabled slice, each row that it runs as one request through `execute`, but
+for the rows of `session_environment`, which run through `Session::execute`, and
 for the rows about the command line, which run through the program
 ([below](#rows-that-run-through-the-program)):
 
@@ -592,6 +594,16 @@ for the rows about the command line, which run through the program
   runs through the program, since the library entry has no usage error. A
   case with `--work N` for an `N` other than 0 is not compared, but for five
   that run through the program.
+- A case of `assume` or `assumptions` runs in a new session under the default
+  limits. The scope that `assumptions` takes becomes an entry of its role
+  `scope`. The arguments of `assume` are a scope, a name, a property and `true`
+  or `false`: the case becomes `assume` of the scope, unless it is empty, and
+  then `assume` of the fact, `x: integer`, or `x: !integer` for `false`. The
+  expected answer is a scope, which must be the text of the value in the
+  `committed` line of `assume` or the `answer` line of `assumptions`, without
+  the braces of the earlier program and as `-` when it is empty. After an
+  expected error the version and the assumptions of the session must be what
+  they were.
 - **Frozen algebraic literal rewrites (replay harness only).** The earlier
   command-line vectors are never edited; when a slice replays an expression
   operand or expected answer written with an earlier literal head,
@@ -644,7 +656,8 @@ for the rows about the command line, which run through the program
   form yet and are reported as a difference if replayed directly.
 
 The replay compares only the answer, the result state and the error kind,
-never display text or work. A row that is `ok` needs a value equal by
+never work, and display text only for the scopes above. A row that is `ok` needs
+a value equal by
 canonical form to its answer, read with `parse`; a result state needs the same
 state; and an error needs the same kind and, for a `ResourceLimit` under
 `max_work=0`, the field `max_work`. An expected answer splits as an answer
@@ -716,18 +729,21 @@ above.
 | `numerical_evaluation` | `approx` | `approximate 2`, `approximate -8` | | 3, 0, 324 | enabled: 326 compared, 1 under other budgets |
 | `binary64_scalar_fixtures` | | | | 0, 0, 0 | enabled: 0 compared (6 external fixture files, 1,053 rows) |
 | `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | pending |
-| `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | pending |
+| `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | enabled: 4 compared |
 | `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | enabled: 0 compared, 8 through the program |
 | `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
 | `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The 19 enabled slices hold 172 command-line cases, 9,853 library observations
-and 1,296 root calls in `vectors/` (11,321 rows total, plus 6 external scalar
+The 20 enabled slices hold 176 command-line cases, 9,853 library observations
+and 1,296 root calls in `vectors/` (11,325 rows total, plus 6 external scalar
 fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
 bit-exact on host in `tests/binary64.rs`), and replay with all specification
-differences accounted for in `tests/slices.rs`. The 4 pending slices hold 36
-command-line cases, 0 library observations and 0 root calls in `vectors/`
-(36 rows total; the pending slices also cover 162 integration test inventory
-rows, 222 rows of `terminal_session.tsv` and 28 rows of
-`terminal_collections.tsv`). A test in `tests/slices.rs` parses the table above
-and asserts that it matches `SLICES` row for row.
+differences accounted for in `tests/slices.rs`. The 3 pending slices hold 32
+command-line cases, 0 library observations and 0 root calls in `vectors/` (32
+rows total; the pending slices also cover 141 integration test inventory rows,
+222 rows of `terminal_session.tsv` and 28 rows of `terminal_collections.tsv`).
+The slice `session_environment` also covers the 21 rows `environment::sessions`
+of `integration_tests.tsv`: 17 have a test of the same name in
+`tests/session.rs`, and the 4 that `LATER` names there need stored values in
+further operands. A test in `tests/slices.rs` parses the table above and asserts
+that it matches `SLICES` row for row.

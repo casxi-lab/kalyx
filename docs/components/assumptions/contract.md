@@ -121,7 +121,9 @@ scope with facts, and `parse_scope` reads it back as an equal scope, under
 limits that admit it. A scope without facts, such as that of `x: complex`, has
 the empty text, which `parse_scope` does not read, and its column is `-`. The
 display of a value of the kind `assumption-scope` is the same text, and `-` for
-a scope without facts.
+a scope without facts, which the input of `assume` and the role `scope` of
+`assumptions` and of `approx`
+[read back](../session/contract.md#bound-names-in-operands) as the empty scope.
 
 - **Literals of a mask.** `Assumptions::mask_basis`, crate-internal, gives each
   of the 26 constructible masks one or two literals, properties that hold or do
