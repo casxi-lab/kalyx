@@ -378,6 +378,13 @@ impl Error {
         self
     }
 
+    /// The error without its source span, for text in whose place something else
+    /// was read, such as a name that stands for a stored value.
+    pub(crate) fn without_span(mut self) -> Self {
+        self.span = None;
+        self
+    }
+
     /// The error with its source span, if any, shifted right by `offset`
     /// bytes; its kind, message, cause frames and exceeded limit stay the
     /// same. Used when a sub-slice of an operand is parsed separately so the

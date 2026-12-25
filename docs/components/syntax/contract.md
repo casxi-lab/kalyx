@@ -301,31 +301,36 @@ A caller inside the crate can read an input, and then have a term of its own
 used where the input has a name or another part. `read_tree` and
 `read_condition_tree`, crate-internal, read an `input` and a `condition_input`
 into their syntax tree and build nothing. `SyntaxTerms`, which holds such a tree
-and builds the term of a node by its index, has two methods for this:
+and builds the term of a node by its index, has three methods for this:
 
-- `place(index, term)` puts `term` in the place of the node, which may be of any
-  kind. When the building reaches the node, it charges the one unit of a node at
-  its range and takes `term`; the nodes below it are neither built nor charged.
-  What it cost to make `term` is up to the caller. An operation that fails on
-  `term` has the span of its node in the input, as every operation has. The
-  method fails with `Fault(Internal)`, without a span, when the tree has no such
-  node, or when the node is built or has a term in its place already.
+- `place(index, value)` puts `value`, a term or an error, in the place of the
+  node, which may be of any kind. When the building reaches the node, it charges
+  the one unit of a node at its range and takes the term, or fails with the error
+  as it is; the nodes below it are neither built nor charged. So an error is
+  reported in the order of the building, and never when the building does not come
+  to the node. What it cost to make `value` is up to the caller. An operation that
+  fails on the term has the span of its node in the input, as every operation has.
+  The method fails with `Fault(Internal)`, without a span, when the tree has no
+  such node, or when the node is built or has a term or an error in its place
+  already.
+- `node(index)` gives the node while it is in the tree, so that a caller can build
+  its operands one by one.
 - `is_built(index)` tells whether the node has left the tree, whatever fails
-  afterwards. A leaf and a node with a term in its place leave it when their
+  afterwards. A leaf and a node with a value in its place leave it when their
   turn comes, before their charge, a `piecewise` before its condition is built,
   every other node once all its operands are built, and an
   [element](#terms-in-literals) that is a literal when it is given out. The
   nodes that the building does not come to stay: those of a branch that
-  `piecewise` does not select, those below a node with a term in its place, and
+  `piecewise` does not select, those below a node with a value in its place, and
   those after a failure. A truth value, a string, a collection and a call of a
   user function stay as well when a term comes to them, which then fails there.
-  A node that stays, and has no term in its place yet, can still take one. So
+  A node that stays, and has no value in its place yet, can still take one. So
   `f(x) + 1` fails at the call of the user function `f` with no node built, and
   `piecewise(1/0 > 0, x, y)` at the division with the `piecewise` built, but not
   the comparison.
 
-Nothing outside the tests calls `read_condition_tree`, `place` and `is_built`
-yet.
+`src/command/operands.rs` uses them for the names that a session binds, as the
+[session contract](../session/contract.md#bound-names-in-operands) states.
 
 ### Lexical modes
 

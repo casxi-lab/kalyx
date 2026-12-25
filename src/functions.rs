@@ -60,8 +60,8 @@ mod witness;
 
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
-pub(crate) use substitute::substitute_operand;
 pub use substitute::substitute_term;
+pub(crate) use substitute::{substitute_operand, with_zero_products};
 
 #[cfg(test)]
 pub(crate) use differentiate::{differentiate_registry_slot_counts, reset_differentiate_counters};

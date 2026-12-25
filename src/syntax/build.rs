@@ -10,8 +10,9 @@
 //! skipped completely without building or charging any of its nodes. The truth
 //! values, strings and collections of a literal are no terms: [`SyntaxTerms`]
 //! gives them out as they were read, and an expression that evaluates one
-//! fails. A term that was built elsewhere can stand in the place of a node of
-//! [`SyntaxTerms`], and the node and those below it are then not evaluated.
+//! fails. A term that was built elsewhere, or an error, can stand in the place
+//! of a node of [`SyntaxTerms`], and the node and those below it are then not
+//! evaluated.
 //!
 //! Each evaluated syntax node charges one unit before the builder calls the
 //! term core or assumptions module for it, and an error without a span gets
@@ -95,7 +96,7 @@ pub(super) fn build(source: &str, tree: SyntaxTree, context: &mut Context) -> Re
 /// second use of any of them fails with `Fault(Internal)`.
 pub(crate) struct SyntaxTerms {
     nodes: Vec<Option<SyntaxNode>>,
-    terms: Vec<Option<Term>>,
+    terms: Vec<Option<Result<Term>>>,
 }
 
 /// A node of a literal, taken out of its [`SyntaxTerms`] with its range.
@@ -173,21 +174,22 @@ impl SyntaxTerms {
         }
     }
 
-    /// Puts `term` in the place of the node at `index`, which may be of any
-    /// kind. A term that reaches the node then takes `term` for the charge of
-    /// one node, as a symbol has it, and leaves the nodes below it as they are.
-    /// What `term` was built from, and what that cost, is up to the caller.
+    /// Puts `value` in the place of the node at `index`, which may be of any
+    /// kind. A term that reaches the node then takes the term of `value`, or
+    /// fails with its error, for the charge of one node, as a symbol has it, and
+    /// leaves the nodes below it as they are. What `value` was built from, and
+    /// what that cost, is up to the caller.
     ///
     /// # Errors
     ///
     /// `Fault(Internal)`, without a span, when the tree has no node at `index`,
-    /// or when that node [is built](SyntaxTerms::is_built) or has a term in its
+    /// or when that node [is built](SyntaxTerms::is_built) or has a value in its
     /// place already.
-    #[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
-    pub(crate) fn place(&mut self, index: usize, term: Term) -> Result<()> {
-        match self.nodes.get(index) {
-            Some(Some(node)) if !has_term(&self.terms, index) => {
-                store_term(&mut self.terms, index, term, node.range)
+    pub(crate) fn place(&mut self, index: usize, value: Result<Term>) -> Result<()> {
+        match (self.nodes.get(index), self.terms.get_mut(index)) {
+            (Some(Some(_)), Some(slot @ None)) => {
+                *slot = Some(value);
+                Ok(())
             }
             _ => Err(Error::new(
                 FaultKind::Internal,
@@ -197,6 +199,11 @@ impl SyntaxTerms {
         }
     }
 
+    /// The node at `index`, unless it [is built](SyntaxTerms::is_built).
+    pub(crate) fn node(&self, index: usize) -> Option<&SyntaxNode> {
+        self.nodes.get(index)?.as_ref()
+    }
+
     /// Whether the node at `index` has left the tree: a leaf and a node with a
     /// term [in its place](SyntaxTerms::place) when their turn comes, a
     /// `piecewise` before its condition is built, a literal when it is given out
@@ -204,7 +211,6 @@ impl SyntaxTerms {
     /// operands are built. A failure after that does not put it back. A node
     /// that the building does not come to stays, as in a branch that is not
     /// selected, and so does a literal or a user call at which a term fails.
-    #[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
     pub(crate) fn is_built(&self, index: usize) -> bool {
         matches!(self.nodes.get(index), Some(None))
     }
@@ -339,7 +345,7 @@ fn build_field_node(
     whole: SyntaxRange,
     field: SyntaxFieldNode,
     nodes: &mut [Option<SyntaxNode>],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     context: &mut Context,
 ) -> Result<NumberField> {
     let poly_term = run_build_into(source, whole, field.polynomial, nodes, terms, context)?;
@@ -420,7 +426,7 @@ fn build_union_intervals(
     range: SyntaxRange,
     intervals: &[SyntaxIntervalNode],
     nodes: &mut [Option<SyntaxNode>],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     context: &mut Context,
 ) -> Result<RealSet> {
     let mut acc = spanned(RealSet::empty(context), range)?;
@@ -440,7 +446,7 @@ fn build_interval(
     whole: SyntaxRange,
     interval: SyntaxIntervalNode,
     nodes: &mut [Option<SyntaxNode>],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     context: &mut Context,
 ) -> Result<RealSet> {
     let first_term = run_build_into(source, whole, interval.first, nodes, terms, context)?;
@@ -548,7 +554,7 @@ fn into_slots(mut nodes: Vec<SyntaxNode>) -> Vec<Option<SyntaxNode>> {
 }
 
 /// Allocates `count` empty term slots.
-fn empty_terms(count: usize) -> Vec<Option<Term>> {
+fn empty_terms(count: usize) -> Vec<Option<Result<Term>>> {
     let mut terms = Vec::with_capacity(count);
     while terms.len() < count {
         terms.push(None);
@@ -563,7 +569,7 @@ fn run_build_into(
     whole: SyntaxRange,
     root_index: usize,
     nodes: &mut [Option<SyntaxNode>],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     context: &mut Context,
 ) -> Result<Term> {
     let mut stack = vec![SyntaxBuildStep::Eval(root_index)];
@@ -579,7 +585,7 @@ fn build_step(
     whole: SyntaxRange,
     step: SyntaxBuildStep,
     nodes: &mut [Option<SyntaxNode>],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     stack: &mut Vec<SyntaxBuildStep>,
     context: &mut Context,
 ) -> Result<()> {
@@ -639,19 +645,24 @@ fn build_step(
 
 /// Evaluates a leaf node directly, schedules lazy branching for `piecewise`,
 /// or schedules child evaluations before `Finish` for composite nodes. Of a
-/// node with a term in its place, only the charge remains.
+/// node with a value in its place, only the charge and the error of the value
+/// remain.
 fn eval_node(
     source: &str,
     whole: SyntaxRange,
     index: usize,
     nodes: &mut [Option<SyntaxNode>],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     stack: &mut Vec<SyntaxBuildStep>,
     context: &mut Context,
 ) -> Result<()> {
     if has_term(terms, index) {
         let node = take_node(nodes, index, whole)?;
-        return context.charge_at(BUILD_CHARGE, node.range.span());
+        context.charge_at(BUILD_CHARGE, node.range.span())?;
+        return match terms.get(index) {
+            Some(Some(Err(error))) => Err(error.clone()),
+            _ => Ok(()),
+        };
     }
     let leaf_or_piecewise = match nodes.get(index) {
         Some(Some(node)) => match &node.shape {
@@ -879,7 +890,7 @@ fn dispatch_piecewise(
     condition: usize,
     then_branch: usize,
     else_branch: usize,
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     stack: &mut Vec<SyntaxBuildStep>,
 ) -> Result<()> {
     match condition_truth(terms, condition) {
@@ -920,9 +931,9 @@ fn dispatch_piecewise(
 
 /// Returns `Some(true)` or `Some(false)` if `terms[index]` is a truth
 /// condition literal.
-fn condition_truth(terms: &[Option<Term>], index: usize) -> Option<bool> {
+fn condition_truth(terms: &[Option<Result<Term>>], index: usize) -> Option<bool> {
     match terms.get(index) {
-        Some(Some(term)) => match term.as_condition() {
+        Some(Some(Ok(term))) => match term.as_condition() {
             Some((CondShape::Truth(value), _)) => Some(*value),
             _ => None,
         },
@@ -935,7 +946,7 @@ fn condition_truth(terms: &[Option<Term>], index: usize) -> Option<bool> {
 fn finish_node(
     source: &str,
     node: SyntaxNode,
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     context: &mut Context,
 ) -> Result<Term> {
     let range = node.range;
@@ -1181,7 +1192,7 @@ fn algebraic_root_index(index_term: &Term, range: SyntaxRange, context: &Context
 /// The power of the node over `range`: the term of `base` raised to the
 /// term of `exponent`, which must be an integer number.
 fn power(
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     base: usize,
     exponent: usize,
     exponent_range: SyntaxRange,
@@ -1231,7 +1242,7 @@ fn not_an_integer(range: SyntaxRange) -> Error {
 /// or a `/` is the term of its negation or its reciprocal, which is built.
 fn chain_terms(
     operands: &[SyntaxOperand],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     context: &mut Context,
 ) -> Result<Vec<Term>> {
     let mut list = Vec::with_capacity(operands.len());
@@ -1249,7 +1260,7 @@ fn chain_terms(
 /// the reciprocal of its operand.
 fn chain_term(
     operand: SyntaxOperand,
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     context: &mut Context,
 ) -> Result<Term> {
     let range = operand.range;
@@ -1267,7 +1278,7 @@ fn chain_term(
 /// Takes the terms at `indices` out of `terms`, in order.
 fn take_list(
     indices: &[usize],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     range: SyntaxRange,
 ) -> Result<Vec<Term>> {
     let mut list = Vec::with_capacity(indices.len());
@@ -1284,7 +1295,7 @@ fn take_list(
 fn take_bindings<'a>(
     source: &'a str,
     bindings: &[SyntaxBindingNode],
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
 ) -> Result<Vec<(&'a str, Term)>> {
     let mut list = Vec::with_capacity(bindings.len());
     let mut index = 0;
@@ -1329,13 +1340,13 @@ fn take_node(
 
 /// Takes the term of the node `index` out of `terms`, where it waits for the
 /// one node that holds it.
-fn take(terms: &mut [Option<Term>], index: usize, range: SyntaxRange) -> Result<Term> {
+fn take(terms: &mut [Option<Result<Term>>], index: usize, range: SyntaxRange) -> Result<Term> {
     let taken = match terms.get_mut(index) {
         Some(slot) => slot.take(),
         None => None,
     };
     match taken {
-        Some(term) => Ok(term),
+        Some(term) => term,
         None => Err(Error::new(
             FaultKind::Internal,
             range.span(),
@@ -1344,22 +1355,22 @@ fn take(terms: &mut [Option<Term>], index: usize, range: SyntaxRange) -> Result<
     }
 }
 
-/// Whether `terms` holds a term for the node `index`: one that was put in the
-/// place of the node, or that waits for the node that holds this one.
-fn has_term(terms: &[Option<Term>], index: usize) -> bool {
+/// Whether `terms` holds a term or an error for the node `index`: one that was
+/// put in the place of the node, or that waits for the node that holds this one.
+fn has_term(terms: &[Option<Result<Term>>], index: usize) -> bool {
     matches!(terms.get(index), Some(Some(_)))
 }
 
 /// Stores `term` into `terms[index]`.
 fn store_term(
-    terms: &mut [Option<Term>],
+    terms: &mut [Option<Result<Term>>],
     index: usize,
     term: Term,
     range: SyntaxRange,
 ) -> Result<()> {
     match terms.get_mut(index) {
         Some(slot) => {
-            *slot = Some(term);
+            *slot = Some(Ok(term));
             Ok(())
         }
         None => Err(Error::new(

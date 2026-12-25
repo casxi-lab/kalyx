@@ -19,35 +19,47 @@
 //!
 //! This module is the one place of the command entry that reads the text of
 //! an operand with the grammar. In a session, the functions that take the
-//! [`Table`], which carries the bindings, replace each free symbol that the
-//! session binds by its stored term, once and all at the same time, and
-//! [`read_scope`] takes a whole text that is one name as the name of a stored
-//! scope; no binding enters what the others read. Outside a session they do and
-//! charge what the parser does and charges. The table also gives the assumptions
-//! of the session, which [`with_session_scope`] merges with a scope once the
-//! operands are read. What else a session brings to an operand, such as its user
-//! functions, belongs here and in the table.
+//! [`Table`], which carries the bindings, read an expression or a condition into
+//! its syntax tree, give each name in it that the session binds its stored value,
+//! all at the same time, and only then build the operand. The module `terms` says
+//! what a value of each kind is in an expression. [`read_scope`] and the module
+//! `stored` take a whole text that is one name as the name of a stored value; no
+//! binding enters what the others read. Outside a session they do and charge what
+//! the parser does and charges. The table also gives the assumptions of the
+//! session, which [`with_session_scope`] merges with a scope once the operands are
+//! read. What else a session brings to an operand, such as its user functions,
+//! belongs here and in the table.
 
 pub(super) mod stored;
+mod terms;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
-use crate::coefficient::NumberField;
+use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Context, StorageCost};
-use crate::functions::{FunctionValue, substitute_operand};
+use crate::functions::{FunctionValue, substitute_operand, with_zero_products};
+use crate::multivariate::MultivariateRing;
 use crate::real_sets::RealSet;
 use crate::session::Bindings;
-use crate::syntax::{self, SyntaxTree};
+use crate::syntax::tree::{SyntaxRange, SyntaxShape, text_at};
+use crate::syntax::{self, SyntaxTerms, SyntaxTree};
 use crate::term::Term;
 use crate::value::Value;
-use crate::{CauseFrame, Error, FaultKind, LimitField, LimitScope, Result};
+use crate::{CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, Result};
 
 use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
 use super::{Operand, Request};
+use terms::{Takes, term_of};
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
+
+/// The message of a name in an expression whose value no expression has there.
+const NOT_AN_EXPRESSION: &str =
+    "a name of the expression is bound to a value that is not an expression";
 
 /// The signature of an operation: the roles of the operand table that it
 /// reads, in their order. The input, the operand 0, comes before them.
@@ -339,26 +351,245 @@ pub(super) fn read_entry(
     in_operand(read_term(table, entry.text, context), name, entry.index)
 }
 
-/// Reads `text` as an expression with the start symbol `input`, then replaces
-/// the symbols that the session of `table` binds.
+/// The functions of the parser that build the term of a text and read its tree.
+type Grammar = (
+    fn(&str, &mut Context) -> Result<Term>,
+    fn(&str, &mut Context) -> Result<SyntaxTree>,
+);
+
+/// Reads `text` as an expression with the start symbol `input`, in which the
+/// names that the session of `table` binds stand for their stored values.
 ///
 /// # Errors
 ///
-/// The errors of `parse`, each with its span into `text`, and those of the
-/// replacement, without a span: `Fault(Unsupported)` for a name bound to a
-/// value that is no term, the faults of the operations of the term, such as
-/// `Fault(DivisionByZero)`, and the request failures of the charges.
+/// The errors of `parse` for the text with the values written out, with a span
+/// into `text` unless such a name is written there, and `Fault(Unsupported)`,
+/// without a span, for a value that no expression has.
 pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
-    let term = syntax::parse(text, context)?;
-    replace_bound(table, term, context)
+    let grammar: Grammar = (syntax::parse, syntax::read_tree);
+    read_named(table, text, grammar, Takes::Term, context)
 }
 
-/// Reads `text` as a condition with the start symbol `condition_input`, then
-/// replaces the symbols that the session of `table` binds, with the errors of
-/// `parse_condition` and of the replacement, as [`read_term`].
+/// [`read_term`] for an operand in the polynomial ring `ring`, whose names may
+/// also stand for multivariate values. A text that is one name as a whole fails
+/// with `Fault(VariableMismatch)`, without a span, for a value of another ring.
+pub(super) fn read_ring_term(
+    table: &Table<'_>,
+    ring: &MultivariateRing<Rationals>,
+    text: &str,
+    context: &mut Context,
+) -> Result<Term> {
+    let is_name = crate::term::check_name(trimmed(text).0).is_ok();
+    let grammar: Grammar = (syntax::parse, syntax::read_tree);
+    let takes = Takes::Ring(is_name.then_some(ring));
+    read_named(table, text, grammar, takes, context)
+}
+
+/// [`read_term`] for a condition, with the start symbol `condition_input`.
 pub(super) fn read_condition(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
-    let condition = syntax::parse_condition(text, context)?;
-    replace_bound(table, condition, context)
+    let grammar: Grammar = (syntax::parse_condition, syntax::read_condition_tree);
+    read_named(table, text, grammar, Takes::Term, context)
+}
+
+/// Reads `text` by `grammar`, with values of the kinds of `takes` for its names.
+/// The parser alone reads it where the session of `table` binds nothing.
+fn read_named(
+    table: &Table<'_>,
+    text: &str,
+    (parse, read): Grammar,
+    takes: Takes<'_>,
+    context: &mut Context,
+) -> Result<Term> {
+    let Some(bindings) = table.bindings.filter(|bindings| !bindings.is_empty()) else {
+        return parse(text, context);
+    };
+    let tree = read(text, context)?;
+    let names = Names::find(bindings, text, &tree, takes, context)?;
+    let mark = context.mark();
+    let result = names.build(text, tree, context);
+    context.restore(mark);
+    result.map_err(|error| names.locate(error))
+}
+
+/// The names of a text that its session binds, and their places in its tree.
+#[derive(Default)]
+struct Names {
+    /// Each name once, with the term of its value or the fault that it has when
+    /// the building comes to it.
+    values: Vec<(String, Result<Term>)>,
+    /// The nodes that take a value, each with the position of its name.
+    nodes: BTreeMap<usize, usize>,
+    /// The outermost `derivative`s and `substitute`s, each with the nodes and the
+    /// positions of the names in its first operand, which are symbols until the
+    /// form is built.
+    forms: BTreeMap<usize, Vec<(usize, usize)>>,
+    /// Where all these names are written.
+    ranges: Vec<SyntaxRange>,
+}
+
+impl Names {
+    /// The names of `text` with the syntax tree `tree` that `bindings` binds,
+    /// without those in the polynomial of a `root` or a `croot` and those that a
+    /// `substitute` replaces in its first operand.
+    ///
+    /// Charges for each distinct name, from the left to the right, its bytes and
+    /// one unit, bound or not, and what the term of its value costs. Only a
+    /// request failure is an error.
+    fn find(
+        bindings: &Bindings,
+        text: &str,
+        tree: &SyntaxTree,
+        takes: Takes<'_>,
+        context: &mut Context,
+    ) -> Result<Self> {
+        // The first operands around a node, from the outermost: where the form
+        // starts, its node and the names that it hides, `None` for every name. A
+        // node comes after those below it, so backwards a form comes first.
+        let mut around: Vec<(usize, usize, Option<BTreeSet<&str>>)> = Vec::new();
+        let mut ahead = Vec::new();
+        let mut found = Vec::new();
+        for (index, node) in tree.nodes.iter().enumerate().rev() {
+            let start = node.range.start;
+            while around.pop_if(|(form, ..)| start < *form).is_some() {}
+            if let Some((_, form)) = ahead.pop_if(|(operand, _)| *operand == index) {
+                around.push(form);
+            }
+            match &node.shape {
+                SyntaxShape::Derivative { expr, .. } => {
+                    ahead.push((*expr, (start, index, Some(BTreeSet::new()))));
+                }
+                SyntaxShape::Substitute { target, bindings } => {
+                    let hides = bindings.iter().map(|left| text_at(text, left.name));
+                    ahead.push((*target, (start, index, Some(hides.collect::<Result<_>>()?))));
+                }
+                SyntaxShape::RealRoot { polynomial, .. }
+                | SyntaxShape::ComplexRoot { polynomial, .. } => {
+                    ahead.push((*polynomial, (start, index, None)));
+                }
+                SyntaxShape::Symbol => {
+                    let name = text_at(text, node.range)?;
+                    let mut hides = around.iter().map(|(.., hides)| hides.as_ref());
+                    if hides.all(|hides| hides.is_some_and(|hides| !hides.contains(name))) {
+                        found.push((index, node.range, name, around.first().map(|form| form.1)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut names = Self::default();
+        let mut known = BTreeMap::new();
+        for (index, range, name, form) in found.into_iter().rev() {
+            if !known.contains_key(name) {
+                // `usize` is 64 bits wide on every target of the library.
+                context.charge((name.len() as u64).saturating_add(1))?;
+                let value = bindings.get(name);
+                known.insert(name, value.map(|_| names.values.len()));
+                if let Some(value) = value {
+                    let term = fault_apart(term_of(value, takes, context))?;
+                    names.values.push((String::from(name), term));
+                }
+            }
+            let Some(&Some(position)) = known.get(name) else {
+                continue;
+            };
+            names.ranges.push(range);
+            match form {
+                Some(form) if names.values[position].1.is_ok() => {
+                    names.forms.entry(form).or_default().push((index, position));
+                }
+                _ => {
+                    names.nodes.insert(index, position);
+                }
+            }
+        }
+        Ok(names)
+    }
+
+    /// The term of `text` with these names. The forms are built before the rest,
+    /// and a fault of one is reported when the building comes to it.
+    fn build(&self, text: &str, tree: SyntaxTree, context: &mut Context) -> Result<Term> {
+        let root = tree.nodes.len().saturating_sub(1);
+        let mut terms = SyntaxTerms::new(tree);
+        for (&node, &position) in &self.nodes {
+            terms.place(node, self.values[position].1.clone())?;
+        }
+        for (&form, inner) in &self.forms {
+            let term = self.build_form(text, form, inner, &mut terms, context);
+            terms.place(form, fault_apart(term)?)?;
+        }
+        let term = terms.term(text, root, context)?;
+        context.check_storage(term.storage(), LimitScope::Value)?;
+        Ok(term)
+    }
+
+    /// The term of the node `form` with the names `inner` in its first operand.
+    /// It is built with these names as symbols, which their values then replace in
+    /// one step with the right sides of a `substitute`, so that no symbol of a
+    /// value is captured. The poles of a name that the form drops stay beside it.
+    fn build_form(
+        &self,
+        text: &str,
+        form: usize,
+        inner: &[(usize, usize)],
+        terms: &mut SyntaxTerms,
+        context: &mut Context,
+    ) -> Result<Term> {
+        let mut values = Vec::new();
+        let built = match terms.node(form).map(|node| &node.shape) {
+            Some(&SyntaxShape::Derivative {
+                expr,
+                variable,
+                order,
+            }) => {
+                let expr = terms.term(text, expr, context)?;
+                let order = terms.term(text, order, context)?;
+                Term::derivative(&expr, text_at(text, variable)?, &order, context)?
+            }
+            Some(SyntaxShape::Substitute { target, bindings }) => {
+                let (target, bindings) = (*target, bindings.clone());
+                let target = terms.term(text, target, context)?;
+                let mut symbols = Vec::with_capacity(bindings.len());
+                for binding in bindings {
+                    let name = text_at(text, binding.name)?;
+                    let value = terms.term(text, binding.value, context)?;
+                    values.push((String::from(name), value));
+                    symbols.push((name, Term::symbol(name, context)?));
+                }
+                Term::substitute(&target, &symbols, context)?
+            }
+            _ => terms.term(text, form, context)?,
+        };
+        let free = built.free_symbols(context)?;
+        let mut lost = Vec::new();
+        let reached = inner.iter().filter(|(node, _)| terms.is_built(*node));
+        for position in reached.map(|name| name.1).collect::<BTreeSet<_>>() {
+            let (name, value) = &self.values[position];
+            let value = value.clone()?;
+            if free.binary_search(name).is_err() {
+                lost.push(value.clone());
+            }
+            values.push((name.clone(), value));
+        }
+        let term = substitute_operand(&built, &values, context)?;
+        with_zero_products(term, &lost, context)
+    }
+
+    /// `error`, without its span if one of these names is written there.
+    fn locate(&self, error: Error) -> Error {
+        let named = error.span().is_some_and(|span| {
+            let mut ranges = self.ranges.iter();
+            ranges.any(|name| span.start() < name.end && name.start < span.end())
+        });
+        if named { error.without_span() } else { error }
+    }
+}
+
+/// `result` with a fault as a value; a request failure is an error at once.
+fn fault_apart<T>(result: Result<T>) -> Result<Result<T>> {
+    match result {
+        Err(error) if !matches!(error.kind(), ErrorKind::Fault(_)) => Err(error),
+        result => Ok(result),
+    }
 }
 
 /// Reads `text` as an expression in which the names are not those of the
@@ -577,18 +808,6 @@ pub(super) fn read_function(
     FunctionText::read(text, context)?.build(table, Assumptions::new(), context)
 }
 
-/// `term`, a value or a condition, with every free symbol that the session of
-/// `table` binds replaced by its stored term, all at the same time: a symbol
-/// of a stored term is not looked up again. Outside a session, and in a
-/// session without bindings, `term` itself, and nothing is charged.
-fn replace_bound(table: &Table<'_>, term: Term, context: &mut Context) -> Result<Term> {
-    let terms = bound_terms(table, &term, context)?;
-    if terms.is_empty() {
-        return Ok(term);
-    }
-    substitute_operand(&term, &terms, context)
-}
-
 /// The free symbols of `term` that the session of `table` binds, with their
 /// stored terms, in the byte order of the names; `Fault(Unsupported)` for a
 /// name bound to a value that is no term. Charges the walk of `term` and, for
@@ -611,11 +830,7 @@ fn bound_terms(
             continue;
         };
         let Some(stored) = value.as_term() else {
-            return Err(Error::new(
-                FaultKind::Unsupported,
-                None,
-                "a name of the expression is bound to a value that is not an expression",
-            ));
+            return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
         };
         terms.push((symbol, stored.clone()));
     }
