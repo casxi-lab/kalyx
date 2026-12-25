@@ -1,5 +1,5 @@
 //! The session environment, as code outside the library sees it: the rows of
-//! `tests/fixtures/environment.tsv` in one session, and the 17 session tests
+//! `tests/fixtures/environment.tsv` in one session, and the 20 session tests
 //! of the earlier implementation that kalyx has a counterpart of, written
 //! anew for its public interface. After them come the requests of
 //! `tests/fixtures/stored_names_regression.tsv`, and random sessions against a
@@ -34,7 +34,7 @@ use kalyx::algebra::RationalFunction;
 use kalyx::command::{Answer, Operand, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::session::Session;
-use kalyx::syntax::parse_scope;
+use kalyx::syntax::{parse_condition, parse_number_field, parse_real_set, parse_scope};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled,
 };
@@ -252,6 +252,77 @@ fn ex3_failed_definition_changes_nothing() {
     assert_eq!(session.version(), 2);
 }
 
+/// The outcome of `at` of `input` in `x` at `point` in `session`.
+fn at_point(session: &mut Session, input: &str, point: &str) -> Outcome {
+    let request = at(session, "at", input).with_operand("point", point);
+    session.execute(&request, &mut fresh())
+}
+
+/// Asserts that `outcome` is a fault of `kind` at the input of `operation`,
+/// without a span: the text itself is right.
+fn assert_stored_fault(outcome: Outcome, operation: &str, kind: FaultKind) {
+    let error = error(outcome);
+    assert_eq!(error.kind(), ErrorKind::Fault(kind), "{error:?}");
+    assert_eq!(error.span(), None, "{error:?}");
+    assert_eq!(frames(&error), [(operation, 0)], "{error:?}");
+}
+
+/// Binds `f` to `x + 1` with the condition that `x` is not 1, which the
+/// derivative of half the square of `(x^2 - 1)/(x - 1)` is.
+fn define_with_an_excluded_point(session: &mut Session) {
+    let request = at(session, "rat-diff", "((x^2 - 1)/(x - 1))^2/2");
+    let outcome = session.define("f", &request, &mut fresh());
+    let committed = line(&outcome);
+    let fields: Vec<&str> = committed.split('\t').collect();
+    assert_eq!(
+        fields[5..],
+        ["rational-function", "1 + x", "-1 + x != 0", "-"]
+    );
+}
+
+/// The line of `session-get` of `f`.
+fn stored_f(session: &mut Session) -> String {
+    let request = at(session, "session-get", "").with_operand("name", "f");
+    line(&session.execute(&request, &mut fresh()))
+}
+
+// The earlier implementation made `f` with `cancel`, an operation of a later
+// release. It also refused `simplify f`, which is a term here that holds the
+// condition in a term of its own.
+#[test]
+fn ex4_rational_function_bindings_keep_their_excluded_points() {
+    let mut session = Session::new();
+    define_with_an_excluded_point(&mut session);
+    let before = stored_f(&mut session);
+    assert_eq!(text(&at_point(&mut session, "f", "2")), "3");
+    let excluded = at_point(&mut session, "f", "1");
+    assert_stored_fault(excluded, "at", FaultKind::OutsideDomain);
+    let simplified = value(&mut session, "simplify", "f");
+    assert_eq!(simplified, "1 + x + 0*(-1 + x)^(-1)");
+    assert_eq!(stored_f(&mut session), before);
+    assert_eq!(session.version(), 1);
+}
+
+#[test]
+fn ex5_typed_objects_are_copied_whole_and_never_become_scalars() {
+    let mut session = Session::new();
+    let request = at(&session, "roots", "x^2 - 2");
+    let roots = commit(&mut session, "r", &request);
+    assert_eq!(roots.matches("multiplicity: 1").count(), 2, "{roots}");
+    let request = at(&session, "simplify", "r");
+    let outcome = session.execute(&request, &mut fresh());
+    let copy = line(&outcome);
+    let fields: Vec<&str> = copy.split('\t').collect();
+    assert_eq!(fields[..1], ["answer"]);
+    assert_eq!(fields[4..], ["roots", roots.as_str(), "-", "-"]);
+    for operation in ["simplify", "eval"] {
+        let request = at(&session, operation, "r + 1");
+        let outcome = session.execute(&request, &mut fresh());
+        assert_stored_fault(outcome, operation, FaultKind::Unsupported);
+    }
+    assert_eq!(stored(&session, "r"), Some(roots));
+}
+
 #[test]
 fn ex6_limits_cover_every_binding_under_the_receiving_context() {
     let mut session = Session::new();
@@ -425,6 +496,46 @@ fn stale_requests_and_invalid_mutations_leave_the_environment_unchanged() {
         Some("quotient: 1; remainder: 0")
     );
     assert_eq!(stored(&session, "a").as_deref(), Some("5"));
+}
+
+// The earlier implementation made `f` again with `cancel`, and refused
+// `simplify f`, as `ex4_rational_function_bindings_keep_their_excluded_points`
+// states.
+#[test]
+fn rational_function_bindings_keep_source_holes_through_reuse() {
+    let mut session = Session::new();
+    define_with_an_excluded_point(&mut session);
+    let first = stored_f(&mut session);
+    for input in ["f", "0*f", "f^0", "1/f", "f - f"] {
+        let excluded = at_point(&mut session, input, "1");
+        assert_stored_fault(excluded, "at", FaultKind::OutsideDomain);
+    }
+    let answer = at_point(&mut session, "f", "2");
+    assert_eq!(text(&answer), "3");
+    let simplified = at(&session, "simplify", "f");
+    let simplified = session.execute(&simplified, &mut fresh());
+    let term = "value\t0\t1\t0\t1 + x + 0*(-1 + x)^(-1)";
+    assert_eq!(line(&simplified), term);
+    // The derivative of half the square of `f` is `f` again.
+    for version in 2..=11 {
+        let request = at(&session, "rat-diff", "f^2/2");
+        commit(&mut session, "f", &request);
+        assert_eq!(session.version(), version);
+        let again = stored_f(&mut session);
+        let versions = |version| format!("answer\t0\t{version}\t0\t");
+        assert_eq!(
+            again.strip_prefix(&versions(version)),
+            first.strip_prefix(&versions(1))
+        );
+        let excluded = at_point(&mut session, "f", "1");
+        assert_stored_fault(excluded, "at", FaultKind::OutsideDomain);
+    }
+    let request = at(&session, "session-clear", "");
+    assert_eq!(text(&session.execute(&request, &mut fresh())), "1");
+    assert_eq!(session.version(), 12);
+    // An answer that a session gave does not change with it.
+    assert_eq!(text(&answer), "3");
+    assert_eq!(line(&simplified), term);
 }
 
 // ---------------------------------------------------------------------------
@@ -808,11 +919,25 @@ const UNBOUND: &str = "stored";
 
 /// The places, by operation and operand, where a session looks a name up
 /// before it reads a text, so that a name without a binding is an
-/// `UnknownSymbol` there and no `Syntax` error: every `scope`. The operands
-/// that hold a real set, a condition, a number field or a precision are still
-/// read as a text; they join the list once a session looks names up there. All
-/// other places hold an expression, in which such a name is a symbol.
-const LOOKED_UP: &[(&str, &str)] = &[
+/// `UnknownSymbol` there and no `Syntax` error: every operand that holds a real
+/// set, a condition, a scope, a number field or a precision. All other places
+/// hold an expression, in which such a name is a symbol.
+const LOOKED_UP: [(&str, &str); 26] = [
+    ("set", "input"),
+    ("interval", "input"),
+    ("set-union", "input"),
+    ("set-union", "right"),
+    ("set-intersect", "input"),
+    ("set-intersect", "right"),
+    ("set-difference", "input"),
+    ("set-difference", "right"),
+    ("set-complement", "input"),
+    ("contains", "input"),
+    ("rel-not", "input"),
+    ("rel-and", "input"),
+    ("rel-and", "right"),
+    ("rel-or", "input"),
+    ("rel-or", "right"),
     ("fexpr", "scope"),
     ("f-refine", "scope"),
     ("ask", "scope"),
@@ -821,7 +946,26 @@ const LOOKED_UP: &[(&str, &str)] = &[
     ("f-series", "scope"),
     ("f-subs", "scope"),
     ("approx", "scope"),
+    ("field-element", "field"),
+    ("field-value", "field"),
+    ("approx", "precision"),
 ];
+
+/// The work that reading `UNBOUND` as the operand of a place of `LOOKED_UP`
+/// takes before it fails, which the lookup of the name replaces. A precision is
+/// charged as a whole before it is looked at, so the lookup adds to that.
+fn work_of_reading(operation: &str, operand: &str) -> u64 {
+    let c = &mut fresh();
+    let read = match operand {
+        "precision" => return 0,
+        "scope" => parse_scope(UNBOUND, c).is_ok(),
+        "field" => parse_number_field(UNBOUND, c).is_ok(),
+        _ if operation.starts_with("rel-") => parse_condition(UNBOUND, c).is_ok(),
+        _ => parse_real_set(UNBOUND, c).is_ok(),
+    };
+    assert!(!read, "{operation} {operand}");
+    c.work_used()
+}
 
 /// The header of `tests/fixtures/stored_names_regression.tsv`.
 const REGRESSION_HEADER: &str =
@@ -971,15 +1115,22 @@ fn requests_of_earlier_forms_are_unchanged() {
         if row.case == "name" && LOOKED_UP.contains(&(row.operation, row.operand)) {
             // Here it does not read the name as a text but looks it up, which
             // charges its bytes and one unit, and finds no binding.
-            let roles: Vec<&str> = request.operands.iter().map(|o| o.role.as_str()).collect();
-            let index = roles.iter().position(|role| *role == row.operand).unwrap() + 1;
-            let expected = format!("error-at\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-\t{index}");
+            let index = match row.operand {
+                "input" => 0,
+                role => operands(&request, role).next().unwrap().0,
+            };
+            // A condition is read inside `ineq`. An error at the input without
+            // such a frame has a line without a location.
+            let (head, location) = match (index, row.operation.starts_with("rel-")) {
+                (index, true) => ("error-at", format!("\t{index}>ineq#0")),
+                (0, false) => ("error", String::new()),
+                (index, false) => ("error-at", format!("\t{index}")),
+            };
+            let expected = format!("{head}\t0\t0\t0\tUnknownSymbol\t-\t-\t-\t-\t-{location}");
             assert_eq!(stateful.join("\t"), expected, "{columns}");
-            let read = &mut fresh();
-            assert!(parse_scope(UNBOUND, read).is_err());
+            let read = work_of_reading(row.operation, row.operand);
             let lookup = UNBOUND.len() as u64 + 1;
-            let expected = work + 1 - read.work_used() + lookup;
-            assert_eq!(c.work_used(), expected, "{columns}");
+            assert_eq!(c.work_used(), work + 1 - read + lookup, "{columns}");
         } else {
             assert_eq!(stateful, answer, "{columns}");
             assert_eq!(c.work_used(), work + 1, "{columns}");
@@ -1016,6 +1167,57 @@ fn write_the_regression_fixture() {
         PathBuf::from,
     );
     std::fs::write(path, fixture).unwrap();
+}
+
+// The published requests of `simplify` are the 669 rows of this operation in
+// `vectors/library.tsv`, each under its own limit and cancellation. A session
+// without bindings must read them as the stateless entry does; what the answers
+// are, `tests/slices.rs` compares.
+#[test]
+fn published_simplify_requests_read_the_same_in_a_session() {
+    let mut rows = 0;
+    for row in include_str!("../vectors/library.tsv").lines().skip(1) {
+        let fields: Vec<&str> = row.split('\t').collect();
+        let [_, _, "simplify", input, limits, cancelled, ..] = fields[..] else {
+            continue;
+        };
+        rows += 1;
+        let work: u64 = limits.strip_prefix("max_work=").unwrap().parse().unwrap();
+        let context = |work| {
+            let flag = CancelFlag::new();
+            if cancelled == "yes" {
+                flag.cancel();
+            }
+            Context::new(Limits::new().with_max_work(work), flag)
+        };
+        let request = Request::new("simplify", "x", input);
+        let c = &mut context(work);
+        let stateless = line(&kalyx::execute(&request, c));
+        assert!(!stateless.starts_with("answer"), "{row}: {stateless}");
+        // The session charges one unit for its version, before all others.
+        let s = &mut context(work + 1);
+        let stateful = line(&Session::new().execute(&request, s));
+        let mut expected: Vec<String> = stateless.split('\t').map(String::from).collect();
+        match expected[4].as_str() {
+            // That charge sees the cancellation, before any text is read.
+            "Cancelled" => expected[5] = String::from("-"),
+            // The limit and the work at the failure both hold the unit.
+            "ResourceLimit" => {
+                assert_eq!(expected[6], "Field(max_work)", "{row}");
+                for field in &mut expected[8..10] {
+                    let digits: String = field.chars().filter(char::is_ascii_digit).collect();
+                    let more = digits.parse::<u64>().unwrap() + 1;
+                    *field = field.replace(&digits, &more.to_string());
+                }
+            }
+            _ => {}
+        }
+        assert_eq!(stateful, expected.join("\t"), "{row}");
+        if cancelled == "no" {
+            assert_eq!(s.work_used(), c.work_used() + 1, "{row}");
+        }
+    }
+    assert_eq!(rows, 669);
 }
 
 // ---------------------------------------------------------------------------
@@ -2814,17 +3016,14 @@ fn names_in_random_expressions_are_their_written_values() {
 // ---------------------------------------------------------------------------
 // The inventory of the earlier session tests
 
-/// The rows of the inventory that need operands or operations that a later
-/// change brings.
-const LATER: [&str; 4] = [
+/// The rows of the inventory that are not run again.
+const LATER: [&str; 1] = [
+    // It uses a command of a later release.
     "environment::sessions::boundaries::capped_evaluations_are_values_and_states_of_their_records",
-    "environment::sessions::boundaries::rational_function_bindings_keep_source_holes_through_reuse",
-    "environment::sessions::examples::ex4_rational_function_bindings_keep_their_excluded_points",
-    "environment::sessions::examples::ex5_typed_objects_are_copied_whole_and_never_become_scalars",
 ];
 
 // The inventory of the earlier integration tests has 21 rows about sessions.
-// Each but the four of `LATER` has a test of its own name in this file.
+// Each but the one of `LATER` has a test of its own name in this file.
 #[test]
 fn every_inventory_row_of_the_sessions_has_its_test() {
     let source = include_str!("session.rs");
@@ -2843,5 +3042,5 @@ fn every_inventory_row_of_the_sessions_has_its_test() {
         assert_eq!(exists, !LATER.contains(&id), "{id}");
         tested += usize::from(exists);
     }
-    assert_eq!(tested, 17);
+    assert_eq!(tested, 20);
 }
