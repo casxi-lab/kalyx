@@ -78,6 +78,13 @@ pub(super) fn stored_class_from_code(code: u8) -> Result<StoredClass> {
 }
 
 /// The code of a mathematical state, in `0x00..=0x0F`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no payload holds a mathematical state; the unit tests check the codes"
+    )
+)]
 pub(super) const fn math_state_code(state: MathState) -> u8 {
     match state {
         MathState::NotConverged => 0x00,
@@ -89,6 +96,13 @@ pub(super) const fn math_state_code(state: MathState) -> u8 {
 }
 
 /// The mathematical state of `code`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "no payload holds a mathematical state; the unit tests check the codes"
+    )
+)]
 pub(super) fn math_state_from_code(code: u8) -> Result<MathState> {
     match code {
         0x00 => Ok(MathState::NotConverged),
