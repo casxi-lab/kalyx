@@ -1,15 +1,28 @@
 //! Unit tests of the operands that are, as a whole, the name of a stored value:
 //! what each of them takes, what a name without a fitting value is there, how
-//! the name is told from a text, and what is charged and checked for it.
+//! the name is told from a text, and what is charged and checked for it. The last
+//! two tests are of names inside a function expression: the storage of the balls
+//! of `approx`, and stored function values next to their written texts.
 
 use std::collections::BTreeSet;
 
+use crate::assumptions::Assumptions;
+use crate::coefficient::Rationals;
+use crate::command::operands::terms::ball_of;
+use crate::context::{Storage, StorageCost};
+use crate::functions::FunctionValue;
+use crate::polynomial::PolynomialRing;
+use crate::real_roots::RealRoots;
 use crate::session::Session;
 use crate::session::tests::{
     RequestTexts, TYPED_VALUES, assert_fault, bind, context, copy_of, error, exceeded, fields_in,
-    fields_outside, frames, fresh, refused, request, run, storage_of, store,
+    fields_outside, frames, fresh, line, refused, request, run, storage_of, store,
 };
-use crate::{Error, ErrorKind, FaultKind, LimitAmount, LimitField, Limits, Request, Span, execute};
+use crate::term::Term;
+use crate::{
+    Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitScope, Limits, Request, Span,
+    execute, parse,
+};
 
 /// Stands in the texts of a request where [`put`] puts the text under test.
 const NAME: &str = "NAME";
@@ -660,7 +673,16 @@ fn a_whole_name_is_checked_against_max_input_bytes() {
 #[test]
 fn a_whole_name_charges_its_bytes_and_the_copy() {
     let mut session = with_whole_values();
-    store(&mut session, "abc", ("set", "Icc(0, 1)", &[]));
+    let values: [(&str, RequestTexts); 5] = [
+        ("abc", ("set", "Icc(0, 1)", &[])),
+        ("rts", ("roots", "x^2 - 2", &[])),
+        ("crs", ("complex-roots", "x^2 + 1", &[])),
+        ("one", ("complex-root", "crs", &[("index", "1")])),
+        ("lst", ("session-vars", "", &[])),
+    ];
+    for (name, texts) in values {
+        store(&mut session, name, texts);
+    }
     let work = |session: &Session, texts: RequestTexts| {
         let c = &mut fresh();
         let _ = copy_of(session).execute(&request(session, texts), c);
@@ -680,8 +702,47 @@ fn a_whole_name_charges_its_bytes_and_the_copy() {
     assert_eq!(c.work_used() + 2, of_the_set);
     assert!(c.work_used() < 1 + 2 + storage("q"));
 
+    // `simplify` clones a value for one unit before it copies it, and shares a
+    // list. It does not read the variable, whose ring charges 2.
+    for name in ["abc", "rts", "crs", "one"] {
+        let found = work(&session, ("simplify", name, &[]));
+        assert_eq!(found, 1 + 4 + 1 + storage(name), "{name}");
+    }
+    assert_eq!(work(&session, ("simplify", "lst", &[])), 1 + 4 + 1);
+    // The other operand charges one unit for its entry, one for its required role,
+    // and its reading. All the roots are copied or the one that is asked for;
+    // `alg-root` and `refine` compute from the list in its place and copy nothing.
+    let other = |text: &str| {
+        let c = &mut fresh();
+        parse(text, c).unwrap();
+        1 + 1 + c.work_used()
+    };
+    let version = session.version();
+    let list = session.get("rts", version, &mut fresh()).unwrap().unwrap();
+    let list = list.downcast_atom::<RealRoots>().unwrap();
+    let c = &mut fresh();
+    let ring = PolynomialRing::new(Rationals, "x", c).unwrap();
+    assert_eq!(c.work_used(), 2);
+    let c = &mut fresh();
+    list.number(&ring, 1, c).unwrap();
+    let number = c.work_used();
+    let widest = parse("1/100", &mut fresh()).unwrap();
+    let c = &mut fresh();
+    list.refine(widest.as_number().unwrap(), c).unwrap();
+    let refinement = c.work_used();
+    let index: &[_] = &[("index", "1")];
+    let width: &[_] = &[("width", "1/100")];
+    for (texts, expected) in [
+        (("complex-roots", "crs", &[] as &[_]), storage("crs")),
+        (("complex-root", "crs", index), other("1") + storage("one")),
+        (("alg-root", "rts", index), other("1") + number),
+        (("refine", "rts", width), other("1/100") + refinement),
+    ] {
+        assert_eq!(work(&session, texts), 1 + 2 + 4 + expected, "{texts:?}");
+    }
+
     // A name without a value costs the same where only a name can stand, also
-    // in a session without bindings. The ring of the variable charges 2.
+    // in a session without bindings.
     let empty = Session::new();
     for session in [&empty, &session] {
         assert_eq!(work(session, ("set", "xyz", &[])), 1 + 4);
@@ -694,4 +755,181 @@ fn a_whole_name_charges_its_bytes_and_the_copy() {
     let _ = execute(&request(&empty, texts), c);
     assert_eq!(work(&empty, texts), c.work_used() + 1);
     assert_eq!(work(&session, texts), c.work_used() + 1 + 4);
+}
+
+/// Asserts that the request of `texts` in `session` needs exactly the storage of
+/// the bindings of the session and `value`: it succeeds under that, and under one
+/// node or one byte less it fails at its operand 0.
+fn assert_least_storage(session: &Session, texts: RequestTexts, value: Storage) {
+    let needed = session.list_names(session.version(), &mut fresh()).unwrap();
+    let needed = needed.iter().fold(value, |sum, name| {
+        let name_bytes = Storage::new(0, name.len() as u64);
+        sum.saturating_add(storage_of(session, name))
+            .saturating_add(name_bytes)
+    });
+    let request = request(session, texts);
+    let under = |limits| copy_of(session).execute(&request, &mut context(limits));
+    let limits = |nodes, bytes| {
+        Limits::new()
+            .with_max_nodes(nodes)
+            .with_max_storage_bytes(bytes)
+    };
+    let outcome = under(limits(needed.nodes, needed.bytes));
+    assert!(outcome.result().is_ok(), "{texts:?}: {outcome:?}");
+    for (limits, field, amount) in [
+        (
+            limits(needed.nodes - 1, needed.bytes),
+            LimitField::Nodes,
+            needed.nodes,
+        ),
+        (
+            limits(needed.nodes, needed.bytes - 1),
+            LimitField::StorageBytes,
+            needed.bytes,
+        ),
+    ] {
+        let found = error(under(limits));
+        let amount = LimitAmount::Required(amount);
+        let expected = (field, Some(LimitScope::Value), amount);
+        assert_eq!(exceeded(&found), expected, "{texts:?}");
+        assert_eq!(frames(&found), [(texts.0, 0)], "{texts:?}");
+    }
+}
+
+// The copy of a list of roots counts beside the bindings of the session, which
+// hold the list as well, and so does the term that a name alone is.
+#[test]
+fn a_value_that_is_the_whole_operand_is_checked_against_the_storage_limits() {
+    for texts in [
+        ("complex-roots", "x^2 + 1", &[] as &[_]),
+        ("simplify", "x^3 + 5*x + 1", &[]),
+    ] {
+        let mut session = Session::new();
+        store(&mut session, "abc", texts);
+        let value = storage_of(&session, "abc");
+        assert_least_storage(&session, (texts.0, "abc", &[]), value);
+    }
+}
+
+// Before `approx` computes, it checks the storage of the function and of all its
+// inputs together. An input counts its name, its term, its condition, and the
+// stored balls in it with the symbols that stand for them, `B_` for `B`. The
+// function here is long enough that this sum is the most that the request needs:
+// the result takes less.
+#[test]
+fn approx_checks_the_storage_of_the_balls_in_a_binding() {
+    let mut session = Session::new();
+    let bounds = &[("real_lower", "1"), ("real_upper", "1")];
+    store(&mut session, "B", ("ball", "16", bounds));
+    let c = &mut fresh();
+    let version = session.version();
+    let ball = session.get("B", version, c).unwrap().unwrap();
+    let ball = ball_of(&ball, c).unwrap().unwrap();
+    let text = "x^3 + 5*x + 1";
+    let mut function = |text| {
+        let term = parse(text, c).unwrap();
+        let condition = Term::truth(true, c).unwrap();
+        FunctionValue::new(term, condition, Assumptions::new(), c)
+            .unwrap()
+            .storage()
+    };
+    let value = function(text)
+        .saturating_add(function("B_ + 1"))
+        .saturating_add(ball.storage())
+        .saturating_add(Storage::new(0, ("x".len() + "B_".len()) as u64));
+    let operands = &[
+        ("precision", "24"),
+        ("scope", "-"),
+        ("binding", "x = B + 1"),
+    ];
+    assert_least_storage(&session, ("approx", text, operands), value);
+}
+
+/// What the request of `texts` in `session` answers, without the notes on the
+/// precision that follow a ball, or the fault that it ends with.
+fn answer_or_fault(session: &Session, texts: RequestTexts) -> Result<String, FaultKind> {
+    let request = request(session, texts);
+    let outcome = copy_of(session).execute(&request, &mut fresh());
+    if outcome.result().is_ok() {
+        let line = line(&outcome);
+        let value = line.split('\t').nth(5).unwrap();
+        return Ok(String::from(value.split(';').next().unwrap()));
+    }
+    let found = error(outcome);
+    assert_eq!(frames(&found), [(texts.0, 0)], "{texts:?}");
+    match found.kind() {
+        ErrorKind::Fault(kind) => Err(kind),
+        kind => panic!("{texts:?}: {kind:?}"),
+    }
+}
+
+// The condition of a stored function value stands at the place of its name. A
+// written text keeps the pole in its term instead, and so does a stored rational
+// function: from a branch that is not decided the condition of the pole is one of
+// the whole expression, and it is dropped where the same pole stands elsewhere as
+// well. So at a pole a name and its written value can differ, in the kind of the
+// error and in whether there is a value at all, in both directions. In the last
+// row it is the order in which `approx` decides the conditions that differs.
+#[test]
+fn a_stored_function_can_differ_from_its_written_text_at_a_pole() {
+    use FaultKind::{DivisionByZero, OutsideDomain};
+
+    const WRITTEN: [(&str, &str); 4] = [
+        ("kk", "(x + 1 + 0/(x - 1))"),
+        ("ff", "(x + 1 + 0/(x - 1))"),
+        ("yy", "(1/(x - 1))"),
+        ("ql", "log(1/x)"),
+    ];
+    let mut session = Session::new();
+    let values: [(&str, RequestTexts); 4] = [
+        ("kk", ("fexpr", "x + 1 + 0/(x - 1)", &[])),
+        ("ff", ("rat-diff", "((x^2 - 1)/(x - 1))^2/2", &[])),
+        ("yy", ("simplify", "1/(x - 1)", &[])),
+        ("ql", ("fexpr", "log(1/x)", &[])),
+    ];
+    for (name, texts) in values {
+        store(&mut session, name, texts);
+    }
+    let subs = |text, named, written| ("f-subs", text, "x = 1", named, written);
+    let rows = [
+        subs("0*piecewise(x > 0, 0, kk)", Ok("0"), Err(OutsideDomain)),
+        subs(
+            "0*piecewise(x > 0, 0, ff)",
+            Err(OutsideDomain),
+            Err(OutsideDomain),
+        ),
+        subs("kk + piecewise(x > 0, 1, yy)", Err(OutsideDomain), Ok("3")),
+        subs("ff + piecewise(x > 0, 1, yy)", Ok("3"), Ok("3")),
+        (
+            "approx",
+            "kk + yy",
+            "x = 1",
+            Err(OutsideDomain),
+            Err(DivisionByZero),
+        ),
+        (
+            "approx",
+            "piecewise(x > 1, ql, kk)",
+            "x = 0",
+            Err(DivisionByZero),
+            Ok("[1, 1]"),
+        ),
+    ];
+    for (operation, text, binding, named, written) in rows {
+        let all = [("precision", "24"), ("scope", "-"), ("binding", binding)];
+        let operands = if operation == "approx" {
+            &all[..]
+        } else {
+            &all[2..]
+        };
+        let out = WRITTEN
+            .iter()
+            .fold(String::from(text), |text, (name, value)| {
+                text.replace(name, value)
+            });
+        for (text, expected) in [(text, named), (&out, written)] {
+            let found = answer_or_fault(&session, (operation, text, operands));
+            assert_eq!(found, expected.map(String::from), "{operation} {text}");
+        }
+    }
 }
