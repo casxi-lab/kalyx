@@ -2,16 +2,16 @@ module
 
 public import Kalyx.Statements.Encoding.Collections
 import Kalyx.Proofs.Encoding.Values
-import Kalyx.Proofs.Encoding.Monotonicity
+public import Kalyx.Proofs.Encoding.Monotonicity
 import Mathlib.Util.CountHeartbeats
 
 /-!
 # Stable value encoding: collection values under larger limits
 
 Proves `CompositeLimitMonotonicity`: each reader of
-`Kalyx.Spec.Encoding.CollectionCodec` keeps every outcome but a resource limit under
-larger limits, a larger budget and more depth, with the combinators of
-`Kalyx.Proofs.Encoding.Monotonicity`.
+`Kalyx.Spec.Encoding.ProgramCodec` and `Kalyx.Spec.Encoding.CollectionCodec` keeps every
+outcome but a resource limit under larger limits, a larger budget and more depth, with the
+combinators of `Kalyx.Proofs.Encoding.Monotonicity`.
 -/
 
 namespace Kalyx.Proofs.Encoding.CompositeMonotonicity
@@ -58,6 +58,109 @@ private theorem readMany_mono {A : Type} {read read' : Reader A} (h : ReaderMono
     exact fun b b' hb bs => stateDecMono_bind (h b b' hb bs) fun x b1 b1' rest hb1 =>
       stateDecMono_map (x :: .) (ih b1 b1' hb1 rest)
 
+/-! ## Syntax and streams -/
+
+private theorem readList_mono {A : Type} {read read' : List Byte -> Dec (Prod A (List Byte))}
+    (h : forall bs, DecMono (read bs) (read' bs)) (n : Nat) (bs : List Byte) :
+    DecMono (readList read n bs) (readList read' n bs) := by
+  induction n generalizing bs with
+  | zero => exact decMono_refl _
+  | succ n ih => exact decMono_bind (h bs) fun p => decMono_map _ (ih p.2)
+
+private theorem readDistinct_mono {A : Type} [BEq A]
+    {read read' : List Byte -> Dec (Prod A (List Byte))}
+    (h : forall bs, DecMono (read bs) (read' bs)) {n n' : Nat} (hn : n <= n') (before : List A)
+    (bs : List Byte) :
+    DecMono (readDistinct n read before bs) (readDistinct n' read' before bs) := by
+  refine decMono_bind (readSize_decMono .nodes hn bs) fun p => ?_
+  obtain ⟨m, bs⟩ := p
+  dsimp only
+  induction m generalizing before bs with
+  | zero => exact decMono_refl _
+  | succ m ih =>
+    exact decMono_bind (h bs) fun _ => decMono_bind (decMono_refl _) fun _ =>
+      decMono_map _ (ih _ _)
+
+section Syntax
+
+variable {W W' : WireLimits} (hW : WireLe W W')
+
+include hW
+
+private theorem readName_mono (bs : List Byte) : DecMono (readName W bs) (readName W' bs) :=
+  decodeIdent_decMono .inputBytes hW.limits.inputBytes bs
+
+private theorem readOperand_mono : forall bs, DecMono (readOperand W bs) (readOperand W' bs)
+  | 0x01 :: bs => decMono_map _ (readName_mono hW bs)
+  | [] | 0x00 :: _ | (_ + 2) :: _ => decMono_refl _
+
+private theorem readShape_mono {n n' : Nat} (hn : n <= n') (code : Option Byte)
+    (bs : List Byte) : DecMono (readShape W n code bs) (readShape W' n' code bs) := by
+  unfold readShape readHead readOperators readCommandName
+  split <;> repeat' first
+    | exact decMono_refl _
+    | exact readSize_decMono .nodes hn _
+    | exact readNatBits_decMono hW.limits.integerBits _
+    | exact readName_mono hW _
+    | exact decodeText_mono hW.limits.inputBytes _
+    | exact readDistinct_mono (readName_mono hW) hn _ _
+    | exact readDistinct_mono (decodeMapKey_mono hW) hn _ _
+    | exact readList_mono (readOperand_mono hW) _ _
+    | refine decMono_map _ ?_
+    | refine decMono_bind ?_ fun _ => ?_
+
+private theorem readNode_mono {read read' : Position -> Reader SyntaxTree}
+    (h : forall p, ReaderMono (read p) (read' p)) (p : Position) :
+    ReaderMono (readNode W read p) (readNode W' read' p) := by
+  have trees (ps : List Position) : ReaderMono (readTrees read ps) (readTrees read' ps) := by
+    induction ps with
+    | nil => exact fun _ _ hb bs => stateDecMono_ok [] hb bs
+    | cons p ps ih =>
+      exact fun b b' hb bs => stateDecMono_bind (h p b b' hb bs) fun t b1 b1' rest hb1 =>
+        stateDecMono_map (t :: .) (ih b1 b1' hb1 rest)
+  exact fun b b' hb bs => decMono_bind_state (decMono_refl _) fun pc =>
+    decMono_bind_state (readShape_mono hW hb.1 pc.1 pc.2) fun ps =>
+      decMono_bind_state (decMono_refl _) fun _ => charge_bind_state_mono _ hb fun b1 b1' hb1 =>
+        stateDecMono_map (SyntaxTree.node ps.1) (trees _ b1 b1' hb1 ps.2)
+
+private theorem readSyntax_mono {d d' : Nat} (hd : d <= d') (p : Position) :
+    ReaderMono (readSyntax W d p) (readSyntax W' d' p) := by
+  induction d generalizing d' p with
+  | zero =>
+    cases p with
+    | body | block => exact fun _ _ _ _ => stateDecMono_rl
+    | _ =>
+      cases d' <;> exact fun _ _ _ bs => decMono_bind_state (decMono_refl _) fun _ =>
+        stateDecMono_rl
+  | succ d ih =>
+    cases d' with
+    | zero => cases hd
+    | succ d' =>
+      have ih := ih (Nat.le_of_succ_le_succ hd)
+      cases p with
+      | body => exact ih _
+      | block => exact readNode_mono hW (readNode_mono hW ih) _
+      | _ => exact readNode_mono hW ih _
+
+private theorem readStream_mono : ReaderMono (readStream W) (readStream W') := by
+  intro b b' hb bs
+  cases bs with
+  | nil => exact stateDecMono_refl _
+  | cons a bs =>
+    have counter := readSize_decMono .integerBits hW.iterations
+    refine decMono_bind_state (decMono_refl _) fun _ => decMono_bind_state (decMono_refl _)
+      fun pk => decMono_bind_state (counter pk.2) fun pc =>
+        decMono_bind_state (readSize_decMono .depth hW.limits.depth pc.2) fun pn =>
+          charge_bind_state_mono _ hb fun b1 b1' hb1 =>
+            decMono_bind_state (readList_mono counter pn.1 pn.2) fun pl => ?_
+    split
+    · exact stateDecMono_ok _ hb1 _
+    · exact stateDecMono_refl _
+
+end Syntax
+
+/-! ## The parts of the other values -/
+
 section Parts
 
 variable {read read' : Reader DataValue} (h : ReaderMono read read')
@@ -100,6 +203,14 @@ private theorem readEnumeration_mono : ReaderMono (readEnumeration read) (readEn
         decMono_bind_state (decMono_refl _) fun _ => decMono_bind_state (decMono_refl _) fun _ =>
           decMono_map_state (decMono_refl _) fun _ => stateDecMono_ok _ hb1 _
 
+private theorem readApply_mono (kind : ApplyKind) (before : Nat) :
+    ReaderMono (readApply read kind before) (readApply read' kind before) := by
+  refine fun b b' hb bs => decMono_bind_state (decMono_refl _) fun ps =>
+    stateDecMono_bind (h b b' hb (0x4A :: ps.2)) fun v b1 b1' rest hb1 => ?_
+  cases v with
+  | function f => exact stateDecMono_ok _ hb1 rest
+  | _ => exact stateDecMono_refl _
+
 private theorem readRow_mono {W W' : WireLimits} (hW : WireLe W W') (before : Nat) :
     ReaderMono (readRow W read before) (readRow W' read' before) := by
   intro b b' hb bs
@@ -125,6 +236,10 @@ private theorem readRow_mono {W W' : WireLimits} (hW : WireLe W W') (before : Na
       · exact stateDecMono_ok _ hb pf.2
     split
     · exact stateDecMono_map StageRow.leaf (readEnumeration_mono h b b' hb bs)
+    split
+    · exact readApply_mono h _ _ b b' hb bs
+    split
+    · exact readApply_mono h _ _ b b' hb bs
     split
     · exact stateDecMono_map (fun v => StageRow.leaf (.repeats v)) (h b b' hb bs)
     · exact stateDecMono_refl _
@@ -169,6 +284,19 @@ private theorem readParts_mono (tag n : Nat) :
       | [_] => stateDecMono_ok _ hb1 rest
       | [] | _ :: _ :: _ => stateDecMono_refl _
 
+omit M in
+private theorem readFunction_mono :
+    ReaderMono (readFunction W read depth) (readFunction W' read' depth') := by
+  refine fun b b' hb bs => stateDecMono_bind (readNode_mono hW (readSyntax_mono hW hd) _ b b' hb
+    (0x1D :: bs)) fun t b1 b1' rest hb1 => ?_
+  dsimp only
+  split
+  · next head body =>
+    exact decMono_bind_state (readSize_decMono .nodes hb1.1 rest) fun pn =>
+      stateDecMono_map (fun es => DataValue.function (.mk head body es))
+        (readEntries_mono h (readName_mono hW) _ _ none pn.1 b1 b1' hb1 pn.2)
+  · exact stateDecMono_refl _
+
 end Parts
 
 /-! ## Values and whole inputs -/
@@ -186,26 +314,51 @@ private theorem decodeAt_mono (M : Reval) {W W' : WireLimits} (hW : WireLe W W')
       cases ReservedSlot.ofTag? tag with
       | some _ => exact stateDecMono_refl _
       | none =>
+        have atom : StateDecMono
+            ((decodeValue M W b (tag :: bs)).bind fun p =>
+              (need (p.1.depth M <= d) (.resourceLimit .depth)).map
+                fun _ => (DataValue.atom p.1, p.2))
+            ((decodeValue M W' b' (tag :: bs)).bind fun p =>
+              (need (p.1.depth M <= d') (.resourceLimit .depth)).map
+                fun _ => (DataValue.atom p.1, p.2)) :=
+          stateDecMono_bind (decodeValue_mono M hW hb (tag :: bs)) fun _ _ _ _ hb1 =>
+            decMono_map_state (need_resourceLimit_mono (Nat.le_trans . hd) .depth) fun _ =>
+              stateDecMono_ok _ hb1 _
         dsimp only
         split
         · exact decMono_bind_state (decodeText_mono hW.limits.inputBytes bs) fun p =>
             charge_map_state_mono _ _ p.2 hb
-        split
-        · cases d with
-          | zero => exact stateDecMono_rl
-          | succ d => cases d' with
-            | zero => cases hd
-            | succ d' =>
-              have ih := ih d (Nat.lt_succ_self d) d' (Nat.le_of_succ_le_succ hd)
-              exact charge_bind_state_mono _ hb fun b1 b1' hb1 =>
+        cases d with
+        | zero =>
+          split
+          · exact stateDecMono_rl
+          split
+          · exact stateDecMono_rl
+          split
+          · exact stateDecMono_rl
+          split
+          · exact stateDecMono_map DataValue.stream (readStream_mono hW b b' hb bs)
+          · exact atom
+        | succ d => cases d' with
+          | zero => cases hd
+          | succ d' =>
+            have ih := ih d (Nat.lt_succ_self d) d' (Nat.le_of_succ_le_succ hd)
+            split
+            · exact charge_bind_state_mono _ hb fun b1 b1' hb1 =>
                 decMono_bind_state (readSize_decMono .nodes hb1.1 bs) fun pn =>
                   readParts_mono ih M hW hd tag pn.1 b1 b1' hb1 pn.2
-        · exact stateDecMono_bind (decodeValue_mono M hW hb (tag :: bs)) fun _ _ _ _ hb1 =>
-            decMono_map_state (need_resourceLimit_mono (Nat.le_trans . hd) .depth) fun _ =>
-              stateDecMono_ok _ hb1 _
+            split
+            · exact readFunction_mono ih hW hd b b' hb bs
+            split
+            · exact charge_bind_state_mono _ hb fun b1 b1' hb1 =>
+                stateDecMono_map DataValue.program (readSyntax_mono hW hd .block b1 b1' hb1 bs)
+            split
+            · exact stateDecMono_map DataValue.stream (readStream_mono hW b b' hb bs)
+            · exact atom
 
-private theorem decodeBody_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L') (bs : List Byte) :
-    DecMono (DataValue.decodeBody M L bs) (DataValue.decodeBody M L' bs) := by
+public theorem decodeBody_mono (M : Reval) (T : CommandTable) {L L' : Limits}
+    (hL : LimitsLe L L') (bs : List Byte) :
+    DecMono (DataValue.decodeBody M T L bs) (DataValue.decodeBody M T L' bs) := by
   have h := decodeAt_mono M (wireLimits_mono hL) _ _ hL.depth
     (Storage.mk L.maxNodes L.maxStorageBytes) (Storage.mk L'.maxNodes L'.maxStorageBytes)
       ⟨hL.nodes, hL.storageBytes⟩ bs
@@ -220,8 +373,9 @@ private theorem decodeBody_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L')
     | unsupported => rw [h.2.2.2 hr]; exact decMono_refl _
     | resourceLimit _ => exact decMono_rl
 
-private theorem decode_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L') (bs : List Byte) :
-    DecMono (DataValue.decode M L bs) (DataValue.decode M L' bs) := by
+private theorem decode_mono (M : Reval) (T : CommandTable) {L L' : Limits}
+    (hL : LimitsLe L L') (bs : List Byte) :
+    DecMono (DataValue.decode M T L bs) (DataValue.decode M T L' bs) := by
   match bs with
   | [] | [_] => exact decMono_refl _
   | _ :: tag :: rest =>
@@ -231,11 +385,11 @@ private theorem decode_mono (M : Reval) {L L' : Limits} (hL : LimitsLe L L') (bs
     | none =>
       exact decMono_bind (decMono_refl _) fun _ =>
         decMono_bind (need_resourceLimit_mono (Nat.le_trans . hL.inputBytes) .inputBytes) fun _ =>
-          decodeBody_mono M hL (tag :: rest)
+          decodeBody_mono M T hL (tag :: rest)
 
 /-- Proves `CompositeLimitMonotonicity`. -/
-public theorem compositeLimitMonotonicity : CompositeLimitMonotonicity := fun M _ _ hL bs =>
-  have h := decode_mono M hL bs
+public theorem compositeLimitMonotonicity : CompositeLimitMonotonicity := fun M T _ _ hL bs =>
+  have h := decode_mono M T hL bs
   ⟨h.1, h.2.1, h.2.2.2, decMono_resourceLimit h⟩
 
 end Kalyx.Proofs.Encoding.CompositeMonotonicity

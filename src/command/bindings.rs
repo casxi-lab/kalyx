@@ -1,4 +1,4 @@
-//! Shared binding-operand parser for `msubs`, `subs`, and `f-subs`.
+//! Shared binding-operand parser for `msubs`, `subs`, `f-subs`, and `approx`.
 //!
 //! Each `binding` operand has the form `name = expression`:
 //! - Structural errors (missing `=`, comparison operators `!=`/`<=`/`>=`/`==`,
@@ -7,11 +7,13 @@
 //!   `Fault(InvalidBinding)` carrying the operand's cause frame and exact span.
 //! - Non-empty right-hand expressions are parsed with the caller's value parser
 //!   (`operands::read_term` for `msubs`/`subs`, `operands::read_function` for
-//!   `f-subs`), which replace the names that the session of the request binds;
-//!   the name before `=` is never replaced. They keep
+//!   `f-subs`/`approx`), which replace the names that the session of the
+//!   request binds; the name before `=` is never replaced. They keep
 //!   the value's own `ErrorKind` (such as `DivisionByZero` for
 //!   `x = 1/0` or `Syntax` for `x = 1+`) with its span shifted to the operand
 //!   text and wrapped in the operand's cause frame.
+//! - For `approx`, the text after `=` may also be a ball literal, such as
+//!   `[1, 2]`, which `src/command/numerical.rs` reads.
 
 use std::collections::BTreeSet;
 

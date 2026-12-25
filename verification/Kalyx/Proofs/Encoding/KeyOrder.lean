@@ -3,6 +3,7 @@ module
 public import Kalyx.Statements.Encoding.Collections
 public import Kalyx.Proofs.Encoding.CompositeValues
 import Kalyx.Proofs.Encoding.Primitives
+import Kalyx.Proofs.Encoding.SyntaxTrees
 import Kalyx.Proofs.Value.Collections
 import Mathlib.Util.CountHeartbeats
 
@@ -14,7 +15,7 @@ import Mathlib.Util.CountHeartbeats
 * The order of texts is the one of their UTF-8 bytes, and that of keys is transitive.
 * The canonical form of a value: its atoms are canonical and its keys ascend, it keeps
   what makes a value well formed, a canonical value is its own, and the order in which
-  the entries of a record or a map came does not matter.
+  the entries of a record or a map and the captures of a function came does not matter.
 -/
 
 namespace Kalyx.Proofs.Encoding.KeyOrder
@@ -25,6 +26,7 @@ open Kalyx.Statements.Encoding
 open Kalyx.Proofs.Encoding.Primitives
 open Kalyx.Proofs.Encoding.Values
 open Kalyx.Proofs.Encoding.RoundTrip
+open Kalyx.Proofs.Encoding.SyntaxTrees
 open Kalyx.Proofs.Encoding.CompositeValues
 open Kalyx.Proofs.Value.Collections
 
@@ -319,6 +321,9 @@ private theorem kind_canonicalize (v : DataValue) : v.canonicalize.kind = v.kind
   | record => rw [canonicalize_record]; rfl
   | map => rw [canonicalize_map]; rfl
   | iterator => rw [canonicalize_iterator]; rfl
+  | function => rw [canonicalize_function]; rfl
+  | program => rw [canonicalize_program]
+  | stream => rw [canonicalize_stream]
 
 /-- A canonical form meets a condition exactly when the value meets the one that it comes
 from. -/
@@ -329,18 +334,24 @@ private theorem on_canonicalize {C D : Cond}
     (hk : forall {V : Type} (es : List (Prod MapKey V)),
       D.keys ((sortKeyed MapKey.leDec es).map Prod.fst) = true <-> C.keys (es.map Prod.fst) = true)
     (hl : forall s : LeafStage DataValue, D.leaf s = C.leaf s)
+    (hs : forall p t, D.code p t = C.code p t)
     (ha : forall a : Part1Value, D.field (.atom a.canonicalize) <-> C.field (.atom a))
-    (hz : forall z, D.field (.integer z) <-> C.field (.integer z))
-    (hs : forall n, D.field (.string n) <-> C.field (.string n)) (v : DataValue) :
+    (hf : forall f, (forall a, Ne f (.atom a)) -> (D.field f <-> C.field f)) (v : DataValue) :
     D.On v.canonicalize <-> C.On v := by
+  have hz (z : Int) : D.field (.integer z) <-> C.field (.integer z) := hf _ (by simp)
+  have hc (n : Nat) : D.field (.counter n) <-> C.field (.counter n) := hf _ (by simp)
+  have hp (n : Nat) : D.field (.labels n) <-> C.field (.labels n) := hf _ (by simp)
+  have hu (n : Nat) : D.field (.string n) <-> C.field (.string n) := hf _ (by simp)
   have hw (k : MapKey) (f : WireField) (h : f ∈ MapKey.wireFields k) : D.field f <-> C.field f := by
     cases k with
     | bool => cases h
     | integer z => cases List.mem_singleton.mp h; exact hz z
-    | text s => cases List.mem_singleton.mp h; exact hs _
+    | text s => cases List.mem_singleton.mp h; exact hu _
+  have ht (t : SyntaxTree) (f : WireField) (h : f ∈ t.fields) : D.field f <-> C.field f :=
+    hf f fun a he => syntax_no_atom t a (he ▸ h)
   induction v using dataValue_induct with
   | atom a => rw [canonicalize_atom, on_atom, on_atom]; exact ha a
-  | text chars => rw [canonicalize_text, on_text, on_text]; exact hs _
+  | text chars => rw [canonicalize_text, on_text, on_text]; exact hu _
   | list vs ih =>
     rw [canonicalize_list, on_list, on_list, List.forall_mem_map]; exact forall₂_congr ih
   | tuple vs ih =>
@@ -349,7 +360,7 @@ private theorem on_canonicalize {C D : Cond}
     rw [canonicalize_record, on_record, on_record]
     refine and_congr ((hn _).trans (by rw [List.map_map]; rfl)) ?_
     simp only [sortKeyed, List.mem_mergeSort, List.forall_mem_map]
-    exact forall₂_congr fun e he => and_congr (hs _) (ih e he)
+    exact forall₂_congr fun e he => and_congr (hu _) (ih e he)
   | map es ih =>
     rw [canonicalize_map, on_map, on_map]
     refine and_congr ((hk _).trans (by rw [List.map_map]; rfl)) ?_
@@ -360,24 +371,42 @@ private theorem on_canonicalize {C D : Cond}
     induction root with
     | leaf s =>
       rw [stageValues_leaf] at ih
-      rw [stageMap, on_leaf, on_leaf, D.leaf_map, hl, leafMap_held _ _ _ canonicalize_list,
-        List.forall_mem_map, show (s.map _).numbers = _ from stageMap_numbers _ (.leaf s)]
+      rw [stageMap, Stage.sorted, on_leaf, on_leaf, D.leaf_map, hl,
+        leafMap_held _ _ _ canonicalize_list, List.forall_mem_map,
+        show (s.map _).numbers = _ from stageMap_numbers _ (.leaf s)]
       exact and_congr Iff.rfl (and_congr (forall₂_congr fun z _ => hz z) (forall₂_congr ih))
     | zip l r p ihl ihr =>
       simp only [stageValues_zip, List.mem_append] at ih
-      rw [stageMap, on_zip, on_zip]
+      rw [stageMap, Stage.sorted, on_zip, on_zip]
       refine and_congr (ihl fun v hv => ih v (.inl (.inl hv)))
         (and_congr (ihr fun v hv => ih v (.inl (.inr hv))) ?_)
       cases p with
       | none => simp
       | some v => simpa using ih v (.inr (by simp))
+    | apply kind s f ihs =>
+      simp only [stageValues_apply, List.mem_append, List.mem_singleton] at ih
+      rw [stageMap, Stage.sorted, on_apply, on_apply, <- canonicalize_function]
+      exact and_congr (ihs fun v hv => ih v (.inl hv)) (ih _ (.inr rfl))
+  | function f ih =>
+    rw [canonicalize_function, on_function, on_function]
+    refine and_congr ((hn _).trans (by rw [Func.map, List.map_map]; rfl))
+      (and_congr (iff_of_eq (congrArg (. = true) (hs _ f.code)))
+        (and_congr (forall₂_congr (ht f.code)) ?_))
+    simp only [Func.sorted, Func.map, sortKeyed, List.mem_mergeSort, List.forall_mem_map]
+    exact forall₂_congr fun e he => and_congr (hu _) (ih e he)
+  | program t =>
+    rw [canonicalize_program, on_program, on_program, hs]
+    exact and_congr_right' (forall₂_congr (ht t))
+  | stream g =>
+    rw [canonicalize_stream, on_stream, on_stream]
+    exact and_congr (hc _) (and_congr (hp _) (forall₂_congr fun n _ => hc n))
 
 private theorem canonicalize_wellFormed (v : DataValue) :
     v.canonicalize.WellFormed <-> v.WellFormed := by
   rw [wellFormed_iff, wellFormed_iff]
   exact on_canonicalize (by simp [wellFormedCond, nodup_sortKeyed])
-    (by simp [wellFormedCond, nodup_sortKeyed]) (fun _ => rfl) (fun _ => Iff.rfl)
-    (fun _ => Iff.rfl) (fun _ => Iff.rfl) v
+    (by simp [wellFormedCond, nodup_sortKeyed]) (fun _ => rfl) (fun _ _ => rfl)
+    (fun _ => Iff.rfl) (fun _ _ => Iff.rfl) v
 
 /-- What canonicalizing achieves for every value, well formed or not: canonical atoms, and
 keys that do not descend. A value of this kind is its own canonical form. -/
@@ -390,8 +419,11 @@ private theorem canonicalize_settled (v : DataValue) : settledCond.On v.canonica
   (on_canonicalize (C := {}) (D := settledCond)
     (fun es => iff_of_true (decide_eq_true (pairwise_sortKeyed identOrder es)) rfl)
     (fun es => iff_of_true (decide_eq_true (pairwise_sortKeyed mapKeyOrder es)) rfl)
-    (fun _ => rfl) (fun a => iff_of_true (part1Value_canonical_canonicalize a) trivial)
-    (fun _ => Iff.rfl) (fun _ => Iff.rfl) v).mpr (on_default v)
+    (fun _ => rfl) (fun _ _ => rfl)
+    (fun a => iff_of_true (part1Value_canonical_canonicalize a) trivial)
+    (fun f hf => by cases f with
+      | atom a => exact absurd rfl (hf a)
+      | _ => exact Iff.rfl) v).mpr (on_default v)
 
 private theorem canonicalize_atoms (v : DataValue) :
     forall a, a ∈ v.canonicalize.atoms -> a.Canonical :=
@@ -401,7 +433,7 @@ public theorem canonicalize_good {v : DataValue} (h : v.WellFormed) : Good v.can
   (on_canonicalize (C := wellFormedCond) (D := goodCond)
     (fun es => (ascending_sortKeyed identOrder es).trans decide_eq_true_iff.symm)
     (fun es => (ascending_sortKeyed mapKeyOrder es).trans decide_eq_true_iff.symm)
-    (fun _ => rfl) (fun _ => Iff.rfl) (fun _ => Iff.rfl) (fun _ => Iff.rfl) v).mpr
+    (fun _ => rfl) (fun _ _ => rfl) (fun _ => Iff.rfl) (fun _ _ => Iff.rfl) v).mpr
       ((wellFormed_iff v).mp h)
 
 public theorem canonicalize_plain {v : DataValue} (h : v.WellFormed) : Plain v.canonicalize :=
@@ -410,6 +442,27 @@ public theorem canonicalize_plain {v : DataValue} (h : v.WellFormed) : Plain v.c
 private theorem map_eq_self {A : Type} {f : A -> A} {xs : List A}
     (h : forall x, x ∈ xs -> f x = x) : xs.map f = xs :=
   (List.map_congr_left h).trans (List.map_id' xs)
+
+private theorem sorted_stageMap_eq_self {root : Stage DataValue}
+    (h : forall v, v ∈ stageValues root -> v.canonicalize = v) :
+    (stageMap DataValue.canonicalize root).sorted = root := by
+  induction root with
+  | leaf s =>
+    rw [stageValues_leaf] at h
+    exact congrArg Stage.leaf (leafMap_eq_self canonicalize_list s h)
+  | zip l r p ihl ihr =>
+    simp only [stageValues_zip, List.mem_append] at h
+    have hp : p.map DataValue.canonicalize = p := by
+      cases p with
+      | none => rfl
+      | some v => exact congrArg some (h v (.inr (by simp)))
+    rw [stageMap, Stage.sorted, ihl fun v hv => h v (.inl (.inl hv)),
+      ihr fun v hv => h v (.inl (.inr hv)), hp]
+  | apply kind s f ih =>
+    simp only [stageValues_apply, List.mem_append, List.mem_singleton] at h
+    have hf : (f.map DataValue.canonicalize).sorted = f :=
+      DataValue.function.inj ((canonicalize_function f).symm.trans (h _ (.inr rfl)))
+    rw [stageMap, Stage.sorted, ih fun v hv => h v (.inl hv), hf]
 
 private theorem settled_eq_self {v : DataValue} (h : settledCond.On v) : v.canonicalize = v := by
   induction v using dataValue_induct with
@@ -428,9 +481,15 @@ private theorem settled_eq_self {v : DataValue} (h : settledCond.On v) : v.canon
     rw [canonicalize_map, map_eq_self fun e he => by rw [ih e he (h.2 e he).2],
       sortKeyed_eq_self (of_decide_eq_true h.1)]
   | iterator root ih =>
-    rw [canonicalize_iterator, stageMap_congr canonicalize_list (g := id)
-      (fun xs => by rw [List.map_id]; rfl) root fun v hv => ih v hv (on_stageValues h v hv),
-      stageMap_id]
+    rw [canonicalize_iterator,
+      sorted_stageMap_eq_self fun v hv => ih v hv (on_stageValues h v hv)]
+  | function f ih =>
+    have h := (on_function _ f).mp h
+    rw [canonicalize_function, Func.sorted, Func.map,
+      map_eq_self fun e he => by rw [ih e he (h.2.2.2 e he).2],
+      sortKeyed_eq_self (of_decide_eq_true h.1)]
+  | program t => exact canonicalize_program t
+  | stream g => exact canonicalize_stream g
 
 public theorem canonicalize_eq_self {v : DataValue} (h : v.Canonical) : v.canonicalize = v :=
   have h := (canonical_iff v).mp h
@@ -438,7 +497,7 @@ public theorem canonicalize_eq_self {v : DataValue} (h : v.Canonical) : v.canoni
     (fun _ h _ => decide_eq_true ((of_decide_eq_true h).imp fun h =>
       ((identOrder.strict _ _).mp h).1))
     (fun _ h _ => decide_eq_true ((of_decide_eq_true h).imp fun h =>
-      ((mapKeyOrder.strict _ _).mp h).1)) (fun _ _ _ => rfl) (fun _ h _ => h))
+      ((mapKeyOrder.strict _ _).mp h).1)) (fun _ _ _ => rfl) (fun _ _ _ _ => rfl) (fun _ h _ => h))
 
 /-- A canonical value is written as it stands. -/
 public theorem encode_of_canonical {v : DataValue} (h : v.Canonical) :
@@ -455,6 +514,15 @@ public theorem encode_map_perm (es fs : List (Prod MapKey DataValue)) (hp : es.P
     (hn : (es.map Prod.fst).Nodup) : (DataValue.map es).encode = (DataValue.map fs).encode := by
   rw [DataValue.encode, DataValue.encode, canonicalize_map, canonicalize_map,
     sortKeyed_perm mapKeyOrder (hp.map _) (by rw [List.map_map]; exact hn)]
+
+/-- The order in which the captures of a function came does not change its encoding. -/
+public theorem encode_function_perm (f : Func DataValue) (es : List (Prod Ident DataValue))
+    (hp : f.captures.Perm es) (hn : (f.captures.map Prod.fst).Nodup) :
+    (DataValue.function f).encode = (DataValue.function { f with captures := es }).encode := by
+  have h := sortKeyed_perm identOrder (hp.map fun e => (e.1, e.2.canonicalize))
+    (by rw [List.map_map]; exact hn)
+  rw [DataValue.encode, DataValue.encode, canonicalize_function, canonicalize_function, Func.sorted,
+    Func.sorted, Func.map, Func.map, h]
 
 /-- Proves `CompositeCanonicalization`. -/
 public theorem compositeCanonicalization : CompositeCanonicalization :=

@@ -192,8 +192,11 @@
 //!
 //! An unknown operation, settings other than the default and an entry
 //! of the table with a role that the operation does not read fail with
-//! `Unsupported`, and a missing operand, an input that is empty or holds
-//! only whitespace, fails with `Syntax` at the end of the input.
+//! `Unsupported`. For an operation that reads the input, an input that is
+//! empty or holds only whitespace fails with `Syntax` at the end of the
+//! input; an operation that does not read it, such as `poly-ring`, ignores
+//! its text. A required role that the table does not hold fails with `Syntax`,
+//! without a span.
 //!
 //! ```
 //! use kalyx::command::serialize;
@@ -297,12 +300,8 @@ impl Settings {
 /// outcome echoes, so that the caller can tell which input, context and
 /// settings a result belongs to. [`Request::with_operand`] appends an entry
 /// to the operand table, for an operation whose signature reads roles of the
-/// table (such as `divrem`, `gcd`, `gcdex`, `resultant`, `compose`,
-/// `count-roots`, `refine`, `fexpr`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
-/// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `mdiff`, `f-diff`,
-/// `f-series`, `f-subs`, `subs`, `at`, `complex-root`, `principal-root`,
-/// `complex-at`, `complex-equal`, `set-union`, `set-intersect`,
-/// `set-difference`, `contains`, `rel-and`, and `rel-or`).
+/// table, such as `divrem`, `fexpr` or `mpoly`; [`OperationMeta::roles`]
+/// gives the roles of each operation.
 ///
 /// ```
 /// use kalyx::Request;
@@ -335,31 +334,17 @@ impl Settings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Request {
-    /// The name of the operation: for example `eval`, `expand`, `diff`, `divrem`,
-    /// `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`,
-    /// `roots`, `count-roots`, `refine`, `fexpr`, `simplify`, `factor`, `apart`,
-    /// `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`,
-    /// `f-diff`, `rat-diff`, `f-series`, `alg`, `alg-root`, `radical`,
-    /// `alg-compare`, `minpoly`, `alg-at`, `f-subs`, `subs`, `at`, `complex`,
-    /// `complex-roots`, `complex-root`, `conjugate`, `norm2`, `principal-root`,
-    /// `complex-minpoly`, `complex-at`, `complex-equal`, `complex-real`,
-    /// `complex-imag`, `ineq`, `interval`, `set`, `set-union`,
-    /// `set-intersect`, `set-difference`, `set-complement`, `contains`,
-    /// `rel-and`, `rel-or`, or `rel-not`.
+    /// The name of the operation, such as `eval`, `expand` or `divrem`;
+    /// [`operations`] lists every operation with its name.
     pub operation: String,
-    /// The variable of the univariate polynomial and rational-function
-    /// operations, `mdiff`, `f-diff`, `f-series`, `complex-roots`,
-    /// `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`,
-    /// `rel-or`, and `rel-not`, a symbol name;
-    /// `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`,
-    /// `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`,
-    /// `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`,
-    /// `principal-root`, `complex-equal`, `complex-real`, `complex-imag`,
-    /// `interval`, `set`, `set-union`, `set-intersect`, `set-difference`,
-    /// `set-complement`, and `contains` do not read it.
+    /// The variable, a symbol name, for an operation that reads one, such as
+    /// `expand`, `f-diff` or `ineq`; an operation that reads none, such as
+    /// `eval` or `mpoly`, ignores it. [`OperationMeta::reads_variable`] tells
+    /// which operations read it, and `session-set` reads it when the operation
+    /// that it runs does.
     pub variable: String,
-    /// The input text, in the input syntax of `docs/semantics.md`: the
-    /// operand of index 0.
+    /// The input text, in the input syntax of `docs/semantics.md`, or a number
+    /// of bits for `precision` and `ball`: the operand of index 0.
     pub input: String,
     /// The operand table: the operands after the input, in their order, so
     /// that the entry `operands[k-1]` is the operand of index `k`. Empty for
@@ -447,13 +432,14 @@ impl Request {
 ///
 /// The signature of an operation, which its component contract states,
 /// names the roles that it reads, whether each is required, optional or
-/// repeatable, and the start symbol of the input syntax that reads each.
+/// repeatable, and how the text of each is read, as
+/// [`RoleMeta::start_symbol`] gives it.
 /// Operations whose signatures read no table roles (`eval`, `expand`, `diff`,
 /// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`,
 /// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
-/// `interval`, `set`, `set-complement`, and `rel-not`) reject
-/// every entry as an unknown role.
+/// `interval`, `set`, `set-complement`, `rel-not`, and `session-vars`)
+/// reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -475,7 +461,8 @@ impl Request {
 pub struct Operand {
     /// The role of the operand, a name of the signature of the operation.
     pub role: String,
-    /// The text of the operand, read with the start symbol of its role.
+    /// The text of the operand, read as [`RoleMeta::start_symbol`] of its role
+    /// says.
     pub text: String,
 }
 
@@ -1258,7 +1245,7 @@ pub enum Answer {
     /// Distinct and multiplicity-weighted real root counts (`count-roots`).
     RootCount(RootCount),
     /// A function value pairing a canonical term, domain condition, and
-    /// explicit assumption scope (`fexpr`, `f-refine`, `f-diff`).
+    /// explicit assumption scope (`fexpr`, `f-refine`, `f-diff`, `f-subs`).
     FunctionValue(FunctionValue),
     /// Complete factorization of a univariate polynomial over $\mathbb{Q}$ (`factor`).
     Factorization(Factorization),
@@ -1324,9 +1311,12 @@ pub enum Answer {
 /// the [`Error`] that ended the request, as every method with states returns
 /// it. Operations that may abandon a bounded verification method (`factor`
 /// and `apart`) can return [`Settled::State`] with
-/// [`MathState::NotApplicable`](crate::MathState::NotApplicable). Only
-/// [`execute`] and [`Session::execute`](crate::session::Session::execute)
-/// build an outcome, and [`serialize`] writes it as a line.
+/// [`MathState::NotApplicable`](crate::MathState::NotApplicable). `approx`
+/// returns the state `NotConverged`, `Undecided`, `IterationLimit` or
+/// `NotApplicable` when its evaluation does not converge, and `session-set`
+/// the state of the operation that it runs. Only [`execute`] and
+/// [`Session::execute`](crate::session::Session::execute) build an outcome,
+/// and [`serialize`] writes it as a line.
 #[derive(Clone, Debug)]
 #[must_use = "an outcome holds the result or the error of its request"]
 pub struct Outcome {
@@ -1548,10 +1538,11 @@ impl Outcome {
 /// - `Fault(Unsupported)`, without a span, for an entry of the operand table
 ///   whose role the operation does not read, with the frame of the operation
 ///   at the index of the entry;
-/// - `Fault(Syntax)` or `Fault(Unsupported)`, without a span and without a
-///   frame, for a variable of univariate polynomial or rational-function
-///   operations, `mdiff`, `f-diff`, or `f-series` that is not a symbol name or
-///   is reserved;
+/// - for an operation that
+///   [reads the variable](OperationMeta::reads_variable), without a span and
+///   without a frame: `Fault(Syntax)` for a variable that is not a symbol
+///   name, `Fault(Unsupported)` for a reserved name, and, in `mdiff`,
+///   `Fault(UnknownSymbol)` for a variable that is not in its ring;
 /// - for an operation whose signature reads roles of the operand table:
 ///   `Fault(Syntax)`, without a span, for the second entry of a role that is
 ///   not repeatable, with the frame of the operation at the index of that
@@ -1563,15 +1554,28 @@ impl Outcome {
 /// - the errors of `parse`, each with a span into the operand that failed:
 ///   among them `Fault(Syntax)` with the empty span at the end of the operand
 ///   when it is missing, and `Fault(NonIntegerExponent)`;
+/// - the errors of building a function value from the text of an operand, each
+///   with a span into that operand: that of the syntax node that was being
+///   built, such as `Fault(OutsideDomain)` for `log(0)` in `fexpr`; that of the
+///   exponent with its parentheses for an exponent that is not an integer or
+///   exceeds `max_exponent`; or that of the whole expression for the steps
+///   after the last node;
 /// - `Fault(UnknownSymbol)` when the input of `eval` holds a free symbol, and
 ///   the errors of expansion, the algebraic algorithm (such as
 ///   `Fault(DivisionByZero)` for a zero divisor in `divrem`), and conversion
 ///   back to a term or structured answer, all without a span;
 /// - the request failures of the charges.
 ///
-/// The errors of `parse` and of the operation itself have the frame of the
-/// operation at the index 0, the input, and the request failures of a charge
-/// have the frame of the step that charged, if that step has one.
+/// The errors of `parse` have the frame of the operation at the index of the
+/// operand that failed. An error of the operation itself has it at the index
+/// of an operand when it arises while the entry prepares that operand, such as
+/// in the expansion of the `right` of `gcd` or in the check that the `point`
+/// of `at` is a rational number. The others have it at the index 0, the input,
+/// also when the value of another operand is at fault, as for a zero `divisor`
+/// of `divrem` or a `width` of `refine` that is not positive. A set of optional
+/// roles that `precision` or `ball` does not allow fails with
+/// `Fault(Syntax)`, without a span and without a frame. The request failures
+/// of a charge have the frame of the step that charged, if that step has one.
 pub fn execute(request: &Request, context: &mut Context) -> Outcome {
     Outcome::of(request, result_of(request, context))
 }

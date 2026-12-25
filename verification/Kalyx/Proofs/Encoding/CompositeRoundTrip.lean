@@ -6,10 +6,12 @@ import Kalyx.Proofs.Encoding.Primitives
 import Kalyx.Proofs.Encoding.Fields
 import Kalyx.Proofs.Encoding.KeyOrder
 import Kalyx.Proofs.Encoding.StageTables
+import Kalyx.Proofs.Encoding.SyntaxCodec
+import Kalyx.Proofs.Encoding.SyntaxTrees
 import Mathlib.Util.CountHeartbeats
 
 /-!
-# Stable value encoding: round trip and unique spelling of collection values
+# Stable value encoding: round trip and unique spelling of composite values
 
 * `decodeAt_encodeBody`: how `DataValue.decodeAt` reads the encoding of any plain value in
   front of any bytes;
@@ -36,11 +38,16 @@ open Kalyx.Proofs.Encoding.RoundTrip
 open Kalyx.Proofs.Encoding.Fields
 open Kalyx.Proofs.Encoding.KeyOrder
 open Kalyx.Proofs.Encoding.StageTables
+open Kalyx.Proofs.Encoding.SyntaxTrees
+open Kalyx.Proofs.Encoding.SyntaxCodec
 open Kalyx.Proofs.Encoding.CompositeValues
+
+-- See `Kalyx.Proofs.Encoding.SyntaxCodec`.
+attribute [local irreducible] readCapped
 
 /-! ## Tags and heads -/
 
-private theorem isDataTag_not_reserved {tag : Byte} (h : isDataTag tag = true) :
+public theorem isDataTag_not_reserved {tag : Byte} (h : isDataTag tag = true) :
     ReservedSlot.ofTag? tag = none := by
   dsimp only [Byte] at tag h ⊢
   unfold ReservedSlot.ofTag?
@@ -52,10 +59,12 @@ private theorem isNestingTag_not_reserved {tag : Byte} (h : isNestingTag tag = t
   unfold ReservedSlot.ofTag?
   split <;> first | rfl | exact absurd h (by decide)
 
-/-- The tags of atoms are none of the six kinds here. -/
-private theorem atom_tag (a : Part1Value) : Ne a.tag 0x44 /\ isNestingTag a.tag = false := by
-  have h : forall k : ValueKind, encodingPartOf k = .part1 ->
-      Ne k.descriptor.tag 0x44 /\ isNestingTag k.descriptor.tag = false := by
+/-- The tags of atoms are none of the nine kinds here. -/
+private theorem atom_tag (a : Part1Value) : Ne a.tag 0x44 /\ isNestingTag a.tag = false /\
+    Ne a.tag 0x4A /\ Ne a.tag 0x4B /\ Ne a.tag 0x4D := by
+  have h : forall k : ValueKind, encodingPartOf k = .part1 -> Ne k.descriptor.tag 0x44 /\
+      isNestingTag k.descriptor.tag = false /\ Ne k.descriptor.tag 0x4A /\
+        Ne k.descriptor.tag 0x4B /\ Ne k.descriptor.tag 0x4D := by
     intro k; cases k <;> decide
   exact h a.kind (part1Value_part_and_tag a).1
 
@@ -68,17 +77,13 @@ public theorem encodeBody_eq_cons (v : DataValue) : exists bs, v.encodeBody = v.
   | record es => exact ⟨_, encodeBody_record es⟩
   | map es => exact ⟨_, encodeBody_map es⟩
   | iterator root => exact ⟨_, encodeBody_iterator root⟩
+  | function f => exact ⟨_, encodeBody_function f⟩
+  | program t => exact ⟨_, encodeBody_program t⟩
+  | stream g => exact ⟨_, encodeBody_stream g⟩
 
 public theorem tag_isDataTag (v : DataValue) : isDataTag v.tag = true := by
-  have h : forall k : ValueKind, Ne (encodingPartOf k) .part3 ->
-      isDataTag k.descriptor.tag = true := by
-    intro k; cases k <;> decide
-  refine h v.kind ?_
-  cases v with
-  | atom a =>
-    rw [show (DataValue.atom a).kind = a.kind from rfl, (part1Value_part_and_tag a).1]
-    decide
-  | _ => exact fun h => by cases h
+  have h (k : ValueKind) : isDataTag k.descriptor.tag = true := by cases k <;> decide
+  exact h v.kind
 
 /-- The head of a container or an iterator: its own cost, then the number of its parts. -/
 public theorem decodeAt_parts (M : Reval) (W : WireLimits) (d : Nat) (b : Storage) {tag : Byte}
@@ -102,7 +107,8 @@ private theorem decodeAt_nesting_zero (M : Reval) (W : WireLimits) (b : Storage)
 
 /-- The values inside a row of a tree are values inside the tree. -/
 private theorem mem_stageValues (root : Stage DataValue) (base : Nat) (row : StageRow DataValue)
-    (h : row ∈ root.rows base) : forall v, v ∈ row.held .list -> v ∈ stageValues root := by
+    (h : row ∈ root.rows base) :
+    forall v, v ∈ row.held .list .function -> v ∈ stageValues root := by
   induction root generalizing base with
   | leaf s => rw [stageValues_leaf]; cases List.mem_singleton.mp h; exact fun _ hv => hv
   | zip l r p ihl ihr =>
@@ -113,13 +119,20 @@ private theorem mem_stageValues (root : Stage DataValue) (base : Nat) (row : Sta
     · exact .inl (.inl (ihl _ h v hv))
     · exact .inl (.inr (ihr _ h v hv))
     · exact .inr hv
+  | apply k s f ih =>
+    intro v hv
+    simp only [Stage.rows, List.mem_append, List.mem_singleton] at h
+    rw [stageValues_apply, List.mem_append]
+    rcases h with h | rfl
+    · exact .inl (ih _ h v hv)
+    · exact .inr hv
 
 /-- What `decode` checks before the body. -/
-public theorem decode_cons (M : Reval) (L : Limits) {tag : Byte} (h : isDataTag tag = true)
-    (rest : List Byte) :
-    DataValue.decode M L (version :: tag :: rest) =
+public theorem decode_cons (M : Reval) (T : CommandTable) (L : Limits) {tag : Byte}
+    (h : isDataTag tag = true) (rest : List Byte) :
+    DataValue.decode M T L (version :: tag :: rest) =
       (need (rest.length + 2 <= L.maxInputBytes) (.resourceLimit .inputBytes)).bind fun _ =>
-        DataValue.decodeBody M L (tag :: rest) := by
+        DataValue.decodeBody M T L (tag :: rest) := by
   rw [DataValue.decode, need_pos rfl, ok_bind]
   simp only [isDataTag_not_reserved h, need_pos h, ok_bind]
 
@@ -160,7 +173,7 @@ private theorem readsBack_atom (a : Part1Value) (hcan : a.Canonical) :
         (need (p.1.depth M <= d) (.resourceLimit .depth)).map fun _ => (.atom p.1, p.2) := by
     change DataValue.decodeAt M W d b (a.tag :: ((encodeBody a).tail ++ rest)) = _
     rw [DataValue.decodeAt.eq_def]
-    simp only [part1Value_tag_not_reserved a, (atom_tag a).1, (atom_tag a).2, ite_false]
+    simp only [part1Value_tag_not_reserved a, atom_tag a, ite_false]
     rfl
   refine readsPart_congr (good := True) (checks := FieldFits M W (.atom a))
     (shallow := a.depth M <= d) (c := a.cost M) ?_
@@ -196,6 +209,17 @@ private theorem readsBack_text (chars : List Char) : ReadsBack M W (.text chars)
   rw [<- utf8Size_eq]
   exact (on_text (checksCond M W) chars).symm
 
+/-- A number of parts reads back when the parts that follow it cost a node each. -/
+private theorem readsPart_count {A : Type} {n : Nat} {bs : List Byte} {c b : Storage}
+    {k : Prod Nat (List Byte) -> Dec (Prod A (Prod Storage (List Byte)))} {a : A}
+    {good checks shallow : Prop} {rest : List Byte} (hn : n <= c.nodes)
+    (h : ReadsPart (k (n, bs)) good checks shallow a c b rest) :
+    ReadsPart ((readSize .nodes b.nodes (encodeNat n ++ bs)).bind k) good checks shallow a c b
+      rest :=
+  reads_congr (readsPart_bind_free (reads_of_fitsOrLimit (readSize_fitsOrLimit .nodes _ n bs))
+    fun _ _ _ => h) (iff_of_eq (true_and _))
+    ⟨fun h => ⟨h.1.2, h.2⟩, fun h => ⟨⟨Nat.le_trans hn h.2.1, h.1⟩, h.2⟩⟩ (iff_of_eq (true_and _))
+
 /-- A container or an iterator reads back when its parts do in the budget behind its own
 cost. -/
 private theorem readsBack_parts {tag : Byte} (ht : isNestingTag tag = true) {v : DataValue}
@@ -215,11 +239,9 @@ private theorem readsBack_parts {tag : Byte} (ht : isNestingTag tag = true) {v :
     exact Or.inl ⟨rfl, fun h => absurd ((hs 0).mp h).1 (by decide)⟩
   | succ d =>
     rw [decodeAt_parts M W d b ht]
-    refine readsPart_charge fun _ => reads_congr (readsPart_bind_free
-      (reads_of_fitsOrLimit (readSize_fitsOrLimit .nodes _ parts.length _)) fun _ _ _ =>
-        h d (Nat.le_of_succ_le hd) _ rest) (by simp) ?_ ?_
-    · exact ⟨fun h => ⟨h.1.2, h.2⟩, fun h => ⟨⟨Nat.le_trans hn h.2.1, h.1⟩, h.2⟩⟩
-    · rw [hs]; simp
+    refine readsPart_charge fun _ => readsPart_count hn (reads_congr
+      (h d (Nat.le_of_succ_le hd) _ rest) Iff.rfl Iff.rfl ?_)
+    rw [hs]; simp
 
 /-- Lists and tuples. -/
 private theorem readsBack_items {tag : Byte} (ht : isNestingTag tag = true)
@@ -245,11 +267,11 @@ private theorem readsBack_items {tag : Byte} (ht : isNestingTag tag = true)
       hg.symm (and_congr_left' hf.symm) Iff.rfl
 
 /-- Whether keys go on in strictly ascending order behind the one before them, if any. -/
-private def goesOn {K : Type} (lt : K -> K -> Bool) : Option K -> List K -> Prop
+public def goesOn {K : Type} (lt : K -> K -> Bool) : Option K -> List K -> Prop
   | _, [] => True
   | before, k :: ks => before.all (fun j => lt j k) = true /\ goesOn lt (some k) ks
 
-private theorem goesOn_iff {K : Type} {lt : K -> K -> Bool}
+public theorem goesOn_iff {K : Type} {lt : K -> K -> Bool}
     (htrans : forall i j k, lt i j = true -> lt j k = true -> lt i k = true) (ks : List K)
     (before : Option K) : goesOn lt before ks <->
       (forall j, before = some j -> forall k, k ∈ ks -> lt j k = true) /\
@@ -266,7 +288,7 @@ private theorem goesOn_iff {K : Type} {lt : K -> K -> Bool}
       exact ⟨fun h => ⟨⟨h.1, fun i hi => htrans _ _ _ h.1 (h.2.1 i hi)⟩, h.2⟩,
         fun h => ⟨h.1.1, h.2⟩⟩
 
-private theorem readEntries_reads {K : Type} {readKey : List Byte -> Dec (Prod K (List Byte))}
+public theorem readEntries_reads {K : Type} {readKey : List Byte -> Dec (Prod K (List Byte))}
     {encKey : K -> List Byte} {keyChecks : K -> Prop} {lt : K -> K -> Bool} {bytes : K -> Nat}
     {read : Reader DataValue} {d : Nat}
     (hkey : forall k rest, Reads (readKey (encKey k ++ rest)) True (keyChecks k) True (k, rest))
@@ -334,17 +356,17 @@ end Kinds
 @[expose] public def PlainRow (row : StageRow DataValue) : Prop :=
   (match row with
     | .leaf s => s.spelled = true
-    | .zip .. => True) /\ forall v, v ∈ row.held .list -> Plain v
+    | .zip .. | .apply .. => True) /\ forall v, v ∈ row.held .list .function -> Plain v
 
 /-- The integers of a row and the values inside it pass their limits. -/
 @[expose] public def ChecksRow (M : Reval) (W : WireLimits) (row : StageRow DataValue) : Prop :=
   (match row with
     | .leaf s => forall z, z ∈ s.numbers -> z.natAbs.size <= W.maxIntegerBits
-    | .zip .. => True) /\ forall v, v ∈ row.held .list -> Checks M W v
+    | .zip .. | .apply .. => True) /\ forall v, v ∈ row.held .list .function -> Checks M W v
 
 /-- The cost of the values inside a row. -/
 @[expose] public def heldCost (M : Reval) (row : StageRow DataValue) : Storage :=
-  storageSum ((row.held .list).map (DataValue.cost M))
+  storageSum ((row.held .list .function).map (DataValue.cost M))
 
 /-- What reading a row behind `before` others checks itself, which is less than that the
 stage is legal. -/
@@ -353,6 +375,7 @@ private def RowBounds (before : Nat) : StageRow DataValue -> Prop
   | .leaf (.enumeration kind sources k ps _) => k <= kind.maxChosen sources /\
       List.Forall₂ (fun p n => p <= n) ps ((kind.axes sources k).map List.length)
   | .zip l r _ => l <= before /\ r <= before
+  | .apply _ i _ => i <= before
   | _ => True
 
 section Rows
@@ -425,12 +448,22 @@ private theorem readEnumeration_reads (kind : EnumKind) (sources : List (List Da
     exact length_le_storageSum (List.forall_mem_map.mpr fun s _ => (cost_pos M (.list s)).1)
   · exact ⟨fun h => h.2.2.1, fun h => ⟨trivial, trivial, h, trivial, trivial, trivial⟩⟩
 
+private theorem readApply_reads {read : Reader DataValue} (kind : ApplyKind) (before i : Nat)
+    {f : Func DataValue} {good checks shallow : Prop} {c b : Storage} {rest : List Byte}
+    (h : ReadsPart (read b ((DataValue.function f).encodeBody ++ rest)) good checks shallow
+      (.function f) c b rest) :
+    ReadsPart (readApply read kind before b (encodeNat i ++ (functionBytes f ++ rest)))
+      (i <= before /\ good) checks shallow (.apply kind i f) c b rest := by
+  rw [encodeBody_function, List.cons_append] at h
+  exact reads_congr (readsPart_bind_free (reads_readField before i _) fun _ _ _ =>
+    readsPart_bind_end h fun _ _ _ _ => reads_ok _) (by simp) (by simp) (by simp)
+
 private theorem readRow_reads (before : Nat) (row : StageRow DataValue) (hrow : PlainRow row)
-    (hv : forall v, v ∈ row.held .list -> ReadsBack M W v) (d : Nat) (hd : d <= W.maxDepth)
-    (b : Storage) (rest : List Byte) :
+    (hv : forall v, v ∈ row.held .list .function -> ReadsBack M W v) (d : Nat)
+    (hd : d <= W.maxDepth) (b : Storage) (rest : List Byte) :
     ReadsPart (readRow W (DataValue.decodeAt M W d) before b (rowBytes row ++ rest))
-      (RowBounds before row /\ forall v, v ∈ row.held .list -> Good v) (ChecksRow M W row)
-      (forall v, v ∈ row.held .list -> v.depth M <= d) row (heldCost M row) b rest := by
+      (RowBounds before row /\ forall v, v ∈ row.held .list .function -> Good v) (ChecksRow M W row)
+      (forall v, v ∈ row.held .list .function -> v.depth M <= d) row (heldCost M row) b rest := by
   have int (z : Int) (rest : List Byte) := reads_of_fitsOrLimit
     (decodeInt_fitsOrLimit W.maxIntegerBits false z (fun h => by cases h) rest)
   have one (v : DataValue) : storageSum ([v].map (DataValue.cost M)) = v.cost M :=
@@ -506,6 +539,14 @@ private theorem readRow_reads (before : Nat) (row : StageRow DataValue) (hrow : 
       · simp [RowBounds, StageRow.held, and_assoc]
       · simp [ChecksRow, StageRow.held]
       · simp [StageRow.held]
+  | apply kind i f =>
+    have h := readApply_reads kind before i (hv (.function f) List.mem_cons_self d hd b rest)
+    rw [rowBytes_apply, show heldCost M (.apply kind i f) = _ from one (.function f),
+      List.cons_append, List.cons_append, List.append_assoc]
+    refine readsPart_congr (r := readRow W _ before b _) (by cases kind <;> exact h) ?_ ?_ ?_ rfl
+    · simp [RowBounds, StageRow.held]
+    · simp [ChecksRow, StageRow.held]
+    · simp [StageRow.held]
 
 /-- A row that completes a legal tree passes what reading it checks. -/
 private theorem rowBounds_of_legal {stack below : List (Stage DataValue)}
@@ -534,13 +575,21 @@ private theorem rowBounds_of_legal {stack below : List (Stage DataValue)}
         have hle : rowsOf (left :: stack) <= rowsOf (right :: left :: stack) := by simp [rowsOf]
         exact ⟨by omega, by omega⟩
       · cases h
+  | apply k i f =>
+    match stack, h with
+    | [], h => cases h
+    | _ :: _, h =>
+      simp only [pushRow] at h
+      split at h
+      · next hc => exact Nat.le_of_succ_le (Nat.le_of_eq hc)
+      · cases h
 
 /-- The tree that a row completes has the values of the row at its root. -/
 private theorem depth_of_pushRow {stack below : List (Stage DataValue)}
     {row : StageRow DataValue} {root : Stage DataValue} {d : Nat}
     (h : pushRow stack row = some (root :: below))
     (hd : (DataValue.iterator root).depth M <= d + 1) :
-    forall v, v ∈ row.held .list -> v.depth M <= d := by
+    forall v, v ∈ row.held .list .function -> v.depth M <= d := by
   cases row with
   | leaf s =>
     cases h
@@ -555,26 +604,36 @@ private theorem depth_of_pushRow {stack below : List (Stage DataValue)}
       · cases h
         exact fun v hv => Nat.le_of_succ_le_succ (((depth_zip M left right p _).mp hd).2.2.2 v hv)
       · cases h
+  | apply k i f =>
+    match stack, h with
+    | [], h => cases h
+    | s :: _, h =>
+      simp only [pushRow] at h
+      split at h
+      · cases h
+        exact List.forall_mem_singleton.mpr
+          (Nat.le_of_succ_le_succ ((depth_apply M k s f _).mp hd).2.2)
+      · cases h
 
 /-- How one row reads back onto any stack. When it completes a tree, that tree must be
 legal; when it completes none, the row fails, with `invalid` as soon as the limits leave
 room for the values inside it. -/
 private theorem readStages_row_reads (stack : List (Stage DataValue)) (row : StageRow DataValue)
-    (hrow : PlainRow row) (hv : forall v, v ∈ row.held .list -> ReadsBack M W v) (d : Nat)
+    (hrow : PlainRow row) (hv : forall v, v ∈ row.held .list .function -> ReadsBack M W v) (d : Nat)
     (hd : d <= W.maxDepth) (b : Storage) (rest : List Byte) :
     let r := readStages M W (DataValue.decodeAt M W d) (d + 1) 1 stack b (rowBytes row ++ rest)
     match pushRow stack row with
     | some (root :: below) =>
-      ReadsPart r (root.rootLegal = true /\ forall v, v ∈ row.held .list -> Good v)
+      ReadsPart r (root.rootLegal = true /\ forall v, v ∈ row.held .list .function -> Good v)
         (ChecksRow M W row) ((DataValue.iterator root).depth M <= d + 1) (root :: below)
         (storageAdd (heldCost M row) root.own) b rest
     | _ => forall x, Reads r False (ChecksRow M W row /\ BudgetLe (heldCost M row) b)
-        (forall v, v ∈ row.held .list -> v.depth M <= d) x := by
+        (forall v, v ∈ row.held .list .function -> v.depth M <= d) x := by
   intro r
   have hr := readRow_reads (rowsOf stack) row hrow hv d hd b rest
   have failed (h : pushRow stack row = none \/ pushRow stack row = some []) x :
       Reads r False (ChecksRow M W row /\ BudgetLe (heldCost M row) b)
-        (forall v, v ∈ row.held .list -> v.depth M <= d) x := by
+        (forall v, v ∈ row.held .list .function -> v.depth M <= d) x := by
     refine reads_congr (reads_bind (good' := False) (fits' := True) (shallow' := True) (y := x) hr
       fun _ _ _ => ?_) (iff_of_false And.right id) (and_iff_left trivial) (and_iff_left trivial)
     dsimp only
@@ -621,9 +680,6 @@ private theorem readStages_tree (root : Stage DataValue) (hp : Plain (.iterator 
   | zip l r p ihl ihr =>
     simp only [stageValues_zip, List.mem_append] at hv
     have hp := (on_zip _ l r p).mp hp
-    have hl : rowsOf (l :: stack) = rowsOf stack + l.size := by simp [rowsOf, Nat.add_comm]
-    have hr : rowsOf (r :: l :: stack) = rowsOf (l :: stack) + r.size := by
-      simp [rowsOf, Nat.add_comm]
     have h := readStages_row_reads (r :: l :: stack)
       (.zip (rowsOf (l :: stack) - 1) (rowsOf (l :: stack) + r.size - 1) p)
       ⟨trivial, hp.2.2⟩ (fun v h => hv v (.inr h)) d hd
@@ -631,11 +687,12 @@ private theorem readStages_tree (root : Stage DataValue) (hp : Plain (.iterator 
         (.zip (rowsOf (l :: stack) - 1) (rowsOf (l :: stack) + r.size - 1) p) =
           some (.zip l r p :: stack) := by
       have h1 := size_pos l
-      rw [pushRow, hr]
-      exact ite_eq_left ⟨by omega, by omega⟩
+      rw [pushRow, rowsOf_cons r]
+      exact ite_eq_left ⟨by rw [rowsOf_cons]; omega, by rw [rowsOf_cons]; omega⟩
     simp only [hs] at h
     rw [size_zip, readStages_add, readStages_add, dec_bind_assoc, Stage.rows, List.flatMap_append,
-      List.flatMap_append, List.append_assoc, List.append_assoc, List.flatMap_singleton, <- hl]
+      List.flatMap_append, List.append_assoc, List.append_assoc, List.flatMap_singleton,
+      <- rowsOf_cons]
     refine readsPart_congr (readsPart_bind (ihl hp.1 (fun v h => hv v (.inl (.inl h))) stack b _)
       fun _ _ _ _ => readsPart_bind (ihr hp.2.1 (fun v h => hv v (.inl (.inr h))) (l :: stack) _ _)
         fun _ _ _ _ => h _ rest) ?_ ?_ ?_ ?_
@@ -649,6 +706,30 @@ private theorem readStages_tree (root : Stage DataValue) (hp : Plain (.iterator 
           | exact ((depth_zip M l r p _).mp h).2.2.1)
     · rw [treeCost_zip, storageAdd_assoc, storageAdd_comm (heldCost M _)]
       rfl
+  | apply k s f ih =>
+    simp only [stageValues_apply, List.mem_append] at hv
+    have hp := (on_apply _ k s f).mp hp
+    have h := readStages_row_reads (s :: stack) (.apply k (rowsOf (s :: stack) - 1) f)
+      ⟨trivial, List.forall_mem_singleton.mpr hp.2⟩ (fun v h => hv v (.inr h)) d hd
+    have hs : pushRow (s :: stack) (.apply k (rowsOf (s :: stack) - 1) f) =
+        some (.apply k s f :: stack) := by
+      have h1 := size_pos s
+      rw [pushRow, rowsOf_cons]
+      exact ite_eq_left (by omega)
+    simp only [hs] at h
+    rw [size_apply, readStages_add, Stage.rows, List.flatMap_append, List.append_assoc,
+      List.flatMap_singleton, <- rowsOf_cons]
+    refine readsPart_congr (readsPart_bind (ih hp.1 (fun v h => hv v (.inl h)) stack b _)
+      fun _ _ _ _ => h _ rest) ?_ ?_ ?_ ?_
+    · refine .trans ?_ (on_apply goodCond k s f).symm
+      exact ⟨fun h => ⟨h.1, h.2.2 _ List.mem_cons_self⟩,
+        fun h => ⟨h.1, rfl, List.forall_mem_singleton.mpr h.2⟩⟩
+    · refine .trans ?_ (on_apply (checksCond M W) k s f).symm
+      exact ⟨fun h => ⟨h.1, h.2.2 _ List.mem_cons_self⟩,
+        fun h => ⟨h.1, trivial, List.forall_mem_singleton.mpr h.2⟩⟩
+    · exact and_iff_right_of_imp fun h => Nat.le_of_succ_le ((depth_apply M k s f _).mp h).2.1
+    · rw [treeCost_apply, storageAdd_comm (heldCost M _)]
+      exact congrArg (fun c => storageAdd _ (storageAdd _ c)) (storageAdd_zero_right _)
 
 private theorem readsBack_iterator (root : Stage DataValue) (hp : Plain (.iterator root))
     (hv : forall v, v ∈ stageValues root -> ReadsBack M W v) :
@@ -665,6 +746,7 @@ private theorem readsBack_iterator (root : Stage DataValue) (hp : Plain (.iterat
       cases root with
       | leaf s => exact ((depth_leaf M s _).mp (Nat.le_refl _)).1
       | zip l r p => exact ((depth_zip M l r p _).mp (Nat.le_refl _)).1
+      | apply k s f => exact ((depth_apply M k s f _).mp (Nat.le_refl _)).1
     constructor
     · intro h; exact ⟨by omega, by omega⟩
     · rintro ⟨h, h'⟩; omega
@@ -674,6 +756,65 @@ private theorem readsBack_iterator (root : Stage DataValue) (hp : Plain (.iterat
     exact reads_congr (readsPart_bind_end h fun _ _ _ _ =>
       reads_ok (DataValue.iterator root, _, rest)) (and_iff_left trivial)
         (and_congr_left' (and_iff_left trivial)) (and_iff_left trivial)
+
+/-! ### Functions, programs and streams -/
+
+/-- What `Plain` says of the syntax of a function and of a program. -/
+private theorem plain_code {p : Position} {t : SyntaxTree} (h : plainCond.code p t = true) :
+    t.spelled = true /\ t.isBlock = p.takesBlock :=
+  (Bool.and_eq_true_iff.mp h).imp_right eq_of_beq
+
+private theorem readsBack_function (f : Func DataValue) (hp : Plain (.function f))
+    (ih : forall e, e ∈ f.captures -> ReadsBack M W e.2) : ReadsBack M W (.function f) := by
+  have hc := plain_code ((on_function _ f).mp hp).2.1
+  intro d hd b rest
+  rw [encodeBody_function, functionBytes_eq, cost_function]
+  cases d with
+  | zero => exact Or.inl ⟨rfl, fun h => absurd ((depth_function M f 0).mp h).2.1 (by decide)⟩
+  | succ d =>
+    have h := (readSyntax_reads M W (d + 1)).2.2 false f.code hc.1 hc.2 b
+      (encodeNat f.captures.length ++
+        ((f.captures.flatMap fun e => encodeIdent e.1 ++ e.2.encodeBody) ++ rest))
+    rw [encode_code] at h
+    simp only [List.cons_append, List.append_assoc] at h ⊢
+    refine readsPart_congr (readsPart_bind h fun _ _ _ _ => readsPart_count ?_ (readsPart_map
+      (fun es => DataValue.function (.mk f.head f.body es)) (readEntries_reads (M := M) (W := W)
+        (d := d) (fun x rest => reads_of_fitsOrLimit (decodeIdent_fitsOrLimit .inputBytes _ x rest))
+        f.captures (fun e he => ih e he d (Nat.le_of_succ_le hd)) none _ rest))) ?_ ?_ ?_ rfl
+    · rw [<- List.length_map (as := f.captures)]
+      exact length_le_storageSum (List.forall_mem_map.mpr fun e _ =>
+        Nat.le_trans (cost_pos M e.2).1 (Nat.le_add_left _ _))
+    · rw [good_function, goesOn_iff ident_ltDec_trans]
+      simp only [reduceCtorEq, false_implies, implies_true, true_and]
+      exact and_left_comm
+    · exact ((on_function (checksCond M W) f).trans ((and_iff_right rfl).trans
+        (and_iff_right rfl))).symm
+    · rw [depth_code, depth_function]
+      simp only [Nat.le_add_left, true_and, Nat.add_le_add_iff_right]
+
+private theorem readsBack_program (t : SyntaxTree) (hp : Plain (.program t)) :
+    ReadsBack M W (.program t) := by
+  have hc := plain_code ((on_program _ t).mp hp).1
+  intro d hd b rest
+  rw [encodeBody_program, cost_program, depth_program]
+  cases d with
+  | zero =>
+    refine Or.inl ⟨rfl, fun h => ?_⟩
+    obtain ⟨s, ts⟩ := t
+    rw [depth_node] at h
+    cases s <;> first | (cases hc.2; done) | (simp [Shape.layer] at h)
+  | succ d =>
+    exact readsPart_congr (readsPart_charge fun _ => readsPart_map DataValue.program
+      ((readSyntax_reads M W (d + 1)).1 .block t (by simp) (by simp) hc.1 hc.2 _ rest))
+      ((on_program goodCond t).trans (and_iff_left fun _ _ => trivial)).symm
+      ((on_program (checksCond M W) t).trans (and_iff_right rfl)).symm Iff.rfl rfl
+
+private theorem readsBack_stream (g : StreamState) : ReadsBack M W (.stream g) := by
+  intro d _ b rest
+  rw [encodeBody_stream, cost_stream, depth_stream, List.cons_append, DataValue.decodeAt.eq_def]
+  exact readsPart_congr (readsPart_map DataValue.stream (readStream_reads M W g b rest))
+    (iff_of_true trivial ((on_stream goodCond g).mpr ⟨trivial, trivial, fun _ _ => trivial⟩))
+    (and_iff_right (fold_stream _ g)).symm (iff_of_true trivial (Nat.zero_le d)) rfl
 
 end Rows
 
@@ -709,6 +850,10 @@ public theorem decodeAt_encodeBody (M : Reval) (W : WireLimits) (v : DataValue) 
       fun e he => ih e he (hv.2 e he).2
   | iterator root ih =>
     exact readsBack_iterator root hv fun v h => ih v h (on_stageValues hv v h)
+  | function f ih =>
+    exact readsBack_function f hv fun e he => ih e he (((on_function _ f).mp hv).2.2.2 e he).2
+  | program t => exact readsBack_program t hv
+  | stream g => exact readsBack_stream g
 
 /-- `readStages_row_reads` with the round trip of the values inside the row. -/
 public theorem readStages_row (M : Reval) (W : WireLimits) (stack : List (Stage DataValue))
@@ -717,11 +862,11 @@ public theorem readStages_row (M : Reval) (W : WireLimits) (stack : List (Stage 
     let r := readStages M W (DataValue.decodeAt M W d) (d + 1) 1 stack b (rowBytes row ++ rest)
     match pushRow stack row with
     | some (root :: below) =>
-      ReadsPart r (root.rootLegal = true /\ forall v, v ∈ row.held .list -> Good v)
+      ReadsPart r (root.rootLegal = true /\ forall v, v ∈ row.held .list .function -> Good v)
         (ChecksRow M W row) ((DataValue.iterator root).depth M <= d + 1) (root :: below)
         (storageAdd (heldCost M row) root.own) b rest
     | _ => forall x, Reads r False (ChecksRow M W row /\ BudgetLe (heldCost M row) b)
-        (forall v, v ∈ row.held .list -> v.depth M <= d) x :=
+        (forall v, v ∈ row.held .list .function -> v.depth M <= d) x :=
   readStages_row_reads stack row hrow
     (fun v h d hd b rest => decodeAt_encodeBody M W v (hrow.2 v h) d hd b rest) d hd b rest
 
@@ -828,6 +973,24 @@ private theorem readEnumeration_spells (h : Spells read Plain DataValue.encodeBo
   rw [rowBytes_leaf]
   simp [LeafStage.tag, List.flatMap_map]
 
+private theorem readApply_spells (h : Spells read Plain DataValue.encodeBody) (kind : ApplyKind)
+    (before : Nat) {b b' : Storage} {bs rest : List Byte} {row : StageRow DataValue}
+    (hr : readApply read kind before b bs = .ok (row, b', rest)) :
+    PlainRow row /\ kind.tag :: bs = rowBytes row ++ rest := by
+  obtain ⟨⟨i, bs1⟩, hi, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
+  obtain ⟨⟨v, b1, bs2⟩, hv, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
+  cases v with
+  | function f =>
+    cases hr
+    obtain ⟨hp, hb⟩ := h hv
+    rw [encodeBody_function, List.cons_append] at hb
+    have hb := (List.cons.inj hb).2
+    dsimp only at hb ⊢
+    exact ⟨⟨trivial, List.forall_mem_singleton.mpr hp⟩, by
+      rw [rowBytes_apply, (readField_sound _ _ _ _ _ hi).2, hb, List.cons_append, List.cons_append,
+        List.append_assoc]⟩
+  | _ => cases hr
+
 private theorem readRow_spells (W : WireLimits) (before : Nat)
     (h : Spells read Plain DataValue.encodeBody) :
     Spells (readRow W read before) PlainRow rowBytes := by
@@ -892,6 +1055,10 @@ private theorem readRow_spells (W : WireLimits) (before : Nat)
       rw [ht]
       exact readEnumeration_spells h hs
     split at hr
+    · next ht => rw [ht]; exact readApply_spells h .map before hr
+    split at hr
+    · next ht => rw [ht]; exact readApply_spells h .filter before hr
+    split at hr
     · next ht =>
       obtain ⟨⟨v, b1, bs1⟩, hv, he⟩ := (map_eq_ok_iff _ _ _).mp hr
       cases he
@@ -934,6 +1101,10 @@ private theorem plain_of_rows (root : Stage DataValue) (base : Nat)
     simp only [Stage.rows, List.mem_append, List.mem_singleton] at h
     exact (on_zip _ l r p).mpr ⟨ihl _ fun row hr => h row (.inl (.inl hr)),
       ihr _ fun row hr => h row (.inl (.inr hr)), (h _ (.inr rfl)).2⟩
+  | apply k s f ih =>
+    simp only [Stage.rows, List.mem_append, List.mem_singleton] at h
+    exact (on_apply _ k s f).mpr ⟨ih _ fun row hr => h row (.inl hr),
+      (h _ (.inr rfl)).2 _ List.mem_cons_self⟩
 
 private theorem encodeParts_map {A : Type} (tag : Byte) (xs : List A) (enc : A -> List Byte)
     (rest : List Byte) : tag :: (encodeNat xs.length ++ (xs.flatMap enc ++ rest)) =
@@ -995,6 +1166,35 @@ private theorem readParts_spells (M : Reval) (W : WireLimits) (depth : Nat)
       exact ⟨plain_of_rows root 0 hp,
         by rw [h9, encodeBody_iterator]; exact encodeParts_map 0x49 _ rowBytes _⟩
 
+/-- What `Spells` gives of syntax is what `Plain` asks of it. -/
+private theorem plain_code_of_fits {p : Position} {t : SyntaxTree} (h : t.fits p = true) :
+    plainCond.code p t = true :=
+  Bool.and_eq_true_iff.mpr ((spelled_of_fits h).imp_right beq_iff_eq.mpr)
+
+private theorem readFunction_spells (W : WireLimits) (depth : Nat)
+    (h : Spells read Plain DataValue.encodeBody) {b b' : Storage} {bs rest : List Byte}
+    {v : DataValue} (hr : readFunction W read depth b bs = .ok (v, b', rest)) :
+    Plain v /\ 0x4A :: bs = v.encodeBody ++ rest := by
+  obtain ⟨⟨t, b1, bs1⟩, ht, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
+  obtain ⟨hf, hb⟩ := readSyntax_spells W (depth + 1) (.statement false) ht
+  dsimp only at hr
+  split at hr
+  · next head body =>
+    obtain ⟨⟨n, bs2⟩, hn, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
+    obtain ⟨⟨es, b2, bs3⟩, hv, he⟩ := (map_eq_ok_iff _ _ _).mp hr
+    cases he
+    obtain ⟨⟨hl, hp⟩, hc⟩ := readEntries_spells (encKey := encodeIdent)
+      (fun hk => (decodeIdent_sound _ _ _ _ _ hk).2) h _ _ hv
+    change 0x1D :: bs = (Func.code (.mk head body es)).encode ++ bs1 at hb
+    rw [encode_code, (readSize_sound _ _ _ _ _ hn).2, List.cons_append] at hb
+    dsimp only at hl hc hb ⊢
+    subst hl
+    refine ⟨(on_function _ _).mpr ⟨rfl, plain_code_of_fits hf, onAtoms_syntax _ _,
+      fun e he => ⟨trivial, hp e he⟩⟩, ?_⟩
+    rw [encodeBody_function, functionBytes_eq, (List.cons.inj hb).2, hc]
+    simp only [List.append_assoc, List.cons_append]
+  · cases hr
+
 end Spelling
 
 private theorem decodeAt_spells (M : Reval) (W : WireLimits) (d : Nat) :
@@ -1025,6 +1225,28 @@ private theorem decodeAt_spells (M : Reval) (W : WireLimits) (d : Nat) :
           obtain ⟨⟨n, bs1⟩, hc, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
           rw [(readSize_sound _ _ _ _ _ hc).2]
           exact readParts_spells M W (d + 1) (ih d (Nat.lt_succ_self d)) hn hr
+      split at hr
+      · next hf =>
+        cases d with
+        | zero => cases hr
+        | succ d => rw [hf]; exact readFunction_spells W (d + 1) (ih d (Nat.lt_succ_self d)) hr
+      split at hr
+      · next hp =>
+        cases d with
+        | zero => cases hr
+        | succ d =>
+          obtain ⟨b0, _, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
+          obtain ⟨⟨t, b1, bs1⟩, ht, he⟩ := (map_eq_ok_iff _ _ _).mp hr
+          cases he
+          obtain ⟨hf, rfl⟩ := readSyntax_spells W (d + 1) .block ht
+          rw [hp, encodeBody_program]
+          exact ⟨(on_program _ t).mpr ⟨plain_code_of_fits hf, onAtoms_syntax _ t⟩, rfl⟩
+      split at hr
+      · next hg =>
+        obtain ⟨⟨g, b1, bs1⟩, hs, he⟩ := (map_eq_ok_iff _ _ _).mp hr
+        cases he
+        rw [hg, readStream_spells W hs, encodeBody_stream]
+        exact ⟨(on_stream _ g).mpr ⟨trivial, trivial, fun _ _ => trivial⟩, rfl⟩
       · obtain ⟨⟨a, b1, bs1⟩, ha, hr⟩ := (bind_eq_ok_iff _ _ _).mp hr
         obtain ⟨_, _, he⟩ := (map_eq_ok_iff _ _ _).mp hr
         cases he
@@ -1054,14 +1276,15 @@ private theorem decodeAt_sound (M : Reval) (W : WireLimits) (d : Nat) (hd : d <=
 /-- How `decode` ends on the encoding of a plain value as it stands, not canonicalized:
 first the read `r` with all limits, and only then whether the library can hold the
 value. -/
-public theorem decode_encodeBody (M : Reval) (L : Limits) (v : DataValue) (hv : Plain v) :
+public theorem decode_encodeBody (M : Reval) (T : CommandTable) (L : Limits) (v : DataValue)
+    (hv : Plain v) :
     exists r : Dec DataValue,
       Reads r (Good v)
         (Checks M (wireLimits L) v /\
           BudgetLe (v.cost M) (Storage.mk L.maxNodes L.maxStorageBytes) /\
             v.encodeBody.length + 1 <= L.maxInputBytes) (v.depth M <= L.maxDepth) v /\
-      DataValue.decode M L (version :: v.encodeBody) =
-        r.bind fun w => (need (w.Accepted M) .invalid).map fun _ => w := by
+      DataValue.decode M T L (version :: v.encodeBody) =
+        r.bind fun w => (need (w.Accepted M T) .invalid).map fun _ => w := by
   refine ⟨(need (v.encodeBody.length + 1 <= L.maxInputBytes) (.resourceLimit .inputBytes)).bind
     fun _ => (DataValue.decodeAt M (wireLimits L) L.maxDepth
       (Storage.mk L.maxNodes L.maxStorageBytes) v.encodeBody).bind fun p =>
@@ -1077,15 +1300,15 @@ public theorem decode_encodeBody (M : Reval) (L : Limits) (v : DataValue) (hv : 
       fun _ _ _ => reads_map (fun _ => v) (reads_need _)) (by simp) ?_ (by simp)
     exact ⟨fun h => ⟨h.2.1.1, h.2.1.2, h.1⟩, fun h => ⟨h.2.2, ⟨h.1, h.2.1⟩, trivial⟩⟩
   · obtain ⟨bs, hb⟩ := encodeBody_eq_cons v
-    rw [hb, decode_cons M L (tag_isDataTag v), dec_bind_assoc]
+    rw [hb, decode_cons M T L (tag_isDataTag v), dec_bind_assoc]
     refine congrArg _ (funext fun _ => ?_)
     rw [DataValue.decodeBody, dec_bind_assoc]
     refine congrArg _ (funext fun p => ?_)
     by_cases h : p.2.2 = []
     · rw [need_pos h]
-      change (need (p.1.Accepted M) .invalid).bind (fun _ => .ok p.1) =
-        (need (p.1.Accepted M) .invalid).map fun _ => p.1
-      cases need (p.1.Accepted M) .invalid <;> rfl
+      change (need (p.1.Accepted M T) .invalid).bind (fun _ => .ok p.1) =
+        (need (p.1.Accepted M T) .invalid).map fun _ => p.1
+      cases need (p.1.Accepted M T) .invalid <;> rfl
     · rw [need_neg h]; rfl
 
 /-- `Fits` in the terms of `decode_encodeBody`. -/
@@ -1098,30 +1321,31 @@ private theorem fits_iff (M : Reval) (L : Limits) (v : DataValue) :
 
 /-- A plain and good value within the limits is accepted exactly when the library can hold
 it. -/
-private theorem decode_good (M : Reval) (L : Limits) {v : DataValue} (hv : Plain v) (hg : Good v)
-    (hf : v.Fits M L) : DataValue.decode M L (version :: v.encodeBody) =
-      (need (v.Accepted M) .invalid).map fun _ => v := by
-  obtain ⟨r, hr, he⟩ := decode_encodeBody M L v hv
+public theorem decode_good (M : Reval) (T : CommandTable) (L : Limits) {v : DataValue}
+    (hv : Plain v) (hg : Good v) (hf : v.Fits M L) :
+    DataValue.decode M T L (version :: v.encodeBody) =
+      (need (v.Accepted M T) .invalid).map fun _ => v := by
+  obtain ⟨r, hr, he⟩ := decode_encodeBody M T L v hv
   have hf := (fits_iff M L v).mp hf
   rw [he, reads_eq_ok hr hg hf.1 hf.2, ok_bind]
 
 /-- What is not in canonical form or not well formed fails with `invalid` within the limits,
 as long as it has an encoding of its own. -/
-public theorem decode_refused (M : Reval) (L : Limits) {v : DataValue}
+public theorem decode_refused (M : Reval) (T : CommandTable) (L : Limits) {v : DataValue}
     (ha : forall a, List.Mem a v.atoms -> a.Canonical) (hs : v.Spelled) (hf : v.Fits M L)
     (hn : Not (v.Canonical /\ v.WellFormed)) :
-    DataValue.decode M L (version :: v.encodeBody) = .error .invalid := by
+    DataValue.decode M T L (version :: v.encodeBody) = .error .invalid := by
   have hv := (plain_iff v).mpr ⟨ha, hs⟩
-  obtain ⟨r, hr, he⟩ := decode_encodeBody M L v hv
+  obtain ⟨r, hr, he⟩ := decode_encodeBody M T L v hv
   have hf := (fits_iff M L v).mp hf
   have hg : Not (Good v) := fun hg => hn ((canonical_wellFormed_iff v).mpr ⟨hv, hg⟩)
   rw [he, reads_eq_invalid hr hg hf.1 hf.2]
   rfl
 
 /-- Everything that success of `decode` says. -/
-private theorem decode_spelling (M : Reval) (L : Limits) {bs : List Byte} {v : DataValue}
-    (h : DataValue.decode M L bs = .ok v) :
-    Plain v /\ Good v /\ v.Accepted M /\ v.Fits M L /\ bs = version :: v.encodeBody := by
+private theorem decode_spelling (M : Reval) (T : CommandTable) (L : Limits) {bs : List Byte}
+    {v : DataValue} (h : DataValue.decode M T L bs = .ok v) :
+    Plain v /\ Good v /\ v.Accepted M T /\ v.Fits M L /\ bs = version :: v.encodeBody := by
   match bs, h with
   | ver :: tag :: rest, h =>
     simp only [DataValue.decode, bind_eq_ok_iff, need_eq_ok_iff, exists_const] at h
@@ -1140,62 +1364,93 @@ private theorem decode_spelling (M : Reval) (L : Limits) {bs : List Byte} {v : D
 /-- Every byte of an encoding is one. -/
 private theorem encodeBody_bytes (v : DataValue) :
     forall b, List.Mem b v.encodeBody -> b < 256 := by
-  have flat {A : Type} {xs : List A} {f : A -> List Byte}
-      (h : forall x, x ∈ xs -> forall b, List.Mem b (f x) -> b < 256) :
-      forall b, List.Mem b (xs.flatMap f) -> b < 256 := fun b hb => by
-    obtain ⟨x, hx, hb⟩ := List.mem_flatMap.mp hb
-    exact h x hx b hb
-  have parts {A : Type} {tag : Byte} (ht : tag < 256) {xs : List A} {f : A -> List Byte}
-      (h : forall x, x ∈ xs -> forall b, List.Mem b (f x) -> b < 256) :
-      forall b, List.Mem b (encodeParts tag (xs.map f)) -> b < 256 := by
-    rw [encodeParts, <- List.flatMap_def]
-    exact mem_append_lt (cons_lt_256 ht (encodeNat_lt_256 _)) (flat h)
-  have text (chars : List Char) : forall b, List.Mem b (encodeText chars) -> b < 256 :=
-    mem_append_lt (encodeNat_lt_256 _) (utf8_lt_256 chars)
-  have flag (b : Bool) : flagByte b < 256 := by cases b <;> decide
-  have key (k : MapKey) : forall b, List.Mem b (encodeMapKey k) -> b < 256 := by
-    refine cons_lt_256 (by cases k <;> (dsimp only [MapKey.tag]; decide)) ?_
+  let byte (b : Byte) : Bool := decide (b < 256)
+  have all {bs : List Byte} (h : forall b, List.Mem b bs -> b < 256) : bs.all byte = true :=
+    List.all_eq_true.mpr fun b hb => decide_eq_true (h b hb)
+  have nat (n : Nat) := all (encodeNat_lt_256 n)
+  have int (z : Int) := all (encodeInt_lt_256 z)
+  have name (x : Ident) := all (encodeIdent_lt_256 x)
+  have text (chars : List Char) : (encodeText chars).all byte = true :=
+    all (mem_append_lt (encodeNat_lt_256 _) (utf8_lt_256 chars))
+  have flag (b : Bool) : byte (flagByte b) = true := by cases b <;> rfl
+  have code {E : Type} [BEq E] [LawfulBEq E] (table : List E) (h : table.length < 256) (x : E) :
+      byte (codeIn table x) = true := decide_eq_true (Nat.lt_of_le_of_lt List.idxOf_le_length h)
+  have key (k : MapKey) : (encodeMapKey k).all byte = true := by
     cases k with
-    | bool b => exact singleton_lt_256 (flag b)
-    | integer z => exact encodeInt_lt_256 z
+    | bool b => cases b <;> rfl
+    | integer z => exact int z
     | text s => exact text s.toList
+  have head (h : FunctionHead) : h.encode.all byte = true := by
+    simp [FunctionHead.encode, nat, name, code modes (by decide)]
+  have tree (t : SyntaxTree) : t.encode.all byte = true := by
+    induction t using syntaxTree_induct with
+    | node s ts ih =>
+      have hc : s.code.toList.all byte = true := by cases s <;> rfl
+      have hs : s.encode.all byte = true := by
+        cases s with
+        | constant c => cases c <;> rfl
+        | commandcall c operands =>
+          have h (o : Operand) : o.encode.all byte = true := by
+            cases o with
+            | value => rfl
+            | word w => exact name w
+          have hb : c.bytes.all byte = true := all (utf8_lt_256 _)
+          simp [Shape.encode, nat, hb, h]
+        | _ =>
+          simp [Shape.encode, nat, name, text, flag, key, head, code sumOps (by decide),
+            code productOps (by decide), code relations (by decide), code properties (by decide)]
+      rw [encode_node]
+      simp only [List.all_append, List.all_flatMap, hc, hs, Bool.true_and]
+      exact List.all_eq_true.mpr ih
+  suffices h : v.encodeBody.all byte = true from
+    fun b hb => of_decide_eq_true (List.all_eq_true.mp h b hb)
+  have parts {A : Type} {tag : Byte} (ht : byte tag = true) {xs : List A} {f : A -> List Byte}
+      (h : forall x, x ∈ xs -> (f x).all byte = true) :
+      (encodeParts tag (xs.map f)).all byte = true := by
+    simpa [encodeParts, ht, nat] using h
   induction v using dataValue_induct with
-  | atom a => rw [encodeBody_atom]; exact encodeBody_lt_256 a
-  | text chars => rw [encodeBody_text]; exact cons_lt_256 (by decide) (text chars)
-  | list vs ih => rw [encodeBody_list]; exact parts (by decide) ih
-  | tuple vs ih => rw [encodeBody_tuple]; exact parts (by decide) ih
+  | atom a => rw [encodeBody_atom]; exact all (encodeBody_lt_256 a)
+  | text chars => rw [encodeBody_text]; exact text chars
+  | list vs ih => rw [encodeBody_list]; exact parts rfl ih
+  | tuple vs ih => rw [encodeBody_tuple]; exact parts rfl ih
   | record es ih =>
-    rw [encodeBody_record]
-    exact parts (by decide) fun e he => mem_append_lt (encodeIdent_lt_256 e.1) (ih e he)
-  | map es ih =>
-    rw [encodeBody_map]
-    exact parts (by decide) fun e he => mem_append_lt (key e.1) (ih e he)
+    rw [encodeBody_record]; exact parts rfl fun e he => by simp [name, ih e he]
+  | map es ih => rw [encodeBody_map]; exact parts rfl fun e he => by simp [key, ih e he]
+  | function f ih =>
+    rw [encodeBody_function, functionBytes_eq]
+    simpa [byte, head, tree, nat, name] using ih
+  | program t => rw [encodeBody_program]; exact tree t
+  | stream g =>
+    have h (x : UInt8) : byte x.toNat = true := decide_eq_true x.toNat_lt
+    simp [encodeBody_stream, StreamState.encode, nat, h, byte, streamAlgorithm]
   | iterator root ih =>
     rw [encodeBody_iterator]
-    refine parts (by decide) fun row hrow => ?_
-    have h (v : DataValue) (hv : v ∈ row.held .list) := ih v (mem_stageValues root 0 row hrow v hv)
+    refine parts rfl fun row hrow => ?_
+    have h (v : DataValue) (hv : v ∈ row.held .list .function) :=
+      ih v (mem_stageValues root 0 row hrow v hv)
     cases row with
     | leaf s =>
       rw [rowBytes_leaf]
-      refine cons_lt_256 (by cases s <;> (dsimp only [LeafStage.tag]; decide)) ?_
       cases s with
-      | cursor items index => exact mem_append_lt (h _ List.mem_cons_self) (encodeNat_lt_256 _)
-      | range next stop step =>
-        exact mem_append_lt (mem_append_lt (encodeInt_lt_256 _) (encodeInt_lt_256 _))
-          (encodeInt_lt_256 _)
-      | count next step => exact mem_append_lt (encodeInt_lt_256 _) (encodeInt_lt_256 _)
+      | cursor items index =>
+        simp [LeafStage.tag, byte, nat, h (.list items) (by simp [StageRow.held, LeafStage.held])]
       | enumeration kind sources k ps done =>
-        exact mem_append_lt (mem_append_lt (mem_append_lt (mem_append_lt
-          (cons_lt_256 (by cases kind <;> decide) (encodeNat_lt_256 _)) (flat h))
-            (encodeNat_lt_256 _)) (flat fun p _ => encodeNat_lt_256 p)) (singleton_lt_256 (flag _))
-      | repeats v => exact h v List.mem_cons_self
+        have hk : byte kind.byte = true := by cases kind <;> rfl
+        have hs : forall s, s ∈ sources -> (DataValue.list s).encodeBody.all byte = true :=
+          fun s hs => h _ (List.mem_map_of_mem hs)
+        simpa [LeafStage.tag, byte, nat, hk, flag, List.flatMap_map] using hs
+      | repeats v => simp [LeafStage.tag, byte, h v (by simp [StageRow.held, LeafStage.held])]
+      | _ => simp [LeafStage.tag, byte, int]
     | zip l r p =>
       rw [rowBytes_zip]
-      refine mem_append_lt (mem_append_lt (cons_lt_256 (by decide) (encodeNat_lt_256 _))
-        (encodeNat_lt_256 _)) ?_
       cases p with
-      | none => exact singleton_lt_256 (flag false)
-      | some v => exact cons_lt_256 (flag true) (h v List.mem_cons_self)
+      | none => simp [zipTag, byte, nat, flag]
+      | some v => simp [zipTag, byte, nat, flag, h v List.mem_cons_self]
+    | apply k i f =>
+      have hf := h (.function f) List.mem_cons_self
+      rw [encodeBody_function, List.all_cons, Bool.and_eq_true] at hf
+      rw [rowBytes_apply]
+      cases k <;> simp [ApplyKind.tag, byte, nat, hf.2]
 
 /-! ## Limits wide enough, and injectivity -/
 
@@ -1207,6 +1462,8 @@ private theorem checkClassFits_eventual (v : DataValue) :
   | atom a => exact part1Value_eventual a
   | integer z => exact eventual_exceeds .integerBits _
   | string n => exact eventual_exceeds .inputBytes n
+  | counter n => exact eventual_exceeds .integerBits n
+  | labels n => exact eventual_exceeds .depth n
 
 /-- Some limits are wide enough for all the given values under the permissive parameter.
 These are any `WireLimits`, since the fixed widths of `wireLimits` leave some values
@@ -1242,28 +1499,29 @@ public theorem encodeBody_injective {v w : DataValue} (hv : Plain v) (hg : Good 
 
 /-- Proves `CompositeRoundTripAndSoundness`. -/
 public theorem compositeRoundTripAndSoundness : CompositeRoundTripAndSoundness := by
-  have canon (M : Reval) (L : Limits) (v : DataValue) (hc : v.Canonical) (hw : v.WellFormed)
-      (ha : v.Accepted M) (hf : v.Fits M L) : DataValue.decode M L v.encode = .ok v := by
+  have canon (M : Reval) (T : CommandTable) (L : Limits) (v : DataValue) (hc : v.Canonical)
+      (hw : v.WellFormed) (ha : v.Accepted M T) (hf : v.Fits M L) :
+      DataValue.decode M T L v.encode = .ok v := by
     have h := (canonical_wellFormed_iff v).mp ⟨hc, hw⟩
-    rw [encode_of_canonical hc, decode_good M L h.1 h.2 hf, need_pos ha]
+    rw [encode_of_canonical hc, decode_good M T L h.1 h.2 hf, need_pos ha]
     rfl
   refine ⟨fun v => cons_lt_256 (by decide) (encodeBody_bytes v.canonicalize), canon,
-    fun M L v hw ha hf => ?_, fun M L v hw hf => ?_, fun M L v hw hf ha => ?_,
-    fun M L bs v => ⟨fun h => ?_, ?_⟩⟩
-  · rw [DataValue.encode, decode_good M L (canonicalize_plain hw) (canonicalize_good hw) hf,
+    fun M T L v hw ha hf => ?_, fun M T L v hw hf => ?_, fun M T L v hw hf ha => ?_,
+    fun M T L bs v => ⟨fun h => ?_, ?_⟩⟩
+  · rw [DataValue.encode, decode_good M T L (canonicalize_plain hw) (canonicalize_good hw) hf,
       need_pos ha]
     rfl
-  · obtain ⟨r, hr, he⟩ := decode_encodeBody M L _ (canonicalize_plain hw)
+  · obtain ⟨r, hr, he⟩ := decode_encodeBody M T L _ (canonicalize_plain hw)
     obtain ⟨f, hl⟩ := reads_limit hr (canonicalize_good hw) (mt (fits_iff M L _).mpr hf)
     exact ⟨f, by rw [DataValue.encode, he, hl]; rfl⟩
-  · rw [DataValue.encode, decode_good M L (canonicalize_plain hw) (canonicalize_good hw) hf,
+  · rw [DataValue.encode, decode_good M T L (canonicalize_plain hw) (canonicalize_good hw) hf,
       need_neg ha]
     rfl
-  · obtain ⟨hp, hg, ha, hf, rfl⟩ := decode_spelling M L h
+  · obtain ⟨hp, hg, ha, hf, rfl⟩ := decode_spelling M T L h
     have hc := (canonical_wellFormed_iff v).mpr ⟨hp, hg⟩
     exact ⟨hc.1, hc.2, ha, hf, (encode_of_canonical hc.1).symm⟩
   · rintro ⟨hc, hw, ha, hf, rfl⟩
-    exact canon M L v hc hw ha hf
+    exact canon M T L v hc hw ha hf
 
 /-- Proves `CompositeInjectivityAndDigests`. -/
 public theorem compositeInjectivityAndDigests : CompositeInjectivityAndDigests := by
@@ -1274,14 +1532,14 @@ public theorem compositeInjectivityAndDigests : CompositeInjectivityAndDigests :
   have same (v w : DataValue) (h : v.Same w) : v.encode = w.encode :=
     congrArg (fun u : DataValue => version :: u.encodeBody) h
   refine ⟨fun v w hv hw => ⟨inj v w hv hw, same v w⟩, fun v w hcv hv hcw hw h => ?_,
-    fun D hash v w h => congrArg hash (same v w h), fun D hash M L bs v h => ?_⟩
+    fun D hash v w h => congrArg hash (same v w h), fun D hash M T L bs v h => ?_⟩
   · have h := inj v w hv hw h
     rwa [DataValue.Same, canonicalize_eq_self hcv, canonicalize_eq_self hcw] at h
-  · exact congrArg hash (((compositeRoundTripAndSoundness.2.2.2.2.2 M L bs v).mp h).2.2.2.2).symm
+  · exact congrArg hash (((compositeRoundTripAndSoundness.2.2.2.2.2 M T L bs v).mp h).2.2.2.2).symm
 
 /-- Proves `CompositeDepthBoundary`. -/
 public theorem compositeDepthBoundary : CompositeDepthBoundary := by
-  refine ⟨fun M d => ?_, fun M L v hc hw ha hf hr hn hb hl => ?_, fun M L v hf => ?_⟩
+  refine ⟨fun M d => ?_, fun M T L v hc hw ha hf hr hn hb hl => ?_, fun M L v hf => ?_⟩
   · have cons (a : DataValue) (vs : List DataValue) :
         (a.depth M + 1 <= d /\ forall v, v ∈ vs -> v.depth M + 1 <= d) <->
           forall v, v ∈ a :: vs -> v.depth M + 1 <= d := by rw [List.forall_mem_cons]
@@ -1292,9 +1550,14 @@ public theorem compositeDepthBoundary : CompositeDepthBoundary := by
     exact ⟨fun _ => rfl, fun vs => depth_list M vs d, fun vs => depth_tuple M vs d,
       fun es => (depth_record M es d).trans (snd es), fun es => (depth_map M es d).trans (snd es),
       fun s => depth_leaf M s d, fun l r p => (depth_zip M l r p d).trans
-        (and_congr_right fun _ => (and_congr_right fun _ => cons _ _).trans (cons _ _))⟩
+        (and_congr_right fun _ => (and_congr_right fun _ => cons _ _).trans (cons _ _)),
+      fun k s f => (depth_apply M k s f d).trans (and_congr_right fun _ =>
+        (and_congr_right' (List.forall_mem_singleton
+          (p := fun v => DataValue.depth M v + 1 <= d)).symm).trans (cons _ _)),
+      fun f => (depth_function M f d).trans (and_congr_right' (snd _)), depth_program M,
+      depth_stream M⟩
   · have h := (canonical_wellFormed_iff v).mp ⟨hc, hw⟩
-    obtain ⟨r, hr', he⟩ := decode_encodeBody M L v h.1
+    obtain ⟨r, hr', he⟩ := decode_encodeBody M T L v h.1
     rw [encode_of_canonical hc] at hl ⊢
     have hf : Checks M (wireLimits L) v /\
         BudgetLe (v.cost M) (Storage.mk L.maxNodes L.maxStorageBytes) /\
@@ -1315,21 +1578,21 @@ public theorem compositeDepthBoundary : CompositeDepthBoundary := by
 
 /-! The last three claims of `MapKeyTagAndCanonicalOrder`. -/
 
-public theorem decode_map_ascends (M : Reval) (L : Limits) (bs : List Byte)
-    (es : List (Prod MapKey DataValue)) (h : DataValue.decode M L bs = .ok (.map es)) :
+public theorem decode_map_ascends (M : Reval) (T : CommandTable) (L : Limits) (bs : List Byte)
+    (es : List (Prod MapKey DataValue)) (h : DataValue.decode M T L bs = .ok (.map es)) :
     es.Pairwise fun a b => a.1.ltDec b.1 = true :=
-  List.pairwise_map.mp (of_decide_eq_true ((good_map es).mp (decode_spelling M L h).2.1).1)
+  List.pairwise_map.mp (of_decide_eq_true ((good_map es).mp (decode_spelling M T L h).2.1).1)
 
-public theorem decode_record_ascends (M : Reval) (L : Limits) (bs : List Byte)
-    (es : List (Prod Ident DataValue)) (h : DataValue.decode M L bs = .ok (.record es)) :
+public theorem decode_record_ascends (M : Reval) (T : CommandTable) (L : Limits) (bs : List Byte)
+    (es : List (Prod Ident DataValue)) (h : DataValue.decode M T L bs = .ok (.record es)) :
     es.Pairwise fun a b => compareString a.1.name b.1.name = .lt :=
-  (List.pairwise_map.mp (of_decide_eq_true ((good_record es).mp (decode_spelling M L h).2.1).1)).imp
-    fun h => (ident_ltDec_iff _ _).mp h
+  have h := ((good_record es).mp (decode_spelling M T L h).2.1).1
+  (List.pairwise_map.mp (of_decide_eq_true h)).imp fun h => (ident_ltDec_iff _ _).mp h
 
-public theorem decode_unordered (M : Reval) (L : Limits) (v : DataValue)
+public theorem decode_unordered (M : Reval) (T : CommandTable) (L : Limits) (v : DataValue)
     (ha : forall a, List.Mem a v.atoms -> a.Canonical) (hs : v.Spelled) (hf : v.Fits M L)
     (hk : v.keysAscend = false) :
-    DataValue.decode M L (version :: v.encodeBody) = .error .invalid :=
-  decode_refused M L ha hs hf fun h => Bool.false_ne_true (hk.symm.trans h.1.2)
+    DataValue.decode M T L (version :: v.encodeBody) = .error .invalid :=
+  decode_refused M T L ha hs hf fun h => Bool.false_ne_true (hk.symm.trans h.1.2)
 
 end Kalyx.Proofs.Encoding.CompositeRoundTrip

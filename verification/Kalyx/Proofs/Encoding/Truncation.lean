@@ -16,9 +16,9 @@ import Mathlib.Util.CountHeartbeats
 Proves `CompositeStrictRejection`. For truncated input, `Cut` compares how a reader ends on
 an input with how it ends on the same input with more bytes behind it: a value that it
 reads stays the same, and so does every error but `invalid`. It is proved for each reader
-of both parts, with a tactic that goes through its steps. So when a whole encoding reads
-back, what is left of it after a cut can only fail with `invalid`. `Cut` also says that no
-reader reports `unverified`.
+of the three parts, with a tactic that goes through its steps. So when a whole encoding
+reads back, what is left of it after a cut can only fail with `invalid`. `Cut` also says that
+no reader reports `unverified`.
 -/
 
 namespace Kalyx.Proofs.Encoding.Truncation
@@ -360,7 +360,7 @@ private theorem cut_decodeValue (M : Reval) (W : WireLimits) (b : Storage) (bs :
       · exact decode_ne_unv_of_not_unv (within_ne_unv _) fun _ =>
           decode_ne_unv_of_not_unv (within_ne_unv _) fun _ => charge_never_unverified _ _
 
-/-! ## The readers of collection values -/
+/-! ## The readers of map keys and of syntax -/
 
 private theorem cut_decodeMapKey (W : WireLimits) :
     forall bs, Cut lost (decodeMapKey W bs) (decodeMapKey W (bs ++ lost))
@@ -368,6 +368,111 @@ private theorem cut_decodeMapKey (W : WireLimits) :
   | 0x00 :: bs => cut_map_free (cut_readEnumByte (by table_ne_unv) bs) fun _ _ => rfl
   | 0x01 :: bs => cut_map_free (cut_decodeInt _ _ bs) fun _ _ => rfl
   | 0x02 :: bs => cut_map_free (cut_decodeText _ bs) fun _ _ => rfl
+
+section Parts
+
+variable {A : Type} {read : List Byte -> Dec (Prod A (List Byte))}
+  (h : forall bs, Cut lost (read bs) (read (bs ++ lost)))
+
+include h
+
+private theorem cut_readList (n : Nat) (bs : List Byte) :
+    Cut lost (readList read n bs) (readList read n (bs ++ lost)) := by
+  induction n generalizing bs with
+  | zero => exact rfl
+  | succ n ih => exact cut_bind_free (h bs) fun _ bs => cut_map_free (ih bs) fun _ _ => rfl
+
+private theorem cut_readDistinct [BEq A] (nodes : Nat) (before : List A) (bs : List Byte) :
+    Cut lost (readDistinct nodes read before bs) (readDistinct nodes read before (bs ++ lost)) := by
+  refine cut_bind_free (cut_readSize _ _ bs) fun n bs => ?_
+  dsimp only
+  induction n generalizing before bs with
+  | zero => exact rfl
+  | succ n ih =>
+    exact cut_bind_free (h bs) fun _ bs => cut_bind_same (need_ne_unv _ (by decide)) fun _ =>
+      cut_map_free (ih _ bs) fun _ _ => rfl
+
+end Parts
+
+private theorem entry_ne_unv {E : Type} (table : List E) (b : Byte) :
+    Ne (entryAt table b) (.error .unverified) := by
+  unfold entryAt; split <;> (intro h; cases h)
+
+private theorem cut_readName (W : WireLimits) (bs : List Byte) :
+    Cut lost (readName W bs) (readName W (bs ++ lost)) :=
+  cut_decodeIdent _ _ bs
+
+private theorem cut_readOperand (W : WireLimits) :
+    forall bs, Cut lost (readOperand W bs) (readOperand W (bs ++ lost))
+  | [] | (_ + 2) :: _ => trivial
+  | 0x00 :: _ => rfl
+  | 0x01 :: bs => cut_map_free (cut_readName W bs) fun _ _ => rfl
+
+private theorem cut_readCommandName (W : WireLimits) (bs : List Byte) :
+    Cut lost (readCommandName W bs) (readCommandName W (bs ++ lost)) :=
+  cut_bind_free (cut_decodeText _ bs) fun _ _ => cut_dite (fun _ => rfl) fun _ => trivial
+
+private theorem cut_readShape (W : WireLimits) (nodes : Nat) (code : Option Byte)
+    (bs : List Byte) :
+    Cut lost (readShape W nodes code bs) (readShape W nodes code (bs ++ lost)) := by
+  unfold readShape readHead readOperators
+  split <;> try dsimp only
+  all_goals
+    cut
+    all_goals first
+      | exact cut_readName W _
+      | exact entry_ne_unv _
+      | exact cut_readDistinct (cut_readName W) _ _ _
+      | exact cut_readDistinct (cut_decodeMapKey W) _ _ _
+      | exact cut_readList (cut_readEnumByte (entry_ne_unv _)) _ _
+      | exact cut_readCommandName W _
+      | exact cut_readList (cut_readOperand W) _ _
+
+private theorem cut_readCode (p : Position) (bs : List Byte) :
+    Cut lost (readCode p bs) (readCode p (bs ++ lost)) := by
+  unfold readCode
+  cases bs with
+  | nil => exact cut_ite rfl trivial
+  | cons => exact cut_ite rfl (cut_map_same (need_ne_unv _ (by decide)) fun _ => rfl)
+
+private theorem cut_readNode (W : WireLimits) {read : Position -> Reader SyntaxTree}
+    (h : forall p b bs, Cut lost (read p b bs) (read p b (bs ++ lost))) (p : Position)
+    (b : Storage) (bs : List Byte) :
+    Cut lost (readNode W read p b bs) (readNode W read p b (bs ++ lost)) := by
+  have trees (ps : List Position) (b : Storage) (bs : List Byte) :
+      Cut lost (readTrees read ps b bs) (readTrees read ps b (bs ++ lost)) := by
+    induction ps generalizing b bs with
+    | nil => exact rfl
+    | cons p ps ih =>
+      exact cut_bind_part (h p b bs) fun _ b bs => cut_map_part (ih b bs) fun _ _ _ => rfl
+  exact cut_bind_free (cut_readCode p bs) fun _ bs => cut_bind_free (cut_readShape W _ _ bs)
+    fun _ bs => cut_bind_same (need_ne_unv _ (by decide)) fun _ =>
+      cut_bind_same (charge_never_unverified _ _) fun b => cut_map_part (trees _ b bs)
+        fun _ _ _ => rfl
+
+private theorem cut_readSyntax (W : WireLimits) (d : Nat) (p : Position) (b : Storage)
+    (bs : List Byte) : Cut lost (readSyntax W d p b bs) (readSyntax W d p b (bs ++ lost)) := by
+  induction d generalizing p b bs with
+  | zero =>
+    cases p with
+    | body | block => exact rfl
+    | _ => exact cut_bind_free (cut_readCode _ bs) fun _ _ => rfl
+  | succ d ih =>
+    cases p with
+    | body => exact ih _ _ _
+    | block => exact cut_readNode W (cut_readNode W ih) _ _ _
+    | _ => exact cut_readNode W ih _ _ _
+
+private theorem cut_readStream (W : WireLimits) (b : Storage) (bs : List Byte) :
+    Cut lost (readStream W b bs) (readStream W b (bs ++ lost)) := by
+  cases bs with
+  | nil => exact trivial
+  | cons a bs =>
+    dsimp only [readStream, List.cons_append, readCounter]
+    cut
+    exact cut_readList (fun bs => cut_readSize _ _ bs) _ _
+
+/-! ## The readers of the other values -/
 
 private theorem cut_readMany {A : Type} {read : Reader A}
     (h : forall b bs, Cut lost (read b bs) (read b (bs ++ lost))) (n : Nat) (b : Storage)
@@ -423,6 +528,12 @@ private theorem cut_readEnumeration (b : Storage) (bs : List Byte) :
   · exact cut_readMany (cut_readSource h) _ _ _
   · exact cut_readPositions _ _
 
+private theorem cut_readApply (kind : ApplyKind) (before : Nat) (b : Storage) (bs : List Byte) :
+    Cut lost (readApply read kind before b bs) (readApply read kind before b (bs ++ lost)) := by
+  refine cut_bind_free (cut_readField _ bs) fun _ bs => cut_bind_part (h b (0x4A :: bs))
+    fun v _ _ => ?_
+  cases v <;> first | exact rfl | exact trivial
+
 private theorem cut_readRow (W : WireLimits) (before : Nat) (b : Storage) (bs : List Byte) :
     Cut lost (readRow W read before b bs) (readRow W read before b (bs ++ lost)) := by
   cases bs with
@@ -433,6 +544,8 @@ private theorem cut_readRow (W : WireLimits) (before : Nat) (b : Storage) (bs : 
     · exact cut_readSource h _ _
     · exact h _ _
     · exact cut_readEnumeration h _ _
+    · exact cut_readApply h _ _ _ _
+    · exact cut_readApply h _ _ _ _
     · exact h _ _
 
 private theorem cut_readStages (M : Reval) (W : WireLimits) (depth n : Nat)
@@ -463,6 +576,15 @@ private theorem cut_readParts (M : Reval) (W : WireLimits) (depth : Nat) (tag : 
       | [_] => exact rfl
       | [] | _ :: _ :: _ => exact trivial
 
+private theorem cut_readFunction (W : WireLimits) (depth : Nat) (b : Storage) (bs : List Byte) :
+    Cut lost (readFunction W read depth b bs) (readFunction W read depth b (bs ++ lost)) := by
+  refine cut_bind_part (cut_readNode W (cut_readSyntax W depth) _ b (0x1D :: bs)) fun t b bs => ?_
+  dsimp only
+  split
+  · exact cut_bind_free (cut_readSize _ _ bs) fun n bs =>
+      cut_map_part (cut_readEntries h (cut_readName W) _ _ _ n b bs) fun _ _ _ => rfl
+  · exact trivial
+
 end Values
 
 private theorem cut_decodeAt (M : Reval) (W : WireLimits) (d : Nat) (b : Storage)
@@ -480,14 +602,25 @@ private theorem cut_decodeAt (M : Reval) (W : WireLimits) (d : Nat) (b : Storage
       | some _ => exact rfl
       | none =>
         dsimp only
-        cut
-        · cases d with
-          | zero => exact rfl
-          | succ d => dsimp only; cut; exact cut_readParts (ih d (Nat.lt_succ_self d)) _ _ _ _ _ _ _
-        · exact cut_decodeValue _ _ _ (tag :: bs)
+        cases d with
+        | zero =>
+          dsimp only
+          cut
+          · exact cut_readStream W b bs
+          · exact cut_decodeValue _ _ _ (tag :: bs)
+        | succ d =>
+          have ih := ih d (Nat.lt_succ_self d)
+          dsimp only
+          cut
+          · exact cut_readParts ih _ _ _ _ _ _ _
+          · exact cut_readFunction ih _ _ _ _
+          · exact cut_readSyntax W _ _ _ _
+          · exact cut_readStream W b bs
+          · exact cut_decodeValue _ _ _ (tag :: bs)
 
-private theorem decode_never_unverified (M : Reval) (L : Limits) (bs : List Byte) :
-    Ne (DataValue.decode M L bs) (.error .unverified) := by
+private theorem decode_never_unverified (M : Reval) (T : CommandTable) (L : Limits)
+    (bs : List Byte) :
+    Ne (DataValue.decode M T L bs) (.error .unverified) := by
   match bs with
   | [] | [_] => exact fun h => by cases h
   | _ :: tag :: rest =>
@@ -514,9 +647,10 @@ private theorem decodeAt_body {M : Reval} {L : Limits} {v : DataValue} (hc : v.C
   exact ⟨_, reads_eq_ok (decodeAt_encodeBody M (wireLimits L) v hp _ (Nat.le_refl _) _ rest) hg
     ⟨hk, hb⟩ hd⟩
 
-private theorem decode_truncated (M : Reval) (L : Limits) (v : DataValue) (kept lost : List Byte)
-    (hc : v.Canonical) (hw : v.WellFormed) (hf : v.Fits M L) (he : v.encode = kept ++ lost)
-    (hl : Ne lost []) : DataValue.decode M L kept = .error .invalid := by
+private theorem decode_truncated (M : Reval) (T : CommandTable) (L : Limits) (v : DataValue)
+    (kept lost : List Byte) (hc : v.Canonical) (hw : v.WellFormed) (hf : v.Fits M L)
+    (he : v.encode = kept ++ lost) (hl : Ne lost []) :
+    DataValue.decode M T L kept = .error .invalid := by
   obtain ⟨bs, hbs⟩ := encodeBody_eq_cons v
   rw [encode_of_canonical hc, hbs] at he
   match kept, he with
@@ -526,7 +660,7 @@ private theorem decode_truncated (M : Reval) (L : Limits) (v : DataValue) (kept 
     obtain ⟨rfl, rfl, rfl⟩ := he
     have hlen := hf.2
     rw [hbs, List.length_cons, List.length_append] at hlen
-    rw [decode_cons M L (tag_isDataTag v), need_pos
+    rw [decode_cons M T L (tag_isDataTag v), need_pos
       (show kept.length + 2 <= L.maxInputBytes by omega), ok_bind, DataValue.decodeBody]
     obtain ⟨b, hr⟩ := decodeAt_body hc hw hf.1 []
     rw [List.append_nil, hbs] at hr
@@ -543,10 +677,10 @@ private theorem decode_truncated (M : Reval) (L : Limits) (v : DataValue) (kept 
     | .error (.resourceLimit _), h | .error .unsupported, h =>
       cases (show (Except.ok (v, b, []) : Dec _) = .error _ from h)
 
-private theorem decode_trailing (M : Reval) (L : Limits) (v : DataValue) (b : Byte)
-    (rest : List Byte) (hc : v.Canonical) (hw : v.WellFormed) (hf : v.FitsBody M L)
+private theorem decode_trailing (M : Reval) (T : CommandTable) (L : Limits) (v : DataValue)
+    (b : Byte) (rest : List Byte) (hc : v.Canonical) (hw : v.WellFormed) (hf : v.FitsBody M L)
     (hlen : v.encode.length + rest.length + 1 <= L.maxInputBytes) :
-    DataValue.decode M L (v.encode ++ b :: rest) = .error .invalid := by
+    DataValue.decode M T L (v.encode ++ b :: rest) = .error .invalid := by
   obtain ⟨bs, hbs⟩ := encodeBody_eq_cons v
   obtain ⟨b', hr⟩ := decodeAt_body hc hw hf (b :: rest)
   rw [encode_of_canonical hc, hbs] at hlen ⊢
@@ -554,7 +688,7 @@ private theorem decode_trailing (M : Reval) (L : Limits) (v : DataValue) (b : By
   simp only [List.length_cons] at hlen
   have hlen : (bs ++ b :: rest).length + 2 <= L.maxInputBytes := by
     rw [List.length_append, List.length_cons]; omega
-  rw [List.cons_append, List.cons_append, decode_cons M L (tag_isDataTag v), need_pos hlen,
+  rw [List.cons_append, List.cons_append, decode_cons M T L (tag_isDataTag v), need_pos hlen,
     ok_bind, DataValue.decodeBody, hr, ok_bind, need_neg (List.cons_ne_nil b rest)]
   rfl
 
@@ -566,15 +700,9 @@ private theorem decodeAt_unknown (M : Reval) (W : WireLimits) (d : Nat) (b : Sto
     DataValue.decodeAt M W d b (t :: bs) = .error .invalid := by
   have ne (c : Byte) (hc : isDataTag c = true) : Ne t c := fun he => by
     rw [he, hc] at h; cases h
-  have hn : isNestingTag t = false := by
-    cases hn : isNestingTag t with
-    | false => rfl
-    | true =>
-      have ht : t = 0x45 \/ t = 0x46 \/ t = 0x47 \/ t = 0x48 \/ t = 0x49 := by
-        simp only [isNestingTag, Bool.and_eq_true, decide_eq_true_eq] at hn
-        dsimp only [Byte] at t hn ⊢
-        omega
-      rcases ht with rfl | rfl | rfl | rfl | rfl <;> exact absurd h (by decide)
+  have hn : Not (t ∈ [0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4D]) := fun hm =>
+    ne t ((by decide : forall c, c ∈ [0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4D] ->
+      isDataTag c = true) t hm) rfl
   have ha : AlgFlavor.ofTag? t = none := by
     cases ha : AlgFlavor.ofTag? t with
     | none => rfl
@@ -583,7 +711,7 @@ private theorem decodeAt_unknown (M : Reval) (W : WireLimits) (d : Nat) (b : Sto
     cases hs : StructuredKind.ofTag? t with
     | none => rfl
     | some k => exact absurd (structuredKind_ofTag?_sound t k hs) (ne _ (by cases k <;> decide))
-  rw [decodeAt_other M W d b hr (ne _ (by decide)) hn]
+  rw [decodeAt_other M W d b hr hn]
   simp only [decodeValue, hr, readFields, ha, hs, ne 0x4E (by decide), ne 0x17 (by decide),
     ne 0x4C (by decide), ne 0x1B (by decide), ne 0x18 (by decide), ne 0x23 (by decide),
     ne 0x24 (by decide), ne 0x0A (by decide), ne 0x14 (by decide), ne 0x40 (by decide),
@@ -618,14 +746,14 @@ private theorem readMany_error {A : Type} {read : Reader A} {b' : Storage} {rest
     rw [readMany, hp, ok_bind, ih n (by omega) _ _ _ hq]
     rfl
 
-private theorem decode_in_list (M : Reval) (L : Limits) (xs : List DataValue) (n : Nat) (t : Byte)
-    (rest : List Byte) (e : Rejection) (hc : (DataValue.list xs).Canonical)
-    (hw : (DataValue.list xs).WellFormed) (hf : (DataValue.list xs).FitsBody M L)
-    (hn : xs.length < n) (hnodes : n + 1 <= L.maxNodes)
+private theorem decode_in_list (M : Reval) (T : CommandTable) (L : Limits) (xs : List DataValue)
+    (n : Nat) (t : Byte) (rest : List Byte) (e : Rejection)
+    (hc : (DataValue.list xs).Canonical) (hw : (DataValue.list xs).WellFormed)
+    (hf : (DataValue.list xs).FitsBody M L) (hn : xs.length < n) (hnodes : n + 1 <= L.maxNodes)
     (hlen : (version :: 0x45 :: encodeNat n ++ xs.flatMap DataValue.encodeBody ++ t :: rest).length
       <= L.maxInputBytes)
     (he : forall d b, DataValue.decodeAt M (wireLimits L) d b (t :: rest) = .error e) :
-    DataValue.decode M L (version :: 0x45 :: encodeNat n ++ xs.flatMap DataValue.encodeBody ++
+    DataValue.decode M T L (version :: 0x45 :: encodeNat n ++ xs.flatMap DataValue.encodeBody ++
       t :: rest) = .error e := by
   obtain ⟨hp, hg⟩ := (canonical_wellFormed_iff _).mp ⟨hc, hw⟩
   obtain ⟨hk, hd, hb⟩ := (fitsBody_iff M L _).mp hf
@@ -641,7 +769,7 @@ private theorem decode_in_list (M : Reval) (L : Limits) (xs : List DataValue) (n
   have h2 : n <= (storageSub (Storage.mk L.maxNodes L.maxStorageBytes)
       containerOverhead).nodes := by
     simp only [storageSub, containerOverhead]; omega
-  rw [decode_cons M L (tag := 0x45) (by decide), need_pos hlen, ok_bind, DataValue.decodeBody]
+  rw [decode_cons M T L (tag := 0x45) (by decide), need_pos hlen, ok_bind, DataValue.decodeBody]
   obtain ⟨d, hd1⟩ : exists d, L.maxDepth = d + 1 := ⟨L.maxDepth - 1, by omega⟩
   have hparts (b : Storage) (bs : List Byte) : DataValue.decodeAt M (wireLimits L) (d + 1) b
       (0x45 :: bs) = (charge containerOverhead b).bind fun b0 =>
@@ -662,10 +790,10 @@ private theorem decode_in_list (M : Reval) (L : Limits) (xs : List DataValue) (n
 
 /-- Proves `CompositeStrictRejection`. -/
 public theorem compositeStrictRejection : CompositeStrictRejection := by
-  refine ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun M L b rest hb => ?_, fun M L s rest => ?_,
-    fun M L t rest hr ht => ?_, fun M L xs n t rest hc hw hf hn hnodes hlen =>
+  refine ⟨fun _ _ _ => rfl, fun _ _ _ _ => rfl, fun M T L b rest hb => ?_, fun M T L s rest => ?_,
+    fun M T L t rest hr ht => ?_, fun M T L xs n t rest hc hw hf hn hnodes hlen =>
       ⟨fun ht => ?_, fun hr ht => ?_⟩, decode_truncated, decode_trailing,
-    fun M L t rest ht hlen => ?_, decode_never_unverified⟩
+    fun M T L t rest ht hlen => ?_, decode_never_unverified⟩
   · cases rest with
     | nil => rfl
     | cons => rw [DataValue.decode, need_neg hb]; rfl
@@ -674,11 +802,11 @@ public theorem compositeStrictRejection : CompositeStrictRejection := by
     dsimp only
     rw [need_neg (show Not (isDataTag t = true) by rw [ht]; decide)]
     rfl
-  · exact decode_in_list M L xs n t rest _ hc hw hf hn hnodes hlen fun d b =>
+  · exact decode_in_list M T L xs n t rest _ hc hw hf hn hnodes hlen fun d b =>
       decodeAt_reserved M _ d b ht rest
-  · exact decode_in_list M L xs n t rest _ hc hw hf hn hnodes hlen fun d b =>
+  · exact decode_in_list M T L xs n t rest _ hc hw hf hn hnodes hlen fun d b =>
       decodeAt_unknown M _ d b hr ht rest
-  · rw [decode_cons M L ht, need_neg (show Not (rest.length + 2 <= L.maxInputBytes) by omega)]
+  · rw [decode_cons M T L ht, need_neg (show Not (rest.length + 2 <= L.maxInputBytes) by omega)]
     rfl
 
 end Kalyx.Proofs.Encoding.Truncation

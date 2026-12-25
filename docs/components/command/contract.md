@@ -24,7 +24,6 @@ this contract for:
   session-only and mutating operations, and clarifications to Table 2, the
   buffer estimate, nested frames for user functions, and
   `real-ball`/`complex-ball` wording; and the rules below that they change);
-  and
 - release 0.3 on 2026-12-23 (corrections of the text that change no
   behavior: the operations that read `variable`; steps 3 to 8 of the order
   of a request, the order of reading and the rule for a missing operand, by
@@ -40,7 +39,21 @@ this contract for:
   `max_nodes`, `max_storage_bytes`, `max_frames`, with the frames that
   operations open, and the request fields, and the paragraph after the
   table; and the rules and the defect of the earlier implementation below
-  that repeat them).
+  that repeat them); and
+- release 0.3 on 2026-12-24 (the rule for a correction of a charge or of a
+  check against a limit, in the constraints below, and the sentences that refer
+  to it; the planned read-only operation `series-coeff` in the closed set of
+  session-only operations; and corrections of the text that change no behavior:
+  how the text of an operand is read; the operations that read `variable`,
+  listed one by one; that frames change neither the work nor the line bytes of
+  a request; that the conditions after Table 1 are those of its mapping; the
+  order of the checks when `serialize` charges a line; the cases in which a
+  line is missing because writing it observes a cancellation or a passed
+  deadline, in Table 1, in the unified exit code table and in the rules below
+  that repeat them, and, in those rules, because the display of a value fails;
+  the checks of step 9 in the requirement on the order of a request; the
+  conditions on the limits and on the session under which the same request
+  charges the same work; and the cases that CMD-R18 runs).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -151,6 +164,8 @@ lists:
 - With the review of a change of a contract: a new start symbol or a new
   spelling of the parser, and a new `FaultKind` whose `class()` is `Input`
   or `Internal`, which falls into the existing classes of Table 1.
+  A correction of a charge or of a check against a limit has this review as
+  well, when the last constraint leaves it without co-signature.
 - A checkpoint that a later operation adds is a charge point or comes after
   the first charge point of its request, as
   [Table 2](#table-2-the-limits-and-who-enforces-them) states.
@@ -187,8 +202,52 @@ interface:
   `Unsupported` in `v0.1.0`. The message of an unknown operation lists the
   operations of its release and changes with the dispatch table.
   `vectors/r02.tsv` holds no such request.
+- A correction of a charge, or of a check against a limit, is outside the two
+  constraints before this one in one respect: a request may run out of a
+  limit earlier or later than before. A request runs out of a limit when its
+  outcome is `ResourceLimit`, or when it has a value or a state and
+  `serialize` fails with `ResourceLimit` under the context of the request. A
+  correction makes a charge or a check agree with a rule that a contract or a
+  convention of the last released version states, and the change names this
+  rule. Only what the corrected charge or check itself causes is meant:
+  another effect of the same change, such as more steps of an algorithm,
+  stays under the constraints before this one. Requests are compared with the
+  last released version under the same limits and, through
+  `Session::execute`, on a session with the same bindings, assumptions and
+  version, for all corrections since then together. When a request loses
+  something by this comparison under the default limits, the corrections that
+  make it need more of the limit are the ones that are co-signed.
+  - A correction is co-signed when, under the default limits, a released
+    request runs out of a limit and so loses what it had: its value or state,
+    the line of its value or state, or its fault. A lost value or state counts
+    even when its line could not be written before.
+  - Every other correction is not co-signed, apart from the effects that the
+    last point lists. Under the default limits, released requests then only
+    get further than before, or run out of a limit at another step, so that
+    the error line differs in the fields that describe the limit and the
+    place, and may be an `error-at` line instead of an `error` line or the
+    reverse. Under other limits, smaller or larger, they may also lose what
+    they had.
+  - For every correction, co-signed or not, the release notes state the
+    operations, the limit, the direction, and how much more of that limit a
+    request may need at most, as a bound or a formula. They also state how
+    the affected requests were searched for, and what was not searched. krepi
+    gets this text before the release is tagged. If a released request is
+    found later to have lost what it had under the default limits, kalyx
+    reports it to krepi, and the correction is co-signed then.
+  - Another default value of a limit, higher or lower, and another price or
+    another formula than a contract of the last released version states are no
+    corrections and are co-signed. So is any other change of the result or of
+    the line bytes of a released request, such as another value, another fault
+    or other bytes in the line of a value or a state. Three things are not
+    such a change: the work charged, the charge point at which a cancellation
+    or a deadline is observed, and whether the line of a fault fits under the
+    context of its request, since its [fallback line](#the-fallback-line) has
+    the same bytes. The first constraint, on the 58 lines of
+    `vectors/r02.tsv`, holds for a correction too.
 
-A change that changes any of them is co-signed. An input that a released
+A change that changes any of them is co-signed, apart from a correction that
+the last constraint leaves without co-signature. An input that a released
 version fails, and that a new spelling of the grammar gives a value or
 another error, is not either: the grammar only grows.
 
@@ -199,11 +258,14 @@ signatures and results; the outcome that it returns, with its answer and
 the cause frames of its errors; and the line bytes that it writes for an
 outcome, the only output format of the library; how a request is charged
 and bounded, its deadline and cancellation, and how its outcome maps to the
-states of a job of krepi, the casξ operating system; the list of the
-public names of the crate root and the allocation check. It applies to the
-module `src/command.rs` with its submodules in `src/command/`, to `Session`
-in `src/session.rs` as far as this contract states it, to
-`api/root-names.txt` and to the allocation check in `checks/allocation/`.
+states of a job of krepi, the casξ operating system; how argument mode and
+line mode write the operand table of a request, and the process exit codes;
+the list of the public names of the crate root and the allocation check. It
+applies to the module `src/command.rs` with its submodules in
+`src/command/`, to `Session` in `src/session.rs` as far as this contract
+states it, to `src/main.rs` as far as this contract states the operand table
+and the exit codes, to `api/root-names.txt` and to the allocation check in
+`checks/allocation/`.
 What each operation reads, its steps, its result and the order of its
 errors are stated in the contract of its component, which the
 [operation index](#the-dispatch-table) links. The
@@ -251,9 +313,9 @@ The dispatch table holds 73 operations, and its
 - `session-set`, `session-get`, `session-vars` and `session-clear` run only
   through `Session::execute`.
 
-User functions, the fifth field of line mode and the interactive REPL are not
-implemented yet, and sessions only in part;
-[current deviations](#current-deviations) states what the code does today.
+User functions and the interactive REPL are not implemented yet, and sessions
+only in part; [current deviations](#current-deviations) states what the code
+does today.
 
 ## Scope
 
@@ -273,7 +335,9 @@ implemented yet, and sessions only in part;
   the rule for a job of several requests and the fallback step for the
   line of a failed request, with the list of nested categories and the bound
   of the fallback line, and the division of the limits between kalyx and
-  the host; the [unified exit code table](#unified-exit-codes) of argument
+  the host; how argument mode and line mode write the
+  [operand table](#the-operand-table-in-argument-mode-and-line-mode) of a
+  request; the [unified exit code table](#unified-exit-codes) of argument
   mode, line mode and the REPL; the list of the public names of the crate
   root with its test; and the allocation check of repeated requests.
 - **Excluded, with their owners.**
@@ -284,14 +348,15 @@ implemented yet, and sessions only in part;
     the
     [polynomials](../polynomials/contract.md#expansion-and-differentiation-of-a-request)
     for `expand` and `diff`.
-  - Arguments, standard streams, line mode and REPL line handling: the
-    command-line program, `src/main.rs`, and the standalone REPL
-    executable, which build requests, call `execute` or `Session::execute`
-    and `serialize`, and choose their process exit code by the
-    [unified exit code table](#unified-exit-codes)
-    ([the command-line program](../../semantics.md#the-command-line-program)).
+  - The parsing of arguments, the standard streams, the reading of lines and
+    REPL line handling: the command-line program, `src/main.rs`, and the
+    standalone REPL executable, which build requests, call `execute` or
+    `Session::execute` and `serialize`, and choose their process exit code by
+    the [unified exit code table](#unified-exit-codes)
+    ([the command-line program](../../semantics.md#the-command-line-program)
+    and [its contract](../cli/contract.md)).
   - The operations that the dispatch table does not hold yet, with the roles
-    of their signatures and the start symbols that read them: the releases
+    of their signatures and how the text of each role is read: the releases
     that add them.
   - Session binding storage, session-scoped assumptions, user-function
     evaluation, nested commands and the individual session operations: the
@@ -336,8 +401,8 @@ re-exports.
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `operation` | `String` | the name of the operation, looked up in the dispatch table |
-  | `variable` | `String` | the variable of the univariate polynomial and rational-function operations (`at` included), `mdiff`, `f-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, `rel-not`, and `number-field`, and of `session-set` when the operation that it runs reads it; `eval`, `fexpr`, `simplify`, `f-refine`, `ask`, `f-ask`, `poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs`, `alg`, `radical`, `alg-compare`, `f-subs`, `subs`, `complex`, `conjugate`, `norm2`, `principal-root`, `complex-equal`, `complex-real`, `complex-imag`, `interval`, `set`, `set-union`, `set-intersect`, `set-difference`, `set-complement`, `contains`, `field-element`, `field-value`, `precision`, `ball`, `round`, `approx`, `session-get`, and `session-clear` do not read it |
-  | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md) |
+  | `variable` | `String` | the variable of `expand`, `diff`, `divrem`, `gcd`, `gcdex`, `resultant`, `discriminant`, `compose`, `squarefree`, `roots`, `count-roots`, `refine`, `factor`, `apart`, `mdiff`, `f-diff`, `rat-diff`, `f-series`, `alg-root`, `minpoly`, `alg-at`, `at`, `complex-roots`, `complex-root`, `complex-minpoly`, `complex-at`, `ineq`, `rel-and`, `rel-or`, `rel-not`, and `number-field`, and of `session-set` when the operation that it runs reads it; every other operation does not read it |
+  | `input` | `String` | the input text, the operand of index 0, in the [input syntax](../../semantics.md), or a number of bits for `precision` and `ball` |
   | `operands` | `Vec<Operand>` | the operand table: the entry `operands[k-1]` is the operand of index $k \ge 1$ |
   | `input_version` | `u64` | the version of the input, such as the revision of a cell; echoed |
   | `context_version` | `u64` | the version of the computation context of the input, such as a document or a session; echoed on every outcome; unchecked by stateless `execute`, and verified against `Session::version()` at step 2b by `Session::execute` (failing with `FaultKind::StaleEnvironment` on mismatch) |
@@ -473,8 +538,10 @@ A request names its operands by index: 0 is `input`, and an index
 $k \ge 1$ is the entry `operands[k-1]` of the operand table. Each operation
 declares its signature in the contract of its component: the roles of the
 table that it reads, whether each is required, optional with a stated
-default or repeatable, and the start symbol of the input syntax that reads
-it. `operation` and `variable` stay typed fields. `execute` and
+default or repeatable, and how its text is
+[read](../cli/contract.md#read-only-dispatch-table-metadata-api): with a start
+symbol of the input syntax, or by the command entry itself.
+`operation` and `variable` stay typed fields. `execute` and
 `Session::execute` check a request in this fixed order and stop at the
 first failure, which the outcome holds:
 
@@ -583,7 +650,9 @@ charges, as in release 0.2, except that a session-only operation fails at
 step 2. Whether the whole work of
 such a request is that of release 0.1 once the parser looks up a table of
 calls is not part of this rule: work is not compared across releases, and
-the replay of the answer vectors does not compare it.
+the replay of the answer vectors does not compare it; what a changed charge
+does to the outcome of a released request is stated under
+[Changes without co-signature](#command-entry).
 
 The settings, the operation and the variable are request fields, not text of
 an operand, so their errors have no span. The entry reads the operation name
@@ -697,7 +766,12 @@ operation that the name gives runs it. An operation is registered only by
 its name in this one table: no other place of the library registers an
 operation, every lookup by a name, that of `kalyx::command::operation`
 included, reads this table or the metadata built from it, and no request
-reaches an operation that the table does not hold. The message of an unknown
+reaches an operation that the table does not hold. The
+[syntax contract](../syntax/contract.md#commands-that-a-program-may-run) also
+lists operations by name: the commands that a program may run. That list states
+how a program writes their operands, and it registers nothing: a program runs
+the operation that this table holds under the same name, and a command without
+one cannot run. The message of an unknown
 operation lists the operations of the table. The operation index below has
 one row for each operation of the table, in its order: the name, the
 contract of its component, its signature, which gives its roles and so its
@@ -813,8 +887,8 @@ release 0.3 session-only operations is:
     `committed` line carry kind `user-function`, text equal to the
     canonical user-function display text, condition `-` and assumptions `-`.
 - **Read-only (`session only`, non-mutating):** `session-get`,
-  `session-vars`, `assumptions` and `call`. Calling any session-only
-  operation through stateless `execute` fails at step 2 with
+  `session-vars`, `assumptions`, `call` and `series-coeff`. Calling any
+  session-only operation through stateless `execute` fails at step 2 with
   `Fault(Unsupported)` before any charge.
 
 Operations of this release return `Settled::Value` of an `Answer::Term`,
@@ -898,12 +972,12 @@ convention.
     evaluation fails.
   - Frames are records on the error only: adding one does not go through
     `enter_frame`, charges nothing and does not count against `max_frames`,
-    so the work and the line bytes of the requests of release 0.1 are
-    those of that release.
+    so frames change neither the work nor the line bytes of a request of
+    release 0.1.
   - `span()` keeps its signature and counts bytes of the text of the
     operand that the innermost frame names; with no frame, or with only
     the entry frame of the index 0, that is the input, as in release 0.1, so
-    the spans of the requests of release 0.1 are those of that release.
+    frames change no span of a request of release 0.1.
 - The context version is echoed; stateless `execute` does not check it, and
   `Session::execute` checks it at step 2b.
 
@@ -955,8 +1029,10 @@ six kinds:
 | `error-at` | none | 12 fields: `error-at`, then fields 2 to 11 with the meaning and the bytes of those of an `error` line, and the location, for every other error | the same |
 | `committed` | none | none | 9 fields for `term` (`kind = term`, `condition = -`, `assumptions = -`) and for every value kind whose `answer` line has 8 fields: `committed`, the three echoed request versions (`input_version`, `context_version`, `settings_version`), `committed_context_version` (decimal `u64`, always `context_version + 1`), the kind of the committed value, its text, its condition and its assumptions; 10 fields unconditionally for `real-ball` and `complex-ball`, appending field 10 with the same display-only trailing decimal approximation as field 9 of an `answer` line. The line of the outcome is a `committed` line if and only if `outcome.committed_context_version().is_some()` (never for stateless `execute`, never for read-only session requests, never for `Settled::State`, and never for `Err` outcomes); under the context of its request such a line can still fail and leave no line, as the commit-before-`serialize` rule below states. |
 
-For every line written by a released request, the number of fields, field
-order and bytes of each released kind do not change; new information comes
+For every line written by a released request, apart from the lines of the
+requests that a [correction of a charge or a check](#command-entry) makes run
+out of a limit earlier or later, the number of fields, field order and bytes of
+each released kind do not change; new information comes
 as a new kind of line or as a trailing field added to a value kind that no
 tagged release has written yet, and that value kind always carries the
 trailing field thereafter. An `answer` line's number of fields is fixed
@@ -971,7 +1047,7 @@ Regardless of `Limits`, a line that `serialize` writes under the context of
 its request (an `answer` line with field 9 or a `committed` line with field
 10 included) is at most the `max_output_bytes` that the request has left; a
 longer line fails and returns no bytes, with `ResourceLimit` naming
-`max_output_bytes` unless an earlier charge fails first. Mutating requests
+`max_output_bytes` unless another failure comes first. Mutating requests
 whose outcome is an `Err` never commit (`committed_context_version() == None`)
 and write standard `error` or `error-at` lines bounded by the unchanged
 fallback bound $B$. A mutating request whose outcome is `Settled::State`
@@ -1004,8 +1080,9 @@ callers.
   the term core, the polynomials and the other components as their contracts
   state. Neither charges output.
 - **`serialize`** charges every byte that it writes with `charge_output`,
-  which first checks the request's cumulative `max_output_bytes`, then
-  charges one work unit per byte. It writes the line field by field: each
+  which first polls cancellation, then observes the deadline, then checks
+  the request's cumulative `max_output_bytes`, then charges one work unit
+  per byte. It writes the line field by field: each
   field with the tab before it is charged and then appended, the display
   text of a value charges its own steps, one unit each, and its pieces, and
   the line feed is charged last. For `real-ball` and `complex-ball` `answer`
@@ -1033,7 +1110,7 @@ callers.
 - **A failed line.** When `serialize` fails, the outcome has no line under
   that context. The error is a request failure of the same request,
   `ResourceLimit` naming `max_output_bytes` or `max_work`, `Cancelled` or
-  `DeadlineExceeded`, or an error of the display of a term, such as
+  `DeadlineExceeded`, or an error of the display of a value, such as
   `ResourceLimit` naming `max_integer_bits` of the context. Written under
   the context of the request, it is one of the errors of the request, which
   decide the terminal state of a job as
@@ -1042,9 +1119,14 @@ callers.
   ended with `Cancelled` or `DeadlineExceeded` never has a line under the
   context of its request: `serialize` polls the same probe, which keeps
   reporting the cancellation, and observes the same expiry, which is final,
-  so it fails with the same error. Any other outcome has no line there when
-  the work or the output that the request has left is less than its line
-  needs. A failed charge does not change the work charged so far, so an
+  so it fails with the same error. Any other outcome has no line there in
+  these cases: the work or the output that the request has left is less than
+  its line needs; writing the line observes a cancellation or a passed
+  deadline, as for a request that fails before its first charge point under
+  a cancelled flag or after the deadline
+  ([the deadline and cancellation](#the-deadline-and-cancellation)); or the
+  display of its value fails, as **A failed line** above states. A failed
+  charge does not change the work charged so far, so an
   outcome of `ResourceLimit` on `max_work` has its line when the work left
   is enough: `diff` in a variable of 300 letters `a` with the input `x`,
   under `max_work = 200`, fails at the charge of 301 units for its
@@ -1437,8 +1519,8 @@ line fails under the context of the request; the job then publishes the
 | --- | --- | --- |
 | `Ok(Settled::Value(answer))`, of any variant of `Answer` | `committed` when `committed_context_version().is_some()`; otherwise `value` for a term, `answer` for every other kind of value | `completed`, with the line |
 | `Ok(Settled::State(state))`, such as `IterationLimit` | `state` | `completed`, with the state attached: the line names it |
-| `Err` of kind `Fault(_)`, of any fault kind, those that later releases add included (including `FaultKind::StaleEnvironment`, whose `class()` is `Input`): invalid or unsupported input, a domain error or an internal defect | `error` or `error-at`; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line |
-| `Err` of kind `ResourceLimit` | `error` or `error-at`, with the limit; none under the request's context when the work or the output that the request has left is less than the line needs | `failed`, with the line: the limit is a limit of the request, not the resource scope of the job, and it never stops the job; a larger value of the named field or parameter lifts it, unless it is a fixed bound of the library, as **Fixed bounds** below states, or the amount does not fit in a `u64` |
+| `Err` of kind `Fault(_)`, of any fault kind, those that later releases add included (including `FaultKind::StaleEnvironment`, whose `class()` is `Input`): invalid or unsupported input, a domain error or an internal defect | `error` or `error-at`; none under the request's context when the work or the output that the request has left is less than the line needs, or when writing the line observes a cancellation or a passed deadline, which then decides the terminal state, as [a job of several requests](#a-job-of-several-requests) states | `failed`, with the line |
+| `Err` of kind `ResourceLimit` | `error` or `error-at`, with the limit; none under the request's context when the work or the output that the request has left is less than the line needs, or when writing the line observes a cancellation or a passed deadline, which then decides the terminal state, as [a job of several requests](#a-job-of-several-requests) states | `failed`, with the line: the limit is a limit of the request, not the resource scope of the job, and it never stops the job; a larger value of the named field or parameter lifts it, unless it is a fixed bound of the library, as **Fixed bounds** below states, or the amount does not fit in a `u64` |
 | `Err` of kind `Cancelled` | none under the request's context | `cancelled`, after `cancel_requested`: the request stopped at the charge point where the probe of its context reported the cancellation |
 | `Err` of kind `DeadlineExceeded` | none under the request's context | `resource_exhausted`, as for a job whose time is exhausted; `cancelled` for a job that has entered `cancel_requested`, as [cancellation first](#cancellation-first) states |
 | `serialize` fails under the request's context | the fallback line for an `Err`; none for a value or a state (for a committed request, the commit inside `Session::execute` is not undone) | the error of `serialize` is an error of the request, as [a job of several requests](#a-job-of-several-requests) states |
@@ -1450,8 +1532,8 @@ incomplete list of roots, is still `Ok(Settled::Value(_))`, and its job
 ends `completed`: the terminal state says whether the request finished,
 not whether its answer is complete. A new variant of `Answer` or of
 `MathState`, and a new `FaultKind` whose `class()` is `Input` or `Internal`,
-fall into an existing row. Table 1 changes, and is co-signed again, exactly
-when one of these holds:
+fall into an existing row. The mapping of Table 1 changes, and is co-signed
+again, exactly when one of these holds:
 
 - a variant of `ErrorKind` outside `Fault` is added, a kind whose `class()`
   is `Context`;
@@ -1584,6 +1666,33 @@ frames that the operations open into `max_frames`, while the cause frames of
 an error, those of a nested operation included, are records and do not count
 against it.
 
+### The operand table in argument mode and line mode
+
+The command-line program reads the operand table of a request from text in
+two forms. In both, each `ROLE=TEXT` gives one entry of the table, in the
+order written, and a repeatable role is written once for each of its
+entries.
+
+- **Argument mode.** Each option `--operand ROLE=TEXT`, written before the
+  operation as every option is, is split at its first `=`, and `TEXT` is
+  taken as it is.
+- **Line mode.** The fields of a line are separated by tabs: the operation,
+  the variable, the input, the limits and, fifth, `OPERANDS`; a field before
+  `OPERANDS` that the request does not need is left empty. `OPERANDS` holds
+  entries separated by `;`, each split at its first `=`. In `TEXT`, `\\`,
+  `\;`, `\t`, `\n` and `\r` stand for a backslash, a `;`, a tab, a line feed
+  and a carriage return. An empty or a missing field gives an empty table.
+
+The same operation, variable, input and entries, when both modes accept
+them, give the same `Request` in both, so under the same limits and without
+a deadline the result line is the same byte for byte. Every operation of the
+dispatch table can be written in both modes; a request of a session-only one
+fails at step 2 of [the request and its order](#the-request-and-its-order),
+since both run it through `execute`. The
+[line format](../../semantics.md#the-command-line-program) and the
+[command-line contract](../cli/contract.md#line-mode-and-the-optional-fifth-field-operands)
+state the grammar, the malformed lines and the diagnostics.
+
 ### Unified exit codes
 
 The command-line program (`src/main.rs`) and the standalone interactive REPL
@@ -1595,8 +1704,8 @@ code table referenced by
 
 | Exit code | Constant | Argument mode (`kalyx [OPTS] OP ...`) | Line mode (`kalyx`) | Interactive REPL (`kalyx repl` / `kalyx-repl`) |
 | --- | --- | --- | --- | --- |
-| `0` | `SUCCESS` | Request ended in `Settled::Value` or `Settled::State` and its line was written; or `--version` / `--help` succeeded. | Every input line (including 0 lines) ended in `Settled::Value` or `Settled::State` and its line was written. | Session exited cleanly (`:quit`, `:exit`, or EOF) with every executed request ending in `Settled::Value` or `Settled::State` (Ctrl-C at an idle prompt clears input without failing a request). |
-| `1` | `REQUEST_FAILED` | Request ended in `Err(_)` (`Fault`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`), or its value or state has no line under the limits of the request. | At least one line ended in `Err(_)` or its value or state has no line under the limits of the request (and no line had status `2` or `3`). | At least one executed request ended in `Err(_)` -- including an in-flight request cancelled by Ctrl-C (`ErrorKind::Cancelled`, session continues with environment unchanged) -- or its value or state has no line under the limits of the request (and no line had status `2` or `3`). |
+| `0` | `SUCCESS` | Request ended in `Settled::Value` or `Settled::State` and its line was written; or `--version` / `--help` succeeded. | Every input line (including 0 lines) ended in `Settled::Value` or `Settled::State` and its line was written. | Session exited cleanly (`:quit`, `:exit`, or EOF) with every executed request ending in `Settled::Value` or `Settled::State` and its line written (Ctrl-C at an idle prompt clears input without failing a request). |
+| `1` | `REQUEST_FAILED` | Request ended in `Err(_)` (`Fault`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`), or its value or state has no line under the limits or the deadline of the request. | At least one line ended in `Err(_)` or its value or state has no line under the limits of the request (and no line had status `2` or `3`). | At least one executed request ended in `Err(_)` -- including an in-flight request cancelled by Ctrl-C (`ErrorKind::Cancelled`, session continues with environment unchanged) -- or its value or state has no line under the limits or the deadline of the request, or because writing the line observes a Ctrl-C (and no line had status `2` or `3`). |
 | `2` | `USAGE` | Invalid arguments or options, conflicting options (`--work` with `--limits work=`/`max_work=`; `--var` with positional `VARIABLE`), missing required operand (positional `INPUT` when required by the signature, or any role marked `required` in the signature) on a recognized command (an operation in the single dispatch table; in release 0.2 omitting a required role with `INPUT` present was sent as a request and failed at step 4 with status `1`), an unrecognized operation with 0 or more than 2 positional operands, invalid `--limits`/`--work`/`--deadline`, or non-UTF-8 argument. | At least one line was not a valid request (non-UTF-8, more than 5 tab fields -- or more than 4 in release 0.2 -- or invalid `LIMITS` or `OPERANDS` fifth field), and no stream error occurred. (Fewer than 4 tab fields on a valid UTF-8 line remains a request as in release 0.2.) | At least one line was a REPL usage error (missing required operand -- `INPUT` when required, or any `required` role -- on a recognized command, malformed `let` or option syntax, or unknown `:meta` command), and no stream error occurred. |
 | `3` | `STREAM_FAILED` | Reading standard input or writing/flushing standard output failed, or `kalyx repl` failed to locate or execute `kalyx-repl`. Stops at once. | Reading standard input or writing/flushing standard output failed. Stops at once. | Reading standard input or writing/flushing standard output failed. Stops at once. |
 
@@ -1721,9 +1830,11 @@ error, never an exit code.
 [the order of a request](#the-request-and-its-order): the settings, the
 operation, step 2b context-version verification (`Session::execute` only),
 the entries of the operand table, the required roles, the variable, the
-byte sum, and the operands and the operation itself in
-[the order of reading](#the-order-of-reading), and the first failure ends
-it. A request run through `execute` with an empty table and a signature
+byte sum, the operands and the operation itself in
+[the order of reading](#the-order-of-reading), and, for a mutating operation
+that gives a value in `Session::execute`, the version overflow and then the
+session storage pool of step 9. The first failure ends the request. A request
+run through `execute` with an empty table and a signature
 without a required role of the table takes the steps of release 0.1 with
 their charges, except that a session-only operation fails at step 2.
 
@@ -1842,8 +1953,10 @@ it requires or falls back to another operation.
   `check_required` in `src/command/operands.rs`.
 - **Evidence.** `a_missing_operand_is_a_syntax_error_at_the_end_of_the_input`
   and `an_operation_without_an_operand_never_falls_back_to_a_result`, the
-  defect of the earlier implementation, both for `eval`, `expand` and
-  `diff`; `an_operation_that_reads_no_input_takes_none` in `tests/cli.rs`,
+  defect of the earlier implementation, both for every operation that reads
+  `input` and needs no session, and the second also without the roles that an
+  operation requires; `an_operation_that_reads_no_input_takes_none` in
+  `tests/cli.rs`,
   for `poly-ring`; and
   `a_missing_required_role_is_a_syntax_error_without_a_location` in
   `src/command/tests.rs`, with a signature of that test.
@@ -1896,8 +2009,11 @@ that field and returns no bytes.
 ### CMD-R09
 
 **Determinism.** The same outcome is written as the same bytes, whatever
-shares its nodes, the clock and the deadline, and the same request charges
-the same work; a sum or a product of the same operands in another order is
+shares its nodes, the clock and the deadline; the same request under the same
+limits, when no cancellation and no passed deadline is observed, charges the
+same work, through `Session::execute` on a session with the same bindings,
+assumptions and version; a sum or a product of the same operands in another
+order is
 the same canonical term, so its value has the same line; and a result
 depends on the order of the operand table only through the indices and the
 order of a repeatable role.
@@ -1933,7 +2049,10 @@ names, and an `error-at` line writes the frames as its location.
   `src/command/tests.rs`; `deepest_causal_chain_has_exactly_d_nested_frames_via_alg_at`
   and `nested_algebraic_evaluation_writes_location_via_alg_at` in
   `tests/command.rs`, exercising the live `alg-at` nested `algebraic-evaluation`
-  category and `0>algebraic-evaluation#0` location; in `src/command/tests.rs`
+  category and `0>algebraic-evaluation#0` location;
+  `approx_precision_text_errors_have_spans_in_the_operand`, also there, for
+  the numbers after `abs:` and `rel:` in the display text of a precision; in
+  `src/command/tests.rs`
   `every_nested_category_writes_its_frame_in_the_location`, one example of
   each nested category;
   `session_set_enters_the_nested_categories_of_the_operation_it_runs` in
@@ -1974,7 +2093,9 @@ gives no bytes.
 
 **The fallback line.** `Cancelled` and `DeadlineExceeded` have no line under
 the context of their request, and other outcomes have none there when the
-work or the output left is less than the line needs; the host writes the
+work or the output left is less than the line needs, when writing the line
+observes a cancellation or a passed deadline, or when the display of their
+value fails; the host writes the
 line of an `Err` outcome again under a fresh context and never writes a value
 or a state again; and every error line fits the bound $B$ under the default
 limits.
@@ -2131,9 +2252,11 @@ those of `api/root-names.txt`.
 
 ### CMD-R18
 
-**No memory left behind.** 100 runs of each case of the answer vectors and
-of the request with an operand table leave the live bytes at their
-baseline.
+**No memory left behind.** 100 runs of each case of
+[the allocation check](#the-allocation-check) leave the live bytes at their
+baseline. The cases are those of the answer vectors, the request with an
+operand table, and cases of the number fields, the numerical operations, the
+numerical kernel, the value model and the session.
 
 - **Implemented here.** The allocation check in `checks/allocation/` and the
   step `kalyx-allocation` of `cargo xtask check`.
@@ -2244,10 +2367,10 @@ registered, and none of its code has been extracted.
 
 ## Current deviations
 
-The two groups below change what a caller sees: the parts that are not
-implemented yet, and the span in the display text of a precision.
+The group below changes what a caller sees: the parts that are not
+implemented yet.
 
-Four parts of this contract are planned for release 0.3 and not implemented
+Three parts of this contract are planned for release 0.3 and not implemented
 yet, the first of them only in part:
 
 - **Sessions.** `kalyx::session::Session` has all its methods, and steps 2b and
@@ -2255,8 +2378,9 @@ yet, the first of them only in part:
   `committed_context_version()` and the `committed` line are implemented, for
   bindings of every kind of value that an operation without a session returns.
   Two things are missing:
-  - `assume`, `assumptions`, `fn` and `call`, four of the eight
-    session-only operations of [the dispatch table](#the-dispatch-table). A
+  - `assume`, `assumptions`, `fn`, `call` and `series-coeff`, five of the
+    nine session-only operations of
+    [the dispatch table](#the-dispatch-table). A
     request that names one, through either entry, fails at step 2 as every
     unknown operation does, with `Fault(Unsupported)` and, through `execute`,
     the message that lists the operations of the table instead of the fixed
@@ -2267,25 +2391,11 @@ yet, the first of them only in part:
 - **User functions.** [The fallback line](#the-fallback-line) and
   [Table 2](#table-2-the-limits-and-who-enforces-them) state how their calls
   use `max_frames`. No operation defines or calls one.
-- **The fifth field of line mode.** [Unified exit codes](#unified-exit-codes)
-  gives a line of up to five fields to the program, which reads up to four. A
-  line with a fifth field, also an empty one, is not a request and has the
-  status `2`.
 - **The interactive REPL.** [Unified exit codes](#unified-exit-codes) states
   the statuses of the REPL and of a `kalyx repl` that does not find
   `kalyx-repl`. Neither exists yet: `kalyx repl` is an operation without
   an input, a usage error with the status `2`, and `kalyx repl INPUT` a
   request for an unknown operation, with the status `1`.
-
-One rule is not followed everywhere by the code:
-
-- **The span in the display text of a precision.** [The outcome](#the-outcome)
-  and [CMD-R10](#cmd-r10) say that a span counts the bytes of the text of an
-  operand. The role `precision` of `approx` also takes the display text of a
-  precision, and an error that the parser finds in the number after `abs:` or
-  `rel:` has a span that counts from the start of that number. In
-  `bits: 53; rounding: nearest; abs: 1/0; rel: 0; guards: 8..16; iterations: 9`
-  the division by zero has the span `0..3` and not `34..37`.
 
 The deviations that [the fallback line](#the-fallback-line) asks for here are
 the examples and the generated requests that an operation entering a listed

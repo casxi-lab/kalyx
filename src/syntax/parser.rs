@@ -12,18 +12,19 @@
 //! constructs. The arithmetic precedence, from the tightest: `^`, which is
 //! right-associative, then a unary minus, then `*` and `/`, then `+` and `-`,
 //! both left-associative; comparisons sit below `+` and `-` and do not chain.
-//! The [`collection`] module reads the collections of `literal_input`, whose
-//! frames are on the same stack.
+//! The [`collection`] module reads the collections of `literal_input`, and the
+//! [`program`] module the user functions, programs and calls; their frames are
+//! on the same stack.
 //!
 //! Every operand is read at a level: the whole input at level 1, and one
 //! level deeper the contents of parentheses, the operand of a unary minus,
 //! the exponent of a power, every operand of a chain after its first, every
-//! argument of a call, every element and value of a collection, the right-hand
-//! side of a binding `=`, and the right-hand side of a comparison. The level of
-//! an operand is compared with `max_depth` before the parser reads it. Each
-//! syntax node is checked with `check_storage` at scope `Value` as the count of
-//! syntax nodes so far, with no bytes, and charged one unit when it is
-//! complete.
+//! argument of a call, every element and value of a collection, every statement
+//! of a block, the right-hand side of a binding `=`, and the right-hand side of
+//! a comparison. The level of an operand is compared with `max_depth` before
+//! the parser reads it. Each syntax node is checked with `check_storage` at
+//! scope `Value` as the count of syntax nodes so far, with no bytes, and
+//! charged one unit when it is complete.
 
 use std::collections::BTreeSet;
 
@@ -34,8 +35,10 @@ use crate::registry;
 use crate::term::{Relation, is_reserved};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
+use super::calls::{SyntaxCalls, UserCallTable};
 use super::lexer::{LexMode, SyntaxToken, SyntaxTokenKind, next_token};
 use super::string::string_text;
+use super::tree::program::{SyntaxProgramNode, SyntaxProgramTree};
 use super::tree::{
     SyntaxBindingNode, SyntaxBindingTree, SyntaxFact, SyntaxFieldElementNode,
     SyntaxFieldElementTree, SyntaxFieldNode, SyntaxFieldTree, SyntaxIntervalKind,
@@ -44,10 +47,15 @@ use super::tree::{
 };
 
 mod collection;
+mod program;
 
 use collection::{
     SyntaxCollection, SyntaxCollectionKind, collection_element, collection_step, constructor_kind,
     open_collection, open_constructor,
+};
+pub(super) use program::SyntaxProgramStep;
+use program::{
+    SyntaxProgramFrame, awaited, program_condition_step, program_step, program_value_step,
 };
 
 /// The work units charged for each syntax node, after its check.
@@ -98,6 +106,9 @@ enum SyntaxCallKind {
     RealRoot,
     /// `croot(polynomial, index)`.
     ComplexRoot,
+    /// A user function of the table of the input, with its arity, which may be
+    /// zero.
+    User(usize),
     /// `not(condition)`.
     Not,
     /// `and(condition, condition, ...)`.
@@ -175,7 +186,8 @@ enum SyntaxFrame {
     Power { base: SyntaxPart },
     /// A chain of `+` and `-`, or of `*` and `/`.
     Chain(SyntaxChain),
-    /// A function, special-form, predicate or connective call.
+    /// A function, special-form, predicate or connective call, or a call of a
+    /// user function.
     Call(SyntaxCall),
     /// A binding `name = value` (either `binding_input` or inside `substitute`).
     Binding { name: SyntaxRange, level: u64 },
@@ -196,6 +208,8 @@ enum SyntaxFrame {
     /// A collection literal, or an opening parenthesis of `literal_input`,
     /// which may turn out to be a tuple.
     Collection(SyntaxCollection),
+    /// A block, a statement, a function definition, a call form or a command.
+    Program(SyntaxProgramFrame),
 }
 
 /// The next step of the parser.
@@ -238,16 +252,28 @@ enum SyntaxStep {
     ElementStart(u64),
     /// Finish a top-level `element_input`.
     ElementDone(SyntaxFieldElementNode),
+    /// Take a step in a user function, a program or a call.
+    Program(SyntaxProgramStep),
 }
 
-/// The state of the parser: the mode and the position of the lexer, the nodes
-/// so far, the stack of open constructs, the count of syntax nodes and, for
-/// `binding_input`, `set_input`, `field_input`, or `element_input`, its
-/// top-level payload.
-struct SyntaxParser {
+/// The state of the parser: the mode and the position of the lexer, whether
+/// operands may be literals that are no terms, the user functions that calls
+/// name, the nodes so far, the stack of open constructs, the count of syntax
+/// nodes and, for `binding_input`, `set_input`, `field_input`, or
+/// `element_input`, its top-level payload.
+struct SyntaxParser<'t> {
     mode: LexMode,
     position: usize,
+    /// Whether an operand may be a truth value, a string or a collection, and
+    /// a parenthesis may open a tuple. It is so in the start symbols of
+    /// [`LexMode::Extended`] but for the immediate body of a function, which
+    /// is an expression as in `input` read with the tokens of that mode.
+    literals: bool,
+    calls: SyntaxCalls<'t>,
     nodes: Vec<SyntaxNode>,
+    /// The nodes of a user function, a program or a call form that are none of
+    /// an expression.
+    program: Vec<SyntaxProgramNode>,
     frames: Vec<SyntaxFrame>,
     count: u64,
     binding_name: Option<SyntaxRange>,
@@ -364,6 +390,42 @@ pub(super) fn read_literal(source: &str, context: &mut Context) -> Result<Syntax
     })
 }
 
+/// Reads `source` as a value expression (`input`) that may call the user
+/// functions of `calls` into its syntax tree. With an empty table, it is read
+/// as [`read`] does.
+pub(super) fn read_with_calls(
+    source: &str,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxTree> {
+    check_entry(source, context)?;
+    let initial = SyntaxStep::Operand(1);
+    let parser = read_tokens_with(source, LexMode::Core, initial, Some(calls), context)?;
+    Ok(SyntaxTree {
+        nodes: parser.nodes,
+    })
+}
+
+/// Reads `source` as a user function (`fn_input`), a program
+/// (`program_input`) or a call form (`call_input`), as the step `initial`
+/// begins it, which may call the functions of `calls`, into its syntax tree.
+pub(super) fn read_program(
+    source: &str,
+    initial: SyntaxProgramStep,
+    calls: &UserCallTable,
+    context: &mut Context,
+) -> Result<SyntaxProgramTree> {
+    check_entry(source, context)?;
+    let initial = SyntaxStep::Program(initial);
+    let parser = read_tokens_with(source, LexMode::Extended, initial, Some(calls), context)?;
+    Ok(SyntaxProgramTree {
+        nodes: parser.program,
+        expressions: SyntaxTree {
+            nodes: parser.nodes,
+        },
+    })
+}
+
 /// Checks `max_input_bytes` and level 1 against `max_depth` before reading
 /// any byte of `source`.
 fn check_entry(source: &str, context: &Context) -> Result<()> {
@@ -374,17 +436,32 @@ fn check_entry(source: &str, context: &Context) -> Result<()> {
 }
 
 /// Reads the tokens of `mode` from `source` starting at `initial`, until the
-/// input is complete.
+/// input is complete, for a start symbol that calls no user function.
 fn read_tokens_from(
     source: &str,
     mode: LexMode,
     initial: SyntaxStep,
     context: &mut Context,
-) -> Result<SyntaxParser> {
+) -> Result<SyntaxParser<'static>> {
+    read_tokens_with(source, mode, initial, None, context)
+}
+
+/// Reads the tokens of `mode` from `source` starting at `initial`, until the
+/// input is complete, with the user functions of `table`.
+fn read_tokens_with<'t>(
+    source: &str,
+    mode: LexMode,
+    initial: SyntaxStep,
+    table: Option<&'t UserCallTable>,
+    context: &mut Context,
+) -> Result<SyntaxParser<'t>> {
     let mut parser = SyntaxParser {
         mode,
         position: 0,
+        literals: matches!(mode, LexMode::Extended),
+        calls: SyntaxCalls::new(table),
         nodes: Vec::new(),
+        program: Vec::new(),
         frames: Vec::new(),
         count: 0,
         binding_name: None,
@@ -400,28 +477,27 @@ fn read_tokens_from(
     Ok(parser)
 }
 
-/// Reads the comma-separated facts of `scope_input`.
+/// Reads the comma-separated facts of `scope_input` into one [`SyntaxFact`] for
+/// each of their properties.
 fn read_scope_facts(source: &str, context: &mut Context) -> Result<Vec<SyntaxFact>> {
     let mut position = 0;
-    let mut count: u64 = 0;
     let mut facts = Vec::new();
     let mut more = true;
     while more {
-        let (fact, has_next) = read_one_fact(source, &mut position, &mut count, context)?;
-        facts.push(fact);
-        more = has_next;
+        more = read_one_fact(source, &mut position, &mut facts, context)?;
     }
     Ok(facts)
 }
 
-/// Reads one `identifier : property` fact and its following `,` or end of
-/// input; returns the fact and whether another fact follows.
+/// Reads one fact, `identifier :` and its properties with `&` between them, and
+/// the `,` or end of input after it, and adds each property to `facts`; returns
+/// whether another fact follows.
 fn read_one_fact(
     source: &str,
     position: &mut usize,
-    count: &mut u64,
+    facts: &mut Vec<SyntaxFact>,
     context: &mut Context,
-) -> Result<(SyntaxFact, bool)> {
+) -> Result<bool> {
     let sym_tok = next_token(source, position, LexMode::Scope, context)?;
     if !matches!(sym_tok.kind, SyntaxTokenKind::Identifier) {
         return Err(syntax(sym_tok.range, "expected a symbol name"));
@@ -434,7 +510,44 @@ fn read_one_fact(
     if !matches!(colon_tok.kind, SyntaxTokenKind::Colon) {
         return Err(syntax(colon_tok.range, "expected `:`"));
     }
-    let prop_tok = next_token(source, position, LexMode::Scope, context)?;
+    let mut has_next = false;
+    let mut more = true;
+    while more {
+        let fact = read_property(source, position, sym_tok.range, facts.len(), context)?;
+        facts.push(fact);
+        let sep_tok = next_token(source, position, LexMode::Scope, context)?;
+        match sep_tok.kind {
+            SyntaxTokenKind::Ampersand => {}
+            SyntaxTokenKind::Comma => {
+                has_next = true;
+                more = false;
+            }
+            SyntaxTokenKind::End => more = false,
+            _ => {
+                return Err(syntax(
+                    sep_tok.range,
+                    "expected `,` or the end of the input",
+                ));
+            }
+        }
+    }
+    Ok(has_next)
+}
+
+/// Reads one property of the symbol at `name`, with the `!` in front of it if
+/// it has one, and completes its syntax node, which `count` nodes precede.
+fn read_property(
+    source: &str,
+    position: &mut usize,
+    name: SyntaxRange,
+    count: usize,
+    context: &mut Context,
+) -> Result<SyntaxFact> {
+    let mut prop_tok = next_token(source, position, LexMode::Scope, context)?;
+    let holds = !matches!(prop_tok.kind, SyntaxTokenKind::Bang);
+    if !holds {
+        prop_tok = next_token(source, position, LexMode::Scope, context)?;
+    }
     if !matches!(prop_tok.kind, SyntaxTokenKind::Identifier) {
         return Err(syntax(prop_tok.range, "expected a property name"));
     }
@@ -443,29 +556,16 @@ fn read_one_fact(
         Ok(property) => property,
         Err(_) => return Err(syntax(prop_tok.range, "unknown assumption property")),
     };
-    let fact_range = sym_tok.range.through(prop_tok.range);
-    let next_count = (*count).saturating_add(1);
-    context.check_storage_at(
-        Storage::new(next_count, 0),
-        LimitScope::Value,
-        fact_range.span(),
-    )?;
-    context.charge_at(NODE_CHARGE, fact_range.span())?;
-    *count = next_count;
-    let fact = SyntaxFact {
-        name: sym_tok.range,
+    let range = name.through(prop_tok.range);
+    let nodes = (count as u64).saturating_add(1);
+    context.check_storage_at(Storage::new(nodes, 0), LimitScope::Value, range.span())?;
+    context.charge_at(NODE_CHARGE, range.span())?;
+    Ok(SyntaxFact {
+        name,
         property,
-        range: fact_range,
-    };
-    let sep_tok = next_token(source, position, LexMode::Scope, context)?;
-    match sep_tok.kind {
-        SyntaxTokenKind::Comma => Ok((fact, true)),
-        SyntaxTokenKind::End => Ok((fact, false)),
-        _ => Err(syntax(
-            sep_tok.range,
-            "expected `,` or the end of the input",
-        )),
-    }
+        holds,
+        range,
+    })
 }
 
 /// Takes one step, and returns the next one, or `None` when the input is
@@ -532,6 +632,7 @@ fn advance(
         SyntaxStep::ElementDone(element_node) => {
             element_done(source, parser, element_node, context)
         }
+        SyntaxStep::Program(step) => program_step(source, parser, step, context),
     }
 }
 
@@ -873,21 +974,20 @@ fn operand(
             });
             Ok(SyntaxStep::Operand(inner))
         }
-        SyntaxTokenKind::Open => match parser.mode {
-            LexMode::Core | LexMode::Scope => {
-                let inner = deeper(level, token.range, context)?;
-                parser.frames.push(SyntaxFrame::Group {
-                    open: token.range.start,
-                    level,
-                });
-                Ok(SyntaxStep::Operand(inner))
-            }
-            LexMode::Extended => open_collection(parser, token, level, context),
-        },
-        SyntaxTokenKind::OpenBracket | SyntaxTokenKind::OpenBrace => {
+        SyntaxTokenKind::Open if !parser.literals => {
+            let inner = deeper(level, token.range, context)?;
+            parser.frames.push(SyntaxFrame::Group {
+                open: token.range.start,
+                level,
+            });
+            Ok(SyntaxStep::Operand(inner))
+        }
+        SyntaxTokenKind::Open | SyntaxTokenKind::OpenBracket | SyntaxTokenKind::OpenBrace
+            if parser.literals =>
+        {
             open_collection(parser, token, level, context)
         }
-        SyntaxTokenKind::Text => {
+        SyntaxTokenKind::Text if parser.literals => {
             let text = string_text(source, token.range)?;
             let shape = SyntaxShape::Literal(SyntaxLiteral::Text(text));
             let part = parser.node(shape, token.range, level, context)?;
@@ -900,15 +1000,17 @@ fn operand(
             Ok(SyntaxStep::Operator(part))
         }
         SyntaxTokenKind::Identifier => identifier(source, parser, token, level, context),
-        _ => Err(syntax(token.range, operand_starts(parser.mode))),
+        _ => Err(syntax(token.range, operand_starts(parser.literals))),
     }
 }
 
-/// The message of the error of a token that starts no operand in `mode`.
-const fn operand_starts(mode: LexMode) -> &'static str {
-    match mode {
-        LexMode::Core | LexMode::Scope => "expected a number, an identifier, `-` or `(`",
-        LexMode::Extended => "expected a number, an identifier, a string, `-`, `(`, `[` or `{`",
+/// The message of the error of a token that starts no operand, where
+/// `literals` says whether an operand may be a string or a collection.
+const fn operand_starts(literals: bool) -> &'static str {
+    if literals {
+        "expected a number, an identifier, a string, `-`, `(`, `[` or `{`"
+    } else {
+        "expected a number, an identifier, `-` or `(`"
     }
 }
 
@@ -923,13 +1025,13 @@ fn identifier(
     let name = text_at(source, token.range)?;
     let next = parser.token(source, context)?;
     if matches!(next.kind, SyntaxTokenKind::Open) {
-        let head = match value_head(name, parser.mode) {
+        let head = match value_head(parser, name) {
             Some(head) => head,
             None => return Err(syntax(token.range, "unknown function")),
         };
         return open_head(parser, head, token.range, next.range, level, context);
     }
-    let shape = identifier_shape(name, parser.mode);
+    let shape = identifier_shape(name, parser.literals);
     let part = parser.node(shape, token.range, level, context)?;
     Ok(SyntaxStep::Follow(part, next))
 }
@@ -989,12 +1091,13 @@ fn condition_identifier(
         return condition_call(parser, name, token.range, next.range, level, context);
     }
     parser.frames.push(SyntaxFrame::ComparisonLeft { level });
-    let shape = identifier_shape(name, parser.mode);
+    let shape = identifier_shape(name, parser.literals);
     let part = parser.node(shape, token.range, level, context)?;
     Ok(SyntaxStep::Follow(part, next))
 }
 
-/// Resolves an identifier followed by `(` at the start of a condition.
+/// Resolves an identifier followed by `(` at the start of a condition: first
+/// the heads of conditions, then those of value calls.
 fn condition_call(
     parser: &mut SyntaxParser,
     name: &str,
@@ -1003,47 +1106,67 @@ fn condition_call(
     level: u64,
     context: &mut Context,
 ) -> Result<SyntaxStep> {
+    if let Some(kind) = condition_call_kind(name, head) {
+        return open_call(parser, kind, head, open, level, context);
+    }
+    if let Some(found) = value_head(parser, name) {
+        parser.frames.push(SyntaxFrame::ComparisonLeft { level });
+        return open_head(parser, found, head, open, level, context);
+    }
+    if name.starts_with("is_") {
+        return Err(syntax(head, "unknown property predicate"));
+    }
+    Err(syntax(head, "unknown function or condition head"))
+}
+
+/// The call kind of `name`, over the range `head`, as the head of a condition:
+/// a connective, `defined` or one of the property predicates.
+fn condition_call_kind(name: &str, head: SyntaxRange) -> Option<SyntaxCallKind> {
     match name {
-        "not" => open_call(parser, SyntaxCallKind::Not, head, open, level, context),
-        "and" => open_call(parser, SyntaxCallKind::And, head, open, level, context),
-        "or" => open_call(parser, SyntaxCallKind::Or, head, open, level, context),
-        "defined" => open_call(parser, SyntaxCallKind::Defined, head, open, level, context),
-        _ => {
-            if let Some(suffix) = name.strip_prefix("is_") {
-                if suffix.parse::<Property>().is_ok() {
-                    let property = SyntaxRange::new(head.start.saturating_add(3), head.end);
-                    return open_call(
-                        parser,
-                        SyntaxCallKind::Predicate(property),
-                        head,
-                        open,
-                        level,
-                        context,
-                    );
-                }
-                return Err(syntax(head, "unknown property predicate"));
+        "not" => Some(SyntaxCallKind::Not),
+        "and" => Some(SyntaxCallKind::And),
+        "or" => Some(SyntaxCallKind::Or),
+        "defined" => Some(SyntaxCallKind::Defined),
+        _ => match name.strip_prefix("is_") {
+            Some(suffix) if suffix.parse::<Property>().is_ok() => {
+                let property = SyntaxRange::new(head.start.saturating_add(3), head.end);
+                Some(SyntaxCallKind::Predicate(property))
             }
-            if let Some(found) = value_head(name, parser.mode) {
-                parser.frames.push(SyntaxFrame::ComparisonLeft { level });
-                return open_head(parser, found, head, open, level, context);
-            }
-            Err(syntax(head, "unknown function or condition head"))
-        }
+            _ => None,
+        },
     }
 }
 
-/// What the head `name` of a call in value position opens under `mode`, or
-/// `None` for an unknown head. Every head in value position is looked up here:
-/// first the calls, then, in [`LexMode::Extended`], the constructors of the
-/// collection literals.
-fn value_head(name: &str, mode: LexMode) -> Option<SyntaxHead> {
+/// What the head `name` of a call in value position opens, or `None` for an
+/// unknown head. Every head in value position is looked up here: first the
+/// built-in calls, then, where an operand may be a collection, the
+/// constructors of the collection literals, and last the user functions of the
+/// table of the input that no local name hides. A built-in name is never
+/// looked up in the table, whether it is a head here or not.
+fn value_head(parser: &SyntaxParser, name: &str) -> Option<SyntaxHead> {
     if let Some(kind) = value_call_kind(name) {
         return Some(SyntaxHead::Call(kind));
     }
-    match (mode, constructor_kind(name)) {
-        (LexMode::Extended, Some(kind)) => Some(SyntaxHead::Collection(kind)),
+    match (constructor_kind(name), parser.calls.arity(name)) {
+        (Some(kind), _) if parser.literals => Some(SyntaxHead::Collection(kind)),
+        (_, Some(arity)) if !is_built_in(name) => {
+            Some(SyntaxHead::Call(SyntaxCallKind::User(arity)))
+        }
         _ => None,
     }
+}
+
+/// Whether `name` has a meaning of its own in the grammar, so that it names no
+/// user function: a reserved name, a function of the registry, a special form,
+/// an algebraic number, the constructor of a collection, the head of a
+/// condition or a truth value.
+fn is_built_in(name: &str) -> bool {
+    is_reserved(name.as_bytes())
+        || value_call_kind(name).is_some()
+        || constructor_kind(name).is_some()
+        || condition_call_kind(name, SyntaxRange::new(0, name.len())).is_some()
+        || name == "true"
+        || name == "false"
 }
 
 /// Opens the call or the collection literal of `found` after its `head` and
@@ -1081,13 +1204,14 @@ fn value_call_kind(name: &str) -> Option<SyntaxCallKind> {
 }
 
 /// The leaf shape of a bare identifier (not followed by `(`) in value position;
-/// `true` and `false` are truth values only in [`LexMode::Extended`].
-fn identifier_shape(name: &str, mode: LexMode) -> SyntaxShape {
-    match (name, mode) {
+/// `true` and `false` are truth values only where `literals` says that an
+/// operand may be a literal.
+fn identifier_shape(name: &str, literals: bool) -> SyntaxShape {
+    match (name, literals) {
         ("pi" | "i", _) => SyntaxShape::Constant,
         ("undefined", _) => SyntaxShape::Undefined,
-        ("true", LexMode::Extended) => SyntaxShape::Literal(SyntaxLiteral::Truth(true)),
-        ("false", LexMode::Extended) => SyntaxShape::Literal(SyntaxLiteral::Truth(false)),
+        ("true", true) => SyntaxShape::Literal(SyntaxLiteral::Truth(true)),
+        ("false", true) => SyntaxShape::Literal(SyntaxLiteral::Truth(false)),
         _ => SyntaxShape::Symbol,
     }
 }
@@ -1131,10 +1255,16 @@ fn call_arg(
     };
     let token = parser.token(source, context)?;
     if first && matches!(token.kind, SyntaxTokenKind::Close) {
-        return Err(syntax(
-            head.through(token.range),
-            "a call requires at least one argument",
-        ));
+        // Only a user function may have no parameters.
+        return match (kind, parser.frames.pop()) {
+            (SyntaxCallKind::User(_), Some(SyntaxFrame::Call(call))) => {
+                finish_call(source, parser, call, token, context)
+            }
+            _ => Err(syntax(
+                head.through(token.range),
+                "a call requires at least one argument",
+            )),
+        };
     }
     match arg_role(kind, count) {
         SyntaxArgRole::Value => operand(source, parser, token, arg_level, context),
@@ -1149,6 +1279,7 @@ fn call_arg(
 const fn arg_role(kind: SyntaxCallKind, index: usize) -> SyntaxArgRole {
     match kind {
         SyntaxCallKind::Registered(_)
+        | SyntaxCallKind::User(_)
         | SyntaxCallKind::RealRoot
         | SyntaxCallKind::ComplexRoot
         | SyntaxCallKind::Defined
@@ -1268,6 +1399,17 @@ fn finish_call(
                 return Err(syntax(whole, "wrong number of arguments"));
             }
             let shape = SyntaxShape::Call {
+                head: call.head,
+                arguments: call.args,
+            };
+            let part = parser.node(shape, whole, call.level, context)?;
+            Ok(SyntaxStep::Operator(part))
+        }
+        SyntaxCallKind::User(arity) => {
+            if call.count != arity || call.args.len() != arity {
+                return Err(syntax(whole, "wrong number of arguments"));
+            }
+            let shape = SyntaxShape::UserCall {
                 head: call.head,
                 arguments: call.args,
             };
@@ -1500,19 +1642,22 @@ fn follow(
             parser.frames.push(SyntaxFrame::Power { base: part });
             Ok(Some(SyntaxStep::Operand(inner)))
         }
+        SyntaxTokenKind::Identifier | SyntaxTokenKind::Semicolon => {
+            match awaited(source, &parser.frames, token)? {
+                Some(stop) => close(source, parser, part, stop, context),
+                None => Err(no_operator(token.range)),
+            }
+        }
         SyntaxTokenKind::Number
-        | SyntaxTokenKind::Identifier
         | SyntaxTokenKind::Open
         | SyntaxTokenKind::OpenBracket
         | SyntaxTokenKind::OpenBrace
         | SyntaxTokenKind::Text
         | SyntaxTokenKind::Assign
         | SyntaxTokenKind::Colon
-        | SyntaxTokenKind::Define
-        | SyntaxTokenKind::Semicolon => Err(syntax(
-            token.range,
-            "expected an operator or the end of the input",
-        )),
+        | SyntaxTokenKind::Ampersand
+        | SyntaxTokenKind::Bang
+        | SyntaxTokenKind::Define => Err(no_operator(token.range)),
         SyntaxTokenKind::Plus
         | SyntaxTokenKind::Minus
         | SyntaxTokenKind::Star
@@ -1527,8 +1672,15 @@ fn follow(
         | SyntaxTokenKind::LessEqual
         | SyntaxTokenKind::Greater
         | SyntaxTokenKind::GreaterEqual
-        | SyntaxTokenKind::End => close(source, parser, part, token, context),
+        | SyntaxTokenKind::End
+        | SyntaxTokenKind::Stop => close(source, parser, part, token, context),
     }
+}
+
+/// The syntax error of a token at `range` that neither continues nor ends the
+/// operand before it.
+fn no_operator(range: SyntaxRange) -> Error {
+    syntax(range, "expected an operator or the end of the input")
 }
 
 /// Applies `token` after the complete value operand `part` to the construct on
@@ -1578,6 +1730,9 @@ fn close(
         Some(SyntaxFrame::Collection(collection)) => {
             collection_step(parser, collection, part, token, context)
         }
+        Some(SyntaxFrame::Program(frame)) => {
+            program_value_step(source, parser, frame, part, token, context)
+        }
         Some(SyntaxFrame::SetUnion { .. }) => Err(internal(token.range)),
     }
 }
@@ -1610,6 +1765,9 @@ fn cond_follow(
             }
             _ => Err(syntax(token.range, "expected `,` or `)`")),
         },
+        Some(SyntaxFrame::Program(frame)) => {
+            program_condition_step(source, parser, frame, part, token)
+        }
         Some(_) => Err(internal(token.range)),
     }
 }
@@ -1636,10 +1794,7 @@ fn outermost(
         | SyntaxTokenKind::Less
         | SyntaxTokenKind::LessEqual
         | SyntaxTokenKind::Greater
-        | SyntaxTokenKind::GreaterEqual => Err(syntax(
-            token.range,
-            "expected an operator or the end of the input",
-        )),
+        | SyntaxTokenKind::GreaterEqual => Err(no_operator(token.range)),
         _ => Err(internal(token.range)),
     }
 }
@@ -1672,6 +1827,8 @@ fn group(
         }
         SyntaxTokenKind::End
         | SyntaxTokenKind::Comma
+        | SyntaxTokenKind::CloseBracket
+        | SyntaxTokenKind::CloseBrace
         | SyntaxTokenKind::Equal
         | SyntaxTokenKind::NotEqual
         | SyntaxTokenKind::Less
@@ -1827,6 +1984,8 @@ fn finish_binding(
 }
 
 /// Applies `token` after the left-hand value expression `part` of a comparison.
+/// When the `then` of an `if` follows it, there is no comparison, and `part` is
+/// the value that the `if` decides on.
 fn comparison_left_step(
     parser: &mut SyntaxParser,
     level: u64,
@@ -1842,6 +2001,7 @@ fn comparison_left_step(
             parser.frames.push(SyntaxFrame::ComparisonLeft { level });
             start_chain(parser, part, token, context)
         }
+        SyntaxTokenKind::Stop => Ok(Some(SyntaxStep::Follow(part, token))),
         _ => match relation_of(token.kind) {
             Some(relation) => {
                 let inner = deeper(level, token.range, context)?;
@@ -1880,6 +2040,7 @@ fn comparison_right_step(
             start_chain(parser, part, token, context)
         }
         SyntaxTokenKind::End
+        | SyntaxTokenKind::Stop
         | SyntaxTokenKind::Comma
         | SyntaxTokenKind::Close
         | SyntaxTokenKind::CloseBracket
@@ -1948,7 +2109,8 @@ fn chain_step(
             | SyntaxTokenKind::LessEqual
             | SyntaxTokenKind::Greater
             | SyntaxTokenKind::GreaterEqual
-            | SyntaxTokenKind::End,
+            | SyntaxTokenKind::End
+            | SyntaxTokenKind::Stop,
         ) => false,
         _ => return Err(internal(token.range)),
     };
@@ -2018,7 +2180,7 @@ const fn chain_operator(token: SyntaxToken) -> Option<(SyntaxChainKind, SyntaxOp
     }
 }
 
-impl SyntaxParser {
+impl SyntaxParser<'_> {
     /// Reads the next token of `source` in the mode of the input.
     fn token(&mut self, source: &str, context: &mut Context) -> Result<SyntaxToken> {
         next_token(source, &mut self.position, self.mode, context)

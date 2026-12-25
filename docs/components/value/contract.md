@@ -41,8 +41,12 @@ cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
 are implemented at tier A1 (tested with this contract): the five payloads,
 their checked construction, their accessors, equalities, copies and storage
 costs, the seven operations beside equality, and `Value::display` for values of
-every kind. The other 44 active kinds each have a payload type, so an answer of
-every kind can be held in a `Value`, inside a collection too. The values of
+every kind. Only ten functions of `src/value/collection/tree.rs` and
+`src/value/collection/text.rs` are at tier A3 (implementation proved), under the
+formal target `collection-tree-text`; what is proved of six of them rests on
+[assumptions](#proof-target-of-the-tree-and-text-core) that are not proved. The
+other 44 active kinds each have a payload type, so an answer of every kind can be
+held in a `Value`, inside a collection too. The values of
 [literals](../syntax/contract.md#the-values-of-literals)
 (`src/value/collection/literal.rs`), the second stage of
 `kalyx::syntax::parse_literal`, are implemented at tier A1.
@@ -168,10 +172,10 @@ and are never renumbered or reused.
 - **Container mixing and parent checking.** Collections such as `list`,
   `tuple`, `record`, and `map` may hold `ErasedPolynomial` values over
   different base rings side by side and downcast them accurately to their
-  concrete `(PolynomialRing<K>, Polynomial<K>)`. Binary polynomial operations
-  on two `ErasedPolynomial` values from different variants or with unequal
-  parent rings (`same_parent == false`) fail with
-  `FaultKind::VariableMismatch`.
+  concrete `(PolynomialRing<K>, Polynomial<K>)`. For two `ErasedPolynomial`
+  values from different variants or with unequal parent rings
+  (`same_parent == false`), `add`, `subtract` and `multiply` fail with
+  `FaultKind::VariableMismatch`, and `equals` returns `false`.
 - **Storage cost of `ErasedPolynomial` (`0x4E`) versus bare
   `PolynomialRing::storage`.** An `ErasedPolynomial` value carries its parent
   ring and variable name on the wire (`0x4E`), so `ErasedPolynomial::storage`
@@ -207,11 +211,16 @@ and are never renumbered or reused.
   [multivariate contract](../multivariate/contract.md#rules); `evidence` in the
   [shared result types](../shared-results/contract.md#values); and the numerical
   kinds in the [numerical contract](../numerical/contract.md#charging-formulas).
+  Those of the planned kinds `user-function` and `program` are in the
+  [program contract](../program/contract.md#capture-by-freeze-closure-semantics) and
+  that of `random-stream` in the [contract of random
+  streams](../random-stream/contract.md#stream-state-randomstream-and-sampleresultt).
   `truth` costs `(1, 1)` and `binary64` `(1, 8)`, and the collection kinds have
   their [formulas](#storage-cost-formulas) below. The
   [specification of the encoding](../encoding/contract.md#formal-specification-partition)
-  states the formulas of 16 kinds and takes those of the kinds with an opaque
-  payload as a parameter.
+  states the formulas of 25 kinds, the collections, iterators, functions, programs and
+  streams among them, and takes those of the kinds with an opaque payload as a
+  parameter.
 - **No nested polynomial rings in 0.3.** No value kind in release 0.3 uses
   `PolynomialRing<K>` or `MultivariateRing<K>` as its coefficient ring
   (`multivariate-ring` and `multivariate-polynomial` are over `Rationals`, and
@@ -254,7 +263,9 @@ and are never renumbered or reused.
   to `Truth::True`, the element is kept; `Truth::False` skips it;
   `Truth::Unknown` ends the step or materialization as
   `Settled::State(MathState::Undecided)` (never an error variant); any
-  non-`Truth` return value fails with `FaultKind::Unsupported`.
+  non-`Truth` return value fails with `FaultKind::Unsupported`. A step that ends in
+  one of these two ways, or because the function of a `filter` or a `map` gives no
+  result, leaves the iterator in the state before the step, so no element is lost.
 
 #### Equality of atoms
 
@@ -293,9 +304,11 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
 - **Boundary enforcement of `max_depth`.** Literal parsing and wire encoding
   and decoding ([stable value encoding](../encoding/contract.md#receiving-checks-limits-and-error-mapping))
   enforce `Limits::max_depth` (default `128`). Each nested collection
-  container, iterator stage, or closure capture layer increments the
-  nesting depth by 1; exceeding `max_depth` fails with
-  `ErrorKind::ResourceLimit` naming `LimitField::Depth`. A term inside a value
+  container, iterator stage, or user function with its captures increments the
+  nesting depth by 1, and the syntax of a function or a program adds
+  [levels of its own](../encoding/contract.md#receiving-checks-limits-and-error-mapping);
+  exceeding `max_depth` fails with `ErrorKind::ResourceLimit` naming
+  `LimitField::Depth`. A term inside a value
   adds its own depth: the encoding counts the containers around a term and the
   depth of the term together, so `parse_literal` checks this sum for every term
   that it builds, besides the levels of its source, as the
@@ -630,6 +643,7 @@ reported as `LimitField::Nodes` when its nodes overflow and as
 | Stage of an iterator whose forecast has $f$ bytes | `(1, 16 + f)`, and 8 bytes more for every position and every source of an enumeration | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
 | Integer of bit length $\ell$ in a stage | `(1, l + 4)`, the cost of the integer | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
 | Value in a stage, also the element that waits in a `zip` and a source of an enumeration | its cached cost | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
+| User function in a `map` or a `filter` stage | its [cost as a value](../program/contract.md#capture-by-freeze-closure-semantics) | planned with these stages |
 
 The forecast of a stage has $f = \lceil \ell / 8 \rceil$ bytes when it is a
 number of bit length $\ell$, so none for the number zero, and $f = 0$ when it is
@@ -711,16 +725,23 @@ that collect the elements in a list are
   failure returns no iterator and leaves the arguments and `Context::retained()`
   as they were.
 - **Forecast.** `IteratorValue::forecast` answers how many elements are left:
-  `Exact(n)`, `Unknown` or `Never`, where `Never` means that no run ends. The
-  number of a range is $\lceil \lvert e - s \rvert / \lvert d \rvert \rceil$
+  `Exact(n)`, `Unknown` or `Never`. `Exact(n)` means that a run yields at most $n$
+  elements, and exactly $n$ when it ends, `Never` that no run ends, and `Unknown` that
+  the state does not tell. More holds without a `filter`, as long as no user function
+  stops a step: with `Exact(n)` the run yields $n$ elements and ends, and with `Never`
+  it yields elements without end. A `filter` can take this away: a `zip` of a list of
+  three elements with a `filter` that rejects every element of a counter has the
+  forecast `Exact(3)`, yields nothing and never ends. The number of a range is
+  $\lceil \lvert e - s \rvert / \lvert d \rvert \rceil$
   for the start $s$, the end $e$ and the step $d$ when the step leads towards the
   end, and zero otherwise. That of a `zip` is the smaller of the forecasts of its
   sides, where `Never` is larger than every number; an element of the left side
   that waits for its partner still counts to the left side. When one side is
   `Unknown`, so is the forecast of the `zip`, unless the other side has no element
-  left. No stage without a function is `Unknown` by itself; the planned `filter`
-  is. A forecast follows from the state of the stage and is not a part of the
-  stored form.
+  left. The planned `map` has the forecast of its source, and so has the planned
+  `filter` when its source has no element left or never ends; any other `filter` is
+  `Unknown`. Apart from it no stage is `Unknown` by itself. A forecast follows from the
+  state of the stage and is not a part of the stored form.
 - **Check of a forecast.** The elements can be collected in a list only when the
   list fits the limits beside what the request retains. It costs at least one node
   and eight bytes and one node for every element of an exact forecast. A
@@ -1087,7 +1108,7 @@ through the library.
 
 | No. | Kind name | Component area | Wire tag | Input syntax | Canonical display summary |
 | --- | --- | --- | --- | --- | --- |
-| 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification (`bits=<n>` and rounding/guard parameters) |
+| 38 | `precision` | Numerical evaluation | `0x40` | No (`precision` command) | Deterministic ASCII precision specification `bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>` |
 | 39 | `real-ball` | Numerical evaluation | `0x41` | No (`ball`, `approx` commands) | Exact rational-endpoint enclosure `[<lo>, <hi>]; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6 of an `answer` line, field 7 of a `committed` line, read back by the display grammar) with display-only trailing decimal summary `<mid> +/- <rad>` in field 9 of 9-field `answer` lines and in field 10 of 10-field `committed` lines |
 | 40 | `complex-ball` | Numerical evaluation | `0x42` | No (`ball`, `approx` commands) | Exact rational-endpoint interval pair `([<rlo>, <rhi>], [<ilo>, <ihi>]); guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (field 6 of an `answer` line, field 7 of a `committed` line, read back by the display grammar) with display-only trailing decimal summary `(<mid_re> +/- <rad_re>, <mid_im> +/- <rad_im>)` in field 9 of 9-field `answer` lines and in field 10 of 10-field `committed` lines |
 | 41 | `rounded-real` | Numerical evaluation | `0x43` | No (`round` command) | Deterministic ASCII rounded value with explicit rounding mode and precision metadata |
@@ -1380,7 +1401,7 @@ is accounted for below without renumbering or reuse.
 | `COL-R08` | Exact logical storage costs | Active (adapted) | Exact `(nodes, bytes)` `Storage` cached in $O(1)$ per `Value`. Array and typed-table cost formulas deferred to 0.5 and 0.6. |
 | `COL-R09` | Check before allocating | Active (adapted) | Checks precomputed result `Storage` via `Context::check_storage` against the unified 9-field `Limits` (`max_nodes`, `max_storage_bytes`) including open frames and reserved temporaries. |
 | `COL-R10` | Atomic assignment | Active | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. Implemented by the [session environment](../session/contract.md#execution-versioning-and-atomic-commit). |
-| `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The planned proof of the tree and text core covers the charges of the copy and equality traversals, for `COL-R01` and for this requirement. |
+| `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The [proof target of the tree and text core](#proof-target-of-the-tree-and-text-core) covers the charges of the copy and equality traversals, under its assumptions, for `COL-R01` and for this requirement. |
 | `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
 | `COL-R13` | Iterators and generators | Active (adapted; `Map` and `Filter` planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; all but `Map` and `Filter` are [implemented](#iterators) with their [steps](#steps-and-materialization). Clears the earlier deviation: iterators have a canonical wire encoding. |
 | `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. The [check](#iterators) and the [materialization](#steps-and-materialization) that calls it are implemented. Forecast is derived and recomputed on wire decode. |
@@ -1555,11 +1576,12 @@ index loops with at most one loop per helper, no closures or iterator
 combinators, no interior mutability, no `static mut`, and no `cfg` attributes
 outside `#[cfg(test)]` modules, apart from the lint expectations named below)
 and are checked by the `subset` step of `cargo xtask check`. The seven files of
-the collection values are at tier A1 (tested with this contract) and the others
-at tier A2 (specification checked). Of the functions in these files, only those
-that the [planned proof target of the tree and text
-core](#planned-proof-target-of-the-tree-and-text-core) proves or reaches are
-part of the tier A3 coverage ratchet:
+the collection values are at tier A1 (tested with this contract), but for ten
+functions of `src/value/collection/tree.rs` and `src/value/collection/text.rs` at
+tier A3 (implementation proved), and the others are at tier A2 (specification
+checked). Of the functions in these files, only those that the [proof target of
+the tree and text core](#proof-target-of-the-tree-and-text-core) proves or
+reaches are part of the tier A3 coverage ratchet:
 
 ```paths
 src/value.rs
@@ -1584,15 +1606,14 @@ src/value/polynomial.rs
   `src/value/collection/iteration/enumeration.rs` and
   `src/value/collection/iteration/graph.rs` are not in the block either:
   controlled iteration is at tier A1, and no proof target is planned for it.
-- The `dyn`-free collection tree and text core
-  (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) is
-  planned for tier A3 (implementation proved): `verification/targets.json`
-  registers the target `collection-tree-text` for ten of its functions as
-  planned. Its functions reach atoms and keys only through two crate-internal
-  traits, so they contain neither type erasure nor integer arithmetic of keys.
-  The functions that the planned target reaches charge through the function
-  `charge` of `tree.rs`, which only calls `Context::charge`: two targets may not
-  both reach one external item
+- Ten functions of the `dyn`-free collection tree and text core
+  (`src/value/collection/tree.rs` and `src/value/collection/text.rs`) are at tier
+  A3 (implementation proved), under the formal target `collection-tree-text` of
+  `verification/targets.json`. The functions of the core reach atoms and keys
+  only through two crate-internal traits, so they contain neither type erasure
+  nor integer arithmetic of keys. The functions that the target reaches charge
+  through the function `charge` of `tree.rs`, which only calls
+  `Context::charge`: two targets may not both reach one external item
   ([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)),
   so the target cuts this function in place of the method. The function
   `take_children` uses `std::mem::replace`, of which the library of the proof
@@ -1604,26 +1625,30 @@ src/value/polynomial.rs
   reason, which changes a lint and not the code: the function is the same in
   every build.
 
-The target `collection-tree-text` is planned: its statements and source mutants
-are registered, and no function of the collection values is proved yet. Which
-functions a target proves or leaves open is read from
-`verification/targets.json` and `verification/open.json`, and this contract
-keeps no list of them; the next section says what the statements of the target
-assume.
+The target `collection-tree-text` is formal: the proof gate extracts its
+functions, audits the theorems of its 14 statements and checks that each of its
+source mutants is rejected. Its ten functions are the only ones of the collection
+values at tier A3. `same_keys` has a statement of its own and `copy_keys` has
+clauses in that of `copy_items`, which are proved too, but the target lists both
+functions as `unclosed`, so they do not count at tier A3. Which functions a target
+proves or leaves open is read from `verification/targets.json` and
+`verification/open.json`, and this contract keeps no list of them; the next
+section says what the statements of the target assume.
 
-### Planned proof target of the tree and text core
+### Proof target of the tree and text core
 
-The target `collection-tree-text` states that ten functions of
+The target `collection-tree-text` proves that ten functions of
 `src/value/collection/tree.rs` and `src/value/collection/text.rs`, as Charon and
 Aeneas translate them, compute the functions of `Kalyx.Spec.Value.TreeText`, for
 every implementation of the crate-internal traits `Atom` and `Key` that meets
 the conditions below. The statements are in
-`verification/Kalyx/Statements/CollectionTreeText/`; they are planned and have
-no proof yet. Every statement about a function says that the function returns
-normally, so it neither panics nor runs forever, and that it returns the whole
-result of the specification: the value and the context after it, or the error of
-a failed charge, or of a failed comparison of two atoms, and the context after
-that.
+`verification/Kalyx/Statements/CollectionTreeText/` and their proofs in
+`verification/Kalyx/Proofs/CollectionTreeText/`. What a statement assumes of a
+function that the extraction leaves without a body is a premise and is not
+proved. Every statement about a function says that the function returns normally,
+so it neither panics nor runs forever, and that it returns the whole result of
+the specification: the value and the context after it, or the error of a failed
+charge, or of a failed comparison of two atoms, and the context after that.
 
 | Statement | What it says |
 | --- | --- |
@@ -1695,8 +1720,8 @@ take for granted that the allocation succeeds.
 | --- | --- | --- | --- |
 | `Vec::pop` | `PopsLast`: it returns; it takes the last element off a vector that has one and leaves the others in their order; on an empty vector it returns `None` and leaves the vector empty | `copy_items`, `equal_walk`; also the `drop` of a tree, which no statement covers | The documentation of the standard library |
 | `String::len` | `StringLen`: for a string of at most `isize::MAX` bytes it returns the number of its UTF-8 bytes | `equal_walk` for texts, `logical_bytes` of `Key` for `String` for record keys | A `String` is a `Vec<u8>`, and no allocation of Rust has more than `isize::MAX` bytes |
-| `PartialEq::eq` of `String` | `StringEq`: it returns `true` exactly for equal strings, without normalization | `equal_walk` for texts, whose `a != b` is the negation of `eq` | It compares the bytes, and two strings are equal exactly when their UTF-8 bytes are |
-| `Ord::cmp` of `String` | `StringCmp`: it returns `compareString` of the specification | `order` of `Key` for `String`, for record keys | The documentation of the standard library: strings are ordered by their bytes. `compareString` compares characters; that it gives the order of the UTF-8 bytes is a part of the proved statement `Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder` |
+| `PartialEq::eq` of `String` | `StringEq`: it returns `true` exactly for equal strings, without normalization | `equal_walk` for texts, whose `a != b` is the negation of `eq`; also the derived equality of `CauseFrame`, which no statement covers | It compares the bytes, and two strings are equal exactly when their UTF-8 bytes are |
+| `Ord::cmp` of `String` | `StringCmp`: it returns `compareString` of the specification | `order` of `Key` for `String`, for record keys | The documentation of the standard library: strings are ordered by their bytes. `compareString` compares characters; that it gives the order of the UTF-8 bytes is a part of the planned statement `Kalyx.Statements.Encoding.MapKeyTagAndCanonicalOrder`, and `Kalyx.Proofs.Encoding.KeyOrder.compareString_lt_iff` proves this part |
 | `Clone::clone` of `String` | `StringClone`: it returns the same string | `copy_items` for texts, `copy` of `Key` for `String` for record keys | The documentation of the standard library |
 | `str::as_bytes` | `BytesOf`: it returns some list of bytes, of which the statement then speaks | `char_count`, `char_offset` | The documentation of the standard library. That the list is the UTF-8 encoding of the text is trusted and not stated |
 | `charge` of `tree.rs` | `ChargeRefines`: on every context that the statement speaks of it returns, and a charge function of the specification gives its success or error, and the context after it in both cases | `char_count`, `char_offset`, `compare_keys`, `copy_items`, `copy_keys`, `equal_walk` | It only calls `Context::charge`, whose own code has no panicking path; that the clock and the probe of the caller return is assumed. See the remarks on the clock and on the payloads below |
@@ -1706,6 +1731,15 @@ take for granted that the allocation succeeds.
 
 `MapKeyImplements` is `MapKeyCompares` together with `MapKeyCopies`; a statement
 takes only the one that its function needs.
+
+The extraction also starts from the equality that Rust derives for `CauseFrame` in
+`src/error.rs`, which is not a function that the target proves: the target lists
+it under `derived`, and no statement mentions it. The generated code declares a
+function without a body only where an extracted function calls it, and of the
+others only `equal_walk` calls `PartialEq::eq` of `String`, by `a != b`. The
+equality of `CauseFrame` calls it too, so the declaration that the statements name
+stays when an edit of the source removes this comparison: the statements still
+compile, and the gate can judge the edit.
 
 Two types are left without content. `Observer`, the clock and the cancellation
 probe that a `Context` holds, enters only as a field of `Context`, and no

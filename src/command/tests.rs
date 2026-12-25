@@ -442,7 +442,7 @@ fn the_metadata_matches_the_dispatch_table() {
             );
         }
     }
-    for name in ["assume", "fn", "assumptions", "call"] {
+    for name in ["assume", "fn", "assumptions", "call", "series-coeff"] {
         assert!(CONTRACT.contains(&format!("`{name}`")), "{name}");
         assert!(operation(name).is_none(), "{name}");
     }
@@ -1868,16 +1868,25 @@ fn library_literals() -> Vec<String> {
 }
 
 /// The functions of the library that read a text by the grammar.
-const READERS: [&str; 10] = [
+const READERS: [&str; 19] = [
     "parse",
     "parse_binding",
+    "parse_call",
     "parse_condition",
     "parse_field_element",
     "parse_literal",
     "parse_number_field",
+    "parse_program",
     "parse_real_set",
     "parse_scope",
+    "parse_user_function",
+    "parse_with_calls",
+    "read_call_tree",
+    "read_condition_tree",
+    "read_program_tree",
     "read_tree",
+    "read_tree_with_calls",
+    "read_user_function_tree",
     "build_from_syntax_tree",
 ];
 
@@ -1958,7 +1967,18 @@ fn operands_are_read_in_one_place() {
     for reader in READERS {
         let read_there = !matches!(
             reader,
-            "parse_binding" | "parse_field_element" | "parse_literal"
+            "parse_binding"
+                | "parse_call"
+                | "parse_field_element"
+                | "parse_literal"
+                | "parse_program"
+                | "parse_user_function"
+                | "parse_with_calls"
+                | "read_call_tree"
+                | "read_condition_tree"
+                | "read_program_tree"
+                | "read_tree_with_calls"
+                | "read_user_function_tree"
         );
         assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
     }
@@ -2892,7 +2912,7 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"numerical"));
     assert!(listed_roots.contains(&"value"));
     assert!(listed_roots.contains(&"Guarantee"));
-    assert_eq!(listed_roots.len(), 41);
+    assert_eq!(listed_roots.len(), 42);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list

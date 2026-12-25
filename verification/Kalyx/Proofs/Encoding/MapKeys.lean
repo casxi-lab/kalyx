@@ -24,11 +24,12 @@ open Kalyx.Proofs.Encoding.RoundTrip
 open Kalyx.Proofs.Encoding.KeyOrder
 open Kalyx.Proofs.Encoding.CompositeRoundTrip
 
-private theorem decode_map_entry_invalid (M : Reval) (L : Limits) (n : Nat) (entry : List Byte)
-    (hn : n + 2 <= L.maxNodes) (hb : 8 <= L.maxStorageBytes) (hd : 1 <= L.maxDepth)
+private theorem decode_map_entry_invalid (M : Reval) (T : CommandTable) (L : Limits) (n : Nat)
+    (entry : List Byte) (hn : n + 2 <= L.maxNodes) (hb : 8 <= L.maxStorageBytes)
+    (hd : 1 <= L.maxDepth)
     (hl : (version :: 0x48 :: encodeNat (n + 1) ++ entry).length <= L.maxInputBytes)
     (hk : forall W, decodeMapKey W entry = .error .invalid) :
-    DataValue.decode M L (version :: 0x48 :: encodeNat (n + 1) ++ entry) = .error .invalid := by
+    DataValue.decode M T L (version :: 0x48 :: encodeNat (n + 1) ++ entry) = .error .invalid := by
   have hp := decodeAt_parts M (wireLimits L) (L.maxDepth - 1)
     (Storage.mk L.maxNodes L.maxStorageBytes) (tag := 0x48) rfl (List.replicate (n + 1) []) entry
   have hc : charge containerOverhead (Storage.mk L.maxNodes L.maxStorageBytes) =
@@ -40,24 +41,24 @@ private theorem decode_map_entry_invalid (M : Reval) (L : Limits) (n : Nat) (ent
   simp only [encodeParts, List.length_replicate, List.flatten_replicate_nil, List.append_nil,
     List.nil_append, List.cons_append, Nat.sub_add_cancel hd, hc, ok_bind, hs] at hp
   simp only [List.cons_append, List.length_cons] at hl ⊢
-  rw [decode_cons M L rfl, need_pos hl, ok_bind, DataValue.decodeBody, hp]
+  rw [decode_cons M T L rfl, need_pos hl, ok_bind, DataValue.decodeBody, hp]
   simp only [readParts, readEntries, hk]
   rfl
 
 /-- An unknown tag of a key, and a truth key that is neither `0x00` nor `0x01`, in front of
 the first entry of a map. -/
-public theorem decode_map_key_invalid (M : Reval) (L : Limits) (n : Nat) (b : Byte)
-    (rest : List Byte) :
+public theorem decode_map_key_invalid (M : Reval) (T : CommandTable) (L : Limits) (n : Nat)
+    (b : Byte) (rest : List Byte) :
     let input (entry : List Byte) := version :: 0x48 :: encodeNat (n + 1) ++ entry
     n + 2 <= L.maxNodes -> 8 <= L.maxStorageBytes -> 1 <= L.maxDepth ->
     (0x02 < b -> (input (b :: rest)).length <= L.maxInputBytes ->
-      DataValue.decode M L (input (b :: rest)) = .error .invalid) /\
+      DataValue.decode M T L (input (b :: rest)) = .error .invalid) /\
     (0x01 < b -> (input (0x00 :: b :: rest)).length <= L.maxInputBytes ->
-      DataValue.decode M L (input (0x00 :: b :: rest)) = .error .invalid) := by
+      DataValue.decode M T L (input (0x00 :: b :: rest)) = .error .invalid) := by
   intro input hn hb hd
-  exact ⟨fun h hl => decode_map_entry_invalid M L n _ hn hb hd hl fun W =>
+  exact ⟨fun h hl => decode_map_entry_invalid M T L n _ hn hb hd hl fun W =>
       decodeMapKey_tag_invalid W b rest h,
-    fun h hl => decode_map_entry_invalid M L n _ hn hb hd hl fun W =>
+    fun h hl => decode_map_entry_invalid M T L n _ hn hb hd hl fun W =>
       decodeMapKey_bool_invalid W b rest h⟩
 
 end Kalyx.Proofs.Encoding.MapKeys

@@ -16,10 +16,9 @@ trait-object observer boundary (`Box<dyn Clock>`, `Box<dyn CancelProbe>`).
 The frame-table half (`context-budget-frames`) is layered separately in
 `Kalyx.Spec.Context.Frames`.
 
-Frozen function split across the 48 entries of `src/context.rs`:
+Split of the 47 functions of `src/context.rs`:
 
-* `context-budget-core` (33 entries: 31 accounting-core functions plus
-  `Context::fmt` and `clone_guard::not_clone` for target disposition):
+* `context-budget-core` (31 functions):
   `overrun_bound`, `Reserved::cost`, `Context::with_deadline`,
   `Context::with_timeout`, `Context::limits`, `Context::work_used`,
   `Context::output_used`, `Context::retained`, `Context::charge`,
@@ -29,15 +28,15 @@ Frozen function split across the 48 entries of `src/context.rs`:
   `Context::check_at`, `Context::check_bound_at`, `Context::check_width_at`,
   `Context::check_parameter`, `Context::check_storage`,
   `Context::check_storage_at`, `Context::admit`, `Context::reserve`,
-  `Context::release`, `lower`, `fit`, `retained_exceeded`, `field_exceeded`,
-  `Context::fmt`, `clone_guard::not_clone`.
-* `context-budget-frames` (15 entries, specified in `Kalyx.Spec.Context.Frames`):
+  `Context::release`, `lower`, `fit`, `retained_exceeded`, `field_exceeded`.
+* `context-budget-frames` (15 functions, specified in `Kalyx.Spec.Context.Frames`):
   13 frame-table functions (`Context::open_frames`, `Context::frame_cost`,
   `Context::enter_frame`, `Context::push_frame`, `Context::set_frame_cost`,
   `Context::write_frame_cost`, `Context::leave_frame`,
   `Context::truncate_frames`, `Context::mark`, `Context::restore`,
   `Context::frame_count`, `without_frames`, `opened_since`) plus 2 observer
   constructors (`Context::new`, `Context::with_observers`).
+* `Context::fmt` is in neither half; its proof is deferred to release 0.4.
 
 Frozen mutant split across the 31 carried context mutants (each half <= 30):
 
@@ -54,11 +53,15 @@ Frozen mutant split across the 31 carried context mutants (each half <= 30):
   - request error kinds (1): `error-kind-iteration-limit`.
 * `context-budget-frames` (13 mutants, listed in `Kalyx.Spec.Context.Frames`).
 
-## Contract notes on CTX-R06 and CTX-R09
+The registered target adds mutants of its own to the 18 of its half.
 
-* CTX-R05 (nested calculation commands) and the generic part of CTX-R06
-  (user-function frames) are unified into the generic frame accounting in
-  `Kalyx.Spec.Context.Frames`, bounded by `max_frames` with no hidden caps.
+## Contract notes on CTX-R05, CTX-R06 and CTX-R09
+
+* The generic part of CTX-R06 (user-function frames) is the generic frame
+  accounting in `Kalyx.Spec.Context.Frames`, bounded by `max_frames` with no
+  hidden caps. CTX-R05 (nested calculation commands) is not carried over:
+  entering a nested operation opens no frame and does not count against
+  `max_frames`. The frames that the nested steps open themselves count.
 * CTX-R09 (iteration caps are result states) belongs to the errors and
   numerical contracts; this specification records that request context
   failures have only the three request kinds (`cancelled`,
@@ -264,8 +267,11 @@ inductive Fit where
 
 /-! ## Core state and accounting operations -/
 
-/-- Abstract state of the accounting core (`context-budget-core`), carrying
-all non-frame-table fields of `Context`. -/
+/-- Abstract state of the accounting core (`context-budget-core`): the limits,
+the work and the output charged, whether a deadline is set, whether an expiry
+was observed, the polling credit and the two retained totals. The value of the
+deadline, the frame table, the number of the frames entered and the observer
+are not part of it. -/
 structure CoreState where
   limits : Limits
   work : Nat
@@ -562,8 +568,9 @@ structure ChargeLaws {C R F : Type} (abs : C -> CoreState) (frame : C -> F)
   budget at least the work after it, preserving the context under that budget. -/
   budget : forall c amount r c' w, w <= counterMax -> step c amount r c' -> reports r none ->
     (abs c').work <= w -> step (setBudget c w) amount r (setBudget c' w)
-  /-- Changing the work budget changes only `limits.maxWork` in the abstraction. -/
-  abs_setBudget : forall c w, abs (setBudget c w) = (abs c).withBudget w
+  /-- Changing the work budget to one that fits in a `u64` changes only
+  `limits.maxWork` in the abstraction. -/
+  abs_setBudget : forall c w, w <= counterMax -> abs (setBudget c w) = (abs c).withBudget w
 
 /-- Observations read by a sequential execution of `amounts` starting from `c`,
 given the deterministic partial step function `exec : C -> Nat -> Option (Prod R C)`

@@ -8,13 +8,17 @@
 //! after a `/` its reciprocal, each a node of its own right after the nodes of
 //! the operand, so the builder applies them, as a left-associative reading
 //! does, before it builds the next operand. Parentheses add no node; they
-//! widen the range of the operand that they enclose.
+//! widen the range of the operand that they enclose. The [`program`] module has
+//! the tree of user functions, programs and calls, whose expressions are nodes
+//! of one such vector.
 
 use crate::assumptions::Property;
 use crate::number::Rational;
 use crate::term::Relation;
 use crate::value::MapKey;
 use crate::{Error, FaultKind, Result, Span};
+
+pub(crate) mod program;
 
 /// A byte range of the source, from `start` up to, but not including, `end`.
 /// Every range of the parser has `start <= end`.
@@ -82,7 +86,7 @@ pub(crate) struct SyntaxBindingNode {
 }
 
 /// A literal that is no term: a truth value, a string or a collection, which
-/// only `literal_input` has.
+/// `literal_input` and the values of programs have.
 #[derive(Debug)]
 pub(crate) enum SyntaxLiteral {
     /// `true` or `false` in value position.
@@ -145,6 +149,12 @@ pub(crate) enum SyntaxShape {
     /// A call of a registered function, with the range of its head name and
     /// the indices of its argument nodes in order.
     Call {
+        head: SyntaxRange,
+        arguments: Vec<usize>,
+    },
+    /// A call of a user function, which the table of the input names, with the
+    /// range of its head name and the indices of its argument nodes in order.
+    UserCall {
         head: SyntaxRange,
         arguments: Vec<usize>,
     },
@@ -231,14 +241,18 @@ pub(super) struct SyntaxBindingTree {
     pub(super) tree: SyntaxTree,
 }
 
-/// One parsed fact `name: property` of an assumption scope.
+/// One property of a symbol in an assumption scope. A fact that joins several
+/// with `&`, as `name: property & !property`, gives one of these for each.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SyntaxFact {
     /// The range of the symbol name.
     pub(super) name: SyntaxRange,
     /// The validated mathematical property.
     pub(super) property: Property,
-    /// The range of the whole fact `name: property`.
+    /// Whether the property holds, which it does not after a `!`.
+    pub(super) holds: bool,
+    /// The range from the start of the symbol name to the end of the property,
+    /// with the earlier properties of the same fact between them.
     pub(super) range: SyntaxRange,
 }
 

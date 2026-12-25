@@ -294,8 +294,146 @@ fn format_scope_covers_all_fourteen_masks_and_output_charging() {
     let non_real = Assumptions::new()
         .with("x", Property::Real, false, &mut c)
         .unwrap();
-    let err = non_real.format_scope(&mut ctx()).unwrap_err();
+    assert_eq!(non_real.format_scope(&mut ctx()).unwrap(), "x: !real");
+}
+
+/// The scope of `x` with each `(property, holds)` of `literals` in order.
+fn scope_of_x(literals: &[(Property, bool)]) -> Result<Assumptions> {
+    let c = &mut ctx();
+    let mut scope = Assumptions::new();
+    for &(property, holds) in literals {
+        scope = scope.with("x", property, holds, c)?;
+    }
+    Ok(scope)
+}
+
+/// The text of the scope of `x` with `literals`, as one fact for each with
+/// `", "` between them, or as one fact that joins them with `&`.
+fn text_of_x(literals: &[(Property, bool)], joined: bool) -> String {
+    let literals: Vec<String> = literals
+        .iter()
+        .map(|&(property, holds)| format!("{}{property}", if holds { "" } else { "!" }))
+        .collect();
+    format!("x: {}", literals.join(if joined { "&" } else { ", x: " }))
+}
+
+// The 12 masks with a negated property have a fixed text too: the positive
+// property first, then the negated ones in the order of `Property::ALL`, one
+// fact each. The text costs its bytes, and reads back.
+#[test]
+fn format_scope_writes_the_twelve_masks_with_a_negated_property() {
+    for (mask, expected) in [
+        (8, "x: positive, x: !integer"),
+        (16, "x: negative, x: !integer"),
+        (24, "x: real, x: !integer"),
+        (32, "x: !real"),
+        (33, "x: !positive, x: !negative"),
+        (40, "x: !integer, x: !negative"),
+        (42, "x: !nonpositive"),
+        (43, "x: !negative"),
+        (48, "x: !integer, x: !positive"),
+        (52, "x: !nonnegative"),
+        (53, "x: !positive"),
+        (56, "x: !integer"),
+    ] {
+        let scope = scope_of_x(Assumptions::mask_basis(mask).unwrap()).unwrap();
+        assert_eq!(scope.symbol_mask("x"), mask);
+        let c = &mut ctx();
+        let text = scope.format_scope(c).unwrap();
+        assert_eq!(text, expected, "mask {mask}");
+        assert_eq!(c.output_used(), text.len() as u64, "mask {mask}");
+        let limits = Limits::new().with_max_output_bytes(text.len() as u64 - 1);
+        let short = &mut Context::new(limits, CancelFlag::new());
+        let err = scope.format_scope(short).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "mask {mask}");
+        assert_eq!(crate::syntax::parse_scope(&text, c).unwrap(), scope);
+    }
+    // A mask that no scope holds breaks an invariant.
+    let broken = Assumptions {
+        masks: BTreeMap::from([(String::from("x"), 9)]),
+    };
+    let err = broken.format_scope(&mut ctx()).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Internal));
+}
+
+// The names come in byte order and the properties of a name as its mask has
+// them, whatever the order and the signs of the input.
+#[test]
+fn format_scope_orders_names_and_signs() {
+    let c = &mut ctx();
+    let scope = crate::syntax::parse_scope("b: !real, a: positive&!integer", c).unwrap();
+    let text = scope.format_scope(c).unwrap();
+    assert_eq!(text, "a: positive, a: !integer, b: !real");
+    assert_eq!(crate::syntax::parse_scope(&text, c).unwrap(), scope);
+}
+
+// Repeated properties, properties that others imply, and negations of the
+// properties that have a name for their negation.
+#[test]
+fn signed_properties_narrow_the_mask_of_a_symbol() {
+    for (source, mask) in [
+        ("x: real&real", 31),
+        ("x: !real&!real", 32),
+        ("x: !real, x: complex", 32),
+        ("x: integer&positive&!zero", 2),
+        ("x: !zero", 62),
+        ("x: !nonzero", 1),
+    ] {
+        let scope = crate::syntax::parse_scope(source, &mut ctx()).unwrap();
+        assert_eq!(scope.symbol_mask("x"), mask, "{source}");
+        assert_eq!(scope.len(), 1, "{source}");
+    }
+}
+
+// Every ordered pair of the 18 signed properties, joined with `&` and as two
+// facts: 225 pairs give the intersection of their masks, and 99 contradict
+// each other, at the property that leaves nothing.
+#[test]
+fn every_pair_of_signed_properties_reads_as_its_intersection() {
+    let signed: Vec<(Property, bool)> = [true, false]
+        .into_iter()
+        .flat_map(|holds| Property::ALL.map(|property| (property, holds)))
+        .collect();
+    let mask = |(property, holds): (Property, bool)| {
+        if holds {
+            property.mask()
+        } else {
+            ALL_CLASSES ^ property.mask()
+        }
+    };
+    let (mut legal, mut contradictory) = (0, 0);
+    for first in &signed {
+        for second in &signed {
+            let pair = [*first, *second];
+            let common = mask(*first) & mask(*second);
+            let joined = text_of_x(&pair, true);
+            let apart = text_of_x(&pair, false);
+            let c = &mut ctx();
+            let results = [&joined, &apart].map(|text| crate::syntax::parse_scope(text, c));
+            if common != 0 {
+                legal += 1;
+                for result in results {
+                    assert_eq!(result.unwrap().symbol_mask("x"), common, "{joined}");
+                }
+                continue;
+            }
+            contradictory += 1;
+            // The first property leaves nothing by itself in `!complex` alone.
+            let one = text_of_x(&pair[..1], true).len();
+            let spans = if mask(*first) == 0 {
+                [Span::new(0, one), Span::new(0, one)]
+            } else {
+                [Span::new(0, joined.len()), Span::new(one + 2, apart.len())]
+            };
+            for (result, span) in results.into_iter().zip(spans) {
+                let err = result.unwrap_err();
+                let kind = ErrorKind::Fault(FaultKind::ContradictoryAssumptions);
+                assert_eq!(err.kind(), kind, "{joined}");
+                assert_eq!(err.span(), span, "{joined}");
+            }
+        }
+    }
+    assert_eq!((legal, contradictory), (225, 99));
 }
 
 #[test]
@@ -391,10 +529,11 @@ fn mask_basis_covers_every_constructible_six_class_mask_exactly() {
             }
             assert_eq!(reconstructed, mask, "mask mismatch for {mask}");
             assert_eq!(scope.symbol_mask("x"), mask);
-            if basis.iter().all(|&(_, holds)| holds) {
-                let formatted = scope.format_scope(&mut c).unwrap();
-                let parsed = crate::syntax::parse_scope(&formatted, &mut c).unwrap();
-                assert_eq!(parsed.symbol_mask("x"), mask);
+            let formatted = scope.format_scope(&mut c).unwrap();
+            assert_eq!(formatted, text_of_x(basis, false));
+            for text in [formatted, text_of_x(basis, true)] {
+                let parsed = crate::syntax::parse_scope(&text, &mut c).unwrap();
+                assert_eq!(parsed.symbol_mask("x"), mask, "{text}");
             }
         } else {
             assert!(

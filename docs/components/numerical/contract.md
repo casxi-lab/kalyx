@@ -9,9 +9,13 @@ component: the provable-subset numerical kernel (`src/numerical.rs`,
 types, and single precision-escalation driver (`src/numerical/framework.rs`,
 `src/numerical/result.rs`, and `src/numerical/driver.rs`). The
 [architecture](../../architecture.md#later-foundations) places the numerical
-kernel in release 0.3 at tier A2 for inclusion (with a planned tier A3 upgrade
-for the series summer and the series kernels) and the evaluation framework at
-tier A1, the
+kernel in release 0.3 at tier A2 for inclusion and the evaluation framework at
+tier A1. Only the series summer and the series kernels `exp`, `log`, `atan` and
+`pi` are at tier A3 (implementation proved), under
+[two formal targets](#refinement-of-the-series-summer-and-the-series-kernels).
+The proofs about these kernels assume the behaviour of the 40 functions that the
+extraction cuts; it is stated as
+[hypotheses](#hypotheses-about-the-cut-functions) and is not proved. The
 [context contract](../context/contract.md) states limits, storage accounting,
 and charging, the [errors contract](../errors/contract.md) states `Settled`,
 `MathState`, `Cap`, `Halt`, and `Run`, and the
@@ -144,8 +148,9 @@ storage via `Context::check_storage` at `LimitScope::Value`:
 | `round(q, bits, mode)` | `1` unit (sufficient for `q = 0`); for `q != 0`, plus `floor_log2(|q|)` plus `shifted_bits + 1` units plus `1` unit on completion. |
 | `round_rational(q, bits, mode)` | `1` unit + `canonical(q)` + `round` + `compare` (`1` unit). |
 | `storage_cost` (`RoundedReal` / `RealBall` / `ComplexBall`) | `1` unit for `precision_bits` plus `1` unit per rational endpoint validated (`1`, `2`, or `4` endpoints). |
-| `RealBall` / `ComplexBall` interval arithmetic | Operand `storage_cost`, underlying `Rational` charges (`1` for add/subtract/compare, `W(x) * W(y)` for multiply/divide), and outward rounding via `from_bounds`. Binary powering `pow` charges `1` unit per exponent bit plus the step multiplications and squarings. |
+| `RealBall` / `ComplexBall` interval arithmetic | Operand `storage_cost`, underlying `Rational` charges (`1` for add/subtract/compare, `W(x) * W(y)` for multiply/divide), and outward rounding via `from_bounds`. Before the least and the greatest of several numbers are taken (the endpoint products of a multiplication or a squaring, the magnitudes in `abs`, the endpoints in `hull`), each of these numbers is validated for `1` unit. Binary powering `pow` charges `1` unit per exponent bit plus the step multiplications and squarings. |
 | `small(tail, bits)` (series stop rule) | `power_two(-(bits) - 4)` (`bits + 5` units) + `compare` (`1` unit) = `bits + 6` units per series step. |
+| Series step (`sum_series`) | `term` + `tail` + `small`; then, only if `small` does not stop the series, `accumulate` + `advance`. The step that stops charges neither of these two, and its term is not added to the sum. The next four rows give the charge of each part. |
 | `ExpSeries` step | `term`: `1` unit + `RealBall::multiply` + `step_plus_one` + `divide_positive`; `tail`: `Rational::multiply` by `2`; `accumulate`: `RealBall::add`; `advance`: `0`; plus `small` (`bits + 6`). |
 | `LogSeries` step | `term`: `step_odd` + `divide_positive`; `tail`: `Rational::multiply` by `3`; `accumulate`: `RealBall::add`; `advance`: `RealBall::multiply`; plus `small` (`bits + 6`). |
 | `AtanSeries` step | `term`: `step_odd` + `divide_positive`; `tail`: `Rational::multiply` by `2`; `accumulate`: `RealBall::add` or `RealBall::subtract`; `advance`: `RealBall::multiply`; plus `small` (`bits + 6`). |
@@ -503,7 +508,7 @@ releases without ambiguity:
 
 | Earlier open item | Target release | Disposition |
 | --- | --- | --- |
-| Nine uncovered obligations `(1)`-`(9)` | `0.3` / `0.5` / `0.6` | `(1)` `round_rational`/comparison rounding and `DyadicAt`, `(2)` `exp`/`log`/`atan` series and alternating preconditions, `(3)` `sin`/`cos` `2*pi` reduction, `[-1, 1]` clamping, and `tan` undecidedness, `(4)` complex reciprocal and complex branch enclosures, `(5)` two-component complex assessment and `correct_rounding`, and `(8)` elementary-kernel charging and bit clamping belong to release **0.3** (A2 inclusion specification, `series-summer` and `series-kernels` A3 refinement, and A1 evaluation tests). `(6)` `no_bracket` and root brackets belong to release **0.6** (`iterations`/`working_bits` echo is tested at tier A1 in 0.3). `(7)` binary-splitting budgets, `(8)` hypergeometric charging instantiations, and `(9)` hypergeometric/dispatch/shortcut clauses belong to release **0.5**. |
+| Nine uncovered obligations `(1)`-`(9)` | `0.3` / `0.5` / `0.6` | `(1)` `round_rational`/comparison rounding and `DyadicAt`, `(2)` `exp`/`log`/`atan` series and alternating preconditions, `(3)` `sin`/`cos` `2*pi` reduction, `[-1, 1]` clamping, and `tan` undecidedness, `(4)` complex reciprocal and complex branch enclosures, `(5)` two-component complex assessment and `correct_rounding`, and `(8)` elementary-kernel charging and bit clamping belong to release **0.3** (A2 inclusion specification, `series-summer` and `series-kernels` A3 refinement, and A1 evaluation tests). The A3 refinement is done: its statements are proved, those about the kernels under the [hypotheses about the cut functions](#hypotheses-about-the-cut-functions). `(6)` `no_bracket` and root brackets belong to release **0.6** (`iterations`/`working_bits` echo is tested at tier A1 in 0.3). `(7)` binary-splitting budgets, `(8)` hypergeometric charging instantiations, and `(9)` hypergeometric/dispatch/shortcut clauses belong to release **0.5**. |
 | Hypergeometric witness starting point (`N = 0`) and over-strong starting-point quantification | `0.5` | Deferred to the next specification revision when hypergeometric evaluation is ported; release 0.3 does not introduce hypergeometric specification modules. |
 | Hypergeometric evaluator model charging and final outward rounding | `0.5` | Modeled together with zero deviations when the hypergeometric evaluator is ported in release 0.5. |
 | Three framework-level mutants (`insufficient-precision-as-error`, `negative-tolerance-accepted`, `guard-sequence-not-increasing`) | `0.3` (tier A1) | Explicitly removed from the `series-summation` A3 mutant list (they belong to assessment, `Precision::with_tolerances`, and the guard-bit loop) and covered by three explicit tier A1 negative tests in the release 0.3 evaluation framework; re-attached to a proof target only if the framework is ever upgraded to tier A3. |
@@ -518,44 +523,234 @@ operand roles only and are never stored in `Settings` or `Context`; `Settings`
 remains an empty `#[non_exhaustive]` record whose non-default values fail with
 `FaultKind::Unsupported`.
 
-- **`precision` (arities 2, 4, 6, 7).** `input` holds `bits` (positive `u32`);
-  required role `rounding` holds `nearest`, `down`, `up`, `zero`, or `away`;
-  optional paired roles `abs_tolerance` and `rel_tolerance` (closed rational
-  expressions), optional paired roles `initial_guard_bits` and `max_guard_bits`
-  (`u32`), and optional `max_iterations` (`usize`) must appear in nested
-  prefixes matching arities 2, 4, 6, or 7. Any other combination of optional
-  roles fails with `FaultKind::Syntax`. Invalid `bits == 0`, negative or
-  both-zero tolerances, or `initial_guard_bits > max_guard_bits` fail with
-  `FaultKind::OutsideDomain`. Returns `Answer::Precision`.
-- **`ball` (arities 3, 5).** `input` holds `bits` (positive `u32`); required
-  roles `real_lower` and `real_upper` hold closed rational expressions;
-  optional paired roles `imag_lower` and `imag_upper` hold closed rational
-  expressions. Providing only one imaginary bound fails with
-  `FaultKind::Syntax`. Reversed real or imaginary endpoints (`lower > upper`)
-  propagate `FaultKind::InvalidInterval` from `RealBall::from_bounds`. Arity 3
-  returns `Answer::RealBall` and arity 5 returns `Answer::ComplexBall`, each
-  carrying `Guarantee::Certified`, `working_bits == bits`, and
-  `NumericMethod::Ball`.
-- **`round` (arity 3).** `input` holds a closed rational expression; required
-  role `bits` holds a positive `u32`; required role `rounding` holds a
-  `Rounding` keyword. Returns `Answer::RoundedReal` via `round_rational`.
+The operations share these rules for the texts of their operands. The error of
+a text is at its own operand: the operand 0 for `input`, and for a role the
+position of its entry in the operand table, counted from 1. A span counts from
+the start of that operand.
+
+- **A count** is the text of `bits`, `initial_guard_bits` and `max_guard_bits`,
+  each a `u32`, and of `max_iterations`, a `usize`. It consists of decimal
+  digits, with or without leading zeros, and has no sign. Any other text, and a
+  number beyond the type, fails with `FaultKind::Syntax`. The count 0 is read;
+  only `bits` may not be 0, which the operation checks later.
+- **A rounding** is `nearest`, `down`, `up`, `zero`, or `away`, in lower case.
+  Any other text fails with `FaultKind::Syntax`.
+- **Whitespace.** ASCII whitespace around a count or a rounding is ignored. The
+  span of the error is the text without it, or the empty span at the end of the
+  text when nothing is left.
+- **A rational** is an expression, read with the start symbol `input`, whose
+  term is a number once the names that the session binds are replaced, as
+  [bound names in operands](../session/contract.md#bound-names-in-operands)
+  states. The tolerances, the end points and the `input` of `round` are
+  rationals, and so are, in the operands of `approx`, the numbers after `abs:`
+  and `rel:` and the end points of a ball.
+  - An error of the parser, such as `FaultKind::Syntax` or
+    `FaultKind::DivisionByZero`, keeps its kind and its span. An empty text
+    fails with `FaultKind::Syntax` and the empty span at its end.
+  - An error of the replacement has no span. A name bound to a value that is
+    not an expression fails with `FaultKind::Unsupported`.
+  - A term that is not a number fails with `FaultKind::UnknownSymbol`, without
+    a span: one that holds a symbol, and also a closed one that does not reduce
+    to a number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
+
+Each operation reads its operands in the order that its entry gives, whatever
+the order of the table, and the first error ends the request:
+
+- **`precision` (arities 2, 4, 6, 7).** `input` holds the count `bits`;
+  required role `rounding` holds a rounding; optional paired roles
+  `abs_tolerance` and `rel_tolerance` (rationals), optional paired roles
+  `initial_guard_bits` and `max_guard_bits` (counts), and optional
+  `max_iterations` (a count) must appear in nested prefixes matching arities 2,
+  4, 6, or 7. Returns `Answer::Precision`.
+  - **Order.** `bits`, the set of the optional roles, and then the roles in the
+    order above. Any other combination of optional roles fails with
+    `FaultKind::Syntax`, without a location and without a span.
+  - **Checks.** They follow the reading of every operand. Their errors are at
+    the operand 0, not at the operand of a role, and have no span. First,
+    `bits == 0` fails with `FaultKind::OutsideDomain`, and `bits` above
+    `max_integer_bits` with `ResourceLimit`. The value is then built with the
+    default tolerances, also when the roles give others, so a large `bits` can
+    fail here with `ResourceLimit` for `max_work` or `max_storage_bytes`.
+    Second, a negative tolerance or two zero tolerances fail with
+    `FaultKind::OutsideDomain`. Third,
+    `initial_guard_bits > max_guard_bits` fails with
+    `FaultKind::OutsideDomain`. Fourth, `bits + max_guard_bits` above
+    `max_integer_bits` fails with `ResourceLimit`. Whatever the limit, the sum
+    is at most $2^{32} - 1$, one of the fixed bounds after
+    [Table 1](../command/contract.md#table-1-outcomes-and-the-terminal-states-of-a-job).
+    Every count is allowed for `max_iterations`.
+  - **Defaults.** Without their roles, both tolerances are $2^{1 - b}$ for $b$
+    bits, the initial and the maximum guard bits are 16 and 256, or fewer when
+    the bound on `bits + max_guard_bits` leaves less, and `max_iterations` is
+    4096.
+- **`ball` (arities 3, 5).** `input` holds the count `bits`; required roles
+  `real_lower` and `real_upper` and optional paired roles `imag_lower` and
+  `imag_upper` hold rationals. Arity 3 returns `Answer::RealBall` and arity 5
+  returns `Answer::ComplexBall`, each carrying `Guarantee::Certified`,
+  `working_bits == bits`, and `NumericMethod::Ball`.
+  - **Order.** `bits`, the set of the optional roles, and then the end points in
+    the order above. Providing only one imaginary bound fails with
+    `FaultKind::Syntax`, without a location and without a span.
+  - **Checks.** They follow the reading of every operand. Their errors are at
+    the operand 0 and have no span: first those of `bits`, as in `precision`,
+    then those of the real end points, then those of the imaginary ones.
+    The end points of a pair are compared first, which fails with
+    `ResourceLimit` when it needs their cross products and the
+    [bound](../numbers/contract.md#checks-and-charges) on the bits of these
+    exceeds `max_integer_bits`. Then reversed end points (`lower > upper`)
+    propagate `FaultKind::InvalidInterval` from `RealBall::from_bounds`, and
+    last, end points fail with `ResourceLimit` when a bound on the bits of a
+    number in their rounding to `bits` exceeds `max_integer_bits`.
+- **`round` (arity 3).** `input` holds a rational; required role `bits` holds a
+  count; required role `rounding` holds a rounding. Returns
+  `Answer::RoundedReal` via `round_rational`.
+  - **Order.** `input`, `bits`, `rounding`.
+  - **Checks.** They follow the reading of every operand. Their errors, those of
+    `bits` too, are at the operand 0 and have no span: first those of `bits`, as
+    in `precision`; then `ResourceLimit` when a bound on the bits of a number
+    in the rounding exceeds `max_integer_bits`; and last `ResourceLimit` when
+    the comparison of the rounded value with `input`, which gives `relation`,
+    needs their cross products and the
+    [bound](../numbers/contract.md#checks-and-charges) on the bits of these
+    exceeds `max_integer_bits`.
 - **`approx` (arity >= 3).** `input` holds a function-value expression;
-  required role `precision` holds either a positive `u32` bit count (defaulting
-  to `Rounding::NearestEven`) or the full `precision` display grammar
+  required role `precision` holds a count of bits or the full `precision`
+  display grammar
   (`bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>`);
   required role `scope` holds `-` (empty scope) or `scope_input`; repeatable
   role `binding` (0 or more) holds `NAME = EXPR`, a real ball literal
   `NAME = [lo, hi]`, or a complex ball literal
-  `NAME = ([re_lo, re_hi], [im_lo, im_hi])`. Malformed, reserved, or duplicate
-  bindings fail with `FaultKind::InvalidBinding`; reversed ball literal
-  endpoints fail with `FaultKind::InvalidInterval`; assumption or domain
-  violations fail with `FaultKind::OutsideDomain`. Evaluation routes through
+  `NAME = ([re_lo, re_hi], [im_lo, im_hi])`. Evaluation routes through
   `crate::numerical::approximate` (single `escalate_precision` driver) and
   dispatches registered functions through `dispatch_registered` (registry
   kernel slot). Converged results return `Answer::RealBall` (when the enclosure
   is real with zero point imaginary part) or `Answer::ComplexBall`, carrying
   `Guarantee::Certified` and echoed `NumericMethod::Evaluation`; non-converged
   outcomes settle to `Settled::State`.
+  - **Order.** The syntax of `input`, `precision`, `scope`, every `binding`, and
+    then the value of `input` and its evaluation. So a syntax error of `input`,
+    an empty one included, comes before the errors of the roles, and an error of
+    its value, such as a division by zero, after them, as
+    [the order of reading](../command/contract.md#the-order-of-reading) states.
+    Both are at the operand 0. An error of the parser or of building the
+    function value has its span, and an error of the replacement of a name that
+    the session binds has none.
+  - **Errors.** The sections below state those of the roles and those of the
+    evaluation.
+
+### The precision and the scope of `approx`
+
+The role `precision` holds a count or a display text. A text that starts with
+`bits:`, with or without ASCII whitespace before it, is read as a display text,
+and any other text as a count. Every error is at the operand of the role.
+
+- **A count** gives the value that `precision` gives for these bits and
+  `nearest` without optional roles.
+- **A display text** has the six parts of the [display](#display) of a
+  precision, all of them, in that order and separated by `;`. It may differ
+  from the display in three points. The four integers may have a leading `+` and
+  leading zeros. Any Unicode whitespace is free beside `;` and `..`, after a
+  colon and at the end of the text, but none may stand before a colon. The
+  numbers of `abs` and `rel` are any rationals.
+- **Errors of the form.** A text that is neither, such as one with a missing
+  part, a wrong integer or a wrong rounding, fails with `FaultKind::Syntax`. The
+  span is the whole text without the ASCII whitespace around it, or the empty
+  span at the end of the text when nothing is left.
+- **Errors of `abs` and `rel`.** The two numbers are read once the form is
+  right, `abs` first, and have the errors of a rational. A missing number has
+  the empty span right after its colon.
+- **Checks.** Those of `precision` follow, in the same order, with the same
+  kinds and without a span, but at the operand of this role. So a `precision` of
+  `0` fails before `scope` is read.
+
+The role `scope` holds `-`, with or without ASCII whitespace around it, for the
+empty scope, and any other text is read with `scope_input`. An
+[error of the parser](../syntax/contract.md#errors) is at the operand of the
+role and has its span: `FaultKind::Syntax` for a text outside the grammar and
+for an unknown property, `FaultKind::Unsupported` for a reserved name, and
+`FaultKind::ContradictoryAssumptions` for facts that contradict each other. An
+empty text is not the empty scope: it fails with `FaultKind::Syntax` and the
+empty span at its end.
+
+### The bindings of `approx`
+
+The entries of the role `binding` are read in the order of the table, each to
+its end before the next one, and every error of the reading is at the operand of
+its entry. The first `=` of the text separates the name from the right side. A
+text of the wrong form fails with `FaultKind::InvalidBinding`, and the first row
+that applies gives the span:
+
+| Wrong form | Span |
+| --- | --- |
+| no `=` | the text without the ASCII whitespace around it, or the empty span at the end when nothing is left |
+| `!=`, `<=`, `>=` or `==` in place of `=` | the two bytes of the comparison |
+| nothing before `=` | the empty span at `=` |
+| a name that is not an identifier, or a reserved name | the name |
+| nothing after `=` | the empty span at the end of the text |
+| the name of an earlier entry | the name in the later entry |
+
+Then the right side is read. Its first characters decide what it is:
+
+- **A real ball** starts with `[` and has the form `[lo, hi]`.
+- **A complex ball** starts with `(` and then `[`, with or without Unicode
+  whitespace between them, and has the form `([re_lo, re_hi], [im_lo, im_hi])`.
+  Its real part is read and checked before its imaginary part.
+- **An expression** is any other text. It is read as a function expression, in
+  which the names that the session binds are replaced. Its errors keep their
+  kind, such as `FaultKind::Syntax` for `x = 1+` and `FaultKind::DivisionByZero`
+  for `x = 1/0`. Those of the parser and of building the function value have a
+  span, and those of the replacement have none.
+
+In a ball, ASCII whitespace is free beside a bracket, a parenthesis and a comma,
+and no other whitespace is: with a no-break space between `(` and `[`, the text
+is a complex ball whose real part has the wrong form.
+
+A ball of the wrong form, such as one with an empty end point, fails with
+`FaultKind::InvalidBinding`. The span is the whole right side, or only the wrong
+part when one part of a complex ball is wrong. A ball is split at its commas
+before the end points are read, so an end point cannot hold a call with a comma,
+such as `rootn(8, 3)`. The end points are rationals. Once both are read,
+they are compared, which fails with `ResourceLimit` when it needs their cross
+products and the [bound](../numbers/contract.md#checks-and-charges) on the bits
+of these exceeds `max_integer_bits`. Then reversed end points fail with
+`FaultKind::InvalidInterval`, and last, end points fail with `ResourceLimit`
+when a bound on the bits of a number in their rounding to the bits of
+`precision` exceeds `max_integer_bits`. None of these errors has a span.
+
+The bindings give the symbols their values:
+
+- **When a binding is used.** The expression of a binding is evaluated when the
+  evaluation first needs its name, for `input` or for a fact of `scope`. A
+  symbol without a value in a binding that is not used is no error. The errors
+  of the reading, such as that of `x = 1/0`, do not depend on the use.
+- **Symbols in an expression.** Only a session gives them values, when it
+  replaces the names that it binds. Another `binding` of the request does not:
+  `x = y` with `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
+- **Names that the session binds.** In `input` such a name stands for its stored
+  expression, as
+  [bound names in operands](../session/contract.md#bound-names-in-operands)
+  states. A `binding` of the same name still gives the value of the name where
+  `scope` holds it and where a stored expression holds it after the replacement.
+
+### The evaluation of `approx`
+
+An attempt at one working precision checks the facts of `scope` in the byte
+order of their names, then the domain condition of `input`, and then computes
+the value. The errors of these steps are at the operand 0 and have no span. They
+include:
+
+- `FaultKind::UnknownSymbol` for a symbol that the attempt reaches and that has
+  no value. A name of `scope` without a `binding` fails so even when `input`
+  does not hold it, unless its only property is `complex`, which leaves no fact
+  to check.
+- `FaultKind::OutsideDomain` for a fact or a domain condition that is false, and
+  for an argument outside the domain of a function.
+- `FaultKind::DivisionByZero` for a divisor that is exactly 0 and that no domain
+  condition excludes, as in `1/x` with `x = 0`.
+
+A fact, a condition or a value that cannot be decided at the working precision
+ends the attempt. The next attempt has more guard bits, and after the one with
+`max_guard_bits` the result is `Settled::State(MathState::Undecided)`.
 
 ### Mathematical states of approximate evaluation
 
@@ -567,8 +762,13 @@ field) and never reports insufficient precision as an error:
   `MathState::NotConverged`).** Tolerance assessment (`assess_real` or
   `assess_complex`) determined that the certified enclosure width exceeded
   `absolute_tolerance + relative_tolerance * max(|lower|, |upper|)` even after
-  exhausting the configured guard-bit ceiling (`precision.max_guard_bits()` or
-  `max_integer_bits`).
+  exhausting the configured guard-bit ceiling `precision.max_guard_bits()`. The
+  working bits of every attempt are within `max_integer_bits`, because
+  `bits + max_guard_bits` is checked when the precision is read. A number that
+  an attempt computes may still need more bits, such as `1/2` rounded to 64 bits
+  under a `max_integer_bits` of 64. That is not a state: the request fails with
+  `ResourceLimit` naming `max_integer_bits`, at the operand 0 and without a
+  span.
 - **Indeterminate domain (`NumericStatus::IndeterminateDomain` ->
   `MathState::Undecided`).** An enclosure straddled a pole, zero divisor, or
   branch cut so membership could not be certified at the available precision.
@@ -729,9 +929,12 @@ ported.
 ### Refinement of the series summer and the series kernels
 
 The tier A3 refinement of the series kernels is registered as two proof targets
-in `verification/targets.json`, both planned: their statements are registered,
-and no proof of them exists yet. The earlier implementation had one target,
-`series-summation`, for both parts.
+in `verification/targets.json`, both formal: the 5 statements of `series-summer`
+and the 15 of `series-kernels` are proved. All statements of `series-kernels`
+but `KernelPremisesSatisfiable` have
+[hypotheses about the cut functions](#hypotheses-about-the-cut-functions), which
+are not proved. The earlier implementation had one target, `series-summation`,
+for both parts.
 
 - `series-summer` covers `sum_series` and `sum_series_steps` of
   `src/numerical/summer.rs` for every series, enclosure, bound and context that
@@ -743,7 +946,10 @@ and no proof of them exists yet. The earlier implementation had one target,
   `src/numerical/summer.rs`: `small`, `power_two`, `floor_log2`, `compare`,
   `magnitude`, `check_precision_bits`, `precision_bits` and the implementation
   of `SummationContext` for `Context`. Its extraction cuts 40 functions and the
-  type `Context`, and leaves `num_bigint::BigInt` without a definition.
+  type `Context`, and leaves `num_bigint::BigInt` without a definition. Its start
+  points also name `Integer::is_zero`, a function that is cut and not proved: the
+  statements name it and the code calls it once, so without this start point an
+  edit that removes the call would leave the statements without its declaration.
 
 The two extractions are separate, so no Lean theorem joins them: `sum_series` of
 `series-kernels`, at the types of the kernels, and the generic `sum_series` of
@@ -882,6 +1088,96 @@ Three things are outside the hypotheses:
 | `fault` | `FaultReturns` | An error of the given kind without a span; nothing on its text | `Error::new` with these arguments |
 | `Context` (type) | none | No hypothesis; it occurs only in the types of the functions above | The type holds the injected observers, which the extraction cannot translate |
 | `num_bigint::BigInt` (type) | none | No hypothesis; `read` is an arbitrary function on it | A type of a library that the extraction does not translate |
+
+### Generated source mutants of the series targets
+
+Besides the mutants that the two targets register, `cargo xtask formal mutants`
+makes small edits of its own, such as another operator or another literal, in
+the functions that a target lists in `proves` or `unclosed`. An edit counts as
+rejected when an error of its build falls inside a theorem that the obligations
+of the target list in `verification/targets.json`. The lists
+`verification/mutants/series-summer.json` and
+`verification/mutants/series-kernels.json` record the hosted run `51638378830`
+on commit `c446a0d401afcbc112c89f07aeb8b090c027fdb4`:
+
+| Target | Generated | Rejected | Listed as survivors | Not translated |
+| --- | --- | --- | --- | --- |
+| `series-summer` | 6 | 6 | 0 | 0 |
+| `series-kernels` | 108 | 77 | 31 | 0 |
+
+For `series-kernels`, 44 more edits were not generated: the text that an edit
+replaces is taken from within one line and must occur only once in the file, and
+a line whose whole text occurs elsewhere in the file holds no such text. The 77
+rejected edits say nothing about these 44. All edits of `precision_bits`,
+`atan_series`, `atan_point`, `ExpSeries::term`, `ExpSeries::tail`,
+`AtanSeries::tail`, `AtanSeries::accumulate`, `RealBall::divide` and
+`RealBall::square` are among the 44, so the run says nothing about these nine
+functions. Registered mutants edit four of them: `ExpSeries::term`,
+`ExpSeries::tail`, `AtanSeries::accumulate` and `atan_point`.
+
+The run says nothing either about the functions whose bodies hold nothing that
+the tool edits: 21 of the 45 functions in `proves` of `series-kernels`, such as
+`widen`, `enclose` and `LogSeries::term`, 34 of the 46 in `unclosed`, and
+`sum_series` in `series-summer`. The tool does not edit the guard of a `match`
+arm either, and does not count it. The functions of the two targets have one,
+the test for a power of two in `Integer::div_rem_rounded`, which the extraction
+cuts, so it does not matter for what the proofs say.
+
+No edit of a function in `proves` survives; for `series-kernels` these are 71
+edits in 17 of the 45 functions. The 31 survivors are all in nine functions that
+the extraction of `series-kernels` cuts:
+
+| Function | Survivors | Hypotheses |
+| --- | --- | --- |
+| `Integer::div_rem_rounded` | 13 | `NumberDelivers` |
+| `Integer::increment` | 2 | `NumberDelivers` |
+| `Integer::shl_bits` | 1 | `NumberDelivers` |
+| `Rational::power_of_two_unchecked` | 3 | `NumberDelivers` |
+| `Rational::abs_unchecked` | 2 | `NumberDelivers` |
+| `half` | 2 | `NumberDelivers` |
+| `RealBall::reciprocal` | 1 | `BallDelivers` |
+| `Context::check_width_at` | 6 | `ContextReturns`, `WidthBounded` |
+| `Context::restore` of `src/context.rs` | 1 | `ContextReturns` |
+
+The generated code declares these functions without a body, so the build passes
+whatever the edit. What the statements assume of them is in the
+[hypotheses about the cut functions](#hypotheses-about-the-cut-functions), which
+are not proved. The reason of each entry gives the hypothesis and what the edit
+does to it:
+
+- 25 edits give a function that does not meet its hypothesis.
+- 3 edits, all in `Context::check_width_at`, change which amounts are admitted,
+  and the function still meets its hypotheses, which only say that it returns
+  normally and that an amount admitted for `IntegerBits` is at most the width.
+- 3 edits do not change what the function computes.
+
+For a function in `unclosed`, `cargo xtask formal check` accepts only the class
+`no-theorem`, so all have it, the last 3 included. Its summary names the nine
+functions after "survivors that no theorem covers in". That is said of
+`series-kernels`, not of the repository: the formal target `context-budget-core`
+proves statements about `Context::check_width_at`.
+
+That target became formal after the commit of this run. Of the 7 methods of
+`Context` that `series-kernels` cuts, it lists `charge`, `check`,
+`check_bound_at`, `check_width_at` and `limits` in its `proves`
+([refinement of the accounting core](../context/contract.md#refinement-of-the-accounting-core));
+`mark` and `restore` of `src/context.rs` are in the `proves` of no target. The
+`Context::mark` and `Context::restore` in the `proves` of `series-kernels` are
+the functions of `src/numerical/summer.rs` that call them. `context-budget-core`
+has its own extraction and its own hypotheses, and its statements have not been
+compared with `ContextReturns` and `WidthBounded`, so these stay assumptions
+here.
+
+`sum_series_steps` is in `unclosed` of `series-kernels` as well, but it is not
+cut: the statements about it are those of `series-summer`. Its six edits are
+generated for both targets, and the proofs of both reject them.
+
+A rejected edit does not always change what the code computes, since the proofs
+follow the text of the extracted code. Three rejected edits do not:
+`exponent > 0` and `exponent >= 1` for `exponent >= 0` in `power_two`, since the
+two branches agree at the exponent 0, and another shift in the branch of
+`step_odd` that is taken when twice the index fits a `u64` and one more does
+not, which never happens, since twice the index is even.
 
 ## Not yet
 

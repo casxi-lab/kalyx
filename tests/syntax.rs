@@ -3,8 +3,9 @@
 //! input on a small stack, function-call syntax, the reserved names and the
 //! command words, the vectors of `vectors/r02.tsv` that the parser decides,
 //! strict evaluation through the term core, the spans of errors and the order
-//! of failures, the display text read back and the charges. The rules are
-//! those of `docs/semantics.md` and `docs/components/syntax/contract.md`.
+//! of failures, the display text read back, the charges and the signs of an
+//! assumption scope. The rules are those of `docs/semantics.md` and
+//! `docs/components/syntax/contract.md`.
 
 #![allow(
     clippy::expect_used,
@@ -1300,6 +1301,8 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         5,
     );
     assert_eq!(c.work_used(), 1);
+    // The `:` of `:=` starts no token here either, so it fails alone.
+    assert_fault(&condition_failure("x := 1"), FaultKind::Syntax, 2, 3);
 
     // `parse_binding`: positives and negatives.
     for (source, expected_name, expected_value) in [
@@ -1373,9 +1376,10 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
         assert_fault(&scope_failure(source), fault, start, end);
     }
 
-    // `:` is rejected in `parse`, `parse_condition`, and `parse_binding` with
-    // 0 work charged when first; bare `!` is rejected with 0 work charged;
-    // top-level `=` and `,` are syntax errors in `parse`.
+    // `:`, `&` and a bare `!` are rejected in `parse`, `parse_condition`, and
+    // `parse_binding` with 0 work charged when first; `!` and `&` are tokens
+    // of a scope and charged there; top-level `=` and `,` are syntax errors in
+    // `parse`.
     {
         let c = &mut default_context();
         assert_fault(&parse("  :", c).unwrap_err(), FaultKind::Syntax, 2, 3);
@@ -1416,9 +1420,25 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
             3,
         );
         assert_eq!(c.work_used(), 0);
-        let c = &mut default_context();
-        assert_fault(&parse_scope("  !", c).unwrap_err(), FaultKind::Syntax, 2, 3);
-        assert_eq!(c.work_used(), 0);
+        for source in ["  !", "  &"] {
+            let c = &mut default_context();
+            assert_fault(
+                &parse_scope(source, c).unwrap_err(),
+                FaultKind::Syntax,
+                2,
+                3,
+            );
+            assert_eq!(c.work_used(), 3, "{source}");
+        }
+        for run in [
+            |c: &mut Context| parse("  &", c).map(|_| ()),
+            |c: &mut Context| parse_condition("  &", c).map(|_| ()),
+            |c: &mut Context| parse_binding("  &", c).map(|_| ()),
+        ] {
+            let c = &mut default_context();
+            assert_fault(&run(c).unwrap_err(), FaultKind::Syntax, 2, 3);
+            assert_eq!(c.work_used(), 0);
+        }
 
         assert_fault(&default_failure("x=1"), FaultKind::Syntax, 1, 2);
         assert_fault(&default_failure("1, 2"), FaultKind::Syntax, 1, 2);
@@ -1433,6 +1453,194 @@ fn multi_argument_calls_constants_conditions_and_bindings_parse() {
     assert!(parsed_sin.equals(&built_sin, c).unwrap());
     assert_eq!(parsed_sin.display(c).unwrap(), "-sin(i)");
     assert_eq!(built_sin.display(c).unwrap(), "-sin(i)");
+}
+
+// ---------------------------------------------------------------------------
+// Assumption scopes with `&` and `!`
+
+/// The scope with each `(name, property, holds)` of `facts` in order.
+fn scope_of(facts: &[(&str, Property, bool)]) -> Assumptions {
+    let c = &mut default_context();
+    let mut scope = Assumptions::new();
+    for &(name, property, holds) in facts {
+        scope = scope.with(name, property, holds, c).unwrap();
+    }
+    scope
+}
+
+// The examples of the contract for the productions of a scope. Those of
+// `prop_conj` and `prop_lit` stand after `x: `, which is no part of them.
+#[test]
+fn the_examples_of_the_scope_productions_read_as_the_contract_states() {
+    use Property::{Complex, Integer, Nonnegative, Positive, Real};
+    for (production, source, facts) in [
+        (
+            "scope_input",
+            "x: complex&!real",
+            &[("x", Complex, true), ("x", Real, false)][..],
+        ),
+        (
+            "scope_input",
+            "x: real, y: !integer",
+            &[("x", Real, true), ("y", Integer, false)],
+        ),
+        (
+            "fact",
+            "x: positive&!integer",
+            &[("x", Positive, true), ("x", Integer, false)],
+        ),
+        ("fact", "z: !real", &[("z", Real, false)]),
+        ("prop_conj", "x: complex&!real", &[("x", Real, false)]),
+        (
+            "prop_conj",
+            "x: integer&positive",
+            &[("x", Integer, true), ("x", Positive, true)],
+        ),
+        ("prop_lit", "x: !real", &[("x", Real, false)]),
+        ("prop_lit", "x: nonnegative", &[("x", Nonnegative, true)]),
+    ] {
+        let scope = parse_scope(source, &mut default_context()).expect(source);
+        assert_eq!(scope, scope_of(facts), "{production}: {source}");
+    }
+    for (production, source, fault, start, end) in [
+        ("scope_input", "x: real,", FaultKind::Syntax, 8, 8),
+        (
+            "scope_input",
+            "x: real; y: positive",
+            FaultKind::Syntax,
+            7,
+            8,
+        ),
+        ("fact", "pi: real", FaultKind::Unsupported, 0, 2),
+        ("fact", "x: real: positive", FaultKind::Syntax, 7, 8),
+        ("prop_conj", "x: real&", FaultKind::Syntax, 8, 8),
+        ("prop_conj", "x: &real", FaultKind::Syntax, 3, 4),
+        ("prop_lit", "x: !!real", FaultKind::Syntax, 4, 5),
+        ("prop_lit", "x: !", FaultKind::Syntax, 4, 4),
+        ("prop_lit", "x: !prime", FaultKind::Syntax, 4, 9),
+    ] {
+        let error = scope_failure(source);
+        assert_eq!(error.kind(), ErrorKind::Fault(fault), "{production}");
+        assert_eq!(error.span(), span(start, end), "{production}: {source}");
+    }
+}
+
+// Whitespace may stand around `&` and after `!`, and costs its bytes.
+#[test]
+fn whitespace_separates_the_signs_of_a_scope() {
+    let scope = |source: &str| {
+        let c = &mut default_context();
+        let scope = parse_scope(source, c).expect(source);
+        (scope, c.work_used())
+    };
+    for (dense, spaced) in [
+        ("x:real&positive", "x: real & positive"),
+        ("x:!real", "x: ! real"),
+        ("x:real&!integer", "\tx :\n real\r\n&\x0C ! \t integer \n"),
+    ] {
+        let (expected, work) = scope(dense);
+        let (found, more) = scope(spaced);
+        assert_eq!(found, expected, "{spaced:?}");
+        assert_eq!(more - work, (spaced.len() - dense.len()) as u64);
+    }
+}
+
+// A contradiction is found when the scope is built, at the property that
+// leaves nothing, and spans its fact from the name to that property. A syntax
+// error after it comes first.
+#[test]
+fn a_contradiction_spans_its_fact_up_to_the_property_that_makes_it() {
+    let contradiction = FaultKind::ContradictoryAssumptions;
+    for (source, fault, start, end) in [
+        ("x: real&!real", contradiction, 0, 13),
+        ("x: real, x: !real", contradiction, 9, 17),
+        ("x: !complex", contradiction, 0, 11),
+        ("x: real&!real&positive", contradiction, 0, 13),
+        ("y: real, x: zero & positive & real", contradiction, 9, 27),
+        ("x: real&!real, bad!", FaultKind::Syntax, 18, 19),
+        ("x: real&!real&", FaultKind::Syntax, 14, 14),
+    ] {
+        assert_fault(&scope_failure(source), fault, start, end);
+    }
+}
+
+// `&` and `!` that nothing follows, or that follow each other, fail at the
+// token found in the place of a property, and `!=` is one such token.
+#[test]
+fn misplaced_signs_of_a_scope_are_syntax_errors() {
+    for (source, start, end) in [
+        ("&", 0, 1),
+        ("!x: real", 0, 1),
+        ("x&: real", 1, 2),
+        ("x: real&&positive", 8, 9),
+        ("x: ! !real", 5, 6),
+        ("x: !&real", 4, 5),
+        ("x: real&!", 9, 9),
+        ("x: real!", 7, 8),
+        ("x: real&, y: real", 8, 9),
+        ("x: real&y: real", 8, 9),
+        ("x: !(real)", 4, 5),
+        ("x: !=real", 3, 5),
+        ("x: real!=positive", 7, 9),
+        ("x: real&! =integer", 10, 11),
+        ("{x: !real}", 0, 1),
+    ] {
+        assert_fault(&scope_failure(source), FaultKind::Syntax, start, end);
+    }
+}
+
+// A sign that no scope starts with is charged as a token before it is refused.
+// So the limit of work, cancellation and the deadline come before the syntax
+// error, at the same place.
+#[test]
+fn a_request_failure_at_a_sign_comes_before_the_syntax_error() {
+    let source = "  !";
+    for work in 0..3 {
+        let c = &mut context(Limits::new().with_max_work(work));
+        let error = parse_scope(source, c).unwrap_err();
+        assert_limit(&error, LimitField::Work, 2, 3);
+    }
+    let c = &mut context(Limits::new().with_max_work(3));
+    assert_fault(
+        &parse_scope(source, c).unwrap_err(),
+        FaultKind::Syntax,
+        2,
+        3,
+    );
+    let probe = CountingProbe::after(0);
+    let c = &mut observed_context(Limits::new(), &probe);
+    let error = parse_scope(source, c).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Cancelled);
+    assert_eq!(error.span(), span(2, 3));
+    let probe = CountingProbe::never();
+    let c = &mut observed_context(Limits::new(), &probe).with_deadline(0);
+    let error = parse_scope(source, c).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::DeadlineExceeded);
+    assert_eq!(error.span(), span(2, 3));
+}
+
+// `&` opens no level, so a scope of any length has depth 1, and 10,000
+// properties of one fact are read and built on a stack of 2 MiB.
+#[test]
+fn a_long_conjunction_has_depth_one_and_needs_a_small_stack() {
+    let flat = Limits::new().with_max_depth(1);
+    let scope = parse_scope("x: real&!integer&!zero", &mut context(flat)).unwrap();
+    let expected = [("x", Property::Real, true), ("x", Property::Integer, false)];
+    assert_eq!(scope, scope_of(&expected));
+    on_small_stack(move || {
+        let count = 10_000;
+        let source = format!("x: {}", vec!["real&!integer"; count / 2].join("&"));
+        let limits = flat
+            .with_max_input_bytes(1 << 20)
+            .with_max_nodes(count as u64)
+            .with_max_work(u64::MAX);
+        let scope = parse_scope(&source, &mut context(limits)).unwrap();
+        assert_eq!(scope, scope_of(&expected));
+        // Every property is a node, and the last one is too many.
+        let limits = limits.with_max_nodes(count as u64 - 1);
+        let error = parse_scope(&source, &mut context(limits)).unwrap_err();
+        assert_limit(&error, LimitField::Nodes, 0, source.len());
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1471,6 +1679,7 @@ fn extended_entry_points_enforce_exact_resource_bounds() {
         ),
         (Entry::Binding, "x = sin(pi/2) + rootn(y, 3)"),
         (Entry::Scope, "x: positive, y: integer, z: real"),
+        (Entry::Scope, "x: positive&!integer, y: !real"),
     ];
 
     for (entry, source) in cases {
@@ -1674,6 +1883,7 @@ fn cancellation_at_every_charge_point_across_entry_points() {
         ),
         (Entry::Binding, "x = sin(y) + 2*pi"),
         (Entry::Scope, "x: positive, y: integer, z: real"),
+        (Entry::Scope, "x: positive&!integer, y: !real"),
     ];
 
     for (entry, source) in cases {

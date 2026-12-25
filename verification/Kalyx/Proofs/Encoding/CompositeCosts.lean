@@ -9,7 +9,7 @@ import Mathlib.Util.CountHeartbeats
 # Stable value encoding: the costs of collection values and those of the value model
 
 The first four conditions of `CompositeCostAgreement`, one theorem for each:
-* `toVal_agrees`: a value without an iterator costs what the value model says, and its
+* `toVal_agrees`: a value that the value model has costs what this model says, and its
   depth and the order of its keys are the ones there. `Agrees` holds the four relations,
   and `agrees_parts` passes them from the parts of a container to the container;
 * `exists_costing` and `exists_toVal`: such a costing exists, and every well-formed value
@@ -122,7 +122,7 @@ private theorem validIdent_eq (s : String) : validIdent s = isIdentifier s := by
 
 /-! ## The value of the value model with the same structure -/
 
-/-- The value `toVal` gives; any value when an iterator stands inside. -/
+/-- The value that `toVal` gives, and the empty text when it gives none. -/
 private def val (v : DataValue) : Val Part1Value :=
   v.toVal.getD (.text [])
 
@@ -170,7 +170,7 @@ private theorem toVal_entries {K K' : Type} (name : K -> K')
 private def flatCond (M : Reval) : Cond where
   field := onAtoms fun a => a.depth M = 0
 
-/-- `keysAscend` as a condition. -/
+/-- What `keysAscend` asks of names and map keys. -/
 private def ascendCond : Cond where
   names := ascending Ident.ltDec
   keys := ascending MapKey.ltDec
@@ -275,10 +275,10 @@ private theorem agrees {M : Reval} {C : Costing Part1Value}
       rw [ascending, decide_eq_true_iff, List.map_map, List.pairwise_map, List.pairwise_map]
       simp only [mapKey_ltDec_iff]
       rfl
-  | iterator root =>
-    intro w h
-    have h : none = some w := (fold_iterator _ root).symm.trans h
-    cases h
+  | iterator root => intro w h; cases (fold_iterator _ root).symm.trans h
+  | function f => intro w h; cases (fold_function _ f).symm.trans h
+  | program t => intro w h; cases (fold_program _ t).symm.trans h
+  | stream g => intro w h; cases (fold_stream _ g).symm.trans h
 
 /-- The first condition of `CompositeCostAgreement`. -/
 public theorem toVal_agrees (M : Reval) (C : Costing Part1Value) (v : DataValue)
@@ -376,13 +376,21 @@ public theorem cost_kinds (M : Reval) :
       container ((Stage.leaf s).own :: (s.held .list).map fun v => v.cost M)) /\
     (forall l r p, storageAdd containerOverhead ((DataValue.iterator (.zip l r p)).cost M) =
       storageAdd (storageAdd ((DataValue.iterator l).cost M) ((DataValue.iterator r).cost M))
-        (storageSum ((Stage.zip l r p).own :: p.toList.map fun v => v.cost M))) := by
+        (storageSum ((Stage.zip l r p).own :: p.toList.map fun v => v.cost M))) /\
+    (forall k s f, (DataValue.iterator (.apply k s f)).cost M =
+      storageAdd ((DataValue.iterator s).cost M)
+        (storageAdd (Stage.apply k s f).own ((DataValue.function f).cost M))) /\
+    (forall t, (DataValue.program t).cost M = storageAdd containerOverhead t.cost) /\
+    Forecast.never.bytes = 0 /\ Forecast.unknown.bytes = 0 := by
   dsimp only
   refine ⟨fun _ => rfl, cost_list M, cost_tuple M, cost_record M, cost_map M,
-    fun s => (cost_iterator M _).trans (congrArg _ (treeCost_leaf M s)), fun l r p => ?_⟩
-  rw [cost_iterator, cost_iterator, cost_iterator, treeCost_zip, storageSum_cons,
-    show (p.toList.map fun v => v.cost M) = p.toList.map (DataValue.cost M) from rfl]
-  simp only [storageAdd]
-  congr 1 <;> omega
+    fun s => (cost_iterator M _).trans (congrArg _ (treeCost_leaf M s)), fun l r p => ?_,
+    fun k s f => ?_, cost_program M, rfl, rfl⟩
+  · rw [cost_iterator, cost_iterator, cost_iterator, treeCost_zip, storageSum_cons,
+      show (p.toList.map fun v => v.cost M) = p.toList.map (DataValue.cost M) from rfl]
+    simp only [storageAdd]
+    congr 1 <;> omega
+  · rw [cost_iterator, cost_iterator, treeCost_apply]
+    simp only [storageAdd, Nat.add_assoc]
 
 end Kalyx.Proofs.Encoding.CompositeCosts

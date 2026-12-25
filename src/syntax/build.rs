@@ -10,7 +10,8 @@
 //! skipped completely without building or charging any of its nodes. The truth
 //! values, strings and collections of a literal are no terms: [`SyntaxTerms`]
 //! gives them out as they were read, and an expression that evaluates one
-//! fails.
+//! fails. A term that was built elsewhere can stand in the place of a node of
+//! [`SyntaxTerms`], and the node and those below it are then not evaluated.
 //!
 //! Each evaluated syntax node charges one unit before the builder calls the
 //! term core or assumptions module for it, and an error without a span gets
@@ -145,7 +146,8 @@ impl SyntaxTerms {
 
     /// The node at `index` of the tree of `source` as an element of a literal:
     /// a truth value, a string or a collection as it was read, without a
-    /// charge, and the [term](SyntaxTerms::term) of any other node.
+    /// charge, unless a term stands [in its place](SyntaxTerms::place), and the
+    /// [term](SyntaxTerms::term) of any other node.
     ///
     /// # Errors
     ///
@@ -161,7 +163,7 @@ impl SyntaxTerms {
             Some(Some(node)) => (node.range, matches!(node.shape, SyntaxShape::Literal(_))),
             _ => return Err(missing_node(whole)),
         };
-        if !literal {
+        if !literal || has_term(&self.terms, index) {
             let term = self.term(source, index, context)?;
             return Ok(SyntaxElement::Term(term, range));
         }
@@ -169,6 +171,42 @@ impl SyntaxTerms {
             SyntaxShape::Literal(literal) => Ok(SyntaxElement::Literal(literal, range)),
             _ => Err(missing_node(range)),
         }
+    }
+
+    /// Puts `term` in the place of the node at `index`, which may be of any
+    /// kind. A term that reaches the node then takes `term` for the charge of
+    /// one node, as a symbol has it, and leaves the nodes below it as they are.
+    /// What `term` was built from, and what that cost, is up to the caller.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Internal)`, without a span, when the tree has no node at `index`,
+    /// or when that node [is built](SyntaxTerms::is_built) or has a term in its
+    /// place already.
+    #[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
+    pub(crate) fn place(&mut self, index: usize, term: Term) -> Result<()> {
+        match self.nodes.get(index) {
+            Some(Some(node)) if !has_term(&self.terms, index) => {
+                store_term(&mut self.terms, index, term, node.range)
+            }
+            _ => Err(Error::new(
+                FaultKind::Internal,
+                None,
+                "a term for a syntax node that is missing, built or replaced already",
+            )),
+        }
+    }
+
+    /// Whether the node at `index` has left the tree: a leaf and a node with a
+    /// term [in its place](SyntaxTerms::place) when their turn comes, a
+    /// `piecewise` before its condition is built, a literal when it is given out
+    /// as an [element](SyntaxTerms::element), and every other node once its
+    /// operands are built. A failure after that does not put it back. A node
+    /// that the building does not come to stays, as in a branch that is not
+    /// selected, and so does a literal or a user call at which a term fails.
+    #[cfg_attr(not(test), expect(dead_code, reason = "awaits its use by the session"))]
+    pub(crate) fn is_built(&self, index: usize) -> bool {
+        matches!(self.nodes.get(index), Some(None))
     }
 }
 
@@ -196,7 +234,10 @@ pub(super) fn build_scope(
         let fact = facts[index];
         context.charge_at(BUILD_CHARGE, fact.range.span())?;
         let name = text_at(source, fact.name)?;
-        scope = spanned(scope.with(name, fact.property, true, context), fact.range)?;
+        scope = spanned(
+            scope.with(name, fact.property, fact.holds, context),
+            fact.range,
+        )?;
         index += 1;
     }
     Ok(scope)
@@ -597,7 +638,8 @@ fn build_step(
 }
 
 /// Evaluates a leaf node directly, schedules lazy branching for `piecewise`,
-/// or schedules child evaluations before `Finish` for composite nodes.
+/// or schedules child evaluations before `Finish` for composite nodes. Of a
+/// node with a term in its place, only the charge remains.
 fn eval_node(
     source: &str,
     whole: SyntaxRange,
@@ -607,6 +649,10 @@ fn eval_node(
     stack: &mut Vec<SyntaxBuildStep>,
     context: &mut Context,
 ) -> Result<()> {
+    if has_term(terms, index) {
+        let node = take_node(nodes, index, whole)?;
+        return context.charge_at(BUILD_CHARGE, node.range.span());
+    }
     let leaf_or_piecewise = match nodes.get(index) {
         Some(Some(node)) => match &node.shape {
             SyntaxShape::Number(_)
@@ -619,7 +665,15 @@ fn eval_node(
                 then_branch,
                 else_branch,
             } => Some(Some((node.range, *condition, *then_branch, *else_branch))),
-            SyntaxShape::Literal(_) => return Err(not_a_term(node.range, context)),
+            SyntaxShape::Literal(_) => {
+                let message =
+                    "a truth value, a string or a collection is no operand of an expression";
+                return Err(not_a_term(node.range, message, context));
+            }
+            SyntaxShape::UserCall { .. } => {
+                let message = "a call of a user function has no term";
+                return Err(not_a_term(node.range, message, context));
+            }
             _ => None,
         },
         _ => return Err(missing_node(whole)),
@@ -693,13 +747,9 @@ fn build_leaf(source: &str, node: SyntaxNode, context: &mut Context) -> Result<T
 /// The error of the literal at `range`, which a term reaches as an operand or
 /// an argument: the failure of the charge of its node, as `undefined` has, or
 /// `Fault(Unsupported)`.
-fn not_a_term(range: SyntaxRange, context: &mut Context) -> Error {
+fn not_a_term(range: SyntaxRange, message: &str, context: &mut Context) -> Error {
     match context.charge_at(BUILD_CHARGE, range.span()) {
-        Ok(()) => Error::new(
-            FaultKind::Unsupported,
-            range.span(),
-            "a truth value, a string or a collection is no operand of an expression",
-        ),
+        Ok(()) => Error::new(FaultKind::Unsupported, range.span(), message),
         Err(error) => error,
     }
 }
@@ -765,6 +815,7 @@ fn push_children(node: &SyntaxNode, parent: usize, stack: &mut Vec<SyntaxBuildSt
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }
@@ -995,6 +1046,7 @@ fn finish_node(
         | SyntaxShape::Symbol
         | SyntaxShape::Truth(_)
         | SyntaxShape::Piecewise { .. }
+        | SyntaxShape::UserCall { .. }
         | SyntaxShape::Literal(_) => Err(missing_node(range)),
     }
 }
@@ -1290,6 +1342,12 @@ fn take(terms: &mut [Option<Term>], index: usize, range: SyntaxRange) -> Result<
             "a syntax node whose operand is not built or already taken",
         )),
     }
+}
+
+/// Whether `terms` holds a term for the node `index`: one that was put in the
+/// place of the node, or that waits for the node that holds this one.
+fn has_term(terms: &[Option<Term>], index: usize) -> bool {
+    matches!(terms.get(index), Some(Some(_)))
 }
 
 /// Stores `term` into `terms[index]`.

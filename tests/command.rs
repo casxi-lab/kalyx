@@ -45,6 +45,7 @@ use kalyx::real_sets::RealSet;
 use kalyx::session::Session;
 use kalyx::syntax::{parse, parse_condition, parse_real_set, parse_scope};
 use kalyx::term::{CallClass, Term, TermKind};
+use kalyx::value::{Value, find_kind};
 use kalyx::{
     Completeness, Context, Error, ErrorKind, Evidence, FaultKind, LimitAmount, LimitExceeded,
     LimitField, LimitId, LimitScope, Limits, Outcome, Request, Settled, Span, Truth, execute,
@@ -1975,8 +1976,9 @@ fn cancelled_and_expired_outcomes_have_no_line_under_their_own_context() {
     assert_eq!(c.output_used(), 0);
 }
 
-// Any other outcome has no line under the request's own context when the
-// work or the output that the request has left is less than its line needs.
+// One case in which another outcome has no line under the request's own
+// context: the work or the output that the request has left is less than its
+// line needs.
 // The outcomes of `expand` of `(x+1)^5` that exhaust `max_work` below 400
 // have too little work left; so has the fault of `eval` of `0*(1/0)` under
 // `max_work = 24`, which charged all 24 units before its division by zero.
@@ -6160,6 +6162,111 @@ fn factorization_and_rational_value_kinds_display_and_parse_back() {
 
 // ---------------------------------------------------------------------------
 // Scoped refinement and assumption query commands (`f-refine`, `ask`, `f-ask`)
+
+// Every operation with the role `scope` takes negated properties. The seven
+// that answer with a scope write it so that it reads back, and `approx` holds
+// its bindings to it.
+#[test]
+fn negated_scopes_reach_every_operation_with_a_scope() {
+    let request = |operation: &str, input: &str, scope: &str, roles: &[(&str, &str)]| {
+        let variable = if matches!(operation, "f-diff" | "f-series") {
+            "x"
+        } else {
+            ""
+        };
+        roles.iter().fold(
+            Request::new(operation, variable, input).with_operand("scope", scope),
+            |request, (role, text)| request.with_operand(role, text),
+        )
+    };
+    let c = &mut context(Limits::new());
+    for (operation, input, scope, roles, answer, written) in [
+        (
+            "fexpr",
+            "x + 1",
+            "x: complex&!real",
+            &[][..],
+            "1 + x",
+            "x: !real",
+        ),
+        (
+            "f-refine",
+            "sqrt(x^2)",
+            "x: !integer & positive",
+            &[],
+            "x",
+            "x: positive, x: !integer",
+        ),
+        (
+            "ask",
+            "x",
+            "x: real&!integer",
+            &[("property", "integer")],
+            "false; evidence: refuted",
+            "x: real, x: !integer",
+        ),
+        (
+            "f-ask",
+            "log(x)",
+            "x: positive&!integer",
+            &[("property", "real")],
+            "true; evidence: proved",
+            "x: positive, x: !integer",
+        ),
+        (
+            "f-diff",
+            "x^2*y",
+            "y: negative&!integer, x: !real",
+            &[],
+            "2*x*y",
+            "x: !real, y: negative, y: !integer",
+        ),
+        (
+            "f-series",
+            "x*y",
+            "y: !nonnegative",
+            &[("center", "0"), ("order", "2")],
+            "series(x, center: 0, order: 2; coefficients: [1: y]; O((x-(0))^2))",
+            "y: !nonnegative",
+        ),
+        (
+            "f-subs",
+            "x + y",
+            "x: real&!integer, y: !positive&!negative",
+            &[("binding", "x = 1/2")],
+            "1/2 + y",
+            "y: !positive, y: !negative",
+        ),
+    ] {
+        let (outcome, _) = run(&request(operation, input, scope, roles), Limits::new());
+        let line = line(&outcome);
+        let columns = fields(&line);
+        assert_eq!(columns[5], answer, "{operation}");
+        assert_eq!(columns[7], written, "{operation}");
+        let read_back = parse_scope(columns[7], c).unwrap();
+        let mut expected = parse_scope(scope, c).unwrap();
+        if operation == "f-subs" {
+            // The name that the binding replaces is out of the scope.
+            expected = parse_scope("y: !positive&!negative", c).unwrap();
+        }
+        assert_eq!(read_back, expected, "{operation}");
+    }
+
+    let approx = |scope: &str, binding: &str| {
+        let roles = [("precision", "32"), ("binding", binding)];
+        run(&request("approx", "sin(x)", scope, &roles), Limits::new()).0
+    };
+    assert!(approx("x: positive&!integer", "x=1/2").result().is_ok());
+    for (scope, binding) in [
+        ("x: !integer", "x=2"),
+        ("x: positive&!integer", "x=-1/2"),
+        ("x: !real", "x=1/2"),
+    ] {
+        let outcome = approx(scope, binding);
+        let kind = error(&outcome).kind();
+        assert_eq!(kind, ErrorKind::Fault(FaultKind::OutsideDomain), "{scope}");
+    }
+}
 
 fn query_value(outcome: &Outcome) -> &QueryAnswer {
     match outcome.result() {
@@ -16820,4 +16927,42 @@ fn approx_six_representative_resource_boundary_inputs() {
     handle
         .join()
         .expect("approx RB 2 MiB stack thread panicked");
+}
+
+/// The check of a division does not add the list of the names of its ring, so
+/// one that fits the default limits without that list has a value and a line,
+/// as in release 0.2. The cost of a stored value adds the list.
+#[test]
+fn divisions_that_exceed_the_default_limits_with_their_names_have_a_line() {
+    // The remainder has 8,161 nodes, and the 51 names one each.
+    let names: Vec<String> = (0..51).map(|index| format!("x{index}")).collect();
+    let square = Request::new("mdiv", "", &format!("({} + 1)^2", names.join("+")))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    // The quotients and the remainder have 260,969 bytes, and the names 3,890.
+    let names: Vec<String> = (0..1000).map(|index| format!("x{index}")).collect();
+    let mut powers: Vec<String> = (1..67).rev().map(|power| format!("x0^{power}")).collect();
+    powers.push("1".to_owned());
+    let constants = Request::new("mdiv", "", &powers.join("+"))
+        .with_operand("variables", &names.join(","))
+        .with_operand("monomial_order", "lex");
+    let constants = powers.iter().fold(constants, |request, power| {
+        request.with_operand("divisor", power)
+    });
+    for (request, field, required) in [
+        (square, LimitField::Nodes, 8_212),
+        (constants, LimitField::StorageBytes, 264_859),
+    ] {
+        let (outcome, mut c) = run(&request, Limits::new());
+        let Ok(Settled::Value(Answer::MultivariateDivision(division))) = outcome.result() else {
+            panic!("{field:?}: {:?}", outcome.result());
+        };
+        assert!(serialize(&outcome, &mut c).is_ok(), "{field:?}");
+        let kind = find_kind("multivariate-division").unwrap();
+        let error = Value::from_atom(kind, division.clone(), &mut c).unwrap_err();
+        let exceeded = error.exceeded().unwrap();
+        assert_eq!(exceeded.id(), &LimitId::Field(field));
+        assert_eq!(exceeded.scope(), Some(LimitScope::Value), "{field:?}");
+        assert_eq!(exceeded.amount(), LimitAmount::Required(required));
+    }
 }

@@ -753,14 +753,21 @@
           "id": "bit-operations",
           "statement": "Kalyx.Statements.Binary64.BitOperationsRefine",
           "theorems": [
-            "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine"
+            "Kalyx.Proofs.Binary64.BitsRefinement.bitOperationsRefine",
+            "Kalyx.Proofs.Binary64.BitsRefinement.sign_bit_eq",
+            "Kalyx.Proofs.Binary64.BitsRefinement.is_nan_eq",
+            "Kalyx.Proofs.Binary64.BitsRefinement.is_infinite_eq",
+            "Kalyx.Proofs.Binary64.BitsRefinement.is_finite_eq",
+            "Kalyx.Proofs.Binary64.BitsRefinement.is_zero_eq",
+            "Kalyx.Proofs.Binary64.BitsRefinement.negate_spec"
           ]
         },
         {
           "id": "comparisons",
           "statement": "Kalyx.Statements.Binary64.ComparisonsRefine",
           "theorems": [
-            "Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine"
+            "Kalyx.Proofs.Binary64.BitsRefinement.comparisonsRefine",
+            "Kalyx.Proofs.Binary64.BitsRefinement.less_spec"
           ]
         },
         {
@@ -1006,11 +1013,11 @@
     },
     {
       "name": "series-summer",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "SeriesSummer",
       "feature": null,
-      "description": "The series summer (src/numerical/summer.rs: sum_series and sum_series_steps), generic over the series, the enclosure, the bound and the context, which it reaches only through the traits Series and SummationContext; the extraction cuts nothing and reaches no external item. For every series, enclosure, bound and context, the summation returns normally whenever the hooks, the stop rule, mark and restore do. Its steps, its result and its iteration limit are those of summation and sumSeries in Kalyx.Spec.Enclosures; a halt of a hook or of the stop rule is returned unchanged with its context, and no later hook runs; the mark of the entry is restored after every halt and only then; and the bound on the steps is taken as given, without a hidden cap. The mutant summer-advances-before-accumulating computes the candidate a second time before the advance and accumulates it after the advance, since a candidate of a generic type cannot be copied. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "description": "The series summer (src/numerical/summer.rs: sum_series and sum_series_steps), generic over the series, the enclosure, the bound and the context, which it reaches only through the traits Series and SummationContext; the extraction cuts nothing and reaches no external item. For every series, enclosure, bound and context, the summation returns normally whenever the hooks, the stop rule, mark and restore do. Its steps, its result and its iteration limit are those of summation and sumSeries in Kalyx.Spec.Enclosures; a halt of a hook or of the stop rule is returned unchanged with its context, and no later hook runs; the mark of the entry is restored after every halt and only then; and the bound on the steps is taken as given, without a hidden cap. The mutant summer-advances-before-accumulating computes the candidate a second time before the advance and accumulates it after the advance, since a candidate of a generic type cannot be copied. All 5 refinement statements are proved, and each source mutant is rejected by the theorem that it names.",
       "start_from": [
         "crate::numerical::summer::sum_series"
       ],
@@ -1033,14 +1040,17 @@
           "id": "summer-loop-refines",
           "statement": "Kalyx.Statements.SeriesSummer.SummerLoopRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesSummer.Refinement.summerLoopRefines"
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerLoopRefines",
+            "Kalyx.Proofs.SeriesSummer.Refinement.loop_unfold"
           ]
         },
         {
           "id": "summer-halts-pass-through",
           "statement": "Kalyx.Statements.SeriesSummer.SummerHaltsPassThrough",
           "theorems": [
-            "Kalyx.Proofs.SeriesSummer.Refinement.summerHaltsPassThrough"
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerHaltsPassThrough",
+            "Kalyx.Proofs.SeriesSummer.Refinement.loop_passes",
+            "Kalyx.Proofs.SeriesSummer.Refinement.loop_reaches"
           ]
         },
         {
@@ -1054,7 +1064,8 @@
           "id": "summer-bound-verbatim",
           "statement": "Kalyx.Statements.SeriesSummer.SummerBoundVerbatim",
           "theorems": [
-            "Kalyx.Proofs.SeriesSummer.Refinement.summerBoundVerbatim"
+            "Kalyx.Proofs.SeriesSummer.Refinement.summerBoundVerbatim",
+            "Kalyx.Proofs.SeriesSummer.Refinement.loop_bound"
           ]
         },
         {
@@ -1115,11 +1126,11 @@
     },
     {
       "name": "series-kernels",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "SeriesKernels",
       "feature": null,
-      "description": "The series kernels exp, log, atan and pi (src/numerical/elementary.rs, with the stop rule of src/numerical/summer.rs and the precision checks, power_two and floor_log2 of src/numerical.rs) with the real number type, enclosure and context of kalyx. For valid arguments every function returns normally, except that halve overflows its u32 count for an argument that needs 2^32 halvings, which exp_point never passes, and that floor_log2 is stated for a positive argument, which its debug assertion requires. Each returns the result of the chain of its calls that the statement fixes: the order of the calls, their arguments and contexts, the amounts charged, and every error unchanged; KernelInclusion adds that each successful enclosure contains the true value. All of this holds under hypotheses about the 40 functions that the extraction cuts, which are not proved, in five groups. NumberDelivers: the functions return normally and their successes are exact (Integer::bits, is_zero, magnitude_u64, shl_bits, increment and div_rem_rounded; Rational::clone, is_zero, is_positive, is_negative, add, subtract, multiply, divide, compare, abs_unchecked and power_of_two_unchecked; integer, natural, whole, half and fraction of src/numerical/elementary.rs); a success of Rational::divide or fraction shows that the divisor is not 0, and div_rem_rounded succeeds whenever the divisor is not 0 and a u64 holds the bit lengths of both integers. BallDelivers: the functions return normally, and a success is a valid enclosure that contains the true value, except that divide and reciprocal may return a state instead, and do so only if the divisor contains 0; a value of theirs shows that the divisor is not 0 (RealBall::from_rational, from_bounds, add, subtract, multiply, divide, reciprocal, square, negate and storage_cost, of which only the normal return is assumed). ContextReturns: the functions return normally, and nothing is said of their success (Context::limits, charge, check, check_bound_at, check_width_at, mark and restore). FaultReturns: fault returns an error of the given kind without a span. WidthBounded: an amount that check_width_at admits for IntegerBits is at most the width. The unconstrained items num_bigint::BigInt and Context are types without a definition; the first is read by an arbitrary function to the integers, and the second only occurs in the types of the cut functions. KernelPremisesSatisfiable states that the five groups hold together in a model over general types; for the 40 declarations over the two generated types they stay assumptions, which Lean cannot prove. The hypotheses do not model exhausted memory, which includes integers of more than 2^64 - 64 bits, for which BigInt::bits overflows, and they assume that the clock and the cancellation probe injected into the context return normally. The section \"Hypotheses about the cut functions\" of docs/components/numerical/contract.md gives the hypothesis for each function and why the code satisfies it. The mutant log-run-messages-swapped, named after an exchange of two messages in an earlier version of the code, reports an enclosure that contains 0 and positive numbers as outside the domain instead of undecided. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "description": "The series kernels exp, log, atan and pi (src/numerical/elementary.rs, with the stop rule of src/numerical/summer.rs and the precision checks, power_two and floor_log2 of src/numerical.rs) with the real number type, enclosure and context of kalyx. For valid arguments every function returns normally, except that halve overflows its u32 count for an argument that needs 2^32 halvings, which exp_point never passes, and that floor_log2 is stated for a positive argument, which its debug assertion requires. Each returns the result of the chain of its calls that the statement fixes: the order of the calls, their arguments and contexts, the amounts charged, and every error unchanged; KernelInclusion adds that each successful enclosure contains the true value. All of this holds under hypotheses about the 40 functions that the extraction cuts, which are not proved, in five groups. NumberDelivers: the functions return normally and their successes are exact (Integer::bits, is_zero, magnitude_u64, shl_bits, increment and div_rem_rounded; Rational::clone, is_zero, is_positive, is_negative, add, subtract, multiply, divide, compare, abs_unchecked and power_of_two_unchecked; integer, natural, whole, half and fraction of src/numerical/elementary.rs); a success of Rational::divide or fraction shows that the divisor is not 0, and div_rem_rounded succeeds whenever the divisor is not 0 and a u64 holds the bit lengths of both integers. BallDelivers: the functions return normally, and a success is a valid enclosure that contains the true value, except that divide and reciprocal may return a state instead, and do so only if the divisor contains 0; a value of theirs shows that the divisor is not 0 (RealBall::from_rational, from_bounds, add, subtract, multiply, divide, reciprocal, square, negate and storage_cost, of which only the normal return is assumed). ContextReturns: the functions return normally, and nothing is said of their success (Context::limits, charge, check, check_bound_at, check_width_at, mark and restore). FaultReturns: fault returns an error of the given kind without a span. WidthBounded: an amount that check_width_at admits for IntegerBits is at most the width. The unconstrained items num_bigint::BigInt and Context are types without a definition; the first is read by an arbitrary function to the integers, and the second only occurs in the types of the cut functions. KernelPremisesSatisfiable states that the five groups hold together in a model over general types; for the 40 declarations over the two generated types they stay assumptions, which Lean cannot prove. The hypotheses do not model exhausted memory, which includes integers of more than 2^64 - 64 bits, for which BigInt::bits overflows, and they assume that the clock and the cancellation probe injected into the context return normally. The section \"Hypotheses about the cut functions\" of docs/components/numerical/contract.md gives the hypothesis for each function and why the code satisfies it. The mutant log-run-messages-swapped, named after an exchange of two messages in an earlier version of the code, reports an enclosure that contains 0 and positive numbers as outside the domain instead of undecided. All 15 refinement statements are proved, and each source mutant is rejected by the theorem that it names.",
       "start_from": [
         "{impl crate::numerical::summer::Series for crate::numerical::elementary::ExpSeries}",
         "{impl crate::numerical::summer::Series for crate::numerical::elementary::LogSeries}",
@@ -1132,7 +1143,8 @@
         "crate::numerical::interval::RealBall::exp_run",
         "crate::numerical::interval::RealBall::log_run",
         "crate::numerical::interval::RealBall::atan_run",
-        "crate::numerical::interval::RealBall::pi_run"
+        "crate::numerical::interval::RealBall::pi_run",
+        "crate::number::Integer::is_zero"
       ],
       "opaque": [
         {
@@ -1461,98 +1473,187 @@
           "id": "stop-rule-refines",
           "statement": "Kalyx.Statements.SeriesKernels.StopRuleRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.stopRuleRefines"
+            "Kalyx.Proofs.SeriesKernels.Hooks.stopRuleRefines",
+            "Kalyx.Proofs.SeriesKernels.Hooks.small_runs"
           ]
         },
         {
           "id": "power-two-refines",
           "statement": "Kalyx.Statements.SeriesKernels.PowerTwoRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines"
+            "Kalyx.Proofs.SeriesKernels.Hooks.powerTwoRefines",
+            "Kalyx.Proofs.SeriesKernels.Reductions.magnitude_eq",
+            "Kalyx.Proofs.SeriesKernels.Hooks.power_two_runs",
+            "Kalyx.Proofs.SeriesKernels.Hooks.power_two_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.power_two_returns"
           ]
         },
         {
           "id": "exp-hooks-refine",
           "statement": "Kalyx.Statements.SeriesKernels.ExpHooksRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.expHooksRefine"
+            "Kalyx.Proofs.SeriesKernels.Hooks.expHooksRefine",
+            "Kalyx.Proofs.SeriesKernels.Reductions.divided",
+            "Kalyx.Proofs.SeriesKernels.Reductions.divide_positive_inverts",
+            "Kalyx.Proofs.SeriesKernels.Reductions.step_plus_one_eq",
+            "Kalyx.Proofs.SeriesKernels.Hooks.exp_term_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.exp_tail_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.exp_accumulate_inverts"
           ]
         },
         {
           "id": "log-hooks-refine",
           "statement": "Kalyx.Statements.SeriesKernels.LogHooksRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.logHooksRefine"
+            "Kalyx.Proofs.SeriesKernels.Hooks.logHooksRefine",
+            "Kalyx.Proofs.SeriesKernels.Reductions.step_odd_eq",
+            "Kalyx.Proofs.SeriesKernels.Hooks.log_term_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.log_tail_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.log_accumulate_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.log_advance_inverts"
           ]
         },
         {
           "id": "atan-hooks-refine",
           "statement": "Kalyx.Statements.SeriesKernels.AtanHooksRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Hooks.atanHooksRefine"
+            "Kalyx.Proofs.SeriesKernels.Hooks.atanHooksRefine",
+            "Kalyx.Proofs.SeriesKernels.Hooks.atan_term_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.atan_tail_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.atan_accumulate_inverts",
+            "Kalyx.Proofs.SeriesKernels.Hooks.atan_advance_inverts"
           ]
         },
         {
           "id": "enclose-refines",
           "statement": "Kalyx.Statements.SeriesKernels.EncloseRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Reductions.encloseRefines"
+            "Kalyx.Proofs.SeriesKernels.Reductions.encloseRefines",
+            "Kalyx.Proofs.SeriesKernels.Reductions.enclose_inverts",
+            "Kalyx.Proofs.SeriesKernels.Reductions.enclose_returns"
           ]
         },
         {
           "id": "reduction-loops-refine",
           "statement": "Kalyx.Statements.SeriesKernels.ReductionLoopsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Reductions.reductionLoopsRefine"
+            "Kalyx.Proofs.SeriesKernels.Reductions.reductionLoopsRefine",
+            "Kalyx.Proofs.SeriesKernels.Reductions.above_eq",
+            "Kalyx.Proofs.SeriesKernels.Reductions.halve_unfold",
+            "Kalyx.Proofs.SeriesKernels.Reductions.halving_step",
+            "Kalyx.Proofs.SeriesKernels.Reductions.halve_rounds",
+            "Kalyx.Proofs.SeriesKernels.Reductions.halve_overflows",
+            "Kalyx.Proofs.SeriesKernels.Reductions.halve_eq",
+            "Kalyx.Proofs.SeriesKernels.Reductions.halve_part",
+            "Kalyx.Proofs.SeriesKernels.Reductions.halve_returns",
+            "Kalyx.Proofs.SeriesKernels.Reductions.square_part",
+            "Kalyx.Proofs.SeriesKernels.Reductions.squares_return"
           ]
         },
         {
           "id": "exp-point-refines",
           "statement": "Kalyx.Statements.SeriesKernels.ExpPointRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines"
+            "Kalyx.Proofs.SeriesKernels.Refinement.expPointRefines",
+            "Kalyx.Proofs.SeriesKernels.Reductions.inverted",
+            "Kalyx.Proofs.SeriesKernels.Reductions.reciprocal_positive_inverts",
+            "Kalyx.Proofs.SeriesKernels.Refinement.after_int",
+            "Kalyx.Proofs.SeriesKernels.Refinement.after_above",
+            "Kalyx.Proofs.SeriesKernels.Refinement.inverted_try",
+            "Kalyx.Proofs.SeriesKernels.Refinement.clone_copies",
+            "Kalyx.Proofs.SeriesKernels.Refinement.stop_returns",
+            "Kalyx.Proofs.SeriesKernels.Refinement.steps_unfold",
+            "Kalyx.Proofs.SeriesKernels.Refinement.sum_steps_return",
+            "Kalyx.Proofs.SeriesKernels.Refinement.sum_series_returns",
+            "Kalyx.Proofs.SeriesKernels.Refinement.exp_hooks_return",
+            "Kalyx.Proofs.SeriesKernels.Refinement.exp_point_returns"
           ]
         },
         {
           "id": "log-kernels-refine",
           "statement": "Kalyx.Statements.SeriesKernels.LogKernelsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine"
+            "Kalyx.Proofs.SeriesKernels.Refinement.logKernelsRefine",
+            "Kalyx.Proofs.SeriesKernels.Refinement.pow_two_value",
+            "Kalyx.Proofs.SeriesKernels.Refinement.log_hooks_return",
+            "Kalyx.Proofs.SeriesKernels.Refinement.log_series_runs",
+            "Kalyx.Proofs.SeriesKernels.Refinement.log_series_returns",
+            "Kalyx.Proofs.SeriesKernels.Refinement.floor_log2_runs",
+            "Kalyx.Proofs.SeriesKernels.Refinement.floor_log2_returns",
+            "Kalyx.Proofs.SeriesKernels.Refinement.log_point_runs",
+            "Kalyx.Proofs.SeriesKernels.Refinement.log_point_returns",
+            "Kalyx.Proofs.SeriesKernels.Refinement.log_point_outside"
           ]
         },
         {
           "id": "atan-kernels-refine",
           "statement": "Kalyx.Statements.SeriesKernels.AtanKernelsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine"
+            "Kalyx.Proofs.SeriesKernels.Refinement.atanKernelsRefine",
+            "Kalyx.Proofs.SeriesKernels.Refinement.divided_try",
+            "Kalyx.Proofs.SeriesKernels.Refinement.atan_hooks_return",
+            "Kalyx.Proofs.SeriesKernels.Refinement.atan_series_runs",
+            "Kalyx.Proofs.SeriesKernels.Refinement.atan_series_returns",
+            "Kalyx.Proofs.SeriesKernels.Refinement.atan_point_returns"
           ]
         },
         {
           "id": "pi-run-refines",
           "statement": "Kalyx.Statements.SeriesKernels.PiRunRefines",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.piRunRefines"
+            "Kalyx.Proofs.SeriesKernels.Refinement.piRunRefines",
+            "Kalyx.Proofs.SeriesKernels.Refinement.pi_run_returns"
           ]
         },
         {
           "id": "kernel-runs-refine",
           "statement": "Kalyx.Statements.SeriesKernels.KernelRunsRefine",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Refinement.kernelRunsRefine"
+            "Kalyx.Proofs.SeriesKernels.Refinement.kernelRunsRefine",
+            "Kalyx.Proofs.SeriesKernels.Refinement.validated_try",
+            "Kalyx.Proofs.SeriesKernels.Refinement.precise_try"
           ]
         },
         {
           "id": "kernel-inclusion",
           "statement": "Kalyx.Statements.SeriesKernels.KernelInclusion",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Inclusion.kernelInclusion"
+            "Kalyx.Proofs.SeriesKernels.Inclusion.kernelInclusion",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.summation_round_inverts",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.sum_series_inverts",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.above_tells",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.clone_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.floor_log2_inverts",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.point_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.divide_positive_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.reciprocal_positive_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.square_repeatedly_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.int_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.enclose_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.exp_series_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.log_series_sum_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_series_sum_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.exp_point_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.log_series_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.log_point_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_series_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.pi_run_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_unit_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_positive_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_point_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.exp_run_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.atan_run_encloses",
+            "Kalyx.Proofs.SeriesKernels.Inclusion.log_run_encloses"
           ]
         },
         {
           "id": "kernel-vector-witnesses",
           "statement": "Kalyx.Statements.SeriesKernels.KernelVectorWitnesses",
           "theorems": [
-            "Kalyx.Proofs.SeriesKernels.Vectors.kernelVectorWitnesses"
+            "Kalyx.Proofs.SeriesKernels.Vectors.kernelVectorWitnesses",
+            "Kalyx.Proofs.SeriesKernels.Refinement.log_run_vectors",
+            "Kalyx.Proofs.SeriesKernels.Vectors.exp_point_at",
+            "Kalyx.Proofs.SeriesKernels.Vectors.exp_point_past"
           ]
         }
       ],
@@ -1804,11 +1905,11 @@
     },
     {
       "name": "collection-tree-text",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "CollectionTreeText",
       "feature": null,
-      "description": "The tree and text core of the collection values (src/value/collection/tree.rs and src/value/collection/text.rs): the byte scans starts_character, char_count and char_offset, the bounds smaller and slice_bounds, the key comparison compare_keys, and the traversals finish, copy_items, equal_items and equal_walk; same_keys, which equal_walk calls, has a statement of its own, and copy_keys, which copy_items calls, has clauses in that of copy_items. Each of these ten and same_keys returns normally, neither panicking nor running forever, with the whole result that Kalyx.Spec.Value.TreeText gives for it, the error and the context after a failed charge included, for every implementation of the traits Atom and Key and every input that meet the hypotheses of its statement. Clauses without a hypothesis on comparing or copying say that a charge that fails ends compare_keys, same_keys, copy_keys, copy_items and equal_walk with its error, at every step of their loops, whatever comparing and copying do; that same_keys returns false on two lists of different lengths; and that equal_items is equal_walk on two lists of the same length and returns False on others. The hypotheses on what the extraction leaves without a body are ChargeRefines on charge, which only calls Context::charge; MapKeyCompares on logical_bytes and order and MapKeyCopies on copy of Key for MapKey, together MapKeyImplements; PopsLast on Vec::pop; StringLen, StringEq, StringCmp and StringClone on the four operations of String; and BytesOf on str::as_bytes. AtomDuplicates and AtomCompares, together AtomReturns, are on the implementation of Atom and KeyImplements on that of Key; StackFits, StringsFit and SameLength bound the inputs. PremisesSatisfiable shows that all of them can be met together, not that the functions of Rust meet them. Where a caller implements them, the clock and the cancellation probe of the request have to return without a panic, and so have the methods value_equal, stored_eq and as_any of the payload of a value (AtomPayload), of which the first two must not put another context in the place of the one that they are given; otherwise ChargeRefines or AtomCompares need not hold. Observer and Integer are types without content: no statement says anything of an Observer, and an Integer enters only through an arbitrary map to the integers. Drop for Tree is extracted with the type Tree, but no extracted function contains a call of it; it and Vec::append, which it alone calls, are covered by no statement. The contract (docs/components/value/contract.md, section Extractability) states each hypothesis and why the code meets it. Planned: the refinement statements and source mutants are registered and their proofs are planned.",
+      "description": "The tree and text core of the collection values (src/value/collection/tree.rs and src/value/collection/text.rs): the byte scans starts_character, char_count and char_offset, the bounds smaller and slice_bounds, the key comparison compare_keys, and the traversals finish, copy_items, equal_items and equal_walk; same_keys, which equal_walk calls, has a statement of its own, and copy_keys, which copy_items calls, has clauses in that of copy_items. Each of these ten and same_keys returns normally, neither panicking nor running forever, with the whole result that Kalyx.Spec.Value.TreeText gives for it, the error and the context after a failed charge included, for every implementation of the traits Atom and Key and every input that meet the hypotheses of its statement. Clauses without a hypothesis on comparing or copying say that a charge that fails ends compare_keys, same_keys, copy_keys, copy_items and equal_walk with its error, at every step of their loops, whatever comparing and copying do; that same_keys returns false on two lists of different lengths; and that equal_items is equal_walk on two lists of the same length and returns False on others. The hypotheses on what the extraction leaves without a body are ChargeRefines on charge, which only calls Context::charge; MapKeyCompares on logical_bytes and order and MapKeyCopies on copy of Key for MapKey, together MapKeyImplements; PopsLast on Vec::pop; StringLen, StringEq, StringCmp and StringClone on the four operations of String; and BytesOf on str::as_bytes. AtomDuplicates and AtomCompares, together AtomReturns, are on the implementation of Atom and KeyImplements on that of Key; StackFits, StringsFit and SameLength bound the inputs. PremisesSatisfiable shows that all of them can be met together, not that the functions of Rust meet them. Where a caller implements them, the clock and the cancellation probe of the request have to return without a panic, and so have the methods value_equal, stored_eq and as_any of the payload of a value (AtomPayload), of which the first two must not put another context in the place of the one that they are given; otherwise ChargeRefines or AtomCompares need not hold. Observer and Integer are types without content: no statement says anything of an Observer, and an Integer enters only through an arbitrary map to the integers. Drop for Tree is extracted with the type Tree, but no extracted function contains a call of it; it and Vec::append, which it alone calls, are covered by no statement. The contract (docs/components/value/contract.md, section Extractability) states each hypothesis and why the code meets it. All 14 refinement statements are proved, and each source mutant is rejected by a theorem that it names.",
       "start_from": [
         "crate::value::collection::text::starts_character",
         "crate::value::collection::text::char_count",
@@ -1819,7 +1920,8 @@
         "crate::value::collection::tree::finish",
         "crate::value::collection::tree::copy_items",
         "crate::value::collection::tree::equal_items",
-        "crate::value::collection::tree::equal_walk"
+        "crate::value::collection::tree::equal_walk",
+        "{impl core::cmp::PartialEq for crate::error::CauseFrame}::eq"
       ],
       "opaque": [
         {
@@ -1882,7 +1984,9 @@
         "src/value/collection/key.rs#MapKey::order",
         "src/value/collection/key.rs#MapKey::copy"
       ],
-      "derived": [],
+      "derived": [
+        "src/error.rs#CauseFrame::eq"
+      ],
       "trusted_axioms": [],
       "proof_modules": [
         "Kalyx.Proofs.CollectionTreeText.Representation",
@@ -1944,14 +2048,24 @@
           "id": "compare-keys-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.CompareKeysRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.compareKeysRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.smaller_eq",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.string_logical_bytes",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.string_order"
           ]
         },
         {
           "id": "same-keys-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.SameKeysRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysBody_end",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysBody_ne",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeys_walks",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeysLoop_refines"
           ]
         },
         {
@@ -1965,14 +2079,53 @@
           "id": "copy-items-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.CopyItemsRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.string_copy",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysBody_end",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysBody_key",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeysLoop_refines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyKeys_refines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_empty",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_record_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_map_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.finish_children",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_last",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_up",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyBody_entry",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.copyItemsLoop_refines"
           ]
         },
         {
           "id": "equal-walk-refines",
           "statement": "Kalyx.Statements.CollectionTreeText.EqualWalkRefines",
           "theorems": [
-            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines"
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeys_names",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.sameKeys_mapKeys",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_cont",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_done",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_empty",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_end",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_texts_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_records_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_maps_err",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_atoms",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_texts",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_lists",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_tuples",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_records",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_maps",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalBody_pair",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkLoop_refines",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalk_begins",
+            "Kalyx.Proofs.CollectionTreeText.TreeRefinement.ne_ok"
           ]
         },
         {
@@ -2057,10 +2210,10 @@
           ]
         },
         {
-          "name": "equal-forgets-unknown",
+          "name": "equal-unknown-is-false",
           "file": "src/value/collection/tree.rs",
           "find": "                        Truth::Unknown => answer = Truth::Unknown,",
-          "replace": "                        Truth::Unknown => answer = Truth::True,",
+          "replace": "                        Truth::Unknown => answer = Truth::False,",
           "fails": [
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalWalkRefines",
             "Kalyx.Proofs.CollectionTreeText.TreeRefinement.equalItemsRefines"
@@ -2073,6 +2226,1979 @@
           "replace": "                return Ok(seen);",
           "fails": [
             "Kalyx.Proofs.CollectionTreeText.TextRefinement.charOffsetRefines"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "function-registry-lookup",
+      "state": "planned",
+      "budget": 1800,
+      "module": "RegistryLookup",
+      "feature": null,
+      "description": "The identity fields and the lookup of the function registry (src/registry.rs: named, lookup, resolve and record). Planned: the list of functions and the source mutants are fixed here. The three statements of the obligations are about the tables and the meaning of Kalyx.Spec.Registry alone; no statement refines the Rust code yet, so none says that a function of this target returns what the specification gives, and no mutant can be rejected by the theorem that its fails names. Refinement statements are to be added and to take over the fails lists. No mutant has been compiled or run. The one unconstrained item, String::from, builds the owned message of the error of resolve, which calls it through Error::new of src/error.rs, a function that this target does not list yet. The formal target result-states reaches String::from too, and two targets may not both reach one external item: before this target becomes formal, that part of resolve is to move into a private function of src/registry.rs, which the extraction then cuts.",
+      "start_from": [
+        "crate::registry::named",
+        "crate::registry::lookup",
+        "crate::registry::resolve",
+        "crate::registry::record"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [
+        "alloc::string::{impl core::convert::From<&'_0 str> for alloc::string::String}::from"
+      ],
+      "proves": [
+        "src/registry.rs#named",
+        "src/registry.rs#lookup",
+        "src/registry.rs#resolve",
+        "src/registry.rs#record"
+      ],
+      "unclosed": [],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Registry.Records"
+      ],
+      "obligations": [
+        {
+          "id": "records-follow-keys",
+          "statement": "Kalyx.Statements.Registry.RecordsFollowKeys",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "id": "lookup-finds-names",
+          "statement": "Kalyx.Statements.Registry.LookupFindsNames",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "id": "call-error-order",
+          "statement": "Kalyx.Statements.Registry.CallErrorOrder",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Records.callErrorOrder"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "rename-record",
+          "file": "src/registry.rs",
+          "find": "name: *b\"sin\\0\\0\\0\\0\\0\"",
+          "replace": "name: *b\"sim\\0\\0\\0\\0\\0\"",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "swap-records",
+          "file": "src/registry.rs",
+          "find": "    FunctionRecord {\n        id: FunctionId::Sin,\n        name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n    FunctionRecord {\n        id: FunctionId::Cos,\n        name: *b\"cos\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n",
+          "replace": "    FunctionRecord {\n        id: FunctionId::Cos,\n        name: *b\"cos\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n    FunctionRecord {\n        id: FunctionId::Sin,\n        name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 3,\n        arity: 1,\n        roles: [FunctionRole::Operand, FunctionRole::Operand],\n    },\n",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "rootn-arity",
+          "file": "src/registry.rs",
+          "find": "length: 5,\n        arity: 2,",
+          "replace": "length: 5,\n        arity: 1,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "degree-role",
+          "file": "src/registry.rs",
+          "find": "roles: [FunctionRole::Operand, FunctionRole::Degree],",
+          "replace": "roles: [FunctionRole::Operand, FunctionRole::Operand],",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "length-beyond-capacity",
+          "file": "src/registry.rs",
+          "find": "name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 3,",
+          "replace": "name: *b\"sin\\0\\0\\0\\0\\0\",\n        length: 9,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "name-padding",
+          "file": "src/registry.rs",
+          "find": "name: *b\"abs\\0\\0\\0\\0\\0\",",
+          "replace": "name: *b\"abs\\0\\0\\0\\0X\",",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "lookup-skips-last",
+          "file": "src/registry.rs",
+          "find": "while index < RECORDS.len() {",
+          "replace": "while index + 1 < RECORDS.len() {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "named-prefix",
+          "file": "src/registry.rs",
+          "find": "if record.length != name.len() {",
+          "replace": "if record.length > name.len() {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "named-skips-first-byte",
+          "file": "src/registry.rs",
+          "find": "let mut index = 0;\n    while index < record.length {",
+          "replace": "let mut index = 1;\n    while index < record.length {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "named-skips-last-byte",
+          "file": "src/registry.rs",
+          "find": "while index < record.length {",
+          "replace": "while index + 1 < record.length {",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        },
+        {
+          "name": "record-access",
+          "file": "src/registry.rs",
+          "find": "FunctionId::Sin => RECORDS[0],",
+          "replace": "FunctionId::Sin => RECORDS[1],",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.recordsFollowKeys"
+          ]
+        },
+        {
+          "name": "resolve-other-kind",
+          "file": "src/registry.rs",
+          "find": "FaultKind::Syntax, span, \"unknown function\"",
+          "replace": "FaultKind::OutsideDomain, span, \"unknown function\"",
+          "fails": [
+            "Kalyx.Proofs.Registry.Records.lookupFindsNames"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "function-registry-items",
+      "state": "planned",
+      "budget": 1800,
+      "module": "RegistryItems",
+      "feature": null,
+      "description": "The items and the identity list of the function registry (src/registry.rs: items, which returns the 39 slots of a record, and identity, which returns an entry of the identity list). Planned: the list of functions and the source mutants are fixed here. The fourteen statements of the obligations are about the tables and the meaning of Kalyx.Spec.Registry alone; no statement refines the Rust code yet, so none says that a function of this target returns what the specification gives, and no mutant can be rejected by the theorem that its fails names. Refinement statements are to be added and to take over the fails lists. No mutant has been compiled or run.",
+      "start_from": [
+        "crate::registry::items",
+        "crate::registry::identity"
+      ],
+      "opaque": [],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/registry.rs#items",
+        "src/registry.rs#identity"
+      ],
+      "unclosed": [],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Registry.Analytic",
+        "Kalyx.Proofs.Registry.Cuts",
+        "Kalyx.Proofs.Registry.Derivatives",
+        "Kalyx.Proofs.Registry.Domains",
+        "Kalyx.Proofs.Registry.Identities",
+        "Kalyx.Proofs.Registry.Numerical",
+        "Kalyx.Proofs.Registry.Rejections",
+        "Kalyx.Proofs.Registry.Slots",
+        "Kalyx.Proofs.Registry.Symmetries",
+        "Kalyx.Proofs.Registry.Values",
+        "Kalyx.Proofs.Registry.Verified"
+      ],
+      "obligations": [
+        {
+          "id": "domains-exact",
+          "statement": "Kalyx.Statements.Registry.DomainsExact",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Domains.domainsExact"
+          ]
+        },
+        {
+          "id": "cuts-exact",
+          "statement": "Kalyx.Statements.Registry.CutsExact",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "id": "principal-ranges",
+          "statement": "Kalyx.Statements.Registry.PrincipalRanges",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Values.principalRanges"
+          ]
+        },
+        {
+          "id": "point-values",
+          "statement": "Kalyx.Statements.Registry.PointValues",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "id": "symmetries",
+          "statement": "Kalyx.Statements.Registry.Symmetries",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "id": "zeros-and-poles",
+          "statement": "Kalyx.Statements.Registry.ZerosAndPoles",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Analytic.zerosAndPoles"
+          ]
+        },
+        {
+          "id": "derivatives-on-regions",
+          "statement": "Kalyx.Statements.Registry.DerivativesOnRegions",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "id": "analyticity-holds",
+          "statement": "Kalyx.Statements.Registry.AnalyticityHolds",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Analytic.analyticityHolds"
+          ]
+        },
+        {
+          "id": "inference-holds",
+          "statement": "Kalyx.Statements.Registry.InferenceHolds",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Slots.inferenceHolds"
+          ]
+        },
+        {
+          "id": "numerical-slots",
+          "statement": "Kalyx.Statements.Registry.NumericalSlots",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Numerical.numericalSlots"
+          ]
+        },
+        {
+          "id": "identities-hold",
+          "statement": "Kalyx.Statements.Registry.IdentitiesHold",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Identities.identitiesHold"
+          ]
+        },
+        {
+          "id": "exempt-slots-empty",
+          "statement": "Kalyx.Statements.Registry.ExemptSlotsEmpty",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Slots.exemptSlotsEmpty"
+          ]
+        },
+        {
+          "id": "verified-facts",
+          "statement": "Kalyx.Statements.Registry.VerifiedFacts",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Verified.verifiedFacts"
+          ]
+        },
+        {
+          "id": "false-facts-rejected",
+          "statement": "Kalyx.Statements.Registry.FalseFactsRejected",
+          "theorems": [
+            "Kalyx.Proofs.Registry.Rejections.falseFactsRejected"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "items-access",
+          "file": "src/registry.rs",
+          "find": "FunctionId::Sin => ITEMS[0],",
+          "replace": "FunctionId::Sin => ITEMS[1],",
+          "fails": [
+            "Kalyx.Proofs.Registry.Verified.verifiedFacts"
+          ]
+        },
+        {
+          "name": "log-zero-value",
+          "file": "src/registry.rs",
+          "find": "at_zero: FunctionPointValue::NoValue,\n        at_one: FunctionPointValue::Zero,",
+          "replace": "at_zero: FunctionPointValue::Zero,\n        at_one: FunctionPointValue::Zero,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "name": "asin-closed-region",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Arcsine,\n        region: FunctionRegion::RealOpenUnitInterval,",
+          "replace": "derivative: FunctionDerivative::Arcsine,\n        region: FunctionRegion::Domain,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "log-cut-none",
+          "file": "src/registry.rs",
+          "find": "cut: FunctionCut::Logarithm,",
+          "replace": "cut: FunctionCut::NoCut,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "log-cut-root",
+          "file": "src/registry.rs",
+          "find": "cut: FunctionCut::Logarithm,",
+          "replace": "cut: FunctionCut::Root,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "sin-cut-larger",
+          "file": "src/registry.rs",
+          "find": "    // sin\n    FunctionItems {\n        domain: FunctionDomain::Total,\n        support: FunctionSupport::Complex,\n        cut: FunctionCut::NoCut,",
+          "replace": "    // sin\n    FunctionItems {\n        domain: FunctionDomain::Total,\n        support: FunctionSupport::Complex,\n        cut: FunctionCut::Logarithm,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "rootn-cut-at-degree-one",
+          "file": "src/registry.rs",
+          "find": "cut: FunctionCut::RootFromDegreeTwo,",
+          "replace": "cut: FunctionCut::Root,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Cuts.cutsExact"
+          ]
+        },
+        {
+          "name": "sqrt-region-through-zero",
+          "file": "src/registry.rs",
+          "find": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::NoSignRule,\n        conjugation: FunctionConjugation::OffCut,\n        zeros_and_poles: FunctionZerosAndPoles::ZeroAtOrigin,\n        derivative: FunctionDerivative::RootPower,\n        region: FunctionRegion::OffCutOrRealNonzero,",
+          "replace": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::NoSignRule,\n        conjugation: FunctionConjugation::OffCut,\n        zeros_and_poles: FunctionZerosAndPoles::ZeroAtOrigin,\n        derivative: FunctionDerivative::RootPower,\n        region: FunctionRegion::OffCutOrRealDomain,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "cos-turn-value",
+          "file": "src/registry.rs",
+          "find": "FunctionQuarterValue::One,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::MinusOne,\n            FunctionQuarterValue::Zero,",
+          "replace": "FunctionQuarterValue::One,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::One,\n            FunctionQuarterValue::Zero,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "name": "exp-period-pi",
+          "file": "src/registry.rs",
+          "find": "period: FunctionPeriod::TwoPiI,",
+          "replace": "period: FunctionPeriod::Pi,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "tan-domain-total",
+          "file": "src/registry.rs",
+          "find": "domain: FunctionDomain::CosineNonzero,",
+          "replace": "domain: FunctionDomain::Total,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Domains.domainsExact"
+          ]
+        },
+        {
+          "name": "log-rule-itself",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Reciprocal,",
+          "replace": "derivative: FunctionDerivative::Itself,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "cos-parity-odd",
+          "file": "src/registry.rs",
+          "find": "parity: FunctionParity::Even,\n        sign_rule: FunctionSignRule::NoSignRule,",
+          "replace": "parity: FunctionParity::Odd,\n        sign_rule: FunctionSignRule::NoSignRule,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "sqrt-sign-rule",
+          "file": "src/registry.rs",
+          "find": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::NoSignRule,",
+          "replace": "undefined_points: FunctionUndefinedPoints::NoPoints,\n        period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::Modulus,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "tan-turn-none",
+          "file": "src/registry.rs",
+          "find": "FunctionQuarterValue::Zero,\n            FunctionQuarterValue::Undefined,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::Undefined,",
+          "replace": "FunctionQuarterValue::Zero,\n            FunctionQuarterValue::NoQuarterTurns,\n            FunctionQuarterValue::Zero,\n            FunctionQuarterValue::Undefined,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Values.pointValues"
+          ]
+        },
+        {
+          "name": "log-region-domain",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Reciprocal,\n        region: FunctionRegion::OffCutOrRealDomain,",
+          "replace": "derivative: FunctionDerivative::Reciprocal,\n        region: FunctionRegion::Domain,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "abs-region-complex",
+          "file": "src/registry.rs",
+          "find": "derivative: FunctionDerivative::Sign,\n        region: FunctionRegion::RealNonzero,",
+          "replace": "derivative: FunctionDerivative::Sign,\n        region: FunctionRegion::OffCutOrRealNonzero,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Derivatives.derivativesOnRegions"
+          ]
+        },
+        {
+          "name": "sin-period-none",
+          "file": "src/registry.rs",
+          "find": "period: FunctionPeriod::TwoPi,\n        parity: FunctionParity::Odd,",
+          "replace": "period: FunctionPeriod::NoPeriod,\n        parity: FunctionParity::Odd,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "abs-parity-none",
+          "file": "src/registry.rs",
+          "find": "parity: FunctionParity::Even,\n        sign_rule: FunctionSignRule::Modulus,",
+          "replace": "parity: FunctionParity::NoParity,\n        sign_rule: FunctionSignRule::Modulus,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Symmetries.symmetries"
+          ]
+        },
+        {
+          "name": "exp-log-unconditional",
+          "file": "src/registry.rs",
+          "find": "id: FunctionIdentityId::ExpLog,\n        class: FunctionIdentityClass::KeepsLeftDomain,",
+          "replace": "id: FunctionIdentityId::ExpLog,\n        class: FunctionIdentityClass::Unconditional,",
+          "fails": [
+            "Kalyx.Proofs.Registry.Identities.identitiesHold"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "context-budget-core",
+      "state": "formal",
+      "budget": 1800,
+      "module": "ContextBudgetCore",
+      "feature": null,
+      "description": "The accounting core of the request context (src/context.rs): the charges of work and of output, the reading of the clock and of the cancellation probe, the deadline, the checks against the limits, the admission of storage, the reservations of temporaries, and the arithmetic, the accessors and the error constructors that these use, with the functions of src/context/limits.rs, src/context/storage.rs, src/context/observer.rs and src/error.rs that they reach. On every context, and not only on one within its limits, each of the 43 functions returns normally under the hypotheses below, neither panicking nor running forever, with the result, the kind of failure, its limit, scope, allowed value and amount, and the context after the call, a failed one included, that Kalyx.Spec.Context gives for it. What the specification leaves out, the statements give themselves: the span of an error, which is the one that the call was given or none, that the error has no cause frame, the value of the deadline, the frame table, the number of the frames entered and the observer. CoreInvariantHolds and ChargeLawsHold carry the invariants and the charge laws of the specification over to the extracted context; CoreInvariantHolds alone also takes the hypothesis that the context satisfies the invariant. That a call returns is said under two groups of hypotheses about the four functions that the extraction cuts, which are not proved, and each statement takes only the groups that it needs. That every call of charge, charge_at, charge_output, with_timeout and the private steps poll_deadline, observe, deadline_reached, exhausted and admit_work that returns has the result of the specification takes no hypothesis, and the laws of ChargeLawsHold and CoreInvariantHolds speak of the calls that return as well. ReadingsReturn: ClockHandle::now and ProbeHandle::cancelled, which call the injected clock and the injected cancellation probe, return normally; it covers the implementations of Clock and CancelProbe that a caller supplies as well as the default ones, and since kalyx cannot check those of a caller, it is a condition on the caller there. TextReturns: text and limit_message of src/error.rs, which build owned strings, return normally. The checks of fields, parameters and storage costs, admit_output and reserve need it only for a call that fails. The two groups say nothing about what the four functions return: not the readings, nor that the clock never decreases, nor that a cancelled probe stays cancelled, nor the text. So no statement says which message an error holds or which name an error carries for a request parameter. ContextVectorWitnesses gives the results of 44 frozen inputs; where such a call reads the clock or the probe, it supposes what those readings are. The hypotheses do not model exhausted memory. PremisesSatisfiable shows that they can be met together, not that the functions of Rust meet them. ClockHandle and ProbeHandle are types without a definition. The derived equality of Storage, which Context::reserve calls, is covered by StorageArithmeticRefines. The frame table, the two constructors of Context, which take trait objects, and the formatting of Context are not part of this target. The theorems about the retained totals speak of the field frames_total; that it is the sum of the costs in the frame table is not stated here. Nor is it stated that a new context satisfies the invariant, which CoreInvariantHolds says that the operations keep. The contract (docs/components/context/contract.md, section Extractability) states each hypothesis and why the code meets it. All 19 refinement statements are proved, and each source mutant is rejected by a theorem that it names.",
+      "start_from": [
+        "crate::context::overrun_bound",
+        "crate::context::fit",
+        "crate::context::lower",
+        "crate::context::retained_exceeded",
+        "crate::context::field_exceeded",
+        "crate::context::Reserved::cost",
+        "crate::context::Context::with_deadline",
+        "crate::context::Context::with_timeout",
+        "crate::context::Context::limits",
+        "crate::context::Context::work_used",
+        "crate::context::Context::output_used",
+        "crate::context::Context::retained",
+        "crate::context::Context::charge",
+        "crate::context::Context::charge_at",
+        "crate::context::Context::charge_output",
+        "crate::context::Context::observe",
+        "crate::context::Context::poll_deadline",
+        "crate::context::Context::admit_work",
+        "crate::context::Context::exhausted",
+        "crate::context::Context::deadline_reached",
+        "crate::context::Context::admit_output",
+        "crate::context::Context::check",
+        "crate::context::Context::check_at",
+        "crate::context::Context::check_bound_at",
+        "crate::context::Context::check_width_at",
+        "crate::context::Context::check_parameter",
+        "crate::context::Context::check_storage",
+        "crate::context::Context::check_storage_at",
+        "crate::context::Context::admit",
+        "crate::context::Context::reserve",
+        "crate::context::Context::release",
+        "crate::context::observer::Observer::cancelled",
+        "crate::context::storage::Storage::saturating_add",
+        "{impl core::cmp::PartialEq for crate::context::storage::Storage}::eq"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::context::handle",
+          "source": "src/context/handle.rs",
+          "reason": "The handles of the injected clock and of the injected cancellation probe, each a boxed trait object behind one forwarded call; the pinned Aeneas does not translate trait objects. The target reaches the types ClockHandle and ProbeHandle, whose generated declarations have no content, and the functions ClockHandle::now and ProbeHandle::cancelled, whose generated declarations have no bodies. The clauses that say that a call which reaches them returns take the hypothesis ReadingsReturn, that each call of the two returns normally, for the implementations of a caller as well, which kalyx cannot check, so that it is a condition on the caller there, and nothing about the reading; the vector witnesses instead suppose the readings of their own call (docs/components/context/contract.md, section Extractability)."
+        },
+        {
+          "pattern": "crate::error::text",
+          "source": "src/error.rs",
+          "reason": "The owned copy of a string slice, for the messages of cancellation and of an expired deadline and for the name of a request parameter. It calls String::from, for which the gate has no model. The generated declaration has no body. The clauses that say that a call which builds an error returns take the hypothesis TextReturns, that it returns normally, and nothing about the string (docs/components/context/contract.md, section Extractability)."
+        },
+        {
+          "pattern": "crate::error::limit_message",
+          "source": "src/error.rs",
+          "reason": "The message of an exhausted limit, built from the name of the limit with String::from and String::push_str, for which the gate has no models. The generated declaration has no body. The clauses that say that a call which builds an error returns take the hypothesis TextReturns, that it returns normally, and nothing about the string (docs/components/context/contract.md, section Extractability)."
+        }
+      ],
+      "models": null,
+      "unconstrained": [
+        "kalyx::context::handle::ClockHandle",
+        "kalyx::context::handle::ProbeHandle"
+      ],
+      "proves": [
+        "src/context.rs#overrun_bound",
+        "src/context.rs#Reserved::cost",
+        "src/context.rs#Context::with_deadline",
+        "src/context.rs#Context::with_timeout",
+        "src/context.rs#Context::limits",
+        "src/context.rs#Context::work_used",
+        "src/context.rs#Context::output_used",
+        "src/context.rs#Context::retained",
+        "src/context.rs#Context::charge",
+        "src/context.rs#Context::charge_at",
+        "src/context.rs#Context::charge_output",
+        "src/context.rs#Context::observe",
+        "src/context.rs#Context::poll_deadline",
+        "src/context.rs#Context::admit_work",
+        "src/context.rs#Context::exhausted",
+        "src/context.rs#Context::deadline_reached",
+        "src/context.rs#Context::admit_output",
+        "src/context.rs#Context::check",
+        "src/context.rs#Context::check_at",
+        "src/context.rs#Context::check_bound_at",
+        "src/context.rs#Context::check_width_at",
+        "src/context.rs#Context::check_parameter",
+        "src/context.rs#Context::check_storage",
+        "src/context.rs#Context::check_storage_at",
+        "src/context.rs#Context::admit",
+        "src/context.rs#Context::reserve",
+        "src/context.rs#Context::release",
+        "src/context.rs#lower",
+        "src/context.rs#fit",
+        "src/context.rs#retained_exceeded",
+        "src/context.rs#field_exceeded",
+        "src/context/observer.rs#Observer::cancelled",
+        "src/context/observer.rs#Observer::reached",
+        "src/context/observer.rs#Observer::now",
+        "src/error.rs#Error::resource_limit",
+        "src/error.rs#Error::cancelled",
+        "src/error.rs#Error::deadline_exceeded",
+        "src/error.rs#LimitExceeded::new",
+        "src/error.rs#LimitExceeded::id",
+        "src/context/storage.rs#Storage::new",
+        "src/context/storage.rs#Storage::saturating_add",
+        "src/context/storage.rs#Storage::saturating_sub",
+        "src/context/limits.rs#Limits::get"
+      ],
+      "unclosed": [
+        "src/context/handle.rs#ClockHandle::now",
+        "src/context/handle.rs#ProbeHandle::cancelled",
+        "src/error.rs#text",
+        "src/error.rs#limit_message"
+      ],
+      "derived": [
+        "src/context/storage.rs#Storage::eq"
+      ],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.ContextBudgetCore.Representation",
+        "Kalyx.Proofs.ContextBudgetCore.Basics",
+        "Kalyx.Proofs.ContextBudgetCore.Charging",
+        "Kalyx.Proofs.ContextBudgetCore.Admission",
+        "Kalyx.Proofs.ContextBudgetCore.Laws",
+        "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses"
+      ],
+      "obligations": [
+        {
+          "id": "context-abstraction-faithful",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ContextAbstractionFaithful",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Representation.contextAbstractionFaithful"
+          ]
+        },
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.ContextBudgetCore.PremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Representation.premisesSatisfiable"
+          ]
+        },
+        {
+          "id": "readings-refine",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ReadingsRefine",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.observer_reached_meets"
+          ]
+        },
+        {
+          "id": "error-constructors-refine",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ErrorConstructorsRefine",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_cancelled_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.error_deadline_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.resource_limit_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.field_exceeded_meets",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.retained_exceeded_meets"
+          ]
+        },
+        {
+          "id": "storage-arithmetic-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.StorageArithmeticRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines"
+          ]
+        },
+        {
+          "id": "accessors-refine",
+          "statement": "Kalyx.Statements.ContextBudgetCore.AccessorsRefine",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.limits_get_eq"
+          ]
+        },
+        {
+          "id": "overrun-bound-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.OverrunBoundRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines"
+          ]
+        },
+        {
+          "id": "deadline-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.DeadlineRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Basics.with_timeout_meets"
+          ]
+        },
+        {
+          "id": "poll-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.PollRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.poll_deadline_given"
+          ]
+        },
+        {
+          "id": "work-admission-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.WorkAdmissionRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines"
+          ]
+        },
+        {
+          "id": "charge-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ChargeRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_ret",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_at_given"
+          ]
+        },
+        {
+          "id": "charge-output-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ChargeOutputRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.charge_output_given"
+          ]
+        },
+        {
+          "id": "storage-admission-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.StorageAdmissionRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+          ]
+        },
+        {
+          "id": "checks-refine",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ChecksRefine",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine"
+          ]
+        },
+        {
+          "id": "check-parameter-refines",
+          "statement": "Kalyx.Statements.ContextBudgetCore.CheckParameterRefines",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines"
+          ]
+        },
+        {
+          "id": "reservations-refine",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ReservationsRefine",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storage_zero",
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reserve_ret"
+          ]
+        },
+        {
+          "id": "charge-laws-hold",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ChargeLawsHold",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold"
+          ]
+        },
+        {
+          "id": "core-invariant-holds",
+          "statement": "Kalyx.Statements.ContextBudgetCore.CoreInvariantHolds",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds"
+          ]
+        },
+        {
+          "id": "context-vector-witnesses",
+          "statement": "Kalyx.Statements.ContextBudgetCore.ContextVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.ContextBudgetCore.VectorWitnesses.contextVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "poll-constant-65",
+          "file": "src/context.rs",
+          "find": "pub const POLL_WINDOW: u32 = 64;",
+          "replace": "pub const POLL_WINDOW: u32 = 65;",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.coreInvariantHolds"
+          ]
+        },
+        {
+          "name": "bits-rejects-the-limit",
+          "file": "src/context.rs",
+          "find": "                if value > allowed {\n                    return Err(field_exceeded(",
+          "replace": "                if value >= allowed {\n                    return Err(field_exceeded(",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine"
+          ]
+        },
+        {
+          "name": "deadline-keeps-credit",
+          "file": "src/context.rs",
+          "find": "        self.credit = 0;\n        self.expired = false;",
+          "replace": "        self.credit = POLL_WINDOW - 1;\n        self.expired = false;",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines"
+          ]
+        },
+        {
+          "name": "cancellation-after-deadline",
+          "file": "src/context.rs",
+          "find": "        if self.observer.cancelled() {\n            return Err(Error::cancelled(span));\n        }\n        if self.poll_deadline(amount) {\n            return Err(Error::deadline_exceeded(span));\n        }\n",
+          "replace": "        if self.poll_deadline(amount) {\n            return Err(Error::deadline_exceeded(span));\n        }\n        if self.observer.cancelled() {\n            return Err(Error::cancelled(span));\n        }\n",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold"
+          ]
+        },
+        {
+          "name": "no-clock-read-before-exhaustion",
+          "file": "src/context.rs",
+          "find": "        if self.deadline_reached() {\n            self.expired = true;\n            return Error::deadline_exceeded(span);\n        }\n",
+          "replace": "",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines"
+          ]
+        },
+        {
+          "name": "charge-rejects-the-budget",
+          "file": "src/context.rs",
+          "find": "if total > self.limits.max_work {",
+          "replace": "if total >= self.limits.max_work {",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.workAdmissionRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeRefines",
+            "Kalyx.Proofs.ContextBudgetCore.Laws.chargeLawsHold"
+          ]
+        },
+        {
+          "name": "temporary-without-frames",
+          "file": "src/context.rs",
+          "find": "self.admit(self.frames_total, cost, scope, span)?;",
+          "replace": "self.admit(Storage::ZERO, cost, scope, span)?;",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+          ]
+        },
+        {
+          "name": "temporary-ignores-reserved-nodes",
+          "file": "src/context.rs",
+          "find": "            self.temporaries.nodes,\n            cost.nodes,",
+          "replace": "            0,\n            cost.nodes,",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+          ]
+        },
+        {
+          "name": "temporary-ignores-reserved-bytes",
+          "file": "src/context.rs",
+          "find": "            self.temporaries.bytes,\n            cost.bytes,",
+          "replace": "            0,\n            cost.bytes,",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+          ]
+        },
+        {
+          "name": "error-kind-iteration-limit",
+          "file": "src/error.rs",
+          "find": "cause: ErrorCause::ResourceLimit(exceeded),",
+          "replace": "cause: ErrorCause::Fault(FaultKind::Internal),",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.errorConstructorsRefine"
+          ]
+        },
+        {
+          "name": "reservation-overwrites-outer",
+          "file": "src/context.rs",
+          "find": "self.temporaries = total.saturating_sub(self.frames_total);",
+          "replace": "self.temporaries = total\n            .saturating_sub(self.frames_total)\n            .saturating_sub(self.temporaries);",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+          ]
+        },
+        {
+          "name": "reservation-node-overflow-saturates",
+          "file": "src/context.rs",
+          "find": "match a.checked_add(b) {",
+          "replace": "match Some(a.saturating_add(b)) {",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+          ]
+        },
+        {
+          "name": "reservation-byte-overflow-saturates",
+          "file": "src/context.rs",
+          "find": "match partial.checked_add(c) {",
+          "replace": "match Some(partial.saturating_add(c)) {",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.storageAdmissionRefines"
+          ]
+        },
+        {
+          "name": "reservation-writes-before-admission",
+          "file": "src/context.rs",
+          "find": "        let total = self.admit(self.frames_total, cost, LimitScope::Temporary, None)?;\n        // Exact: the total includes the frame costs.\n        self.temporaries = total.saturating_sub(self.frames_total);\n",
+          "replace": "        self.temporaries = self.temporaries.saturating_add(cost);\n        self.admit(self.frames_total, Storage::ZERO, LimitScope::Temporary, None)?;\n",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+          ]
+        },
+        {
+          "name": "reservation-zero-extra-check",
+          "file": "src/context.rs",
+          "find": "        if cost == Storage::ZERO {",
+          "replace": "        if cost == Storage::ZERO && self.temporaries == Storage::ZERO {",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+          ]
+        },
+        {
+          "name": "reservation-changes-work",
+          "file": "src/context.rs",
+          "find": "        // Exact: the total includes the frame costs.\n",
+          "replace": "        self.work = self.work.saturating_add(1);\n",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+          ]
+        },
+        {
+          "name": "reservation-drop-clears-outer",
+          "file": "src/context.rs",
+          "find": "self.temporaries = self.temporaries.saturating_sub(cost);",
+          "replace": "self.temporaries = cost.saturating_sub(cost);",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.reservationsRefine"
+          ]
+        },
+        {
+          "name": "reservation-reborrow-loses-outer",
+          "file": "src/context.rs",
+          "find": "self.frames_total.saturating_add(self.temporaries)",
+          "replace": "self.frames_total.saturating_add(Storage::ZERO)",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.accessorsRefine"
+          ]
+        },
+        {
+          "name": "output-rejects-the-limit",
+          "file": "src/context.rs",
+          "find": "        if total > allowed {\n            return Err(field_exceeded(",
+          "replace": "        if total >= allowed {\n            return Err(field_exceeded(",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines"
+          ]
+        },
+        {
+          "name": "output-checked-after-work",
+          "file": "src/context.rs",
+          "find": "        let output = self.admit_output(bytes)?;\n        let work = self.admit_work(bytes, None)?;\n",
+          "replace": "        let work = self.admit_work(bytes, None)?;\n        let output = self.admit_output(bytes)?;\n",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.chargeOutputRefines"
+          ]
+        },
+        {
+          "name": "large-charge-keeps-window",
+          "file": "src/context.rs",
+          "find": "            self.credit = if amount >= LARGE_CHARGE {\n                0\n",
+          "replace": "            self.credit = if amount >= LARGE_CHARGE {\n                POLL_WINDOW - 1\n",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines"
+          ]
+        },
+        {
+          "name": "expiry-not-recorded",
+          "file": "src/context.rs",
+          "find": "            self.expired = self.observer.reached(deadline);\n            self.expired\n",
+          "replace": "            self.observer.reached(deadline)\n",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Charging.pollRefines"
+          ]
+        },
+        {
+          "name": "timeout-wraps",
+          "file": "src/context.rs",
+          "find": "now.saturating_add(nanos)",
+          "replace": "now.wrapping_add(nanos)",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.deadlineRefines"
+          ]
+        },
+        {
+          "name": "width-takes-the-larger",
+          "file": "src/context.rs",
+          "find": "if width < limit { width } else { limit }",
+          "replace": "if width > limit { width } else { limit }",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine"
+          ]
+        },
+        {
+          "name": "bound-reports-other-measure",
+          "file": "src/context.rs",
+          "find": "                        Retained::StorageBytes,\n",
+          "replace": "                        Retained::Nodes,\n",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checksRefine"
+          ]
+        },
+        {
+          "name": "overrun-bound-flipped",
+          "file": "src/context.rs",
+          "find": "if last_large > SMALL_OVERRUN {",
+          "replace": "if last_large < SMALL_OVERRUN {",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.overrunBoundRefines"
+          ]
+        },
+        {
+          "name": "lower-takes-the-larger",
+          "file": "src/context.rs",
+          "find": "if current.nodes < bound.nodes {",
+          "replace": "if current.nodes > bound.nodes {",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.storageArithmeticRefines"
+          ]
+        },
+        {
+          "name": "parameter-reports-the-value",
+          "file": "src/context.rs",
+          "find": "                None,\n                allowed,\n                LimitAmount::Required(value),\n            );",
+          "replace": "                None,\n                value,\n                LimitAmount::Required(value),\n            );",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Admission.checkParameterRefines"
+          ]
+        },
+        {
+          "name": "reached-is-strict",
+          "file": "src/context/observer.rs",
+          "find": "self.clock.now() >= deadline",
+          "replace": "self.clock.now() > deadline",
+          "fails": [
+            "Kalyx.Proofs.ContextBudgetCore.Basics.readingsRefine"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "binary64-directed",
+      "state": "formal",
+      "budget": 1800,
+      "module": "Binary64Directed",
+      "feature": null,
+      "description": "The bit operations and neighbours of the binary64 path that directed rounding and the intervals use (src/binary64.rs: sign_bit, is_nan, is_infinite, is_finite, is_zero, negate, less, next_up and next_down) and the directed helpers (src/binary64/directed.rs: overflow, residuals, add, sub, mul, div and sqrt). The statements say that the first nine, overflow and residuals return the result of the functions on patterns of Kalyx.Spec.Binary64 for every pattern, to the bit and without a hypothesis. They say that the five helpers add, sub, mul, div and sqrt return for every operand and that their two results decode to those of Primitives.directedAdd, directedSub, directedMul, directedDiv and directedSqrt, also in the corner where the error of TwoSum is not finite; DirectedCodeRoundings says which roundings of the exact result they are, a zero divisor, the square root of -0, a sum or a difference with an operand that is not finite, and that corner excepted, and that they enclose an exact sum or difference in the corner too. The theorems about the five helpers take as hypotheses that a provider of the six primitives meets Primitives.Refines and, on the private functions that the helper reaches and that the extraction leaves without a body, that they return and that their results decode to those of the provider: DeliversAdd on nearest_add, DeliversMul on nearest_mul, DeliversDiv on nearest_div, DeliversSqrt on nearest_sqrt and DeliversFma on nearest_fma; and DeliversTwoSum on sum_and_error, that it returns and that its two results decode to the TwoSum of its operands, which TwoSumRefines, proved in the target binary64-eft, states of two_sum under Primitives.Refines and the hypotheses of that target on primitive::add and primitive::sub. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. add and sub take DeliversAdd and DeliversTwoSum, mul, div and sqrt take DeliversFma and the one of their own operation, the vectors of the five helpers in DirectedVectorWitnesses take those of their function, and DirectedCodeRoundings takes all six. DirectedPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. That each private function makes only the one call that it stands for is established by review. No statement speaks of the bits of a NaN that one of them returns. The contract (docs/components/binary64/contract.md, section Hypotheses of the targets for directed rounding and intervals) states each hypothesis. All 19 statements are proved, seven of them under the hypotheses above. That the functions of Rust meet the hypotheses is not proved. Each source mutant is rejected by the theorem that it names.",
+      "start_from": [
+        "crate::binary64::sign_bit",
+        "crate::binary64::is_nan",
+        "crate::binary64::is_infinite",
+        "crate::binary64::is_finite",
+        "crate::binary64::is_zero",
+        "crate::binary64::negate",
+        "crate::binary64::less",
+        "crate::binary64::next_up",
+        "crate::binary64::next_down",
+        "crate::binary64::directed::overflow",
+        "crate::binary64::directed::residuals",
+        "crate::binary64::directed::add",
+        "crate::binary64::directed::sub",
+        "crate::binary64::directed::mul",
+        "crate::binary64::directed::div",
+        "crate::binary64::directed::sqrt"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::binary64::directed::nearest_add",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware addition; it is one call of primitive::add, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about add and sub, DirectedCodeRoundings and the vectors of sums and differences take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversAdd what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_mul",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware multiplication; it is one call of primitive::mul, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about mul, DirectedCodeRoundings and the vectors of products take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversMul what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_div",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware division; it is one call of primitive::div, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about div, DirectedCodeRoundings and the vectors of quotients take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversDiv what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_sqrt",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware square root; it is one call of primitive::sqrt, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about sqrt, DirectedCodeRoundings and the vectors of square roots take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversSqrt what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::nearest_fma",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches the hardware fused multiply-add, a * b + c rounded once; it is one call of primitive::fma, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about mul, div and sqrt, DirectedCodeRoundings and the vectors of products, quotients and square roots take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversFma what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::sum_and_error",
+          "source": "src/binary64/directed.rs",
+          "reason": "The private function through which directed.rs reaches two_sum of src/binary64/error_free.rs; it is one call of it. The cut keeps two_sum out of this target, and with it the primitives add and sub that it calls and that binary64-eft cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorems about add and sub, DirectedCodeRoundings and the vectors of sums and differences take as the hypothesis Kalyx.Statements.Binary64Directed.DeliversTwoSum that it returns and that its two results decode to the TwoSum of its operands, which is the conclusion of Kalyx.Statements.Binary64.TwoSumRefines, proved there of another translation of the code and under Primitives.Refines and hypotheses on primitive::add and primitive::sub. That TwoSum is exact is not part of the hypothesis. DirectedPremisesSatisfiable states that the hypotheses can be met together."
+        }
+      ],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/binary64.rs#sign_bit",
+        "src/binary64.rs#is_nan",
+        "src/binary64.rs#is_infinite",
+        "src/binary64.rs#is_finite",
+        "src/binary64.rs#is_zero",
+        "src/binary64.rs#negate",
+        "src/binary64.rs#less",
+        "src/binary64.rs#next_up",
+        "src/binary64.rs#next_down",
+        "src/binary64/directed.rs#overflow",
+        "src/binary64/directed.rs#residuals",
+        "src/binary64/directed.rs#add",
+        "src/binary64/directed.rs#sub",
+        "src/binary64/directed.rs#mul",
+        "src/binary64/directed.rs#div",
+        "src/binary64/directed.rs#sqrt"
+      ],
+      "unclosed": [
+        "src/binary64/directed.rs#nearest_add",
+        "src/binary64/directed.rs#nearest_mul",
+        "src/binary64/directed.rs#nearest_div",
+        "src/binary64/directed.rs#nearest_sqrt",
+        "src/binary64/directed.rs#nearest_fma",
+        "src/binary64/directed.rs#sum_and_error"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Binary64Directed.Premises",
+        "Kalyx.Proofs.Binary64Directed.BitFunctions",
+        "Kalyx.Proofs.Binary64Directed.Operations",
+        "Kalyx.Proofs.Binary64Directed.Roundings",
+        "Kalyx.Proofs.Binary64Directed.Vectors"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.Binary64Directed.DirectedPremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Premises.directedPremisesSatisfiable"
+          ]
+        },
+        {
+          "id": "sign-bit",
+          "statement": "Kalyx.Statements.Binary64Directed.SignBitRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.signBitRefines"
+          ]
+        },
+        {
+          "id": "is-nan",
+          "statement": "Kalyx.Statements.Binary64Directed.IsNanRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isNanRefines"
+          ]
+        },
+        {
+          "id": "is-infinite",
+          "statement": "Kalyx.Statements.Binary64Directed.IsInfiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isInfiniteRefines"
+          ]
+        },
+        {
+          "id": "is-finite",
+          "statement": "Kalyx.Statements.Binary64Directed.IsFiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isFiniteRefines"
+          ]
+        },
+        {
+          "id": "is-zero",
+          "statement": "Kalyx.Statements.Binary64Directed.IsZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isZeroRefines"
+          ]
+        },
+        {
+          "id": "negate",
+          "statement": "Kalyx.Statements.Binary64Directed.NegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.negateRefines"
+          ]
+        },
+        {
+          "id": "less",
+          "statement": "Kalyx.Statements.Binary64Directed.LessRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "id": "next-up",
+          "statement": "Kalyx.Statements.Binary64Directed.NextUpRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "id": "next-down",
+          "statement": "Kalyx.Statements.Binary64Directed.NextDownRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextDownRefines"
+          ]
+        },
+        {
+          "id": "overflow",
+          "statement": "Kalyx.Statements.Binary64Directed.OverflowRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.overflowRefines"
+          ]
+        },
+        {
+          "id": "residuals",
+          "statement": "Kalyx.Statements.Binary64Directed.ResidualsRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.residualsRefines"
+          ]
+        },
+        {
+          "id": "add",
+          "statement": "Kalyx.Statements.Binary64Directed.AddRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        },
+        {
+          "id": "sub",
+          "statement": "Kalyx.Statements.Binary64Directed.SubRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.subRefines"
+          ]
+        },
+        {
+          "id": "mul",
+          "statement": "Kalyx.Statements.Binary64Directed.MulRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.mulRefines"
+          ]
+        },
+        {
+          "id": "div",
+          "statement": "Kalyx.Statements.Binary64Directed.DivRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.divRefines"
+          ]
+        },
+        {
+          "id": "sqrt",
+          "statement": "Kalyx.Statements.Binary64Directed.SqrtRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Operations.sqrtRefines"
+          ]
+        },
+        {
+          "id": "code-roundings",
+          "statement": "Kalyx.Statements.Binary64Directed.DirectedCodeRoundings",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Roundings.directedCodeRoundings"
+          ]
+        },
+        {
+          "id": "vector-witnesses",
+          "statement": "Kalyx.Statements.Binary64Directed.DirectedVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Directed.Vectors.directedVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "residual-sign-by-comparison",
+          "file": "src/binary64/directed.rs",
+          "find": "if sign_bit(down) {",
+          "replace": "if super::less(down, Binary64::from_bits(0)) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.residualsRefines"
+          ]
+        },
+        {
+          "name": "negative-overflow-wrong-neighbour",
+          "file": "src/binary64/directed.rs",
+          "find": "if sign_bit(value) {\n        (value, next_up(value))",
+          "replace": "if sign_bit(value) {\n        (value, next_down(value))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.overflowRefines"
+          ]
+        },
+        {
+          "name": "sqrt-residual-unnegated",
+          "file": "src/binary64/directed.rs",
+          "find": "nearest_fma(negate(value), value, a),",
+          "replace": "nearest_fma(value, value, a),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.sqrtRefines"
+          ]
+        },
+        {
+          "name": "product-residual-split-fma",
+          "file": "src/binary64/directed.rs",
+          "find": "nearest_fma(a, b, negate(value)),",
+          "replace": "nearest_add(nearest_mul(a, b), negate(value)),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.mulRefines"
+          ]
+        },
+        {
+          "name": "negative-divisor-does-not-negate-numerator",
+          "file": "src/binary64/directed.rs",
+          "find": "let (a, b) = if sign_bit(b) {\n        (negate(a), negate(b))",
+          "replace": "let (a, b) = if sign_bit(b) {\n        (a, negate(b))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.divRefines"
+          ]
+        },
+        {
+          "name": "bits-nan-includes-infinity",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_nan(a: Binary64) -> bool {\n    a.bits & MAGNITUDE > INFINITY\n}",
+          "replace": "pub fn is_nan(a: Binary64) -> bool {\n    a.bits & MAGNITUDE >= INFINITY\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isNanRefines"
+          ]
+        },
+        {
+          "name": "bits-infinity-includes-nan",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_infinite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE == INFINITY\n}",
+          "replace": "pub fn is_infinite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE >= INFINITY\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isInfiniteRefines"
+          ]
+        },
+        {
+          "name": "bits-finite-includes-infinity",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_finite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE < INFINITY\n}",
+          "replace": "pub fn is_finite(a: Binary64) -> bool {\n    a.bits & MAGNITUDE <= INFINITY\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isFiniteRefines"
+          ]
+        },
+        {
+          "name": "bits-zero-distinguishes-negative-zero",
+          "file": "src/binary64.rs",
+          "find": "pub fn is_zero(a: Binary64) -> bool {\n    a.bits & MAGNITUDE == 0\n}",
+          "replace": "pub fn is_zero(a: Binary64) -> bool {\n    a.bits == 0\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.isZeroRefines"
+          ]
+        },
+        {
+          "name": "bits-sign-uses-magnitude",
+          "file": "src/binary64.rs",
+          "find": "pub fn sign_bit(a: Binary64) -> bool {\n    a.bits & SIGN != 0\n}",
+          "replace": "pub fn sign_bit(a: Binary64) -> bool {\n    a.bits & MAGNITUDE != 0\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.signBitRefines"
+          ]
+        },
+        {
+          "name": "bits-negation-clears-sign",
+          "file": "src/binary64.rs",
+          "find": "pub fn negate(a: Binary64) -> Binary64 {\n    Binary64 {\n        bits: a.bits ^ SIGN,\n    }\n}",
+          "replace": "pub fn negate(a: Binary64) -> Binary64 {\n    Binary64 {\n        bits: a.bits & MAGNITUDE,\n    }\n}",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.negateRefines"
+          ]
+        },
+        {
+          "name": "bits-less-reverses-negative-order",
+          "file": "src/binary64.rs",
+          "find": "        magnitude_b < magnitude_a",
+          "replace": "        magnitude_a < magnitude_b",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "name": "bits-less-orders-signed-zeros",
+          "file": "src/binary64.rs",
+          "find": "        !(magnitude_a == 0 && magnitude_b == 0)",
+          "replace": "        true",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "name": "neighbour-positive-infinity-not-fixed",
+          "file": "src/binary64.rs",
+          "find": "    if is_nan(a) || a.bits == INFINITY {",
+          "replace": "    if is_nan(a) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-zero-remains-zero",
+          "file": "src/binary64.rs",
+          "find": "    if is_zero(a) {\n        return Binary64 { bits: 1 };\n    }",
+          "replace": "    if is_zero(a) {\n        return Binary64 { bits: 0 };\n    }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-negative-steps-away",
+          "file": "src/binary64.rs",
+          "find": "        Binary64 { bits: a.bits - 1 }",
+          "replace": "        Binary64 { bits: a.bits + 1 }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-positive-skips-one",
+          "file": "src/binary64.rs",
+          "find": "        Binary64 { bits: a.bits + 1 }",
+          "replace": "        Binary64 { bits: a.bits + 2 }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextUpRefines"
+          ]
+        },
+        {
+          "name": "neighbour-down-misses-final-negation",
+          "file": "src/binary64.rs",
+          "find": "    negate(next_up(negate(a)))",
+          "replace": "    next_up(negate(a))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.BitFunctions.nextDownRefines"
+          ]
+        },
+        {
+          "name": "directed-add-negative-residual-upper-neighbour",
+          "file": "src/binary64/directed.rs",
+          "find": "if sign_bit(error) {\n            next_down(value)",
+          "replace": "if sign_bit(error) {\n            next_up(value)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "directed-add-zero-residual-widens-upper",
+          "file": "src/binary64/directed.rs",
+          "find": "if !sign_bit(error) && !is_zero(error) {",
+          "replace": "if !sign_bit(error) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "directed-add-nonfinite-residual-not-enclosed",
+          "file": "src/binary64/directed.rs",
+          "find": "if !is_finite(error) {\n        return (next_down(value), next_up(value));\n    }",
+          "replace": "if !is_finite(error) {\n        return (value, value);\n    }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Directed.Operations.addRefines"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "binary64-interval",
+      "state": "formal",
+      "budget": 1800,
+      "module": "Binary64Interval",
+      "feature": null,
+      "description": "The intervals of the binary64 path (src/binary64/interval.rs): positive_zero, minimum, maximum and product, and new, endpoints, lower, upper, is_zero, negate, add, subtract, multiply, reciprocal, divide and sqrt of Binary64Interval. The refinement statement of each function speaks of every pattern and of every stored pair of endpoints, valid or not. The statements say that positive_zero, minimum, maximum, endpoints, lower, upper, is_zero and negate return the result of the functions on patterns of Kalyx.Spec.Binary64, to the bit and without a hypothesis, and so do the seven bit functions that the code uses (sign_bit, is_nan, is_infinite, is_zero, negate, less and equal of src/binary64.rs), which this target translates on its own. new returns the interval of newInterval, to the bit, or a fault of its kind. product, add, subtract and multiply return, and their two endpoints decode to those of Primitives.endpointProduct, intervalAdd, intervalSub and intervalMul; reciprocal, divide and sqrt give a value, no decision or a fault where Primitives.intervalRecip, intervalDiv and intervalSqrt do, with endpoints that decode to the same data. A fault has no span and no cause frame, which follows from the translated Error::new; its message is not stated. The theorems about product, add, subtract, multiply, reciprocal, divide and sqrt take as hypotheses, on the functions that the extraction leaves without a body, DeliversAdd on directed::add, DeliversSub on directed::sub, DeliversMul on directed::mul, DeliversDiv on directed::div and DeliversSqrt on directed::sqrt, each theorem that of the function that it reaches: that it returns and that its two results decode to those of the provider. These are the conclusions that AddRefines, SubRefines, MulRefines, DivRefines and SqrtRefines of the target binary64-directed state for the same provider; they are proved there, under Primitives.Refines and the hypotheses of that target. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. The theorems about new, reciprocal, divide and sqrt take TextReturns on text: that it returns, and not what it returns; that text makes only the one call that it stands for is established by review. IntervalCodeInclusion states of the code, for valid operands, that the results enclose the exact ones, and IntervalCodeEndpoints that their endpoints are the directed roundings of the exact ones, an endpoint of a sum or a difference in the corner where the error of TwoSum is not finite excepted; both take all six hypotheses. They, and the vectors of the seven operations whose theorems take one of the first five, also take Primitives.Refines, which the refinement statements do not. IntervalPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. The contract (docs/components/binary64/contract.md, section Hypotheses of the targets for directed rounding and intervals) states each hypothesis. All 27 statements are proved, eleven of them under the hypotheses above. That the functions of Rust meet the hypotheses is not proved here. Each source mutant is rejected by the theorem that it names.",
+      "start_from": [
+        "crate::binary64::interval::positive_zero",
+        "crate::binary64::interval::minimum",
+        "crate::binary64::interval::maximum",
+        "crate::binary64::interval::product",
+        "crate::binary64::interval::Binary64Interval::new",
+        "crate::binary64::interval::Binary64Interval::endpoints",
+        "crate::binary64::interval::Binary64Interval::lower",
+        "crate::binary64::interval::Binary64Interval::upper",
+        "crate::binary64::interval::Binary64Interval::is_zero",
+        "crate::binary64::interval::Binary64Interval::negate",
+        "crate::binary64::interval::Binary64Interval::add",
+        "crate::binary64::interval::Binary64Interval::subtract",
+        "crate::binary64::interval::Binary64Interval::multiply",
+        "crate::binary64::interval::Binary64Interval::reciprocal",
+        "crate::binary64::interval::Binary64Interval::divide",
+        "crate::binary64::interval::Binary64Interval::sqrt",
+        "crate::binary64::sign_bit",
+        "crate::binary64::is_nan",
+        "crate::binary64::is_infinite",
+        "crate::binary64::is_zero",
+        "crate::binary64::negate",
+        "crate::binary64::less",
+        "crate::binary64::equal"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::binary64::directed::add",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed sum of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorem about add, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of sums take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversAdd that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.AddRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::sub",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed difference of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorem about subtract, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of differences take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversSub that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.SubRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::mul",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed product of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorems about product and multiply, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of both functions take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversMul that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.MulRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::div",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed quotient of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorems about reciprocal and divide, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of both functions take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversDiv that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.DivRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::directed::sqrt",
+          "source": "src/binary64/directed.rs",
+          "reason": "The directed square root of src/binary64/directed.rs, which the target binary64-directed covers and this target therefore cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorem about sqrt, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of square roots take as the hypothesis Kalyx.Statements.Binary64Interval.DeliversSqrt that it returns and that its two results decode to those of the provider, which is the conclusion of Kalyx.Statements.Binary64Directed.SqrtRefines, stated there of another translation of the code and under Primitives.Refines and hypotheses of its own. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::interval::text",
+          "source": "src/binary64/interval.rs",
+          "reason": "The private function that builds the message of a fault; it is one call of String::from, an external item that the target result-states already reaches and that two targets may not share. The generated declaration has no body and no assumption is made about it in Lean: the theorems about new, reciprocal, divide and sqrt, IntervalCodeInclusion, IntervalCodeEndpoints and the vectors of these four functions take as the hypothesis Kalyx.Statements.Binary64Interval.TextReturns that it returns, and nothing about what it returns. The kind of a fault, its missing span and its empty list of cause frames stay in the translated code. IntervalPremisesSatisfiable states that the hypotheses can be met together."
+        }
+      ],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/binary64/interval.rs#positive_zero",
+        "src/binary64/interval.rs#minimum",
+        "src/binary64/interval.rs#maximum",
+        "src/binary64/interval.rs#product",
+        "src/binary64/interval.rs#Binary64Interval::new",
+        "src/binary64/interval.rs#Binary64Interval::endpoints",
+        "src/binary64/interval.rs#Binary64Interval::lower",
+        "src/binary64/interval.rs#Binary64Interval::upper",
+        "src/binary64/interval.rs#Binary64Interval::is_zero",
+        "src/binary64/interval.rs#Binary64Interval::negate",
+        "src/binary64/interval.rs#Binary64Interval::add",
+        "src/binary64/interval.rs#Binary64Interval::subtract",
+        "src/binary64/interval.rs#Binary64Interval::multiply",
+        "src/binary64/interval.rs#Binary64Interval::reciprocal",
+        "src/binary64/interval.rs#Binary64Interval::divide",
+        "src/binary64/interval.rs#Binary64Interval::sqrt"
+      ],
+      "unclosed": [
+        "src/binary64.rs#sign_bit",
+        "src/binary64.rs#is_nan",
+        "src/binary64.rs#is_infinite",
+        "src/binary64.rs#is_zero",
+        "src/binary64.rs#negate",
+        "src/binary64.rs#less",
+        "src/binary64.rs#equal",
+        "src/binary64/directed.rs#add",
+        "src/binary64/directed.rs#sub",
+        "src/binary64/directed.rs#mul",
+        "src/binary64/directed.rs#div",
+        "src/binary64/directed.rs#sqrt",
+        "src/binary64/interval.rs#text",
+        "src/error.rs#Error::new"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Binary64Interval.Premises",
+        "Kalyx.Proofs.Binary64Interval.BitFunctions",
+        "Kalyx.Proofs.Binary64Interval.Endpoints",
+        "Kalyx.Proofs.Binary64Interval.Operations",
+        "Kalyx.Proofs.Binary64Interval.Outcomes",
+        "Kalyx.Proofs.Binary64Interval.Inclusion",
+        "Kalyx.Proofs.Binary64Interval.Vectors"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalPremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Premises.intervalPremisesSatisfiable"
+          ]
+        },
+        {
+          "id": "sign-bit",
+          "statement": "Kalyx.Statements.Binary64Interval.SignBitRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.signBitRefines"
+          ]
+        },
+        {
+          "id": "is-nan",
+          "statement": "Kalyx.Statements.Binary64Interval.IsNanRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.isNanRefines"
+          ]
+        },
+        {
+          "id": "is-infinite",
+          "statement": "Kalyx.Statements.Binary64Interval.IsInfiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.isInfiniteRefines"
+          ]
+        },
+        {
+          "id": "is-zero",
+          "statement": "Kalyx.Statements.Binary64Interval.IsZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.isZeroRefines"
+          ]
+        },
+        {
+          "id": "negate",
+          "statement": "Kalyx.Statements.Binary64Interval.NegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.negateRefines"
+          ]
+        },
+        {
+          "id": "less",
+          "statement": "Kalyx.Statements.Binary64Interval.LessRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.lessRefines"
+          ]
+        },
+        {
+          "id": "equal",
+          "statement": "Kalyx.Statements.Binary64Interval.EqualRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.BitFunctions.equalRefines"
+          ]
+        },
+        {
+          "id": "positive-zero",
+          "statement": "Kalyx.Statements.Binary64Interval.PositiveZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.positiveZeroRefines"
+          ]
+        },
+        {
+          "id": "minimum",
+          "statement": "Kalyx.Statements.Binary64Interval.MinimumRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.minimumRefines"
+          ]
+        },
+        {
+          "id": "maximum",
+          "statement": "Kalyx.Statements.Binary64Interval.MaximumRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.maximumRefines"
+          ]
+        },
+        {
+          "id": "product",
+          "statement": "Kalyx.Statements.Binary64Interval.ProductRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.productRefines"
+          ]
+        },
+        {
+          "id": "new",
+          "statement": "Kalyx.Statements.Binary64Interval.NewRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.newRefines",
+            "Kalyx.Proofs.Binary64Interval.Endpoints.error_new_returns"
+          ]
+        },
+        {
+          "id": "endpoints",
+          "statement": "Kalyx.Statements.Binary64Interval.EndpointsRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.endpointsRefines"
+          ]
+        },
+        {
+          "id": "lower",
+          "statement": "Kalyx.Statements.Binary64Interval.LowerRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.lowerRefines"
+          ]
+        },
+        {
+          "id": "upper",
+          "statement": "Kalyx.Statements.Binary64Interval.UpperRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.upperRefines"
+          ]
+        },
+        {
+          "id": "interval-is-zero",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalIsZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.intervalIsZeroRefines"
+          ]
+        },
+        {
+          "id": "interval-negate",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalNegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.intervalNegateRefines"
+          ]
+        },
+        {
+          "id": "interval-add",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalAddRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalAddRefines"
+          ]
+        },
+        {
+          "id": "interval-subtract",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalSubtractRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalSubtractRefines"
+          ]
+        },
+        {
+          "id": "interval-multiply",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalMultiplyRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalMultiplyRefines"
+          ]
+        },
+        {
+          "id": "interval-reciprocal",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalReciprocalRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "id": "interval-divide",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalDivideRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "id": "interval-sqrt",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalSqrtRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "id": "code-inclusion",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalCodeInclusion",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Inclusion.intervalCodeInclusion"
+          ]
+        },
+        {
+          "id": "code-endpoints",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalCodeEndpoints",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Inclusion.intervalCodeEndpoints"
+          ]
+        },
+        {
+          "id": "vector-witnesses",
+          "statement": "Kalyx.Statements.Binary64Interval.IntervalVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.Binary64Interval.Vectors.intervalVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "zero-endpoint-sign-kept",
+          "file": "src/binary64/interval.rs",
+          "find": "if is_zero(value) { ZERO } else { value }",
+          "replace": "value",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.positiveZeroRefines"
+          ]
+        },
+        {
+          "name": "endpoints-swapped",
+          "file": "src/binary64/interval.rs",
+          "find": "lower: positive_zero(lower),\n            upper: positive_zero(upper),",
+          "replace": "lower: positive_zero(upper),\n            upper: positive_zero(lower),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.endpointsRefines"
+          ]
+        },
+        {
+          "name": "sum-upper-rounded-down",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::add(self.upper, other.upper).1,",
+          "replace": "directed::add(self.upper, other.upper).0,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalAddRefines"
+          ]
+        },
+        {
+          "name": "difference-wrong-lower-pair",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::sub(self.lower, other.upper).0,",
+          "replace": "directed::sub(self.lower, other.lower).0,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalSubtractRefines"
+          ]
+        },
+        {
+          "name": "product-positive-wrong-lower-pair",
+          "file": "src/binary64/interval.rs",
+          "find": "(product(a, c).0, product(b, d).1)",
+          "replace": "(product(a, d).0, product(b, d).1)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalMultiplyRefines"
+          ]
+        },
+        {
+          "name": "product-crossing-lower-max",
+          "file": "src/binary64/interval.rs",
+          "find": "minimum(product(a, d).0, product(b, c).0),",
+          "replace": "maximum(product(a, d).0, product(b, c).0),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Operations.intervalMultiplyRefines"
+          ]
+        },
+        {
+          "name": "zero-times-infinity-not-zero",
+          "file": "src/binary64/interval.rs",
+          "find": "if (is_zero(a) && is_infinite(b)) || (is_infinite(a) && is_zero(b)) {\n        (ZERO, ZERO)",
+          "replace": "if (is_zero(a) && is_infinite(b)) || (is_infinite(a) && is_zero(b)) {\n        (ONE, ONE)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.productRefines"
+          ]
+        },
+        {
+          "name": "zero-reciprocal-is-undecided",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Ok(IntervalOutcome::Undecided),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "reciprocal-zero-wrong-kind",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::OutsideDomain,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "straddling-reciprocal-gives-value",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => Ok(IntervalOutcome::Value(Self::endpoints(",
+          "replace": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Value(self)),\n            ZeroTest::Nonzero => Ok(IntervalOutcome::Value(Self::endpoints(",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "straddling-divisor-gives-value",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => {",
+          "replace": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Value(self)),\n            ZeroTest::Nonzero => {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "crossing-sqrt-gives-value",
+          "file": "src/binary64/interval.rs",
+          "find": "} else if less(self.lower, ZERO) {\n            Ok(IntervalOutcome::Undecided)",
+          "replace": "} else if less(self.lower, ZERO) {\n            Ok(IntervalOutcome::Value(self))",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "negative-sqrt-is-undecided",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(self.upper, ZERO) {\n            Err(Error::new(\n                FaultKind::OutsideDomain,\n                None,\n                text(\"binary64 square root of a negative interval\"),\n            ))",
+          "replace": "if less(self.upper, ZERO) {\n            Ok(IntervalOutcome::Undecided)",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "quotient-by-rounded-reciprocal",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Nonzero => {\n                // Turn a negative divisor positive before applying the sign\n                // table. The selected pairs never divide infinity by infinity.\n                let (a, b) = if less(other.upper, ZERO) {\n                    (self.negate(), other.negate())\n                } else {\n                    (self, other)\n                };\n                let lower = if !less(a.lower, ZERO) {\n                    directed::div(a.lower, b.upper).0\n                } else {\n                    directed::div(a.lower, b.lower).0\n                };\n                let upper = if !less(ZERO, a.upper) {\n                    directed::div(a.upper, b.upper).1\n                } else {\n                    directed::div(a.upper, b.lower).1\n                };\n                Ok(IntervalOutcome::Value(Self::endpoints(lower, upper)))\n            }",
+          "replace": "ZeroTest::Nonzero => match other.reciprocal() {\n                Ok(IntervalOutcome::Value(reciprocal)) =>\n                    Ok(IntervalOutcome::Value(self.multiply(reciprocal))),\n                Ok(IntervalOutcome::Undecided) => Ok(IntervalOutcome::Undecided),\n                Err(error) => Err(error),\n            }",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "outcome-reciprocal-zero-value",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 reciprocal of the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Ok(IntervalOutcome::Value(self)),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "outcome-reciprocal-crossing-error",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => Ok(",
+          "replace": "ZeroTest::Undecided(()) => Err(Error::new(FaultKind::DivisionByZero, None, text(\"binary64 reciprocal of the zero point\"))),\n            ZeroTest::Nonzero => Ok(",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "outcome-division-zero-undecided",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Zero => Err(Error::new(\n                FaultKind::DivisionByZero,\n                None,\n                text(\"binary64 division by the zero point\"),\n            )),",
+          "replace": "ZeroTest::Zero => Ok(IntervalOutcome::Undecided),",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "outcome-division-crossing-error",
+          "file": "src/binary64/interval.rs",
+          "find": "ZeroTest::Undecided(()) => Ok(IntervalOutcome::Undecided),\n            ZeroTest::Nonzero => {",
+          "replace": "ZeroTest::Undecided(()) => Err(Error::new(FaultKind::DivisionByZero, None, text(\"binary64 division by the zero point\"))),\n            ZeroTest::Nonzero => {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "outcome-sqrt-crossing-error",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(self.upper, ZERO) {",
+          "replace": "if less(self.lower, ZERO) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "outcome-sqrt-zero-upper-error",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(self.upper, ZERO) {",
+          "replace": "if !less(ZERO, self.upper) {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        },
+        {
+          "name": "reversed-pair-accepted",
+          "file": "src/binary64/interval.rs",
+          "find": "if less(upper, lower) {",
+          "replace": "if false {",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Endpoints.newRefines"
+          ]
+        },
+        {
+          "name": "reciprocal-lower-rounded-up",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::div(ONE, self.upper).0,",
+          "replace": "directed::div(ONE, self.upper).1,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalReciprocalRefines"
+          ]
+        },
+        {
+          "name": "division-upper-rounded-down",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::div(a.upper, b.lower).1",
+          "replace": "directed::div(a.upper, b.lower).0",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalDivideRefines"
+          ]
+        },
+        {
+          "name": "sqrt-upper-rounded-down",
+          "file": "src/binary64/interval.rs",
+          "find": "directed::sqrt(self.upper).1,",
+          "replace": "directed::sqrt(self.upper).0,",
+          "fails": [
+            "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
           ]
         }
       ]
