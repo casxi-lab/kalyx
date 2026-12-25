@@ -106,7 +106,7 @@ states). Its other four targets, `function-registry-lookup`,
 `function-registry-items`, `binary64-directed` and `binary64-interval`, are
 planned, and a function does not count as proved by being listed in one of them.
 `verification/statements.json` registers 372 proved statements and 56 planned
-statements (`sorry` count 56, statement hash
+statements (`sorry` count 10, statement hash
 `ddb29a9f3988610189e272e5fb8953fb36e07b25`) across the registered
 specifications. An A2 component is described as "specification checked", never
 as "verified". Composition and linking theorems (tier A4) remain unassigned
