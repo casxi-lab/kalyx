@@ -1340,11 +1340,12 @@ fn session_case(steps: &[SessionStep], bindings: usize) -> (&'static str, Option
 fn session_sequence(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
     let limits = *context.limits();
     let read = |name| Request::new("session-get", "", "").with_operand("name", name);
+    let division = assign("p", "divrem", "x^2 - 1").with_operand("divisor", "x - 1");
     session_case(
         &[
             (assign("a", "eval", "1/3"), limits, "ok"),
             (assign("a", "simplify", "(a + x)^2"), limits, "ok"),
-            (assign("p", "factor", "x^2 - 1"), limits, "ok"),
+            (division, limits, "ok"),
             (read("a"), limits, "ok"),
             (read("p"), limits, "ok"),
             (read("q"), limits, "UnknownSymbol"),
@@ -1482,9 +1483,60 @@ fn session_assume_commit_failure(context: &mut Context) -> (&'static str, Option
     )
 }
 
+/// A session whose requests name its values: as whole operands, inside
+/// expressions, one that has no place there and one that is not bound. The
+/// request that puts two values into its input also runs with an eighth to
+/// seven eighths of its work and with all of it but one unit, so that it stops
+/// at places from its start to its end.
+fn session_stored_names(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let ask = |operation, input| Request::new(operation, "x", input);
+    let at = |point| ask("at", "0*f + a").with_operand("point", point);
+    let values = [
+        assign("f", "rat-diff", "((x^2 - 1)/(x - 1))^2/2"),
+        assign("a", "simplify", "x + 1"),
+    ];
+    let mut session = Session::new();
+    let mut work = 0;
+    for step in values.iter().cloned().chain([at("3")]) {
+        let request = step.with_context_version(session.version());
+        let mut whole = Context::new(limits, CancelFlag::new());
+        if result_kind(&session.execute(&request, &mut whole)) != "ok" {
+            return ("mismatch", None);
+        }
+        work = whole.work_used();
+    }
+
+    let mut steps: Vec<SessionStep> = Vec::new();
+    steps.extend(values.map(|request| (request, limits, "ok")));
+    let parts = (1..8).map(|part| work * part / 8).chain([work - 1]);
+    steps.extend(parts.map(|part| (at("3"), limits.with_max_work(part), "ResourceLimit")));
+    let refine = ask("refine", "r").with_operand("width", "1/100");
+    let positive = ask("set-intersect", "s").with_operand("right", "q");
+    steps.extend([
+        (at("3"), limits, "ok"),
+        (at("1"), limits, "OutsideDomain"),
+        (assign("r", "roots", "x^2 - 2"), limits, "ok"),
+        (assign("s", "set", "Icc(0, 1)"), limits, "ok"),
+        (assign("q", "ineq", "x > 0"), limits, "ok"),
+        (assign("p", "factor", "x^2 - 1"), limits, "ok"),
+        (refine, limits, "ok"),
+        (positive, limits, "ok"),
+        (ask("simplify", "r"), limits, "ok"),
+        (ask("simplify", "f"), limits, "ok"),
+        (ask("expand", "p + 1"), limits, "ok"),
+        (ask("fexpr", "sqrt(a^2)"), limits, "ok"),
+        (ask("eval", "0*r"), limits, "Unsupported"),
+        (ask("set", "n"), limits, "UnknownSymbol"),
+        (assign("f", "rat-diff", "f^2/2"), limits, "ok"),
+        (Request::new("session-clear", "", ""), limits, "ok"),
+    ]);
+    session_case(&steps, 0)
+}
+
 /// The session cases checked for zero leaked bytes across `RUNS` repeated
 /// runs.
-fn session_cases() -> [NumericCase; 5] {
+fn session_cases() -> [NumericCase; 6] {
     let limits = Limits::new();
     [
         NumericCase {
@@ -1516,6 +1568,12 @@ fn session_cases() -> [NumericCase; 5] {
             expected: "ok",
             limits,
             job: session_assume_commit_failure,
+        },
+        NumericCase {
+            id: "session_stored_names",
+            expected: "ok",
+            limits,
+            job: session_stored_names,
         },
     ]
 }
