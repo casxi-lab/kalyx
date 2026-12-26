@@ -418,24 +418,18 @@ of the session.
   leave out a point at which the text that was stored has a value, as that of
   the function value of `0*piecewise(x > 2, 1/(x - 1), 7)` leaves out `x = 1`,
   or hold at one where that text has none, as in the example with `22` above,
-  and `defined(k)` says the same. It has a value itself, also as a part of an
-  `or` or an `and`, as a written `defined` has, unless `approx` cannot decide
-  the stored condition, as one that keeps a `substitute` or a `derivative`.
-  `approx` takes the parts of the domain condition of a `piecewise` in the order
-  of the terms and stops at one without a value, and there a `defined` around a
-  stored function value can come after a part of another branch: after `n` is
-  bound to the function value of `5 + 0/(x - 1)`, `approx` of
-  `piecewise(defined(n), 10, log(1/y))` at `x = 3` and `y = 0` fails with
-  `FaultKind::DivisionByZero`, and the text written out is `10`. In a larger
-  operand of `defined` the condition of a stored function value counts in the
-  same way, in the branch of its name: that of a branch which the point does not
-  select does not matter, also where it has no value. The condition of that
-  `piecewise` then has to have a value. A function that is written beside it,
-  also in the condition of another `piecewise`, or that the term of another
-  value has, counts only while the term still has it: for this `k`,
-  `defined(0*log(y) + k)` is true where `x` is not 0, whatever `y` is. A
-  function or a quotient around the name takes its term. When that is a number
-  for which it has no value, it can fail where it is built: for this `n`,
+  and `defined(k)` says the same. It has a value itself, as a written `defined`
+  has, unless `approx` cannot decide the stored condition, which can be so when
+  that keeps a `substitute` or a `derivative`. In a larger operand of `defined`
+  the condition of a stored function value counts in the same way, in the branch
+  of its name: that of a branch which the point does not select does not matter,
+  also where it has no value. The condition of that `piecewise` then has to have
+  a value. A function that is written beside it, also in the condition of
+  another `piecewise`, or that the term of another value has, counts only while
+  the term still has it: for this `k`, `defined(0*log(y) + k)` is true where `x`
+  is not 0, whatever `y` is. A function or a quotient around the name takes its
+  term. When that is a number for which it has no value, it can fail where it is
+  built: after `n` is bound to the function value of `5 + 0/(x - 1)`,
   `defined(asin(n))` fails with `FaultKind::OutsideDomain`, as
   `defined(asin(5))` does. The symbols that a `substitute` in a stored condition
   replaces are left where the `defined` itself cancels, as they are in the text
@@ -584,12 +578,11 @@ text, or in parentheses, it stands for its terms.
   walk of the syntax tree charges nothing. Writing a value as an expression
   charges what building its terms does, and the place of a name charges the one
   unit of a syntax node; in a function expression the place of a value that is
-  no `function-value` also charges the walk that finds its domain, each
-  `defined` around a stored function value a walk of its condition, and each
-  `and` or `or` around one a walk of the conditions of its parts, those of an
-  inner `and` or `or` once more. An operand with a name in a `derivative` or a
-  `substitute` charges what its text and one request of `subs` or `f-subs` with
-  its values do, and the bytes and one unit only for each symbol that is left.
+  no `function-value` also charges the walk that finds its domain, and a
+  `defined` around a stored function value the terms that ask for its condition.
+  An operand with a name in a `derivative` or a `substitute` charges what its
+  text and one request of `subs` or `f-subs` with its values do, and the bytes
+  and one unit only for each symbol that is left.
   `approx` copies a ball, which checks its storage and charges its nodes and
   bytes, makes a complex ball of a real one, and then walks the values of the
   names of that text for their symbols and makes a symbol for each ball. Outside
@@ -818,7 +811,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, each `defined` around a stored function value a walk of its condition, and each `and` or `or` around one a walk of the conditions of its parts, those of an inner `and` or `or` once more; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, and a `defined` around a stored function value builds the terms that ask for its condition; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |

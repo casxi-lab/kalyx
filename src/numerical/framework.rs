@@ -1182,14 +1182,6 @@ const fn conjunction(a: Truth, b: Truth) -> Truth {
     }
 }
 
-const fn disjunction(a: Truth, b: Truth) -> Truth {
-    match (a, b) {
-        (Truth::True, _) | (_, Truth::True) => Truth::True,
-        (Truth::False, Truth::False) => Truth::False,
-        _ => Truth::Unknown,
-    }
-}
-
 const fn proved_truth(yes: bool, no: bool) -> Truth {
     if yes {
         Truth::True
@@ -1404,17 +1396,99 @@ enum EvalTask {
         then_branch: Term,
         else_branch: Term,
     },
-    FinishPredicate(Property),
-    FinishCompare(Relation),
+    // `unwind` can go on at the tasks with a `base`, the number of the values that were
+    // there before their operands: at a predicate and a comparison where an operand is
+    // undecided, at a `defined` also where it has no value, and at a connective also
+    // where it ends in another state.
+    FinishDefined {
+        base: usize,
+    },
+    FinishPredicate {
+        property: Property,
+        base: usize,
+    },
+    /// Compares the last two values, or with `same` the last one with itself.
+    FinishCompare {
+        relation: Relation,
+        same: bool,
+        base: usize,
+    },
     FinishNot,
-    FinishAnd {
-        remaining: Vec<Term>,
-        acc: Truth,
-    },
-    FinishOr {
-        remaining: Vec<Term>,
-        acc: Truth,
-    },
+    FinishJoin(Join),
+}
+
+/// An `and` or an `or` whose operands are being evaluated.
+struct Join {
+    condition: Term,
+    next: usize,
+    base: usize,
+    /// The truth of an operand that leaves it to the others.
+    neutral: Truth,
+    /// How it ends if no operand decides it.
+    end: Result<Settled<Truth>>,
+}
+
+impl Join {
+    /// Takes the end of one more operand. A state is kept before an unknown truth,
+    /// which can still decide at a higher precision, and that before the first fault.
+    fn keep(&mut self, end: Result<Settled<Truth>>) {
+        let rank = |end: &Result<Settled<Truth>>| match end {
+            Ok(Settled::State(_)) => 3,
+            Ok(Settled::Value(Truth::Unknown)) => 2,
+            Err(_) => 1,
+            Ok(Settled::Value(_)) => 0,
+        };
+        if rank(&end) > rank(&self.end) {
+            self.end = end;
+        }
+    }
+}
+
+/// Unwinds `tasks` from an operand that `ended` in a state or a fault to the innermost
+/// condition that can go on without its value. Only faults that depend on the point or
+/// on a missing numerical rule are taken; the others, and an end that no condition
+/// takes, are returned.
+fn unwind(
+    ended: Result<MathState>,
+    tasks: &mut Vec<EvalTask>,
+    vals: &mut Vec<ComplexBall>,
+    truths: &mut Vec<Truth>,
+) -> Result<Option<MathState>> {
+    let (undefined, unknown) = match &ended {
+        Ok(state) => (false, *state == MathState::Undecided),
+        Err(error) => match error.kind() {
+            ErrorKind::Fault(FaultKind::OutsideDomain | FaultKind::DivisionByZero) => (true, false),
+            ErrorKind::Fault(FaultKind::Unsupported) => (false, true),
+            _ => return ended.map(Some),
+        },
+    };
+    while let Some(task) = tasks.pop() {
+        let (base, truth) = match task {
+            EvalTask::FinishDefined { base } if undefined => (base, Truth::False),
+            EvalTask::FinishDefined { base }
+            | EvalTask::FinishPredicate { base, .. }
+            | EvalTask::FinishCompare { base, .. }
+                if unknown =>
+            {
+                (base, Truth::Unknown)
+            }
+            EvalTask::FinishJoin(mut join) => {
+                let resumed = (join.base, join.neutral);
+                join.keep(if unknown {
+                    Ok(Settled::Value(Truth::Unknown))
+                } else {
+                    ended.map(Settled::State)
+                });
+                tasks.push(EvalTask::FinishJoin(join));
+                resumed
+            }
+            _ => continue,
+        };
+        vals.truncate(base);
+        truths.push(truth);
+        return Ok(None);
+    }
+    ended.map(Some)
 }
 
 struct FunctionEvaluator<'a> {
@@ -1557,7 +1631,7 @@ impl<'a> FunctionEvaluator<'a> {
         let mut tasks = vec![EvalTask::Cond(root.clone())];
         let mut vals = Vec::new();
         let mut truths = Vec::new();
-        if let Some(state) = self.run_tasks(&mut tasks, &mut vals, &mut truths, context)? {
+        if let Some(state) = self.run(&mut tasks, &mut vals, &mut truths, context)? {
             return Ok(Settled::State(state));
         }
         let Some(truth) = truths.pop() else {
@@ -1578,7 +1652,7 @@ impl<'a> FunctionEvaluator<'a> {
         let mut tasks = vec![EvalTask::Term(root.clone())];
         let mut vals = Vec::new();
         let mut truths = Vec::new();
-        if let Some(state) = self.run_tasks(&mut tasks, &mut vals, &mut truths, context)? {
+        if let Some(state) = self.run(&mut tasks, &mut vals, &mut truths, context)? {
             return Ok(Settled::State(state));
         }
         let Some(val) = vals.pop() else {
@@ -1589,6 +1663,55 @@ impl<'a> FunctionEvaluator<'a> {
             ));
         };
         Ok(Settled::Value(val))
+    }
+
+    /// The truth of `lhs relation rhs`, which are the ball of one operand with `same`.
+    fn compare(
+        &self,
+        lhs: &ComplexBall,
+        rhs: &ComplexBall,
+        relation: Relation,
+        same: bool,
+        context: &mut Context,
+    ) -> Result<Truth> {
+        if !matches!(relation, Relation::Eq | Relation::Ne) {
+            if !lhs.imaginary().contains_zero() || !rhs.imaginary().contains_zero() {
+                return Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "an ordered comparison requires real operands",
+                ));
+            }
+            if !lhs.is_real() || !rhs.is_real() {
+                return Ok(Truth::Unknown);
+            }
+        }
+        if same {
+            let holds = matches!(relation, Relation::Eq | Relation::Le | Relation::Ge);
+            return Ok(proved_truth(holds, !holds));
+        }
+        let diff = self.target.subtract(lhs, rhs, context)?;
+        ball_property(&diff, relation_property(relation), context)
+    }
+
+    /// Runs `tasks` to the end, or to a state or a fault that ends all of them.
+    fn run(
+        &mut self,
+        tasks: &mut Vec<EvalTask>,
+        vals: &mut Vec<ComplexBall>,
+        truths: &mut Vec<Truth>,
+        context: &mut Context,
+    ) -> Result<Option<MathState>> {
+        loop {
+            let ended = match self.run_tasks(tasks, vals, truths, context) {
+                Ok(None) => return Ok(None),
+                Ok(Some(state)) => Ok(state),
+                Err(error) => Err(error),
+            };
+            if let Some(state) = unwind(ended, tasks, vals, truths)? {
+                return Ok(Some(state));
+            }
+        }
     }
 
     fn run_tasks(
@@ -1973,7 +2096,10 @@ impl<'a> FunctionEvaluator<'a> {
                             {
                                 truths.push(exact);
                             } else {
-                                tasks.push(EvalTask::FinishPredicate(prop));
+                                tasks.push(EvalTask::FinishPredicate {
+                                    property: prop,
+                                    base: vals.len(),
+                                });
                                 tasks.push(EvalTask::Term(child.clone()));
                             }
                         }
@@ -1985,15 +2111,16 @@ impl<'a> FunctionEvaluator<'a> {
                                     "comparison condition requires two operands",
                                 ));
                             }
-                            if children[0].equals(&children[1], context)? {
-                                let holds =
-                                    matches!(rel, Relation::Eq | Relation::Le | Relation::Ge);
-                                truths.push(if holds { Truth::True } else { Truth::False });
-                            } else {
-                                tasks.push(EvalTask::FinishCompare(*rel));
+                            let same = children[0].equals(&children[1], context)?;
+                            tasks.push(EvalTask::FinishCompare {
+                                relation: *rel,
+                                same,
+                                base: vals.len(),
+                            });
+                            if !same {
                                 tasks.push(EvalTask::Term(children[1].clone()));
-                                tasks.push(EvalTask::Term(children[0].clone()));
                             }
+                            tasks.push(EvalTask::Term(children[0].clone()));
                         }
                         CondShape::Defined => {
                             let Some(child) = children.first() else {
@@ -2003,32 +2130,8 @@ impl<'a> FunctionEvaluator<'a> {
                                     "defined condition is missing its operand",
                                 ));
                             };
-                            match self.eval_term_iterative(child, context) {
-                                Ok(Settled::Value(_)) => truths.push(Truth::True),
-                                Ok(Settled::State(MathState::Undecided)) => {
-                                    truths.push(Truth::Unknown);
-                                }
-                                Ok(Settled::State(state)) => return Ok(Some(state)),
-                                Err(err)
-                                    if matches!(
-                                        err.kind(),
-                                        ErrorKind::Fault(
-                                            FaultKind::OutsideDomain | FaultKind::DivisionByZero
-                                        )
-                                    ) =>
-                                {
-                                    truths.push(Truth::False);
-                                }
-                                Err(err)
-                                    if matches!(
-                                        err.kind(),
-                                        ErrorKind::Fault(FaultKind::Unsupported)
-                                    ) =>
-                                {
-                                    truths.push(Truth::Unknown);
-                                }
-                                Err(err) => return Err(err),
-                            }
+                            tasks.push(EvalTask::FinishDefined { base: vals.len() });
+                            tasks.push(EvalTask::Term(child.clone()));
                         }
                         CondShape::Not => {
                             let Some(child) = children.first() else {
@@ -2041,31 +2144,24 @@ impl<'a> FunctionEvaluator<'a> {
                             tasks.push(EvalTask::FinishNot);
                             tasks.push(EvalTask::Cond(child.clone()));
                         }
-                        CondShape::And => {
-                            if children.is_empty() {
-                                truths.push(Truth::True);
-                            } else {
-                                tasks.push(EvalTask::FinishAnd {
-                                    remaining: children[1..].to_vec(),
-                                    acc: Truth::True,
-                                });
-                                tasks.push(EvalTask::Cond(children[0].clone()));
-                            }
-                        }
-                        CondShape::Or => {
-                            if children.is_empty() {
-                                truths.push(Truth::False);
-                            } else {
-                                tasks.push(EvalTask::FinishOr {
-                                    remaining: children[1..].to_vec(),
-                                    acc: Truth::False,
-                                });
-                                tasks.push(EvalTask::Cond(children[0].clone()));
-                            }
+                        CondShape::And | CondShape::Or => {
+                            let neutral = proved_truth(matches!(shape, CondShape::And), true);
+                            tasks.push(EvalTask::FinishJoin(Join {
+                                condition: cond.clone(),
+                                next: 0,
+                                base: vals.len(),
+                                neutral,
+                                end: Ok(Settled::Value(neutral)),
+                            }));
+                            truths.push(neutral);
                         }
                     }
                 }
-                EvalTask::FinishPredicate(prop) => {
+                EvalTask::FinishDefined { base } => {
+                    vals.truncate(base);
+                    truths.push(Truth::True);
+                }
+                EvalTask::FinishPredicate { property, .. } => {
                     let Some(val) = vals.pop() else {
                         return Err(Error::new(
                             FaultKind::Internal,
@@ -2073,9 +2169,9 @@ impl<'a> FunctionEvaluator<'a> {
                             "missing predicate operand on evaluation stack",
                         ));
                     };
-                    truths.push(ball_property(&val, prop, context)?);
+                    truths.push(ball_property(&val, property, context)?);
                 }
-                EvalTask::FinishCompare(rel) => {
+                EvalTask::FinishCompare { relation, same, .. } => {
                     let Some(rhs) = vals.pop() else {
                         return Err(Error::new(
                             FaultKind::Internal,
@@ -2083,6 +2179,10 @@ impl<'a> FunctionEvaluator<'a> {
                             "missing right comparison operand on evaluation stack",
                         ));
                     };
+                    if same {
+                        truths.push(self.compare(&rhs, &rhs, relation, same, context)?);
+                        continue;
+                    }
                     let Some(lhs) = vals.pop() else {
                         return Err(Error::new(
                             FaultKind::Internal,
@@ -2090,8 +2190,7 @@ impl<'a> FunctionEvaluator<'a> {
                             "missing left comparison operand on evaluation stack",
                         ));
                     };
-                    let diff = self.target.subtract(&lhs, &rhs, context)?;
-                    truths.push(ball_property(&diff, relation_property(rel), context)?);
+                    truths.push(self.compare(&lhs, &rhs, relation, same, context)?);
                 }
                 EvalTask::FinishNot => {
                     let Some(t) = truths.pop() else {
@@ -2103,44 +2202,29 @@ impl<'a> FunctionEvaluator<'a> {
                     };
                     truths.push(negate_truth(t));
                 }
-                EvalTask::FinishAnd { mut remaining, acc } => {
+                EvalTask::FinishJoin(mut join) => {
                     let Some(t) = truths.pop() else {
                         return Err(Error::new(
                             FaultKind::Internal,
                             None,
-                            "missing conjunction operand truth on stack",
+                            "missing connective operand truth on stack",
                         ));
                     };
-                    let next = conjunction(acc, t);
-                    if next == Truth::False || remaining.is_empty() {
-                        truths.push(next);
-                    } else {
-                        let head = remaining.remove(0);
-                        tasks.push(EvalTask::FinishAnd {
-                            remaining,
-                            acc: next,
-                        });
-                        tasks.push(EvalTask::Cond(head));
+                    if t == negate_truth(join.neutral) {
+                        truths.push(t);
+                        continue;
                     }
-                }
-                EvalTask::FinishOr { mut remaining, acc } => {
-                    let Some(t) = truths.pop() else {
-                        return Err(Error::new(
-                            FaultKind::Internal,
-                            None,
-                            "missing disjunction operand truth on stack",
-                        ));
-                    };
-                    let next = disjunction(acc, t);
-                    if next == Truth::True || remaining.is_empty() {
-                        truths.push(next);
-                    } else {
-                        let head = remaining.remove(0);
-                        tasks.push(EvalTask::FinishOr {
-                            remaining,
-                            acc: next,
-                        });
-                        tasks.push(EvalTask::Cond(head));
+                    join.keep(Ok(Settled::Value(t)));
+                    let operand = join.condition.children().get(join.next).cloned();
+                    if let Some(operand) = operand {
+                        join.next += 1;
+                        tasks.push(EvalTask::FinishJoin(join));
+                        tasks.push(EvalTask::Cond(operand));
+                        continue;
+                    }
+                    match join.end? {
+                        Settled::Value(truth) => truths.push(truth),
+                        Settled::State(state) => return Ok(Some(state)),
                     }
                 }
             }

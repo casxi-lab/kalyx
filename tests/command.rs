@@ -16982,6 +16982,396 @@ fn approx_six_representative_resource_boundary_inputs() {
         .expect("approx RB 2 MiB stack thread panicked");
 }
 
+/// What `approx` gives for one row of a table.
+enum Expected {
+    Point(u32),
+    /// An enclosure of the number whose first digits these are.
+    Near(&'static str),
+    State(kalyx::MathState),
+    Fault(FaultKind),
+}
+
+#[test]
+fn approx_decides_conditions_with_undefined_and_undecided_parts() {
+    use Expected::{Fault, Near, Point, State};
+    use FaultKind::{DivisionByZero, OutsideDomain, UnknownSymbol};
+    use kalyx::MathState::{IterationLimit, Undecided};
+
+    const BITS: &str = "53";
+    const CAP: &str =
+        "bits: 24; rounding: nearest; abs: 0; rel: 1/8388608; guards: 16..64; iterations: 1";
+    let rows: [(&str, &[&str], &str, Expected); 41] = [
+        // Connectives: an operand that decides does so beside one without a value, and
+        // otherwise a state, an undecided operand and the first error come in this order.
+        (
+            "piecewise(and(t > 0, log(x) == 0), 1, 2)",
+            &["x = 0", "t = -1"],
+            BITS,
+            Point(2),
+        ),
+        (
+            "piecewise(or(t > 0, log(x) == 0), 1, 2)",
+            &["x = 0", "t = 1"],
+            BITS,
+            Point(1),
+        ),
+        (
+            "piecewise(defined(piecewise(or(t > 0, log(x) == 0), 1, 2)), 3, 4)",
+            &["x = 0", "t = 1"],
+            BITS,
+            Point(3),
+        ),
+        (
+            "piecewise(not(and(t > 0, log(x) == 0)), 1, 2)",
+            &["x = 0", "t = -1"],
+            BITS,
+            Point(1),
+        ),
+        (
+            "piecewise(and(t > 0, 1/x > 0), 1, 2)",
+            &["x = 0", "t = 1"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(and(derivative(exp(x), x, 1) > 0, 1/t > 0), 1, 2)",
+            &["x = 1", "t = 0"],
+            BITS,
+            State(Undecided),
+        ),
+        (
+            "piecewise(or(exp(x) > 0, defined(1/x)), 1, 2)",
+            &["x = 1/2"],
+            CAP,
+            Point(1),
+        ),
+        (
+            "piecewise(and(a > 0, b > 0), 1, 2)",
+            &["b = -1"],
+            BITS,
+            Fault(UnknownSymbol),
+        ),
+        (
+            "piecewise(and(a > 0, b > 0), 1, 2)",
+            &["a = -1"],
+            BITS,
+            Point(2),
+        ),
+        (
+            "piecewise(and(1/y == 0, log(x) == 0), 1, 2)",
+            &["x = 0", "y = 0"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(and(x == x, y > 0), 1, 2)",
+            &["y = -1"],
+            BITS,
+            Fault(UnknownSymbol),
+        ),
+        (
+            "piecewise(or(exp(x) > 0, y > 1/3), 1, 2)",
+            &["x = 1/2", "y = 1/3 + 10^(-18)"],
+            CAP,
+            State(IterationLimit),
+        ),
+        // Comparisons of one term with itself, and of operands that are not real.
+        (
+            "piecewise(1/(x - 1) != 1/(x - 1), 1, 2)",
+            &["x = 1"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(1/(x - 1) < 1/(x - 1), 1, 2)",
+            &["x = 2"],
+            BITS,
+            Point(2),
+        ),
+        (
+            "piecewise(x <= x, 1, 2)",
+            &["x = i"],
+            BITS,
+            Fault(OutsideDomain),
+        ),
+        ("piecewise(x == x, 1, 2)", &["x = i"], BITS, Point(1)),
+        (
+            "piecewise(1 + i < 2 + i, 1, 2)",
+            &[],
+            BITS,
+            Fault(OutsideDomain),
+        ),
+        (
+            "piecewise(x > 0, 1, 2)",
+            &["x = ([-2, -1], [-1, 1])"],
+            BITS,
+            State(Undecided),
+        ),
+        (
+            "piecewise(x > 0, 1, 2)",
+            &["x = ([1, 2], [1, 2])"],
+            BITS,
+            Fault(OutsideDomain),
+        ),
+        (
+            "piecewise(or(x > 0, x == i), 1, 2)",
+            &["x = i"],
+            BITS,
+            Point(1),
+        ),
+        // The same in the domain condition that a `piecewise` has of its own, in a
+        // `defined`, and for terms that become equal.
+        (
+            "piecewise(x > 1, log(1/x), log(x + 2))",
+            &["x = 0"],
+            BITS,
+            Near("0.6931471805599453094172321"),
+        ),
+        (
+            "piecewise(defined(piecewise(and(t > 0, log(x) == 0), 1, 2)), 3, 4)",
+            &["x = 0", "t = -1"],
+            BITS,
+            Point(3),
+        ),
+        (
+            "piecewise(defined(1/x), asin(1/(x + 1)), log(1/(x - y)))",
+            &["x = 2", "y = 2"],
+            BITS,
+            Near("0.3398369094541219370963925"),
+        ),
+        (
+            "piecewise(1/(x - 1) == 1/(x - 1), 1, 2)",
+            &["x = 1"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(1/(x - 1) <= 1/(x - 1), 1, 2)",
+            &["x = 1"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(1/(x - 1) >= 1/(x - 1), 1, 2)",
+            &["x = 1"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(1/(x - 1) == 2/(2*x - 2), 1, 2)",
+            &["x = 1"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(defined(piecewise(log(x) == log(x), 1, 2)), 3, 4)",
+            &["x = 0"],
+            BITS,
+            Point(4),
+        ),
+        (
+            "piecewise(x > 0, 1, 2)",
+            &["x = i"],
+            BITS,
+            Fault(OutsideDomain),
+        ),
+        (
+            "piecewise(not(x > 0), 1, 2)",
+            &["x = i"],
+            BITS,
+            Fault(OutsideDomain),
+        ),
+        (
+            "piecewise(defined(piecewise(x > 0, 1, 2)), 10, 20)",
+            &["x = i"],
+            BITS,
+            Point(20),
+        ),
+        (
+            "piecewise(1/(x - 1) > 2, 1, 2)",
+            &["x = 1"],
+            BITS,
+            Fault(DivisionByZero),
+        ),
+        (
+            "piecewise(and(is_real(x), x > 0), 1, 2)",
+            &["x = i"],
+            BITS,
+            Point(2),
+        ),
+        // Symbols that are not bound, parts without a numerical rule, and a value that is
+        // not certified to be real.
+        ("piecewise(x == x, 1, 2)", &[], BITS, Fault(UnknownSymbol)),
+        (
+            "piecewise(defined(piecewise(x == x, 1, 2)), 3, 4)",
+            &[],
+            BITS,
+            Fault(UnknownSymbol),
+        ),
+        (
+            "piecewise(derivative(exp(x), x, 1) > 0, 1, 2)",
+            &["x = 1"],
+            BITS,
+            State(Undecided),
+        ),
+        (
+            "piecewise(is_real(derivative(exp(x), x, 1)), 1, 2)",
+            &["x = 1"],
+            BITS,
+            State(Undecided),
+        ),
+        (
+            "piecewise(and(derivative(exp(x), x, 1) > 0, t > 0), 1, 2)",
+            &["x = 1", "t = 1"],
+            BITS,
+            State(Undecided),
+        ),
+        (
+            "piecewise(and(derivative(exp(x), x, 1) > 0, t > 0), 1, 2)",
+            &["x = 1", "t = -1"],
+            BITS,
+            Point(2),
+        ),
+        (
+            "piecewise(x > 0, 1, 2)",
+            &["x = exp(log(-2))"],
+            BITS,
+            State(Undecided),
+        ),
+        (
+            "piecewise(or(x > 0, t > 0), 1, 2)",
+            &["x = exp(log(-2))", "t = 1"],
+            BITS,
+            Point(1),
+        ),
+    ];
+    // One logarithm of a number takes more than the default work.
+    let limits = Limits::new().with_max_work(50_000_000);
+    let c = &mut context(wide());
+    for (input, bindings, precision, expected) in rows {
+        let mut request = Request::new("approx", "", input)
+            .with_operand("precision", precision)
+            .with_operand("scope", "-");
+        for binding in bindings {
+            request = request.with_operand("binding", binding);
+        }
+        let (outcome, _) = run(&request, limits);
+        let label = format!("{input} at {bindings:?}: {:?}", outcome.result());
+        match (expected, outcome.result()) {
+            (Point(value), Ok(Settled::Value(Answer::RealBall(found)))) => {
+                let value = Rational::from(i64::from(value));
+                assert!(found.ball().is_singleton(), "{label}");
+                assert!(found.ball().contains(&value, c).unwrap(), "{label}");
+            }
+            (Near(digits), Ok(Settled::Value(Answer::RealBall(found)))) => {
+                let scale = "0".repeat(digits.len() - 2);
+                for (last, is_inside) in [("", true), (" + 10^(-15)", false)] {
+                    let number = format!("{}/1{scale}{last}", &digits[2..]);
+                    let number = parse(&number, c).unwrap();
+                    let is_found = found.ball().contains(number.as_number().unwrap(), c);
+                    assert_eq!(is_found.unwrap(), is_inside, "{label}");
+                }
+            }
+            (State(state), Ok(Settled::State(found))) => assert_eq!(*found, state, "{label}"),
+            (Fault(kind), Err(found)) => {
+                assert_eq!(found.kind(), ErrorKind::Fault(kind), "{label}");
+                assert_eq!(found.span(), None, "{label}");
+                assert_eq!(frames(found), [("approx", 0)], "{label}");
+            }
+            _ => panic!("{label}"),
+        }
+    }
+}
+
+// An operand of a condition that is given up after some of its parts leaves none of
+// their values behind: the sum around the condition goes on with its own.
+#[test]
+fn approx_drops_the_values_of_an_operand_that_is_given_up() {
+    let found = [
+        "5 + piecewise(or(y == 3 + 1/x, t > 0), 1, 2)",
+        "5 + piecewise(or(y == 3 + derivative(exp(x), x, 1), t > 0), 1, 2)",
+        "5 + piecewise(defined(3 + 1/x), 1, 2)",
+    ]
+    .map(|input| {
+        let request = Request::new("approx", "", input)
+            .with_operand("precision", "53")
+            .with_operand("scope", "-")
+            .with_operand("binding", "x = 0")
+            .with_operand("binding", "y = 1")
+            .with_operand("binding", "t = 1");
+        let (outcome, _) = run(&request, Limits::new());
+        let line = serialize(&outcome, &mut context(wide())).unwrap();
+        let line = String::from_utf8(line).unwrap();
+        String::from(line.split(['\t', ';']).nth(5).unwrap())
+    });
+    assert_eq!(found, ["[6, 6]", "[6, 6]", "[7, 7]"]);
+}
+
+// The conditions of `approx` take no native stack for their depth: on a small one
+// each level has its answer up to `max_depth`, and so have some hundred levels of a
+// raised one.
+#[test]
+fn approx_decides_deep_conditions_on_a_2_mib_stack() {
+    // Each comparison holds, so that every level needs the one inside it.
+    let negated = |inner: &str, level: usize| format!("not(and({inner}, x < {level}))");
+    let selected = |inner: &str, level: usize| {
+        format!("piecewise(and(defined({inner}), y > 0), x + {level}, 2)")
+    };
+    let answer = |input: &str, limits: Limits| {
+        let request = Request::new("approx", "", input)
+            .with_operand("precision", "24")
+            .with_operand("scope", "-")
+            .with_operand("binding", "x = 1/2")
+            .with_operand("binding", "y = 1");
+        let (outcome, _) = run(&request, limits);
+        if outcome.result().is_err() {
+            assert_limit(error(&outcome), LimitField::Depth);
+            return None;
+        }
+        let line = serialize(&outcome, &mut context(wide())).unwrap();
+        Some(String::from_utf8(line).unwrap())
+    };
+    let raised = Limits::new()
+        .with_max_depth(2_048)
+        .with_max_work(1_000_000_000)
+        .with_max_nodes(1 << 20)
+        .with_max_storage_bytes(256 << 20)
+        .with_max_input_bytes(1 << 20);
+    let test = move || {
+        // The limits, the levels that are tried, and the last ones with an answer.
+        for (limits, levels, step, last) in [
+            (Limits::new(), 63, 1, [62, 41]),
+            (raised, 300, 75, [300, 300]),
+        ] {
+            let (mut truth, mut term) = (String::from("x > 0"), String::from("1/x"));
+            for level in 1..=levels {
+                (truth, term) = (negated(&truth, level), selected(&term, level));
+                if level % step != 0 {
+                    continue;
+                }
+                let is_odd = level % 2;
+                let rows = [
+                    (
+                        format!("piecewise({truth}, 1, 2)"),
+                        format!("[{0}, {0}]", 1 + is_odd),
+                    ),
+                    (term.clone(), format!("[{0}/2, {0}/2]", 2 * level + 1)),
+                ];
+                for ((input, expected), last) in rows.into_iter().zip(last) {
+                    let found = answer(&input, limits);
+                    assert_eq!(found.is_some(), level <= last, "{level}: {found:?}");
+                    assert!(
+                        found.is_none_or(|line| line.contains(&expected)),
+                        "{level}: {expected}"
+                    );
+                }
+            }
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    thread.spawn(test).unwrap().join().unwrap();
+}
+
 /// The check of a division does not add the list of the names of its ring, so
 /// one that fits the default limits without that list has a value and a line,
 /// as in release 0.2. The cost of a stored value adds the list.
