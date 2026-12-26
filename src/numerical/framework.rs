@@ -1528,7 +1528,7 @@ const fn has_value(end: &NameEnd) -> bool {
 #[derive(Default)]
 struct Names {
     ends: BTreeMap<String, NameEnd>,
-    /// The storage of `ends`.
+    /// The storage of `ends`, for the coarse tries: not kept up once there are no more.
     storage: Storage,
 }
 
@@ -1538,12 +1538,14 @@ struct FunctionEvaluator<'a> {
     working_bits: u32,
     target: ComplexBallTarget,
     names: Names,
-    /// Whether whole conditions are tried at [`COARSE_BITS`] first.
+    /// Whether whole conditions are tried at [`COARSE_BITS`] first. Cleared when what is
+    /// kept does not fit; in a try, where it has no other use, it reports that.
     tries_coarse: bool,
     /// The precision of these tries, and what the names came to in them.
     coarse: Option<(Precision, Names)>,
-    /// In such a try, the storage of the names of the evaluator that makes it.
-    beside: Storage,
+    /// In such a try, and only there, the storage of the names of the evaluator that
+    /// makes it.
+    beside: Option<Storage>,
 }
 
 impl<'a> FunctionEvaluator<'a> {
@@ -1562,7 +1564,7 @@ impl<'a> FunctionEvaluator<'a> {
             names: Names::default(),
             tries_coarse: false,
             coarse: None,
-            beside: Storage::ZERO,
+            beside: None,
         })
     }
 
@@ -1605,18 +1607,32 @@ impl<'a> FunctionEvaluator<'a> {
         };
         let mut evaluator = FunctionEvaluator::new(self.inputs, &precision, COARSE_BITS, context)?;
         evaluator.names = names;
-        evaluator.beside = self.names.storage;
+        evaluator.tries_coarse = true;
+        evaluator.beside = Some(self.names.storage);
         let ended = evaluator.eval_condition_iterative(condition, context);
-        let names = evaluator.names;
-        self.coarse = Some((precision, names));
+        let (names, fits) = (evaluator.names, evaluator.tries_coarse);
+        if fits {
+            self.coarse = Some((precision, names));
+        } else {
+            self.stop_coarse();
+        }
         ended
+    }
+
+    /// Makes no more coarse tries, and drops all that is kept only to save work: the names
+    /// of these tries, and those without a value.
+    fn stop_coarse(&mut self) {
+        (self.tries_coarse, self.coarse) = (false, None);
+        self.names.ends.retain(|_, end| has_value(end));
     }
 
     /// Keeps what `name` came to, with all that is kept within the storage limits. The
     /// values have to fit. The rest only saves work and is dropped when it does not: the
-    /// names without a value, and the coarse tries with their names.
+    /// names without a value, and the coarse tries with their names. A try fails instead,
+    /// so that it does not evaluate again what it could not keep.
     fn keep(&mut self, name: &str, end: &NameEnd, context: &mut Context) -> Result<()> {
-        let (mut values, mut all) = (self.beside, self.beside);
+        let beside = self.beside.unwrap_or(Storage::ZERO);
+        let (mut values, mut all) = (beside, beside);
         let kept = self
             .names
             .ends
@@ -1638,16 +1654,17 @@ impl<'a> FunctionEvaluator<'a> {
         }
         let coarse = self.coarse.as_ref();
         let coarse = coarse.map_or(Storage::ZERO, |(_, names)| names.storage);
-        let fits = bound(all.saturating_add(coarse), context).is_ok();
+        let fits = match bound(all.saturating_add(coarse), context) {
+            Err(error) if self.beside.is_some() => return Err(error),
+            fits => fits.is_ok(),
+        };
         if !fits {
-            (self.tries_coarse, self.coarse) = (false, None);
-            self.names.ends.retain(|_, end| has_value(end));
-            all = values;
+            self.stop_coarse();
         }
         if fits || has_value(end) {
             self.names.ends.insert(String::from(name), end.clone());
         }
-        self.names.storage = all.saturating_sub(self.beside);
+        self.names.storage = all.saturating_sub(beside);
         Ok(())
     }
 
@@ -1693,7 +1710,9 @@ impl<'a> FunctionEvaluator<'a> {
             ),
         };
         if can_recur {
-            self.keep(name, &end, context)?;
+            let kept = self.keep(name, &end, context);
+            self.tries_coarse &= kept.is_ok();
+            kept?;
         }
         end
     }
@@ -2814,8 +2833,17 @@ mod tests {
             c: &mut Context,
         ) -> Result<Settled<ComplexBall>> {
             let argument = ball(re, im, bits, c);
+            call_at(id, &argument, degree, bits, c)
+        }
+        fn call_at(
+            id: FunctionId,
+            argument: &ComplexBall,
+            degree: Option<u32>,
+            bits: u32,
+            c: &mut Context,
+        ) -> Result<Settled<ComplexBall>> {
             let precision = Precision::new(1, Rounding::NearestEven, c)?;
-            let found = dispatch_registered(id, &argument, degree, &precision, bits, c)?;
+            let found = dispatch_registered(id, argument, degree, &precision, bits, c)?;
             Ok(match found.enclosure() {
                 Some(ball) => Settled::Value(ball.clone()),
                 None => Settled::State(found.status().math_state().unwrap()),
@@ -2823,7 +2851,7 @@ mod tests {
         }
         const Z: (i64, i64) = (7, 15);
         const MINUS_Z: (i64, i64) = (-7, -15);
-        let rows: [(&str, (i64, i64), Enclose); 25] = [
+        let rows: [(&str, (i64, i64), Enclose); 27] = [
             ("rational", (333_333_333_333_333_333, 0), |bits, c| {
                 ComplexBall::from_rational(&rat(1, 3, c), bits, c).map(Settled::Value)
             }),
@@ -2958,6 +2986,16 @@ mod tests {
                 (724_543_559_722_743_544, -573_010_507_752_774_131),
                 |bits, c| call(Rootn, MINUS_Z, Some(3), bits, c),
             ),
+            // At 8 bits the partial sum is one point, and only the bound on the rest of
+            // the series makes a ball that contains the value.
+            ("cos(1/8)", (992_197_667_229_329_053, 0), |bits, c| {
+                let argument = ComplexBall::from_rational(&rat(1, 8, c), bits, c)?;
+                call_at(Cos, &argument, None, bits, c)
+            }),
+            ("sin(1/16)", (62_459_317_842_380_198, 0), |bits, c| {
+                let argument = ComplexBall::from_rational(&rat(1, 16, c), bits, c)?;
+                call_at(Sin, &argument, None, bits, c)
+            }),
         ];
         let c = &mut ctx();
         for (name, (re, im), enclose) in rows {
@@ -3025,14 +3063,86 @@ mod tests {
 
     type Inputs = BTreeMap<String, ApproxInput>;
 
-    // Both precisions come to `t`: at few bits `x > 1/1000` is undecided.
+    // An error that is reported at few bits counts only if it holds at more bits as well,
+    // or ends the request.
+    #[test]
+    fn only_faults_of_the_domain_and_the_end_of_the_request_are_final() {
+        let limited = |limits| Context::new(limits, CancelFlag::new());
+        let c = &mut limited(Limits::new().with_max_work(0));
+        assert!(is_final(&c.charge(1).unwrap_err()));
+        let c = &mut limited(Limits::new()).with_deadline(0);
+        let error = c.charge(0).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::DeadlineExceeded);
+        assert!(is_final(&error));
+        let cancel = CancelFlag::new();
+        cancel.cancel();
+        let error = Context::new(Limits::new(), cancel).charge(1).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Cancelled);
+        assert!(is_final(&error));
+
+        let c = &mut ctx();
+        for field in [
+            LimitField::Nodes,
+            LimitField::StorageBytes,
+            LimitField::IntegerBits,
+            LimitField::Exponent,
+            LimitField::Depth,
+            LimitField::Frames,
+        ] {
+            let error = c.check(field, u64::MAX).unwrap_err();
+            assert_eq!(error.exceeded().unwrap().id(), &LimitId::Field(field));
+            assert!(!is_final(&error), "{field:?}");
+        }
+        assert!(!is_final(&c.check_parameter("degree", 1, 2).unwrap_err()));
+
+        for (text, fault, expected) in [
+            ("asin(exp(1))", FaultKind::OutsideDomain, true),
+            (
+                "1/piecewise(exp(1) > 2, 0, 1)",
+                FaultKind::DivisionByZero,
+                true,
+            ),
+            ("exp(y)", FaultKind::UnknownSymbol, false),
+            ("derivative(exp(y), y, 1)", FaultKind::Unsupported, false),
+        ] {
+            let (value, inputs) = function(text, &[]);
+            let precision = Precision::new(1, Rounding::NearestEven, c).unwrap();
+            let mut evaluator =
+                FunctionEvaluator::new(&inputs, &precision, COARSE_BITS, c).unwrap();
+            let error = evaluator.eval_term_iterative(value.term(), c).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(fault), "{text}");
+            assert_eq!(is_final(&error), expected, "{text}");
+        }
+    }
+
+    // Both precisions come to `t`: at few bits `x > 1/1000` is undecided. The ends are
+    // those of `t` at few bits and at the bits of the attempt.
     #[test]
     fn a_name_is_evaluated_once_at_each_precision() {
-        for (text, lookup) in [
-            ("exp(1)", 6),
-            ("asin(1 + exp(-20))", 1),
-            ("log(sin(1)^2 + cos(1)^2 - 1)", 1),
-            ("exp(1) + derivative(exp(y), y, 1)", 1),
+        type End = core::result::Result<Option<MathState>, ErrorKind>;
+
+        fn end_of(names: &Names) -> End {
+            match names.ends.get("t").unwrap() {
+                Ok(Settled::Value(_)) => Ok(None),
+                Ok(Settled::State(state)) => Ok(Some(*state)),
+                Err(error) => Err(error.kind()),
+            }
+        }
+        const VALUE: End = Ok(None);
+        const UNDECIDED: End = Ok(Some(MathState::Undecided));
+        const OUTSIDE: End = Err(ErrorKind::Fault(FaultKind::OutsideDomain));
+        const BY_ZERO: End = Err(ErrorKind::Fault(FaultKind::DivisionByZero));
+        for (text, lookup, ends) in [
+            ("exp(1)", 6, [VALUE, VALUE]),
+            ("asin(exp(1))", 1, [OUTSIDE, OUTSIDE]),
+            ("asin(1 + exp(-20))", 1, [UNDECIDED, OUTSIDE]),
+            ("exp(1)/piecewise(exp(1) > 2, 0, 1)", 1, [BY_ZERO, BY_ZERO]),
+            ("log(sin(1)^2 + cos(1)^2 - 1)", 1, [UNDECIDED, UNDECIDED]),
+            (
+                "exp(1) + derivative(exp(y), y, 1)",
+                1,
+                [UNDECIDED, UNDECIDED],
+            ),
         ] {
             let work = |condition: &str| {
                 let value = format!("piecewise(or({condition}, x > 1/1000), 1, 2)");
@@ -3045,9 +3155,8 @@ mod tests {
                 let found = evaluator.eval_function_value(&value, c).unwrap();
                 assert!(found.is_value(), "{text}");
                 let (_, coarse) = evaluator.coarse.as_ref().unwrap();
-                assert!(coarse.ends.contains_key("t"), "{text}");
                 let work = c.work_used() - used;
-                assert!(evaluator.names.ends.contains_key("t"), "{text}");
+                assert_eq!([coarse, &evaluator.names].map(end_of), ends, "{text}");
                 let used = c.work_used();
                 let _ = evaluator.eval_symbol("t", c);
                 assert_eq!(c.work_used() - used, lookup, "{text}");
@@ -3056,6 +3165,17 @@ mod tests {
             let (one, three) = (work("t > 7"), work("t > 7, t > 8, t > 9"));
             assert!(three < one + one / 10, "{text}: {one}, {three}");
         }
+    }
+
+    fn storage_of(names: &Names) -> Storage {
+        let costs = names.ends.iter().map(|(name, end)| {
+            let cost = match end {
+                Ok(Settled::Value(ball)) => ball.storage(),
+                _ => Storage::new(1, 1),
+            };
+            cost.saturating_add(Storage::new(0, name.len() as u64))
+        });
+        costs.fold(Storage::ZERO, Storage::saturating_add)
     }
 
     // What the coarse tries keep counts with the rest, and is given up before the
@@ -3079,8 +3199,8 @@ mod tests {
                     .iter()
                     .all(|condition| evaluator.eval_condition_iterative(condition, c).is_ok());
                 let coarse = evaluator.coarse.as_ref();
-                let coarse = coarse.map_or(Storage::ZERO, |(_, names)| names.storage);
-                let kept = evaluator.names.storage.saturating_add(coarse);
+                let coarse = coarse.map_or(Storage::ZERO, |(_, names)| storage_of(names));
+                let kept = storage_of(&evaluator.names).saturating_add(coarse);
                 assert!(kept.nodes <= nodes, "{nodes}: {kept:?}");
                 (found, evaluator.tries_coarse)
             });
@@ -3089,5 +3209,60 @@ mod tests {
         }
         // No answer, one after the coarse tries were given up, and one with them.
         assert!(ends.iter().all(|&count| count > 0), "{ends:?}");
+    }
+
+    // A coarse try whose names do not fit beside those of the attempt ends there and is the
+    // last one. The attempt goes on as one without these tries.
+    #[test]
+    fn a_coarse_try_without_room_is_the_last() {
+        let names = [
+            ("n", "asin(exp(1))"),
+            ("y", "exp(1)"),
+            ("z", "asin(exp(1))"),
+        ];
+        let (_, inputs) = function("1", &names);
+        // The attempt keeps `x`, a value of 6 nodes, and `n`, one node. Few bits leave
+        // `x > 1/1000` undecided, so the try keeps `x` and comes to `name`, which the
+        // attempt does not need.
+        for (name, nodes, fits) in [
+            ("y", 19, true),
+            ("y", 18, false),
+            ("z", 14, true),
+            ("z", 13, false),
+        ] {
+            let work_of_try = |places: &str| {
+                let condition = format!("or(x > 1/1000, {places})");
+                let label = format!("{condition}, {nodes}");
+                let condition = crate::syntax::parse_condition(&condition, &mut ctx()).unwrap();
+                let [without, with] = [false, true].map(|tries_coarse| {
+                    let limits = Limits::new().with_max_nodes(nodes);
+                    let c = &mut Context::new(limits, CancelFlag::new());
+                    let precision = Precision::new(24, Rounding::NearestEven, &mut ctx()).unwrap();
+                    let mut evaluator = FunctionEvaluator::new(&inputs, &precision, 40, c).unwrap();
+                    evaluator.tries_coarse = tries_coarse;
+                    assert!(evaluator.eval_symbol("x", c).unwrap().is_value());
+                    assert!(evaluator.eval_symbol("n", c).is_err());
+                    assert_eq!(evaluator.names.storage, storage_of(&evaluator.names));
+                    let work = [(); 2].map(|()| {
+                        let used = c.work_used();
+                        let found = evaluator.eval_condition_iterative(&condition, c);
+                        assert_eq!(found.unwrap(), Settled::Value(Truth::True), "{label}");
+                        c.work_used() - used
+                    });
+                    if tries_coarse {
+                        assert_eq!(evaluator.tries_coarse, fits, "{label}");
+                        assert_eq!(evaluator.coarse.is_some(), fits, "{label}");
+                        assert_eq!(evaluator.names.ends.contains_key("n"), fits, "{label}");
+                        assert!(evaluator.names.ends.contains_key("x"), "{label}");
+                    }
+                    work
+                });
+                assert_eq!(without[1] == with[1], !fits, "{label}");
+                with[0] - without[0]
+            };
+            let one = work_of_try(&format!("{name} > 9"));
+            let three = work_of_try(&format!("{name} > 7, {name} > 8, {name} > 9"));
+            assert!(three < one + one / 10, "{name}, {nodes}: {one}, {three}");
+        }
     }
 }
