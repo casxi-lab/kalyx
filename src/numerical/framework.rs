@@ -1396,8 +1396,10 @@ enum EvalTask {
         then_branch: Term,
         else_branch: Term,
     },
-    // The tasks with a `base` can go on after an operand that has no value, with the
-    // values that were there before it, `base` in number.
+    // `unwind` can go on at the tasks with a `base`, the number of the values that were
+    // there before their operands: at a predicate and a comparison where an operand is
+    // undecided, at a `defined` also where it has no value, and at a connective also
+    // where it ends in another state.
     FinishDefined {
         base: usize,
     },
@@ -2177,8 +2179,11 @@ impl<'a> FunctionEvaluator<'a> {
                             "missing right comparison operand on evaluation stack",
                         ));
                     };
-                    let left = if same { Some(rhs.clone()) } else { vals.pop() };
-                    let Some(lhs) = left else {
+                    if same {
+                        truths.push(self.compare(&rhs, &rhs, relation, same, context)?);
+                        continue;
+                    }
+                    let Some(lhs) = vals.pop() else {
                         return Err(Error::new(
                             FaultKind::Internal,
                             None,

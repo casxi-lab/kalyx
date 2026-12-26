@@ -17283,6 +17283,30 @@ fn approx_decides_conditions_with_undefined_and_undecided_parts() {
     }
 }
 
+// An operand of a condition that is given up after some of its parts leaves none of
+// their values behind: the sum around the condition goes on with its own.
+#[test]
+fn approx_drops_the_values_of_an_operand_that_is_given_up() {
+    let found = [
+        "5 + piecewise(or(y == 3 + 1/x, t > 0), 1, 2)",
+        "5 + piecewise(or(y == 3 + derivative(exp(x), x, 1), t > 0), 1, 2)",
+        "5 + piecewise(defined(3 + 1/x), 1, 2)",
+    ]
+    .map(|input| {
+        let request = Request::new("approx", "", input)
+            .with_operand("precision", "53")
+            .with_operand("scope", "-")
+            .with_operand("binding", "x = 0")
+            .with_operand("binding", "y = 1")
+            .with_operand("binding", "t = 1");
+        let (outcome, _) = run(&request, Limits::new());
+        let line = serialize(&outcome, &mut context(wide())).unwrap();
+        let line = String::from_utf8(line).unwrap();
+        String::from(line.split(['\t', ';']).nth(5).unwrap())
+    });
+    assert_eq!(found, ["[6, 6]", "[6, 6]", "[7, 7]"]);
+}
+
 // The conditions of `approx` take no native stack for their depth: on a small one
 // each level has its answer up to `max_depth`, and so have some hundred levels of a
 // raised one.
