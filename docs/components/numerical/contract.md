@@ -83,6 +83,30 @@ decimal approximation for `precision`, `real-ball`, `complex-ball`, and
   `real_ball_reciprocal_divide_and_pow_separate_point_zero_from_straddling_zero`,
   `complex_ball_operations_and_zero_divisor_states`, and
   `all_six_undecided_sites_settle_to_math_state_undecided`.
+- **What an enclosure says.** The evaluation of
+  [`approx`](#the-evaluation-of-approx) uses 21 enclosure operations: a rational
+  as a ball, two real balls as the parts of a complex one, rounding, negation,
+  sum, difference, product, integer power, `pi`, a real and a complex algebraic
+  number, and the kernels of `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `exp`,
+  `log`, `abs` and the roots, which are `sqrt` and `rootn`. Each does the
+  following at every number of working bits, from 1 on, that is not below the
+  requested bits. With more bits the balls are narrower and more is decided, but
+  what few bits decide is right too:
+  1. The ball that it returns contains the value of the operation at all points
+     of the balls of its operands.
+  2. It returns a ball only when the operation has a value at all these points.
+  3. It fails with `FaultKind::OutsideDomain` or `FaultKind::DivisionByZero`
+     only when the operation has a value at none of them.
+
+  These sentences are not proved: the reasons for them come from reading the
+  source. The specification covers the inclusion and the domains of a part of
+  the operations, as the [table of the requirements](#formal-specification-and-requirement-coverage)
+  lists, and has no statement for `sin`, `cos` and `tan` beyond a Taylor bound.
+  About the code only the first sentence is proved, under hypotheses, and only
+  for `pi` and the real `exp`, `log` and `atan`, by
+  [`KernelInclusion`](#refinement-of-the-series-summer-and-the-series-kernels).
+  Test: `every_enclosure_of_the_evaluator_holds_the_value_at_few_bits`
+  (`src/numerical/framework.rs`).
 - **Iteration caps and rollback.** `Precision::new`,
   `Precision::with_max_iterations`, `sum_series`, and all elementary series
   kernels accept the caller's iteration bound verbatim without clamping to
@@ -748,12 +772,20 @@ The bindings give the symbols their values:
   evaluation first needs its name, for `input` or for a fact of `scope`, of the
   session or of a stored function value. A symbol without a value in a binding
   that is not used is no error, and neither is a binding without a value: `x - x`
-  with `x = asin(log(-2))` is 0, since the name cancels and is not needed. An
-  attempt evaluates a binding that has a value once. One that has no value or is
-  undecided is evaluated again at each place where the evaluation comes to its
-  name, and charged each time. The errors of the reading, such as that of
-  `x = 1/0`, and the facts that a stored function value in a binding brings do
-  not depend on the use.
+  with `x = asin(log(-2))` is 0, since the name cancels and is not needed. The
+  errors of the reading, such as that of `x = 1/0`, and the facts that a stored
+  function value in a binding brings do not depend on the use.
+- **How often it is evaluated.** An attempt evaluates a binding at most once at
+  its working bits, and the first attempt at most once more at the 8 bits of its
+  [first tries](#the-evaluation-of-approx), wherever and however often the name
+  stands. What the binding came to is kept, whether it has a value, has none, is
+  undecided, reached the iteration cap or has no numerical rule, and a later
+  place is charged only for looking that up. An evaluation that ends in another
+  error, such as a limit, is not kept: at the working bits it ends the request,
+  and a later try makes it again. What is kept counts toward `max_nodes` and
+  `max_storage_bytes`. When it does not fit, the attempt drops all but the
+  values at its working bits, makes no more tries, and evaluates a binding
+  without a value again where it comes to it.
 - **Symbols in an expression.** Only a session gives them values, those of the
   names that it binds. Another `binding` of the request does not: `x = y` with
   `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
@@ -831,6 +863,32 @@ states, or it is undecided:
   `piecewise(and(x == x, y > 0), 1, 2)` with only `y = -1` fails so, although
   `y > 0` is false. `ResourceLimit` and the other errors that say nothing about
   the point end the request in the same way.
+- **The first try at 8 bits.** The first attempt, when it has more than 8
+  working bits, tries each whole condition at 8 working bits before it evaluates
+  it at its own: the domain condition of `input` and of a binding, and the
+  condition of a `piecewise`, also of one inside another condition. The try
+  counts when it ends in true, in false, in `FaultKind::OutsideDomain` or in
+  `FaultKind::DivisionByZero`. What an [enclosure](#core-rules) says holds at
+  every number of bits, so more bits would not change these ends. Any other end
+  is dropped, such as an undecided condition, the iteration cap, a symbol that
+  is not bound, or a limit other than `max_work`, and the attempt evaluates the
+  condition as if there had been no try. A try that exceeds `max_work`, is
+  cancelled or meets the deadline ends the request.
+
+  So a condition that the try decides asks for less than the rules above say:
+  - A symbol in it may stay unbound. The try leaves out the second operand of a
+    comparison when 8 bits leave the first undecided:
+    `piecewise(and(1/(x - 1/1000) < y, x > 1), 1, 2)` is 2 with only
+    `x = 1/999`. With only `x = 1/2`, where 8 bits are enough for the quotient,
+    it fails with `FaultKind::UnknownSymbol`.
+  - It reaches the iteration cap and other limits less often.
+    `piecewise(exp(1) > 2, 1, 2)` is 1 with a `precision` of 24 bits and
+    `iterations: 7`, for which `exp(1)` is `MathState::IterationLimit`.
+
+  A condition that the try leaves undecided costs the try as well, and can
+  exceed the default `max_work` by itself: `piecewise(sin(1) < 84/100, 1, 2)`
+  with a `precision` of 24 fails with `ResourceLimit`, and is 2 under a
+  `max_work` of 1,000,000.
 
 A fact, a whole condition or a value that cannot be decided at the working
 precision ends the attempt. The next attempt has more guard bits, and after the
