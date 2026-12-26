@@ -224,11 +224,11 @@ pub(crate) fn build_from_syntax(
 }
 
 /// Executes `step` where a value of `names` changes what it does: at a name and in a
-/// `defined`, an `and` or an `or` around one. Otherwise returns whether the step is in
-/// a `defined`. `around` has the last node of the operand of each `defined` around the
-/// step, with `true`, and that of each polynomial of a root, which has no names and
-/// needs all its conditions, with `false`. The last name that brings a condition
-/// starts at `latest`.
+/// `defined` around one. Otherwise returns whether the step is in a `defined`.
+/// `around` has the last node of the operand of each `defined` around the step, with
+/// `true`, and that of each polynomial of a root, which has no names and needs all
+/// its conditions, with `false`. The last name that brings a condition starts at
+/// `latest`.
 fn run_named_step(
     source: &str,
     step: SyntaxStep,
@@ -253,9 +253,7 @@ fn run_named_step(
     };
     let range = node.range;
     let stored_only = match node.shape {
-        SyntaxShape::Defined(_) | SyntaxShape::And(_) | SyntaxShape::Or(_) => {
-            *latest >= Some(range.start)
-        }
+        SyntaxShape::Defined(_) => *latest >= Some(range.start),
         _ => in_defined,
     };
     let built = if let Some(position) = names.nodes.get(&index) {
@@ -296,107 +294,13 @@ fn defined_where(defined: Term, condition: &Term, context: &mut Context) -> Resu
         Some(true) => Ok(defined),
         Some(false) => Term::truth(false, context),
         None => {
-            let holds = holds(condition, context)?;
+            let one = Term::number(Rational::from(1_i64), context)?;
+            let zero = Term::number(Rational::from(0_i64), context)?;
+            let holds = Term::piecewise(condition, &one, &zero, context)?;
+            let holds = Term::defined(&Term::call("log", &[holds], context)?, context)?;
             domain::conjoin(&[defined, holds], context)
         }
     }
-}
-
-/// The condition that is true where `condition` is and false elsewhere, also where
-/// `condition` has no value. The evaluation at a point gives an `or` no value when
-/// one of its parts has none, so each part of an `or` is asked by itself.
-fn holds(condition: &Term, context: &mut Context) -> Result<Term> {
-    // Each condition, with the number of its parts once these are in `parts`.
-    let mut steps = vec![(condition.clone(), None)];
-    // The conditions so far, each with whether it is asked already.
-    let mut parts: Vec<(Term, bool)> = Vec::new();
-    while let Some((term, count)) = steps.pop() {
-        context.charge(BUILD_CHARGE)?;
-        let (inner, negated) = match term.as_condition() {
-            Some((CondShape::Not, [inner])) => (inner, true),
-            _ => (&term, false),
-        };
-        let (is_or, children) = match inner.as_condition() {
-            Some((CondShape::Or, children)) => (!negated, children),
-            Some((CondShape::And, children)) => (negated, children),
-            _ => {
-                parts.push((term, false));
-                continue;
-            }
-        };
-        let Some(count) = count else {
-            steps.push((term.clone(), Some(children.len())));
-            for child in children {
-                let child = if negated {
-                    Term::not(child, context)?
-                } else {
-                    child.clone()
-                };
-                steps.push((child, None));
-            }
-            continue;
-        };
-        let found = parts.split_off(parts.len().saturating_sub(count));
-        if is_or || found.iter().any(|part| part.1) {
-            let found = found.into_iter().map(|part| asked(part, context));
-            let found = found.collect::<Result<Vec<_>>>()?;
-            let join = if is_or { Term::or } else { Term::and };
-            parts.push((join(&found, context)?, true));
-        } else {
-            parts.push((term, false));
-        }
-    }
-    let root = parts.pop();
-    asked(
-        root.ok_or_else(|| domain::internal("a condition without parts"))?,
-        context,
-    )
-}
-
-/// The condition of `part`, which has no `or`, as one that is false where it has no
-/// value, unless it is asked already.
-fn asked((condition, done): (Term, bool), context: &mut Context) -> Result<Term> {
-    if done {
-        return Ok(condition);
-    }
-    let one = Term::number(Rational::from(1_i64), context)?;
-    let zero = Term::number(Rational::from(0_i64), context)?;
-    let holds = Term::piecewise(&condition, &one, &zero, context)?;
-    Term::defined(&Term::call("log", &[holds], context)?, context)
-}
-
-/// Makes each of the `operands` of an `and` or an `or` that joins only `defined` one
-/// `defined` itself, if another operand can be without a value. The evaluation at a
-/// point takes the operands in the order of the terms and stops at one without a
-/// value, and the `and` of a `defined` around a stored value would come after others.
-fn join_defined(operands: &mut [BuiltValue], context: &mut Context) -> Result<()> {
-    // Whether each operand joins conditions, or nothing if it can be without a value.
-    let mut joins = Vec::with_capacity(operands.len());
-    for operand in &*operands {
-        let mut parts = vec![&operand.term];
-        let mut join = Some(false);
-        while let Some(part) = parts.pop() {
-            context.charge(BUILD_CHARGE)?;
-            match part.as_condition() {
-                Some((CondShape::Defined, _)) => {}
-                Some((CondShape::Not, inner)) => parts.extend(inner),
-                Some((CondShape::And | CondShape::Or, inner)) => {
-                    parts.extend(inner);
-                    join = join.and(Some(true));
-                }
-                _ => join = None,
-            }
-        }
-        joins.push(join);
-    }
-    if joins.contains(&None) {
-        for (operand, join) in operands.iter_mut().zip(joins) {
-            if join == Some(true) {
-                operand.term = asked((operand.term.clone(), false), context)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Executes one step of the syntax builder stack, which is `in_defined` or not.
@@ -925,8 +829,7 @@ fn undefined_node_range(nodes: &[Option<SyntaxNode>], index: usize) -> Option<Sy
 /// Finishes a composite syntax node whose children are stored in `vals`. Those
 /// `in_defined` have only the conditions of stored function values: a function, a
 /// `derivative` and a `substitute` add none, and a `defined` is false where that of
-/// its operand is not true. An `and` and an `or` around a stored function value are
-/// finished like this everywhere, for the `defined` in them.
+/// its operand is not true.
 fn finish_syntax_node(
     source: &str,
     node: SyntaxNode,
@@ -1192,18 +1095,12 @@ fn finish_syntax_node(
         }
         SyntaxShape::And(operands) => {
             context.charge_at(BUILD_CHARGE, range.span())?;
-            let mut ops = take_built_list(&operands, vals, range)?;
-            if in_defined {
-                spanned(join_defined(&mut ops, context), range)?;
-            }
+            let ops = take_built_list(&operands, vals, range)?;
             spanned(build_connective(true, ops, context), range)
         }
         SyntaxShape::Or(operands) => {
             context.charge_at(BUILD_CHARGE, range.span())?;
-            let mut ops = take_built_list(&operands, vals, range)?;
-            if in_defined {
-                spanned(join_defined(&mut ops, context), range)?;
-            }
+            let ops = take_built_list(&operands, vals, range)?;
             spanned(build_connective(false, ops, context), range)
         }
         SyntaxShape::Number(_)
