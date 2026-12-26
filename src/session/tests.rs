@@ -2682,7 +2682,7 @@ fn a_call_that_a_value_keeps_binds_its_symbols() {
             "approx",
             "piecewise(defined(derivative(d*x - 5*d, v, 0)), 10, 20)",
             &[("binding", "y = 0")],
-            "[20, 20]",
+            "OutsideDomain",
         ),
         (
             at_zero,
@@ -2924,11 +2924,61 @@ fn a_pole_can_still_be_in_the_wrong_place() {
     let kept = "substitute(1/(x - 1), x = 3)";
     bind(session, "g", "fexpr", kept);
     bind(session, "h", "simplify", kept);
-    for operand in ["g", "derivative(h, v, 0)", kept] {
+    for (operand, expected) in [
+        ("g", "[20, 20]"),
+        (kept, "[20, 20]"),
+        ("derivative(h, v, 0)", "Undecided"),
+    ] {
         let input = format!("piecewise(defined(0*piecewise(defined({operand}), 1, 2)), 10, 20)");
-        let found = approximation(session, &input, &[("binding", "x = 1")]);
-        assert!(found.contains("[20, 20]"), "{input}: {found}");
+        let operands = &[WIDE, NO_FACTS, ("binding", "x = 1")];
+        let request = request(session, ("approx", &input, operands));
+        let found = run(session, &request);
+        assert!(found.contains(expected), "{input}: {found}");
     }
+}
+
+// The conditions of a call can be false where it has a value, so a `defined` around
+// the call does not say that it has none: the whole fails there. It is false where
+// the operand has no value without them.
+#[test]
+fn a_defined_around_a_call_fails_where_only_a_condition_is_false() {
+    let session = &mut Session::new();
+    store(session, "g", ("fexpr", "x + 0/x", &[]));
+    bind(session, "k", "simplify", "3");
+    bind(session, "p", "simplify", "1/(x - 1)");
+    bind(session, "w", "simplify", "piecewise(x > 2, 1/(x - 1), 7)");
+    let whole = "piecewise(defined(derivative(w, v, 0)), 1, 2)";
+    store(session, "q", ("fexpr", whole, &[]));
+    for (operand, point, expected) in [
+        ("derivative(w, v, 0)", "x = 1", "OutsideDomain"),
+        ("derivative(w, v, 0)", "x = 0", "[1, 1]"),
+        ("derivative(p, v, 0)", "x = 1", "[2, 2]"),
+        ("0*derivative(p*k, v, 0)", "x = 1", "[2, 2]"),
+        ("derivative(p - p, v, 0)", "x = 1", "OutsideDomain"),
+        ("derivative(p, v, 0)", "x = 3", "[1, 1]"),
+        (
+            "piecewise(x > 1, derivative(w, v, 0), 3)",
+            "x = 1",
+            "[1, 1]",
+        ),
+        (whole, "x = 1", "OutsideDomain"),
+        (whole, "x = 3", "[1, 1]"),
+        // The condition stored with `q` leaves that point out.
+        ("q", "x = 1", "[2, 2]"),
+        ("q", "x = 3", "[1, 1]"),
+        ("g", "x = 0", "[2, 2]"),
+        ("g*derivative(k, v, 0)", "x = 0", "OutsideDomain"),
+        ("g/x*derivative(k, v, 0)", "x = 0", "[2, 2]"),
+    ] {
+        let input = format!("piecewise(defined({operand}), 1, 2)");
+        let operands = &[WIDE, NO_FACTS, ("binding", point)];
+        let request = request(session, ("approx", &input, operands));
+        let found = run(session, &request);
+        assert!(found.contains(expected), "{operand} at {point}: {found}");
+    }
+    let input = format!("piecewise(x > 1, {whole}, 3)");
+    let found = approximation(session, &input, &[("binding", "x = 1")]);
+    assert!(found.contains("[3, 3]"), "{found}");
 }
 
 // Two errors in a branch that the point does not select: a pole that is 0 everywhere,
@@ -3120,9 +3170,13 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
     assert_eq!(term(&is("defined(piecewise(true, log(y), k))")), alone);
     let after = term(&format!("k*y*0 + {}", is("defined(log(y))")));
     assert_eq!(after, alone);
-    // A form with names in its first operand brings a condition as well.
-    let form = term(&is("defined(derivative(0*f, x, 1))"));
-    assert!(form.contains("-1 + x != 0"), "{form}");
+    // A form with names in its first operand brings a condition to the whole, and none
+    // to the `defined`.
+    let form = is("defined(derivative(0*f, x, 1))");
+    let form = fields_in(&mut session, ("fexpr", &form, &[]));
+    let has = |field: &str| field.contains("-1 + x != 0");
+    let fields: Vec<bool> = form.split('\t').map(has).collect();
+    assert_eq!(fields, [false, false, true, false], "{form}");
 
     // A stored function value is the only operand whose condition counts beside its
     // term: a function that is written there or in the term of a name, and a form,
@@ -3151,7 +3205,7 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
         }
     };
     let empty = &mut Session::new();
-    // The answer is that of the written text, or false for the condition alone.
+    // The answer is that of the written text, or not for the condition alone.
     for (named, written, points, is_same) in [
         ("0*log(x) + one", "0*log(x) + 1", &["x = 0"][..], true),
         (
@@ -3188,7 +3242,7 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
             "0*log(x) + substitute(o, t = 0*log(x))",
             "0*log(x) + substitute(0*log(y), t = 0*log(x))",
             &["x = 0", "y = 0"],
-            false,
+            true,
         ),
         (
             "0*log(x) + substitute(t, t = o)",
@@ -3301,7 +3355,7 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
             "derivative(whole, t, 0)",
             &format!("derivative({cancels}, t, 0)"),
             &["x = 0"],
-            true,
+            false,
         ),
     ] {
         let found = result(&mut session, &is(&format!("defined({named})")), points);
@@ -3309,7 +3363,11 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
         if is_same {
             assert_eq!(found, expected, "{named} at {points:?}");
         } else {
-            assert!(found.contains("[2, 2]"), "{named} at {points:?}: {found}");
+            // Where a form brings the condition, the whole has no value.
+            let forms = ["derivative(o*t", "derivative(0*l,", "derivative(whole,"];
+            let has_form = forms.iter().any(|form| named.contains(form));
+            let value = if has_form { "OutsideDomain" } else { "[2, 2]" };
+            assert!(found.contains(value), "{named} at {points:?}: {found}");
             assert_ne!(found, expected, "{named} at {points:?}");
         }
     }

@@ -245,7 +245,7 @@ pub(crate) fn build_from_syntax(
         opaque: false,
     }];
 
-    let guard = &mut (Vec::new(), None);
+    let guard = &mut (Vec::new(), None, None);
     while let Some(step) = stack.pop() {
         let named = run_named_step(source, step, names, guard, &mut nodes, &mut vals, context)?;
         if let Some(in_defined) = named {
@@ -308,12 +308,17 @@ pub(crate) fn build_from_syntax(
 /// Otherwise returns whether the step is in a `defined`. `around` has the last node
 /// of the operand of each `defined` around the step, with `true`, and that of each
 /// polynomial of a root, which has no names and needs all its conditions, with
-/// `false`. The last name or form that can bring a condition starts at `latest`.
+/// `false`. The last name or form that can bring a condition starts at `latest`, and
+/// the last form at `form`.
+///
+/// The conditions of a form can be false where it has a value. So a `defined` around
+/// a form does not take them: where they are not true and its operand has a value,
+/// the whole has none, also in one more `defined`.
 fn run_named_step(
     source: &str,
     step: SyntaxStep,
     names: &Names<'_>,
-    (around, latest): &mut (Vec<(usize, bool)>, Option<usize>),
+    (around, latest, form): &mut (Vec<(usize, bool)>, Option<usize>, Option<usize>),
     nodes: &mut [Option<SyntaxNode>],
     vals: &mut [Option<BuiltValue>],
     context: &mut Context,
@@ -358,12 +363,27 @@ fn run_named_step(
         }
         built
     } else if !inner.is_empty() {
-        *latest = Some(range.start);
+        (*latest, *form) = (Some(range.start), Some(range.start));
         let node = take_node(nodes, index, range)?;
         finish_form(source, node, names, inner, in_defined, vals, context)?
     } else if stored_only && matches!(step, SyntaxStep::Finish(_)) {
         let node = take_node(nodes, index, range)?;
-        finish_syntax_node(source, node, true, vals, context)?
+        let operand = match node.shape {
+            SyntaxShape::Defined(last) if *form >= Some(range.start) => vals.get_mut(last),
+            _ => None,
+        };
+        let mut holds = None;
+        if let Some(Some(value)) = operand {
+            let truth = Term::truth(true, context)?;
+            holds = Some(defined_where(truth.clone(), &value.condition, context)?);
+            value.condition = truth;
+        }
+        let mut built = finish_syntax_node(source, node, true, vals, context)?;
+        if let Some(holds) = holds {
+            let undefined = Term::not(&built.term, context)?;
+            built.condition = Term::or(&[holds, undefined], context)?;
+        }
+        built
     } else {
         match &node.shape {
             SyntaxShape::Defined(last) => around.push((*last, true)),
