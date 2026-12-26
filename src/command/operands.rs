@@ -368,8 +368,9 @@ type Grammar = (
 /// The errors of `parse` for the text with the values written out, with a span
 /// into `text` unless such a name is written there, and `Fault(Unsupported)`,
 /// without a span, for a value that no expression has. In a text with such a name
-/// in a `derivative` or a `substitute`, those of `parse` for the text itself, with
-/// their spans, and then those of the replacement without one.
+/// in a `derivative` or a `substitute`, `Fault(Unsupported)` for every value that is
+/// no `term`, those of `parse` for the text itself, with their spans, and those of
+/// the replacement without one.
 pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
     let grammar: Grammar = (syntax::parse, syntax::read_tree);
     read_named(table, text, grammar, Takes::Term, context)

@@ -391,10 +391,12 @@ fn what_a_whole_name_is_read_as() {
         );
     }
 
-    // In a larger text there no name is looked up.
+    // In a larger text there no name is looked up: with its value, `a + n` would be
+    // an element.
+    bind(&mut session, "n", "eval", "2");
     for operation in ["field-element", "field-value"] {
         let field = [("field", "K")];
-        let found = refused(&mut session, (operation, "a + t", &field));
+        let found = refused(&mut session, (operation, "a + n", &field));
         assert_fault(&found, FaultKind::UnknownSymbol, &[(operation, 0)]);
     }
 

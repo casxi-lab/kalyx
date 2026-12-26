@@ -419,12 +419,12 @@ of the session.
   the function value of `0*piecewise(x > 2, 1/(x - 1), 7)` leaves out `x = 1`,
   or hold at one where that text has none, as in the example with `22` above,
   and `defined(k)` says the same. It has a value itself, also as a part of an
-  `or` or an `and`, as a written `defined` has, unless the condition keeps a
-  `substitute` or a `derivative`, which `approx` can leave undecided there as in
-  a written text. `approx` takes the parts of the condition of a `piecewise` in
-  the order of the terms and stops at one without a value, and there a `defined`
-  around a stored function value can come after a part of another branch: after
-  `n` is bound to the function value of `5 + 0/(x - 1)`, `approx` of
+  `or` or an `and`, as a written `defined` has, unless `approx` cannot decide
+  the stored condition, as one that keeps a `substitute` or a `derivative`.
+  `approx` takes the parts of the domain condition of a `piecewise` in the order
+  of the terms and stops at one without a value, and there a `defined` around a
+  stored function value can come after a part of another branch: after `n` is
+  bound to the function value of `5 + 0/(x - 1)`, `approx` of
   `piecewise(defined(n), 10, log(1/y))` at `x = 3` and `y = 0` fails with
   `FaultKind::DivisionByZero`, and the text written out is `10`. In a larger
   operand of `defined` the condition of a stored function value counts in the
@@ -434,12 +434,13 @@ of the session.
   also in the condition of another `piecewise`, or that the term of another
   value has, counts only while the term still has it: for this `k`,
   `defined(0*log(y) + k)` is true where `x` is not 0, whatever `y` is. A
-  function around the name takes its term, and one that has no value for a
-  number fails where it is built: for this `n`, `defined(asin(n))` fails with
-  `FaultKind::OutsideDomain`, as `defined(asin(5))` does. The symbols that a
-  `substitute` in a stored condition replaces are left where the `defined`
-  itself cancels, as they are in the text written out: after `g` is bound to the
-  function value of `substitute(1/(x - 1), x = 3)`, `approx` of
+  function or a quotient around the name takes its term. When that is a number
+  for which it has no value, it can fail where it is built: for this `n`,
+  `defined(asin(n))` fails with `FaultKind::OutsideDomain`, as
+  `defined(asin(5))` does. The symbols that a `substitute` in a stored condition
+  replaces are left where the `defined` itself cancels, as they are in the text
+  written out: after `g` is bound to the function value of
+  `substitute(1/(x - 1), x = 3)`, `approx` of
   `piecewise(defined(0*piecewise(defined(g), 1, 2)), 10, 20)` at `x = 1` is `20`
   and not `10`.
 - **Exponents.** A name in an exponent, in an order or in the index of a `root`

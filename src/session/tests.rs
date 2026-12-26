@@ -2290,26 +2290,43 @@ fn a_pole_can_still_be_in_the_wrong_place() {
     );
     assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
     // A `defined` around a function value can come after a part of another branch,
-    // and a function around the name takes the term, which is a number here.
+    // and a function or a quotient around the name takes the term, a number here.
     bind(session, "n", "fexpr", "5 + 0/(x - 1)");
+    bind(
+        session,
+        "o",
+        "fexpr",
+        "piecewise(x > 0, 0*log(y - 1), 0*asin(y))",
+    );
     let point = [("binding", "x = 3"), ("binding", "y = 0")];
-    for (input, kind, expected) in [
+    for (name, value, input, kind, expected) in [
         (
+            "n",
+            "(5 + 0/(x - 1))",
             "piecewise(defined(U), 10, log(1/y))",
             FaultKind::DivisionByZero,
             "[10, 10]",
         ),
         (
+            "n",
+            "(5 + 0/(x - 1))",
             "piecewise(defined(asin(U)), 10, 20)",
             FaultKind::OutsideDomain,
             "[20, 20]",
         ),
+        (
+            "o",
+            "piecewise(x > 0, 0*log(y - 1), 0*asin(y))",
+            "piecewise(defined(1/U), 10, 20)",
+            FaultKind::DivisionByZero,
+            "[20, 20]",
+        ),
     ] {
-        let named = input.replace('U', "n");
+        let named = input.replace('U', name);
         let operands = [&[WIDE, NO_FACTS], &point[..]].concat();
         let found = refused(session, ("approx", &named, &operands));
         assert_fault(&found, kind, &[("approx", 0)]);
-        let written = input.replace('U', "(5 + 0/(x - 1))");
+        let written = input.replace('U', value);
         let found = approximation(session, &written, &point);
         assert!(found.contains(expected), "{written}: {found}");
     }
@@ -2666,6 +2683,7 @@ fn an_or_comes_to_a_defined_around_a_name_as_around_the_text() {
         ("or(defined(g + s), not(1/(x - 3) > 1))", "3", "[1, 1]"),
         ("or(defined(s), not(1/(x - 1) > 1))", "1", "[1, 1]"),
         ("and(defined(g), not(1/(x - 1) > 1))", "1", "[2, 2]"),
+        // This one comes first here, and in the text written out it does not.
         ("or(not(defined(g)), not(1/(x - 1) < 0))", "1", "[1, 1]"),
     ] {
         let point = format!("x = {point}");
