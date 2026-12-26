@@ -63,7 +63,8 @@ namespace Kalyx.Spec.Terms
 /-! ## Flattening -/
 
 /-- The parts of a product being built: its coefficient, its items `(b, k)`,
-each the factor `b ^ k`, and the ones `(b⁻¹)⁰` set aside. -/
+each the factor `b ^ k`, and the ones set aside, each a power `w⁰` of a factor
+`w` that keeps a pole, such as `b⁻¹`. -/
 structure ProductParts where
   /-- The coefficient. -/
   coefficient : ℚ
