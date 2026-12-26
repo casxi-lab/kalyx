@@ -2160,6 +2160,33 @@ fn a_call_that_is_not_scoped_leaves_only_its_open_poles() {
     ]);
 }
 
+// A call that the constructors simplify away is no part of the form, so nothing
+// of it is kept: `and`, `or` and `not` are evaluated on truth values first, and
+// so are functions at exact arguments. A comparison of numbers is not.
+#[test]
+fn a_call_that_is_simplified_away_leaves_no_witness() {
+    check_forms(&[
+        ("0*piecewise(and(false, 1/x > 0), 1, 2)", "0"),
+        ("0*piecewise(or(1/x > 0, true), 1, 2)", "0"),
+        ("piecewise(or(1/x > 0, true), 1, 2)^0", "1"),
+        ("0*piecewise(or(true, 1/x > 0), 1/y, 2)", "0*y^(-1)"),
+        (
+            "0*piecewise(and(true, 1/x > 0), 1, 2)",
+            "0*piecewise(x^(-1) > 0, 1, 2)",
+        ),
+        (
+            "0*piecewise(not(not(1/x > 0)), 1, 2)",
+            "0*piecewise(x^(-1) > 0, 1, 2)",
+        ),
+        (
+            "0*piecewise(2 > 1, 1, 1/x)",
+            "0*piecewise(2 > 1, 1, x^(-1))",
+        ),
+        ("0*piecewise(x > 0, 1, 1/exp(0))", "0"),
+        ("0*derivative(P, x, 0)", "0*P"),
+    ]);
+}
+
 // The factors of a zero product and of the core of a zero monomial stand in
 // the order of their bases, so a reciprocal of a symbol comes before a call and
 // that of a reciprocal after it. Ones stand in the order of what they are a

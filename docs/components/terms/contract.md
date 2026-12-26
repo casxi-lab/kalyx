@@ -2053,7 +2053,9 @@ examples.
     (`the_three_kinds_of_scoped_calls_stay_whole`), a call that is not scoped
     leaves only its open poles
     (`a_witness_keeps_a_scoped_call_and_takes_other_calls_apart` and
-    `a_call_that_is_not_scoped_leaves_only_its_open_poles`), and the order of
+    `a_call_that_is_not_scoped_leaves_only_its_open_poles`), a call that is
+    simplified away leaves no witness
+    (`a_call_that_is_simplified_away_leaves_no_witness`), and the order of
     the factors, the ones that a product drops and the poles that a sum covers
     follow the rules (`the_factors_of_a_witness_have_the_order_of_a_product`,
     `a_one_stays_only_where_no_factor_has_its_pole` and
