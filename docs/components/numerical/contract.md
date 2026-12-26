@@ -747,7 +747,11 @@ The bindings give the symbols their values:
 - **When a binding is used.** The expression of a binding is evaluated when the
   evaluation first needs its name, for `input` or for a fact of `scope`, of the
   session or of a stored function value. A symbol without a value in a binding
-  that is not used is no error. The errors of the reading, such as that of
+  that is not used is no error, and neither is a binding without a value: `x - x`
+  with `x = asin(log(-2))` is 0, since the name cancels and is not needed. An
+  attempt evaluates a binding that has a value once. One that has no value or is
+  undecided is evaluated again at each place where the evaluation comes to its
+  name, and charged each time. The errors of the reading, such as that of
   `x = 1/0`, and the facts that a stored function value in a binding brings do
   not depend on the use.
 - **Symbols in an expression.** Only a session gives them values, those of the
@@ -774,15 +778,63 @@ span. They include:
   no value. A name that the request writes in `scope`, or that a stored function
   value brings a fact about, fails so without a `binding` even when `input` does
   not hold it, unless its only property is `complex`, which leaves no fact to
-  check.
-- `FaultKind::OutsideDomain` for a fact or a domain condition that is false, and
-  for an argument outside the domain of a function.
+  check. A comparison evaluates its operands also when both are the same term,
+  so `piecewise(x == x, 1, 2)` without a `binding` for `x` fails so.
+- `FaultKind::OutsideDomain` for a fact or a domain condition that is false, for
+  an argument outside the domain of a function, and for an operand of `<`, `<=`,
+  `>` or `>=` that is not real.
 - `FaultKind::DivisionByZero` for a divisor that is exactly 0 and that no domain
   condition excludes, as in `1/x` with `x = 0`.
 
-A fact, a condition or a value that cannot be decided at the working precision
-ends the attempt. The next attempt has more guard bits, and after the one with
-`max_guard_bits` the result is `Settled::State(MathState::Undecided)`.
+A condition, that of a `piecewise` or the domain condition of `input`, is true,
+false or without a value as the [architecture](../../architecture.md#conditions)
+states, or it is undecided:
+
+- **Comparisons.** The two operands are evaluated one after the other, and the
+  first that gets no enclosure, since it has no value or is undecided, makes the
+  comparison so. `<`, `<=`, `>` and `>=` need two real operands. When the
+  enclosure of either holds no real number, the comparison has no value,
+  whatever the enclosure of the other is. Otherwise, when either is not
+  certified to be real, the comparison is undecided, however far apart the two
+  are. So `piecewise(x > 0, 1, 2)` fails with `FaultKind::OutsideDomain` for
+  `x = i` and is `Undecided` for `x = ([-2, -1], [-1, 1])`. The domain
+  conditions of `asin`, `acos` and `rootn` hold such comparisons.
+- **No numerical rule.** A `derivative` of order 1 or more and a `substitute`
+  have none. A comparison, a predicate or a `defined` that needs the value of
+  one is undecided, and this is no `FaultKind::Unsupported`:
+  `piecewise(derivative(exp(x), x, 1) > 0, 1, 2)` with `x = 1` is `Undecided`.
+  That is the result only after the last attempt, and the attempts can exceed
+  `max_work` before it: under the default limits and a `precision` of 24,
+  `piecewise(and(exp(x) > 0, derivative(exp(x), x, 1) > 0), 1, 2)` with `x = 1`
+  fails with `ResourceLimit`.
+- **`and` and `or`.** One false operand makes an `and` false and one true
+  operand makes an `or` true, whether the others are undecided or have no value
+  and wherever they stand: `piecewise(or(log(x) == 0, y > 0), 1, 2)` with
+  `x = 0` and `y = 1` is 1. When no operand decides, the first of these that
+  applies is the outcome:
+  1. an operand that reached the iteration cap gives the whole its state
+     `MathState::IterationLimit`, since more guard bits do not lift the cap;
+  2. an undecided operand leaves the whole undecided, since it may still decide
+     at a higher precision;
+  3. the first operand without a value, in the
+     [order of the terms](../terms/contract.md#kinds-and-the-total-order), gives
+     its error;
+  4. the `and` is true, or the `or` is false.
+
+  So `log(1/x) + log(y)` with `x = 0` fails with `FaultKind::DivisionByZero`
+  when `y` is 1, and with `FaultKind::OutsideDomain` when `y` is 0, since its
+  domain condition is then false.
+- **Symbols that are not bound.** An operand with one is not an operand without
+  a value: the request fails with `FaultKind::UnknownSymbol` as soon as the
+  evaluation reaches it. The operands are evaluated in the order of the terms,
+  whatever the order in which they are written, up to the first that decides. So
+  `piecewise(and(x == x, y > 0), 1, 2)` with only `y = -1` fails so, although
+  `y > 0` is false. `ResourceLimit` and the other errors that say nothing about
+  the point end the request in the same way.
+
+A fact, a whole condition or a value that cannot be decided at the working
+precision ends the attempt. The next attempt has more guard bits, and after the
+one with `max_guard_bits` the result is `Settled::State(MathState::Undecided)`.
 
 ### Mathematical states of approximate evaluation
 
@@ -803,7 +855,10 @@ field) and never reports insufficient precision as an error:
   span.
 - **Indeterminate domain (`NumericStatus::IndeterminateDomain` ->
   `MathState::Undecided`).** An enclosure straddled a pole, zero divisor, or
-  branch cut so membership could not be certified at the available precision.
+  branch cut so membership could not be certified at the available precision. A
+  condition is also undecided when an operand of an order relation is not
+  certified to be real, or when a part of it has
+  [no numerical rule](#the-evaluation-of-approx).
 - **Iteration limit (`NumericStatus::IterationLimit` ->
   `MathState::IterationLimit`).** An explicit series or method iteration cap
   (`precision.max_iterations()`) was reached; the precision-escalation driver

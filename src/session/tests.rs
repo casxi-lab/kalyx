@@ -2289,8 +2289,7 @@ fn a_pole_can_still_be_in_the_wrong_place() {
         ("approx", &input, &[&[WIDE, NO_FACTS], &point[..]].concat()),
     );
     assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
-    // A `defined` around a function value can come after a part of another branch,
-    // and a function or a quotient around the name takes the term, a number here.
+    // A function or a quotient around the name takes the term, a number here.
     bind(session, "n", "fexpr", "5 + 0/(x - 1)");
     bind(
         session,
@@ -2300,13 +2299,6 @@ fn a_pole_can_still_be_in_the_wrong_place() {
     );
     let point = [("binding", "x = 3"), ("binding", "y = 0")];
     for (name, value, input, kind, expected) in [
-        (
-            "n",
-            "(5 + 0/(x - 1))",
-            "piecewise(defined(U), 10, log(1/y))",
-            FaultKind::DivisionByZero,
-            "[10, 10]",
-        ),
         (
             "n",
             "(5 + 0/(x - 1))",
@@ -2666,25 +2658,33 @@ fn a_defined_asks_only_the_condition_of_the_branch_that_is_taken() {
     }
 }
 
-// `defined` around a name is one condition, as around the text: `approx` takes the
-// parts of an `or` in the order of the terms and stops at one without a value, and an
-// `and` would come after the `not` here.
+// `defined` around a name in an `or` or an `and` gives what it gives around the text,
+// also beside a part without a value.
 #[test]
 fn an_or_comes_to_a_defined_around_a_name_as_around_the_text() {
     let mut session = Session::new();
-    for (name, text) in [
-        ("g", "x + 0/(x - 1)"),
-        ("s", "piecewise(x > 2, 1/(x - 1), 7)"),
-    ] {
+    let values = [
+        ('G', "g", "x + 0/(x - 1)"),
+        ('N', "n", "5 + 0/(x - 1)"),
+        ('S', "s", "piecewise(x > 2, 1/(x - 1), 7)"),
+    ];
+    for (_, name, text) in values {
         store(&mut session, name, ("fexpr", text, &[]));
     }
+    let named = |input: &str| {
+        let replace = |input: String, (place, name, _)| input.replace(place, name);
+        values.into_iter().fold(String::from(input), replace)
+    };
+    let written = |input: &str| {
+        let replace = |input: String, (place, _, text)| input.replace(place, &format!("({text})"));
+        values.into_iter().fold(String::from(input), replace)
+    };
     for (condition, point, expected) in [
-        ("or(defined(g), not(1/(x - 3) > 1))", "3", "[1, 1]"),
-        ("or(defined(g + s), not(1/(x - 3) > 1))", "3", "[1, 1]"),
-        ("or(defined(s), not(1/(x - 1) > 1))", "1", "[1, 1]"),
-        ("and(defined(g), not(1/(x - 1) > 1))", "1", "[2, 2]"),
-        // This one comes first here, and in the text written out it does not.
-        ("or(not(defined(g)), not(1/(x - 1) < 0))", "1", "[1, 1]"),
+        ("or(defined(G), not(1/(x - 3) > 1))", "3", "[1, 1]"),
+        ("or(defined(G + S), not(1/(x - 3) > 1))", "3", "[1, 1]"),
+        ("or(defined(S), not(1/(x - 1) > 1))", "1", "[1, 1]"),
+        ("and(defined(G), not(1/(x - 1) > 1))", "1", "[2, 2]"),
+        ("or(not(defined(G)), not(1/(x - 1) < 0))", "1", "[1, 1]"),
     ] {
         let point = format!("x = {point}");
         for (input, expected) in [
@@ -2694,9 +2694,36 @@ fn an_or_comes_to_a_defined_around_a_name_as_around_the_text() {
                 "[1, 1]",
             ),
         ] {
-            let found = approximation(&mut session, &input, &[("binding", &point)]);
-            assert!(found.contains(expected), "{input} at {point}: {found}");
+            for input in [named(&input), written(&input)] {
+                let found = approximation(&mut session, &input, &[("binding", &point)]);
+                assert!(found.contains(expected), "{input} at {point}: {found}");
+            }
         }
+    }
+    // A pole in the branch that is not taken changes nothing.
+    let input = "piecewise(defined(N), 10, log(1/y))";
+    let point = [("binding", "x = 3"), ("binding", "y = 0")];
+    for input in [named(input), written(input)] {
+        let found = approximation(&mut session, &input, &point);
+        assert!(found.contains("[10, 10]"), "{input}: {found}");
+    }
+    // The stored condition is asked as one, and joins what is written around it.
+    for (condition, expected) in [
+        (
+            "defined(s)",
+            "and(defined(log(piecewise(or(x > 2, not(x > 2)), 1, 0))), \
+             defined(piecewise(x > 2, (-1 + x)^(-1), 7)))",
+        ),
+        (
+            "or(defined(g), not(1/(x - 3) > 1))",
+            "or(not((-3 + x)^(-1) > 1), \
+             and(defined(x), defined(log(piecewise(-1 + x != 0, 1, 0)))))",
+        ),
+    ] {
+        let input = format!("piecewise({condition}, 1, 2)");
+        let line = fields_in(&mut session, ("fexpr", &input, &[]));
+        let expected = format!("function-value\tpiecewise({expected}, 1, 2)\t");
+        assert!(line.starts_with(&expected), "{condition}: {line}");
     }
 }
 

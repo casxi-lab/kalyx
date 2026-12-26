@@ -878,7 +878,7 @@ fn answer_or_fault(session: &Session, texts: RequestTexts) -> Result<String, Fau
 // the whole expression, and it is dropped where the same pole stands elsewhere as
 // well. So at a pole a name and its written value can differ, in the kind of the
 // error and in whether there is a value at all, in both directions. In the last
-// row it is the order in which `approx` decides the conditions that differs.
+// row the pole is in the branch that is not taken, and both have the value.
 #[test]
 fn a_stored_function_can_differ_from_its_written_text_at_a_pole() {
     use FaultKind::{DivisionByZero, OutsideDomain};
@@ -920,7 +920,7 @@ fn a_stored_function_can_differ_from_its_written_text_at_a_pole() {
             "approx",
             "piecewise(x > 1, ql, kk)",
             "x = 0",
-            Err(DivisionByZero),
+            Ok("[1, 1]"),
             Ok("[1, 1]"),
         ),
     ];
