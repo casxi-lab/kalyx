@@ -549,8 +549,10 @@ the start of that operand.
     `FaultKind::DivisionByZero`, keeps its kind and its span. An empty text
     fails with `FaultKind::Syntax` and the empty span at its end.
   - An error of building the term at a part of the text that holds a name with a
-    stored value has no span. A name bound to a value that no expression takes
-    fails with `FaultKind::Unsupported`.
+    stored value has no span, with the
+    [exception](../session/contract.md#bound-names-in-operands) of the session
+    contract. A name bound to a value that no expression takes fails with
+    `FaultKind::Unsupported`.
   - A term that is not a number fails with `FaultKind::UnknownSymbol`, without
     a span: one that holds a symbol, and also a closed one that does not reduce
     to a number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
@@ -650,7 +652,8 @@ The role `precision` holds a count or a display text. A text that starts with
 `bits:`, with or without ASCII whitespace before it, is read as a display text,
 and any other text as a count. In a session a text that is one symbol name is
 the [name of a bound precision](../session/contract.md#bound-names-in-operands)
-instead, which is taken as it is. Every error is at the operand of the role.
+instead. It is taken as it is once `bits + max_guard_bits` is checked against
+`max_integer_bits` again. Every error is at the operand of the role.
 
 - **A count** gives the value that `precision` gives for these bits and
   `nearest` without optional roles.

@@ -5,7 +5,6 @@
 //! and charge every visited node. Assumptions are merged here, never consulted.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 
 use crate::assumptions::Assumptions;
 use crate::number::Rational;
@@ -19,7 +18,6 @@ use crate::{Context, Error, FaultKind, Result};
 
 use super::FunctionValue;
 use super::domain;
-use super::substitute::substitute_parts;
 use super::witness;
 
 /// Work units charged per syntax or term build step.
@@ -92,7 +90,6 @@ pub(crate) fn reset_call_registry_counters() {
 }
 
 /// What a name in an expression stands for.
-#[derive(Clone)]
 pub(crate) struct NamedValue<'a> {
     pub(crate) term: Term,
     /// The condition and the assumptions of the stored function value whose term it
@@ -109,62 +106,11 @@ pub(crate) struct Names<'a> {
     pub(crate) values: Vec<(String, Result<NamedValue<'a>>)>,
     /// The nodes that take a value, each with the position of its name.
     pub(crate) nodes: BTreeMap<usize, usize>,
-    /// The outermost `derivative`s and `substitute`s, each with the nodes and the
-    /// positions of the names in its first operand, which are symbols until the
-    /// form is built.
-    pub(crate) forms: BTreeMap<usize, Vec<(usize, usize)>>,
     /// Where all these names are written.
     pub(crate) ranges: Vec<SyntaxRange>,
     /// The assumptions of the names that the building of a function value came to,
     /// in the order of the names.
     pub(crate) reached: Vec<&'a Assumptions>,
-    /// By the position of each name that is a symbol until its value enters, what
-    /// stands for it, and the bases of the poles of the value.
-    pub(crate) named: BTreeMap<usize, (Term, Vec<Term>)>,
-    /// What replaces the symbols that are left once the whole text is built, one
-    /// after the other. The first two are for the names in a form: the symbols for
-    /// their poles by themselves, which ends the calls around these names, then the
-    /// values and the poles. The next two are the same for the names that are symbols
-    /// everywhere, and the last gives the symbols of the values their names again.
-    pub(crate) back: [BTreeMap<String, Term>; 5],
-}
-
-impl Names<'_> {
-    /// What stands for the name at `position` until all the rest is built, if its
-    /// value does not enter before.
-    pub(crate) fn held(&self, position: usize) -> Option<&Term> {
-        let name = &self.values[position].0;
-        self.back[3].get(name)?;
-        self.named.get(&position).map(|named| &named.0)
-    }
-}
-
-/// Those of `pairs` whose name is a symbol of one of `terms`.
-pub(crate) fn pairs_in(
-    pairs: &BTreeMap<String, Term>,
-    terms: &[&Term],
-    context: &mut Context,
-) -> Result<Vec<(String, Term)>> {
-    if pairs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut symbols = BTreeSet::new();
-    for term in terms {
-        symbols.extend(term.free_symbols(context)?);
-    }
-    let found = symbols.into_iter();
-    let found = found.filter_map(|name| pairs.get(&name).cloned().map(|term| (name, term)));
-    Ok(found.collect())
-}
-
-/// The positions of those of `places`, nodes with the positions of their names,
-/// whose node is taken out of `nodes`.
-fn reached(
-    places: impl Iterator<Item = (usize, usize)>,
-    nodes: &[Option<SyntaxNode>],
-) -> BTreeSet<usize> {
-    let taken = places.filter(|(node, _)| matches!(nodes.get(*node), Some(None)));
-    taken.map(|(_, position)| position).collect()
 }
 
 /// Intermediate bottom-up result during function-value construction.
@@ -216,11 +162,6 @@ enum SyntaxStep {
 /// Builds a [`FunctionValue`] from the postorder syntax tree `tree` of `source`,
 /// in which `names` stand for their values. The assumptions of those that the
 /// building comes to are merged with `assumptions`.
-///
-/// Where no name that is a symbol everywhere leaves a pole, the whole is built once
-/// more with their values from the start, since the conditions of a value that
-/// enters late are much longer. This is not so when one of them is in a form: its
-/// poles are conditions of the form, and none is left when the form cancels.
 pub(crate) fn build_from_syntax(
     source: &str,
     tree: SyntaxTree,
@@ -245,7 +186,7 @@ pub(crate) fn build_from_syntax(
         opaque: false,
     }];
 
-    let guard = &mut (Vec::new(), None, None);
+    let guard = &mut (Vec::new(), None);
     while let Some(step) = stack.pop() {
         let named = run_named_step(source, step, names, guard, &mut nodes, &mut vals, context)?;
         if let Some(in_defined) = named {
@@ -254,9 +195,12 @@ pub(crate) fn build_from_syntax(
             )?;
         }
     }
-    let places = names.nodes.iter().map(|(node, name)| (*node, *name));
-    let places = places.chain(names.forms.values().flatten().copied());
-    for position in reached(places, &nodes) {
+    let taken = names
+        .nodes
+        .iter()
+        .filter(|(node, _)| nodes[**node].is_none());
+    let positions: BTreeSet<_> = taken.map(|(_, position)| *position).collect();
+    for position in positions {
         let value = names.values[position].1.as_ref().ok();
         if let Some((_, stored)) = value.and_then(|value| value.stored.as_ref()) {
             assumptions = assumptions.merge(stored, context)?;
@@ -273,52 +217,23 @@ pub(crate) fn build_from_syntax(
         domain::conjoin(&[root.condition, witness_cond], context),
         whole,
     )?;
-    let mut built = unscoped(clean_term, final_cond);
-    for index in 0..names.back.len() {
-        let parts = [&built.term, &built.condition];
-        let mut inner = names.forms.values().flatten();
-        let held = index == 3 && !names.back[3].is_empty();
-        let held = held && inner.all(|name| names.held(name.1).is_none());
-        if held && pairs_in(&names.back[2], &parts, context)?.is_empty() {
-            for from in [2, 3] {
-                let mut values = mem::take(&mut names.back[from]);
-                names.back[from - 2].append(&mut values);
-            }
-            let tree = crate::syntax::read_tree(source, context)?;
-            return build_from_syntax(source, tree, names, assumptions, context);
-        }
-        let back = pairs_in(&names.back[index], &parts, context)?;
-        if !back.is_empty() {
-            let truth = Term::truth(true, context)?;
-            let back = back.into_iter();
-            let back = back.map(|(name, term)| (name, unscoped(term, truth.clone())));
-            let back: Vec<_> = back.collect();
-            (built.term, built.condition, _) =
-                substitute_parts(&built, &back, Some(false), context)?;
-        }
-    }
     spanned(
-        FunctionValue::new(built.term, built.condition, assumptions, context),
+        FunctionValue::new(clean_term, final_cond, assumptions, context),
         whole,
     )
 }
 
-/// Executes `step` where a value of `names` changes what it does: at a name, at a
-/// form with names in its first operand, and in a `defined` around either.
-/// Otherwise returns whether the step is in a `defined`. `around` has the last node
-/// of the operand of each `defined` around the step, with `true`, and that of each
-/// polynomial of a root, which has no names and needs all its conditions, with
-/// `false`. The last name or form that can bring a condition starts at `latest`, and
-/// the last form at `form`.
-///
-/// The conditions of a form can be false where it has a value. So a `defined` around
-/// a form does not look at them: where they are not true, the whole has no value,
-/// also in one more `defined`.
+/// Executes `step` where a value of `names` changes what it does: at a name and in a
+/// `defined`, an `and` or an `or` around one. Otherwise returns whether the step is in
+/// a `defined`. `around` has the last node of the operand of each `defined` around the
+/// step, with `true`, and that of each polynomial of a root, which has no names and
+/// needs all its conditions, with `false`. The last name that brings a condition
+/// starts at `latest`.
 fn run_named_step(
     source: &str,
     step: SyntaxStep,
     names: &Names<'_>,
-    (around, latest, form): &mut (Vec<(usize, bool)>, Option<usize>, Option<usize>),
+    (around, latest): &mut (Vec<(usize, bool)>, Option<usize>),
     nodes: &mut [Option<SyntaxNode>],
     vals: &mut [Option<BuiltValue>],
     context: &mut Context,
@@ -338,17 +253,17 @@ fn run_named_step(
     };
     let range = node.range;
     let stored_only = match node.shape {
-        SyntaxShape::Defined(_) => *latest >= Some(range.start),
+        SyntaxShape::Defined(_) | SyntaxShape::And(_) | SyntaxShape::Or(_) => {
+            *latest >= Some(range.start)
+        }
         _ => in_defined,
     };
-    let inner = names.forms.get(&index).into_iter().flatten();
-    let inner = reached(inner.copied(), nodes);
     let built = if let Some(position) = names.nodes.get(&index) {
         take_node(nodes, index, range)?;
         context.charge_at(BUILD_CHARGE, range.span())?;
         let value = names.values[*position].1.as_ref();
         let value = value.map_err(Error::clone)?;
-        let mut built = if let Some((condition, _)) = &value.stored {
+        if let Some((condition, _)) = &value.stored {
             *latest = Some(range.start);
             BuiltValue {
                 term: value.term.clone(),
@@ -357,30 +272,10 @@ fn run_named_step(
             }
         } else {
             term_value(&value.term, opaque, in_defined, context)?
-        };
-        if let Some(held) = names.held(*position) {
-            built.term = held.clone();
         }
-        built
-    } else if !inner.is_empty() {
-        (*latest, *form) = (Some(range.start), Some(range.start));
-        let node = take_node(nodes, index, range)?;
-        finish_form(source, node, names, inner, in_defined, vals, context)?
     } else if stored_only && matches!(step, SyntaxStep::Finish(_)) {
         let node = take_node(nodes, index, range)?;
-        let operand = match node.shape {
-            SyntaxShape::Defined(last) if *form >= Some(range.start) => vals.get_mut(last),
-            _ => None,
-        };
-        let mut holds = None;
-        if let Some(Some(value)) = operand {
-            let truth = Term::truth(true, context)?;
-            holds = Some(defined_where(truth.clone(), &value.condition, context)?);
-            value.condition = truth;
-        }
-        let mut built = finish_syntax_node(source, node, true, vals, context)?;
-        built.condition = holds.unwrap_or(built.condition);
-        built
+        finish_syntax_node(source, node, true, vals, context)?
     } else {
         match &node.shape {
             SyntaxShape::Defined(last) => around.push((*last, true)),
@@ -394,53 +289,6 @@ fn run_named_step(
     Ok(None)
 }
 
-/// `term` where `condition` holds, without assumptions.
-fn unscoped(term: Term, condition: Term) -> FunctionValue {
-    FunctionValue {
-        term,
-        condition,
-        assumptions: Assumptions::new(),
-    }
-}
-
-/// Finishes the `derivative` or the `substitute` of `node`, whose first operand
-/// has the names of `inner` as symbols. Their values, which have none of these
-/// symbols, then replace them, so that no symbol of a value is captured.
-/// The condition and the poles of each value count for the whole form, also where
-/// its name cancels. `in_defined` is that of [`finish_syntax_node`].
-fn finish_form(
-    source: &str,
-    node: SyntaxNode,
-    names: &Names<'_>,
-    inner: BTreeSet<usize>,
-    in_defined: bool,
-    vals: &mut [Option<BuiltValue>],
-    context: &mut Context,
-) -> Result<BuiltValue> {
-    let mut built = finish_syntax_node(source, node, in_defined, vals, context)?;
-    let (mut bindings, mut held) = (Vec::new(), vec![built.condition]);
-    for position in inner {
-        let (name, value) = &names.values[position];
-        let value = value.clone()?;
-        let mut value = match value.stored {
-            Some((condition, _)) => unscoped(value.term, condition),
-            None => unscoped_value(&value.term, context)?,
-        };
-        let mut conditions = domain::nonzero_conditions(&names.named[&position].1, context)?;
-        conditions.push(value.condition);
-        value.condition = domain::conjoin(&conditions, context)?;
-        if names.held(position).is_some() {
-            held.push(value.condition);
-        } else {
-            bindings.push((name.clone(), value));
-        }
-    }
-    let form = unscoped(built.term, domain::conjoin(&held, context)?);
-    (built.term, built.condition, _) =
-        substitute_parts(&form, &bindings, Some(in_defined), context)?;
-    Ok(built)
-}
-
 /// The condition `defined`, but false where `condition` is not true. A point at
 /// which `condition` itself has no value is one of these, and no error.
 fn defined_where(defined: Term, condition: &Term, context: &mut Context) -> Result<Term> {
@@ -448,13 +296,107 @@ fn defined_where(defined: Term, condition: &Term, context: &mut Context) -> Resu
         Some(true) => Ok(defined),
         Some(false) => Term::truth(false, context),
         None => {
-            let one = Term::number(Rational::from(1_i64), context)?;
-            let zero = Term::number(Rational::from(0_i64), context)?;
-            let holds = Term::piecewise(condition, &one, &zero, context)?;
-            let holds = Term::defined(&Term::call("log", &[holds], context)?, context)?;
+            let holds = holds(condition, context)?;
             domain::conjoin(&[defined, holds], context)
         }
     }
+}
+
+/// The condition that is true where `condition` is and false elsewhere, also where
+/// `condition` has no value. The evaluation at a point gives an `or` no value when
+/// one of its parts has none, so each part of an `or` is asked by itself.
+fn holds(condition: &Term, context: &mut Context) -> Result<Term> {
+    // Each condition, with the number of its parts once these are in `parts`.
+    let mut steps = vec![(condition.clone(), None)];
+    // The conditions so far, each with whether it is asked already.
+    let mut parts: Vec<(Term, bool)> = Vec::new();
+    while let Some((term, count)) = steps.pop() {
+        context.charge(BUILD_CHARGE)?;
+        let (inner, negated) = match term.as_condition() {
+            Some((CondShape::Not, [inner])) => (inner, true),
+            _ => (&term, false),
+        };
+        let (is_or, children) = match inner.as_condition() {
+            Some((CondShape::Or, children)) => (!negated, children),
+            Some((CondShape::And, children)) => (negated, children),
+            _ => {
+                parts.push((term, false));
+                continue;
+            }
+        };
+        let Some(count) = count else {
+            steps.push((term.clone(), Some(children.len())));
+            for child in children {
+                let child = if negated {
+                    Term::not(child, context)?
+                } else {
+                    child.clone()
+                };
+                steps.push((child, None));
+            }
+            continue;
+        };
+        let found = parts.split_off(parts.len().saturating_sub(count));
+        if is_or || found.iter().any(|part| part.1) {
+            let found = found.into_iter().map(|part| asked(part, context));
+            let found = found.collect::<Result<Vec<_>>>()?;
+            let join = if is_or { Term::or } else { Term::and };
+            parts.push((join(&found, context)?, true));
+        } else {
+            parts.push((term, false));
+        }
+    }
+    let root = parts.pop();
+    asked(
+        root.ok_or_else(|| domain::internal("a condition without parts"))?,
+        context,
+    )
+}
+
+/// The condition of `part`, which has no `or`, as one that is false where it has no
+/// value, unless it is asked already.
+fn asked((condition, done): (Term, bool), context: &mut Context) -> Result<Term> {
+    if done {
+        return Ok(condition);
+    }
+    let one = Term::number(Rational::from(1_i64), context)?;
+    let zero = Term::number(Rational::from(0_i64), context)?;
+    let holds = Term::piecewise(&condition, &one, &zero, context)?;
+    Term::defined(&Term::call("log", &[holds], context)?, context)
+}
+
+/// Makes each of the `operands` of an `and` or an `or` that joins only `defined` one
+/// `defined` itself, if another operand can be without a value. The evaluation at a
+/// point takes the operands in the order of the terms and stops at one without a
+/// value, and the `and` of a `defined` around a stored value would come after others.
+fn join_defined(operands: &mut [BuiltValue], context: &mut Context) -> Result<()> {
+    // Whether each operand joins conditions, or nothing if it can be without a value.
+    let mut joins = Vec::with_capacity(operands.len());
+    for operand in &*operands {
+        let mut parts = vec![&operand.term];
+        let mut join = Some(false);
+        while let Some(part) = parts.pop() {
+            context.charge(BUILD_CHARGE)?;
+            match part.as_condition() {
+                Some((CondShape::Defined, _)) => {}
+                Some((CondShape::Not, inner)) => parts.extend(inner),
+                Some((CondShape::And | CondShape::Or, inner)) => {
+                    parts.extend(inner);
+                    join = join.and(Some(true));
+                }
+                _ => join = None,
+            }
+        }
+        joins.push(join);
+    }
+    if joins.contains(&None) {
+        for (operand, join) in operands.iter_mut().zip(joins) {
+            if join == Some(true) {
+                operand.term = asked((operand.term.clone(), false), context)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Executes one step of the syntax builder stack, which is `in_defined` or not.
@@ -981,8 +923,10 @@ fn undefined_node_range(nodes: &[Option<SyntaxNode>], index: usize) -> Option<Sy
 }
 
 /// Finishes a composite syntax node whose children are stored in `vals`. Those
-/// `in_defined` have only the conditions of stored function values: a function and
-/// a form add none, and a `defined` is false where that of its operand is not true.
+/// `in_defined` have only the conditions of stored function values: a function, a
+/// `derivative` and a `substitute` add none, and a `defined` is false where that of
+/// its operand is not true. An `and` and an `or` around a stored function value are
+/// finished like this everywhere, for the `defined` in them.
 fn finish_syntax_node(
     source: &str,
     node: SyntaxNode,
@@ -1248,12 +1192,18 @@ fn finish_syntax_node(
         }
         SyntaxShape::And(operands) => {
             context.charge_at(BUILD_CHARGE, range.span())?;
-            let ops = take_built_list(&operands, vals, range)?;
+            let mut ops = take_built_list(&operands, vals, range)?;
+            if in_defined {
+                spanned(join_defined(&mut ops, context), range)?;
+            }
             spanned(build_connective(true, ops, context), range)
         }
         SyntaxShape::Or(operands) => {
             context.charge_at(BUILD_CHARGE, range.span())?;
-            let ops = take_built_list(&operands, vals, range)?;
+            let mut ops = take_built_list(&operands, vals, range)?;
+            if in_defined {
+                spanned(join_defined(&mut ops, context), range)?;
+            }
             spanned(build_connective(false, ops, context), range)
         }
         SyntaxShape::Number(_)
@@ -1510,16 +1460,10 @@ pub(super) fn build_from_term(
     assumptions: Assumptions,
     context: &mut Context,
 ) -> Result<FunctionValue> {
-    let value = unscoped_value(term, context)?;
-    FunctionValue::new(value.term, value.condition, assumptions, context)
-}
-
-/// The function value of `term` without assumptions, whose condition may be false.
-fn unscoped_value(term: &Term, context: &mut Context) -> Result<FunctionValue> {
     let root = term_value(term, false, false, context)?;
-    let (term, witness_cond) = witness::remove_negative_exponents(&root.term, context)?;
-    let condition = domain::conjoin(&[root.condition, witness_cond], context)?;
-    Ok(unscoped(term, condition))
+    let (clean_term, witness_cond) = witness::remove_negative_exponents(&root.term, context)?;
+    let final_cond = domain::conjoin(&[root.condition, witness_cond], context)?;
+    FunctionValue::new(clean_term, final_cond, assumptions, context)
 }
 
 /// The value of `term` with its negative powers, `opaque` as its node is, and

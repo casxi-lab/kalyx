@@ -2951,11 +2951,7 @@ fn part<'a>(text: &'a str, error: &Error) -> Option<&'a str> {
 #[test]
 fn names_in_random_expressions_are_their_written_values() {
     const POINTS: [&str; 8] = ["-2", "-1", "0", "1/2", "1", "3/2", "2", "3"];
-    let mut session = Session::new();
-    for (name, [operation, input], _) in VALUES_OF_NAMES {
-        let request = at(&session, operation, input);
-        commit(&mut session, name, &request);
-    }
+    let session = &mut with_names();
     let version = session.version();
     let mut compared = 0;
     let parts = [
@@ -3016,251 +3012,149 @@ fn names_in_random_expressions_are_their_written_values() {
     assert_eq!(session.version(), version);
 }
 
-// The names in the first operand of a form and in a `defined`. A form has the value
-// of the written text or none: the conditions and the poles of its names are those
-// of the whole form. A `defined` is the one of the written text, or false where the
+/// A session with the names of `VALUES_OF_NAMES`.
+fn with_names() -> Session {
+    let mut session = Session::new();
+    for (name, [operation, input], _) in VALUES_OF_NAMES {
+        let request = at(&session, operation, input);
+        commit(&mut session, name, &request);
+    }
+    session
+}
+
+// A `defined` around names is the one of the written text, or false where the
 // condition of a stored function value does not hold, or that of the text with the
 // branch taken, where a pole in a branch that the point leaves out makes the
 // written text false.
 #[test]
-fn random_forms_lose_no_condition_of_a_name() {
-    let mut session = Session::new();
-    for (name, [operation, input], _) in VALUES_OF_NAMES {
-        let request = at(&session, operation, input);
-        commit(&mut session, name, &request);
-    }
+fn a_defined_around_random_names_loses_no_condition() {
+    let mut session = with_names();
+    // Its condition has no value at 1, where the function has none.
+    let stored = at(&session, "fexpr", "log(1/(x - 1))");
+    commit(&mut session, "r", &stored);
     let version = session.version();
-    let answer = |outcome: &Outcome| match outcome.result() {
-        Ok(_) => Some(columns(outcome)),
-        Err(error) => {
-            assert!(matches!(error.kind(), ErrorKind::Fault(_)), "{error:?}");
-            None
-        }
-    };
-    let parts = [
-        ("f-subs", "derivative(_, v, 0)"),
-        ("f-subs", "substitute(_, v = v)"),
-        ("approx", "piecewise(defined(_), 1, 2)"),
-        // The condition of the inner `piecewise` has no value at 1.
-        (
-            "approx",
-            "derivative(piecewise(defined(piecewise(1/(x - 1) != 0, 3, _)), 1, 2), v, 0)",
-        ),
-    ];
-    for (seed, (operation, form)) in (0x5EED_0000_0000_1000..).zip(parts) {
-        let random = &mut Sequence::new(seed);
-        let (mut values, mut errors, mut refused) = (0, 0, 0);
-        for index in 0..100 {
-            // A function that is written out stands in for one of the numbers.
-            let twice = draw_twice(random, 3, 0..5, (true, true));
-            let [named, written] =
-                [twice.named, twice.written].map(|text| text.replace("(3)", "log(x)"));
-            for point in [-2, -1, 0, 1, 3] {
-                let mut run = |is_named: bool, text: &str| {
-                    let binding = format!("x = {point}");
-                    let request = Request::new(operation, "x", &form.replace('_', text))
-                        .with_operand("binding", &binding);
-                    let request = match operation {
-                        "approx" => request
-                            .with_operand("precision", "24")
-                            .with_operand("scope", "-"),
-                        _ => request,
-                    };
-                    let context = &mut context(wide());
-                    if is_named {
-                        session.execute(&request.with_context_version(version), context)
-                    } else {
-                        kalyx::execute(&request, context)
-                    }
-                };
-                let check = || {
-                    let found = answer(&run(true, &named));
-                    let expected = answer(&run(false, &written));
-                    if found == expected {
-                        values += usize::from(found.is_some());
-                        errors += usize::from(found.is_none());
-                        return;
-                    }
-                    let is_false = |found: &Vec<String>| found[1].starts_with("[2, 2]");
-                    if found.as_ref().is_none_or(is_false) {
-                        let has_condition = named.contains(['k', 'q']) || form.contains(", v");
-                        assert!(has_condition, "{found:?}, not {expected:?}");
-                        refused += 1;
-                    } else {
-                        // A form has no value where the written text has none.
-                        assert_eq!(operation, "approx", "{found:?}");
-                        let mut taken = written.clone();
-                        for bound in -1..=2 {
-                            let holds = if point > bound { "true" } else { "false" };
-                            taken = taken.replace(&format!("x > {bound}"), holds);
-                        }
-                        assert_eq!(found, answer(&run(false, &taken)), "{written}");
-                        values += 1;
-                    }
-                };
-                support::case(format_args!("{form} {index} at {point}: {named}"), check);
-            }
-        }
-        assert_eq!(values + errors + refused, 500);
-        assert!(values > 100 && refused > 5, "{form}: {values}, {refused}");
-    }
-}
-
-// Outside a function expression a form has no condition beside its term. So the
-// poles of a value have to stay where its name is written, as in the written text,
-// also where the name cancels at one place and stays in a branch at another.
-#[test]
-fn random_forms_keep_the_poles_of_a_name_at_its_places() {
-    let mut session = Session::new();
-    for (name, [operation, input], _) in VALUES_OF_NAMES {
-        let request = at(&session, operation, input);
-        commit(&mut session, name, &request);
-    }
-    let version = session.version();
-    let forms = [
-        "derivative(_, v, 0)",
-        "derivative(_, v, 1)",
-        "substitute(_, v = 2)",
-        "derivative(substitute(_, v = 2), t, 0)",
-        "piecewise(x > 0, derivative(_, v, 0), 1)",
-        // The variable captures the symbol of the values, and the form cancels.
-        "0*derivative(_, x, 1) + x",
-        "derivative(_, x, 1)^0",
-        "derivative(_, x, 1) - derivative(_, x, 1)",
-        "x*(0*substitute(derivative(_, x, 1), v = 2))",
-    ];
-    for (seed, form) in (0x5EED_0000_0000_1100..).zip(forms) {
-        let random = &mut Sequence::new(seed);
-        let (mut same, mut errors) = (0, 0);
-        for _ in 0..300 {
-            let twice = draw_twice(random, 3, 2..5, (true, true));
-            let mut run = |text: &str, version: Option<u64>| {
-                let request = Request::new("simplify", "", &form.replace('_', text));
+    let random = &mut Sequence::new(0x5EED_0000_0000_1000);
+    let (mut same, mut refused, mut taken_only) = (0, 0, 0);
+    for index in 0..400 {
+        // A function that is written out stands in for one of the numbers, and the
+        // name `r` for another one.
+        let twice = draw_twice(random, 3, 0..5, (true, true));
+        let named = twice.named.replace("(3)", "log(x)").replace("(2)", "r");
+        let written = twice.written.replace("(3)", "log(x)");
+        let written = written.replace("(2)", "log(1/(x - 1))");
+        for point in [-2, -1, 0, 1, 3] {
+            let mut run = |is_named: bool, text: &str| {
+                let request = Request::new("approx", "x", text)
+                    .with_operand("precision", "24")
+                    .with_operand("scope", "-")
+                    .with_operand("binding", &format!("x = {point}"));
                 let context = &mut context(wide());
-                let outcome = match version {
-                    Some(version) => {
-                        session.execute(&request.with_context_version(version), context)
-                    }
-                    None => kalyx::execute(&request, context),
+                let outcome = if is_named {
+                    session.execute(&request.with_context_version(version), context)
+                } else {
+                    kalyx::execute(&request, context)
                 };
                 match outcome.result() {
-                    Ok(_) => Ok(columns(&outcome)[1..].to_vec()),
-                    Err(error) => Err(error.kind()),
+                    Ok(_) => Some(columns(&outcome)),
+                    Err(error) => {
+                        assert!(matches!(error.kind(), ErrorKind::Fault(_)), "{error:?}");
+                        None
+                    }
                 }
             };
-            let found = run(&twice.named, Some(version));
-            let expected = run(&twice.written, None);
-            errors += usize::from(found.is_err());
-            // Only a power of a power of a pole can be written in two ways, such as
-            // `(y^2)^(-1)` as `((-1 + x)^(-1))^(-2)` or as `((-1 + x)^(-2))^(-1)`.
-            if found == expected {
-                same += 1;
-            } else {
-                let is_nested = |text: &String| text.contains(")^(-1))^") || text.contains("))^(-");
-                let nested = |found: &Vec<String>| is_nested(&found[0]);
-                let text = &twice.named;
-                assert!(found.as_ref().is_ok_and(nested), "{text}: {found:?}");
-                assert!(expected.as_ref().is_ok_and(nested), "{text}: {expected:?}");
-            }
-        }
-        assert!(same > 295 && errors > 0, "{form}: {same}, {errors}");
-    }
-}
-
-/// Whether `outcome` is the point `number`, or `None` for a fault.
-fn is_number(outcome: &Outcome, number: &str) -> Option<bool> {
-    match outcome.result() {
-        Ok(_) => Some(columns(outcome)[1].starts_with(&format!("[{number}, {number}]"))),
-        Err(error) => {
-            assert!(matches!(error.kind(), ErrorKind::Fault(_)), "{error:?}");
-            None
-        }
-    }
-}
-
-// The parts are those that a number for `N` can leave without a value, and `defined`
-// can hide that. A form then has the value that the text has with the branches
-// taken, where a part has a value or none for itself, or it fails as the text does.
-#[test]
-fn a_form_with_a_number_for_a_name_has_its_value_or_fails() {
-    let mut session = Session::new();
-    let numbers = [("n", "0"), ("o", "1")];
-    for (name, number) in numbers {
-        let request = at(&session, "simplify", number);
-        commit(&mut session, name, &request);
-    }
-    let version = session.version();
-    let parts = [
-        "1/N",
-        "log(N)",
-        "1/log(N)",
-        "1/(N - 1)",
-        "t/N",
-        "0*N + t",
-        "N^0 + t",
-        "piecewise(t != 2, 1/N, 5)",
-        "piecewise(t > 2, N, 1/(N - 1))",
-    ];
-    type Holds = fn(bool, i64) -> bool;
-    let conditions: [(&str, Holds); 7] = [
-        ("defined(_)", |part, _| part),
-        ("not(defined(_))", |part, _| !part),
-        ("or(defined(_), t > 2)", |part, t| part || t > 2),
-        ("and(defined(_), t > 2)", |part, t| part && t > 2),
-        ("defined(piecewise(t != 2, _, 5))", |part, t| part || t == 2),
-        // The condition of this one has no value itself at 2.
-        ("defined(piecewise(1/(t - 2) != 0, 3, _))", |_, t| t != 2),
-        ("not(defined(piecewise(t > 2, 5, _)))", |part, t| {
-            !part && t <= 2
-        }),
-    ];
-    let forms = [
-        "derivative(_, v, 0)",
-        "derivative(derivative(_, v, 0), u, 0)",
-        "piecewise(t > 0, derivative(_, v, 0), 9)",
-    ];
-    let request = |input: &str, t: i64| {
-        Request::new("approx", "", input)
-            .with_operand("precision", "24")
-            .with_operand("scope", "-")
-            .with_operand("binding", &format!("t = {t}"))
-    };
-    let (mut values, mut errors) = (0, 0);
-    for ((name, number), part) in numbers
-        .iter()
-        .flat_map(|name| parts.map(|part| (*name, part)))
-    {
-        for t in 1..=3 {
-            let taken = part
-                .replace('N', number)
-                .replace("t != 2", &(t != 2).to_string());
-            let taken = request(&taken.replace("t > 2", &(t > 2).to_string()), t);
-            let taken = kalyx::execute(&taken, &mut context(wide()));
-            for ((condition, holds), form) in conditions.iter().flat_map(|c| forms.map(|f| (c, f)))
-            {
-                let input = form.replace('_', &format!("piecewise({condition}, 3, 4)"));
-                let input = input.replace('_', part);
-                let named = request(&input.replace('N', name), t).with_context_version(version);
-                let outcome = session.execute(&named, &mut context(wide()));
-                let number_of = if holds(is_number(&taken, "0").is_some(), t) {
-                    "3"
-                } else {
-                    "4"
-                };
-                if let Some(is_right) = is_number(&outcome, number_of) {
-                    assert!(is_right, "{input} with {name} at {t}: {outcome:?}");
-                    values += 1;
-                } else {
-                    let written = request(&input.replace('N', &format!("({number})")), t);
-                    let written = kalyx::execute(&written, &mut context(wide()));
-                    assert!(written.result().is_err(), "{input} with {name} at {t}");
-                    errors += 1;
+            let taken = |text: &str| {
+                let mut text = String::from(text);
+                for bound in -1..=2 {
+                    let holds = if point > bound { "true" } else { "false" };
+                    text = text.replace(&format!("x > {bound}"), holds);
                 }
-            }
+                text
+            };
+            let is = |operand: &str| format!("piecewise(defined({operand}), 1, 2)");
+            let check = || {
+                let found = run(true, &is(&named));
+                if found == run(false, &is(&written)) {
+                    same += 1;
+                } else if found.as_ref().is_some_and(|it| it[1].starts_with("[2, 2]")) {
+                    // The branch that is taken has no value there either.
+                    assert_eq!(run(true, &taken(&named)), None, "{named}");
+                    refused += 1;
+                } else {
+                    assert_eq!(found, run(false, &is(&taken(&written))), "{written}");
+                    taken_only += 1;
+                }
+            };
+            support::case(format_args!("{index} at {point}: {named}"), check);
         }
     }
-    assert_eq!(values + errors, 1_134);
-    assert!(values > 300 && errors > 300, "{values}, {errors}");
+    assert_eq!(same + refused + taken_only, 2_000);
+    assert!(
+        same > 1_900 && refused > 10,
+        "{same}, {refused}, {taken_only}"
+    );
+}
+
+// With a name in the first operand of a `derivative` or a `substitute` an operand is
+// built from its text. Then the values replace the names that are left, as `subs` and
+// `f-subs` do outside a session.
+#[test]
+fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
+    let mut session = with_names();
+    let version = session.version();
+    let calls = [
+        "derivative(_, v, 0)",
+        "derivative(_, x, 1)",
+        "substitute(_, x = x + 1)",
+        "derivative(substitute(_, v = 2), t, 0)",
+        "y + derivative(_, x, 1)^2",
+        "0*substitute(_, v = 2) + 0*y",
+        "piecewise(x > 0, derivative(_, v, 0), l)",
+        "piecewise(defined(derivative(_, v, 0)), y, l)",
+    ];
+    for (seed, call) in (0x5EED_0000_0000_1100..).zip(calls) {
+        let random = &mut Sequence::new(seed);
+        let (mut values, mut errors) = (0, 0);
+        for index in 0..200 {
+            let twice = draw_twice(random, 2, 2..7, (true, true));
+            // The two of these names that are no expressions, and a name in any case.
+            let input = twice.named.replace('f', "y").replace('a', "l");
+            let input = input.replace('w', "l").replace("(3)", "y");
+            let input = call.replace('_', &format!("{input}*(y*v)"));
+            for (operation, outside) in [("simplify", "subs"), ("fexpr", "f-subs")] {
+                let request = at(&session, operation, &input).with_context_version(version);
+                let found = session.execute(&request, &mut context(wide()));
+                // Only the names that are left have a value here.
+                let request = Request::new(operation, "x", &input);
+                let mut expected = kalyx::execute(&request, &mut context(wide()));
+                let is_built = expected.result().is_ok();
+                let left = if is_built {
+                    columns(&expected)
+                } else {
+                    Vec::new()
+                };
+                let mut request = Request::new(outside, "x", &input);
+                for (name, value) in [("y", "y = 1/(x - 1)"), ("l", "l = log(x)")] {
+                    let is_left = |column: &String| {
+                        let mut words = column.split(|c: char| !c.is_ascii_alphanumeric());
+                        words.any(|word| word == name)
+                    };
+                    if left.iter().any(is_left) {
+                        request = request.with_operand("binding", value);
+                        expected = kalyx::execute(&request, &mut context(wide()));
+                    }
+                }
+                let [found, expected] = [&found, &expected].map(|outcome| match outcome.result() {
+                    Ok(_) => Ok(columns(outcome)),
+                    Err(error) => Err((error.kind(), error.span())),
+                });
+                assert_eq!(found, expected, "{operation} {index}: {input}");
+                values += usize::from(found.is_ok());
+                errors += usize::from(found.is_err());
+            }
+        }
+        assert_eq!(values + errors, 400);
+        assert!(values > 100, "{call}: {values}, {errors}");
+    }
 }
 
 // ---------------------------------------------------------------------------

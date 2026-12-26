@@ -1242,7 +1242,7 @@ enum DomainStep {
 /// strong-Kleene connective and `piecewise` branch domains, and opaque
 /// `defined(...)` predicates (plus `substitute` binding RHS value domains)
 /// without native recursion.
-pub(super) fn erased_term_domain(roots: &[Term], context: &mut Context) -> Result<Vec<Term>> {
+fn erased_term_domain(roots: &[Term], context: &mut Context) -> Result<Vec<Term>> {
     let mut out = Vec::new();
     for root in roots {
         let cond = single_erased_domain(root, context)?;

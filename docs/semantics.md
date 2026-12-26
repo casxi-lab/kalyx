@@ -1102,8 +1102,9 @@ and in fields 5 to 11 of an `error-at` line:
   an error of building an operand, once its text is read, has none at a part of
   the text that holds a name with a stored value, as
   [the session contract](components/session/contract.md#bound-names-in-operands)
-  states. An error that has no single range of an operand has the span `-`. The
-  table groups these errors by the part of the request; the
+  states, with an exception for names in a `derivative` or a `substitute`. An
+  error that has no single range of an operand has the span `-`. The table groups
+  these errors by the part of the request; the
   [order of a request](components/command/contract.md#the-request-and-its-order)
   decides which of several is reported:
 

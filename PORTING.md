@@ -135,7 +135,8 @@ and the notation `krepi@` of a source.
   `src/environment/user/members.rs` and lines 110 to 135 of
   `src/environment/numerical.rs` of that commit show which kinds of stored
   values stand in an expression and which stand for a whole operand. Unlike the
-  reference, a name that cancels keeps the domain condition of its value, a
+  reference, a name that cancels keeps the domain condition of its value (but not
+  in an operand with a name in a `derivative` or a `substitute`), a
   stored value in another variable, monomial order or number field than its
   operand must have is `FaultKind::VariableMismatch`, a read checks no other
   binding, an overflow of the version is `FaultKind::Internal` and comes before

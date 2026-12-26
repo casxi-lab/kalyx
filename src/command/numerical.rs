@@ -325,9 +325,12 @@ fn parse_precision_operand(
 ) -> Result<Precision> {
     let charge = (entry.text.len() as u64).saturating_add(1);
     operands::in_operand(context.charge(charge), name, entry.index)?;
-    let stored = operands::stored::stored_copy(table, entry.text, context);
+    let stored = operands::stored::stored_copy::<Precision>(table, entry.text, context);
     if let Some(precision) = operands::in_operand(stored, name, entry.index)? {
-        return Ok(precision);
+        // The session can have made it under a larger limit.
+        let bits = u64::from(precision.bits()) + u64::from(precision.max_guard_bits());
+        let checked = context.check(LimitField::IntegerBits, bits);
+        return operands::in_operand(checked, name, entry.index).map(|()| precision);
     }
     let (start, end) = ascii_trim_bounds(entry.text, 0, entry.text.len());
     if start == end {

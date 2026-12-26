@@ -58,12 +58,11 @@ mod substitute;
 mod tests;
 mod witness;
 
-pub(crate) use build::{NamedValue, Names, build_from_syntax, pairs_in};
+pub(crate) use build::{NamedValue, Names, build_from_syntax};
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
 pub(crate) use substitute::substitute_operand;
 pub use substitute::substitute_term;
-pub(crate) use witness::pole_bases;
 
 #[cfg(test)]
 pub(crate) use differentiate::{differentiate_registry_slot_counts, reset_differentiate_counters};

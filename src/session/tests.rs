@@ -16,13 +16,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::assumptions::Assumptions;
 use crate::command::{Answer, serialize};
 use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
-use crate::functions::{FunctionValue, substitute_term};
 use crate::numerical::{Precision, Rounding};
-use crate::term::Term;
 use crate::value::{List, Text, Value, find_kind};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
-    MathState, Outcome, Request, Result, Settled, Span, execute, parse,
+    MathState, Outcome, Request, Result, Settled, Span, execute,
 };
 
 use super::Session;
@@ -2014,7 +2012,8 @@ fn an_error_has_a_span_unless_a_stored_name_is_written_there() {
             ("x + 1/(1 - 1) + b", zero, Some((4, 13))),
             ("x^y + two", exponent, Some((2, 3))),
             ("x^(b)", exponent, None),
-            ("derivative(x^two, x, 1)", exponent, None),
+            // An operand with a name in a call is built from its text first.
+            ("derivative(x^two, x, 1)", exponent, Some((13, 16))),
             (
                 "root(b^2 - 2, 5) + b",
                 FaultKind::OutsideDomain,
@@ -2036,17 +2035,6 @@ fn an_error_has_a_span_unless_a_stored_name_is_written_there() {
             assert_eq!(frames(&found), [(operation, 0)]);
             assert_eq!(found.message() == message, input == "d + 1/0");
         }
-        // The first error in the order of the building is reported.
-        let found = refused(
-            &mut session,
-            (operation, "derivative(x/zero, x, 1) + d", &[]),
-        );
-        let pole = if operation == "eval" {
-            zero
-        } else {
-            FaultKind::OutsideDomain
-        };
-        assert_fault(&found, pole, &[(operation, 0)]);
         // A limit follows the same rule.
         let limits = Limits::new().with_max_exponent(10);
         for (input, span) in [("y^20 + b", Span::new(2, 4)), ("y + nine^2", None)] {
@@ -2078,814 +2066,156 @@ fn a_value_that_does_not_fit_is_an_error_in_every_branch() {
         let outcome = session.execute(&request, &mut context(limits));
         assert!(line(&outcome).contains("\t1"), "{outcome:?}");
     }
-    // A function value builds a form when the building comes to it, and any other
-    // operand before the rest when a name is in the first operand of the form.
-    let form = "piecewise(true, 1, derivative(b*x^20, x, 1))";
-    let request = at(&session, "fexpr", form);
-    let outcome = session.execute(&request, &mut context(limits));
-    assert!(line(&outcome).contains("\t1"), "{outcome:?}");
-    let request = at(&session, "eval", form);
-    let found = error(session.execute(&request, &mut context(limits)));
-    assert_eq!(exceeded(&found).0, LimitField::Exponent);
-    assert_eq!(found.span(), Span::new(34, 36));
-    let request = at(&session, "eval", &form.replace('b', "y"));
-    let outcome = session.execute(&request, &mut context(limits));
-    assert!(line(&outcome).contains("\t1"), "{outcome:?}");
 }
 
-/// What `term` means where it is a formal `derivative` or `substitute`, with these
-/// two computed.
-fn computed(term: &Term, c: &mut Context) -> Term {
-    if let Some((expr, variable, order)) = term.as_derivative() {
-        let expr = computed(expr, c);
-        let value = FunctionValue::from_term(&expr, Assumptions::new(), c).unwrap();
-        let order = order.display(c).unwrap().parse().unwrap();
-        value
-            .differentiate(variable, order, c)
-            .unwrap()
-            .term()
-            .clone()
-    } else if let Some(target) = term.as_substitute_target() {
-        let target = computed(target, c);
-        let count = term.substitute_binding_count().unwrap();
-        let bindings = (0..count).map(|index| {
-            let (name, value) = term.substitute_binding(index).unwrap();
-            (String::from(name), computed(value, c))
-        });
-        let bindings: Vec<_> = bindings.collect();
-        substitute_term(&target, &bindings, c).unwrap()
-    } else {
-        term.clone()
-    }
-}
-
-// The first operand of `derivative` and `substitute` is built with its names, and
-// the values enter the result all at once, so neither captures or replaces a
-// symbol of a value.
+// An operand with a name in the first operand of a `derivative` or a `substitute` is
+// built from its text, and what is left of its names is then replaced as `subs` and
+// `f-subs` replace symbols. The answers are those that every operand had before the
+// names stood for their values in the text.
 #[test]
-fn a_form_takes_its_values_once_it_is_built() {
-    let c = &mut fresh();
-    let numbers = [("x", "2"), ("y", "3"), ("t", "5")];
-    let numbers = numbers.map(|(name, text)| (String::from(name), parse(text, c).unwrap()));
-    for (bindings, input, expected) in [
-        (
-            &[("z", "y"), ("y", "x + t")][..],
-            "substitute(x*y, x = z)",
-            "21",
-        ),
-        (&[("y", "x + 3")], "substitute(x*y, x = x + 1)", "15"),
-        (&[("y", "t")], "substitute(x*y, x = x + 1)", "15"),
-        // The variable of a `substitute` inside is no name of the session.
-        (
-            &[("x", "1/(t - 5)")],
-            "derivative(substitute(x*y, x = 2), y, 1)",
-            "2",
-        ),
-        (
-            &[("x", "1/(t - 5)"), ("k", "7")],
-            "derivative(substitute(x*y, x = k), y, 1)",
-            "7",
-        ),
-        // Names in an order and in a right side, with a form in it.
-        (&[("k", "2")], "derivative(x^3, x, k)", "12"),
-        (
-            &[("k", "x*y")],
-            "substitute(z^2, z = derivative(k*x, x, 1))",
-            "36",
-        ),
-        (&[("k", "x")], "derivative(k*x, x, 1)", "2"),
-    ] {
-        let mut session = Session::new();
-        for (name, text) in bindings {
-            bind(&mut session, name, "simplify", text);
-        }
-        for operation in ["simplify", "fexpr"] {
-            let request = at(&session, operation, input);
-            let term = match session.execute(&request, &mut fresh()).into_result() {
-                Ok(Settled::Value(Answer::Term(term))) => term,
-                Ok(Settled::Value(Answer::FunctionValue(value))) => value.term().clone(),
-                other => panic!("{operation} {input}: {other:?}"),
-            };
-            let value = substitute_term(&computed(&term, c), &numbers, c).unwrap();
-            assert_eq!(value.display(c).unwrap(), expected, "{operation} {input}");
-        }
-    }
-    // The pole of a value that cancels there stays, and only then. It has a symbol of
-    // its own, which the text shows where the variable captures one of the value.
-    let mut session = with_values();
-    let line = fields_in(&mut session, ("simplify", "derivative(0*pole, t, 1)", &[]));
-    assert_eq!(line, "derivative(0*(-1 + x)^(-1), t, 1)");
-    let line = fields_in(&mut session, ("simplify", "derivative(0*pole, x, 1)", &[]));
-    let of_x = "substitute(derivative(0*pole_^(-1), x, 1), pole_ = -1 + x)";
-    assert_eq!(line, of_x);
-    // A second form with the same names has the same symbol, so the two are equal.
-    let twice = "derivative(0*pole, x, 1) + derivative(0*pole, x, 1)";
-    let line = fields_in(&mut session, ("simplify", twice, &[]));
-    assert_eq!(line, format!("2*{of_x}"));
-    let line = fields_in(&mut session, ("simplify", "derivative(y*pole, y, 1)", &[]));
-    assert!(!line.contains("0*"), "{line}");
-    // In a function expression that pole is in the condition.
-    for input in ["derivative(0*f, x, 1)", "derivative(0*pole, x, 1)"] {
-        let line = fields_in(&mut session, ("fexpr", input, &[]));
-        assert!(line.contains("-1 + x != 0"), "{input}: {line}");
-    }
-    // The variable of the derivative captures no symbol of `m`, which is `x`: the
-    // answers are those that the entry gave when it replaced names in the terms.
-    let kept = "substitute(derivative(m*x, x, 1), m = x)";
-    let request = ("simplify", "derivative(m*x, x, 1)", &[][..]);
-    assert_eq!(fields_in(&mut session, request), kept);
-    let request = ("fexpr", "derivative(m*x, x, 1)", &[][..]);
-    let line = fields_in(&mut session, request);
-    assert_eq!(line, format!("function-value\t{kept}\tdefined({kept})\t-"));
-}
-
-// A name in the first operand of a form can cancel at one place and stay in a
-// branch at another. Its pole at the first place is not lost with it.
-#[test]
-fn a_pole_stays_where_a_name_cancels_and_stays_elsewhere() {
+fn an_operand_with_a_name_in_a_call_is_built_first() {
     let mut session = Session::new();
-    let (pole, hole) = ("(1/(x - 1))", "(x + 1 + 0/(x - 1))");
-    bind(&mut session, "y", "simplify", pole);
-    store(&mut session, "e", ("fexpr", pole, &[]));
-    let whole = ("rat-diff", "((x^2 - 1)/(x - 1))^2/2", &[][..]);
-    store(&mut session, "f", whole);
-    let forms = [
-        "derivative(_, v, 0)",
-        "substitute(_, v = 2)",
-        "derivative(derivative(_, v, 0), t, 0)",
-        "derivative(substitute(_, v = 2), t, 0)",
-        "substitute(v*derivative(_, t, 0), v = 2)",
-        "1 + derivative(_, v, 0)^2",
-    ];
-    let answer = |session: &mut Session, input: &str, point: &str| {
-        let operands = [("binding", point)];
-        let request = request(session, ("f-subs", input, &operands));
-        let outcome = session.execute(&request, &mut fresh());
-        let kind = outcome.result().as_ref().map_err(|error| error.kind());
-        kind.map(|_| String::from(line(&outcome).splitn(5, '\t').last().unwrap()))
-    };
-    let outside = Err(ErrorKind::Fault(FaultKind::OutsideDomain));
-    for (operand, is_dropped) in [
-        ("(0*U + 1)*piecewise(x > 2, U, 1)", false),
-        ("(U - U + 1)*piecewise(x > 2, U, 1)", false),
-        ("cos(0*U)*piecewise(x > 2, U, 1)", false),
-        ("piecewise(x > 2, U, 0*U + 1)", false),
-        ("piecewise(x > 2, U, piecewise(x > 1, U, U^0))", false),
-        ("v*(0*U + 1)*piecewise(x > 2, U, 1)", false),
-        // The written text drops the pole here, since a branch has it as well.
-        ("U^0*piecewise(x > 2, U, 1)", true),
-        ("(U - U)^0*piecewise(x > 2, U, 1)", true),
-        ("0*U + piecewise(x > 2, U, 1)", true),
-        ("U - U + piecewise(x > 2, U, 1)", true),
+    for (name, input) in [
+        ("y", "1/(x - 1)"),
+        ("m", "x"),
+        ("k", "2"),
+        ("z", "0"),
+        ("l", "log(x)"),
+        ("b", "x + 1"),
     ] {
-        for form in forms {
-            let input = form.replace('_', operand);
-            for (name, text) in [("y", pole), ("e", pole), ("f", hole)] {
-                let [named, written] = [name, text].map(|text| input.replace('U', text));
-                let empty = &mut Session::new();
-                // The point that the pole excludes, and one on each side.
-                assert_eq!(answer(&mut session, &named, "x = 1"), outside, "{named}");
-                let expected = answer(empty, &written, "x = 1");
-                assert_eq!(expected == outside, !is_dropped, "{written}");
-                for point in ["x = 0", "x = 3"] {
-                    let expected = answer(empty, &written, point);
-                    assert!(expected.is_ok(), "{written} at {point}");
-                    assert_eq!(answer(&mut session, &named, point), expected, "{named}");
-                }
-                if name != "e" {
-                    let found = fields_in(&mut session, ("simplify", &named, &[]));
-                    let expected = fields_outside(("simplify", &written, &[]));
-                    assert_eq!(found, expected, "{named}");
-                }
-            }
-        }
-    }
-}
-
-// A product with 0, a power of 0 and a difference drop a form and keep its poles.
-// Where its variable captures a symbol of a value, the result has these as symbols
-// that stand for the values, which must not be left without the form.
-#[test]
-fn a_form_that_cancels_leaves_no_symbol_of_its_own() {
-    let mut session = Session::new();
-    let empty = &mut Session::new();
-    let values = [("y", "(1/(x - 1))"), ("u", "(x + 1)"), ("z", "(u + y_)")];
-    bind(&mut session, "z", "simplify", values[2].1);
-    bind(&mut session, "y", "simplify", values[0].1);
-    bind(&mut session, "u", "simplify", values[1].1);
-    let kind = |session: &mut Session, texts: RequestTexts| {
-        let request = request(session, texts);
-        let outcome = session.execute(&request, &mut fresh());
-        let result = outcome.result().as_ref().map_err(|error| error.kind());
-        result.map(|_| after_versions(&line(&outcome)))
-    };
-    for operand in ["U", "U*x", "0*U", "x/U", "1/x + U", "Z/U", "x*Z + 1/U"] {
-        for form in [
-            "derivative(_, x, 1)",
-            "substitute(derivative(_, x, 1), t = 2)",
-        ] {
-            for around in ["0*_ + x", "_^0", "_ - _ + 1/x", "1/(_ - _)", "x*(0*_)"] {
-                let input = around.replace('_', &form.replace('_', operand));
-                for (name, text) in &values[..2] {
-                    let named = input.replace('U', name).replace('Z', "z");
-                    let written = input.replace('U', text).replace('Z', values[2].1);
-                    let texts = [&named, &written];
-                    let [found, expected] = texts.map(|text| ("simplify", text.as_str(), &[][..]));
-                    let expected = kind(empty, expected);
-                    assert_eq!(kind(&mut session, found), expected, "{named}");
-                    for point in ["-1", "0", "1", "3"] {
-                        let point = &[("point", point)];
-                        let [found, expected] = texts.map(|text| ("at", text.as_str(), &point[..]));
-                        let expected = kind(empty, expected);
-                        assert_eq!(kind(&mut session, found), expected, "{named}");
-                    }
-                }
-            }
-        }
-    }
-    let input = "derivative(0*y, x, 1) - derivative(0*y, x, 1)";
-    let zero = &[("property", "zero")];
-    let found = fields_in(&mut session, ("ask", input, zero));
-    assert_eq!(found, "query\ttrue; evidence: proved\t-\t-");
-    for (input, point, has_value) in [
-        ("0*derivative(x/u, x, 1)", "x = -1", false),
-        ("0*derivative(x/u, x, 1)", "x = 3", true),
-        (
-            "piecewise(0*derivative(x/u, x, 1) > 0, 1, 2)",
-            "x = -1",
-            false,
-        ),
-        ("derivative(y*x, x, 1)^0", "x = 1", false),
-        ("derivative(y*x, x, 1)^0", "x = 3", true),
-    ] {
-        let found = kind(&mut session, ("f-subs", input, &[("binding", point)]));
-        let outside = Err(ErrorKind::Fault(FaultKind::OutsideDomain));
-        assert_eq!(found != outside, has_value, "{input} at {point}: {found:?}");
-        assert!(
-            !format!("{found:?}").contains("u != 0"),
-            "{input}: {found:?}"
-        );
-    }
-    // The variable is itself a name, and its value has the symbol of that name.
-    bind(&mut session, "x", "simplify", "x + 1");
-    for (input, expected) in [
-        ("0*derivative(1/x, x, 1) + x", "1 + x + 0*(1 + x)^(-1)"),
-        ("0*derivative(x*z, x, 1) + u", "1 + x"),
-        (
-            "derivative(x^2, x, 1)",
-            "substitute(derivative(x^2, x, 1), x = 1 + x)",
-        ),
-    ] {
-        assert_eq!(value(&mut session, "simplify", input), expected, "{input}");
-    }
-    let found = refused(
-        &mut session,
-        ("at", "0*derivative(1/x, x, 1) + 5", &[("point", "-1")]),
-    );
-    assert_fault(&found, FaultKind::OutsideDomain, &[("at", 0)]);
-    // The symbol for the poles is one that neither the text nor a value has.
-    for (input, expected) in [
-        ("derivative(0*y + y_, q, 0)", "y_ + 0*(-1 + x)^(-1)"),
-        (
-            "derivative(0*y + z, x, 1)",
-            "substitute(derivative(z + 0*y__^(-1), x, 1), y__ = -1 + x, z = u + y_)",
-        ),
-    ] {
-        assert_eq!(value(&mut with_y(), "simplify", input), expected, "{input}");
-    }
-}
-
-/// A session with a pole `y` in `x` and a value `z` with symbols like its name.
-fn with_y() -> Session {
-    let mut session = Session::new();
-    bind(&mut session, "z", "simplify", "u + y_");
-    bind(&mut session, "y", "simplify", "1/(x - 1)");
-    session
-}
-
-// A part of a form in which a value leaves no value is an error of the whole
-// request, also in a `defined`, which stays true or false outside a form. It is
-// none where the name is gone before the values enter, or, in a function
-// expression, in a branch that the values do not select.
-#[test]
-fn a_form_fails_where_a_value_leaves_a_part_without_one() {
-    let mut session = Session::new();
-    let piece = "piecewise(x != 1, 1/(x - 1), 0)";
-    for (name, texts) in [
-        ("z", ("simplify", "0", &[][..])),
-        ("j", ("simplify", "-1", &[])),
-        ("n", ("simplify", "1", &[])),
-        ("k", ("fexpr", "x + 0/(x + 1)", &[])),
-        ("g", ("fexpr", piece, &[])),
-    ] {
-        store(&mut session, name, texts);
-    }
-    let at_1 = &[WIDE, NO_FACTS, ("binding", "t = 1")];
-    let part = "defined(piecewise(t != 2, 1/z, 5))";
-    for condition in ["_", "not(_)", "or(_, t > 2)", "and(_, t > 0)"] {
-        let input = format!("piecewise({}, 3, 4)", condition.replace('_', part));
-        for form in ["derivative(_, v, 0)", "substitute(_, v = 2)"] {
-            let input = form.replace('_', &input);
-            for (operation, operands, kind) in [
-                ("approx", &at_1[..], FaultKind::OutsideDomain),
-                ("simplify", &[], FaultKind::DivisionByZero),
-            ] {
-                let found = refused(&mut session, (operation, &input, operands));
-                assert_fault(&found, kind, &[(operation, 0)]);
-            }
-        }
-        // Outside a form the name stands for its text.
-        let found = refused(&mut session, ("approx", &input, at_1));
-        assert_fault(&found, FaultKind::DivisionByZero, &[("approx", 0)]);
-        // A value that leaves the part defined changes nothing.
-        let input = format!("derivative({}, v, 0)", input.replace('z', "n"));
-        let written = input.replace("1/n", "1/1");
-        let expected = fields_outside(("approx", &written, at_1));
-        assert_eq!(fields_in(&mut session, ("approx", &input, at_1)), expected);
-    }
-    for operation in ["simplify", "fexpr"] {
-        let input = "derivative(piecewise(defined(log(z)), 3, 4), v, 0)";
-        let found = refused(&mut session, (operation, input, &[]));
-        assert_fault(&found, FaultKind::OutsideDomain, &[(operation, 0)]);
+        bind(&mut session, name, "simplify", input);
     }
     for (operation, input, expected) in [
-        ("eval", "derivative(0*log(z), q, 0)", "0"),
-        ("eval", "derivative(log(z)^0, q, 0)", "1"),
+        // The variable captures no symbol of a value, which stays beside the call.
         (
-            "fexpr",
-            "derivative(piecewise(j > 0, 1/z, 1), v, 0)",
-            "function-value\t1\ttrue\t-",
-        ),
-        (
-            "fexpr",
-            "derivative(piecewise(j > 0, 1/z, v), v, 1)",
-            "function-value\tderivative(v, v, 1)\tdefined(derivative(v, v, 1))\t-",
-        ),
-        (
-            "fexpr",
-            "derivative(piecewise(false, k, 1), v, 0)",
-            "function-value\t1\ttrue\t-",
-        ),
-    ] {
-        assert_eq!(
-            fields_in(&mut session, (operation, input, &[])),
-            expected,
-            "{input}"
-        );
-        let written = input.replace('z', "0").replace("j ", "-1 ");
-        if written != input {
-            assert!(
-                execute(
-                    &request(&Session::new(), (operation, &written, &[])),
-                    &mut fresh()
-                )
-                .result()
-                .is_err()
-            );
-        }
-    }
-    // A value that `f-subs` gives a symbol leaves a `defined` false.
-    for input in [
-        "piecewise(defined(1/q), 1, 2)",
-        "piecewise(defined(log(q)), 1, 2)",
-    ] {
-        let found = fields_in(&mut session, ("f-subs", input, &[("binding", "q = 0")]));
-        assert_eq!(found, "function-value\t2\ttrue\t-", "{input}");
-    }
-    // The poles of a value count also where a branch of the value avoids them.
-    let hole = &[("binding", "x = 1")];
-    assert_eq!(
-        fields_in(&mut session, ("f-subs", "g", hole)),
-        "function-value\t0\ttrue\t-"
-    );
-    let found = refused(&mut session, ("f-subs", "derivative(g, v, 0)", hole));
-    assert_fault(&found, FaultKind::OutsideDomain, &[("f-subs", 0)]);
-}
-
-// Beside a form with a name, and inside it, the rest of the text means what it does
-// in the written text: a value that is a `derivative` in the symbol of that name
-// keeps its pole where it cancels, and a condition that has no value at a point
-// selects no branch there.
-#[test]
-fn a_form_leaves_what_is_beside_its_names_as_written() {
-    let empty = &mut Session::new();
-    let kind = |session: &mut Session, texts: RequestTexts| {
-        let request = request(session, texts);
-        let outcome = session.execute(&request, &mut fresh());
-        let result = outcome.result().as_ref().map_err(|error| error.kind());
-        result.map(|_| after_versions(&line(&outcome)))
-    };
-    let session = &mut Session::new();
-    let slope = "derivative(1/x, x, 1)";
-    bind(session, "d", "simplify", slope);
-    bind(session, "x", "simplify", "5");
-    let outside = Err(ErrorKind::Fault(FaultKind::OutsideDomain));
-    for input in [
-        "0*D + derivative(X, v, 0)",
-        "D^0 + derivative(X, v, 0)",
-        "D - D + derivative(X, v, 0)",
-        "derivative(0*D + X, v, 0)",
-    ] {
-        let named = input.replace('D', "d").replace('X', "x");
-        let written = input.replace('D', slope).replace('X', "5");
-        let above = [&named, &written].map(|text| format!("{text} > 0"));
-        for (operation, [named, written], operands) in [
-            ("simplify", [&named, &written], &[][..]),
-            ("at", [&named, &written], &[("point", "0")]),
-            ("at", [&named, &written], &[("point", "2")]),
-            ("ineq", above.each_ref(), &[]),
-        ] {
-            let found = kind(session, (operation, named, operands));
-            let expected = kind(empty, (operation, written, operands));
-            assert_eq!(found, expected, "{operation} {named}");
-            let is_hole = operands == [("point", "0")];
-            assert_eq!(found == outside, is_hole, "{operation} {named}");
-        }
-    }
-    let session = &mut Session::new();
-    bind(session, "u", "simplify", "x + y");
-    bind(session, "y", "simplify", "2");
-    bind(session, "k", "simplify", "2");
-    let part = "piecewise(defined(piecewise(1/(x - 1) != 0, 3, t)), 5, 6)";
-    let at_1 = &[
-        WIDE,
-        NO_FACTS,
-        ("binding", "x = 1"),
-        ("binding", "t = 5"),
-        ("binding", "y = 0"),
-    ];
-    for (named, written, expected) in [
-        (
-            "_ + derivative(u*y, v, 0)",
-            "_ + derivative((x + y)*2, v, 0)",
-            "[8, 8]",
-        ),
-        ("derivative(_*k, v, 0)", "derivative(_*2, v, 0)", "[12, 12]"),
-    ] {
-        let [named, written] = [named, written].map(|text| text.replace('_', part));
-        let found = kind(session, ("approx", &named, at_1));
-        assert_eq!(found, kind(empty, ("approx", &written, at_1)), "{named}");
-        assert!(found.is_ok_and(|line| line.contains(expected)), "{named}");
-    }
-    let input = "derivative(piecewise(1/(x - 1) != 0, 3, t)*k, w, 1)";
-    for point in ["x = 1", "x = 3"] {
-        let operands = &[("binding", point)];
-        let found = kind(session, ("f-subs", input, operands));
-        let written = input.replace('k', "2");
-        assert_eq!(
-            found,
-            kind(empty, ("f-subs", &written, operands)),
-            "{point}"
-        );
-        assert_eq!(found == outside, point == "x = 1", "{point}");
-    }
-    // A condition without a symbol can lack a value too.
-    for lost in [
-        "abs(substitute(1/v, v = k - 2)) < 0",
-        "1/(log(4) - k*log(2)) == 0",
-    ] {
-        let named = format!("derivative(piecewise({lost}, 3, t)*t, t, 1)");
-        let found = kind(session, ("fexpr", &named, &[]));
-        let written = named.replace('k', "2");
-        assert_eq!(found, kind(empty, ("fexpr", &written, &[])), "{named}");
-    }
-    // Without a name there the condition is simplified, as in the last release.
-    let input = "derivative(piecewise(1/(q*x) != 0, x, v), v, 1)";
-    let found = fields_in(session, ("f-subs", input, &[("binding", "q = 2")]));
-    assert!(found.contains("piecewise(x != 0, x, v)"), "{found}");
-}
-
-// A form adds no pole to what is beside it: neither the pole of a branch that the
-// point does not select, nor one that a cancelled `derivative` has in its variable
-// where a name has the same text.
-#[test]
-fn a_form_adds_no_pole_beside_its_names() {
-    let branch = "piecewise(x > 2, derivative(1/(x - 1), x, 1), 7)";
-    let slope = "derivative(1/(x - 1), x, 1)";
-    let empty = &mut Session::new();
-    for (value, x, input, point, expected) in [
-        (branch, "5", "E + derivative(X, v, 0)", "1", "[12, 12]"),
-        (
-            branch,
-            "5",
-            "piecewise(E > 6, 1, 2) + derivative(X, v, 0)",
-            "1",
-            "[6, 6]",
-        ),
-        (branch, "5", "piecewise(defined(G), 1, 2)", "1", "[1, 1]"),
-        (
-            slope,
-            "x - 1",
-            "piecewise(defined(0*E), 1, 2) + derivative(X, v, 0)",
-            "2",
-            "[2, 2]",
-        ),
-        (
-            "derivative(1/(x - y), x, 1)",
-            "5",
-            "piecewise(defined(0*E), 1, 2) + derivative(X, v, 0)",
-            "2",
-            "[6, 6]",
-        ),
-        (
-            "derivative(1/x, x, 1)",
-            "0",
-            "piecewise(defined(0*E), 1, 2) + derivative(X, v, 0)",
-            "2",
-            "[1, 1]",
-        ),
-    ] {
-        let session = &mut Session::new();
-        bind(session, "e", "simplify", value);
-        bind(session, "x", "simplify", x);
-        bind(session, "g", "fexpr", "e + derivative(x, v, 0)");
-        let x_is = format!("x = {point}");
-        let operands = &[
-            WIDE,
-            NO_FACTS,
-            ("binding", x_is.as_str()),
-            ("binding", "y = 5"),
-        ];
-        let named = input.replace('E', "e").replace('X', "x").replace('G', "g");
-        let found = fields_in(session, ("approx", &named, operands));
-        assert!(found.contains(expected), "{named}: {found}");
-        let whole = format!("({value} + derivative({x}, v, 0))");
-        let written = input
-            .replace('G', &whole)
-            .replace('E', &format!("({value})"));
-        let written = written.replace('X', &format!("({x})"));
-        assert_eq!(
-            found,
-            fields_in(empty, ("approx", &written, operands)),
-            "{named}"
-        );
-    }
-    // The same for a `substitute` that stays in a value.
-    let session = &mut Session::new();
-    bind(session, "e", "simplify", "substitute(1/x, x = x + 1)");
-    bind(session, "x", "simplify", "5");
-    let input = "e + derivative(x, v, 0)";
-    let found = fields_in(session, ("f-subs", input, &[("binding", "x = 0")]));
-    assert!(
-        found.starts_with("function-value\t5 + substitute("),
-        "{found}"
-    );
-    let session = &mut Session::new();
-    bind(session, "e", "simplify", slope);
-    bind(session, "x", "simplify", "x - 1");
-    for (operation, above, operands) in [
-        ("simplify", "", &[][..]),
-        ("ineq", " >= 0", &[]),
-        ("at", "", &[("point", "2")]),
-    ] {
-        let named = format!("0*e + derivative(x, v, 0){above}");
-        let written = format!("0*{slope} + derivative(x - 1, v, 0){above}");
-        let found = fields_in(session, (operation, &named, operands));
-        let expected = fields_in(empty, (operation, &written, operands));
-        assert_eq!(found, expected, "{operation}");
-    }
-}
-
-// What drops a call that a value keeps leaves its poles where the symbols that the call
-// binds have their values, also beside a name with the same text, and a stored result
-// has no symbol for the poles of a name that it still has. Where nothing is dropped,
-// the condition of a function value stays within the limits.
-#[test]
-fn a_call_that_a_value_keeps_binds_its_symbols() {
-    let at_zero: &[(&str, &str)] = &[("x", "0"), ("d", "derivative(1/(x - y), x, 1)"), ("x", "5")];
-    let stored: &[(&str, &str)] = &[
-        ("y", "1/(x - 1)"),
-        ("d", "derivative(x*y, x, 1)"),
-        ("y", "1/(x - 2)"),
-    ];
-    let moved: &[(&str, &str)] = &[("d", "piecewise(x > 2, substitute(1/x, x = x + 1), 7)")];
-    let under: &[(&str, &str)] = &[("d", "derivative(1/(x - 1), x_, 1)"), ("x", "x - 1")];
-    let kept = "substitute(derivative((x - y)^(-1), x, 1), x = 0)";
-    let long: &[(&str, &str)] = &[
-        ("d", kept),
-        ("c", "1 + x*derivative(x/(x - 1), x, 1)"),
-        ("k", "3"),
-    ];
-    let later = "piecewise(t > 5, derivative(y, v, 0), 7)";
-    let written = "substitute(derivative(x*y, x, 1), y = (-1 + x)^(-1))";
-    let x_and_t = &[("binding", "x = 2"), ("binding", "t = 0")];
-    for (names, operation, input, operands, expected) in [
-        (
-            at_zero,
-            "approx",
-            "piecewise(defined(0*d), 10, 20) + derivative(x, v, 0)",
-            &[("binding", "y = 5")][..],
-            "[15, 15]",
-        ),
-        (
-            at_zero,
-            "approx",
-            "piecewise(defined(derivative(d*x - 5*d, v, 0)), 10, 20)",
-            &[("binding", "y = 0")],
-            "OutsideDomain",
-        ),
-        (
-            at_zero,
             "simplify",
-            "0*derivative(d, v, 0) + derivative(x, v, 0)",
-            &[],
-            "5 + 0*y^(-1)",
-        ),
-        (stored, "simplify", "d", &[], written),
-        (
-            stored,
-            "approx",
-            &format!("piecewise(defined(0*d), 10, 20) + {later}"),
-            x_and_t,
-            "[17, 17]",
+            "derivative(m*x, x, 1)",
+            "substitute(derivative(m*x, x, 1), m = x)",
         ),
         (
-            stored,
             "simplify",
-            &format!("0*d + {later}"),
-            &[],
-            "piecewise(t > 5, (-2 + x)^(-1), 7) + 0*(-1 + x)^(-1)",
-        ),
-        (stored, "at", "0*d + 1", &[("point", "3")], "1"),
-        (stored, "at", "0*d + 1", &[("point", "1")], "OutsideDomain"),
-        (
-            moved,
-            "approx",
-            "piecewise(defined(derivative(d*t, v, 0)), 1, 2)",
-            &[("binding", "x = 0"), ("binding", "t = 1")],
-            "[1, 1]",
+            "substitute(b*x, x = 3)",
+            "substitute(substitute(b*x, x = 3), b = 1 + x)",
         ),
         (
-            under,
-            "approx",
-            "piecewise(defined(0*d), 10, 20) + derivative(x, v, 0)",
-            &[("binding", "x = 1")],
-            "[20, 20]",
+            "simplify",
+            "derivative(y*t, t, 1)",
+            "derivative(t*(-1 + x)^(-1), t, 1)",
         ),
         (
-            long,
-            "fexpr",
-            "piecewise(d > c, d, d) + derivative(k, v, 0)",
-            &[],
-            &format!("3 + {kept}"),
+            "simplify",
+            "derivative(derivative(k*t, t, 1), t, 0)",
+            "derivative(2*t, t, 1)",
+        ),
+        // A name that cancels leaves no pole of its value, wherever it is written.
+        ("simplify", "derivative(0*y, t, 1)", "derivative(0, t, 1)"),
+        ("simplify", "0*y + derivative(b, t, 0)", "1 + x"),
+        ("simplify", "y^0*derivative(b, t, 0)", "1 + x"),
+        ("fexpr", "derivative(0*y, t, 0)", "0\ttrue\t-"),
+        // One that a function of the text has does in a function expression.
+        ("fexpr", "derivative(0*log(b), t, 0)", "0\t1 + x != 0\t-"),
+        ("fexpr", "derivative(l, t, 0) + l", "2*log(x)\tx != 0\t-"),
+        // These have no name there: what a `substitute` replaces, a name on its right
+        // side, and the variable and the order of a `derivative`.
+        (
+            "simplify",
+            "0*y + substitute(k*t, k = 5)",
+            "KEPT + substitute(k*t, k = 5)",
+        ),
+        (
+            "simplify",
+            "0*y + substitute(t^2, t = b)",
+            "KEPT + substitute(t^2, t = 1 + x)",
+        ),
+        (
+            "simplify",
+            "0*y + derivative(t^2, t, k)",
+            "KEPT + derivative(t^2, t, 2)",
         ),
     ] {
-        let session = &mut Session::new();
-        for (name, value) in names {
-            bind(session, name, "simplify", value);
-        }
-        let mut operands = operands.to_vec();
-        if operation == "approx" {
-            operands.extend([WIDE, NO_FACTS]);
-        }
-        let request = request(session, (operation, input, &operands));
-        let found = run(session, &request);
-        assert!(found.contains(&format!("\t{expected}")), "{input}: {found}");
+        let line = fields_in(&mut session, (operation, input, &[]));
+        let expected = expected.replace("KEPT + ", "0*(-1 + x)^(-1) + ");
+        let parts = |text: &str| -> BTreeSet<String> {
+            let text = text.strip_prefix("function-value\t").unwrap_or(text);
+            text.split(" + ").map(String::from).collect()
+        };
+        assert_eq!(
+            parts(&line),
+            parts(&expected),
+            "{operation} {input}: {line}"
+        );
+    }
+    // An error of the text has its span, and one of the replacement has none.
+    let exponent = FaultKind::NonIntegerExponent;
+    let zero = FaultKind::DivisionByZero;
+    let outside = FaultKind::OutsideDomain;
+    for (operation, input, kind, span) in [
+        (
+            "simplify",
+            "derivative(x^k, x, 1)",
+            exponent,
+            Some((13, 14)),
+        ),
+        ("fexpr", "derivative(x^k, x, 1)", exponent, Some((13, 14))),
+        (
+            "simplify",
+            "derivative(k + 1/0, t, 0)",
+            zero,
+            Some((15, 18)),
+        ),
+        ("simplify", "derivative(k, t, 0) + 1/z", zero, None),
+        ("fexpr", "derivative(k, t, 0) + 1/z", outside, None),
+        ("fexpr", "derivative(k, t, 0) + 0*log(z)", outside, None),
+        (
+            "simplify",
+            "derivative(root(t^2 - 2, k), t, 0)",
+            outside,
+            Some((11, 27)),
+        ),
+    ] {
+        let found = refused(&mut session, (operation, input, &[]));
+        assert_eq!(found.kind(), ErrorKind::Fault(kind), "{input}: {found:?}");
+        let span = span.and_then(|(start, end)| Span::new(start, end));
+        assert_eq!(found.span(), span, "{operation} {input}");
+        assert_eq!(frames(&found), [(operation, 0)]);
     }
 }
 
-// Beside a form the poles of a `substitute` that a value has are those with what it
-// puts in the place of its symbols. An operand without a form has the value as written.
+// Every name of such an operand has to stand for an expression, wherever it is.
 #[test]
-fn a_form_takes_the_poles_of_a_value_with_its_substitute() {
-    let stored: &[(&str, &str)] = &[("y", "1/(x - 1)"), ("g", "derivative(x*y, x, 1)")];
-    let moved: &[(&str, &str)] = &[("d", "substitute(1/x, x = x + 1)"), ("k", "3")];
-    let other: &[(&str, &str)] = &[("s", "substitute(1/(t - 1), t = u + 3)")];
-    let fixed: &[(&str, &str)] = &[("d", "substitute(derivative(1/(x - 1), x, 1), x = 3)")];
-    let at_zero: &[(&str, &str)] = &[("p", "0"), ("d", "derivative(1/(p - x), p, 1)"), ("p", "5")];
-    let unselected: &[(&str, &str)] = &[
-        ("x", "5"),
-        ("d", "derivative(1/x, x, 1)"),
-        ("w", "piecewise(t > 0, 7, d)"),
-    ];
-    let t_is_1 = ("binding", "t = 1");
-    let s_kept = "substitute((-1 + t)^(-1), t = 3 + u)";
-    let d_kept = "substitute(derivative((-1 + x)^(-1), x, 1), x = 3)";
-    let relation = "relation\tcompleteness=complete; solutions=";
-    for (names, texts, expected) in [
-        (
-            stored,
-            ("ineq", "0*g + x > 0", &[][..]),
-            format!("{relation}union(Ioo(0, 1), Ioi(1)); domain=union(Iio(1), Ioi(1))"),
-        ),
-        (moved, ("simplify", "0*d", &[]), "0*x^(-1)".to_owned()),
-        (
-            moved,
-            ("simplify", "0*d + derivative(2*k, v, 0)", &[]),
-            "6 + 0*(1 + x)^(-1)".to_owned(),
-        ),
-        (
-            other,
-            ("f-subs", "derivative(s, v, 0)", &[t_is_1]),
-            format!("function-value\t{s_kept}\tand(2 + u != 0, defined({s_kept}))"),
-        ),
-        (
-            fixed,
-            ("fexpr", "derivative(d*x, v, 0)", &[]),
-            format!("function-value\tx*{d_kept}\tdefined({d_kept})"),
-        ),
-        (
-            at_zero,
-            ("ineq", "0*d + derivative(p*x, v, 0) > 0", &[]),
-            format!("{relation}Ioi(0); domain=union(Iio(0), Ioi(0))"),
-        ),
-        (
-            unselected,
-            ("approx", "derivative(w*t, v, 0)", &[WIDE, NO_FACTS, t_is_1]),
-            "real-ball\t[7, 7]".to_owned(),
-        ),
-    ] {
-        let session = &mut Session::new();
-        for (name, value) in names {
-            bind(session, name, "simplify", value);
-        }
-        let found = fields_in(session, texts);
-        assert!(found.starts_with(&expected), "{texts:?}: {found}");
-    }
-    let session = &mut Session::new();
-    bind(session, "s", "simplify", s_kept);
-    let input = "piecewise(defined(derivative(s, v, 0)), 10, 20)";
-    let operands = &[WIDE, NO_FACTS, t_is_1, ("binding", "u = 0")];
-    let request = request(session, ("approx", input, operands));
-    let found = run(session, &request);
-    assert!(found.contains("Undecided"), "{found}");
-}
-
-// The same where the call itself cancels, or the pole is a number: no symbol that a
-// `substitute` in a value binds is left, and no pole gets lost. A symbol of the text
-// with the name and more `_` stays apart.
-#[test]
-fn a_call_that_cancels_leaves_no_symbol_that_a_value_binds() {
-    let session = &mut Session::new();
-    let kept = "substitute((-1 + t)^(-1), t = 3)";
-    let other = "substitute((-1 + x)^(-1), x = 2)";
-    let ratio = "substitute(0*(-1 + y)^(-1), y = -1/2)";
-    for (name, value) in [
-        ("a", kept),
-        ("c", "substitute(1/(x - y), x = 2)"),
-        ("k", "3"),
-        ("l", "substitute(1/log(x), x = 0)"),
-        ("n", "substitute(substitute(1/(x*y), x = y + 1), y = x - 2)"),
-        ("p", "1/(x - 1)"),
-        ("q", "x"),
-        ("r", "substitute(x/(y - 1), y = 1/(x - 2))"),
-        ("z", "substitute(1/x, x = 0)"),
-    ] {
-        bind(session, name, "simplify", value);
-    }
-    let t_is_1 = ("binding", "t = 1");
-    let point = &[("binding", "x = 0"), ("binding", "y = 1")];
-    for (texts, expected) in [
-        (
-            ("fexpr", "0*a + derivative(k, v, 0)", &[][..]),
-            format!("function-value\t3\tdefined({kept})\t-"),
-        ),
-        (
-            ("fexpr", "0*derivative(a, v, 0)", &[]),
-            format!("function-value\t0\tdefined({kept})\t-"),
-        ),
-        (
-            ("f-subs", "0*derivative(a, v, 0)", &[t_is_1]),
-            format!("function-value\t0\tdefined({kept})\t-"),
-        ),
-        (
-            ("f-subs", "0*derivative(r, x, 0) + 0*c", point),
-            format!("function-value\t0\tand(defined({other}), defined({ratio}))\t-"),
-        ),
-        (
-            ("simplify", "0*n + derivative(k, v, 0)", &[]),
-            "3 + 0*(-2 + x)^(-1)*(-1 + x)^(-1)".to_owned(),
-        ),
-        (
-            ("simplify", "substitute(p*p__, p__ = 2)", &[]),
-            "substitute(p__*(-1 + x)^(-1), p__ = 2)".to_owned(),
-        ),
-        (
-            ("simplify", "derivative(k*q, q, 1)", &[]),
-            "substitute(derivative(k*q, q, 1), k = 3, q = x)".to_owned(),
-        ),
-    ] {
-        assert_eq!(fields_in(session, texts), expected, "{texts:?}");
-    }
-    for name in ["l", "z"] {
-        let input = format!("0*{name} + derivative(k, v, 0)");
-        for (operation, fault) in [
-            ("simplify", FaultKind::DivisionByZero),
-            ("fexpr", FaultKind::OutsideDomain),
+fn an_operand_with_a_name_in_a_call_takes_expressions_only() {
+    let mut session = with_values();
+    store_ball(&mut session, "ball", &["1", "2"]);
+    store(&mut session, "g", ("fexpr", "x + 0/(x - 1)", &[]));
+    let message = no_expression(&mut session);
+    for name in ["f", "g", "a", "r", "ball"] {
+        for input in [
+            "derivative(N, t, 0)",
+            "derivative(two*t, t, 1)*N",
+            "derivative(two, t, 0) + 0*N",
+            "substitute(two*t, t = N)",
+            "derivative(two, t, 0) + piecewise(true, 1, N)",
         ] {
-            let found = refused(session, (operation, &input, &[]));
-            assert_fault(&found, fault, &[(operation, 0)]);
+            let input = input.replace('N', name);
+            for (operation, operands) in [
+                ("simplify", &[][..]),
+                ("fexpr", &[]),
+                ("approx", &[WIDE, NO_FACTS, ("binding", "x = 2")]),
+            ] {
+                let found = refused(&mut session, (operation, &input, operands));
+                assert_fault(&found, FaultKind::Unsupported, &[(operation, 0)]);
+                assert_eq!(found.message(), message);
+            }
         }
+        // It is no name where a `substitute` replaces it.
+        let input = format!("substitute({name}*t, {name} = 3) + two");
+        let line = fields_in(&mut session, ("simplify", &input, &[]));
+        assert_eq!(line, format!("2 + substitute({name}*t, {name} = 3)"));
     }
-    let input = "piecewise(defined(0*derivative(a, v, 0)), 10, 20)";
-    let request = request(session, ("approx", input, &[WIDE, NO_FACTS, t_is_1]));
-    let found = run(session, &request);
-    assert!(found.contains("Undecided"), "{found}");
 }
 
-// The limits that the session contract states: a pole that a call or a `piecewise`
-// takes from its place, or that gets lost. The first two are the same in the text
-// written out.
+// The limits that the session contract states: a pole that a `piecewise` or a
+// `substitute` takes from its place, or that gets lost, as in the text written out.
 #[test]
 fn a_pole_can_still_be_in_the_wrong_place() {
     let branch = "piecewise(x > 2, 1/(x - 1), 7)";
@@ -2914,249 +2244,24 @@ fn a_pole_can_still_be_in_the_wrong_place() {
         }
     }
     let session = &mut Session::new();
-    bind(session, "a", "simplify", "x - 5");
-    let input = "0*substitute(1/a, a = 3) + derivative(a, v, 0)";
-    let found = value(session, "simplify", input);
-    assert_eq!(found, "-5 + x + 0*(-5 + x)^(-1)");
-    let input = input.replace("1/a, a", "1/b, b");
-    let found = value(session, "simplify", &input);
-    assert_eq!(found, "-5 + x + 0*b^(-1)");
     let kept = "substitute(1/(x - 1), x = 3)";
     bind(session, "g", "fexpr", kept);
-    bind(session, "h", "simplify", kept);
-    for (operand, expected) in [
-        ("g", "[20, 20]"),
-        (kept, "[20, 20]"),
-        ("derivative(h, v, 0)", "Undecided"),
-    ] {
+    for operand in ["g", kept] {
         let input = format!("piecewise(defined(0*piecewise(defined({operand}), 1, 2)), 10, 20)");
-        let operands = &[WIDE, NO_FACTS, ("binding", "x = 1")];
-        let request = request(session, ("approx", &input, operands));
-        let found = run(session, &request);
-        assert!(found.contains(expected), "{input}: {found}");
+        let found = approximation(session, &input, &[("binding", "x = 1")]);
+        assert!(found.contains("[20, 20]"), "{input}: {found}");
     }
 }
 
-// The conditions of a call can be false where it has a value, so a `defined` around
-// the call does not say that it has none: the whole fails there. It is false where
-// the operand has no value without them.
+// The condition of a stored value that is an operand of a call is not looked up
+// again: its symbols stay, also where the session binds their names.
 #[test]
-fn a_defined_around_a_call_fails_where_only_a_condition_is_false() {
-    let session = &mut Session::new();
-    store(session, "g", ("fexpr", "x + 0/x", &[]));
-    bind(session, "k", "simplify", "3");
-    bind(session, "p", "simplify", "1/(x - 1)");
-    bind(session, "w", "simplify", "piecewise(x > 2, 1/(x - 1), 7)");
-    bind(
-        session,
-        "u",
-        "simplify",
-        "piecewise(defined(1/(x - 1)), 1/(x - 1), 1)",
-    );
-    store(session, "s", ("fexpr", "x + 0/(x - 1)", &[]));
-    let three = "piecewise(defined(piecewise(defined(derivative(p - p, v, 0)), p, 1)), p, 1)";
-    let whole = "piecewise(defined(derivative(w, v, 0)), 1, 2)";
-    store(session, "q", ("fexpr", whole, &[]));
-    for (operand, point, expected) in [
-        ("derivative(w, v, 0)", "x = 1", "OutsideDomain"),
-        ("derivative(w, v, 0)", "x = 0", "[1, 1]"),
-        ("derivative(p, v, 0)", "x = 1", "OutsideDomain"),
-        ("p*derivative(k, v, 0)", "x = 1", "[2, 2]"),
-        ("derivative(p - p, v, 0)", "x = 1", "OutsideDomain"),
-        ("derivative(p, v, 0)", "x = 3", "[1, 1]"),
-        (
-            "piecewise(x > 1, derivative(w, v, 0), 3)",
-            "x = 1",
-            "[1, 1]",
-        ),
-        (whole, "x = 1", "OutsideDomain"),
-        (whole, "x = 3", "[1, 1]"),
-        // The condition stored with `q` leaves that point out.
-        ("q", "x = 1", "[2, 2]"),
-        ("q", "x = 3", "[1, 1]"),
-        // The text has a value at 1: a `defined` in it is false there, or that of `u`.
-        ("derivative(u, v, 0)", "x = 1", "OutsideDomain"),
-        (
-            "derivative(piecewise(defined(s), p, 1), v, 0)",
-            "x = 1",
-            "OutsideDomain",
-        ),
-        (
-            "derivative(piecewise(defined(0*p), p, 1), v, 0)",
-            "x = 1",
-            "OutsideDomain",
-        ),
-        (
-            "piecewise(defined(derivative(p - p, v, 0)), p, 1)",
-            "x = 1",
-            "OutsideDomain",
-        ),
-        (
-            "piecewise(defined(derivative(s, v, 0)), p, 1)",
-            "x = 1",
-            "OutsideDomain",
-        ),
-        (
-            "substitute(v, v = piecewise(defined(derivative(p - p, v, 0)), p, 1))",
-            "x = 1",
-            "OutsideDomain",
-        ),
-        (
-            "piecewise(x > 1, 1, piecewise(defined(derivative(p - p, v, 0)), p, 1))",
-            "x = 1",
-            "OutsideDomain",
-        ),
-        // An order has to be a number, so a `defined` in it is an error at any point.
-        (
-            "derivative(k, v, piecewise(defined(derivative(p - p, v, 0)), 0, 1))",
-            "x = 3",
-            "OutsideDomain",
-        ),
-        (three, "x = 1", "OutsideDomain"),
-        (three, "x = 3", "[1, 1]"),
-        (
-            "piecewise(defined(derivative(p - p, v, 0)), p, 1)",
-            "x = 3",
-            "[1, 1]",
-        ),
-        // Without a call the inner one is false, and no error.
-        ("piecewise(defined(s), p, 1)", "x = 1", "[1, 1]"),
-        ("g", "x = 0", "[2, 2]"),
-        ("g*derivative(k, v, 0)", "x = 0", "OutsideDomain"),
-        ("g/x*derivative(k, v, 0)", "x = 0", "OutsideDomain"),
-    ] {
-        let input = format!("piecewise(defined({operand}), 1, 2)");
-        let operands = &[WIDE, NO_FACTS, ("binding", point)];
-        let request = request(session, ("approx", &input, operands));
-        let found = run(session, &request);
-        assert!(found.contains(expected), "{operand} at {point}: {found}");
-    }
-    let input = format!("piecewise(x > 1, {whole}, 3)");
-    let found = approximation(session, &input, &[("binding", "x = 1")]);
-    assert!(found.contains("[3, 3]"), "{found}");
-}
-
-// Two errors in a branch that the point does not select: a pole that is 0 everywhere,
-// and one whose divisor is 0 at the point.
-#[test]
-fn a_pole_of_a_call_can_fail_in_a_branch_that_is_not_selected() {
-    let session = &mut Session::new();
-    for (name, value) in [
-        ("b", "piecewise(x > 2, substitute(1/x, x = 0), 7)"),
-        ("c", "derivative(1/(x - 1/(x - 1)), t, 1)"),
-        ("k", "3"),
-    ] {
-        bind(session, name, "simplify", value);
-    }
-    let one = &[("binding", "x = 1")];
-    let written = "0*piecewise(x > 2, substitute(1/x, x = 0), 7) + derivative(3, v, 0)";
-    let found = approximation(session, written, one);
-    assert!(found.contains("[3, 3]"), "{found}");
-    let operands = &[WIDE, NO_FACTS, one[0]];
-    let input = "0*b + derivative(k, v, 0)";
-    let found = refused(session, ("approx", input, operands));
-    assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
-    let point = &[("binding", "t = 1"), one[0]];
-    for input in [
-        "piecewise(t > 1, 0*derivative(c, v, 0), 3)",
-        "piecewise(t > 1, 0/(x - 1/(x - 1)), 3)",
-    ] {
-        let found = refused(session, ("f-subs", input, point));
-        assert_fault(&found, FaultKind::OutsideDomain, &[("f-subs", 0)]);
-    }
-}
-
-// In a function expression the condition of a name in the first operand of a form
-// is one of the whole call, wherever the name is written there. So a point at which
-// the written text has a value can be an error. That is on purpose and on the safe
-// side: a form inside another one does not say from which branch a condition came.
-// The other operands keep a value where its name is, as the written text does.
-#[test]
-fn a_form_has_the_conditions_of_its_names_as_a_whole() {
-    let mut session = Session::new();
-    let hole = "(x + 0/(x + 1))";
-    store(&mut session, "k", ("fexpr", hole, &[]));
-    store(
-        &mut session,
-        "h",
-        ("rat-diff", "((x^2 - 1)/(x + 1))^2/2", &[]),
-    );
-    bind(&mut session, "p", "simplify", hole);
-    bind(&mut session, "l", "simplify", "log(x)");
-    bind(&mut session, "j", "simplify", "-1");
-    for (operand, name, text, point, value) in [
-        ("piecewise(x > 0, U, 1)", "k", hole, "x = -1", "[1, 1]"),
-        ("piecewise(defined(U), 1, 2)", "k", hole, "x = -1", "[2, 2]"),
-        ("piecewise(x > 0, U, 1)", "h", hole, "x = -1", "[1, 1]"),
-        ("piecewise(x > 0, U, 1)", "l", "log(x)", "x = 0", "[1, 1]"),
-    ] {
-        let point = &[("binding", point)];
-        let form = |text: &str| format!("derivative({}, y, 0)", operand.replace('U', text));
-        for input in [operand.replace('U', name), form(text)] {
-            let found = approximation(&mut session, &input, point);
-            assert!(found.contains(value), "{input}: {found}");
-        }
-        let operands = [&[WIDE, NO_FACTS], &point[..]].concat();
-        let found = refused(&mut session, ("approx", &form(name), &operands));
-        assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
-    }
-    let term = "derivative(piecewise(x > 0, x*y, y), y, 1)";
-    let both = format!("and(1 + x != 0, defined({term}))");
-    for (operation, input, scope, line) in [
-        (
-            "fexpr",
-            "derivative(piecewise(x > 0, k*y, y), y, 1)",
-            &[][..],
-            [term, &both, "-"],
-        ),
-        (
-            "fexpr",
-            "derivative(piecewise(j > 0, k, 1), y, 0)",
-            &[],
-            ["1", "1 + x != 0", "-"],
-        ),
-        (
-            "f-refine",
-            "derivative(piecewise(x > 0, h, 1), y, 0)",
-            &[("scope", "x: negative")],
-            ["1", "1 + x != 0", "x: negative"],
-        ),
-    ] {
-        let found = fields_in(&mut session, (operation, input, scope));
-        assert_eq!(found, format!("function-value\t{}", line.join("\t")));
-    }
-
-    for operand in [
-        "piecewise(x > 0, U, 1)",
-        "piecewise(defined(U), 1, 2)",
-        "piecewise(x > 0, U*y, y)",
-        "piecewise(j > 0, U, 1)",
-    ] {
-        for order in ["0", "1", "2"] {
-            let input = format!("derivative({operand}, y, {order})");
-            for (name, text) in [("p", hole), ("l", "log(x)")] {
-                let named = fields_in(&mut session, ("simplify", &input.replace('U', name), &[]));
-                let written = input.replace('U', text).replace("j >", "-1 >");
-                assert_eq!(
-                    named,
-                    fields_outside(("simplify", &written, &[])),
-                    "{input}"
-                );
-            }
-        }
-    }
-}
-
-// The conditions of the operands of a form that stand outside its first operand
-// are not in reach of its replacements: a symbol of a value in them is not looked
-// up, also where the session binds its name.
-#[test]
-fn a_form_leaves_the_conditions_of_its_other_operands() {
+fn a_call_leaves_the_conditions_of_its_operands() {
     let mut session = Session::new();
     // 2, where `k` is not 0.
     store(&mut session, "order", ("fexpr", "2 + 0*log(k)", &[]));
     bind(&mut session, "k", "simplify", "x - 7");
-    for input in ["derivative(k*x^2, x, order)", "substitute(k*y, y = order)"] {
+    for input in ["derivative(t*x^2, x, order)", "substitute(t*y, y = order)"] {
         let line = fields_in(&mut session, ("fexpr", input, &[]));
         let condition = line.split('\t').nth(2).unwrap();
         assert!(condition.contains("k != 0"), "{input}: {line}");
@@ -3225,24 +2330,13 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
     assert_eq!(term(&is("defined(piecewise(true, log(y), k))")), alone);
     let after = term(&format!("k*y*0 + {}", is("defined(log(y))")));
     assert_eq!(after, alone);
-    // A form with names in its first operand brings a condition to the whole, and none
-    // to the `defined`.
-    let form = is("defined(derivative(0*f, x, 1))");
-    let form = fields_in(&mut session, ("fexpr", &form, &[]));
-    let has = |field: &str| field.contains("-1 + x != 0");
-    let fields: Vec<bool> = form.split('\t').map(has).collect();
-    assert_eq!(fields, [false, false, true, false], "{form}");
-
     // A stored function value is the only operand whose condition counts beside its
-    // term: a function that is written there or in the term of a name, and a form,
-    // have theirs in the term that `defined` looks at.
-    let cancels = "piecewise(x > 2, 0, 0)*piecewise(x > 2, 1, log(x))";
+    // term: a function that is written there or in the term of a name, and a call of
+    // `derivative` or `substitute`, have theirs in the term that `defined` looks at.
     for (name, texts) in [
         ("one", ("fexpr", "1", &[][..])),
         ("o", ("fexpr", "0*log(y)", &[])),
         ("n", ("fexpr", "0*log(t)", &[])),
-        ("l", ("simplify", "log(x)", &[])),
-        ("whole", ("simplify", cancels, &[])),
         ("c", ("fexpr", "x + 0/(x + 1)", &[])),
         ("s", ("fexpr", "log(x + 1)", &[])),
     ] {
@@ -3276,28 +2370,10 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
             false,
         ),
         (
-            "0*log(x) + derivative(two, t, 0)",
-            "0*log(x) + derivative(2, t, 0)",
-            &["x = 0"],
+            "0*log(x) + two*derivative(t, t, 0)",
+            "0*log(x) + 2*derivative(t, t, 0)",
+            &["x = 0", "t = 1"],
             true,
-        ),
-        (
-            "0*log(x) + derivative(o*t, t, 0)",
-            "0*log(x) + derivative(0*log(y)*t, t, 0)",
-            &["x = 0", "y = 1", "t = 1"],
-            true,
-        ),
-        (
-            "0*log(x) + derivative(o*t, t, 0)",
-            "0*log(x) + derivative(0*log(y)*t, t, 0)",
-            &["x = 0", "y = 0", "t = 1"],
-            false,
-        ),
-        (
-            "0*log(x) + substitute(o, t = 0*log(x))",
-            "0*log(x) + substitute(0*log(y), t = 0*log(x))",
-            &["x = 0", "y = 0"],
-            false,
         ),
         (
             "0*log(x) + substitute(t, t = o)",
@@ -3369,15 +2445,9 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
             true,
         ),
         (
-            "0*piecewise(log(x) > 0, 1, 2) + derivative(two, t, 0)",
-            "0*piecewise(log(x) > 0, 1, 2) + 2",
-            &["x = 0"],
-            true,
-        ),
-        (
-            "derivative(0*piecewise(log(x) > 0, 1, 2) + one, t, 0)",
-            "derivative(0*piecewise(log(x) > 0, 1, 2) + 1, t, 0)",
-            &["x = 0"],
+            "0*piecewise(log(x) > 0, 1, 2) + two*derivative(t, t, 0)",
+            "0*piecewise(log(x) > 0, 1, 2) + 2*t",
+            &["x = 0", "t = 1"],
             true,
         ),
         (
@@ -3386,53 +2456,21 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
             &["x = 0", "y = 1"],
             false,
         ),
-        // The value of a name may cancel a function that is written there.
-        (
-            "derivative(zero*log(x), t, 0)",
-            "derivative(0*log(x), t, 0)",
-            &["x = 0"],
-            true,
-        ),
-        // A form has the condition of every value, so it has no value here.
-        (
-            "derivative(0*l, t, 0)",
-            "derivative(0*log(x), t, 0)",
-            &["x = 0"],
-            false,
-        ),
-        (
-            &format!("derivative({}, t, 0)", cancels.replace("(x)", "(m)")),
-            &format!("derivative({cancels}, t, 0)"),
-            &["x = 0"],
-            true,
-        ),
-        (
-            "derivative(whole, t, 0)",
-            &format!("derivative({cancels}, t, 0)"),
-            &["x = 0"],
-            false,
-        ),
     ] {
         let found = result(&mut session, &is(&format!("defined({named})")), points);
         let expected = result(empty, &is(&format!("defined({written})")), points);
         if is_same {
             assert_eq!(found, expected, "{named} at {points:?}");
         } else {
-            // Where a form brings the condition, the whole has no value.
-            let forms = [
-                "derivative(o*t",
-                "derivative(0*l,",
-                "derivative(whole,",
-                "substitute(o,",
-            ];
-            let has_form = forms.iter().any(|form| named.contains(form));
-            let value = if has_form { "OutsideDomain" } else { "[2, 2]" };
-            assert!(found.contains(value), "{named} at {points:?}: {found}");
+            assert!(found.contains("[2, 2]"), "{named} at {points:?}: {found}");
             assert_ne!(found, expected, "{named} at {points:?}");
         }
     }
     for (named, written) in [
-        ("0*log(x) + derivative(two, t, 1)", "derivative(2, t, 1)"),
+        (
+            "0*log(x) + two*derivative(t, t, 1)",
+            "2*derivative(t, t, 1)",
+        ),
         (
             "one + derivative(log(x)*t, t, 1)",
             "1 + derivative(log(x)*t, t, 1)",
@@ -3469,22 +2507,106 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
     assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
     // A condition is not lost where the name is written a second time, in a branch.
     for name in ["c", "s"] {
+        let input = "piecewise(defined(U + piecewise(x > 0, U, 1)), 1, 2)";
+        let found = result(&mut session, &input.replace('U', name), &["x = -1"]);
+        assert!(found.contains("[2, 2]"), "{name}: {found}");
+    }
+}
+
+// The condition of a branch that the point does not select says nothing about a
+// `defined` around the `piecewise`, also where it has no value itself: neither that of
+// a name in the branch, nor that of a value that was stored with both branches.
+#[test]
+fn a_defined_asks_only_the_condition_of_the_branch_that_is_taken() {
+    let mut session = Session::new();
+    for (name, texts) in [
+        ("q", ("fexpr", "log(1/(x - 1))", &[][..])),
+        ("r", ("fexpr", "log(x - 5)", &[])),
+        ("s", ("fexpr", "piecewise(x > 3, q, r)", &[])),
+        (
+            "u",
+            ("fexpr", "piecewise(x > 3, q, piecewise(x < 0, q, r))", &[]),
+        ),
+        ("g", ("fexpr", "x + 0/(x - 1)", &[])),
+        ("w", ("fexpr", "substitute(1/(v - 1), v = 1)", &[])),
+        ("p", ("simplify", "1/(1 - y)", &[])),
+    ] {
+        store(&mut session, name, texts);
+    }
+    for (operand, point, expected) in [
+        ("piecewise(x > 3, q, r)", "1", "[1, 1]"),
+        ("piecewise(not(x > 3), r, q)", "1", "[1, 1]"),
+        ("piecewise(x > 3, r, q)", "1", "[2, 2]"),
+        ("piecewise(x > 3, r, q)", "5", "[2, 2]"),
+        ("piecewise(x > 3, r, q)", "2", "[1, 1]"),
+        ("piecewise(x > 3, q, piecewise(x < 0, q, r))", "1", "[1, 1]"),
+        ("piecewise(x > 3, q, piecewise(x > 0, q, r))", "1", "[2, 2]"),
+        ("piecewise(or(x > 3, x < 0), q, r) + r", "1", "[1, 1]"),
+        ("piecewise(and(x > 0, x < 3), q, r)", "1", "[2, 2]"),
+        ("piecewise(and(x > 3, x < 5), q, r)", "1", "[1, 1]"),
+        ("s", "1", "[1, 1]"),
+        ("s", "3", "[1, 1]"),
+        ("s", "5", "[1, 1]"),
+        ("s + s^2", "1", "[1, 1]"),
+        ("s + g", "1", "[2, 2]"),
+        ("u", "1", "[1, 1]"),
+        ("piecewise(defined(s), r, q)", "1", "[1, 1]"),
+        ("piecewise(defined(s), q, r)", "1", "[2, 2]"),
+        // A product with 0 needs all its poles, as in the text written out.
+        ("0*piecewise(x > 3, q, r) + r", "1", "[2, 2]"),
+        // The condition of the `piecewise` still needs a value.
+        ("piecewise(1/(x - 1) > 0, q, r)", "1", "[2, 2]"),
+        ("piecewise(q > 0, g, r)", "1", "[2, 2]"),
+    ] {
+        let input = format!("piecewise(defined({operand}), 1, 2)");
+        let point = format!("x = {point}");
+        let found = approximation(&mut session, &input, &[("binding", &point)]);
+        assert!(found.contains(expected), "{operand} at {point}: {found}");
+    }
+    // `approx` leaves a `substitute` undecided, as in the text written out.
+    let input = "piecewise(defined(piecewise(defined(w), piecewise(p > 1, y, w), x)), 1, 2)";
+    let at_1 = [("binding", "x = 1"), ("binding", "y = 1")];
+    let operands = [&[WIDE, NO_FACTS], &at_1[..]].concat();
+    let request = request(&session, ("approx", input, &operands));
+    let found = run(&mut session, &request);
+    assert!(found.ends_with("\tUndecided"), "{found}");
+    // `f-subs` agrees with `approx`.
+    for operand in ["s", "piecewise(x > 3, q, r)"] {
+        let input = format!("piecewise(defined({operand}), 1, 2)");
+        let line = fields_in(&mut session, ("f-subs", &input, &at_1[..1]));
+        let expected = "function-value\tpiecewise(and(defined(0), defined(log(-4))), 1, 2)\t";
+        assert!(line.starts_with(expected), "{operand}: {line}");
+    }
+}
+
+// `defined` around a name is one condition, as around the text: `approx` takes the
+// parts of an `or` in the order of the terms and stops at one without a value, and an
+// `and` would come after the `not` here.
+#[test]
+fn an_or_comes_to_a_defined_around_a_name_as_around_the_text() {
+    let mut session = Session::new();
+    for (name, text) in [
+        ("g", "x + 0/(x - 1)"),
+        ("s", "piecewise(x > 2, 1/(x - 1), 7)"),
+    ] {
+        store(&mut session, name, ("fexpr", text, &[]));
+    }
+    for (condition, point, expected) in [
+        ("or(defined(g), not(1/(x - 3) > 1))", "3", "[1, 1]"),
+        ("or(defined(g + s), not(1/(x - 3) > 1))", "3", "[1, 1]"),
+        ("or(defined(s), not(1/(x - 1) > 1))", "1", "[1, 1]"),
+        ("and(defined(g), not(1/(x - 1) > 1))", "1", "[2, 2]"),
+    ] {
+        let point = format!("x = {point}");
         for (input, expected) in [
+            (format!("piecewise({condition}, 1, 2)"), expected),
             (
-                "derivative(U + piecewise(x > 0, U, 1), y, 0)",
-                "Fault(OutsideDomain)",
-            ),
-            (
-                "derivative(0*U + piecewise(x > 0, U, 1), y, 0)",
-                "Fault(OutsideDomain)",
-            ),
-            (
-                "piecewise(defined(U + piecewise(x > 0, U, 1)), 1, 2)",
-                "[2, 2]",
+                format!("piecewise(defined(piecewise({condition}, x, 2)), 1, 2)"),
+                "[1, 1]",
             ),
         ] {
-            let found = result(&mut session, &input.replace('U', name), &["x = -1"]);
-            assert!(found.contains(expected), "{input} of {name}: {found}");
+            let found = approximation(&mut session, &input, &[("binding", &point)]);
+            assert!(found.contains(expected), "{input} at {point}: {found}");
         }
     }
 }
@@ -3506,7 +2628,10 @@ const WIDE: (&str, &str) = (
 /// and without facts.
 fn approximation(session: &mut Session, input: &str, operands: &[(&str, &str)]) -> String {
     let operands = [&[WIDE, NO_FACTS], operands].concat();
-    fields_in(session, ("approx", input, &operands))
+    let request = request(session, ("approx", input, &operands));
+    // One logarithm of a number takes nearly all the work of the default.
+    let c = &mut context(Limits::new().with_max_work(100_000_000));
+    after_versions(&line(&session.execute(&request, c)))
 }
 
 // The precision of `approx` can be the name of a stored one, which is the whole
@@ -3544,6 +2669,33 @@ fn a_stored_precision_is_the_whole_operand() {
         let found = error(approx(&mut session, name).0);
         assert_fault(&found, kind, &[("approx", 1)]);
         assert_eq!(found.message(), message);
+    }
+    // The value was made under a larger limit, and the text fails at the same operand.
+    let guards = &[
+        ("rounding", "nearest"),
+        ("abs_tolerance", "1/1024"),
+        ("rel_tolerance", "1/1024"),
+        ("initial_guard_bits", "0"),
+        ("max_guard_bits", "40"),
+    ];
+    store(&mut session, "Q", ("precision", "30", guards));
+    let display =
+        "bits: 30; rounding: nearest; abs: 1/1024; rel: 1/1024; guards: 0..40; iterations: 4096";
+    for (bits, is_enough) in [(69, false), (70, true)] {
+        let limits = Limits::new().with_max_integer_bits(bits);
+        let [named, written] = ["Q", display].map(|precision| {
+            let operands = [("precision", precision), NO_FACTS];
+            let request = request(&session, ("approx", "1", &operands));
+            session.execute(&request, &mut context(limits))
+        });
+        if is_enough {
+            assert_eq!(line(&named), line(&written));
+        } else {
+            let [named, written] = [named, written].map(error);
+            assert_eq!(exceeded(&named), exceeded(&written));
+            assert_eq!((named.span(), frames(&named)), (None, vec![("approx", 1)]));
+            assert_eq!(frames(&written), frames(&named));
+        }
     }
     for text in ["(P)", "P + 1", "pi"] {
         let found = error(approx(&mut session, text).0);

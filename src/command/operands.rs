@@ -22,31 +22,30 @@
 //! [`Table`], which carries the bindings, read an expression or a condition into
 //! its syntax tree, give each name in it that the session binds its stored value,
 //! all at the same time, and only then build the operand. The module `terms` says
-//! what a value of each kind is in an expression. [`read_scope`] and the module
-//! `stored` take a whole text that is one name as the name of a stored value; no
-//! binding enters what the others read. Outside a session they do and charge what
-//! the parser does and charges. The table also gives the assumptions of the
-//! session, which [`with_session_scope`] merges with a scope once the operands are
-//! read. What else a session brings to an operand, such as its user functions,
-//! belongs here and in the table.
+//! what a value of each kind is in an expression. An operand with such a name in
+//! the first operand of a `derivative` or a `substitute` is built with its names
+//! as symbols, which [`replace_bound`] then replaces by the stored terms.
+//! [`read_scope`] and the module `stored` take a whole text that is one name as
+//! the name of a stored value; no binding enters what the others read. Outside a
+//! session they do and charge what the parser does and charges. The table also
+//! gives the assumptions of the session, which [`with_session_scope`] merges with
+//! a scope once the operands are read. What else a session brings to an operand,
+//! such as its user functions, belongs here and in the table.
 
 pub(super) mod stored;
 mod terms;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 
 use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Context, StorageCost};
-use crate::functions::{
-    FunctionValue, NamedValue, Names, build_from_syntax, pairs_in, pole_bases, substitute_operand,
-};
+use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax, substitute_operand};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
 use crate::real_sets::RealSet;
 use crate::session::Bindings;
-use crate::syntax::tree::{SyntaxNode, SyntaxShape, text_at};
+use crate::syntax::tree::{SyntaxShape, text_at};
 use crate::syntax::{self, SyntaxTerms, SyntaxTree};
 use crate::term::Term;
 use crate::value::Value;
@@ -408,7 +407,11 @@ fn read_named(
         return parse(text, context);
     };
     let tree = read(text, context)?;
-    let mut names = Names::find(bindings, text, &tree, takes, context)?;
+    let root = tree.nodes.len().saturating_sub(1);
+    let Some(names) = Names::find(bindings, text, &tree, takes, context)? else {
+        let term = SyntaxTerms::new(tree).term(text, root, context)?;
+        return replace_bound(bindings, term, context);
+    };
     let mark = context.mark();
     let result = names.build(text, tree, context);
     context.restore(mark);
@@ -423,50 +426,63 @@ impl<'a> Names<'a> {
     /// Charges for each distinct name, from the left to the right, its bytes and
     /// one unit, bound or not, and what the term of its value costs. Only a
     /// request failure is an error.
+    ///
+    /// When one of the names is in the first operand of a `derivative` or a
+    /// `substitute`, this charges nothing and returns `None`, or
+    /// `Fault(Unsupported)`, without a span, when a value is no term.
     fn find(
         bindings: &'a Bindings,
         text: &str,
         tree: &SyntaxTree,
         takes: Takes<'_>,
         context: &mut Context,
-    ) -> Result<Self> {
-        // The first operands around a node, from the outermost: where the form
-        // starts, its node and the names that it hides, `None` for every name. A
-        // node comes after those below it, so backwards a form comes first.
-        let mut around: Vec<(usize, usize, Option<BTreeSet<&str>>)> = Vec::new();
+    ) -> Result<Option<Self>> {
+        // The first operands around a node, from the outermost: where the call starts
+        // and the names that it hides, `None` for every name. A node comes after those
+        // below it, so backwards a call comes first.
+        let mut around: Vec<(usize, Option<BTreeSet<&str>>)> = Vec::new();
         let mut ahead = Vec::new();
         let mut found = Vec::new();
+        let mut in_call = false;
         for (index, node) in tree.nodes.iter().enumerate().rev() {
             let start = node.range.start;
-            while around.pop_if(|(form, ..)| start < *form).is_some() {}
-            if let Some((_, form)) = ahead.pop_if(|(operand, _)| *operand == index) {
-                around.push(form);
+            while around.pop_if(|(call, _)| start < *call).is_some() {}
+            if let Some((_, call)) = ahead.pop_if(|(operand, _)| *operand == index) {
+                around.push(call);
             }
             match &node.shape {
                 SyntaxShape::Derivative { expr, .. } => {
-                    ahead.push((*expr, (start, index, Some(BTreeSet::new()))));
+                    ahead.push((*expr, (start, Some(BTreeSet::new()))));
                 }
                 SyntaxShape::Substitute { target, bindings } => {
                     let hides = bindings.iter().map(|left| text_at(text, left.name));
-                    ahead.push((*target, (start, index, Some(hides.collect::<Result<_>>()?))));
+                    ahead.push((*target, (start, Some(hides.collect::<Result<_>>()?))));
                 }
                 SyntaxShape::RealRoot { polynomial, .. }
                 | SyntaxShape::ComplexRoot { polynomial, .. } => {
-                    ahead.push((*polynomial, (start, index, None)));
+                    ahead.push((*polynomial, (start, None)));
                 }
                 SyntaxShape::Symbol => {
                     let name = text_at(text, node.range)?;
-                    let mut hides = around.iter().map(|(.., hides)| hides.as_ref());
+                    let mut hides = around.iter().map(|(_, hides)| hides.as_ref());
                     if hides.all(|hides| hides.is_some_and(|hides| !hides.contains(name))) {
-                        found.push((index, node.range, name, around.first().map(|form| form.1)));
+                        in_call |= !around.is_empty() && bindings.get(name).is_some();
+                        found.push((index, node.range, name));
                     }
                 }
                 _ => {}
             }
         }
+        if in_call {
+            let mut values = found.iter().filter_map(|(.., name)| bindings.get(name));
+            if values.any(|value| value.as_term().is_none()) {
+                return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
+            }
+            return Ok(None);
+        }
         let mut names = Self::default();
         let mut known = BTreeMap::new();
-        for (index, range, name, form) in found.into_iter().rev() {
+        for (index, range, name) in found.into_iter().rev() {
             if !known.contains_key(name) {
                 // `usize` is 64 bits wide on every target of the library.
                 context.charge((name.len() as u64).saturating_add(1))?;
@@ -477,120 +493,25 @@ impl<'a> Names<'a> {
                     names.values.push((String::from(name), value));
                 }
             }
-            let Some(&Some(position)) = known.get(name) else {
-                continue;
-            };
-            names.ranges.push(range);
-            match form {
-                Some(form) if names.values[position].1.is_ok() => {
-                    names.forms.entry(form).or_default().push((index, position));
-                }
-                _ => {
-                    names.nodes.insert(index, position);
-                }
+            if let Some(&Some(position)) = known.get(name) {
+                names.ranges.push(range);
+                names.nodes.insert(index, position);
             }
         }
-        Ok(names)
+        Ok(Some(names))
     }
 
-    /// Gives each name in a form another symbol in the values that have it, so that
-    /// a value has no symbol which a value still replaces. A name, or the symbol for
-    /// its poles, is then left in what `text` builds only where a product or a power
-    /// that dropped the form kept a pole with it. `back` has its value for there, and
-    /// then the names for the others.
-    ///
-    /// Beside a form a value that has a `substitute` enters only then, wherever its
-    /// name is, since what drops such a call keeps the poles with the symbols that it
-    /// binds. A text without a form has the values from the start, as if written.
-    fn set_apart(&mut self, text: &str, context: &mut Context) -> Result<()> {
-        if self.forms.is_empty() {
-            return Ok(());
-        }
-        let mut held = BTreeSet::new();
-        for (position, (_, value)) in self.values.iter().enumerate() {
-            if let Ok(value) = value
-                && has_substitute(&value.term, context)?
-            {
-                held.insert(position);
-            }
-        }
-        let inner = self.forms.values().flatten().map(|name| name.1);
-        let named = &inner.collect() | &held;
-        let symbols = self.symbols(context)?;
-        let mut used = &words(text) | &symbols;
-        let mut others = BTreeMap::new();
-        for position in &named {
-            let name = &self.values[*position].0;
-            if symbols.contains(name) {
-                let other = fresh_symbol(name, &mut used);
-                others.insert(name.clone(), Term::symbol(&other, context)?);
-                self.back[4].insert(other, Term::symbol(name, context)?);
-            }
-        }
-        for (position, (name, value)) in self.values.iter_mut().enumerate() {
-            let Ok(value) = value else { continue };
-            let condition = value.stored.as_mut().map(|stored| &mut stored.0);
-            for term in condition.into_iter().chain([&mut value.term]) {
-                *term = replaced(term, &others, context)?;
-            }
-            if named.contains(&position) {
-                let mut alone = Term::symbol(name, context)?;
-                let held = held.contains(&position);
-                let at = if held { 2 } else { 0 };
-                self.back[at + 1].insert(name.clone(), value.term.clone());
-                let poles = pole_bases(&value.term, context)?;
-                if held || !poles.is_empty() {
-                    let mut mark = fresh_symbol(name, &mut used);
-                    while !used.insert(format!("{mark}_")) {
-                        mark = fresh_symbol(name, &mut used);
-                    }
-                    self.back[at + 1].insert(mark.clone(), Term::product(&poles, context)?);
-                    alone = beside(&alone, &mark, context)?;
-                    self.back[at].insert(mark.clone(), Term::symbol(&mark, context)?);
-                }
-                self.named.insert(position, (alone, poles));
-            }
-        }
-        Ok(())
-    }
-
-    /// The term of `text` with these names. The forms are built before the rest,
-    /// and a fault of one is reported when the building comes to it.
-    ///
-    /// The names in the first operand of a form are symbols, which their values
-    /// replace once it is built, so that no symbol of a value is captured. The poles
-    /// of a value stand in a call around its name, as those of a symbol that neither
-    /// `text` nor a value has, so that they stay where the name cancels, as those of
-    /// a written value do, and only there.
-    fn build(&mut self, text: &str, mut tree: SyntaxTree, context: &mut Context) -> Result<Term> {
-        self.set_apart(text, context)?;
-        // The forms move behind the root, and a node for the built one stays.
-        let count = tree.nodes.len();
-        for &form in self.forms.keys() {
-            let range = tree.nodes[form].range;
-            let shape = mem::replace(&mut tree.nodes[form].shape, SyntaxShape::Symbol);
-            tree.nodes.push(SyntaxNode { range, shape });
-        }
+    /// The term of `text` with these names, whose values stand in its syntax tree
+    /// `tree` as if they were written there.
+    fn build(&self, text: &str, tree: SyntaxTree, context: &mut Context) -> Result<Term> {
+        let root = tree.nodes.len().saturating_sub(1);
         let mut terms = SyntaxTerms::new(tree);
         for (&node, &position) in &self.nodes {
-            let value = self.values[position].1.clone();
-            let held = self.held(position).cloned();
-            terms.place(node, value.map(|value| held.unwrap_or(value.term)))?;
+            let value = self.values[position].1.as_ref();
+            let value = value.map(|value| value.term.clone());
+            terms.place(node, value.map_err(Error::clone))?;
         }
-        for &(node, position) in self.forms.values().flatten() {
-            terms.place(node, Ok(self.named[&position].0.clone()))?;
-        }
-        for (moved, &form) in (count..).zip(self.forms.keys()) {
-            let mut term = terms.term(text, moved, context);
-            for values in &self.back[..2] {
-                term = term.and_then(|term| replaced(&term, values, context));
-            }
-            terms.place(form, fault_apart(term)?)?;
-        }
-        let mut term = terms.term(text, count.saturating_sub(1), context)?;
-        for back in &self.back {
-            term = replaced(&term, back, context)?;
-        }
+        let term = terms.term(text, root, context)?;
         context.check_storage(term.storage(), LimitScope::Value)?;
         Ok(term)
     }
@@ -656,38 +577,42 @@ impl<'a> Names<'a> {
     }
 }
 
-/// `term` with the terms of `pairs` for its symbols.
-fn replaced(term: &Term, pairs: &BTreeMap<String, Term>, context: &mut Context) -> Result<Term> {
-    let pairs = pairs_in(pairs, &[term], context)?;
-    if pairs.is_empty() {
-        return Ok(term.clone());
+/// `term`, a value or a condition, with every free symbol that `bindings` binds
+/// replaced by its stored term, all at the same time: a symbol of a stored term is
+/// not looked up again.
+fn replace_bound(bindings: &Bindings, term: Term, context: &mut Context) -> Result<Term> {
+    let terms = bound_terms(bindings, &term, context)?;
+    if terms.is_empty() {
+        return Ok(term);
     }
-    substitute_operand(term, &pairs, true, context)
+    substitute_operand(&term, &terms, context)
 }
 
-/// The value `term` in a call that keeps a pole at 0 of the symbol `mark` where the
-/// value cancels.
-fn beside(term: &Term, mark: &str, context: &mut Context) -> Result<Term> {
-    let pole = Term::symbol(mark, context)?.power(-1, context)?;
-    let bound = format!("{mark}_");
-    let value = Term::symbol(&bound, context)?;
-    let value = Term::product(&[value, pole.power(0, context)?], context)?;
-    Term::substitute(&value, &[(&bound, term.clone())], context)
-}
-
-/// Whether a `substitute` in `term` has a pole.
-fn has_substitute(term: &Term, context: &mut Context) -> Result<bool> {
-    let mut terms = vec![term];
-    while let Some(term) = terms.pop() {
-        if term.has_negative_power() {
-            context.charge(1)?;
-            if term.as_substitute_target().is_some() {
-                return Ok(true);
-            }
-            terms.extend(term.children());
-        }
+/// The free symbols of `term` that `bindings` binds, with their stored terms, in the
+/// byte order of the names; `Fault(Unsupported)` for a name bound to a value that is
+/// no term. Charges the walk of `term` and, for each free symbol, its bytes and one
+/// unit before it is looked up.
+fn bound_terms(
+    bindings: &Bindings,
+    term: &Term,
+    context: &mut Context,
+) -> Result<Vec<(String, Term)>> {
+    let mut terms = Vec::new();
+    if term.as_number().is_some() {
+        return Ok(terms);
     }
-    Ok(false)
+    for symbol in term.free_symbols(context)? {
+        // `usize` is 64 bits wide on every target of the library.
+        context.charge((symbol.len() as u64).saturating_add(1))?;
+        let Some(value) = bindings.get(&symbol) else {
+            continue;
+        };
+        let Some(stored) = value.as_term() else {
+            return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
+        };
+        terms.push((symbol, stored.clone()));
+    }
+    Ok(terms)
 }
 
 /// The words of `text`, among which are all its names.
@@ -909,11 +834,13 @@ impl<'a> FunctionText<'a> {
             return Ok((value, balls, facts));
         };
         let takes = taken.map_or(Takes::Function, |_| Takes::Numeric);
-        let mut names = Names::find(bindings, text, &tree, takes, context)?;
+        let Some(mut names) = Names::find(bindings, text, &tree, takes, context)? else {
+            let value = FunctionValue::build_from_syntax_tree(text, tree, scope, context)?;
+            return Ok((replace_bound_in(bindings, value, context)?, balls, facts));
+        };
         if let Some(taken) = taken {
             balls = names.name_balls(bindings, text, taken, context)?;
         }
-        names.set_apart(text, context)?;
         let mark = context.mark();
         let value = build_from_syntax(text, tree, &mut names, scope, context);
         context.restore(mark);
@@ -923,6 +850,37 @@ impl<'a> FunctionText<'a> {
         }
         Ok((value, balls, facts))
     }
+}
+
+/// `value` with every free symbol of its term and its condition that `bindings` binds
+/// replaced by its stored term, all at the same time. A part of the text that cancels
+/// keeps its condition, which the stored terms also enter. The assumptions are about
+/// the symbols of the value after the replacement and stay as they are. The errors are
+/// those of [`bound_terms`] and [`FunctionValue::substitute`], without a span.
+fn replace_bound_in(
+    bindings: &Bindings,
+    value: FunctionValue,
+    context: &mut Context,
+) -> Result<FunctionValue> {
+    let mut terms = bound_terms(bindings, value.term(), context)?;
+    for (name, term) in bound_terms(bindings, value.condition(), context)? {
+        if terms.iter().all(|(known, _)| *known != name) {
+            terms.push((name, term));
+        }
+    }
+    if terms.is_empty() {
+        return Ok(value);
+    }
+    let mut replacements = Vec::with_capacity(terms.len());
+    for (name, term) in terms {
+        let replacement = FunctionValue::from_term(&term, Assumptions::new(), context)?;
+        replacements.push((name, replacement));
+    }
+    let (term, condition) = (value.term().clone(), value.condition().clone());
+    let unscoped = FunctionValue::new(term, condition, Assumptions::new(), context)?;
+    let replaced = unscoped.substitute(&replacements, context)?;
+    let (term, condition) = (replaced.term().clone(), replaced.condition().clone());
+    FunctionValue::new(term, condition, value.assumptions().clone(), context)
 }
 
 /// The function value of a text of `approx`, the balls by the symbols that stand
