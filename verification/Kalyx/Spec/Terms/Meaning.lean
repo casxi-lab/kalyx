@@ -33,9 +33,11 @@ specification do not import it.
 
 namespace Kalyx.Spec.Terms.OpenPoles
 
-/-- The assignment `ρ` with the names `xs` bound, in order, to the values that
-`vs` holds of the tail `x1, v1, …, xk, vk` of a `substitute`. The value of a
-name itself, which stands before the value bound to it, is not read. -/
+/-- The assignment `ρ` with each name of `xs` bound to its value, where `vs`
+holds the values of the tail `x1, v1, …, xk, vk` of a `substitute`. The value
+of a name itself, which stands before the value bound to it, is not read. The
+names are distinct where this is used (`updated`), so their order does not
+matter. -/
 noncomputable def bindNames (ρ : Assignment) : List String → List ℂ → Assignment
   | x :: xs, _ :: v :: vs => Function.update (bindNames ρ xs vs) x v
   | _, _ => ρ

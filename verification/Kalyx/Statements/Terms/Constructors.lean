@@ -119,6 +119,33 @@ def MeaningKept (I : Interp) (ts : List Term) (u : Term) (f : Assignment → Opt
   (∀ ρ v, f ρ = some v → Term.denote I ρ u = some v) ∧
     ∀ ρ, PlainDefinedList I ρ ts → Term.denote I ρ u = f ρ
 
+/-- How the special forms `piecewise` and `substitute` read their arguments,
+without the functions that compute the meaning of `substitute` (`updated`):
+
+* `piecewise(c, a, b)` is `a` where `c` is true and `b` where `c` is false, and
+  has no value where `c` has no truth;
+* `substitute(u, x1 = v1, …)`, for any number of distinct names, is `u` at the
+  assignment `σ` that gives each name the value of its term at the assignment
+  `ρ` of the call and every other name its value in `ρ`. So every bound value
+  is read at `ρ`, also one that holds a bound name, and the names are bound
+  together;
+* it has no value where an argument after `u` has none, also when `u` does not
+  hold the name;
+* bindings that are not well formed (`substituteBoundNames?`), a name twice or
+  a term that is no symbol in the place of a name, bind nothing. -/
+def SpecialFormsRead (I : Interp) : Prop :=
+  (∀ (ρ : Assignment) (c a b : Term), Term.denote I ρ (.call Head.piecewise [c, a, b]) =
+      (Term.holds I ρ c).bind fun v => Term.denote I ρ (if v then a else b)) ∧
+    (∀ (ρ σ : Assignment) (u : Term) (bs : List (String × Term)), (bs.map Prod.fst).Nodup →
+      (∀ b ∈ bs, Term.denote I ρ b.2 = some (σ b.1)) → (∀ y ∉ bs.map Prod.fst, σ y = ρ y) →
+      Term.denote I ρ (.call Head.substitute (u :: bs.flatMap fun b => [.symbol b.1, b.2])) =
+        Term.denote I σ u) ∧
+    (∀ (ρ : Assignment) (u : Term) (bs : List Term), (∃ t ∈ bs, Term.denote I ρ t = none) →
+      Term.denote I ρ (.call Head.substitute (u :: bs)) = none) ∧
+    ∀ (ρ : Assignment) (u : Term) (bs : List Term), substituteBoundNames? bs = none →
+      (∀ t ∈ bs, Term.denote I ρ t ≠ none) →
+      Term.denote I ρ (.call Head.substitute (u :: bs)) = Term.denote I ρ u
+
 /-! ## Properties -/
 
 /-- The constructors return canonical terms, and a canonical term rebuilds
@@ -178,6 +205,7 @@ canonical operands:
   operands hold only inside a scoped call is no open pole of them, so its one
   can change the product;
 * `i ^ k` is `i` to the power `k` modulo 4, the sign in the coefficient;
+* every power `(w^0)^k` of a one, `k` within the limit, is the one itself;
 * for a root `s` of radicand `u` and literal degree `n` and `k >= n`,
   `s^k = u ^ (k / n) * s ^ (k % n)` when both sides succeed;
 * for a root `s` of radicand `u` and literal degree `n` and positive
@@ -211,6 +239,8 @@ def MergingAddsCoefficientsAndExponents : Prop :=
       mkProduct o maxExponent (.power w 0 :: ts) = mkProduct o maxExponent ts) ∧
     (∀ k, k.natAbs ≤ exponentBound maxExponent →
       mkPower o maxExponent Term.imaginaryUnit k = .value (iPower k)) ∧
+    (∀ w k, canonical (.power w 0) → k.natAbs ≤ exponentBound maxExponent →
+      mkPower o maxExponent (.power w 0) k = .value (.power w 0)) ∧
     (forall s u n k v w, canonical s -> rootOf s = some (u, n) -> (n : Int) <= k ->
       mkPower o maxExponent s k = .value v ->
       (do
@@ -286,8 +316,10 @@ def ConstructorsKeepNegativeBases : Prop :=
 
 /-- The constructors of values keep the meaning of their inputs (TRM-R04 to
 TRM-R06, TRM-R13 to TRM-R15), the semantic form of the negative-exponent
-invariant. Each clause is about one construction, its operands and its result,
-and not about an expression that is built in several steps. The meaning of a
+invariant. Each clause but the last is about one construction, its operands and
+its result, and not about an expression that is built in several steps; the
+last states how `piecewise` and `substitute` read their arguments
+(`SpecialFormsRead`), which the others use but do not fix. The meaning of a
 term is a partial function from assignments to the complex numbers
 (`Term.denote`), in which `substitute` takes its target at the assignment that
 its bound values update. Under an interpretation whose laws hold
@@ -325,8 +357,9 @@ def ConstructorsKeepMeanings : Prop :=
       MeaningKept I [a, b] u fun ρ =>
         (Term.denote I ρ a).bind fun v => (Term.denote I ρ b).bind fun w =>
           (zpowMeaning w (-1)).map fun r => v * r) ∧
-    ∀ h args u, (∀ a ∈ args, canonical a) → mkCall maxExponent R h args = .value u →
-      ∀ ρ, Term.denote I ρ u = Term.denote I ρ (.call h args)
+    (∀ h args u, (∀ a ∈ args, canonical a) → mkCall maxExponent R h args = .value u →
+      ∀ ρ, Term.denote I ρ u = Term.denote I ρ (.call h args)) ∧
+    SpecialFormsRead I
 
 end Kalyx.Statements.Terms.OpenPoles
 

@@ -98,10 +98,21 @@ example : Term.denote sample (fun s => if s = "x" then 3 else 0)
     (.call Head.substitute [.symbol "y", .symbol "x", .number 1, .symbol "y", .symbol "x"]) =
       some 3 := by simp
 
--- A tail that is not well formed, here with a name twice, binds nothing.
+-- Bindings that are not well formed bind nothing: a name twice, and a number for a name.
 example : Term.denote sample (fun _ => 3)
     (.call Head.substitute [.symbol "x", .symbol "x", .number 1, .symbol "x", .number 2]) =
       some 3 := by simp
+
+example : Term.denote sample (fun _ => 3)
+    (.call Head.substitute [.symbol "x", .number 1, .number 2]) = some 3 := by simp
+
+-- A bound value without a value: `substitute(1, t = x⁻¹)` at `x = 0`, where the target is 1.
+example : Term.denote sample (fun _ => 0)
+    (.call Head.substitute [.number 1, .symbol "t", .power (.symbol "x") (-1)]) = none := by simp
+
+-- Nested: `substitute(substitute(t⁻¹, t = x), x = 2)` reads the inner `x` where it is 2.
+example : Term.denote sample (fun _ => 0)
+    (.call Head.substitute [inverse, .symbol "x", .number 2]) = some 2⁻¹ := by simp
 
 /-! ## Scoped calls as witnesses -/
 

@@ -17,10 +17,14 @@ The numbered examples are the inputs of requests whose answers depend on the
 witness that is kept: the condition and the values of a function value, `eval`,
 and the solutions of an inequality. The canonical form that these requests read
 is tested here, and of the requests themselves only `eval` (`Term.eval`), the
-one that the specification states. The examples 5 and 14 are not among them,
-since their canonical form does not decide their answer. The calls are built
-under the rules that keep every call (`RegistryRules.empty`), the order is
-`Orders.sample`, and the limit `defaultMaxExponent`.
+one that the specification states. Two such inputs have no test, and the
+numbers skip them (5 and 14), since their canonical form does not decide their
+answer: `piecewise(x > 0, 1/(x - 2), 3) * piecewise(x > 0, 0/(x - 1), 0)`, a
+product whose coefficient is not 0, and `derivative(d, q, 0)`, in which nothing
+is cancelled, where `d` holds the value of `derivative(x/u, x, 1)` and `u` that
+of `1 + x`. The calls are built under the rules that keep every call
+(`RegistryRules.empty`), the order is `Orders.sample`, and the limit
+`defaultMaxExponent`.
 -/
 
 namespace Kalyx.SpecTests.Terms.OpenPoles
@@ -164,9 +168,10 @@ meta def tE : Term := .sum 0 [(1, tx), (1, pwAbove 0 (.number 1) rx1), (0, rx1)]
 #guard builds (pw (dfn (S - S)) 3 4) (pwDefined (.product 0 [subInverse tt tx]) 3 4)
 -- Example 17, multiplied by 0 inside `defined`.
 #guard builds (pw (dfn (0 * S)) 3 4) (pwDefined (.product 0 [subInverse tt tx]) 3 4)
--- Example 19, multiplied by 0 inside `defined`, with a number bound.
-#guard builds (pw (dfn (0 * sub (1 / a) a 3)) 10 20)
-  (pwDefined (.product 0 [subInverse (.symbol "a") (.number 3)]) 10 20)
+-- Example 19, multiplied by 0 inside `defined`, with a number bound. The request adds
+-- `derivative(a, v, 0)`, where the outer `a` holds `x - 5`, written here as this value.
+#guard builds (pw (dfn (0 * sub (1 / a) a 3)) 10 20 + (x - 5)) (.sum (-5) [(1, tx),
+  (1, pwDefined (.product 0 [subInverse (.symbol "a") (.number 3)]) 10 20)])
 -- Examples 20 to 22, multiplied by 0: a symbol bound in the call and free beside it.
 #guard builds (0 * sub (1 / t) t 2 + t) (.sum 0 [(1, tt), (0, subInverse tt (.number 2))])
 #guard builds (t + 0 * sub (1 / (t - 5)) t 2) (.sum 0 [(1, tt),
@@ -195,12 +200,15 @@ meta def whole (input : Result Term) : Bool := polesOf input == input.map ([·])
 -- condition under a connective; a `substitute` with one in its target; and a `derivative` that
 -- holds a scoped call, also in the bound value of a `substitute` that is not scoped itself.
 #guard [P, pw (gt (1 / x) 0) 1 2, pw (cond .or [gt x 0, dfn (1 / x)]) 1 2,
-  sub (1 / t) t 2, D, der (sub t t P) x 1].all whole
+  sub (1 / t) t 2, D, der S x 1, der (sub t t P) x 1].all whole
 -- Not scoped: a negative power of a constant only; and one in a bound value, or in a
 -- `derivative` without a scoped call, which is an open pole itself.
 #guard polesOf (pw (gt x 0) 1 (1 / .value (.constant (.named .pi)))) == .value []
 #guard polesOf (sub t t (1 / x)) == .value [rx]
 #guard polesOf (der (1 / x) x 1) == .value [rx]
+-- Not scoped either: a `derivative` with a scoped call outside its first argument, which is
+-- the open pole.
+#guard builds (0 * der x x P) (.product 0 [tP])
 
 /-! ## A case of each property of the constructors
 
@@ -219,12 +227,25 @@ The cases of `ConstructorsKeepMeanings` are in `SpecTests/Terms/Meaning.lean`. -
 -- witness monomial.
 #guard builds (0 * P) (.product 0 [tP])
 #guard builds (5 + P - P) (.sum 5 [(0, tP)])
--- Not canonical: a keeper beside a keeper that has it as an open pole; a one beside a factor
--- that has its keeper; factors out of the order of their keys; and the power 0 of a term that
--- is no keeper, a symbol or a root of a scoped call.
-#guard [Term.product 0 [tP, .power tP (-1)], .product 1 [.power tP 0, .power tP (-1)],
-  .product 0 [tP, rx], .power tx 0, .power (.call ⟨"sqrt", .registered⟩ [tP]) 0].all fun u =>
-    !Term.shapeOk Orders.sample me RegistryRules.empty u
+
+/-- `(1 + piecewise(x == 0, 1, x⁻¹))⁻¹`, which has the call as an open pole. -/
+meta def r : Term := .power (.sum 1 [(1, tP)]) (-1)
+
+-- Not canonical, although every part is:
+#guard [
+  -- a keeper beside one that has it as an open pole, in a zero witness, in the core of a witness
+  -- monomial and in two ones;
+  Term.product 0 [tP, .power tP (-1)], .sum 1 [(0, .product 1 [tP, r])],
+  .product 1 [.power tP 0, .power r 0],
+  -- a one, and a witness monomial, beside a part that has their keeper as an open pole;
+  .product 1 [.power tP 0, .power tP (-1)], .sum 1 [(0, tP), (1, .power tP (-1))],
+  -- factors, and ones, out of the order of their keys;
+  .product 0 [tP, rx], .product 1 [.power rx 0, .power tP 0],
+  -- a term that is no keeper in a zero witness, in a witness monomial and under the exponent 0.
+  .product 0 [tx], .sum 1 [(0, tx)], .power tx 0, .power (pwAbove 0 (.number 1) (.number 2)) 0,
+  .power (.call ⟨"sqrt", .registered⟩ [tP]) 0].all fun u =>
+    !Term.shapeOk Orders.sample me RegistryRules.empty u &&
+      u.nodes.tail.all (Term.shapeOk Orders.sample me RegistryRules.empty)
 
 /-! ## Corner cases -/
 
@@ -234,7 +255,8 @@ The cases of `ConstructorsKeepMeanings` are in `SpecTests/Terms/Meaning.lean`. -
 #guard builds (P * (1 / x) - P * (1 / x) + 1) (.sum 1 [(0, .product 1 [rx, tP])])
 #guard builds ((P * (1 / x)) ^ 0) (.product 1 [.power tP 0, .power rx 0])
 -- Every power of a one is the one itself, and a one is dropped beside a power of its keeper.
-#guard [-2, -1, 0, 3].all fun k : ℤ => builds ((P ^ 0) ^ k) (.power tP 0)
+#guard [-2, -1, 0, 1, 3].all fun k : ℤ =>
+  builds ((P ^ 0) ^ k) (.power tP 0) && builds (((1 / x) ^ 0) ^ k) (.power rx 0)
 #guard [2, -1].all fun k : ℤ => builds (P ^ k * P ^ 0) (.power tP k)
 #guard builds (P * P ^ 0) tP
 -- A call inside the base of a negative power is not maximal.
