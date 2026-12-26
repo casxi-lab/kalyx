@@ -450,22 +450,23 @@ of the session.
     written text has a value: after `k` is bound to the function value of
     `x + 0/(x + 1)`, `approx` of `derivative(piecewise(x > 0, k, 1), y, 0)` fails
     at `x = -1`. A `defined` around the call fails there too, since it cannot tell
-    whether the written text has a value: it is false only where its operand has
-    no value without these conditions. After `p` is bound to `1/(x - 1)`, `approx`
-    of `piecewise(defined(derivative(p, v, 0)), 1, 2)` at `x = 1` is `2`, and with
-    `p - p` in the place of `p` it fails. In an operand of `defined` that has such
-    a call, the condition of a stored function value beside the call counts in the
-    same way. The call also fails with `FaultKind::OutsideDomain`, and not with
-    `FaultKind::DivisionByZero`, where a value makes a divisor in its first
-    operand 0. A branch that the values do not select is no part of the result,
-    and what it has beside the names is no error: with `n` as above and `j` bound
-    to `-1`, `fexpr` of `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is `1`, while
-    the written text fails. A pole that is such a condition can have a
-    divisor of its own. Where the point makes that 0, `f-subs` fails with
-    `FaultKind::OutsideDomain`, also when the call is in a branch that is not
-    selected: after `c` is bound to `derivative(1/(x - 1/(x - 1)), t, 1)`,
-    `f-subs` of `piecewise(t > 1, 0*derivative(c, v, 0), 3)` fails at `t = 1` and
-    `x = 1`, as it does for the written `piecewise(t > 1, 0/(x - 1/(x - 1)), 3)`.
+    whether the written text has a value: after `p` is bound to `1/(x - 1)`,
+    `approx` of `piecewise(defined(derivative(p, v, 0)), 1, 2)` fails at `x = 1`.
+    A `defined` around the name alone does not: that of
+    `piecewise(defined(p), derivative(p, v, 0), 2)` is `2` there. In an operand of
+    `defined` that has such a call, the condition of a stored function value beside
+    the call counts in the same way. The call also fails with
+    `FaultKind::OutsideDomain`, and not with `FaultKind::DivisionByZero`, where a
+    value makes a divisor in its first operand 0. A branch that the values do not
+    select is no part of the result, and what it has beside the names is no error:
+    with `n` as above and `j` bound to `-1`, `fexpr` of
+    `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is `1`, while the written text
+    fails. A pole that is such a condition can have a divisor of its own. Where
+    the point makes that 0, `f-subs` fails with `FaultKind::OutsideDomain`, also
+    when the call is in a branch that is not selected: after `c` is bound to
+    `derivative(1/(x - 1/(x - 1)), t, 1)`, `f-subs` of
+    `piecewise(t > 1, 0*derivative(c, v, 0), 3)` fails at `t = 1` and `x = 1`, as
+    it does for the written `piecewise(t > 1, 0/(x - 1/(x - 1)), 3)`.
   - In every other operand the poles of a value stay at the places of its name,
     as in the written text, also where the name cancels. A symbol that neither
     the text nor a value has brings them there, the name with one `_` or more
