@@ -156,8 +156,8 @@ def RegistryRules.Keeps {V : Type} (R : RegistryRules) (f : Term → V) : Prop :
 `bases`: under a limit `maxExponent`, on arguments canonical under it, the
 result of a rewrite is a value canonical under it that holds every base that
 the call holds. With the canonical-form predicate, which reads the rules under
-the limit, and the bases of `N`, a rewrite returns a canonical term and drops
-no point where its input is undefined. -/
+the limit, and the bases of `N`, a rewrite returns a canonical term and keeps
+every base that the call holds with a negative exponent. -/
 def RegistryRules.Closed {β : Type} [Membership Term β] (R : RegistryRules)
     (canonical : ℕ → Term → Prop) (bases : Term → β) : Prop :=
   ∀ maxExponent h args t, (∀ a ∈ args, canonical maxExponent a) →

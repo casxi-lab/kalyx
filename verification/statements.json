@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "ddb29a9f3988610189e272e5fb8953fb36e07b25",
+  "hash": "d6f5dca9371cbb2b80a51019dbcddf58d771acb7",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -475,6 +475,30 @@
       "theorem": "Kalyx.Proofs.Terms.logicalBytesOfConstantsAndCalls",
       "module": "Kalyx.Proofs.Terms.FreeSymbols",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.Terms.OpenPoles.CanonicalFormsAreClosedAndIdempotent",
+      "theorem": "Kalyx.Proofs.Terms.OpenPoles.canonicalFormsAreClosedAndIdempotent",
+      "module": "Kalyx.Proofs.Terms.Constructors",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Terms.OpenPoles.MergingAddsCoefficientsAndExponents",
+      "theorem": "Kalyx.Proofs.Terms.OpenPoles.mergingAddsCoefficientsAndExponents",
+      "module": "Kalyx.Proofs.Terms.Constructors",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Terms.OpenPoles.ConstructorsKeepNegativeBases",
+      "theorem": "Kalyx.Proofs.Terms.OpenPoles.constructorsKeepNegativeBases",
+      "module": "Kalyx.Proofs.Terms.Constructors",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.Terms.OpenPoles.ConstructorsKeepMeanings",
+      "theorem": "Kalyx.Proofs.Terms.OpenPoles.constructorsKeepMeanings",
+      "module": "Kalyx.Proofs.Terms.Constructors",
+      "state": "planned"
     },
     {
       "name": "Kalyx.Statements.Polynomials.RingOperationsAreExact",
