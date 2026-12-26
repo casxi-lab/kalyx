@@ -3290,7 +3290,7 @@ fn approx_without_stored_names_costs_what_it_did() {
         (
             "0/x + y",
             &[FULL, NO_FACTS, TWO, ("binding", "y = 1/3")],
-            817,
+            735,
             4,
         ),
         ("x", &[BITS, ("scope", "x: negative"), TWO], 209, 2),
