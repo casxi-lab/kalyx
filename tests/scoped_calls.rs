@@ -668,10 +668,20 @@ type Text<'a> = &'a dyn Fn(usize) -> String;
 
 /// The request `operation` on `input`, with its operands.
 fn nested_request(operation: &str, input: &str) -> Request {
-    let request = Request::new(operation, "", input);
+    let variable = match operation {
+        "f-diff" | "f-series" => "x",
+        _ => "",
+    };
+    let request = Request::new(operation, variable, input);
     match operation {
         "f-refine" => request.with_operand("scope", "x: positive"),
         "f-subs" => request.with_operand("binding", "y = 1/2"),
+        "f-ask" => request
+            .with_operand("property", "real")
+            .with_operand("scope", "x: real"),
+        "f-series" => request
+            .with_operand("center", "1/2")
+            .with_operand("order", "2"),
         _ => request,
     }
 }
@@ -786,20 +796,20 @@ fn the_work_of_conditions_with_connectives_stays_below_a_bound() {
     }
 }
 
-/// The line of `operation` on `input` under the default limits, or the limit
-/// that it exceeds.
+/// The line of `operation` on `input` under the default limits, written with the
+/// context of the request, or the limit that the request or its line exceeds.
 fn line_or_limit(operation: &str, input: &str) -> std::result::Result<String, LimitField> {
     let c = &mut Context::new(Limits::new(), CancelFlag::new());
     let outcome = execute(&nested_request(operation, input), c);
+    let limit = |error: &kalyx::Error| match error.exceeded().map(kalyx::LimitExceeded::id) {
+        Some(LimitId::Field(field)) => *field,
+        _ => panic!("{operation} {input}: {error:?}"),
+    };
     match outcome.result() {
-        Ok(_) => {
-            let c = &mut Context::new(Limits::new(), CancelFlag::new());
-            Ok(String::from_utf8(serialize(&outcome, c).unwrap()).unwrap())
-        }
-        Err(error) => match error.exceeded().map(kalyx::LimitExceeded::id) {
-            Some(LimitId::Field(field)) => Err(*field),
-            _ => panic!("{operation} {input}: {error:?}"),
-        },
+        Ok(_) => serialize(&outcome, c)
+            .map(|line| String::from_utf8(line).unwrap())
+            .map_err(|error| limit(&error)),
+        Err(error) => Err(limit(error)),
     }
 }
 
@@ -822,8 +832,9 @@ fn a_chain_of_derivatives_is_not_walked_again_in_every_layer() {
     }
 }
 
-// Nestings that exceed the default `max_work`, `max_nodes` and `max_depth`
-// after the fewest layers. With one layer less they have an answer.
+// Some nestings that exceed the default `max_work`, `max_nodes` and
+// `max_depth`, among them those that the contract names. With one layer less
+// they have an answer.
 #[test]
 fn the_default_limits_allow_a_few_layers_of_conditions() {
     let below_zero = |layers| format!("0*{}", nest("1/x", layers, condition));
@@ -835,8 +846,28 @@ fn the_default_limits_allow_a_few_layers_of_conditions() {
         format!("0*{nested}")
     };
     let ones = |layers| nest("1/x", layers, one_in(condition));
-    let rows: [(&str, Text, usize, LimitField); 3] = [
+    let connected = |layers| {
+        let nested = nest("1/x", layers, |inner, i| {
+            let next = i + 1;
+            format!(
+                "piecewise(and(or({inner} > {i}, y > {i}), x > {i}), 1/(x - {next}), 1/(y - {i}))"
+            )
+        });
+        format!("0*{nested}")
+    };
+    let rows: [(&str, Text, usize, LimitField); 14] = [
         ("f-refine", &below_zero, 5, LimitField::Work),
+        ("f-subs", &below_zero, 5, LimitField::Work),
+        ("fexpr", &below_zero, 16, LimitField::Work),
+        ("f-ask", &below_zero, 16, LimitField::Work),
+        ("f-diff", &below_zero, 14, LimitField::Work),
+        ("f-series", &below_zero, 15, LimitField::Nodes),
+        ("f-refine", &connected, 3, LimitField::Nodes),
+        ("f-subs", &connected, 2, LimitField::Nodes),
+        ("fexpr", &connected, 4, LimitField::Nodes),
+        ("f-ask", &connected, 4, LimitField::Nodes),
+        ("f-diff", &connected, 4, LimitField::Nodes),
+        ("f-series", &connected, 4, LimitField::Nodes),
         ("f-subs", &differences, 5, LimitField::Nodes),
         ("simplify", &ones, 32, LimitField::Depth),
     ];
@@ -846,4 +877,18 @@ fn the_default_limits_allow_a_few_layers_of_conditions() {
         let found = line_or_limit(operation, &shape(layers));
         assert_eq!(found, Err(field), "{operation}");
     }
+}
+
+// One cancelled call, not nested, in the condition of another call exceeds
+// `max_nodes` when `f-subs` builds the domain of that condition, although the
+// bound symbol does not occur.
+#[test]
+fn one_cancelled_call_in_a_condition_can_exceed_a_default_limit() {
+    let input = "piecewise(or(0*piecewise(t > 0, 1, 1/t) > 0, y > 0), 3, 4)";
+    let request = Request::new("f-subs", "", input).with_operand("binding", "x = 0");
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    let outcome = execute(&request, c);
+    let error = outcome.result().as_ref().unwrap_err();
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(*exceeded.id(), LimitId::Field(LimitField::Nodes));
 }

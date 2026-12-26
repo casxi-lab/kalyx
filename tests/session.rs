@@ -3158,10 +3158,11 @@ fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
 
 // The name that a `substitute` binds stays inside the call when it is cancelled,
 // and so does the name in a stored value that holds a `derivative`. So `eval`
-// needs no value for `t`, the condition of the function value has only the free
-// symbol `x`, and the `a` that the call binds to 3 is not the stored `a`, which
-// is 0 at `x = 5`. The last value would be 10, and `approx` has no rule for a
-// `substitute`.
+// needs no value for `t`, and the condition of the function value has only the
+// free symbol `x`: the call in it divides by the bound value, which is 0 at
+// `x = -1` and 3 at `x = 2`. The `a` that the last call binds to 3 is not the
+// stored `a`, which is 0 at `x = 5`. The last value would be 10, and `approx` has
+// no rule for a `substitute`.
 #[test]
 fn a_cancelled_call_does_not_show_the_names_that_it_binds() {
     let session = &mut Session::new();
@@ -3175,8 +3176,21 @@ fn a_cancelled_call_does_not_show_the_names_that_it_binds() {
     let request = at(session, "fexpr", "derivative(d, q, 0)");
     let c = &mut fresh();
     let outcome = session.execute(&request, c);
-    let condition = parse_condition(&columns(&outcome)[2], c).unwrap();
+    let shown = &columns(&outcome)[2];
+    assert_eq!(
+        shown,
+        "defined(substitute(derivative(u^(-1)*x, x, 1), u = 1 + x))"
+    );
+    let condition = parse_condition(shown, c).unwrap();
     assert_eq!(condition.free_symbols(c).unwrap(), ["x"]);
+    for (x, u) in [("-1", "0"), ("2", "3")] {
+        let request = Request::new("subs", "", &format!("piecewise({shown}, 3, 4)"))
+            .with_operand("binding", &format!("x = {x}"));
+        let outcome = kalyx::execute(&request, &mut fresh());
+        let call = format!("substitute(derivative(u^(-1)*x, x, 1), x = {x})");
+        let expected = format!("piecewise(defined(substitute({call}, u = {u})), 3, 4)");
+        assert_eq!(columns(&outcome)[1], expected);
+    }
 
     let session = &mut Session::new();
     define(session, "a", "x - 5");

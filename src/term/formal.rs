@@ -246,12 +246,10 @@ pub(super) fn scopes_negative(shape: &TermShape, children: &[Term]) -> bool {
 /// any depth.
 pub(super) fn is_scoped_call(term: &Term) -> bool {
     let children = &term.0.children;
-    match formal_name(&term.0.shape) {
-        Some("piecewise") => term.0.negative,
-        Some("substitute") => first_negative(children),
-        Some("derivative") => !children.is_empty() && children[0].0.scoped,
-        _ => false,
+    if formal_name(&term.0.shape) == Some("derivative") {
+        return !children.is_empty() && children[0].0.scoped;
     }
+    scopes_negative(&term.0.shape, children)
 }
 
 /// The name of the special form of which `shape` is a call.
