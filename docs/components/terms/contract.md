@@ -17,10 +17,11 @@ every public interface follows. The limits and the charges belong to the
 [errors and result states](../errors/contract.md), and the numbers in a term
 to the [exact numbers](../numbers/contract.md).
 
-**Status.** Implemented in `src/term.rs` and `src/term/`, at tier A1 (tested
-with a written contract); its canonical forms are planned for tier A2 in
-release 0.2. Their Lean specification is in `verification/Kalyx/Spec/Terms/`,
-and `verification/statements.json` records the state of its statements, as
+**Status.** Implemented in `src/term.rs` and `src/term/`, at tier A2
+(specification checked) for its canonical forms and at tier A1 (tested with a
+written contract) for the rest. The Lean specification of the canonical forms
+is in `verification/Kalyx/Spec/Terms/`, and `verification/statements.json`
+records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
 named constants $\pi$ and $i$, real and complex algebraic constants and the
 principal roots of rationals of [TRM-R13](#trm-r13), the calls of the
@@ -720,8 +721,10 @@ the first rule below, that whole call.
     $y = 1$ is `piecewise(defined(0), 3, 4)`, which is 3, although $i \gt 0$ has
     no truth value and the input is 4. Likewise
     $0 \cdot \mathrm{substitute}(\mathrm{piecewise}(s \gt 0, 1, 2), s = i)$ is
-    0, although the call has no value anywhere; and
-    $0 \cdot \mathrm{derivative}(x^{-1}, x, 1)$ is $0 \cdot x^{-1}$. The Lean
+    0, although the call has no value anywhere;
+    $0 \cdot \mathrm{derivative}(x^{-1}, x, 1)$ is $0 \cdot x^{-1}$; and
+    $0 \cdot \mathrm{derivative}(\lvert x \rvert, x, 1)$ is 0, also at $x = 0$,
+    where $\lvert x \rvert$ has no derivative. The Lean
     specification takes `derivative` as a function of the values of its
     arguments, so it does not see where the derivative itself is undefined.
 
@@ -1343,12 +1346,9 @@ The earlier implementation has no requirement identifiers for its terms, so
 this component numbers its own, `TRM-R01` to `TRM-R15`, which are never
 renumbered or reused; the six canonical-form invariants come first.
 [TRM-R13](#trm-r13) to [TRM-R15](#trm-r15) state the constants, the calls and
-the conditions of release 0.2; of them the named constants, the principal
-roots of rationals, the registered and formal calls and the conditions are
-implemented, and only the algebraic constants of [TRM-R13](#trm-r13) remain
-planned. The Lean specification states every
-requirement, as [requirements and statements](#requirements-and-statements)
-lists. Tests are in `tests/terms.rs` unless the entry names
+the conditions of release 0.2, all of which are implemented. The Lean
+specification states every requirement, as
+[requirements and statements](#requirements-and-statements) lists. Tests are in `tests/terms.rs` unless the entry names
 `tests/term_properties.rs`, `tests/term_call_properties.rs`,
 `tests/scoped_calls.rs`, `src/term/tests.rs`, `src/term/exponent.rs`,
 `src/term/product.rs`, `src/term/root.rs` or `tests/command.rs`. Each
@@ -1584,13 +1584,15 @@ in every run.
 
 ### TRM-R12
 
-**Evaluation reads the canonical term.** `eval` gives the number of its input
-and fails with `UnknownSymbol` for a term that is not a number, as
-[evaluation of a request](#evaluation-of-a-request) states.
+**Evaluation reads the canonical term.** `eval` gives the canonical term of its
+input and fails with `UnknownSymbol` when this term holds a free symbol, as
+[evaluation of a request](#evaluation-of-a-request) states. The result does not
+have to be a rational number: `eval` of `pi` is `pi`.
 
 - **Implemented here.** `eval` in `src/command/dispatch.rs`.
-- **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`.
-  Negative: `eval_of_a_term_with_a_symbol_is_an_unknown_symbol`. Both are in
+- **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input` and
+  `eval_handles_constants_calls_and_closed_formal_nodes`. Negative:
+  `eval_of_a_term_with_a_symbol_is_an_unknown_symbol`. All are in
   `tests/command.rs`.
 
 ### TRM-R13
@@ -2037,8 +2039,8 @@ examples.
 
 ## Extractability
 
-The canonical forms are planned for tier A2 in release 0.2, so the term core
-is written in the provable subset of Rust from its first change, as the
+The canonical forms are at tier A2, and the term core has been written in the
+provable subset of Rust from its first change, as the
 [architecture](../../architecture.md#verification-tiers) requires; no proof
 target is registered for it yet, and none of its code has been extracted. The
 subset is that of the krepi convention on the provable subset of Rust: the
