@@ -4545,6 +4545,104 @@ fn zero_product_retains_existence_conditions() {
     assert_fv_parts(&diff_pow_zero, "0", "x != 0", c);
 }
 
+/// The value of `value` and its condition at a point, as text; `None` where it is
+/// undefined.
+fn at_point(value: &FunctionValue, point: [&str; 3], c: &mut Context) -> Option<[String; 2]> {
+    let bindings: Vec<_> = ["x", "y", "z"]
+        .into_iter()
+        .zip(point)
+        .map(|(name, number)| (name.to_owned(), parse_fv(number, Assumptions::new(), c)))
+        .collect();
+    match value.substitute(&bindings, c) {
+        Ok(result) => Some([
+            result.term().display(c).unwrap(),
+            result.condition().display(c).unwrap(),
+        ]),
+        Err(error) => {
+            assert_fault(&error, FaultKind::OutsideDomain);
+            None
+        }
+    }
+}
+
+/// A value that [`FunctionValue::new`] makes of a term with a witness of a whole
+/// call keeps the domain of the call: at every point, each operation gives what it
+/// gives for the value parsed from the same text.
+#[test]
+fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
+    let c = &mut default_context();
+    let truth = Term::truth(true, c).unwrap();
+    let empty = Assumptions::new();
+    let call = "piecewise(x < 1, 1, 1/(x - 5))";
+    let mut different = Vec::new();
+    for source in [
+        format!("{call}^0"),
+        format!("0*{call}"),
+        format!("y + 0*{call}"),
+        "0*substitute(1/t, t = x - 5)".to_owned(),
+        "y + substitute(1/t, t = x - 5)^0".to_owned(),
+        format!("1/(x - 7) + 0*{call}"),
+        format!("sin(0*{call}) + x"),
+    ] {
+        let raw = parse(&source, c).unwrap();
+        assert!(raw.has_negative_power(), "{source}");
+        for scope in ["", "x: real"] {
+            let c = &mut default_context();
+            let scope = if scope.is_empty() {
+                empty.clone()
+            } else {
+                parse_scope(scope, c).unwrap()
+            };
+            let made = FunctionValue::new(raw.clone(), truth.clone(), scope.clone(), c).unwrap();
+            let parsed = parse_fv(&source, scope, c);
+            let mut pairs = Vec::new();
+            for variable in ["x", "y", "z"] {
+                for order in [1, 2] {
+                    pairs.push((
+                        format!("order {order} in {variable}"),
+                        made.differentiate(variable, order, c).unwrap(),
+                        parsed.differentiate(variable, order, c).unwrap(),
+                    ));
+                }
+            }
+            pairs.push((
+                "refine".to_owned(),
+                made.refine(&empty, c).unwrap(),
+                parsed.refine(&empty, c).unwrap(),
+            ));
+            for (name, text) in [("z", "1"), ("y", "2"), ("x", "x + z")] {
+                let bindings = [(name.to_owned(), parse_fv(text, empty.clone(), c))];
+                pairs.push((
+                    format!("{name} = {text}"),
+                    made.substitute(&bindings, c).unwrap(),
+                    parsed.substitute(&bindings, c).unwrap(),
+                ));
+            }
+            for (operation, left, right) in pairs {
+                let c = &mut default_context();
+                for point in [
+                    ["0", "3", "0"],
+                    ["5", "3", "0"],
+                    ["4", "3", "1"],
+                    ["7", "3", "0"],
+                ] {
+                    let (left, right) = (at_point(&left, point, c), at_point(&right, point, c));
+                    if left != right {
+                        different.push(format!(
+                            "{source}, {operation}, at {point:?}: {left:?}, but {right:?}"
+                        ));
+                    }
+                }
+                let pole = at_point(&left, ["5", "3", "0"], c);
+                if pole.is_some_and(|[_, condition]| condition == "true") {
+                    different.push(format!("{source}, {operation}: defined at x = 5"));
+                }
+            }
+        }
+    }
+    assert!(different.is_empty(), "{}", different.join("\n"));
+}
+
 #[test]
 fn differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09() {
     let c = &mut default_context();

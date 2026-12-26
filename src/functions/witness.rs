@@ -10,6 +10,7 @@ use crate::number::Rational;
 use crate::term::{CallClass, CondShape, Relation, Term, TermKind};
 use crate::{Context, Error, FaultKind, LimitField, Result};
 
+use super::FunctionValue;
 use super::domain;
 use super::refine;
 
@@ -182,6 +183,27 @@ fn push_strict_condition_operands(
         }
     }
     Ok(())
+}
+
+/// The term and the condition of `value`, with the witnesses of the term in the
+/// condition.
+///
+/// `FunctionValue::parse` and `FunctionValue::from_term` leave no witness in the
+/// term; a value that `FunctionValue::new` makes can hold one.
+pub(super) fn separate_witnesses(
+    value: &FunctionValue,
+    context: &mut Context,
+) -> Result<(Term, Term)> {
+    if !value.term().has_negative_power() {
+        return Ok((value.term().clone(), value.condition().clone()));
+    }
+    let (term, witnesses) = remove_negative_exponents(value.term(), context)?;
+    let condition = if domain::is_truth(&witnesses) == Some(true) {
+        value.condition().clone()
+    } else {
+        domain::conjoin(&[value.condition().clone(), witnesses], context)?
+    };
+    Ok((term, condition))
 }
 
 /// Removes cancelled negative-exponent witnesses from strict positions of

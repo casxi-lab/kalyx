@@ -361,8 +361,7 @@ pub(super) fn differentiate(
 
     let scope = value.assumptions();
     let var_term = Term::symbol(variable, context)?;
-    let mut current_term = value.term().clone();
-    let mut current_cond = value.condition().clone();
+    let (mut current_term, mut current_cond) = witness::separate_witnesses(value, context)?;
 
     let mut step_index: u64 = 0;
     while step_index < order {
