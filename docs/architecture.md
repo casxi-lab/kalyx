@@ -224,9 +224,11 @@ There is one term type, `Term`, and every operation (parsing,
 canonicalization, expansion, differentiation) produces it. A `Term` is a
 shared immutable tree: a reference-counted node, `Term(Rc<Node>)`, with
 private fields. A node holds its kind, its children as a `Vec<Term>`, and
-cached values: the tree size, the depth, the logical bytes and whether the
-term holds a power with a negative exponent. A node never changes after it is
-built.
+cached values: the tree size, the depth, the logical bytes, whether the term
+holds a power with a negative exponent whose base is not a constant, and whether
+it holds a `piecewise` or a `substitute` that a
+[witness](#negative-exponent-invariant) keeps whole. A node never changes after
+it is built.
 
 Cloning a term is $O(1)$ and subterms may be shared, but sharing is invisible:
 equality and ordering compare structure and never use `Rc::ptr_eq`, and
@@ -354,19 +356,17 @@ subterm fails at once and cannot be absorbed by the term around it:
   `max_exponent` before any large value is built.
 
 A branch of `piecewise` that a decided condition discards is never built,
-so it cannot fail ([call nodes](#call-nodes); function-value branch builders in
-[branches](#branches) are planned); every subterm that is built is evaluated
-strictly.
+so it cannot fail ([call nodes](#call-nodes), and for function values
+[branches](#branches)); every subterm that is built is evaluated strictly.
 
 ### Negative-exponent invariant
 
 Write $N(t)$ for the set of bases that occur with a negative exponent in a term
-$t$, and $\max N(t)$ for those elements of $N(t)$ that do not themselves occur
-with a negative exponent inside another element. A base that is a sum is taken
-by its primitive part, also inside the witnesses below: a power of a sum
-$s = c \cdot p$ raises $p$, and since $c \ne 0$, $s$ and $p$ are 0 at the same
-points. A [constant](#constants) is never 0 and, like a number, never an
-element of $N(t)$. Canonicalization never shrinks this set:
+$t$. A base that is a sum is taken by its primitive part, also inside the
+witnesses below: a power of a sum $s = c \cdot p$ raises $p$, and since
+$c \ne 0$, $s$ and $p$ are 0 at the same points. A [constant](#constants) is
+never 0 and, like a number, never an element of $N(t)$. Canonicalization never
+shrinks this set:
 
 ```math
 N(\mathrm{input}) \subseteq N(\mathrm{output})
@@ -377,38 +377,57 @@ The invariant is stated for the value classes, ranks 0 to 6. A
 $\mathrm{false} \land (1/x \gt 0) = \mathrm{false}$ loses $x$, but only where
 the condition has a value.
 
+Inside some calls a base that is 0 does not make the call undefined: a
+`piecewise` evaluates one branch, and a `substitute` evaluates its target at
+other values of the bound names. A *scoped call* is a `piecewise` that holds a
+negative power, a `substitute` whose target holds one, or a `derivative` whose
+first operand holds a scoped call. The *open poles* of a term are the bases of
+its negative powers outside every scoped call, and its scoped calls outside
+every other one. The sum, the product, the power and the calls of registered
+functions never shrink the set of the open poles either. The
+[terms contract](components/terms/contract.md#negative-exponents-and-witnesses)
+states these definitions in full.
+
 The negative power that `power` and `divide` introduce is kept as well: the
 result is undefined wherever the base or the divisor is 0, unless the
 construction fails with `DivisionByZero`. The canonical form of an input
-without `piecewise` therefore never hides a point where a base of a negative
-power of the input is 0, and for an input without calls these are all the
-points where it is undefined; with `piecewise`, this holds only in
-the weaker form that the [terms
-contract](components/terms/contract.md#negative-exponents-and-witnesses)
-states, since the witness rules can drop a point where the input is undefined
-only through a `piecewise`. The other calls are total uninterpreted atoms of
-the term core, and the partiality of a function is carried by the condition of
-a [function value](#domains-of-calls), which is planned, not by the term. So a
-term built with the term constructors alone can hide a point where one of its
-calls is undefined, as the terms contract states: as terms, $0 \cdot \log x$
-and $\log x - \log x$ are 0 and $(\log x)^0$ is 1, and the function value of
-each is to keep the condition $x \ne 0$. Where a simplification would lose a
-base, the term keeps a witness instead:
+therefore never hides a point where an open pole of the input makes it
+undefined, a base that is 0 or a scoped call without a value, and for an input
+without calls these are all the points where it is undefined. The domains of the
+other calls are not in the term: the call of a registered function is a total
+uninterpreted atom of the term core, and a `piecewise` without a negative power
+and a `derivative` of a term without a scoped call leave nothing of their own
+domain where they cancel. That domain is carried by the condition of a
+[function value](#domains-of-calls). So a term built with the term constructors
+alone can hide a point where one of its calls is undefined, as the terms
+contract states: as terms, $0 \cdot \log x$ and $\log x - \log x$ are 0 and
+$(\log x)^0$ is 1, and the function value of each keeps the condition
+$x \ne 0$.
 
-- a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,
-  and the number 0 when the set is empty;
-- when $N(t)$ is not empty, $t^0$ is $\prod_{b \in \max N(t)} (b^{-1})^0$;
-- in a sum, monomials that cancel to zero leave the bases that the remaining
-  monomials do not cover in a single witness monomial with coefficient 0;
-- in a product, a witness factor with exponent 0 is dropped when the other
-  factors already cover its base;
-- a witness $(b^{-1})^0$ raised to any integer power is the witness itself,
+Where a simplification would lose an open pole, the term keeps a witness
+instead. The factor that keeps a base $b$ is $b^{-1}$, and the factor that keeps
+a scoped call $p$ is $p$ itself. Of the open poles to be kept, a witness names
+only the maximal ones, those that are not themselves open poles of the base of
+another one:
+
+- a product whose coefficient is 0 is 0 times the product of these factors, and
+  the number 0 when there are no open poles;
+- $t^0$ is the product of the powers $w^0$ of these factors $w$, and the number
+  1 when there are none;
+- in a sum, monomials that cancel to zero leave the open poles that the
+  remaining monomials do not hold in a single witness monomial with
+  coefficient 0;
+- in a product, a witness factor $w^0$ is dropped when the other factors
+  already hold its open pole;
+- a witness $w^0$ raised to any integer power is the witness itself,
   so $((x^{-1})^0)^{-1} = (x^{-1})^0$.
 
 So $x^2 x^{-1}$, $x x^{-1}$, $(x^{-1})^{-1}$, $0 \cdot x^{-1}$ and
 $(x^{-1})^0$ each stay as written, while $x^{-1} x^{-2} = x^{-3}$ and
-$0 \cdot (2x + 2y)^{-1} = 0 \cdot (x + y)^{-1}$. Removing negative exponents
-under conditions is an explicit operation of the
+$0 \cdot (2x + 2y)^{-1} = 0 \cdot (x + y)^{-1}$. With
+$p = \mathrm{piecewise}(x = 0, 1, x^{-1})$, which is 1 at $x = 0$, the terms
+$0 \cdot p$ and $p^0$ stay as written as well, and $p - p = 0 \cdot p$. Removing
+negative exponents under conditions is an explicit operation of the
 [function values](#removing-negative-exponents), never part of a
 constructor.
 
@@ -806,11 +825,13 @@ conditions of the children are conjoined.
   `rootn`, it adds the domain of the call to the condition; the functions
   defined on all their arguments add nothing. A call of `derivative` or
   `substitute` adds `defined(…)` of itself.
-- The term core treats every call other than `piecewise` as a total
+- The term core treats the call of a registered function as a total
   uninterpreted atom
   ([negative exponents](#negative-exponent-invariant)), so the condition is
-  the one record of the domains of calls. A term built with the term
-  constructors alone can hide the points where its calls are undefined, as
+  the one record of its domain. A `piecewise`, a `substitute` or a `derivative`
+  that cancels stays in the term when it is a scoped call, and otherwise leaves
+  its domain to the condition alone as well. A term built with the term
+  constructors alone can therefore hide points where its calls are undefined, as
   the [terms contract](components/terms/contract.md#negative-exponents-and-witnesses)
   states.
 
@@ -857,14 +878,14 @@ weaker guarantee rather than enforcing $D_c$ everywhere.
   `OutsideDomain`. Substitution, `at` and `f-refine` decide the condition
   first as well when they rebuild a `piecewise`. Every term that is built is
   evaluated [strictly](#strict-numeric-evaluation).
-- **A known limit.** The zero product keeps the bases of negative powers
-  inside the branches: $0 \cdot \mathrm{piecewise}(x = 0, 1, 1/x)$ is
-  $0 \cdot x^{-1}$, which fails at $x = 0$, where the input has the value 0.
-  Such an input fails there; where the input and the result both have a
-  value they agree, but at a point where the input is undefined only
-  through a `piecewise`, the result can have a value, as
-  [negative exponents and witnesses](components/terms/contract.md#negative-exponents-and-witnesses)
-  states.
+- **A `piecewise` that cancels.** The term core keeps a `piecewise` that holds a
+  negative power whole where it [cancels](#negative-exponent-invariant), so a
+  base in a branch counts only where that branch is selected:
+  $0 \cdot \mathrm{piecewise}(x = 0, 1, 1/x)$ stays as it is, and `f-subs` with
+  $x = 0$ gives 0 with the condition `true`. A `piecewise` without a negative
+  power leaves the term, and only the condition that the builder gave it keeps
+  $D_c$: $0 \cdot \mathrm{piecewise}(x \gt 0, 1, 2)$ is 0 with the condition
+  `or(x > 0, not(x > 0))`.
 
 ### Removing negative exponents
 
@@ -877,21 +898,29 @@ undefined, the whole term is undefined.
 
 The operation that removes negative exponents under conditions works on the
 strict positions. There it merges the factors with the same base and
-exponents of opposite signs and removes the three witnesses, and it adds to
-the condition $b \ne 0$ for each base $b$ that it cancels. At a
-$\mathrm{piecewise}(c, a, e)$ in a strict position, it works on each branch
-separately and joins the conditions $C_a^{\ast}$ and $C_e^{\ast}$ of the two
-results as $(c \land C_a^{\ast}) \lor (\lnot c \land C_e^{\ast})$. A call
-of `derivative` or `substitute` is an atom. The result has the same domain
+exponents of opposite signs and removes the three witnesses. It adds to
+the condition $b \ne 0$ for each base $b$ that it cancels, and the whole domain
+of each call that a removed witness kept: for a $\mathrm{piecewise}(c, a, e)$
+the domain that [branches](#branches) states, and for a `derivative` or a
+`substitute` `defined(…)` of the call. At a $\mathrm{piecewise}(c, a, e)$ in a
+strict position, it works on each branch separately and joins the conditions
+$C_a^{\ast}$ and $C_e^{\ast}$ of the two results as
+$(c \land C_a^{\ast}) \lor (\lnot c \land C_e^{\ast})$. A call of
+`derivative` or `substitute` is an atom. The result has the same domain
 and the same value as the input: where a base that occurs with a negative
-exponent at a strict position is 0, the input is undefined, and a base that
-occurs only in a branch is carried by the condition of that branch.
+exponent at a strict position is 0, the input is undefined, a base that
+occurs only in a branch is carried by the condition of that branch, and a call
+that is removed with its witness is carried by its own domain.
 
 - $x^2 x^{-1}$ gives $x$ with $x \ne 0$, and $0 \cdot x^{-1}$ gives 0 with
-  $x \ne 0$; $1/x$ stays as it is. `at` at $x = 0$ therefore fails with
-  `DivisionByZero` on $1/x$ and with `OutsideDomain` on $x^2 x^{-1}$.
-- $\mathrm{piecewise}(x = 0, 1, x/x)$ is 1 everywhere, and `at` at $x = 0$
-  gives 1.
+  $x \ne 0$; $1/x$ stays as it is. `f-subs` with $x = 0$ therefore fails with
+  `OutsideDomain` on $x^2 x^{-1}$, as it does on $1/x$.
+- $\mathrm{piecewise}(x = 0, 1, x/x)$ is 1 everywhere, and `f-subs` with
+  $x = 0$ gives 1.
+- $0 \cdot \mathrm{piecewise}(x = 0, 1, 1/x)$ gives 0 with the condition
+  `or(x == 0, and(x != 0, not(x == 0)))`, which is true at $x = 0$, and 0 times
+  `substitute(1/t, t = x)` gives 0 with the condition
+  `defined(substitute(t^(-1), t = x))`.
 - The operation has a name in the function expressions and is never part of
   a constructor: it reads terms through the accessors and rebuilds them with
   the public constructors. Every command that builds a function value, such

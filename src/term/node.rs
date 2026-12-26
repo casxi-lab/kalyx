@@ -16,6 +16,7 @@ use crate::number::Rational;
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 use super::exponent;
+use super::formal;
 use super::{CallClass, CondShape, Term};
 
 /// The shape of a node, with the data that the node holds itself. The
@@ -113,6 +114,9 @@ pub(super) struct TermNode {
     /// Whether $N$ of the term, this node included, is not empty: whether it
     /// holds a power with a negative exponent whose base is not a constant.
     pub(super) negative: bool,
+    /// Whether the term, this node included, holds a `piecewise` or a
+    /// `substitute` that is a scoped call ([`formal::scopes_negative`]).
+    pub(super) scoped: bool,
 }
 
 /// The measures of a node that passed its checks.
@@ -121,17 +125,31 @@ struct NodeMeasure {
     size: u64,
     depth: u64,
     bytes: u64,
-    negative: bool,
+    marks: Marks,
 }
 
+/// What the witnesses of a term read of it without a walk, for a node alone
+/// or for the whole term under it.
+#[derive(Clone, Copy)]
+struct Marks {
+    negative: bool,
+    scoped: bool,
+}
+
+/// The marks of a leaf, which holds neither.
+const UNMARKED: Marks = Marks {
+    negative: false,
+    scoped: false,
+};
+
 /// The sums over the children of a node: their tree sizes and logical bytes,
-/// `None` when a sum does not fit in a `u64`, their largest depth and
-/// whether any of them holds a negative power.
+/// `None` when a sum does not fit in a `u64`, their largest depth and the
+/// marks that any of them has.
 struct ChildTotals {
     size: Option<u64>,
     bytes: Option<u64>,
     depth: u64,
-    negative: bool,
+    marks: Marks,
 }
 
 impl Drop for TermNode {
@@ -163,8 +181,11 @@ fn release(term: Term, stack: &mut Vec<Term>) {
 /// not charged.
 pub(super) fn make(shape: TermShape, children: Vec<Term>, context: &mut Context) -> Result<Term> {
     let own = shape_bytes(&shape, children.len());
-    let negative = is_negative_power(&shape) && !holds_constant(&children);
-    let measure = admit(own, negative, &children, context)?;
+    let marks = Marks {
+        negative: is_negative_power(&shape) && !holds_constant(&children),
+        scoped: formal::scopes_negative(&shape, &children),
+    };
+    let measure = admit(own, marks, &children, context)?;
     context.charge(node_charge(children.len()))?;
     Ok(allocate(shape, children, measure))
 }
@@ -174,7 +195,7 @@ pub(super) fn make(shape: TermShape, children: Vec<Term>, context: &mut Context)
 /// only then copies the name.
 pub(super) fn make_symbol(name: &str, context: &mut Context) -> Result<Term> {
     let length = name.len() as u64;
-    let measure = admit(Some(length), false, &[], context)?;
+    let measure = admit(Some(length), UNMARKED, &[], context)?;
     context.charge(length.saturating_add(1))?;
     Ok(allocate(
         TermShape::Symbol(Box::from(name)),
@@ -187,7 +208,7 @@ pub(super) fn make_symbol(name: &str, context: &mut Context) -> Result<Term> {
 /// the bytes of its name as its own bytes, and charges one unit.
 pub(super) fn make_constant(constant: NamedConstant, context: &mut Context) -> Result<Term> {
     let length = constant.name().len() as u64;
-    let measure = admit(Some(length), false, &[], context)?;
+    let measure = admit(Some(length), UNMARKED, &[], context)?;
     context.charge(node_charge(0))?;
     Ok(allocate(
         TermShape::Constant(ConstantShape::Named(constant)),
@@ -233,7 +254,7 @@ fn make_algebraic_constant(
     check_algebraic_bits(&coefficients, context)?;
     let head_bytes = if complex { 5 } else { 4 };
     let own = algebraic_bytes(head_bytes, &coefficients, index);
-    let measure = admit(own, false, &[], context)?;
+    let measure = admit(own, UNMARKED, &[], context)?;
     let charge = (coefficients.len() as u64).saturating_add(1);
     context.charge(charge)?;
     let id = AlgebraicId {
@@ -275,10 +296,11 @@ fn node_charge(children: usize) -> u64 {
 
 /// The checks of a new node whose own bytes are `own` and whose children are
 /// `children`: the depth against `max_depth`, then the tree size and the
-/// logical bytes with `check_storage` at scope `Value`.
+/// logical bytes with `check_storage` at scope `Value`. `marks` are those of
+/// the node itself, without its children.
 fn admit(
     own: Option<u64>,
-    negative: bool,
+    marks: Marks,
     children: &[Term],
     context: &Context,
 ) -> Result<NodeMeasure> {
@@ -298,7 +320,7 @@ fn admit(
         size: cost.nodes,
         depth,
         bytes: cost.bytes,
-        negative: negative || totals.negative,
+        marks: join_marks(marks, totals.marks),
     })
 }
 
@@ -336,7 +358,7 @@ fn child_totals(children: &[Term]) -> ChildTotals {
         size: Some(0),
         bytes: Some(0),
         depth: 0,
-        negative: false,
+        marks: UNMARKED,
     };
     let mut index = 0;
     while index < children.len() {
@@ -346,12 +368,22 @@ fn child_totals(children: &[Term]) -> ChildTotals {
         if child.depth > totals.depth {
             totals.depth = child.depth;
         }
-        if child.negative {
-            totals.negative = true;
-        }
+        let marks = Marks {
+            negative: child.negative,
+            scoped: child.scoped,
+        };
+        totals.marks = join_marks(totals.marks, marks);
         index += 1;
     }
     totals
+}
+
+/// The marks that `left` or `right` has.
+const fn join_marks(left: Marks, right: Marks) -> Marks {
+    Marks {
+        negative: left.negative || right.negative,
+        scoped: left.scoped || right.scoped,
+    }
 }
 
 /// `total + value`, or `None` when `total` is `None` or the sum does not fit
@@ -371,7 +403,8 @@ fn allocate(shape: TermShape, children: Vec<Term>, measure: NodeMeasure) -> Term
         size: measure.size,
         depth: measure.depth,
         bytes: measure.bytes,
-        negative: measure.negative,
+        negative: measure.marks.negative,
+        scoped: measure.marks.scoped,
     }))
 }
 

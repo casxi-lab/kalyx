@@ -11,10 +11,15 @@ use crate::term::{CallClass, CondShape, Relation, Term, TermKind};
 use crate::{Context, Error, FaultKind, LimitField, Result};
 
 use super::domain;
+use super::refine;
 
 /// One rewriting region (the root term or one branch of a `piecewise`).
 struct Region {
+    /// Bases of negative powers that the rewriting dropped.
     candidates: Vec<Term>,
+    /// Terms that the rewriting dropped as a whole.
+    dropped: Vec<Term>,
+    /// Conditions that the rewriting found on its way.
     extra_conds: Vec<Term>,
 }
 
@@ -22,7 +27,35 @@ impl Region {
     fn new() -> Self {
         Self {
             candidates: Vec::new(),
+            dropped: Vec::new(),
             extra_conds: Vec::new(),
+        }
+    }
+
+    /// Records what the factors of a dropped witness keep: the strict bases
+    /// of a negative power, whose nonzero condition also tells where the base
+    /// is undefined, and any other factor, such as a `piecewise`, as a whole.
+    fn drop_factors(&mut self, factors: &[Term], context: &mut Context) -> Result<()> {
+        let mut powers = Vec::with_capacity(factors.len());
+        for factor in factors {
+            if factor.as_power().is_some_and(|(_, exponent)| exponent < 0) {
+                powers.push(factor.clone());
+            } else {
+                context.charge(1)?;
+                self.dropped.push(factor.clone());
+            }
+        }
+        let bases = strict_negative_bases(&powers, context)?;
+        self.candidates.extend(bases);
+        Ok(())
+    }
+
+    /// Records what the core of a dropped zero monomial keeps: its factors,
+    /// or the core itself when it is not a product.
+    fn drop_core(&mut self, core: &Term, context: &mut Context) -> Result<()> {
+        match core.as_product() {
+            Some((_, factors)) => self.drop_factors(factors, context),
+            None => self.drop_factors(std::slice::from_ref(core), context),
         }
     }
 }
@@ -468,8 +501,7 @@ fn finish_power(
     context: &mut Context,
 ) -> Result<Term> {
     if exponent == 0 {
-        let bases = strict_negative_bases(std::slice::from_ref(&base_star), context)?;
-        region.candidates.extend(bases);
+        region.drop_factors(std::slice::from_ref(&base_star), context)?;
         return Term::number(Rational::from(1_i64), context);
     }
     if exponent < 0
@@ -497,8 +529,7 @@ fn finish_product(
     context: &mut Context,
 ) -> Result<Term> {
     if coeff.is_zero() {
-        let bases = strict_negative_bases(&factors, context)?;
-        region.candidates.extend(bases);
+        region.drop_factors(&factors, context)?;
         return Term::number(Rational::from(0_i64), context);
     }
 
@@ -521,8 +552,7 @@ fn finish_product(
             collect_product_items(cur_coeff, &cur_factors, region, context)?;
 
         if round_coeff.is_zero() {
-            let bases = strict_negative_bases(&cur_factors, context)?;
-            region.candidates.extend(bases);
+            region.drop_factors(&cur_factors, context)?;
             return Term::number(Rational::from(0_i64), context);
         }
 
@@ -536,8 +566,7 @@ fn finish_product(
 
         if let Some((rc, rfs)) = rebuilt.as_product() {
             if rc.is_zero() {
-                let bases = strict_negative_bases(rfs, context)?;
-                region.candidates.extend(bases);
+                region.drop_factors(rfs, context)?;
                 return Term::number(Rational::from(0_i64), context);
             }
             if needs_another_product_round(rfs, context)? {
@@ -551,8 +580,7 @@ fn finish_product(
         if let Some((base, exp)) = rebuilt.as_power()
             && exp == 0
         {
-            let bases = strict_negative_bases(std::slice::from_ref(base), context)?;
-            region.candidates.extend(bases);
+            region.drop_factors(std::slice::from_ref(base), context)?;
             return Term::number(Rational::from(1_i64), context);
         }
         return Ok(rebuilt);
@@ -600,8 +628,7 @@ fn collect_product_items(
                     return Err(domain::internal("power term without parts"));
                 };
                 if exp == 0 {
-                    let bases = strict_negative_bases(std::slice::from_ref(base), context)?;
-                    region.candidates.extend(bases);
+                    region.drop_factors(std::slice::from_ref(base), context)?;
                 } else if base.kind() == TermKind::Sum {
                     let (content, prim) = extract_sum_content(base, context)?;
                     if content != Rational::from(1_i64) {
@@ -777,8 +804,7 @@ fn finish_sum(
     for (coeff, core) in coeffs.iter().zip(cores) {
         context.charge(1)?;
         if coeff.is_zero() {
-            let bases = strict_negative_bases(&[core], context)?;
-            region.candidates.extend(bases);
+            region.drop_core(&core, context)?;
         } else if *coeff == Rational::from(1_i64) {
             summands.push(core);
         } else {
@@ -800,8 +826,7 @@ fn strip_sum_zero_witness(
     if let Some((coeff, factors)) = sum_term.as_product()
         && coeff.is_zero()
     {
-        let bases = strict_negative_bases(factors, context)?;
-        region.candidates.extend(bases);
+        region.drop_factors(factors, context)?;
         return Term::number(Rational::from(0_i64), context);
     }
     if let Some((constant, coeffs, cores)) = sum_term.as_sum() {
@@ -821,8 +846,7 @@ fn strip_sum_zero_witness(
             for (coeff, core) in coeffs.iter().zip(cores) {
                 context.charge(1)?;
                 if coeff.is_zero() {
-                    let bases = strict_negative_bases(std::slice::from_ref(core), context)?;
-                    region.candidates.extend(bases);
+                    region.drop_core(core, context)?;
                 } else if *coeff == Rational::from(1_i64) {
                     clean.push(core.clone());
                 } else {
@@ -868,13 +892,15 @@ fn finish_piecewise(
 }
 
 /// Finishes `region` for `region_term`: emits `b != 0` for each cancelled base
-/// in `candidates \ strict_negative_bases(region_term)` and conjoins with
-/// `region.extra_conds`.
+/// in `candidates \ strict_negative_bases(region_term)` and the domain of each
+/// term dropped as a whole, and conjoins them with `region.extra_conds`.
 fn finish_region(region: Region, region_term: Term, context: &mut Context) -> Result<(Term, Term)> {
     let remaining = strict_negative_bases(std::slice::from_ref(&region_term), context)?;
     let unique_candidates = sort_and_dedup_terms(&region.candidates, context)?;
     let cancelled = subtract_sorted_terms(&unique_candidates, &remaining, context)?;
     let mut conds = domain::nonzero_conditions(&cancelled, context)?;
+    let dropped = sort_and_dedup_terms(&region.dropped, context)?;
+    conds.extend(refine::erased_term_domain(&dropped, context)?);
     conds.extend(region.extra_conds);
     let cond = domain::conjoin(&conds, context)?;
     Ok((region_term, cond))

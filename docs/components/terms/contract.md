@@ -17,10 +17,11 @@ every public interface follows. The limits and the charges belong to the
 [errors and result states](../errors/contract.md), and the numbers in a term
 to the [exact numbers](../numbers/contract.md).
 
-**Status.** Implemented in `src/term.rs` and `src/term/`, at tier A1 (tested
-with a written contract); its canonical forms are planned for tier A2 in
-release 0.2. Their Lean specification is in `verification/Kalyx/Spec/Terms/`,
-and `verification/statements.json` records the state of its statements, as
+**Status.** Implemented in `src/term.rs` and `src/term/`, at tier A2
+(specification checked) for its canonical forms and at tier A1 (tested with a
+written contract) for the rest. The Lean specification of the canonical forms
+is in `verification/Kalyx/Spec/Terms/`, and `verification/statements.json`
+records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
 named constants $\pi$ and $i$, real and complex algebraic constants and the
 principal roots of rationals of [TRM-R13](#trm-r13), the calls of the
@@ -186,15 +187,17 @@ The crate root re-exports nothing of the component.
 
 - **One shared immutable tree.** A `Term` is a reference-counted node,
   `Term(Rc<TermNode>)`, with a private field. A node holds its shape, its
-  children and four cached values. The shape is the kind with the data that the
+  children and five cached values. The shape is the kind with the data that the
   node holds itself: the value of a number, the constant of a named constant,
   the name of a symbol, the head of a call, the exponent of a power, the
   coefficient of a product, the constant of a sum and the coefficients of its
   monomials, or the shape of a condition. The children, a `Vec<Term>`, are the
   base of a power, the factors of a product, the cores of the monomials of a
   sum, the arguments of a call and the operands of a condition. The cached
-  values are the tree size, the depth, the logical bytes and whether $N$ of
-  the term is not empty. A node never changes after it is built.
+  values are the tree size, the depth, the logical bytes, whether $N$ of the
+  term is not empty, and whether the term holds a `piecewise` or a `substitute`
+  that is a [scoped call](#negative-exponents-and-witnesses). A node never
+  changes after it is built.
 - **Sharing is invisible.** Cloning a term increments a count, and subterms
   may be shared, but no operation consults whether two terms share a node:
   equality and order compare structure, and every charge is the same for a
@@ -276,7 +279,8 @@ and the power of a product returns its factors here.
    primitive part
    $p$ ([scaling and primitive parts](#scaling-and-primitive-parts-of-sums)):
    $c$ multiplies into the coefficient, and $p$ becomes the item $(p, 1)$. A
-   one $(b^{-1})^0$ is set aside. A power $b^k$ with $k \ne 0$ becomes the item
+   [one](#negative-exponents-and-witnesses), which is a power with the exponent
+   0, is set aside. A power $b^k$ with $k \ne 0$ becomes the item
    $(b, k)$, whose exponent is checked as an [exponent](#exponents) here, and
    any other operand $t$, a constant, a symbol or a call, the item $(t, 1)$.
    Coefficients are multiplied exactly.
@@ -318,18 +322,17 @@ and the power of a product returns its factors here.
 4. **Factors.** Each key gives one factor: the base for the exponent 1, and
    the power $b^k$ otherwise.
 5. **Zero coefficient.** When the coefficient is 0, the product is the zero
-   witness $0 \cdot \prod_{b \in \max N} b^{-1}$ over the factors and the
-   ones that were set aside, or the number 0 when that set is empty
+   witness $0 \cdot \prod_{w \in \max P} w$ over the factors and the ones that
+   were set aside, or the number 0 when that set is empty
    ([negative exponents](#negative-exponents-and-witnesses)).
-6. **Ones.** Otherwise, the bases that the ones set aside hold with a
-   negative exponent and that the factors do not hold with one are kept by
-   the ones $(b^{-1})^0$ of their maximal elements, which join the factors;
-   so a one whose base the factors hold is dropped, and $N$ of the product
-   keeps $N$ of every one.
+6. **Ones.** Otherwise, the open poles that the ones set aside hold and that
+   the factors do not hold are kept by the ones $w^0$ of their maximal
+   elements $w$, which join the factors; so a one whose open pole the factors
+   hold is dropped, and $P$ of the product keeps $P$ of every one.
 7. **Order.** The factors are sorted by key: by base in the total order, and
-   for one base the key with a nonnegative exponent first. A one
-   $(b^{-1})^0$ has the key of its base $b^{-1}$ with a nonnegative exponent,
-   and a power of a constant the key of the constant.
+   for one base the key with a nonnegative exponent first. A one $w^0$ has the
+   key of its base $w$, which is a reciprocal $b^{-1}$ or a call, with a
+   nonnegative exponent, and a power of a constant the key of the constant.
 8. **Assembly.** Without factors the product is its coefficient, a number;
    with the coefficient 1 and one factor it is that factor; with another
    coefficient and one factor that is a sum, it is that sum scaled by the
@@ -339,7 +342,7 @@ Operands that are numbers and exactly one sum $s$ are not collected. Each
 operand is taken and charged in order, the numbers multiply into the
 coefficient $a$, and the exponent 1 of the item of $s$ is checked as an
 [exponent](#exponents), as step 2 checks it; then the product is the zero
-witness of $\max N(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise
+witness of $\max P(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise
 $s$ [scaled](#scaling-and-primitive-parts-of-sums) by $a$. This is the
 term that steps 1 to 8 give, which take $s = c \cdot p$ and scale $p$ by
 $a c$, but neither the content nor the primitive part of $s$ is computed:
@@ -360,9 +363,10 @@ limits ([scaling](#scaling-and-primitive-parts-of-sums)).
    [exact numbers](../numbers/contract.md#checks-and-charges) state.
 3. The exponent 1 gives the base.
 4. The exponent 0 gives the number 1 when $N(\mathrm{base})$ is empty, so
-   $c^0 = 1$ for a constant $c$, and otherwise the ones $(b^{-1})^0$ of the
-   elements $b$ of $\max N(\mathrm{base})$: the one itself for a single
-   element, and otherwise the product of the ones with the coefficient 1.
+   $c^0 = 1$ for a constant $c$, and otherwise the
+   [ones](#negative-exponents-and-witnesses) $w^0$ of the elements $w$ of
+   $\max P(\mathrm{base})$: the one itself for a single element, and otherwise
+   the product of the ones with the coefficient 1.
    `power` does not follow [convention
    17](../../conventions/public-api.md#17-no-implicit-conventions) in this rule
    and in rule 2: it states $0^0 = 1$, and so $t^0 = 1$ also where $t$ is 0,
@@ -395,8 +399,7 @@ limits ([scaling](#scaling-and-primitive-parts-of-sums)).
 So $(x^{-1})^2 = x^{-2}$, $(x^2)^{-1} = x^{-2}$ and $(x^2)^3 = x^6$, while
 $(x^{-1})^{-1}$ and $(x^{-2})^{-3}$ stay as written; a power of a power merges
 only where no base that occurs with a negative exponent is lost. Every integer
-power of a one $(b^{-1})^0$ is the one itself, so
-$((x^{-1})^0)^{-1} = (x^{-1})^0$.
+power of a one is the one itself, so $((x^{-1})^0)^{-1} = (x^{-1})^0$.
 
 ### Sums
 
@@ -417,13 +420,13 @@ negation of its operand, which
 2. **Merging.** The monomials are sorted by core in the total order, and
    monomials with equal cores add their coefficients.
 3. **Cancellation.** Monomials whose coefficient became 0 are removed. The
-   bases of $N$ of their cores that $N$ of no remaining core holds are kept in
-   a single witness monomial with the coefficient 0, $0 \cdot \prod_b b^{-1}$
-   over the maximal elements of those bases, at its place among the cores; its
-   core is $b^{-1}$ for one base and the product of the reciprocals with the
-   coefficient 1 otherwise.
+   [open poles](#negative-exponents-and-witnesses) of their cores that no
+   remaining core holds are kept in a single witness monomial with the
+   coefficient 0, $0 \cdot \prod_w w$ over the maximal elements $w$ of those
+   poles, at its place among the cores; its core is $w$ for one element and the
+   product of the elements with the coefficient 1 otherwise.
 4. **Assembly.** Without monomials and with the constant 0, the sum is the
-   zero witness of the bases of rule 3, or the number 0 when there are none.
+   zero witness of the poles of rule 3, or the number 0 when there are none.
    Without monomials it is its constant, a number. With the constant 0 and
    one monomial it is that monomial: its core for the coefficient 1, and
    otherwise the product of the coefficient and the factors of the core.
@@ -443,7 +446,7 @@ their grouping.
   the witness monomial of $s$ stay, and no other coefficient becomes 0, so
   the scaled sum is canonical as it is built. $1 \cdot s$ is $s$, and
   $0 \cdot s$ follows the witnesses: it is the zero witness of
-  $\max N(s)$. A product of numbers and one sum scales the sum itself,
+  $\max P(s)$. A product of numbers and one sum scales the sum itself,
   from its own constant and coefficients, never through its primitive
   part, and the constant 0 times $c$ is 0 after a check of the bits of
   $c$ alone, so a scaling builds and checks no primitive part: it checks
@@ -503,7 +506,7 @@ their grouping.
   is $p = s / c$, the scaling of $s$ by $1/c$, whose content is 1; a sum
   whose content is 1 is its own primitive part. Only the division of
   rationals is used, never a greatest common divisor. $p$ has the cores of
-  $s$, so $N(p) = N(s)$, and $p$ is 0 exactly where $s$ is.
+  $s$, so $N(p) = N(s)$ and $P(p) = P(s)$, and $p$ is 0 exactly where $s$ is.
 - **Sums as factors and bases.** A sum that is a factor of a product with
   other operands than numbers, or the base of a power, is taken as
   $s = c \cdot p$: $c$ joins the coefficient of the product, and
@@ -512,7 +515,7 @@ their grouping.
   $(2x + 2y)^2 = 4 (x + y)^2$, $(1 - x)^{-1} = -(x - 1)^{-1}$ and
   $(3x + 2y) z = 3 (x + \frac{2}{3} y) z$, written `2*z*(x + y)`,
   `4*(x + y)^2`, `-(-1 + x)^(-1)` and `3*z*(x + 2/3*y)`. The exponent 0 of
-  rule 4 of powers agrees: $c^0 = 1$, and $\max N(p) = \max N(s)$.
+  rule 4 of powers agrees: $c^0 = 1$, and $\max P(p) = \max P(s)$.
 
 So with $s = x + y$, $a = 2s$ and $b = -s$, the sums $a + b + b$ and
 $(a + b) + b$ are both 0, $(a + b) + (a + b)$ and $a + b + a + b$ are both
@@ -527,11 +530,12 @@ invariants:
   a symbol a valid name that is not reserved;
 - a power $b^k$ has a base that is neither a number nor a product, a base that
   is a sum is primitive, and the exponent is not 1; the exponent is 0 only in a
-  one $(c^{-1})^0$; and when the base is a power $c^j$, the merge condition of
-  rule 7 of [powers](#powers) does not hold for $j$ and $k$; the base is not
-  $i$, whose powers reduce; when the base is a root of a literal degree $n$,
-  the exponent is below $n$; and a one $(c^{-1})^0$ has a base $c$ that is not
-  a constant;
+  one $w^0$, whose base $w$ is a [keeper](#negative-exponents-and-witnesses):
+  $c^{-1}$ over a base $c$ that is not a constant, or a scoped call;
+  when the base is a power $c^j$, the merge condition of rule 7 of
+  [powers](#powers) does not hold for $j$ and $k$; the base is not $i$, whose
+  powers reduce; and when the base is a root of a literal degree $n$, the
+  exponent is below $n$;
 - a registered call has the arity of its function, and no rule of the
   [call constructor](#the-call-constructor) rewrites it or rejects it;
 - a product has at least one factor, and a single factor only with a
@@ -539,19 +543,17 @@ invariants:
   a number or a product, and a factor that is a sum is primitive; the keys of
   the factors increase strictly in the order of rule 7 of
   [products](#products), so a constant gives at most one factor, whose exponent
-  is not 0; with the coefficient 0, every factor is a reciprocal $b^{-1}$ of a
-  base that is not a constant, and no base occurs with a negative exponent
-  inside another; with any other coefficient, no other factor holds the base of
-  a one with a negative exponent, and no base of a one occurs with a negative
-  exponent inside the base of another one;
+  is not 0; with the coefficient 0, every factor is a keeper and none lies
+  inside another; with any other coefficient, the base $w$ of a one $w^0$ is an
+  open pole of no factor other than the ones, and lies inside the base of no
+  other one;
 - a sum has at least two parts, its monomials and its constant when that is not
   0; its cores increase strictly in the total order; no core is a number or a
   sum, and a core that is a product has the coefficient 1; and at most one
   monomial has the coefficient 0, the witness monomial of rule 3 of
-  [sums](#sums), whose core is a reciprocal or a product of reciprocals with
-  the coefficient 1, of bases that are not constants, whose bases no other core
-  holds with a negative exponent, and none of whose bases occurs with a
-  negative exponent inside another of them.
+  [sums](#sums), whose core is a keeper or a product of keepers with the
+  coefficient 1, none of them inside another, and no other core holds any of
+  them as an open pole.
 
 ### Strict numeric evaluation
 
@@ -574,19 +576,68 @@ subterm fails at once and cannot be absorbed by the term around it:
 
 Write $N(t)$ for the set of bases that occur with a negative exponent in a term
 $t$: the bases $b$ of every power $b^k$ with $k \lt 0$ in $t$ whose base is not
-a constant, nested ones included. A constant is an exact number other than 0,
-so a negative power of a constant adds no base: $N$ of $\pi^{-1}$ is empty,
-while $N$ of $(\pi^{-1})^{-1}$ holds $\pi^{-1}$. A base that is a sum is taken
-by its [primitive part](#scaling-and-primitive-parts-of-sums), also inside the
+a constant, nested ones and those inside calls included. A constant is an exact
+number other than 0, so a negative power of a constant adds no base: $N$ of
+$\pi^{-1}$ is empty, while $N$ of $(\pi^{-1})^{-1}$ holds $\pi^{-1}$. A base
+that is a sum is taken by its
+[primitive part](#scaling-and-primitive-parts-of-sums), also inside the
 witnesses: a power of a sum $s = c \cdot p$ raises $p$, so every base of a
 canonical term that is a sum is primitive, and since $c \ne 0$, $s$ and $p$ are
-0 at the same points. Write $\max N(t)$ for those elements of $N(t)$ that do
-not themselves occur with a negative exponent inside another element. Every
-element of $N(t)$ outside $\max N(t)$ occurs with a negative exponent inside a
-maximal one, so a term that holds the maximal elements holds all of $N(t)$.
+0 at the same points.
 
-- **The invariant.** Canonicalization never shrinks this set: for every
-  constructor, $N$ of each operand is contained in $N$ of the result,
+A part of a term can cancel, by a factor 0, by the exponent 0 or against
+another monomial. A negative power in that part leaves a *witness* in the term,
+so that the canonical form stays undefined where the negative power is:
+$0 \cdot x^{-1}$ is not 0, since it has no value at $x = 0$. The witness holds
+the base of the negative power, or, when the power is inside one of the calls of
+the first rule below, that whole call.
+
+- **Scoped calls.** Some calls of the special forms do not evaluate every
+  operand at the point where they are evaluated themselves: `piecewise`
+  evaluates one branch, `substitute` evaluates its target at other values of the
+  bound names, and a `derivative` depends on its first operand near the point
+  and not only at it. The base of a negative power inside such an operand can be
+  0 where the call is defined, and the other way round, so the base cannot stand
+  for the call in a witness. A call is a *scoped call* in exactly these cases:
+  - a call `piecewise(c, a, b)` that holds a negative power anywhere, that is,
+    whose $N$ is not empty: in a branch, or in the condition, there also inside
+    `not`, `and`, `or` or `defined`. The condition is not told apart: `and`,
+    `or` and `defined` can have a truth value where an operand inside them is
+    undefined;
+  - a call `substitute(u, x1 = v1, ...)` whose target $u$ holds a negative
+    power. The bound values are always evaluated at the point itself, so
+    negative powers in them alone do not make the call scoped;
+  - a call `derivative(u, x, n)` whose first operand $u$ holds a scoped call, at
+    any depth. There the open poles of $u$ do not say where the derivative is
+    undefined.
+
+  As in $N$, a negative power of a constant does not count. So
+  $\mathrm{piecewise}(x \gt 0, 1, x^{-1})$,
+  $\mathrm{piecewise}(x^{-1} \gt 0, 1, 2)$ and
+  $\mathrm{substitute}(t^{-1}, t = 2)$ are scoped calls, while
+  $\mathrm{piecewise}(x \gt 0, 1, \pi^{-1})$,
+  $\mathrm{substitute}(t, t = x^{-1})$ and $\mathrm{derivative}(x^{-1}, x, 1)$
+  are not.
+- **Open poles.** The *open poles* $P(t)$ of a term $t$ are what its witnesses
+  have to keep, each written as the factor that keeps it, its *keeper*:
+  - $b^{-1}$, for every power $b^k$ with $k \lt 0$ in $t$ that lies in no scoped
+    call and whose base $b$ is not a constant;
+  - $p$ itself, for every scoped call $p$ in $t$ that lies in no other scoped
+    call. It is kept whole, and nothing inside it is an open pole of $t$.
+
+  $P(t)$ is empty exactly when $N(t)$ is, and every element of $N(t)$ is the
+  base of a keeper $b^{-1}$ of $P(t)$ or belongs to $N(p)$ for a scoped call $p$
+  of $P(t)$. A term that holds the open poles of $t$ therefore holds all of
+  $N(t)$.
+- **Maximal open poles.** A keeper $w$ lies inside a keeper $b^{-1}$ when
+  $w \in P(b)$; nothing lies inside a scoped call. $\max P(t)$ is the set of
+  those elements of $P(t)$ that lie inside no other element of $P(t)$. A term
+  that holds $\max P(t)$ holds all of $P(t)$: for a scoped call $p$,
+  $\max P(p^{-1})$ is $\{p^{-1}\}$, although $p$ is an open pole of $p^{-1}$ as
+  well.
+- **The invariants.** For every constructor of values, except where `piecewise`
+  selects a branch on a truth value ([TRM-R15](#trm-r15)), $N$ of each operand
+  is contained in $N$ of the result,
 
   ```math
   N(\mathrm{input}) \subseteq N(\mathrm{output})
@@ -598,7 +649,12 @@ maximal one, so a term that holds the maximal elements holds all of $N(t)$.
   `negative_bases` state that a constant is no base of $N$ only in their
   documentation; the result does not name it, and they do not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
-  in this.
+  in this. For the sum, the product and the power, and what is built from them,
+  the open poles of the result are exactly those of the operands and the
+  reciprocals of the bases that a negative power introduces, and the call of a
+  registered function keeps the open poles of its arguments. The special forms
+  do not keep them: a scoped call takes the place of those inside it, while
+  `derivative(u, x, 0)`, which is $u$, has those of $u$.
 - **Introduced negative powers.** The negative power that a constructor
   introduces is kept as well: the term that `power` returns for an exponent
   $k \lt 0$, or that `divide` returns, which raises its divisor to the power
@@ -610,66 +666,108 @@ maximal one, so a term that holds the maximal elements holds all of $N(t)$.
   which is 0 exactly where $b$ is; $c$ when $b = c^j$ with $j \gt 0$ and $c$ is
   not a constant; nothing when $b$ is a constant or a positive power of a
   constant, which is never 0; and, for a product $b$, these bases for each of
-  its factors, of which a one contributes none. A one $(c^{-1})^0$, which is
-  never 0, raised to $k$ is the one itself. With the invariant, the canonical
-  form of an input without `piecewise` therefore never hides a point where a
-  base of a negative power of the input is 0, also inside the arguments of a
-  call, and for an input without calls these are all the points where it is
-  undefined.
-- **Calls.** Built with the term constructors alone, a canonical form can
-  hide a point where a call of its input is undefined. The term core takes a
-  call as a total atom ([calls and reserved names](#calls-and-reserved-names))
-  whose domain adds no base to $N$, so $0 \cdot \log x$ and
-  $\log x - \log x$ are 0 and $(\log x)^0$ is 1, each defined at $x = 0$,
-  where $\log x$ is not. The call constructor fails for the domain of a call
-  only on the exact arguments that steps 2 and 4 of [the call
-  constructor](#the-call-constructor) name, such as $\log 0$ and
-  $\mathrm{rootn}(x, 0)$; the domains of the other calls are to be kept by
-  the conditions of function values, which are planned, as the
-  [architecture](../../architecture.md#domains-of-calls) states. In the same
-  way `has_negative_power()` reads $N$ alone: it is true for $x^{-1}$, and
-  false for $\pi^{-1}$, whose base is a constant and never 0, and for
-  $\log x$, so a false result does not mean that the term is defined
-  everywhere (`a_negative_power_of_a_nonzero_constant_is_not_a_negative_power`,
-  `a_canonical_form_can_hide_a_point_where_a_call_is_undefined`).
-- **`piecewise`.** With `piecewise` (planned), the witness rules can drop a
-  point where the input is undefined only through a `piecewise`: by its
-  condition or its number of arguments, or by a base that is 0 only inside a
-  condition or a branch of it. There the guarantee is weaker: where the input
-  and its canonical form both have a value, the values are equal, and where
-  every value inside each `piecewise` of the operands, the `piecewise` itself
-  included, is defined, a value of the canonical form is a value of the input.
-- **Three witnesses.** Where a simplification would lose a base, the term
+  its factors, of which a one contributes none. A one, which is never 0, raised
+  to $k$ is the one itself. With the invariants, the canonical form of an input
+  therefore never hides a point where the base of a negative power outside every
+  scoped call is 0, also inside the arguments of a call, nor a point where a
+  scoped call outside every other one is undefined. For an input without calls,
+  these are all the points where it is undefined.
+- **Three witnesses.** Where a simplification would lose an open pole, the term
   keeps a witness instead:
-  - a product whose coefficient is 0 is $0 \cdot \prod_{b \in \max N} b^{-1}$,
-    and the number 0 when the set is empty;
-  - when $N(t)$ is not empty, $t^0$ is $\prod_{b \in \max N(t)} (b^{-1})^0$,
-    a product of ones;
-  - in a sum, monomials that cancel to zero leave the bases that the
-    remaining monomials do not cover in a single witness monomial with the
-    coefficient 0.
-- **Minimal witnesses.** A witness names the maximal elements of the bases it
-  keeps, and a one in a product is dropped when the other factors already
-  hold its base with a negative exponent. The maximal elements are the bases
-  without the inner ones, those that occur with a negative exponent inside
-  the base of a negative power of the same operands. Of the bases that the
-  other factors or the remaining monomials do not hold, the same test keeps
-  the maximal ones, since $N$ of a term holds every base inside each of its
-  elements.
-- **Powers of witnesses.** A one $(b^{-1})^0$ raised to any integer power is
-  the one itself.
+  - *The zero witness.* A product whose coefficient is 0 is
+    $0 \cdot \prod_{w \in \max P} w$ over the open poles of its factors and of
+    the ones set aside, and the number 0 when there are none. The factors stand
+    in the order of the factors of a [product](#products).
+  - *Ones.* For a term $t$ that is not a number, $t^0$ is
+    $\prod_{w \in \max P(t)} w^0$: the number 1 when $P(t)$ is empty, and the
+    single *one* $w^0$, which is $(b^{-1})^0$ or $p^0$, for one element. A
+    product sets its ones aside; the open poles that they hold and the other
+    factors do not hold are kept by the ones of their maximal elements. So $p^0$
+    is dropped beside $p$, $p^2$ or $p^{-1}$. Every integer power of a one is
+    the one itself.
+  - *The witness monomial.* In a sum, the open poles of the cores that cancel
+    and that no remaining core holds are kept by one monomial with the
+    coefficient 0. Its core is the keeper itself for one maximal element, and
+    otherwise the product of the keepers with the coefficient 1, again in the
+    order of the factors of a product.
+- **Minimal witnesses.** The maximal elements are the open poles without the
+  inner ones, those found inside the base of a negative power of the same
+  operands. Of the open poles that the other factors or the remaining monomials
+  do not hold, the same test keeps the maximal ones, since $P$ of a term holds
+  every open pole inside each of its elements. A base inside a scoped call is no
+  open pole of the term, so $x^{-1}$ beside a call does not stand for an
+  $x^{-1}$ inside it, nor the call for the $x^{-1}$ beside it.
+- **Limits.** Only negative powers and scoped calls leave a witness. The domain
+  of any other call is lost with the call when it cancels, and the canonical
+  form can then have a value at a point where the input has none:
+  - *A call of a registered function.* The term core takes it as a total atom
+    ([calls and reserved names](#calls-and-reserved-names)) whose domain adds
+    nothing to $N$ or $P$, so $0 \cdot \log x$ and $\log x - \log x$ are 0 and
+    $(\log x)^0$ is 1, each defined at $x = 0$, where $\log x$ is not. Only the
+    open poles of its arguments are kept: `0*log(piecewise(x > 1, 1/x, x))` is
+    `0*piecewise(x > 1, x^(-1), x)`, which is 0 at $x = 0$, where the input
+    takes the logarithm of 0. The call constructor fails for the domain of a
+    call only on the exact arguments that steps 2 and 4 of [the call
+    constructor](#the-call-constructor) name, such as $\log 0$ and
+    $\mathrm{rootn}(x, 0)$.
+  - *A special form that is not a scoped call.* A `piecewise` without a negative
+    power, a `substitute` whose target has none, and a `derivative` without a
+    scoped call leave no witness of their own domain where they are cancelled:
+    $0 \cdot \mathrm{piecewise}(x \gt 0, 1, 2)$ is 0, also where the condition
+    is undefined. It is the same when a substitution takes the negative powers
+    away: $0 \cdot \mathrm{piecewise}(x \gt 0, y^{-1}, 2)$ is kept whole, and
+    with $y = 1$ it is 0, so `f-subs` of
+    `piecewise(defined(0*piecewise(x > 0, 1/y, 2)), 3, 4)` with $x = i$ and
+    $y = 1$ is `piecewise(defined(0), 3, 4)`, which is 3, although $i \gt 0$ has
+    no truth value and the input is 4. Likewise
+    $0 \cdot \mathrm{substitute}(\mathrm{piecewise}(s \gt 0, 1, 2), s = i)$ is
+    0, although the call has no value anywhere;
+    $0 \cdot \mathrm{derivative}(x^{-1}, x, 1)$ is $0 \cdot x^{-1}$; and
+    $0 \cdot \mathrm{derivative}(\lvert x \rvert, x, 1)$ is 0, also at $x = 0$,
+    where $\lvert x \rvert$ has no derivative. The Lean
+    specification takes `derivative` as a function of the values of its
+    arguments, so it does not see where the derivative itself is undefined.
+
+  The domain of a call belongs to the condition of a
+  [function value](../functions/contract.md#fex-r02), as the
+  [architecture](../../architecture.md#domains-of-calls) states: `fexpr` of
+  `0*log(x)` is 0 with the condition `x != 0`. An operand of `defined`, the
+  first operand of a `derivative` and the target of a `substitute` have no
+  condition of their own, so a domain that is lost there stays lost. Where the
+  input and its canonical form both have a value, the values are equal, unless a
+  `defined` reads such a domain: `piecewise(defined(0*log(x)), 3, 4)` is
+  `piecewise(defined(0), 3, 4)`, which is 3 at $x = 0$, where the input is 4. In
+  the same way `has_negative_power()` reads $N$ alone: it is true for $x^{-1}$,
+  and false for $\pi^{-1}$, whose base is a constant and never 0, and for
+  $\log x$, so a false result does not mean that the term is defined everywhere
+  (`a_negative_power_of_a_nonzero_constant_is_not_a_negative_power`,
+  `a_canonical_form_can_hide_a_point_where_a_call_is_undefined`).
 
 So $x^2 x^{-1}$, $x x^{-1}$, $(x^{-1})^{-1}$, $0 \cdot x^{-1}$ and
 $(x^{-1})^0$ each stay as written, $x^{-1} - x^{-1} = 0 \cdot x^{-1}$,
 $5 + x^{-1} - x^{-1} = 5 + 0 \cdot x^{-1}$ and $x^{-1} x^{-2} = x^{-3}$; a
 base that is a sum is kept by its primitive part,
 $0 \cdot (2x + 2y)^{-1} = 0 \cdot (x + y)^{-1}$ and
-$(2x + 2y)^{-1} (x + y) = \frac{1}{2} (x + y) (x + y)^{-1}$. Removing
-negative exponents under conditions is an explicit operation of a later
-release, never part of a constructor.
+$(2x + 2y)^{-1} (x + y) = \frac{1}{2} (x + y) (x + y)^{-1}$. With calls:
 
-`negative_bases()` returns $N$ of the term, sorted in the total order and
-without repetitions.
+| Input | Canonical form | Reason |
+| --- | --- | --- |
+| `0*piecewise(x == 0, 1, 1/x)` | `0*piecewise(x == 0, 1, x^(-1))` | a scoped call is kept whole; both sides are 0 at $x = 0$ |
+| `piecewise(x == 0, 1, 1/x)^0` | `piecewise(x == 0, 1, x^(-1))^0` | the one $p^0$ |
+| `5 + piecewise(x == 0, 1, 1/x) - piecewise(x == 0, 1, 1/x)` | `5 + 0*piecewise(x == 0, 1, x^(-1))` | the witness monomial |
+| `0*substitute(1/t, t = x)` | `0*substitute(t^(-1), t = x)` | the target holds a negative power |
+| `0*substitute(t, t = 1/x)` | `0*x^(-1)` | a bound value is always evaluated |
+| `0*derivative(piecewise(x == 0, 1, 1/x), x, 1)` | `0*derivative(piecewise(x == 0, 1, x^(-1)), x, 1)` | a `derivative` of a scoped call |
+| `0*piecewise(x > 0, 1, 1/pi)` | `0` | $\pi$ is never 0, so the call is not scoped |
+| `0*piecewise(x > 1, 1/x, 1) + 1/x` | `0*piecewise(x > 1, x^(-1), 1) + x^(-1)` | the $x^{-1}$ inside the call and the one beside it do not stand for each other |
+| `0/(1 + piecewise(x > 1, 1/x, 1)) + 0*piecewise(x > 1, 1/x, 1)` | `0*(1 + piecewise(x > 1, x^(-1), 1))^(-1)` | the call lies inside the base, so only the base is maximal |
+
+Removing negative exponents under conditions is an explicit operation of the
+[function values](../functions/contract.md#fex-r05), never part of a
+constructor.
+
+`negative_bases()` returns $N$ of the term, the bases inside scoped calls
+included, sorted in the total order and without repetitions.
 
 ### Exponents
 
@@ -863,7 +961,7 @@ this release does with each:
 | Rules that need an assumption, such as $\sqrt{u^2} = \lvert u \rvert$ for a real $u$ | `f-refine` | not applied: $\sqrt{x^2}$ stays |
 | Rules whose left side has a smaller domain, such as $\exp(\log u) = u$ | `f-refine` | not applied: $\exp(\log x)$ stays |
 | The instances of these rules on exact constants, such as $\exp(\log 2) = 2$ | `f-refine` | not applied: $\exp(\log 2)$ stays |
-| Merging equal branches, and removing negative exponents under conditions | function values | planned, with the function values |
+| Merging equal branches, and removing negative exponents under conditions | [function values](../functions/contract.md) | not applied: $\mathrm{piecewise}(x \gt 0, 1, 1)$ and $x^2 x^{-1}$ stay |
 
 The rewritings that the architecture lists as not in the constructors of
 release 0.2, such as $\exp a \cdot \exp b = \exp(a + b)$, $\sin(\pi/6)$ and
@@ -1045,8 +1143,10 @@ in every run.
 | A coefficient other than 0 and 1 times a single factor that is a sum | the scaling of the sum by the coefficient, in place of a product node |
 | A product of numbers and one sum | 1 per operand and the product of the coefficient and each number; then for the coefficient 0 the zero witness of the sum, for 1 nothing, and otherwise the scaling of the sum by the coefficient; no content and no primitive part |
 | A power | 1 after the exponent check; for a numeric base `Rational::power`; for a product the power of the coefficient and 1 per factor; for a sum its content and its primitive part, and when the content $c$ is not 1, $c^k$ as `Rational::power`; 1 per merge of a power of a power |
-| $N$ of a list of terms | 1 per node visited (the roots, and the children of the nodes that hold a negative power), then sorting and merging the bases found; for the maximal bases of a witness, the inner bases, those found inside the base of a negative power, are collected in the same traversal, sorted and merged as well, and removed by a set difference |
-| A set difference of sorted bases | 1 per element, and the comparisons of a binary search |
+| $N$ of a list of terms | 1 per node visited (the roots, and the children of the nodes that hold a negative power), then sorting and merging the bases found |
+| The open poles of a list of terms | as $N$, but the children of a scoped call are not visited, and the bases and the calls found are sorted and merged each on their own; telling a scoped call reads the cached values of the node and of its operands and charges nothing; for the maximal open poles of a witness, the inner ones, those found inside the base of a negative power, are collected in the same traversal, sorted and merged as well, and removed by a set difference |
+| A set difference of open poles | for the bases and for the calls, 1 per element and the comparisons of a binary search |
+| The factors of a zero witness and of the core of a witness monomial | the comparisons that merge the bases and the calls into the order of the factors, and the nodes of the reciprocals |
 | A comparison | 1 per step, where the cursor that walks the children or the monomials of two nodes takes one step at each common position it reaches and one past the last; 1 per byte of the shorter of two compared names; and `Rational::compare` for two numbers |
 | A display | 1 per step, and `charge_output` of each piece of text before it is written: 1 output byte and 1 unit per byte |
 | The checks of a call: its name, its number of arguments, its degree and the shapes of its arguments | nothing, but the domain check of `asin` and `acos` at a negative number, which takes the magnitude of its numerator as `Integer::absolute` |
@@ -1065,6 +1165,39 @@ name, and the accessors charge nothing. Drop is not
 charged: it has no context, and its work is bounded by the nodes that were
 built and charged. When a charge fails, the construction stops with the
 request failure of the charge, and nothing that it built is returned.
+
+**Deep nesting of scoped calls.** A witness that keeps a whole call keeps
+everything inside it, and the operations on
+[function values](../functions/contract.md) compute its domain again. Where
+such calls are nested in the conditions of one another, the work of these
+operations grows faster than the number of layers, and they reach the default
+limits at a small depth. Write $q_0 = x^{-1}$ and
+$q_{n+1} = \mathrm{piecewise}(q_n \gt n, (x - n - 1)^{-1}, (y - n)^{-1})$, so
+$q_n$ holds $n$ calls of `piecewise`. Under the default limits,
+
+- `f-refine` of $0 \cdot q_n$ with the scope `x: positive` has an answer for
+  $n = 4$ and fails with `ResourceLimit` naming `max_work` for $n = 5$;
+- `f-subs` with the binding `y = 1/2` has an answer whose line can be written
+  for $n = 4$, and for $n = 5$ the line runs out of `max_work`;
+- `fexpr`, `f-ask`, `f-diff` and `f-series` first fail between 14 and 16 layers;
+- `simplify` and `subs` have an answer for $n = 30$.
+
+Under larger limits, doubling the number of layers multiplies the work by at
+most about 16, for these shapes and up to 32 layers. The same calls nested in
+the branches of one another stay within the default limits at 30 layers in all
+these operations.
+
+Two kinds of nesting are heavier. An `and` or an `or` in a condition repeats the
+conditions of its operands in its own domain, and a layer can write the inner one
+more than once, for example in its condition and in a branch. There each layer
+multiplies the work by a factor, also where nothing cancels, so no power of the
+number of layers bounds it. For `f-refine` and `f-subs` the factor is about 8
+with one `and` or one `or` in every condition, and about 40 with an `or` in an
+`and`; for `f-diff` and `f-series` it is about 4 in the last case. With
+$(q_n \gt n \lor y \gt n) \land x \gt n$ in the place of the condition
+$q_n \gt n$, `f-subs` of $0 \cdot q_n$ fails under the default limits for
+$n = 2$, `f-refine` for $n = 3$, and `fexpr`, `f-ask`, `f-diff` and `f-series`
+for $n = 4$.
 
 ### Traversal and drop
 
@@ -1182,16 +1315,21 @@ the operand table: it reads `input`, which is required, with the start symbol
    of [TRM-R14](#trm-r14), names bound by `substitute(u, x_1 = v_1, ...)` are
    not free inside `u` while symbols in the right-hand sides `v_i` remain free,
    and in `derivative(u, x, n)` only the variable slot `1` is skipped while `x`
-   inside `u` stays free.
+   inside `u` stays free. A [witness](#negative-exponents-and-witnesses) that
+   keeps a whole call holds the free symbols of that call:
+   `0*piecewise(y > 0, 1/(1 + pi), 1) + 1` fails with `UnknownSymbol` at $y$,
+   while `0*substitute(1/t, t = 3) + 1` is closed and gives
+   `1 + 0*substitute(t^(-1), t = 3)`.
 
 Since the canonical form decides, `x - x` and `0*x` are `0`, while `x/x` and
 `0*x^(-1)` keep their witness of $x^{-1}$ and `(x+1)^2 - x^2 - 2*x - 1`,
 whose power of a sum the term core does not expand, holds $x$; all three
-fail with `UnknownSymbol`. `eval` of `0^0` is `1`, since `parse` reads every
-power with the exponent 0 as `1`, as the
-[command entry](../command/contract.md#the-dispatch-table) states with its
-exponent 0. The earlier implementation evaluated the syntax of the input and
-failed at its first symbol with the span of the symbol; a term has no span.
+fail with `UnknownSymbol`. `eval` of `0^0` is `1`, since a power with the
+exponent 0 is `1` when its base has no open pole, as the
+[command entry](../command/contract.md#the-dispatch-table) states for this
+example; `(1/x)^0` keeps the witness `(x^(-1))^0`. The earlier implementation
+evaluated the syntax of the input and failed at its first symbol with the span
+of the symbol; a term has no span.
 
 With constants, registered calls and formal special forms in the grammar:
 `eval` of `i*i` gives `-1`, of `i^3` `-i`, of `(1+i)^2` the canonical term
@@ -1208,15 +1346,13 @@ The earlier implementation has no requirement identifiers for its terms, so
 this component numbers its own, `TRM-R01` to `TRM-R15`, which are never
 renumbered or reused; the six canonical-form invariants come first.
 [TRM-R13](#trm-r13) to [TRM-R15](#trm-r15) state the constants, the calls and
-the conditions of release 0.2; of them the named constants, the principal
-roots of rationals, the registered and formal calls and the conditions are
-implemented, and only the algebraic constants of [TRM-R13](#trm-r13) remain
-planned. The Lean specification states every
-requirement, as [requirements and statements](#requirements-and-statements)
-lists. Tests are in `tests/terms.rs` unless the entry names
+the conditions of release 0.2, all of which are implemented. The Lean
+specification states every requirement, as
+[requirements and statements](#requirements-and-statements) lists. Tests are in `tests/terms.rs` unless the entry names
 `tests/term_properties.rs`, `tests/term_call_properties.rs`,
-`src/term/tests.rs`, `src/term/exponent.rs`, `src/term/product.rs`,
-`src/term/root.rs` or `tests/command.rs`. Each canonical-form invariant also
+`tests/scoped_calls.rs`, `src/term/tests.rs`, `src/term/exponent.rs`,
+`src/term/product.rs`, `src/term/root.rs` or `tests/command.rs`. Each
+canonical-form invariant also
 has a property test of 1,000 cases in `tests/term_properties.rs`, as
 [testing obligation 2](#testing-obligations) states, which its evidence
 names.
@@ -1253,7 +1389,10 @@ $x \cdot (x^{-2} \cdot x^2)$ are both $x^3 x^{-2}$.
   `src/term/product.rs`,
   `the_scaling_of_a_lone_sum_is_the_product_that_the_collection_gives`, which
   compares the direct scaling of a sum by numbers with the collection of the
-  same operands.
+  same operands. For terms that hold
+  [scoped calls](#negative-exponents-and-witnesses),
+  `a_canonical_form_with_scoped_calls_does_not_depend_on_the_writing` in
+  `tests/scoped_calls.rs`.
 
 ### TRM-R02
 
@@ -1277,9 +1416,11 @@ default limits.
   `idempotence_rebuilding_a_term_from_its_parts_gives_the_term` in
   `tests/term_properties.rs`. Also, in `src/term/tests.rs`,
   `sample_terms_keep_the_local_rules_of_the_canonical_form` and
-  `scaling_keeps_the_cores_and_the_primitive_part_has_the_content_1`; and
+  `scaling_keeps_the_cores_and_the_primitive_part_has_the_content_1`;
   `exponent_limits_check_every_merged_item` in `tests/terms.rs`, the
-  rebuilding under a limit of 0.
+  rebuilding under a limit of 0; and, in `tests/scoped_calls.rs`,
+  `a_canonical_form_with_scoped_calls_does_not_depend_on_the_writing`, which
+  also rebuilds every form.
 
 ### TRM-R03
 
@@ -1320,22 +1461,25 @@ and $(2x + 2y)(y + x) = 2 (x + y)^2$.
 **Elimination of 0 and 1.** A summand 0, a factor 1 and the exponent 1
 disappear; the empty sum is 0 and the empty product 1; a sum or a product left
 with one part is that part; a product with the coefficient 0 and a sum of
-cancelled monomials are 0, and $t^0$ is 1, unless a base that occurs with a
-negative exponent needs a witness.
+cancelled monomials are 0, and $t^0$ is 1, unless an
+[open pole](#negative-exponents-and-witnesses) needs a witness.
 
 - **Implemented here.** The assembly of products and sums and the rules of
   the exponents 0 and 1 in `src/term/power.rs`.
 - **Evidence.** Negative example: `elimination_of_zero_and_one`. Property:
   `elimination_no_zero_and_no_one_is_left_but_a_witness` in
   `tests/term_properties.rs`. Also
-  `a_sum_minus_itself_is_zero_and_has_no_reciprocal`.
+  `a_sum_minus_itself_is_zero_and_has_no_reciprocal` and, in
+  `src/term/tests.rs`, `a_one_stays_only_where_no_factor_has_its_pole`.
 
 ### TRM-R06
 
 **Integer powers and the negative-exponent invariant.** Powers follow the
 rules of [powers](#powers), and every constructor keeps
 $N(\mathrm{input}) \subseteq N(\mathrm{output})$, a base that is a sum taken
-by its primitive part, with the minimal witnesses of
+by its primitive part. The sums, the products, the powers and the calls of
+registered functions keep the open poles of their operands as well, a scoped
+call as a whole, with the minimal witnesses of
 [negative exponents](#negative-exponents-and-witnesses).
 
 - **Implemented here.** `src/term/power.rs`, `src/term/exponent.rs` and
@@ -1351,10 +1495,11 @@ by its primitive part, with the minimal witnesses of
   `witnesses_keep_a_sum_base_by_its_primitive_part`,
   `sums_as_factors_and_bases_are_primitive`,
   `negation_difference_and_quotient_are_canonical`,
-  `exponents_beyond_the_width_of_i64_are_resource_limits` and, in
+  `exponents_beyond_the_width_of_i64_are_resource_limits`; in
   `src/term/exponent.rs`, `the_merge_condition_never_hides_a_negative_exponent`,
   `magnitudes_cover_the_whole_range_of_i64` and
-  `integers_become_exponents_under_the_same_check`.
+  `integers_become_exponents_under_the_same_check`; and, for scoped calls, the
+  tests of [testing obligation 17](#testing-obligations).
 
 ### TRM-R07
 
@@ -1439,13 +1584,15 @@ in every run.
 
 ### TRM-R12
 
-**Evaluation reads the canonical term.** `eval` gives the number of its input
-and fails with `UnknownSymbol` for a term that is not a number, as
-[evaluation of a request](#evaluation-of-a-request) states.
+**Evaluation reads the canonical term.** `eval` gives the canonical term of its
+input and fails with `UnknownSymbol` when this term holds a free symbol, as
+[evaluation of a request](#evaluation-of-a-request) states. The result does not
+have to be a rational number: `eval` of `pi` is `pi`.
 
 - **Implemented here.** `eval` in `src/command/dispatch.rs`.
-- **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`.
-  Negative: `eval_of_a_term_with_a_symbol_is_an_unknown_symbol`. Both are in
+- **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input` and
+  `eval_handles_constants_calls_and_closed_formal_nodes`. Negative:
+  `eval_of_a_term_with_a_symbol_is_an_unknown_symbol`. All are in
   `tests/command.rs`.
 
 ### TRM-R13
@@ -1517,7 +1664,12 @@ shape and the order that [calls and reserved names](#calls-and-reserved-names)
 fixes, is a total uninterpreted atom of sums, products and powers
 ([call nodes](../../architecture.md#call-nodes)): they compare calls by
 structure, merge equal calls as one, and never enter, distribute over or
-rewrite a call. The call constructor applies to the registered calls the
+rewrite a call. Where a call cancels, a
+[witness](#negative-exponents-and-witnesses) keeps it whole when it is a scoped
+call, a `piecewise`, a `substitute` or a `derivative` that holds a negative
+power in the way that section states; of any other call it keeps the open poles
+of the operands, and the domain of the call itself is lost. The call constructor
+applies to the registered calls the
 rules that it reads from the function registry, in the order of
 [the call constructor](#the-call-constructor)
 ([rules of the call constructor](../../architecture.md#rules-of-the-call-constructor));
@@ -1554,8 +1706,9 @@ skipping.
   `formal_calls_order_after_registered_calls_of_same_name`,
   `conditions_and_formal_calls_match_recount_storage_and_debug`,
   `condition_and_formal_call_storage_formulas_and_negative_flags`,
-  `conditions_and_formal_calls_complete_rank_order` and
-  `conditions_and_formal_calls_charge_table`. Positive, in
+  `conditions_and_formal_calls_complete_rank_order`,
+  `conditions_and_formal_calls_charge_table` and
+  `every_parent_passes_on_that_it_holds_a_scoped_call`. Positive, in
   `tests/terms.rs`: `a_call_is_an_atom_of_sums_products_and_powers`,
   `rule_results_return_to_the_merging_worklist`,
   `powers_of_roots_reduce_by_the_degree`, `rootn_of_degree_one_or_two`,
@@ -1598,8 +1751,10 @@ values, the comparisons, the property predicates, `defined`, `not`, `and` and
 then by their operands. Values and conditions are two classes: the operands
 of the connectives and the first argument of `piecewise` are conditions,
 every other operand and argument is a value, and an operand of the wrong
-class fails with `Fault(Syntax)`. No rule of sums, products and powers takes
-or enters a condition. `piecewise(c, a, b)` is a formal call whose first
+class fails with `Fault(Syntax)`. No rule of sums, products and powers takes a
+condition as an operand or takes a base out of one: a witness only asks whether
+the condition of a `piecewise` holds a negative power, and then keeps the whole
+call. `piecewise(c, a, b)` is a formal call whose first
 argument is a condition: it is $a$ for `true` and $b$ for `false`, a rule of
 the term core that selects a branch and is the one exception to the
 negative-exponent invariant of [TRM-R06](#trm-r06), which the constructors of
@@ -1648,12 +1803,14 @@ their relations and of their properties, and the order of the coefficient lists
 of the minimal polynomials of algebraic constants, of which the statements
 assume only that they are total; the rules that the call constructor reads from
 the registry, assumed to keep the meaning of a call and to return canonical
-values that keep the bases of $N$; the values of calls and of algebraic
-constants and the truth of conditions, of which only the truth values are
-fixed; the answer of `eval` for a term without free symbols that holds a formal
-call; and the bytes and text of algebraic constants and conditions. Both the
-bytes and the text of named constants, and the bytes of calls, are fixed by
-the specification. The bounds on
+values that keep the bases of $N$; the values of the calls of registered
+functions, of `derivative` and of algebraic constants, and the truth of
+conditions, of which only the truth values are fixed, while the meanings of
+`piecewise` and `substitute` are those of the
+[architecture](../../architecture.md#branches); the answer of `eval` for a term
+without free symbols that holds a formal call; and the bytes and text of
+algebraic constants and conditions. Both the bytes and the text of named
+constants, and the bytes of calls, are fixed by the specification. The bounds on
 the bits of numbers are those of the [exact
 numbers](../numbers/contract.md#requirements-and-statements), whose
 specification this one imports. [TRM-R08](#trm-r08) is stated for the tree
@@ -1663,7 +1820,10 @@ powers, products and sums, [TRM-R12](#trm-r12) for the canonical term that
 `eval` reads, and [TRM-R15](#trm-r15) for the place, the order, the classes and
 the atomicity of conditions and the rule of `piecewise`; the charges, the
 checks of nodes, the native stack, drop and the structural normalization of
-conditions are not stated.
+conditions are not stated. Neither is the list of the nine property names: the
+specification takes any identifier for the name of a property, and
+`condition_property_validation_accepts_nine_names_and_rejects_others` in
+`tests/terms.rs` checks the list.
 
 The propositions of
 [`verification/Kalyx/Statements/Terms.lean`](../../../verification/Kalyx/Statements/Terms.lean)
@@ -1850,11 +2010,37 @@ examples.
     conditions and formal calls on a 2 MiB stack are tested in
     `tests/terms.rs`, `src/term/tests.rs` and `tests/term_call_properties.rs`
     as [TRM-R14](#trm-r14) and [TRM-R15](#trm-r15) list.
+17. **Scoped calls in witnesses.** In `src/term/tests.rs`, each kind of scoped
+    call stays whole in each of the three witnesses
+    (`the_three_kinds_of_scoped_calls_stay_whole`), a call that is not scoped
+    leaves only its open poles
+    (`a_witness_keeps_a_scoped_call_and_takes_other_calls_apart` and
+    `a_call_that_is_not_scoped_leaves_only_its_open_poles`), and the order of
+    the factors, the ones that a product drops and the poles that a sum covers
+    follow the rules (`the_factors_of_a_witness_have_the_order_of_a_product`,
+    `a_one_stays_only_where_no_factor_has_its_pole` and
+    `a_sum_keeps_the_poles_that_no_other_monomial_has`). In
+    `tests/scoped_calls.rs`, 4,000 pairs of writings of random expressions
+    from the fixed seed `0x5EED_0000_0000_0301`, which differ in the order, the
+    grouping and the way in which a part cancels, have one canonical form, and
+    rebuilding the form gives it again
+    (`a_canonical_form_with_scoped_calls_does_not_depend_on_the_writing`);
+    doubling the layers of nested scoped calls multiplies the work by at most
+    16, up to 32 layers
+    (`the_work_of_the_heaviest_nesting_grows_at_most_like_a_fourth_power` and
+    `the_work_of_nested_scoped_calls_grows_at_most_like_a_fourth_power`); with
+    `and` and `or` in the conditions the work of a few layers stays below a
+    fixed bound
+    (`the_work_of_conditions_with_connectives_stays_below_a_bound`); a chain of
+    60 derivatives has an answer
+    (`a_chain_of_derivatives_is_not_walked_again_in_every_layer`); and the
+    first nestings that exceed the default limits are fixed
+    (`the_default_limits_allow_a_few_layers_of_conditions`).
 
 ## Extractability
 
-The canonical forms are planned for tier A2 in release 0.2, so the term core
-is written in the provable subset of Rust from its first change, as the
+The canonical forms are at tier A2, and the term core has been written in the
+provable subset of Rust from its first change, as the
 [architecture](../../architecture.md#verification-tiers) requires; no proof
 target is registered for it yet, and none of its code has been extracted. The
 subset is that of the krepi convention on the provable subset of Rust: the
@@ -1922,13 +2108,13 @@ constructs R1 to R7, the provable design rules 1 to 9 and the loop shapes.
   through a charge or through an operation of the exact numbers, which charges;
   the loops over the roles of a record and over the records of an entry of the
   identity list are bounded by the constants of the registry.
-  The size, the depth, the logical bytes and the negative flag are fields of the
-  node (5). The fields of `Term` and of its node are private, and a compile-time
-  assertion keeps `Term` from being `Send` (6). The only `cfg` is `#[cfg(test)]`
-  on the test modules, one of which holds `reserved_call` (7). There is no `Cell` or
-  `RefCell`; the count of an `Rc` is visible only to the `Rc::try_unwrap` of
-  drop, which a model treats with value semantics (8). The library forbids
-  `unsafe` code (9).
+  The size, the depth, the logical bytes and the two flags that the witnesses
+  read are fields of the node (5). The fields of `Term` and of its node are
+  private, and a compile-time assertion keeps `Term` from being `Send` (6). The
+  only `cfg` is `#[cfg(test)]` on the test modules, one of which holds
+  `reserved_call` (7). There is no `Cell` or `RefCell`; the count of an `Rc` is
+  visible only to the `Rc::try_unwrap` of drop, which a model treats with value
+  semantics (8). The library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
   the records of the qualification of the earlier implementation
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/formal-verification.md:432-434`

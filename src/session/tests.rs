@@ -2247,49 +2247,63 @@ fn an_operand_with_a_name_in_a_call_takes_expressions_only() {
     }
 }
 
-// The limits that the session contract states: a pole that a `piecewise` or a
-// `substitute` takes from its place, or that gets lost, as in the text written out.
+// A pole of a stored value counts where the name stands, as in the text written
+// out: in a branch only where it is selected, and beside a `piecewise` also where
+// a branch or the condition holds it too.
 #[test]
-fn a_pole_can_still_be_in_the_wrong_place() {
+fn a_pole_of_a_name_counts_where_the_name_stands() {
+    let session = &mut Session::new();
     let branch = "piecewise(x > 2, 1/(x - 1), 7)";
-    let hole = "x + 0/(x - 2)";
-    for (value, input, point, expected) in [
+    bind(session, "w", "simplify", branch);
+    for operand in ["w", branch] {
+        let input = format!("piecewise(defined(0*{operand}), 10, 20)");
+        let found = approximation(session, &input, &[("binding", "x = 1")]);
+        assert!(found.contains("[10, 10]"), "{input}: {found}");
+    }
+    let at_2 = &[("binding", "x = 2")][..];
+    let at_3 = &[("binding", "x = 3"), ("binding", "y = 1")][..];
+    for (operation, value, input, point) in [
         (
-            branch,
-            "piecewise(defined(0*U), 10, 20)",
-            "x = 1",
-            "[20, 20]",
+            "simplify",
+            "(x + 0/(x - 2))",
+            "piecewise(defined(0*U), 10, 20) + U",
+            at_2,
         ),
         (
-            hole,
-            "piecewise(defined(0*U), 10, 20) + U",
-            "x = 2",
-            "[22, 22]",
+            "fexpr",
+            "(x + 0/(x - 1))",
+            "0/(x - 3) + piecewise(y > 1, 0/(U - 3), 7)",
+            at_3,
         ),
     ] {
         let session = &mut Session::new();
-        bind(session, "w", "simplify", value);
-        let point = &[("binding", point)];
-        let written = input.replace('U', &format!("({value})"));
-        for input in [&input.replace('U', "w"), &written] {
-            let found = approximation(session, input, point);
-            assert!(found.contains(expected), "{input}: {found}");
+        bind(session, "w", operation, value);
+        for operand in ["w", value] {
+            let input = input.replace('U', operand);
+            let operands = [&[WIDE, NO_FACTS], point].concat();
+            let found = refused(session, ("approx", &input, &operands));
+            assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
         }
     }
-    // The two kinds of values can differ: the term of the function value is `x`.
+    // The symbol that a `substitute` replaces is not the one outside: 10 is the
+    // value, but `approx` leaves a `substitute` undecided.
     let session = &mut Session::new();
-    bind(session, "w", "fexpr", "x + 0/(x - 1)");
-    let input = "0/(x - 3) + piecewise(y > 1, 0/(U - 3), 7)";
-    let point = [("binding", "x = 3"), ("binding", "y = 1")];
-    let found = approximation(session, &input.replace('U', "w"), &point);
-    assert!(found.contains("[7, 7]"), "{found}");
-    let input = input.replace('U', "(x + 0/(x - 1))");
-    let found = refused(
-        session,
-        ("approx", &input, &[&[WIDE, NO_FACTS], &point[..]].concat()),
-    );
-    assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
-    // A function or a quotient around the name takes the term, a number here.
+    let kept = "substitute(1/(x - 1), x = 3)";
+    bind(session, "g", "fexpr", kept);
+    for operand in ["g", kept] {
+        let input = format!("piecewise(defined(0*piecewise(defined({operand}), 1, 2)), 10, 20)");
+        let operands = [WIDE, NO_FACTS, ("binding", "x = 1")];
+        let request = request(session, ("approx", &input, &operands));
+        let found = run(session, &request);
+        assert!(found.ends_with("\tUndecided"), "{input}: {found}");
+    }
+}
+
+// A name of a function value can fail where the text written out has a value: a
+// function or a quotient around the name takes the term, a number here.
+#[test]
+fn a_name_can_fail_where_the_written_text_has_a_value() {
+    let session = &mut Session::new();
     bind(session, "n", "fexpr", "5 + 0/(x - 1)");
     bind(
         session,
@@ -2321,14 +2335,6 @@ fn a_pole_can_still_be_in_the_wrong_place() {
         let written = input.replace('U', value);
         let found = approximation(session, &written, &point);
         assert!(found.contains(expected), "{written}: {found}");
-    }
-    let session = &mut Session::new();
-    let kept = "substitute(1/(x - 1), x = 3)";
-    bind(session, "g", "fexpr", kept);
-    for operand in ["g", kept] {
-        let input = format!("piecewise(defined(0*piecewise(defined({operand}), 1, 2)), 10, 20)");
-        let found = approximation(session, &input, &[("binding", "x = 1")]);
-        assert!(found.contains("[20, 20]"), "{input}: {found}");
     }
 }
 
@@ -2631,8 +2637,8 @@ fn a_defined_asks_only_the_condition_of_the_branch_that_is_taken() {
         ("u", "1", "[1, 1]"),
         ("piecewise(defined(s), r, q)", "1", "[1, 1]"),
         ("piecewise(defined(s), q, r)", "1", "[2, 2]"),
-        // A product with 0 needs all its poles, as in the text written out.
-        ("0*piecewise(x > 3, q, r) + r", "1", "[2, 2]"),
+        // So does a `piecewise` that a product with 0 cancels.
+        ("0*piecewise(x > 3, q, r) + r", "1", "[1, 1]"),
         // The condition of the `piecewise` still needs a value.
         ("piecewise(1/(x - 1) > 0, q, r)", "1", "[2, 2]"),
         ("piecewise(q > 0, g, r)", "1", "[2, 2]"),

@@ -197,7 +197,10 @@ containing transcendental or other non-rational atoms (where
 `RationalFunction::from_term` reports `FaultKind::NotPolynomial`, such as
 `sin(x) > 0`), as well as `is_<prop>(u)` and `defined(u)` conditions, returns
 `RealRelation` with `solutions = union()`, `domain = reals()`,
-`completeness = Completeness::Unsolved`, and `residual = Some(condition)`.
+`completeness = Completeness::Unsolved`, and `residual = Some(condition)`. A
+call that a [witness](../terms/contract.md#negative-exponents-and-witnesses)
+keeps is such an atom, as in `x + 0*piecewise(x > 1, 1, 1/x) > 0`, and its free
+symbols count as those of the comparison.
 Boolean combinations (`and`, `or`, `not`) over `RealRelation` and condition
 terms follow these rules:
 

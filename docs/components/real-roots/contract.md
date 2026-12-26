@@ -386,7 +386,10 @@ with `FaultKind::OutsideDomain`, and rejects a zero denominator with
 iteratively on an explicit heap stack, evaluates zero-coefficient product and
 sum witnesses strictly, rejects unbound symbols with `FaultKind::UnknownSymbol`,
 and rejects non-algebraic constants, conditions, or unsupported calls with
-`FaultKind::OutsideDomain`.
+`FaultKind::OutsideDomain`. A `piecewise`, `substitute` or `derivative` that a
+[witness](../terms/contract.md#negative-exponents-and-witnesses) keeps is an
+unsupported call, as in `2 + 0*piecewise(2 > 1, 1, 1/sqrt(2))`; the same holds
+for complex evaluation and for number-field elements.
 
 When command-entry evaluation attaches a nested `algebraic-evaluation` step
 frame for rational-function algebraic evaluation, its step operand indices are:

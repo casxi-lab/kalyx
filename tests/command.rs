@@ -17409,3 +17409,49 @@ fn divisions_that_exceed_the_default_limits_with_their_names_have_a_line() {
         assert_eq!(exceeded.amount(), LimitAmount::Required(required));
     }
 }
+
+// The `t` of a `substitute` is bound, so the poles of a cancelled one are no
+// poles in a `t` outside: an inequality does not leave out a point for them, the
+// value of `x` still enters the call, and a call without a value keeps `at` from
+// giving one. `ineq` has no value for the call and leaves the condition as the
+// residual, where `t > -1` and `t >= 5` would be complete. A pole that is not
+// bound is one of the expression.
+#[test]
+fn the_poles_of_a_cancelled_substitute_are_not_those_of_its_bound_name() {
+    for (request, expected) in [
+        (
+            Request::new("subs", "", "0*substitute(1/t, t = x) + 1")
+                .with_operand("binding", "x = 0"),
+            "value\t0\t0\t0\t1 + 0*substitute(t^(-1), t = 0)\n",
+        ),
+        (
+            Request::new("ineq", "t", "0*substitute(1/t, t = 2) + t > -1"),
+            "answer\t0\t0\t0\trelation\tcompleteness=unsolved; solutions=union(); \
+             domain=reals(); residual=t + 0*substitute(t^(-1), t = 2) > -1\t-\t-\n",
+        ),
+        (
+            Request::new("ineq", "t", "t + 0*substitute(1/(t - 5), t = 2) >= 5"),
+            "answer\t0\t0\t0\trelation\tcompleteness=unsolved; solutions=union(); \
+             domain=reals(); residual=t + 0*substitute((-5 + t)^(-1), t = 2) >= 5\t-\t-\n",
+        ),
+    ] {
+        let (outcome, _) = run(&request, Limits::new());
+        assert_eq!(line(&outcome), expected);
+    }
+    for (request, fault, frame) in [
+        (
+            Request::new("subs", "", "0*x^(-1) + 1").with_operand("binding", "x = 0"),
+            FaultKind::DivisionByZero,
+            ("subs", 0),
+        ),
+        (
+            Request::new("at", "t", "0*substitute(1/t, t = 0) + t").with_operand("point", "3"),
+            FaultKind::NotPolynomial,
+            ("at", 0),
+        ),
+    ] {
+        let (outcome, _) = run(&request, Limits::new());
+        assert_fault(error(&outcome), fault, None);
+        assert_eq!(frames(error(&outcome)), [frame]);
+    }
+}
