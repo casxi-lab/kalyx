@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::assumptions::Assumptions;
 use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
+use crate::numerical::driver::check_total_bits;
 use crate::numerical::framework::{ApproxInput, approximate_function_value};
 use crate::numerical::{
     ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, Rounding, round_rational,
@@ -328,8 +329,7 @@ fn parse_precision_operand(
     let stored = operands::stored::stored_copy::<Precision>(table, entry.text, context);
     if let Some(precision) = operands::in_operand(stored, name, entry.index)? {
         // The session can have made it under a larger limit.
-        let bits = u64::from(precision.bits()) + u64::from(precision.max_guard_bits());
-        let checked = context.check(LimitField::IntegerBits, bits);
+        let checked = check_total_bits(&precision, context);
         return operands::in_operand(checked, name, entry.index).map(|()| precision);
     }
     let (start, end) = ascii_trim_bounds(entry.text, 0, entry.text.len());
