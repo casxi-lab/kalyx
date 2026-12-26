@@ -387,15 +387,17 @@ of the session.
   the condition is one of that branch alone. A branch that is not selected and a
   part that `or(true, ...)` or `and(false, ...)` absorbs leave none.
 - **Function values and values of other kinds.** A `function-value` enters with
-  its condition beside its term, since in general no text says both. A value of
-  another kind enters as the text that writes it, with its poles in its negative
-  powers, and the rules of
-  [these poles](../terms/contract.md#negative-exponents-and-witnesses) hold as
-  for a written text, as they do for the poles that the term of a
-  `function-value` still has. They are weaker around a `piecewise`: a pole in a
-  branch can count for the whole expression, so that a `defined` around it is
-  false, and one beside the `piecewise` can get lost when a branch or the
-  condition holds it too. After `y` is bound to `x + 0/(x - 2)`, `approx` of
+  its condition beside its term, since in general no text says both. The term
+  can be simpler than the text that was stored, and the rules below are about
+  the term. A value of another kind enters as the text that writes it, partial
+  fractions as the one quotient that they add up to, with its poles in its
+  negative powers, and the rules of [these
+  poles](../terms/contract.md#negative-exponents-and-witnesses) hold as for a
+  written text, as they do for the poles that the term of a `function-value`
+  still has. They are weaker around a `piecewise`: a pole in a branch can count
+  for the whole expression, so that a `defined` around it is false, and one
+  beside the `piecewise` can get lost when a branch or the condition holds it
+  too. After `y` is bound to `x + 0/(x - 2)`, `approx` of
   `piecewise(defined(0*y), 10, 20) + y` at `x = 2` is `22`, although `y` has no
   value there. A pole beside a `substitute` or a `derivative` can get lost in
   the same way when the call has it in the symbol that it replaces. So the two
@@ -411,23 +413,33 @@ of the session.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds
   and its term is defined. For `k` bound to the function value of `0*log(x)`,
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where
-  `x` is not 0, while `defined(0*log(x))` is true everywhere. The rules around
-  a `piecewise` hold when a value is stored as well. So the stored condition can
+  `x` is not 0, while `defined(0*log(x))` is true everywhere. The rules around a
+  `piecewise` hold when a value is stored as well. So the stored condition can
   leave out a point at which the text that was stored has a value, as that of
   the function value of `0*piecewise(x > 2, 1/(x - 1), 7)` leaves out `x = 1`,
   or hold at one where that text has none, as in the example with `22` above,
-  and `defined(k)` says the same. It always has a value itself, also as a part
-  of an `or` or an `and`, as a written `defined` has. In a larger operand of
-  `defined` the condition of a stored function value counts in the same way, in
-  the branch of its name: that of a branch which the point does not select does
-  not matter, also where it has no value. The condition of that `piecewise` then
-  has to have a value. A function that is written beside it, also in the
-  condition of another `piecewise`, or that the term of another value has,
-  counts only while the term still has it: for this `k`,
-  `defined(0*log(y) + k)` is true where `x` is not 0, whatever `y` is. The
-  symbols that a `substitute` in a stored condition replaces are left where the
-  `defined` itself cancels, as they are in the text written out: after `g` is
-  bound to the function value of `substitute(1/(x - 1), x = 3)`, `approx` of
+  and `defined(k)` says the same. It has a value itself, also as a part of an
+  `or` or an `and`, as a written `defined` has, unless the condition keeps a
+  `substitute` or a `derivative`, which `approx` can leave undecided there as in
+  a written text. `approx` takes the parts of the condition of a `piecewise` in
+  the order of the terms and stops at one without a value, and there a `defined`
+  around a stored function value can come after a part of another branch: after
+  `n` is bound to the function value of `5 + 0/(x - 1)`, `approx` of
+  `piecewise(defined(n), 10, log(1/y))` at `x = 3` and `y = 0` fails with
+  `FaultKind::DivisionByZero`, and the text written out is `10`. In a larger
+  operand of `defined` the condition of a stored function value counts in the
+  same way, in the branch of its name: that of a branch which the point does not
+  select does not matter, also where it has no value. The condition of that
+  `piecewise` then has to have a value. A function that is written beside it,
+  also in the condition of another `piecewise`, or that the term of another
+  value has, counts only while the term still has it: for this `k`,
+  `defined(0*log(y) + k)` is true where `x` is not 0, whatever `y` is. A
+  function around the name takes its term, and one that has no value for a
+  number fails where it is built: for this `n`, `defined(asin(n))` fails with
+  `FaultKind::OutsideDomain`, as `defined(asin(5))` does. The symbols that a
+  `substitute` in a stored condition replaces are left where the `defined`
+  itself cancels, as they are in the text written out: after `g` is bound to the
+  function value of `substitute(1/(x - 1), x = 3)`, `approx` of
   `piecewise(defined(0*piecewise(defined(g), 1, 2)), 10, 20)` at `x = 1` is `20`
   and not `10`.
 - **Exponents.** A name in an exponent, in an order or in the index of a `root`
@@ -466,7 +478,7 @@ These kinds can stand in an expression:
 | Operand | Kinds of the value of a name |
 | --- | --- |
 | every expression and condition | `term`, `real-algebraic`, `complex-algebraic`, `rational-function`, `partial-fractions`, `factorization` and `squarefree` |
-| the input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx`, and an expression in a `binding` of the last two | these, and `function-value`, `multivariate-polynomial` and `field-element`, by its embedding |
+| the input of `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx`, and an expression in a `binding` of the last two, but not an end point of a ball | these, and `function-value`, `multivariate-polynomial` and `field-element`, by its embedding |
 | the input of `approx` and an expression in a `binding` of it, but not an end point of a ball | these, and `real-ball`, `complex-ball`, and `rounded-real`, by its exact rational value |
 | the input of `mpoly`, `mdiv`, `mgcd`, `mfactor`, `mp-at`, `msubs` and `mdiff`, the `divisor` of `mdiv`, the `right` of `mgcd` and a `binding` of `msubs` | those of every expression, and `multivariate-polynomial` and `multivariate-factorization` |
 
@@ -571,17 +583,19 @@ text, or in parentheses, it stands for its terms.
   walk of the syntax tree charges nothing. Writing a value as an expression
   charges what building its terms does, and the place of a name charges the one
   unit of a syntax node; in a function expression the place of a value that is
-  no `function-value` also charges the walk that finds its domain. An operand
-  with a name in a `derivative` or a `substitute` charges what its text and one
-  request of `subs` or `f-subs` with its values do, and the bytes and one unit
-  only for each symbol that is left. `approx`
-  copies a ball, which checks its storage and charges its nodes and bytes, makes
-  a complex ball of a real one, and then walks the values of the names of that
-  text for their symbols and makes a symbol for each ball. Outside a session
-  nothing is looked up, and in a session without bindings an operand that is
-  read as an expression charges nothing for its names, while one of the rows
-  with "an error" still charges for the name that it is, but for the input of
-  `field-element` and `field-value`. The payload of a value that is a whole
+  no `function-value` also charges the walk that finds its domain, each
+  `defined` around a stored function value a walk of its condition, and each
+  `and` or `or` around one a walk of the conditions of its parts, those of an
+  inner `and` or `or` once more. An operand with a name in a `derivative` or a
+  `substitute` charges what its text and one request of `subs` or `f-subs` with
+  its values do, and the bytes and one unit only for each symbol that is left.
+  `approx` copies a ball, which checks its storage and charges its nodes and
+  bytes, makes a complex ball of a real one, and then walks the values of the
+  names of that text for their symbols and makes a symbol for each ball. Outside
+  a session nothing is looked up, and in a session without bindings an operand
+  that is read as an expression charges nothing for its names, while one of the
+  rows with "an error" still charges for the name that it is, but for the input
+  of `field-element` and `field-value`. The payload of a value that is a whole
   operand by the second table is copied, which checks its storage and charges
   its nodes and bytes. `simplify` charges one unit more, and shares a list
   instead of copying it. Of a relation that stands for a set only the solutions
@@ -803,7 +817,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, and each `defined` around a stored function value a walk of its condition; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, each `defined` around a stored function value a walk of its condition, and each `and` or `or` around one a walk of the conditions of its parts, those of an inner `and` or `or` once more; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |

@@ -1901,6 +1901,13 @@ fn a_cancelled_name_still_counts() {
                 &[],
                 Ok("domain=reals()"),
             ),
+            (
+                "ineq",
+                "and(false, 0*f < 1)",
+                "and(false, 0*((x^2 - 1)/(x - 1)) < 1)",
+                &[],
+                Ok("solutions=union(); domain=reals()"),
+            ),
             // A value that no expression has is an error where the building comes
             // to it, in every operand of a connective as well, but not in a
             // branch that is not selected.
@@ -1928,13 +1935,21 @@ fn a_cancelled_name_still_counts() {
         &[
             ("fexpr", "0*inverse", "0*(1/x)", &[], nonzero),
             ("fexpr", "0*ln", "0*log(x)", &[], nonzero),
-            // What `or(true, ...)` absorbs leaves no condition, but is built.
+            // What `or(true, ...)` or `and(false, ...)` absorbs leaves no condition,
+            // but is built.
             (
                 "fexpr",
                 "piecewise(or(true, 0*ln < 1), 1, 2)",
                 "piecewise(or(true, 0*log(x) < 1), 1, 2)",
                 &[],
                 Ok("\t1\ttrue\t"),
+            ),
+            (
+                "fexpr",
+                "piecewise(and(false, 0*ln < 1), 1, 2)",
+                "piecewise(and(false, 0*log(x) < 1), 1, 2)",
+                &[],
+                Ok("\t2\ttrue\t"),
             ),
             (
                 "fexpr",
@@ -2157,6 +2172,15 @@ fn an_operand_with_a_name_in_a_call_is_built_first() {
             Some((13, 14)),
         ),
         ("fexpr", "derivative(x^k, x, 1)", exponent, Some((13, 14))),
+        // The rules of the operand hold outside the call as well.
+        (
+            "simplify",
+            "derivative(m, t, 0) + x^k",
+            exponent,
+            Some((24, 25)),
+        ),
+        ("simplify", "derivative(m, t, k)", outside, Some((0, 19))),
+        ("fexpr", "derivative(m, t, k)", outside, Some((0, 19))),
         (
             "simplify",
             "derivative(k + 1/0, t, 0)",
@@ -2164,6 +2188,7 @@ fn an_operand_with_a_name_in_a_call_is_built_first() {
             Some((15, 18)),
         ),
         ("simplify", "derivative(k, t, 0) + 1/z", zero, None),
+        ("ineq", "derivative(k, t, 0) + 1/z > 0", zero, None),
         ("fexpr", "derivative(k, t, 0) + 1/z", outside, None),
         ("fexpr", "derivative(k, t, 0) + 0*log(z)", outside, None),
         (
@@ -2179,6 +2204,10 @@ fn an_operand_with_a_name_in_a_call_is_built_first() {
         assert_eq!(found.span(), span, "{operation} {input}");
         assert_eq!(frames(&found), [(operation, 0)]);
     }
+    // The variable of the `derivative` is a name inside it, whose value stays beside.
+    bind(&mut session, "x", "simplify", "5");
+    let line = fields_in(&mut session, ("simplify", "derivative(x^2, x, 1)", &[]));
+    assert_eq!(line, "substitute(derivative(x^2, x, 1), x = 5)");
 }
 
 // Every name of such an operand has to stand for an expression, wherever it is.
@@ -2207,6 +2236,10 @@ fn an_operand_with_a_name_in_a_call_takes_expressions_only() {
                 assert_eq!(found.message(), message);
             }
         }
+        // The same holds in a condition.
+        let input = format!("derivative(two, t, 0) + {name} > 0");
+        let found = refused(&mut session, ("ineq", &input, &[]));
+        assert_fault(&found, FaultKind::Unsupported, &[("ineq", 0)]);
         // It is no name where a `substitute` replaces it.
         let input = format!("substitute({name}*t, {name} = 3) + two");
         let line = fields_in(&mut session, ("simplify", &input, &[]));
@@ -2242,6 +2275,43 @@ fn a_pole_can_still_be_in_the_wrong_place() {
             let found = approximation(session, input, point);
             assert!(found.contains(expected), "{input}: {found}");
         }
+    }
+    // The two kinds of values can differ: the term of the function value is `x`.
+    let session = &mut Session::new();
+    bind(session, "w", "fexpr", "x + 0/(x - 1)");
+    let input = "0/(x - 3) + piecewise(y > 1, 0/(U - 3), 7)";
+    let point = [("binding", "x = 3"), ("binding", "y = 1")];
+    let found = approximation(session, &input.replace('U', "w"), &point);
+    assert!(found.contains("[7, 7]"), "{found}");
+    let input = input.replace('U', "(x + 0/(x - 1))");
+    let found = refused(
+        session,
+        ("approx", &input, &[&[WIDE, NO_FACTS], &point[..]].concat()),
+    );
+    assert_fault(&found, FaultKind::OutsideDomain, &[("approx", 0)]);
+    // A `defined` around a function value can come after a part of another branch,
+    // and a function around the name takes the term, which is a number here.
+    bind(session, "n", "fexpr", "5 + 0/(x - 1)");
+    let point = [("binding", "x = 3"), ("binding", "y = 0")];
+    for (input, kind, expected) in [
+        (
+            "piecewise(defined(U), 10, log(1/y))",
+            FaultKind::DivisionByZero,
+            "[10, 10]",
+        ),
+        (
+            "piecewise(defined(asin(U)), 10, 20)",
+            FaultKind::OutsideDomain,
+            "[20, 20]",
+        ),
+    ] {
+        let named = input.replace('U', "n");
+        let operands = [&[WIDE, NO_FACTS], &point[..]].concat();
+        let found = refused(session, ("approx", &named, &operands));
+        assert_fault(&found, kind, &[("approx", 0)]);
+        let written = input.replace('U', "(5 + 0/(x - 1))");
+        let found = approximation(session, &written, &point);
+        assert!(found.contains(expected), "{written}: {found}");
     }
     let session = &mut Session::new();
     let kept = "substitute(1/(x - 1), x = 3)";
@@ -2596,6 +2666,7 @@ fn an_or_comes_to_a_defined_around_a_name_as_around_the_text() {
         ("or(defined(g + s), not(1/(x - 3) > 1))", "3", "[1, 1]"),
         ("or(defined(s), not(1/(x - 1) > 1))", "1", "[1, 1]"),
         ("and(defined(g), not(1/(x - 1) > 1))", "1", "[2, 2]"),
+        ("or(not(defined(g)), not(1/(x - 1) < 0))", "1", "[1, 1]"),
     ] {
         let point = format!("x = {point}");
         for (input, expected) in [
@@ -2754,8 +2825,16 @@ fn a_stored_ball_is_a_number_of_approx() {
     let exact = value.split(';').next().unwrap();
     let expected = approximation(&mut session, &format!("({exact}) + 1"), &[]);
     assert_eq!(approximation(&mut session, "third + 1", &[]), expected);
-    // Only `approx` takes these.
+    // An end point of a ball takes only what every expression does.
     let message = no_expression(&mut session);
+    for name in ["B", "C", "third", "g", "p", "e"] {
+        let right = format!("x = [{name}, 2]");
+        let operands = [WIDE, NO_FACTS, ("binding", &*right)];
+        let found = refused(&mut session, ("approx", "x", &operands));
+        assert_fault(&found, FaultKind::Unsupported, &[("approx", 3)]);
+        assert_eq!(found.message(), message, "{name}");
+    }
+    // Only `approx` takes these.
     for name in ["B", "C", "third"] {
         let found = refused(&mut session, ("fexpr", name, &[]));
         assert_fault(&found, FaultKind::Unsupported, &[("fexpr", 0)]);
@@ -2984,6 +3063,12 @@ fn a_stored_function_brings_its_assumptions() {
     assert_fault(&found, CONTRADICTION, &[("f-refine", 0)]);
     let found = refused(&mut session, ("f-refine", "k", &[POSITIVE]));
     assert_fault(&found, CONTRADICTION, &[("f-refine", 1)]);
+    // Two values in one `binding` do where it is read, before the scope is merged.
+    for (right, index) in [("y = less", 2), ("y = less + more", 3)] {
+        let operands = [BITS, POSITIVE, ("binding", right)];
+        let found = refused(&mut session, ("approx", "y", &operands));
+        assert_fault(&found, CONTRADICTION, &[("approx", index)]);
+    }
     let found = refused(&mut session, ("approx", "x", &[BITS, NO_FACTS, nested]));
     assert_fault(&found, CONTRADICTION, &[("approx", 3)]);
 }
