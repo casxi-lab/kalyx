@@ -4608,7 +4608,7 @@ fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
         let raw = parse(&source, c).unwrap();
         assert!(raw.has_negative_power(), "{source}");
         for scope in ["", "x: real"] {
-            let c = &mut context(limits.clone());
+            let c = &mut context(limits);
             let scope = if scope.is_empty() {
                 empty.clone()
             } else {
@@ -4647,7 +4647,7 @@ fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
                 ));
             }
             for (operation, left, right) in pairs {
-                let c = &mut context(limits.clone());
+                let c = &mut context(limits);
                 for point in [
                     ["0", "3", "0"],
                     ["5", "3", "0"],
