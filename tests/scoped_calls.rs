@@ -21,11 +21,15 @@
 )]
 mod support;
 
+#[path = "support/keepers.rs"]
+mod keepers;
+
 use kalyx::command::serialize;
 use kalyx::context::CancelFlag;
 use kalyx::number::Rational;
-use kalyx::term::{CondShape, Relation, Term};
+use kalyx::term::{CallClass, CondShape, Relation, Term, TermKind};
 use kalyx::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Request, Result, execute};
+use keepers::{check_witnesses, is_scoped};
 use support::{Sequence, case};
 
 // ---------------------------------------------------------------------------
@@ -520,10 +524,14 @@ fn rebuild(term: &Term, c: &mut Context) -> Term {
     built.unwrap()
 }
 
-/// Notes in `found` which calls of [`KEPT`] are factors of a witness in
-/// `term`: of a product with the coefficient 0, of the core of a monomial with
+/// Checks the witnesses in `term` and notes in `found` which calls of [`KEPT`]
+/// are factors of one: of a product with the coefficient 0, of the core of a monomial with
 /// the coefficient 0, or the base of a power with the exponent 0.
-fn note_kept(term: &Term, found: &mut [bool; 3]) {
+fn note_kept(term: &Term, found: &mut [bool; 3], c: &mut Context) {
+    check_witnesses(term, c).unwrap_or_else(|error| {
+        let text = term.display(c).unwrap();
+        panic!("{error}: {text}");
+    });
     let mut keepers: Vec<&Term> = Vec::new();
     match (term.as_power(), term.as_product(), term.as_sum()) {
         (Some((base, 0)), ..) => keepers.push(base),
@@ -542,19 +550,20 @@ fn note_kept(term: &Term, found: &mut [bool; 3]) {
     }
     for keeper in keepers {
         for (index, (name, _)) in KEPT.iter().enumerate() {
-            found[index] |= keeper.as_call() == Some(name);
+            found[index] |= is_scoped(keeper) && keeper.as_call() == Some(name);
         }
     }
     for part in term.children() {
-        note_kept(part, found);
+        note_kept(part, found, c);
     }
 }
 
 // The canonical form does not depend on how an expression is written: on the
 // order and the grouping of sums and products, on whether 0 times a part, its
 // difference with itself or a sum of such terms cancels it, and on how its
-// exponent becomes 0. Built again from its parts, the form is the same. The
-// forms hold scoped calls of every kind in their witnesses.
+// exponent becomes 0. Built again from its parts, the form is the same. Its
+// witnesses keep the maximal open poles that no other part has. The forms hold
+// scoped calls of every kind in their witnesses.
 #[test]
 fn a_canonical_form_with_scoped_calls_does_not_depend_on_the_writing() {
     let draws = &mut Sequence::new(SEED);
@@ -584,7 +593,7 @@ fn a_canonical_form_with_scoped_calls_does_not_depend_on_the_writing() {
                 let shown = again.display(c).unwrap();
                 assert!(again.equals(left, c).unwrap(), "{text} became {shown}");
                 let mut found = [false; KEPT.len()];
-                note_kept(left, &mut found);
+                note_kept(left, &mut found, c);
                 for (count, found) in kept.iter_mut().zip(found) {
                     *count += usize::from(found);
                 }

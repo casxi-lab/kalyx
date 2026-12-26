@@ -2052,8 +2052,9 @@ examples.
     `a_sum_keeps_the_poles_that_no_other_monomial_has`). In
     `tests/scoped_calls.rs`, 4,000 pairs of writings of random expressions
     from the fixed seed `0x5EED_0000_0000_0301`, which differ in the order, the
-    grouping and the way in which a part cancels, have one canonical form, and
-    rebuilding the form gives it again
+    grouping and the way in which a part cancels, have one canonical form,
+    rebuilding the form gives it again, and each of its witnesses keeps maximal
+    open poles that no other part has
     (`a_canonical_form_with_scoped_calls_does_not_depend_on_the_writing`);
     doubling the layers of nested scoped calls multiplies the work by at most
     16, up to 32 layers

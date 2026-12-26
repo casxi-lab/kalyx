@@ -18,6 +18,11 @@ use crate::registry::{
 };
 use crate::{ErrorKind, FaultKind, Limits};
 
+#[path = "../../tests/support/keepers.rs"]
+mod keepers;
+
+use keepers::{check_witnesses, holds_scoped, is_scoped};
+
 fn context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
 }
@@ -466,91 +471,6 @@ fn factor_key(factor: &Term) -> (Term, bool) {
     }
 }
 
-/// Whether `term` is the reciprocal of a constant.
-fn is_constant_reciprocal(term: &Term) -> bool {
-    matches!(term.as_power(), Some((base, -1)) if base.kind() == TermKind::Constant)
-}
-
-fn is_reciprocal(term: &Term) -> bool {
-    matches!(term.as_power(), Some((_, -1)))
-}
-
-/// Whether `term` is a scoped call: a `piecewise` that holds a negative power
-/// of a base that is not a constant, a `substitute` whose target holds one, or
-/// a `derivative` whose first operand holds a scoped call.
-fn is_scoped(term: &Term) -> bool {
-    let holds_negative = |term| recount(term).3;
-    match (term.call_class(), term.as_call()) {
-        (Some(CallClass::Formal), Some("piecewise")) => holds_negative(term),
-        (Some(CallClass::Formal), Some("substitute")) => holds_negative(&term.children()[0]),
-        (Some(CallClass::Formal), Some("derivative")) => holds_scoped(&term.children()[0]),
-        _ => false,
-    }
-}
-
-/// Whether `term` is a scoped call or holds one at any depth.
-fn holds_scoped(term: &Term) -> bool {
-    is_scoped(term) || term.children().iter().any(holds_scoped)
-}
-
-/// Whether `term` is a keeper: the reciprocal of a base that is not a constant,
-/// or a scoped call.
-fn is_keeper(term: &Term) -> bool {
-    is_scoped(term) || (is_reciprocal(term) && !is_constant_reciprocal(term))
-}
-
-/// The open poles of `terms`, each written as its keeper, straight from the rule
-/// of the contract.
-fn open_poles(terms: &[Term], c: &mut Context) -> Vec<Term> {
-    let mut found = Vec::new();
-    for term in terms {
-        if is_scoped(term) {
-            found.push(term.clone());
-            continue;
-        }
-        if let Some((base, k)) = term.as_power()
-            && k < 0
-            && base.kind() != TermKind::Constant
-        {
-            found.push(base.power(-1, c).unwrap());
-        }
-        found.extend(open_poles(term.children(), c));
-    }
-    found
-}
-
-fn is_one_of(term: &Term, terms: &[Term], c: &mut Context) -> bool {
-    terms.iter().any(|other| other.equals(term, c).unwrap())
-}
-
-/// Checks the factors of a zero witness, the bases of the ones of a product or
-/// the factors of the core of a witness monomial: each is a keeper that lies
-/// inside no other one and is no open pole of `others`.
-fn check_keepers(
-    keepers: &[Term],
-    others: &[Term],
-    c: &mut Context,
-) -> std::result::Result<(), String> {
-    let covered = open_poles(others, c);
-    for (index, keeper) in keepers.iter().enumerate() {
-        if !is_keeper(keeper) {
-            return Err("a witness of a term that is no keeper".into());
-        }
-        if is_one_of(keeper, &covered, c) {
-            return Err("a witness of an open pole of another part".into());
-        }
-        for (_, other) in keepers.iter().enumerate().filter(|(i, _)| *i != index) {
-            if let Some((base, _)) = other.as_power() {
-                let inside = open_poles(std::slice::from_ref(base), c);
-                if is_one_of(keeper, &inside, c) {
-                    return Err("a witness inside another one".into());
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Whether the sum `term` is primitive: the coefficient of its first
 /// monomial that is not 0, or its constant when there is none, is 1.
 fn is_primitive(term: &Term) -> bool {
@@ -581,12 +501,6 @@ fn check_power(base: &Term, k: i64) -> std::result::Result<(), String> {
     }
     if k == 1 {
         return Err("the exponent 1".into());
-    }
-    if k == 0 && !is_reciprocal(base) && !is_scoped(base) {
-        return Err("the exponent 0 outside a witness".into());
-    }
-    if k == 0 && is_constant_reciprocal(base) {
-        return Err("a one of a constant, which is no base of N".into());
     }
     if base.as_constant() == Some("i") {
         return Err("a power of i, which reduces".into());
@@ -631,18 +545,7 @@ fn check_product(
             }
         }
     }
-    if coefficient.is_zero() {
-        return check_keepers(factors, &[], c);
-    }
-    let (ones, others): (Vec<Term>, Vec<Term>) = factors
-        .iter()
-        .cloned()
-        .partition(|factor| matches!(factor.as_power(), Some((_, 0))));
-    let bases: Vec<Term> = ones
-        .iter()
-        .map(|one| one.as_power().unwrap().0.clone())
-        .collect();
-    check_keepers(&bases, &others, c)
+    Ok(())
 }
 
 fn check_sum(
@@ -670,13 +573,6 @@ fn check_sum(
         }
         if coefficients[index].is_zero() {
             zeros += 1;
-            let keepers = match core.as_product() {
-                Some((_, factors)) => factors.to_vec(),
-                None => vec![core.clone()],
-            };
-            let mut others = cores.to_vec();
-            others.remove(index);
-            check_keepers(&keepers, &others, c)?;
         }
         if index > 0 && cores[index - 1].compare(core, c).unwrap() != Ordering::Less {
             return Err("cores not strictly increasing".into());
@@ -689,6 +585,7 @@ fn check_sum(
 }
 
 fn check_node(term: &Term, c: &mut Context) -> std::result::Result<(), String> {
+    check_witnesses(term, c)?;
     if let Some((base, k)) = term.as_power() {
         return check_power(base, k);
     }

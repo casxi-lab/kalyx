@@ -4565,11 +4565,30 @@ fn at_point(value: &FunctionValue, point: [&str; 3], c: &mut Context) -> Option<
     }
 }
 
+/// The first coefficient of the series of `value`, or 0 when it has none, with
+/// the condition of the series.
+fn first_coefficient(
+    value: &FunctionValue,
+    variable: &str,
+    center: &str,
+    c: &mut Context,
+) -> FunctionValue {
+    let center = parse(center, c).unwrap();
+    let series = value.series(variable, &center, 2, c).unwrap();
+    let term = match series.coefficients().and_then(<[_]>::first) {
+        Some((_, term)) => term.clone(),
+        None => parse("0", c).unwrap(),
+    };
+    let condition = series.condition().clone();
+    FunctionValue::new(term, condition, series.assumptions().clone(), c).unwrap()
+}
+
 /// A value that [`FunctionValue::new`] makes of a term with a witness of a whole
 /// call keeps the domain of the call: at every point, each operation gives what it
 /// gives for the value parsed from the same text.
 #[test]
 fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
+    let limits = Limits::new().with_max_work(10_000_000);
     let c = &mut default_context();
     let truth = Term::truth(true, c).unwrap();
     let empty = Assumptions::new();
@@ -4583,11 +4602,13 @@ fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
         "y + substitute(1/t, t = x - 5)^0".to_owned(),
         format!("1/(x - 7) + 0*{call}"),
         format!("sin(0*{call}) + x"),
+        format!("0*derivative({call}, x, 1)"),
+        format!("piecewise(y > 2, 0*{call}, 1/z)"),
     ] {
         let raw = parse(&source, c).unwrap();
         assert!(raw.has_negative_power(), "{source}");
         for scope in ["", "x: real"] {
-            let c = &mut default_context();
+            let c = &mut context(limits.clone());
             let scope = if scope.is_empty() {
                 empty.clone()
             } else {
@@ -4605,6 +4626,13 @@ fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
                     ));
                 }
             }
+            for (variable, center) in [("x", "4"), ("y", "3"), ("z", "1")] {
+                pairs.push((
+                    format!("series in {variable}"),
+                    first_coefficient(&made, variable, center, c),
+                    first_coefficient(&parsed, variable, center, c),
+                ));
+            }
             pairs.push((
                 "refine".to_owned(),
                 made.refine(&empty, c).unwrap(),
@@ -4619,7 +4647,7 @@ fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
                 ));
             }
             for (operation, left, right) in pairs {
-                let c = &mut default_context();
+                let c = &mut context(limits.clone());
                 for point in [
                     ["0", "3", "0"],
                     ["5", "3", "0"],
