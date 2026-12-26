@@ -576,10 +576,14 @@ subterm fails at once and cannot be absorbed by the term around it:
 
 Write $N(t)$ for the set of bases that occur with a negative exponent in a term
 $t$: the bases $b$ of every power $b^k$ with $k \lt 0$ in $t$ whose base is not
-a constant, nested ones and those inside calls included. A constant is an exact
-number other than 0, so a negative power of a constant adds no base: $N$ of
-$\pi^{-1}$ is empty, while $N$ of $(\pi^{-1})^{-1}$ holds $\pi^{-1}$. A base
-that is a sum is taken by its
+a constant, nested ones and those inside calls and their conditions included. A
+*constant* is here a term of the kind of [rank 1](#kinds-and-the-total-order):
+$\pi$, $i$, or an algebraic number whose canonical form is written with `root`
+or `croot`. It is an exact number other than 0, so a negative power of it adds
+no base: $N$ of $\pi^{-1}$ is empty. Any other base is read as it is written,
+also when its value is a number other than 0: $N$ of $(\pi^{-1})^{-1}$ holds
+the power $\pi^{-1}$, $N$ of $(1 + \pi)^{-1}$ the sum $1 + \pi$, and $N$ of
+$\sqrt{2}^{-1}$ the call $\sqrt{2}$. A base that is a sum is taken by its
 [primitive part](#scaling-and-primitive-parts-of-sums), also inside the
 witnesses: a power of a sum $s = c \cdot p$ raises $p$, so every base of a
 canonical term that is a sum is primitive, and since $c \ne 0$, $s$ and $p$ are
@@ -598,10 +602,15 @@ the first rule below, that whole call.
   bound names, and a `derivative` depends on its first operand near the point
   and not only at it. The base of a negative power inside such an operand can be
   0 where the call is defined, and the other way round, so the base cannot stand
-  for the call in a witness. A call is a *scoped call* in exactly these cases:
+  for the call in a witness. The constructors come first: a `piecewise` whose
+  condition is `true` or `false`, also after `and`, `or` and `not` are
+  evaluated on truth values, is the branch that it selects, and
+  `derivative(u, x, 0)` is $u$, so neither is a call of the canonical form. Of
+  the calls that are left, a call is a *scoped call* in exactly these cases:
   - a call `piecewise(c, a, b)` that holds a negative power anywhere, that is,
-    whose $N$ is not empty: in a branch, or in the condition, there also inside
-    `not`, `and`, `or` or `defined`. The condition is not told apart: `and`,
+    whose $N$ is not empty: in a branch, or in the condition, in a side of a
+    comparison or in the operand of `is_<property>` or `defined`, also inside
+    `not`, `and` and `or`. The condition is not told apart: `and`,
     `or` and `defined` can have a truth value where an operand inside them is
     undefined;
   - a call `substitute(u, x1 = v1, ...)` whose target $u$ holds a negative
@@ -617,7 +626,7 @@ the first rule below, that whole call.
   $\mathrm{substitute}(t^{-1}, t = 2)$ are scoped calls, while
   $\mathrm{piecewise}(x \gt 0, 1, \pi^{-1})$,
   $\mathrm{substitute}(t, t = x^{-1})$ and $\mathrm{derivative}(x^{-1}, x, 1)$
-  are not.
+  are not. The last two have the open pole $x^{-1}$ of their operands.
 - **Open poles.** The *open poles* $P(t)$ of a term $t$ are what its witnesses
   have to keep, each written as the factor that keeps it, its *keeper*:
   - $b^{-1}$, for every power $b^k$ with $k \lt 0$ in $t$ that lies in no scoped
@@ -652,9 +661,12 @@ the first rule below, that whole call.
   in this. For the sum, the product and the power, and what is built from them,
   the open poles of the result are exactly those of the operands and the
   reciprocals of the bases that a negative power introduces, and the call of a
-  registered function keeps the open poles of its arguments. The special forms
-  do not keep them: a scoped call takes the place of those inside it, while
-  `derivative(u, x, 0)`, which is $u$, has those of $u$.
+  registered function keeps the open poles of its arguments. Among the special
+  forms, a scoped call is its own only open pole and takes the place of all
+  those inside it, also of those in the bound values of a `substitute`; a call
+  that is not scoped has the open poles of its operands; and where the
+  constructor returns a branch of `piecewise`, or $u$ for
+  `derivative(u, x, 0)`, the result has the open poles of that term alone.
 - **Introduced negative powers.** The negative power that a constructor
   introduces is kept as well: the term that `power` returns for an exponent
   $k \lt 0$, or that `divide` returns, which raises its divisor to the power
@@ -684,7 +696,12 @@ the first rule below, that whole call.
     product sets its ones aside; the open poles that they hold and the other
     factors do not hold are kept by the ones of their maximal elements. So $p^0$
     is dropped beside $p$, $p^2$ or $p^{-1}$. Every integer power of a one is
-    the one itself.
+    the one itself. The ones stand in the order of the factors of a product
+    too, but there the key of $w^0$ is $w$ itself, while the key of the factor
+    $b^{-1}$ of a zero witness is $b$ with a negative exponent. A call comes
+    before a power in the total order, and a symbol before a call. So with the
+    scoped call $p$ the zero witness is $0 \cdot x^{-1} \cdot p$, and the ones
+    are $p^0 \cdot (x^{-1})^0$.
   - *The witness monomial.* In a sum, the open poles of the cores that cancel
     and that no remaining core holds are kept by one monomial with the
     coefficient 0. Its core is the keeper itself for one maximal element, and
@@ -696,7 +713,10 @@ the first rule below, that whole call.
   do not hold, the same test keeps the maximal ones, since $P$ of a term holds
   every open pole inside each of its elements. A base inside a scoped call is no
   open pole of the term, so $x^{-1}$ beside a call does not stand for an
-  $x^{-1}$ inside it, nor the call for the $x^{-1}$ beside it.
+  $x^{-1}$ inside it, nor the call for the $x^{-1}$ beside it. This holds for a
+  bound value of a scoped `substitute` as well, although it is always
+  evaluated: $x^{-1} - x^{-1} + p$ with
+  $p = \mathrm{substitute}(t^{-1}, t = x^{-1})$ is $p + 0 \cdot x^{-1}$.
 - **Limits.** Only negative powers and scoped calls leave a witness. The domain
   of any other call is lost with the call when it cancels, and the canonical
   form can then have a value at a point where the input has none:
@@ -758,7 +778,11 @@ $(2x + 2y)^{-1} (x + y) = \frac{1}{2} (x + y) (x + y)^{-1}$. With calls:
 | `0*substitute(1/t, t = x)` | `0*substitute(t^(-1), t = x)` | the target holds a negative power |
 | `0*substitute(t, t = 1/x)` | `0*x^(-1)` | a bound value is always evaluated |
 | `0*derivative(piecewise(x == 0, 1, 1/x), x, 1)` | `0*derivative(piecewise(x == 0, 1, x^(-1)), x, 1)` | a `derivative` of a scoped call |
-| `0*piecewise(x > 0, 1, 1/pi)` | `0` | $\pi$ is never 0, so the call is not scoped |
+| `0*piecewise(x > 0, 1, 1/pi)` | `0` | $\pi$ is a constant, so the call is not scoped |
+| `0*piecewise(x > 0, 1, 1/(1 + pi))` | `0*piecewise(x > 0, 1, (1 + pi)^(-1))` | $1 + \pi$ is a sum and no constant |
+| `0*piecewise(and(false, 1/x > 0), 1, 2)` | `0` | the condition is `false`, so the call is its second branch |
+| `0*piecewise(x > 0, 1, 1/x)*(1/x)` | `0*x^(-1)*piecewise(x > 0, 1, x^(-1))` | two maximal open poles; the factor $x^{-1}$ has the key $x$ |
+| `(piecewise(x > 0, 1, 1/x)*(1/x))^0` | `piecewise(x > 0, 1, x^(-1))^0*(x^(-1))^0` | the same two as ones; the one $(x^{-1})^0$ has the key $x^{-1}$ |
 | `0*piecewise(x > 1, 1/x, 1) + 1/x` | `0*piecewise(x > 1, x^(-1), 1) + x^(-1)` | the $x^{-1}$ inside the call and the one beside it do not stand for each other |
 | `0/(1 + piecewise(x > 1, 1/x, 1)) + 0*piecewise(x > 1, 1/x, 1)` | `0*(1 + piecewise(x > 1, x^(-1), 1))^(-1)` | the call lies inside the base, so only the base is maximal |
 
@@ -1186,6 +1210,12 @@ Under larger limits, doubling the number of layers multiplies the work by at
 most about 16, for these shapes and up to 32 layers. The same calls nested in
 the branches of one another stay within the default limits at 30 layers in all
 these operations.
+
+A request without any nesting of scoped calls can reach a limit too, when the
+call stands in the condition of another call whose domain an operation computes:
+`f-subs` of
+`piecewise(or(0*piecewise(t > 0, 1, 1/t) > 0, y > 0), 3, 4)` with the binding
+`x = 0` fails under the default limits with `ResourceLimit` naming `max_nodes`.
 
 Two kinds of nesting are heavier. An `and` or an `or` in a condition repeats the
 conditions of its operands in its own domain, and a layer can write the inner one
@@ -2034,8 +2064,11 @@ examples.
     (`the_work_of_conditions_with_connectives_stays_below_a_bound`); a chain of
     60 derivatives has an answer
     (`a_chain_of_derivatives_is_not_walked_again_in_every_layer`); and the
-    first nestings that exceed the default limits are fixed
-    (`the_default_limits_allow_a_few_layers_of_conditions`).
+    nestings that [charges](#charges) states to exceed the default limits are
+    fixed
+    (`the_default_limits_allow_a_few_layers_of_conditions`), and so is one
+    call in the condition of another
+    (`one_cancelled_call_in_a_condition_can_exceed_a_default_limit`).
 
 ## Extractability
 

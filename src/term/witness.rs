@@ -16,8 +16,9 @@
 //! The *open poles* $P(t)$ of a term are the bases of its negative powers
 //! outside every scoped call, and its scoped calls outside every other one. An
 //! open pole $e$ is kept by one factor $w(e)$, its *keeper*: $w(b) = b^{-1}$
-//! for a base and $w(p) = p$ for a call. $\max P(t)$ are the open poles that do
-//! not lie inside a base in $P(t)$. Sums, products and powers never shrink $P$:
+//! for a base and $w(p) = p$ for a call. $\max P(t)$ are the elements of $P(t)$
+//! that are open poles of no base in $P(t)$; what a call holds inside is no open
+//! pole. Sums, products and powers never shrink $P$:
 //! where they would lose an open pole, the term keeps a witness of it. A
 //! special form that becomes a scoped call covers the open poles of its
 //! operands by itself, and $N$ holds the bases inside it too, so no constructor
@@ -34,8 +35,8 @@
 //!
 //! Since every open pole that is not maximal lies inside a maximal one, the
 //! witnesses of $\max P$ keep all of $P$. The traversal that collects $P$ also
-//! collects its inner poles, those that lie inside the base of a negative
-//! power, so $\max P$ is $P$ without its inner poles, one set difference away.
+//! collects its inner poles, the open poles of the bases of its negative powers,
+//! so $\max P$ is $P$ without its inner poles, one set difference away.
 //!
 //! A base that is a sum is taken by its primitive part, here and inside the
 //! witnesses: a power raises the primitive part $p$ of a sum $s = c \cdot p$,
@@ -78,8 +79,8 @@ impl Poles {
 }
 
 /// The poles that a traversal found, in the order of the walk and with their
-/// repetitions; the inner ones lie inside the base of a negative power and are
-/// in the other lists too.
+/// repetitions; the inner ones are open poles of the base of a negative power
+/// and are in the other lists too.
 struct Occurrences {
     bases: Vec<Term>,
     inner_bases: Vec<Term>,
@@ -103,8 +104,8 @@ pub(super) fn open_poles(roots: &[Term], context: &mut Context) -> Result<Poles>
     unique_poles(&found.bases, &found.calls, context)
 }
 
-/// $P$ of `roots` and its inner poles, those that lie inside the base of a
-/// negative power, from one traversal: one unit per node visited, then the
+/// $P$ of `roots` and its inner poles, the open poles of the bases of its
+/// negative powers, from one traversal: one unit per node visited, then the
 /// sorting and merging of the lists.
 pub(super) fn open_poles_with_inner(
     roots: &[Term],

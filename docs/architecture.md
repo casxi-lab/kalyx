@@ -6,8 +6,8 @@ design rules of four foundations that every later part builds on: the term
 representation, the coefficient-field trait, the context and the error
 kinds. It also states the design rules of the
 [function values](#function-values) and the
-[algebraic numbers](#algebraic-numbers), which are planned for release 0.2
-and which the extension of the term core in that release follows. The
+[algebraic numbers](#algebraic-numbers) of release 0.2, which the extension of
+the term core in that release follows. The
 section [requests and results](#requests-and-results) states the rules of
 the same release for the extension of the input grammar, the operands of a
 request, its results with their output lines, and the table of value kinds.
@@ -255,7 +255,7 @@ measures the stack and the heap of requests on one host.
 | Kind | Rank |
 | --- | --- |
 | Number | 0 |
-| Constant: the named constants $\pi$ and $i$, and the algebraic constants (planned) | 1 |
+| Constant: the named constants $\pi$ and $i$, and the algebraic constants | 1 |
 | Symbol | 2 |
 | Call (reserved for function calls) | 3 |
 | Power | 4 |
@@ -272,7 +272,7 @@ rank:
 
 - numbers by value;
 - constants: the named constants first, by the bytes of their names, so $i$
-  comes before $\pi$, then the algebraic constants (planned), in the structural
+  comes before $\pi$, then the algebraic constants, in the structural
   order of [their identities](#order-and-cache);
 - symbols by their UTF-8 bytes;
 - calls by the bytes of the head name, the head class, the arguments one by
@@ -433,12 +433,10 @@ constructor.
 
 ### Constants
 
-**Status:** the named constants $\pi$ and $i$ are implemented in the term core,
-built by `Term::constant` from the [reserved names](#reserved-names) `pi` and
-`i`, with the rules below and the [terms
-contract](components/terms/contract.md#trm-r13). Reading them in the input
-grammar, with the grammar of calls, and the algebraic constants are planned for
-release 0.2.
+**Status:** implemented since release 0.2, with the rules below and the [terms
+contract](components/terms/contract.md#trm-r13). `Term::constant` builds the
+named constants $\pi$ and $i$ from the [reserved names](#reserved-names) `pi`
+and `i`, which the input grammar reads as well.
 
 Rank 1 holds the named constants $\pi$ and $i$ and the
 [algebraic constants](#algebraic-numbers-as-terms). The named constants are
@@ -1123,10 +1121,10 @@ pub struct Polynomial<K: CoefficientRing = Rationals> {
 
 ## Algebraic numbers
 
-**Status:** planned for release 0.2; not implemented. Algebraic numbers
-build on the factorization of polynomials over $\mathbb{Q}$ and on real root
-isolation, which are planned for the same release. Every step below uses
-exact rational arithmetic only, never floating point.
+**Status:** implemented since release 0.2 ([contract](components/real-roots/contract.md)).
+Algebraic numbers build on the factorization of polynomials over $\mathbb{Q}$
+and on real root isolation. Every step below uses exact rational arithmetic
+only, never floating point.
 
 Write $m$ for a minimal polynomial and $d$ for its degree. The principal
 argument is $\mathrm{Arg} \in (-\pi, \pi]$, the principal root of a rational
