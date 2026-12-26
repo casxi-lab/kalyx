@@ -4,10 +4,11 @@
 //! powers and conditions, which its constructors keep in canonical form.
 //!
 //! A [`Term`] is a shared, immutable tree: a reference-counted node that holds
-//! its kind, its children and cached values, the tree size, the depth, the
-//! logical bytes and whether $N$ of the term, the set of the bases of its
-//! negative powers other than constants, is not empty. Cloning a term is $O(1)$
-//! and subterms may be shared, but sharing is invisible: equality and ordering
+//! its kind, its children and cached values: the tree size, the depth, the
+//! logical bytes, whether $N$ of the term, the set of the bases of its negative
+//! powers other than constants, is not empty, and whether the term holds a
+//! `piecewise` or a `substitute` that a witness keeps as a whole. Cloning a term
+//! is $O(1)$ and subterms may be shared, but sharing is invisible: equality and ordering
 //! compare structure, and there is no intern table and no global state.
 //!
 //! Every constructor takes the request context last, checks the depth and
@@ -36,7 +37,11 @@
 //!   drop a base of $N$, a base that occurs with a negative exponent and is
 //!   not a constant, the term keeps a witness of it, so $x^2 x^{-1}$,
 //!   $x x^{-1}$, $0 \cdot x^{-1}$ and $(x^{-1})^0$ stay as written, while
-//!   $\pi \pi^{-1} = 1$.
+//!   $\pi \pi^{-1} = 1$. A `piecewise` that holds a negative power, a
+//!   `substitute` whose target holds one, and a `derivative` of a term that
+//!   holds such a call are undefined at other points than the bases inside
+//!   them are 0, so the witness keeps the whole call: 0 times
+//!   `piecewise(x > 1, 1/x, 1)` stays as written.
 //! - **Calls** of the functions of the function registry are atoms of sums,
 //!   products and powers. The call constructor applies the rules that it
 //!   reads from the registry, and a power $k \ge n$ of a root of a literal
@@ -540,8 +545,9 @@ impl Term {
     ///
     /// Nested sums are flattened and monomials with equal cores add their
     /// coefficients; no core of the result is a sum. Monomials that cancel keep
-    /// the bases of $N$ that they hold, which are never constants, in a witness
-    /// monomial with the coefficient 0, so $\pi^{-1} - \pi^{-1} = 0$.
+    /// the bases of $N$ that they hold, which are never constants, and the calls
+    /// that a witness keeps as a whole, in a witness monomial with the
+    /// coefficient 0, so $\pi^{-1} - \pi^{-1} = 0$.
     ///
     /// # Errors
     ///
@@ -602,7 +608,7 @@ impl Term {
     /// checked, or the exponent of any factor after merging, the exponent 1
     /// of a factor that is not a power included, so that under a
     /// `max_exponent` of 0 every product fails that has a factor other than
-    /// a one $(b^{-1})^0$, which is set aside.
+    /// a one, a power with the exponent 0, which is set aside.
     ///
     /// The factors of a power $k \ge n$ of a root of a literal degree $n$,
     /// `sqrt(u)` or `rootn(u, n)`, return to the merging:
@@ -1135,7 +1141,8 @@ impl Term {
 
     /// The base and the exponent of a power. The base is never a number or a
     /// product, a base that is a sum is primitive, and the exponent is never
-    /// 1; the exponent 0 occurs only in a witness $(b^{-1})^0$.
+    /// 1; the exponent 0 occurs only in a witness, whose base is a reciprocal
+    /// $b^{-1}$ or a call that the witness keeps as a whole.
     #[must_use]
     pub fn as_power(&self) -> Option<(&Self, i64)> {
         match &self.0.shape {
@@ -1158,7 +1165,8 @@ impl Term {
     /// sum. The factors are sorted by their base and the sign of their
     /// exponent, a power of a constant by its base alone, none of them is a
     /// number or a product, and a factor that is a sum is primitive; with the
-    /// coefficient 0, every factor is a reciprocal $b^{-1}$.
+    /// coefficient 0, every factor is a reciprocal $b^{-1}$ or a call that the
+    /// witness keeps as a whole.
     #[must_use]
     pub fn as_product(&self) -> Option<(&Rational, &[Self])> {
         match &self.0.shape {

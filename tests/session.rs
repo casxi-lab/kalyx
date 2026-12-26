@@ -3023,9 +3023,8 @@ fn with_names() -> Session {
 }
 
 // A `defined` around names is the one of the written text, or false where the
-// condition of a stored function value does not hold, or that of the text with the
-// branch taken, where a pole in a branch that the point leaves out makes the
-// written text false.
+// condition of a stored function value does not hold and the text with the branch
+// taken has no value.
 #[test]
 fn a_defined_around_random_names_loses_no_condition() {
     let mut session = with_names();
@@ -3034,7 +3033,7 @@ fn a_defined_around_random_names_loses_no_condition() {
     commit(&mut session, "r", &stored);
     let version = session.version();
     let random = &mut Sequence::new(0x5EED_0000_0000_1000);
-    let (mut same, mut refused, mut taken_only) = (0, 0, 0);
+    let (mut same, mut refused) = (0, 0);
     for index in 0..400 {
         // A function that is written out stands in for one of the numbers, and the
         // name `r` for another one.
@@ -3073,25 +3072,25 @@ fn a_defined_around_random_names_loses_no_condition() {
             let is = |operand: &str| format!("piecewise(defined({operand}), 1, 2)");
             let check = || {
                 let found = run(true, &is(&named));
-                if found == run(false, &is(&written)) {
+                let expected = run(false, &is(&written));
+                if found == expected {
                     same += 1;
-                } else if found.as_ref().is_some_and(|it| it[1].starts_with("[2, 2]")) {
-                    // The branch that is taken has no value there either.
-                    assert_eq!(run(true, &taken(&named)), None, "{named}");
-                    refused += 1;
-                } else {
-                    assert_eq!(found, run(false, &is(&taken(&written))), "{written}");
-                    taken_only += 1;
+                    return;
                 }
+                let is_false = |it: &Vec<String>| it[1].starts_with("[2, 2]");
+                assert!(
+                    found.as_ref().is_some_and(is_false),
+                    "{found:?} instead of {expected:?}"
+                );
+                // The branch that is taken has no value there either.
+                assert_eq!(run(true, &taken(&named)), None, "{named}");
+                refused += 1;
             };
             support::case(format_args!("{index} at {point}: {named}"), check);
         }
     }
-    assert_eq!(same + refused + taken_only, 2_000);
-    assert!(
-        same > 1_900 && refused > 10,
-        "{same}, {refused}, {taken_only}"
-    );
+    assert_eq!(same + refused, 2_000);
+    assert!(same > 1_900 && refused > 10, "{same}, {refused}");
 }
 
 // With a name in the first operand of a `derivative` or a `substitute` an operand is
@@ -3155,6 +3154,39 @@ fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
         assert_eq!(values + errors, 400);
         assert!(values > 100, "{call}: {values}, {errors}");
     }
+}
+
+// The name that a `substitute` binds stays inside the call when it is cancelled,
+// and so does the name in a stored value that holds a `derivative`. So `eval`
+// needs no value for `t`, the condition of the function value has only the free
+// symbol `x`, and the `a` that the call binds to 3 is not the stored `a`, which
+// is 0 at `x = 5`. The last value would be 10, and `approx` has no rule for a
+// `substitute`.
+#[test]
+fn a_cancelled_call_does_not_show_the_names_that_it_binds() {
+    let session = &mut Session::new();
+    define(session, "x", "3");
+    let found = value(session, "eval", "0*substitute(1/t, t = x) + 1");
+    assert_eq!(found, "1 + 0*substitute(t^(-1), t = 3)");
+
+    let session = &mut Session::new();
+    define(session, "u", "1 + x");
+    define(session, "d", "derivative(x/u, x, 1)");
+    let request = at(session, "fexpr", "derivative(d, q, 0)");
+    let c = &mut fresh();
+    let outcome = session.execute(&request, c);
+    let condition = parse_condition(&columns(&outcome)[2], c).unwrap();
+    assert_eq!(condition.free_symbols(c).unwrap(), ["x"]);
+
+    let session = &mut Session::new();
+    define(session, "a", "x - 5");
+    let input = "piecewise(defined(0*substitute(1/a, a = 3)), 10, 20) + derivative(a, v, 0)";
+    let request = at(session, "approx", input)
+        .with_operand("precision", "24")
+        .with_operand("scope", "-")
+        .with_operand("binding", "x = 5");
+    let outcome = session.execute(&request, &mut fresh());
+    assert_eq!(line(&outcome), "state\t0\t1\t0\tUndecided");
 }
 
 // ---------------------------------------------------------------------------

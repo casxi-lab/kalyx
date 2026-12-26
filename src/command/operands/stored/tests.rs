@@ -874,11 +874,10 @@ fn answer_or_fault(session: &Session, texts: RequestTexts) -> Result<String, Fau
 
 // The condition of a stored function value stands at the place of its name. A
 // written text keeps the pole in its term instead, and so does a stored rational
-// function: from a branch that is not decided the condition of the pole is one of
-// the whole expression, and it is dropped where the same pole stands elsewhere as
-// well. So at a pole a name and its written value can differ, in the kind of the
-// error and in whether there is a value at all, in both directions. In the last
-// row the pole is in the branch that is not taken, and both have the value.
+// function. Both count in a branch only where it is selected, and beside a
+// `piecewise` also where a branch has the same pole. So at a pole a name and its
+// written value differ only in the kind of the error. In the last row the pole is
+// in the branch that is not taken, and both have the value.
 #[test]
 fn a_stored_function_can_differ_from_its_written_text_at_a_pole() {
     use FaultKind::{DivisionByZero, OutsideDomain};
@@ -901,14 +900,18 @@ fn a_stored_function_can_differ_from_its_written_text_at_a_pole() {
     }
     let subs = |text, named, written| ("f-subs", text, "x = 1", named, written);
     let rows = [
-        subs("0*piecewise(x > 0, 0, kk)", Ok("0"), Err(OutsideDomain)),
+        subs("0*piecewise(x > 0, 0, kk)", Ok("0"), Ok("0")),
+        subs("0*piecewise(x > 0, 0, ff)", Ok("0"), Ok("0")),
         subs(
-            "0*piecewise(x > 0, 0, ff)",
+            "kk + piecewise(x > 0, 1, yy)",
             Err(OutsideDomain),
             Err(OutsideDomain),
         ),
-        subs("kk + piecewise(x > 0, 1, yy)", Err(OutsideDomain), Ok("3")),
-        subs("ff + piecewise(x > 0, 1, yy)", Ok("3"), Ok("3")),
+        subs(
+            "ff + piecewise(x > 0, 1, yy)",
+            Err(OutsideDomain),
+            Err(OutsideDomain),
+        ),
         (
             "approx",
             "kk + yy",

@@ -523,12 +523,15 @@ impl StorageCost for FunctionValue {
 /// Removes cancelled negative-exponent witnesses from strict positions of
 /// `term`, returning `(rewritten_term, condition)` where `condition` records
 /// $b \ne 0$ for every non-constant strict negative base $b$ cancelled out of
-/// `term` (and branch-scoped conditions for `piecewise`).
+/// `term` (and branch-scoped conditions for `piecewise`), and the whole domain
+/// of every call that a removed witness kept as a whole.
 ///
 /// Uncancelled negative powers remain as written without emitting a redundant
 /// condition: `1/x` returns `(x^(-1), true)`, whereas `x/x` returns
 /// `(1, x != 0)` and `0 * x^(-1)` returns `(0, x != 0)`. Formal `derivative`
-/// and `substitute` calls are treated as opaque atoms.
+/// and `substitute` calls are treated as opaque atoms, so
+/// `0 * substitute(1/t, t = x)` returns
+/// `(0, defined(substitute(t^(-1), t = x)))`.
 ///
 /// # Errors
 ///

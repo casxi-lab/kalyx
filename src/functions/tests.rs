@@ -293,6 +293,73 @@ fn witness_helpers_handle_strict_positions_content_and_roots() {
     assert_eq!(sorted[2].display(&mut context).unwrap(), "y");
 }
 
+// A removed witness that keeps a call as a whole leaves the domain of the
+// call: that of a `piecewise` by its branches, and `defined(...)` around a
+// `substitute` or a `derivative`. The witnesses are zero products, ones, and
+// zero monomials whose core is the call or a product. A condition that two
+// witnesses leave stands once, and nothing is left to remove a second time.
+#[test]
+fn a_removed_witness_of_a_call_leaves_the_domain_of_the_call() {
+    let mut context = ctx();
+    let with_calls = |text: &str| {
+        text.replace('Q', "or(x > 0, and(x != 0, not(x > 0)))")
+            .replace('D', "derivative(P, x, 1)")
+            .replace('P', "piecewise(x > 0, 1, x^(-1))")
+            .replace('S', "substitute(t^(-1), t = x)")
+    };
+    for (input, term, condition) in [
+        ("0*P", "0", "Q"),
+        ("0*S", "0", "defined(S)"),
+        ("0*D", "0", "defined(D)"),
+        ("y*P^0", "y", "Q"),
+        ("y*S^0", "y", "defined(S)"),
+        ("y*D^0", "y", "defined(D)"),
+        ("y + P - P", "y", "Q"),
+        ("y + S - S", "y", "defined(S)"),
+        ("y + D - D", "y", "defined(D)"),
+        ("y + P*S - P*S", "y", "and(defined(S), Q)"),
+        ("y + D/z - D/z", "y", "and(z != 0, defined(D))"),
+        ("0*D/z", "0", "and(z != 0, defined(D))"),
+        ("P^0*S^0*(1/z)^0", "1", "and(z != 0, defined(S), Q)"),
+        ("y*P^0 + z*P^0", "y + z", "Q"),
+        ("y*S^0 + z*S^0 + 0*S", "y + z", "defined(S)"),
+        ("y*D^0 + z*(1 + D - D)", "y + z", "defined(D)"),
+        ("0*P^(-1)", "0", "P != 0"),
+        ("sin(y*S^0)", "sin(y)", "defined(S)"),
+        (
+            "piecewise(0*S > y, 1, 2)",
+            "piecewise(0 > y, 1, 2)",
+            "defined(S)",
+        ),
+        (
+            "piecewise(y > 0, 0*S, 2)",
+            "piecewise(y > 0, 0, 2)",
+            "or(not(y > 0), and(y > 0, defined(S)))",
+        ),
+        ("x*P^0*S", "x*S", "Q"),
+        ("P + S + D", "D + P + S", "true"),
+        (
+            "derivative(0*P + x, x, 1)",
+            "derivative(x + 0*P, x, 1)",
+            "true",
+        ),
+    ] {
+        let parsed = parse(&with_calls(input), &mut context).unwrap();
+        let (clean, left) = remove_negative_exponents(&parsed, &mut context).unwrap();
+        assert_eq!(
+            (
+                clean.display(&mut context).unwrap(),
+                left.display(&mut context).unwrap()
+            ),
+            (with_calls(term), with_calls(condition)),
+            "{input}"
+        );
+        let (again, left) = remove_negative_exponents(&clean, &mut context).unwrap();
+        assert!(again.equals(&clean, &mut context).unwrap(), "{input}");
+        assert_eq!(is_truth(&left), Some(true), "{input}");
+    }
+}
+
 #[test]
 fn asin_pi_rejected_in_both_parse_and_from_term() {
     let mut context = ctx();

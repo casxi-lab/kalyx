@@ -227,6 +227,60 @@ pub(super) fn as_derivative(term: &Term) -> Option<(&Term, &str, &Term)> {
     Some((&term.0.children[0], variable, &term.0.children[2]))
 }
 
+/// Whether a node of `shape` over `children` is a `piecewise` that holds a
+/// negative power, in its condition or in a branch, or a `substitute` whose
+/// target holds one. Such a call does not evaluate that power at every point
+/// where it is evaluated itself, or evaluates it at another value of a bound
+/// name, so the base of the power does not tell where the call is undefined.
+/// The bound values of a `substitute` are always evaluated.
+pub(super) fn scopes_negative(shape: &TermShape, children: &[Term]) -> bool {
+    match formal_name(shape) {
+        Some("piecewise") => any_negative(children),
+        Some("substitute") => first_negative(children),
+        _ => false,
+    }
+}
+
+/// Whether `term` is a scoped call, which a witness keeps as a whole: a call
+/// of [`scopes_negative`], or a `derivative` whose first operand holds one at
+/// any depth.
+pub(super) fn is_scoped_call(term: &Term) -> bool {
+    let children = &term.0.children;
+    match formal_name(&term.0.shape) {
+        Some("piecewise") => term.0.negative,
+        Some("substitute") => first_negative(children),
+        Some("derivative") => !children.is_empty() && children[0].0.scoped,
+        _ => false,
+    }
+}
+
+/// The name of the special form of which `shape` is a call.
+fn formal_name(shape: &TermShape) -> Option<&str> {
+    match shape {
+        TermShape::Call(head) if matches!(head.class, CallClass::Formal) => {
+            Some(head.name.as_ref())
+        }
+        _ => None,
+    }
+}
+
+/// Whether the first of `children` holds a negative power.
+fn first_negative(children: &[Term]) -> bool {
+    !children.is_empty() && children[0].0.negative
+}
+
+/// Whether one of `children` holds a negative power.
+fn any_negative(children: &[Term]) -> bool {
+    let mut index = 0;
+    while index < children.len() {
+        if children[index].0.negative {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 /// Returns `true` when `term` is a well-shaped formal `substitute` call.
 pub(super) fn is_substitute_call(term: &Term) -> bool {
     let TermShape::Call(head) = &term.0.shape else {

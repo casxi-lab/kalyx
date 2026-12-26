@@ -30,7 +30,7 @@ use super::Term;
 use super::node::{self, TermShape, add_rationals, internal, is_one, is_sum, multiply_rationals};
 use super::order;
 use super::sort::{self, SortItem, item_at};
-use super::witness;
+use super::witness::{self, Poles};
 
 /// A monomial: `coefficient` times `core`.
 struct SumMonomial {
@@ -278,11 +278,7 @@ fn finish(
     context: &mut Context,
 ) -> Result<Term> {
     let zeros = split_zeros(&mut monomials, context)?;
-    let top = if zeros.is_empty() {
-        Vec::new()
-    } else {
-        uncovered(&zeros, &monomials, context)?
-    };
+    let top = uncovered(&zeros, &monomials, context)?;
     if monomials.is_empty() && constant.is_zero() {
         return witness::zero_with(&top, context);
     }
@@ -312,24 +308,20 @@ fn split_zeros(monomials: &mut Vec<SumMonomial>, context: &mut Context) -> Resul
     Ok(zeros)
 }
 
-/// The maximal bases that occur with a negative exponent in the cancelled
-/// cores `zeros` and in no remaining monomial. Such a base is maximal exactly
-/// when it is not an inner base of the cancelled cores: $N$ of the remaining
-/// cores holds every base inside each of its elements. Without a negative
-/// base in the cancelled cores, the remaining cores are not read.
-fn uncovered(
-    zeros: &[Term],
-    monomials: &[SumMonomial],
-    context: &mut Context,
-) -> Result<Vec<Term>> {
-    let (needed, inner) = witness::negative_bases_with_inner(zeros, context)?;
+/// The maximal open poles of the cancelled cores `zeros` that no remaining
+/// monomial has. Such a pole is maximal exactly when it is not an inner pole
+/// of the cancelled cores: the open poles of the remaining cores hold every
+/// pole inside each of them. Without an open pole in the cancelled cores, the
+/// remaining cores are not read.
+fn uncovered(zeros: &[Term], monomials: &[SumMonomial], context: &mut Context) -> Result<Poles> {
+    let (needed, inner) = witness::open_poles_with_inner(zeros, context)?;
     if needed.is_empty() {
         return Ok(needed);
     }
     let cores = cores_of(monomials, context)?;
-    let covered = witness::negative_bases(&cores, context)?;
-    let rest = witness::difference(&needed, &covered, context)?;
-    witness::difference(&rest, &inner, context)
+    let covered = witness::open_poles(&cores, context)?;
+    let rest = needed.without(&covered, context)?;
+    rest.without(&inner, context)
 }
 
 /// The cores of the monomials, one unit each.
@@ -344,15 +336,15 @@ fn cores_of(monomials: &[SumMonomial], context: &mut Context) -> Result<Vec<Term
     Ok(cores)
 }
 
-/// Inserts the witness monomial $0 \cdot \prod b^{-1}$ of `bases` at its
+/// Inserts the witness monomial of `poles`, with the coefficient 0, at its
 /// place among the sorted monomials. No remaining monomial has its core:
-/// such a monomial would cover the bases.
+/// such a monomial would cover the poles.
 fn insert_witness(
     monomials: &mut Vec<SumMonomial>,
-    bases: &[Term],
+    poles: &Poles,
     context: &mut Context,
 ) -> Result<()> {
-    let core = witness::witness_core(bases, context)?;
+    let core = witness::witness_core(poles, context)?;
     let (position, found) = sort::search(monomials, &core, context)?;
     if found {
         return Err(internal("a witness core is the core of a monomial"));
