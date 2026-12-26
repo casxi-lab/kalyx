@@ -199,9 +199,9 @@ pub(super) fn refine(
         current_cond = next_cond;
     }
 
-    // `FunctionValue::new` rejects literal `false` with `Fault(OutsideDomain)`
-    // and checks combined `LimitScope::Value` storage.
-    FunctionValue::new(current_term, current_cond, scope, context)
+    // `FunctionValue::separated` rejects literal `false` with
+    // `Fault(OutsideDomain)` and checks combined `LimitScope::Value` storage.
+    FunctionValue::separated(current_term, current_cond, scope, context)
 }
 
 /// One step on the explicit heap stack of [`simplify_condition_tree_only`].

@@ -328,7 +328,7 @@ fn substitute_function_inner(
 
     // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
     // `LimitScope::Value` storage.
-    FunctionValue::new(clean_term, simplified_cond, target_scope, context)
+    FunctionValue::separated(clean_term, simplified_cond, target_scope, context)
 }
 
 /// Validates a binding name against symbol rules and duplicate keys, mapping

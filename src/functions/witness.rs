@@ -35,13 +35,15 @@ impl Region {
 
     /// Records what the factors of a dropped witness keep: the strict bases
     /// of a negative power, whose nonzero condition also tells where the base
-    /// is undefined, and any other factor, such as a `piecewise`, as a whole.
+    /// is undefined, and a call, such as a `piecewise`, as a whole. What the
+    /// rewriting made of a witness and is neither, such as the power $x^2$ of
+    /// $(x^{-2})^{-1}$, keeps nothing: the rewriting recorded its domain.
     fn drop_factors(&mut self, factors: &[Term], context: &mut Context) -> Result<()> {
         let mut powers = Vec::with_capacity(factors.len());
         for factor in factors {
             if factor.as_power().is_some_and(|(_, exponent)| exponent < 0) {
                 powers.push(factor.clone());
-            } else {
+            } else if factor.has_negative_power() || factor.kind() == TermKind::Call {
                 context.charge(1)?;
                 self.dropped.push(factor.clone());
             }
@@ -188,8 +190,8 @@ fn push_strict_condition_operands(
 /// The term and the condition of `value`, with the witnesses of the term in the
 /// condition.
 ///
-/// `FunctionValue::parse` and `FunctionValue::from_term` leave no witness in the
-/// term; a value that `FunctionValue::new` makes can hold one.
+/// The function values that the library makes hold no witness in the term; one
+/// that `FunctionValue::new` makes can.
 pub(super) fn separate_witnesses(
     value: &FunctionValue,
     context: &mut Context,

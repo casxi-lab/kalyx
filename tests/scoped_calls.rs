@@ -879,6 +879,19 @@ fn the_default_limits_allow_a_few_layers_of_conditions() {
     }
 }
 
+// A request in which nothing cancels does not pay for the witnesses that it does
+// not have: this one needs 98,466 of the 100,000 units of the default `max_work`,
+// as it did in release 0.2.
+#[test]
+fn a_derivative_without_a_witness_needs_no_more_work_than_in_release_0_2() {
+    let factors: Vec<String> = (1..=15).map(|i| format!("(x + {i})")).collect();
+    let request = Request::new("f-diff", "x", &format!("x/({})", factors.join("*")));
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    let outcome = execute(&request, c);
+    assert!(outcome.result().is_ok(), "{outcome:?}");
+    assert_eq!(c.work_used(), 98_466);
+}
+
 // One cancelled call, not nested, in the condition of another call exceeds
 // `max_nodes` when `f-subs` builds the domain of that condition, although the
 // bound symbol does not occur.

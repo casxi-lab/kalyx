@@ -122,6 +122,9 @@ pub struct FunctionValue {
     term: Term,
     condition: Term,
     assumptions: Assumptions,
+    /// Whether [`remove_negative_exponents`] has moved the witnesses of the term
+    /// into the condition.
+    separated: bool,
 }
 
 impl FunctionValue {
@@ -177,7 +180,34 @@ impl FunctionValue {
             term,
             condition,
             assumptions,
+            separated: false,
         })
+    }
+
+    /// [`FunctionValue::new`] for a term that [`remove_negative_exponents`]
+    /// returned and a condition that holds its witnesses.
+    fn separated(
+        term: Term,
+        condition: Term,
+        assumptions: Assumptions,
+        context: &mut Context,
+    ) -> Result<Self> {
+        let mut value = Self::new(term, condition, assumptions, context)?;
+        value.separated = true;
+        Ok(value)
+    }
+
+    /// The value with `assumptions` in place of its own, checked and charged as
+    /// [`FunctionValue::new`] does.
+    pub(crate) fn with_assumptions(
+        &self,
+        assumptions: Assumptions,
+        context: &mut Context,
+    ) -> Result<Self> {
+        let (term, condition) = (self.term.clone(), self.condition.clone());
+        let mut value = Self::new(term, condition, assumptions, context)?;
+        value.separated = self.separated;
+        Ok(value)
     }
 
     /// Parses `source` in the input expression grammar, accumulates domain
