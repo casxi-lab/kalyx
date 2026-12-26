@@ -625,9 +625,15 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
   which values of it, near `center`, the input is defined. `f-series` in `x` of
   `0*piecewise(y == x, x, 1/y)` with `center=0` has no coefficients and the
   condition `or(y == x, and(y != 0, not(y == x)))`. For $y = 0$ this is false at
-  every $x \ne 0$, although it is true with $x$ replaced by the center 0. The
-  terms that `order` cuts off add nothing to the condition, so the series of
-  `x^2/y` at `center=0` with `order=1` has the condition `true`.
+  every $x \ne 0$, although it is true with $x$ replaced by the center 0.
+- **What the condition leaves out.** The condition does not say that the base
+  of a negative power that stays in the input is not 0. The coefficients show
+  such a power, unless `order` cuts its term off or the result is unevaluated:
+  the series of `x^2/y` at `center=0` with `order=1` has no coefficients and the
+  condition `true`, and the one of `abs(x)/y` is unevaluated and has the
+  condition `true` as well. The domains of function calls and the witnesses of
+  cancelled poles are in the condition also in a term that is cut off: for
+  `x^2*log(y)` it is `y != 0`.
 - **Zero native recursion and exact order propagation.** Expression traversal
   runs over an explicit heap stack with zero native recursion. Truncated
   Laurent jets track proved remainder order exactly: sum takes

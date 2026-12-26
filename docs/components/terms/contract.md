@@ -602,11 +602,18 @@ the first rule below, that whole call.
   bound names, and a `derivative` depends on its first operand near the point
   and not only at it. The base of a negative power inside such an operand can be
   0 where the call is defined, and the other way round, so the base cannot stand
-  for the call in a witness. The constructors come first: a `piecewise` whose
-  condition is `true` or `false`, also after `and`, `or` and `not` are
-  evaluated on truth values, is the branch that it selects, and
-  `derivative(u, x, 0)` is $u$, so neither is a call of the canonical form. Of
-  the calls that are left, a call is a *scoped call* in exactly these cases:
+  for the call in a witness. The constructors come first, and what they simplify
+  away is no call of the canonical form:
+  - a `piecewise` whose condition is `true` or `false` is the branch that it
+    selects. The [rules of conditions](#conditions-formal-calls-and-free-symbols)
+    apply before that: `or(1/x > 0, true)` is `true`, and `not(not(c))` is `c`,
+    while a comparison of two numbers such as `2 > 1` stays as it is;
+  - `derivative(u, x, 0)` is $u$;
+  - [the call constructor](#the-call-constructor) evaluates registered functions
+    at some exact arguments, so $1/\exp(0)$ is 1 and $1/\sin(\pi)$ fails with
+    `DivisionByZero`.
+
+  Of the calls that are left, a call is a *scoped call* in exactly these cases:
   - a call `piecewise(c, a, b)` that holds a negative power anywhere, that is,
     whose $N$ is not empty: in a branch, or in the condition, in a side of a
     comparison or in the operand of `is_<property>` or `defined`, also inside
@@ -698,10 +705,11 @@ the first rule below, that whole call.
     is dropped beside $p$, $p^2$ or $p^{-1}$. Every integer power of a one is
     the one itself. The ones stand in the order of the factors of a product
     too, but there the key of $w^0$ is $w$ itself, while the key of the factor
-    $b^{-1}$ of a zero witness is $b$ with a negative exponent. A call comes
-    before a power in the total order, and a symbol before a call. So with the
-    scoped call $p$ the zero witness is $0 \cdot x^{-1} \cdot p$, and the ones
-    are $p^0 \cdot (x^{-1})^0$.
+    $b^{-1}$ of a zero witness is $b$ with a negative exponent. In the [total
+    order](#kinds-and-the-total-order) a symbol comes before a call, a call
+    before a power and a power before a sum, and two calls are in the order of
+    their names first. So with the scoped call $p$ the zero witness is
+    $0 \cdot x^{-1} \cdot p$, and the ones are $p^0 \cdot (x^{-1})^0$.
   - *The witness monomial.* In a sum, the open poles of the cores that cancel
     and that no remaining core holds are kept by one monomial with the
     coefficient 0. Its core is the keeper itself for one maximal element, and
