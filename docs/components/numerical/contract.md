@@ -858,7 +858,11 @@ field) and never reports insufficient precision as an error:
   branch cut so membership could not be certified at the available precision. A
   condition is also undecided when an operand of an order relation is not
   certified to be real, or when a part of it has
-  [no numerical rule](#the-evaluation-of-approx).
+  [no numerical rule](#the-evaluation-of-approx). The latter includes a
+  `substitute` or a `derivative` that a cancelled part of `input` leaves in a
+  [witness](../terms/contract.md#negative-exponents-and-witnesses):
+  `0*substitute(1/t, t = x)` with `x = 2` is `Undecided`. A `piecewise` in a
+  witness is evaluated, so `0*piecewise(x == 0, 1, 1/x)` with `x = 0` is 0.
 - **Iteration limit (`NumericStatus::IterationLimit` ->
   `MathState::IterationLimit`).** An explicit series or method iteration cap
   (`precision.max_iterations()`) was reached; the precision-escalation driver
