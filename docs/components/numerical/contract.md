@@ -102,9 +102,11 @@ decimal approximation for `precision`, `real-ball`, `complex-ball`, and
   source. The specification covers the inclusion and the domains of a part of
   the operations, as the [table of the requirements](#formal-specification-and-requirement-coverage)
   lists, and has no statement for `sin`, `cos` and `tan` beyond a Taylor bound.
-  About the code only the first sentence is proved, under hypotheses, and only
-  for `pi` and the real `exp`, `log` and `atan`, by
-  [`KernelInclusion`](#refinement-of-the-series-summer-and-the-series-kernels).
+  About the code only this much is proved, under hypotheses, by
+  [`KernelInclusion`](#refinement-of-the-series-summer-and-the-series-kernels):
+  the first sentence for `pi` and the real `exp`, `log` and `atan`, and the
+  second for this `log`, which returns a ball only for a ball of positive
+  numbers.
   Test: `every_enclosure_of_the_evaluator_holds_the_value_at_few_bits`
   (`src/numerical/framework.rs`).
 - **Iteration caps and rollback.** `Precision::new`,
@@ -783,9 +785,12 @@ The bindings give the symbols their values:
   place is charged only for looking that up. An evaluation that ends in another
   error, such as a limit, is not kept: at the working bits it ends the request,
   and a later try makes it again. What is kept counts toward `max_nodes` and
-  `max_storage_bytes`. When it does not fit, the attempt drops all but the
-  values at its working bits, makes no more tries, and evaluates a binding
-  without a value again where it comes to it.
+  `max_storage_bytes`. When it does not fit, in a try or outside one, the
+  attempt drops all but the values at its working bits, makes no more tries, and
+  evaluates a binding without a value again where it comes to it. The evaluation
+  of a binding does all this for the names in its own expression, on its own: it
+  counts only what it keeps itself, not what the evaluation that needs the
+  binding keeps meanwhile.
 - **Symbols in an expression.** Only a session gives them values, those of the
   names that it binds. Another `binding` of the request does not: `x = y` with
   `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
