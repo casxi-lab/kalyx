@@ -69,7 +69,15 @@ def buildProduct (o : Orders) (maxExponent : ℕ) (p : ProductParts) : Result Te
 /-- The canonical product of the terms `ts` (`Term::product`), whose order
 is `o`, under `maxExponent`. A condition among the operands fails with
 `Syntax`; an exponent beyond the bound fails with `ResourceLimit` naming
-`max_exponent`. -/
+`max_exponent`.
+
+Operands that hold both errors can fail with different ones here and in kalyx.
+kalyx takes the operands in their order and reports the first error that it
+meets; this function looks for a condition among all of them first. Under the
+limit 3, `x^5` followed by `true` fails with `ResourceLimit` in kalyx and with
+`Syntax` here, and `true` followed by `x^5` fails with `Syntax` in both. Such
+operands fail in either case, so whether a product is built and its value do
+not depend on this, and no statement says which of the two errors they give. -/
 def mkProduct (o : Orders) (maxExponent : ℕ) (ts : List Term) : Result Term :=
   if ts.any Term.isCondition then .fault (.syntax none)
   else do

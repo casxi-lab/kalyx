@@ -16,10 +16,12 @@ This specification states the place of conditions after the sums, their
 order within the rank (by shape, then by the relation or the property, in the
 orders that the parameters `Orders` give, then by their operands), the
 separation of the two classes and the atomicity of conditions: no rule of
-sums, products and powers takes or enters a condition, a condition operand
-of a value constructor fails with `Syntax`, and the one rule of the term core
-that reads a condition is the rule of `piecewise` on a truth value
-(`piecewiseBranch`).
+sums, products and powers takes or rewrites a condition, and a condition
+operand of a value constructor fails with `Syntax`. The witnesses of these
+rules read a condition inside a call only for what it adds to `N`
+(`Term.negBases`), the bases of its negative powers. The one rule of the term
+core that reads whether a condition is true or false is the rule of `piecewise`
+on a truth value (`piecewiseBranch`).
 
 The constructor of conditions here checks the number and the classes of the
 operands (`CondShape.takes`) and builds the node as it is. The structural

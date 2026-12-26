@@ -20,8 +20,10 @@ open poles of a term, a scoped call as a whole (`Term.poles`; terms contract,
   power of its operands, and exactly the open poles of its operands and those
   that a negative power introduces, the structural form of the
   negative-exponent invariant;
-* `ConstructorsKeepMeanings`: the result of one construction has the meaning of
-  its input, the semantic form of the invariant.
+* `ConstructorsKeepMeanings`: the result of one construction has the value of
+  its input wherever the input has one, and the same meaning as its input
+  wherever every `piecewise` without a negative power that the operands read is
+  defined, the semantic form of the invariant.
 
 As in `Statements/Terms.lean`, a property holds for every total choice of the
 orders that are parameters (`Orders.Total`), for rules of calls that return
@@ -69,10 +71,12 @@ mutual
 /-- Every `piecewise` without a negative power that the value of a term at the
 assignment `ρ` reads is defined there. A call that the witnesses keep whole
 (`scopedCall`) is not entered. A `piecewise` without a negative power has to be
-defined itself; its condition and its branches are not entered. A `substitute`
-that is entered is read as `Term.denote` reads it: its bound values at `ρ`, and
-its target at the assignment that they update. Every other term is read
-through its children at `ρ`. -/
+defined itself, so its condition has to be true or false; its condition and its
+branches are not entered. A condition alone is asked for nothing: it has no
+value, and is read only inside a call. A `substitute` that is entered is read
+as `Term.denote` reads it: its bound values at `ρ`, and its target at the
+assignment that they update. Every other term is read through its children at
+`ρ`. -/
 def PlainDefinedAt (I : Interp) (ρ : Assignment) : Term → Prop
   | .number _ | .constant _ | .symbol _ | .condition .. => True
   | .call h args =>

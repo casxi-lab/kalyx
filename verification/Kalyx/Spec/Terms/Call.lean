@@ -9,10 +9,13 @@ A call `h(args)` is a term of rank 3 (TRM-R14): its head, the name and the
 class, and its arguments, canonical terms in their given order, not sorted.
 For sums, products and powers a call is an atom (architecture, "Call
 nodes"): it can be a base or a core, merges as one with an equal call, and is
-never expanded. Its meaning is that of a total uninterpreted function of the
-values of its arguments, so the term core treats every call as defined; the
-domain of a call is carried by the condition of a function value, which is
-not part of this specification.
+never expanded. The meaning of a call of a registered function is that of a
+total uninterpreted function of the values of its arguments, so the term core
+treats it as defined wherever its arguments are; the domain of the function is
+carried by the condition of a function value, which is not part of this
+specification. The meaning of a special form is given by `Term.denote` and need
+not be such a function: that of `piecewise` is the meaning of the branch that
+its condition selects.
 
 The call constructor (`mkCall`) checks the class of each argument by its role
 (`Head.role`), applies the rule of `piecewise` on a truth value
