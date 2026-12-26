@@ -811,7 +811,10 @@ and returns no partial output
 
 Each operation is registered in the single dispatch table of
 [the dispatch table](../command/contract.md#the-dispatch-table) and follows
-[the request and its order](../command/contract.md#the-request-and-its-order):
+[the request and its order](../command/contract.md#the-request-and-its-order).
+In a session an operand may also be the
+[name of a stored value](../session/contract.md#bound-names-in-operands) or hold
+such names; the rest of this section is about a text without them:
 
 | Operation | Signature | Result |
 | --- | --- | --- |
@@ -1131,10 +1134,11 @@ eight multivariate commands (`poly-ring`, `mpoly`, `mdiv`, `mgcd`, `mfactor`,
   that `mfactor` delegates to `factor_univariate`, and that `mgcd` never
   invokes univariate or multivariate factorization.
 - `src/command/tests.rs::value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass`:
-  verifies the 65-operation dispatch table, operation index, 23 `Answer`
-  variants in the value-kinds table, `api/root-names.txt` (36 entries),
-  `api/public-enums.txt`, `FaultKind::InvalidBinding`, and the updated fallback
-  line bounds ($M = 684$, $B = 975$).
+  verifies the [dispatch table](../command/contract.md#the-dispatch-table) with
+  its operation index, the `Answer` variants in the value-kinds table,
+  `api/root-names.txt`, `api/public-enums.txt` and the bounds of
+  [the fallback line](../command/contract.md#the-fallback-line), whose numbers
+  the contract of the command entry states.
 - `tests/command.rs::multivariate_value_kinds_display_and_parse_back`:
   determinism across runs, exact per-byte `Context::output_used()` accounting,
   tight `max_output_bytes` rejection with no partial output, and display-grammar

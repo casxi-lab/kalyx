@@ -301,13 +301,17 @@ The dispatch table holds 76 operations, and its
   `session-clear`, `assume` and `assumptions` read only roles that a request
   may leave out. The other 25 operations read no role, so every entry of their
   table is an unknown role.
-- 15 operations return only terms, written as `value` lines. `session-set`
-  returns the value of the operation that it runs, and `session-get` the bound
-  value, each a term or a value of another kind. The other 59 return values of
-  other kinds, written as `answer` lines. The value of a request that commits,
-  of whatever kind, is written as a `committed` line instead. `factor`, `apart`
-  and `approx` may also return a state, written as a `state` line, and so may
-  `session-set` when it runs one of them.
+- 14 operations return only terms, written as `value` lines, and so does
+  `simplify` outside a session. In a session, `simplify` returns a term or, for
+  an input that is the
+  [name of a stored value](../session/contract.md#bound-names-in-operands), a
+  value of another kind. `session-set` returns the value of the operation that
+  it runs, and `session-get` the bound value, each a term or a value of another
+  kind. The other 59 return values of other kinds, written as `answer` lines.
+  The value of a request that commits, of whatever kind, is written as a
+  `committed` line instead. `factor`, `apart` and `approx` may also return a
+  state, written as a `state` line, and so may `session-set` when it runs one of
+  them.
 - `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
   enter a nested category of [the fallback line](#the-fallback-line), and so
   does `session-set` when it runs one of them.
@@ -800,7 +804,7 @@ message of an unknown operation are those of the table.
 | `count-roots` | [real root isolation](../real-roots/contract.md#command-interface) | roles `lower` and `upper`, optional (defaulting to unbounded), read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::RootCount` | `v0.2.0` |
 | `refine` | [real root isolation](../real-roots/contract.md#command-interface) | role `width`, required, read with `input`; `input`, required, read with `input`; the typed field `variable` | `Answer::Roots` | `v0.2.0` |
 | `fexpr` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
-| `simplify` | [function values](../functions/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::Term` | `v0.2.0` |
+| `simplify` | [function values](../functions/contract.md#command-interface) | roles of the table: none; `input`, required, read with `input` | `Answer::Term`; in a session, for an input that is the name of a stored value, also the `Answer` of that value | `v0.2.0` |
 | `factor` | [rational univariate algebra](../algebra/contract.md#alg-r08) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::Factorization` | `v0.2.0` |
 | `apart` | [rational univariate algebra](../algebra/contract.md#alg-r10) | roles of the table: none; `input`, required, read with `input`; the typed field `variable` | `Answer::PartialFractions` | `v0.2.0` |
 | `f-refine` | [function values](../functions/contract.md#command-interface) | role `scope`, optional (defaulting to the empty scope, and in a session to the assumptions of the session), read with `scope_input`; `input`, required, read with `input` | `Answer::FunctionValue` | `v0.2.0` |
@@ -1759,17 +1763,18 @@ baseline after every run.
   the role `scope` and the text `x: real`, a role that `eval` does not read, so
   that the request fails with `Unsupported` with the entry frame of the index 1
   and publishes an `error-at` line. It also builds cases of the number fields,
-  the numerical operations, the numerical kernel and the value model, and five
+  the numerical operations, the numerical kernel and the value model, and six
   sequences of requests, each run in a new session with a context for every
   request: one that assigns, replaces and reads values, lists their names,
   exceeds a limit and clears them, one whose `committed` line does not fit its
   limits, one whose first commit does not, one that adds to and replaces the
-  assumptions of the session and reads them, and one whose change of the
-  assumptions does not fit its limits. It then tests its own measurement
-  and allocates the room in which it records the runs, and the live bytes after
-  that are the baseline. Each case then runs 100 times. A run of a case with one
-  request creates a context with the limits of the case, executes the request,
-  publishes the line of its outcome as a host does, by the
+  assumptions of the session and reads them, one whose change of the
+  assumptions does not fit its limits, and one whose requests name stored
+  values as whole operands and inside expressions. It then tests its own
+  measurement and allocates the room in which it records the runs, and the live
+  bytes after that are the baseline. Each case then runs 100 times. A run of a
+  case with one request creates a context with the limits of the case, executes
+  the request, publishes the line of its outcome as a host does, by the
   [fallback step](#the-fallback-line) for an error whose line does not fit the
   context of its request, and drops them. A run of any other case takes steps
   of its own, and a summary of its results, or the lines of its session, stands
@@ -2251,7 +2256,9 @@ $d$ nested frames.
   nested category, and, in
   `seeded_10240_requests_follow_a_model_of_the_assumptions` of
   `tests/session.rs`, 256 sessions of 40 requests each with session-scoped
-  assumptions; each error
+  assumptions, and, in
+  `seeded_10240_requests_follow_a_model_of_the_stored_names` of the same file,
+  as many with operands that name stored values; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
   a failing request is reported with its index and the seed, and a panic in one
   of the random sessions with the index and the seed of that session.

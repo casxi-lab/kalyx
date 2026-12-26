@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::assumptions::Assumptions;
 use crate::functions::FunctionValue;
 use crate::number::{Integer, Rational};
+use crate::numerical::driver::check_total_bits;
 use crate::numerical::framework::{ApproxInput, approximate_function_value};
 use crate::numerical::{
     ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, Rounding, round_rational,
@@ -204,16 +205,18 @@ pub(super) fn round(
 }
 
 /// `approx`: evaluates `input` numerically to a certified enclosure under
-/// required `precision` (`bits` or `precision` display grammar), required
-/// `scope` (`-` for empty scope, `scope_input`, or in a session the name of a
-/// stored scope), and repeatable `binding`
-/// operands (`NAME = EXPR`, `NAME = [lo, hi]`, or
+/// required `precision` (`bits`, `precision` display grammar, or in a session the
+/// name of a stored precision), required `scope` (`-` for empty scope,
+/// `scope_input`, or in a session the name of a stored scope), and repeatable
+/// `binding` operands (`NAME = EXPR`, `NAME = [lo, hi]`, or
 /// `NAME = ([rlo, rhi], [ilo, ihi])`), giving arity >= 3.
 ///
 /// What the session of the request assumes is merged with `scope`, `-`
 /// included, and checked as `scope` is, but only for the symbols that the
 /// evaluation or the request names: [`with_needed_facts`] drops the others,
-/// which have no value to check.
+/// which have no value to check. The assumptions of the stored function values
+/// that `binding` operands name join this scope and are all checked, as are those
+/// of the ones that `input` names.
 ///
 /// Converged results return [`Answer::RealBall`] (when the enclosure has zero
 /// point imaginary part) or [`Answer::ComplexBall`], carrying
@@ -234,18 +237,26 @@ pub(super) fn approx(
 
     let precision = parse_precision_operand(name, table, precision_entry, context)?;
     let scope = parse_approx_scope_operand(name, table, scope_entry, context)?;
-    let bindings = parse_approx_bindings(name, table, binding_entries, precision.bits(), context)?;
+    let (mut bindings, stored) =
+        parse_approx_bindings(name, table, binding_entries, precision.bits(), context)?;
 
-    let value = if operands::session_scope(table).is_none() {
-        operands::in_operand(function.build(table, scope, context), name, 0)?
-    } else {
-        let mut named: BTreeSet<String> = bindings.keys().cloned().collect();
-        named.extend(scope.entries().map(|(symbol, _)| String::from(symbol)));
-        let merged = operands::with_session_scope(table, scope, context);
-        let merged = operands::in_operand(merged, name, scope_entry.index)?;
-        let value = operands::in_operand(function.build(table, merged, context), name, 0)?;
-        operands::in_operand(with_needed_facts(&value, named, context), name, 0)?
-    };
+    let mut named: BTreeSet<String> = bindings.keys().cloned().collect();
+    named.extend(scope.entries().map(|(symbol, _)| String::from(symbol)));
+    let merged = operands::with_session_scope(table, scope, context);
+    let mut merged = operands::in_operand(merged, name, scope_entry.index)?;
+    for (index, facts) in stored {
+        named.extend(facts.entries().map(|(symbol, _)| String::from(symbol)));
+        merged = operands::in_operand(merged.merge(&facts, context), name, index)?;
+    }
+    let mut taken = named.clone();
+    taken.extend(merged.entries().map(|(symbol, _)| String::from(symbol)));
+    let value = function.build_numeric(table, merged, Some(&taken), context);
+    let (mut value, balls, facts) = operands::in_operand(value, name, 0)?;
+    bindings.extend(balls);
+    if operands::session_scope(table).is_some() {
+        named.extend(facts);
+        value = operands::in_operand(with_needed_facts(&value, named, context), name, 0)?;
+    }
     let result = operands::in_operand(
         approximate_function_value(&value, &bindings, &precision, context),
         name,
@@ -315,6 +326,12 @@ fn parse_precision_operand(
 ) -> Result<Precision> {
     let charge = (entry.text.len() as u64).saturating_add(1);
     operands::in_operand(context.charge(charge), name, entry.index)?;
+    let stored = operands::stored::stored_copy::<Precision>(table, entry.text, context);
+    if let Some(precision) = operands::in_operand(stored, name, entry.index)? {
+        // The session can have made it under a larger limit.
+        let checked = check_total_bits(&precision, context);
+        return operands::in_operand(checked, name, entry.index).map(|()| precision);
+    }
     let (start, end) = ascii_trim_bounds(entry.text, 0, entry.text.len());
     if start == end {
         return Err(operands::at_operand(
@@ -485,18 +502,23 @@ fn parse_approx_scope_operand(
     operands::in_operand(scope, name, entry.index)
 }
 
+/// The inputs of the `binding` operands by their names, and the assumptions of the
+/// stored values in them with the indices of these operands.
+type ApproxBindings = (BTreeMap<String, ApproxInput>, Vec<(u64, Assumptions)>);
+
 fn parse_approx_bindings(
     name: &'static str,
     table: &Table<'_>,
     entries: &[Entry<'_>],
     bits: u32,
     context: &mut Context,
-) -> Result<BTreeMap<String, ApproxInput>> {
+) -> Result<ApproxBindings> {
     let mut seen = BTreeSet::new();
     let mut bindings = BTreeMap::new();
+    let mut stored = Vec::new();
     for &entry in entries {
         let parsed = split_binding_entry(name, entry, &mut seen, context)?;
-        let input = parse_approx_binding_rhs(
+        let (input, facts) = parse_approx_binding_rhs(
             name,
             table,
             entry.index,
@@ -506,10 +528,15 @@ fn parse_approx_bindings(
             context,
         )?;
         bindings.insert(String::from(parsed.name), input);
+        if !facts.is_empty() {
+            stored.push((entry.index, facts));
+        }
     }
-    Ok(bindings)
+    Ok((bindings, stored))
 }
 
+/// The input that the right side `rhs` of a `binding` gives, without the
+/// assumptions of the stored values in it, and these.
 fn parse_approx_binding_rhs(
     name: &'static str,
     table: &Table<'_>,
@@ -518,39 +545,40 @@ fn parse_approx_binding_rhs(
     rhs_offset: usize,
     bits: u32,
     context: &mut Context,
-) -> Result<ApproxInput> {
+) -> Result<(ApproxInput, Assumptions)> {
+    let enclosure = |ball| (ApproxInput::Enclosure(Box::new(ball)), Assumptions::new());
     if rhs.starts_with('[') {
         let real = parse_real_ball_literal(name, table, index, rhs, rhs_offset, bits, context)?;
         let complex = operands::in_operand(ComplexBall::from_real(&real, context), name, index)?;
-        return Ok(ApproxInput::Enclosure(Box::new(complex)));
+        return Ok(enclosure(complex));
     }
     if let Some(after_open) = rhs.strip_prefix('(')
         && after_open.trim_start().starts_with('[')
     {
         let complex =
             parse_complex_ball_literal(name, table, index, rhs, rhs_offset, bits, context)?;
-        return Ok(ApproxInput::Enclosure(Box::new(complex)));
+        return Ok(enclosure(complex));
     }
-    let fv = match operands::read_function(table, rhs, context) {
-        Ok(val) => val,
-        Err(error) => {
-            return Err(operands::at_operand(
-                error.with_span_offset(rhs_offset),
-                name,
-                index,
-            ));
-        }
-    };
+    let (scope, taken) = (Assumptions::new(), BTreeSet::new());
+    let read = FunctionText::read(rhs, context)
+        .and_then(|read| read.build_numeric(table, scope, Some(&taken), context))
+        .map_err(|error| error.with_span_offset(rhs_offset));
+    let (mut fv, balls, _) = operands::in_operand(read, name, index)?;
+    let facts = fv.assumptions().clone();
+    if !facts.is_empty() {
+        let (term, condition) = (fv.term().clone(), fv.condition().clone());
+        let unscoped = FunctionValue::new(term, condition, Assumptions::new(), context);
+        fv = operands::in_operand(unscoped, name, index)?;
+    }
     if let Some(q) = fv.term().as_number()
-        && fv.assumptions().is_empty()
         && matches!(
             fv.condition().as_condition(),
             Some((CondShape::Truth(true), _))
         )
     {
-        return Ok(ApproxInput::Rational(q.clone()));
+        return Ok((ApproxInput::Rational(q.clone()), facts));
     }
-    Ok(ApproxInput::Expression(fv))
+    Ok((ApproxInput::Expression(fv, balls), facts))
 }
 
 fn parse_real_ball_literal(

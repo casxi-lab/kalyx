@@ -141,6 +141,18 @@ fn next_guard_bits(guard: u32, max_guard: u32) -> u32 {
     }
 }
 
+/// Checks that the bits of `precision` with its maximum guard bits are within
+/// `max_integer_bits`, without charging work.
+pub(crate) fn check_total_bits(precision: &Precision, context: &Context) -> Result<()> {
+    let total = u64::from(precision.bits()) + u64::from(precision.max_guard_bits());
+    context.check_width_at(
+        LimitField::IntegerBits,
+        u64::from(u32::MAX),
+        Some(total),
+        None,
+    )
+}
+
 /// The sole precision-escalation loop in `kalyx`.
 /// Validates `precision` once, charges 1 work unit per attempt on shared
 /// `context` (polling cancellation/deadline), strictly increases guard bits
@@ -165,13 +177,7 @@ where
             "initial guard precision exceeds the maximum",
         ));
     }
-    let max_total_bits = u64::from(requested_bits) + u64::from(max_guard);
-    context.check_width_at(
-        LimitField::IntegerBits,
-        u64::from(u32::MAX),
-        Some(max_total_bits),
-        None,
-    )?;
+    check_total_bits(precision, context)?;
     precision.storage_cost(context)?;
 
     #[cfg(test)]

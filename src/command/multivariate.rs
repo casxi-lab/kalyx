@@ -10,7 +10,7 @@ use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRin
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, Result, Settled, Span};
 
-use super::bindings::{ascii_trim_bounds, parse_term_binding};
+use super::bindings::{ascii_trim_bounds, split_binding_entry};
 use super::dispatch::{extract_number, variable_error};
 use super::operands::{self, Entry, Table};
 use super::{Answer, MultivariatePolynomialAnswer, Request};
@@ -141,7 +141,8 @@ pub(super) fn mdiv(
     let divisor_entries = role_entries(table, 2, "missing divisor role table")?;
     let mut divisors = Vec::with_capacity(divisor_entries.len());
     for &entry in divisor_entries {
-        let term = operands::read_entry(name, table, entry, context)?;
+        let term = operands::read_ring_term(table, &ring, entry.text, context);
+        let term = operands::in_operand(term, name, entry.index)?;
         let poly = operands::in_operand(ring.expand(&term, context), name, entry.index)?;
         divisors.push(poly);
     }
@@ -164,7 +165,8 @@ pub(super) fn mgcd(
     let ring = read_multivariate_ring(name, table, request, context)?;
     let left = read_and_expand_input(name, table, &ring, &request.input, context)?;
     let right_entry = required_entry(table, 2, "missing required right operand")?;
-    let right_term = operands::read_entry(name, table, right_entry, context)?;
+    let right_term = operands::read_ring_term(table, &ring, right_entry.text, context);
+    let right_term = operands::in_operand(right_term, name, right_entry.index)?;
     let right = operands::in_operand(ring.expand(&right_term, context), name, right_entry.index)?;
     let gcd = operands::in_operand(
         algebra::multivariate_gcd(&ring, &left, &right, context),
@@ -317,12 +319,14 @@ fn read_and_expand_input(
     input: &str,
     context: &mut Context,
 ) -> Result<MultivariatePolynomial<Rationals>> {
-    let term = operands::in_operand(operands::read_term(table, input, context), name, 0)?;
+    let term = operands::read_ring_term(table, ring, input, context);
+    let term = operands::in_operand(term, name, 0)?;
     operands::in_operand(ring.expand(&term, context), name, 0)
 }
 
-/// Parses one `binding` operand (`name = expr`) via the shared binding parser,
-/// then checks ring membership and expands the right-hand term into `ring`.
+/// Splits one `binding` operand (`name = expr`) as every binding is split, reads
+/// the right-hand term in `ring`, with the span of an error shifted to the operand,
+/// then checks ring membership and expands the term.
 fn read_ring_binding<'a>(
     name: &'static str,
     table: &Table<'_>,
@@ -332,8 +336,11 @@ fn read_ring_binding<'a>(
     seen: &mut BTreeSet<&'a str>,
     context: &mut Context,
 ) -> Result<(String, MultivariatePolynomial<Rationals>)> {
-    let (lhs, rhs_term) = parse_term_binding(name, table, entry, seen, context)?;
-    if !ring_vars.contains(lhs.as_str()) {
+    let parsed = split_binding_entry(name, entry, seen, context)?;
+    let rhs_term = operands::read_ring_term(table, ring, parsed.rhs_text, context)
+        .map_err(|error| error.with_span_offset(parsed.rhs_offset));
+    let rhs_term = operands::in_operand(rhs_term, name, entry.index)?;
+    if !ring_vars.contains(parsed.name) {
         return Err(operands::at_operand(
             Error::new(
                 FaultKind::UnknownSymbol,
@@ -345,7 +352,7 @@ fn read_ring_binding<'a>(
         ));
     }
     let rhs_poly = operands::in_operand(ring.expand(&rhs_term, context), name, entry.index)?;
-    Ok((lhs, rhs_poly))
+    Ok((String::from(parsed.name), rhs_poly))
 }
 
 /// Returns the single required entry at `role_index`.

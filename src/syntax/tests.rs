@@ -668,7 +668,7 @@ fn a_symbol_in_its_own_place_changes_nothing() {
         let mut outside = 0;
         for (index, name) in names {
             let c = &mut context();
-            placed.place(index, Term::symbol(name, c).unwrap()).unwrap();
+            placed.place(index, Term::symbol(name, c)).unwrap();
             placed_symbols += 1;
             if plain.is_built(index) {
                 outside += c.work_used();
@@ -762,7 +762,7 @@ fn a_term_in_the_place_of_a_name_acts_as_if_it_were_written_there() {
             let c = &mut context();
             let term = parse(value, c).unwrap();
             for index in indices {
-                placed.place(index, term.clone()).unwrap();
+                placed.place(index, Ok(term.clone())).unwrap();
             }
             let written_tree = read(&written, c).unwrap();
             match (
@@ -809,7 +809,7 @@ fn the_term_of_any_node_can_stand_in_its_place() {
                 continue;
             };
             let mut placed = SyntaxTerms::new(read(source, c).unwrap());
-            placed.place(index, own).unwrap();
+            placed.place(index, Ok(own)).unwrap();
             let found = placed.term(source, count - 1, c).unwrap();
             assert!(
                 found.equals(&expected, c).unwrap(),
@@ -844,20 +844,20 @@ fn a_special_form_is_built_from_its_operands_and_put_back() {
     let mut terms = SyntaxTerms::new(tree);
     for (index, name) in names {
         if name == "f" {
-            terms.place(index, value.clone()).unwrap();
+            terms.place(index, Ok(value.clone())).unwrap();
         }
     }
     let expr_term = terms.term(source, expr, c).unwrap();
     let order_term = terms.term(source, order, c).unwrap();
     assert!(terms.is_built(expr) && terms.is_built(order) && !terms.is_built(index));
     let form = Term::derivative(&expr_term, "x", &order_term, c).unwrap();
-    terms.place(index, form).unwrap();
+    terms.place(index, Ok(form)).unwrap();
     let found = terms.term(source, root, c).unwrap();
     let expected = parse("derivative((x^2)*x, x, 2) + (x^2)", c).unwrap();
     assert!(found.equals(&expected, c).unwrap());
 
     let mut terms = SyntaxTerms::new(read(source, c).unwrap());
-    terms.place(index, value).unwrap();
+    terms.place(index, Ok(value)).unwrap();
     let found = terms.term(source, root, c).unwrap();
     assert_eq!(found.display(c).unwrap(), "f + x^2");
     assert!(terms.is_built(index) && terms.is_built(root));
@@ -909,7 +909,7 @@ fn is_built_tells_the_nodes_that_were_reached() {
             assert!((0..count).all(|index| !terms.is_built(index)), "{source}");
             if with_terms {
                 for &(index, name) in &names {
-                    terms.place(index, Term::symbol(name, c).unwrap()).unwrap();
+                    terms.place(index, Term::symbol(name, c)).unwrap();
                     assert!(!terms.is_built(index), "{source}");
                 }
             }
@@ -923,7 +923,7 @@ fn is_built_tells_the_nodes_that_were_reached() {
             for index in 0..count {
                 let has_term = with_terms && names.iter().any(|&(name, _)| name == index);
                 let free = !terms.is_built(index) && !has_term;
-                let placed = terms.place(index, one.clone());
+                let placed = terms.place(index, Ok(one.clone()));
                 assert_eq!(placed.is_ok(), free, "{source}: node {index}");
             }
         }
@@ -939,15 +939,15 @@ fn a_term_has_no_place_at_a_missing_a_built_or_a_replaced_node() {
     let two = parse("2", c).unwrap();
     let mut terms = SyntaxTerms::new(read(source, c).unwrap());
     for index in [3, usize::MAX] {
-        assert_internal(&terms.place(index, two.clone()).unwrap_err());
+        assert_internal(&terms.place(index, Ok(two.clone())).unwrap_err());
     }
-    terms.place(0, one).unwrap();
-    assert_internal(&terms.place(0, two.clone()).unwrap_err());
+    terms.place(0, Ok(one)).unwrap();
+    assert_internal(&terms.place(0, Ok(two.clone())).unwrap_err());
     // The refused terms left no trace.
     let found = terms.term(source, 2, c).unwrap();
     assert_eq!(found.display(c).unwrap(), "1 + y");
     for index in 0..3 {
-        assert_internal(&terms.place(index, two.clone()).unwrap_err());
+        assert_internal(&terms.place(index, Ok(two.clone())).unwrap_err());
         assert_internal(&terms.term(source, index, c).unwrap_err());
     }
 }
@@ -961,7 +961,7 @@ fn a_term_in_the_place_of_a_node_charges_that_node() {
         let tree = read(source, &mut context()).unwrap();
         let mut terms = SyntaxTerms::new(tree);
         let one = parse("1", &mut context()).unwrap();
-        terms.place(1, one).unwrap();
+        terms.place(1, Ok(one)).unwrap();
         terms
     };
     let c = &mut context();
@@ -986,6 +986,57 @@ fn a_term_in_the_place_of_a_node_charges_that_node() {
     assert_eq!(error.span(), Span::new(2, 8));
 }
 
+// An error in the place of a node is that of every term that comes to the node,
+// after the charge of the node and as it was put there. A node before it that
+// fails is reported first, and a branch that is not selected never comes to it.
+#[test]
+fn an_error_in_the_place_of_a_node_is_reported_when_its_turn_comes() {
+    type Read = fn(&str, &mut Context) -> Result<SyntaxTree>;
+    let error = |span| Error::new(FaultKind::Unsupported, span, "no term for this name");
+    let cases = [
+        (read as Read, "f", true),
+        (read, "0*f + 1", true),
+        (read, "f + 1/0", true),
+        (read, "1/0 + f", false),
+        (read, "piecewise(x > 0, 1, f)", true),
+        (read, "piecewise(false, f, 1)", false),
+        (read, "derivative(piecewise(true, x, f), x, 1)", false),
+        (read_condition, "or(true, 0*f < 1)", true),
+        (read_condition, "and(1/0 > 0, f > 0)", false),
+    ];
+    for (read, source, reached) in cases {
+        for span in [None, Span::new(1, 2)] {
+            let c = &mut context();
+            let tree = read(source, c).unwrap();
+            let root = tree.nodes.len() - 1;
+            let names = symbols(source, &tree);
+            let (index, _) = names.into_iter().find(|(_, name)| *name == "f").unwrap();
+            let mut terms = SyntaxTerms::new(tree);
+            terms.place(index, Err(error(span))).unwrap();
+            assert!(!terms.is_built(index));
+            let found = terms.term(source, root, c);
+            assert_eq!(terms.is_built(index), reached, "{source}");
+            if reached {
+                let found = found.unwrap_err();
+                assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+                assert_eq!(
+                    (found.span(), found.message()),
+                    (span, error(span).message())
+                );
+            } else if let Err(found) = found {
+                assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+            }
+        }
+    }
+    // The charge of the node comes before the error.
+    let mut terms = SyntaxTerms::new(read("f", &mut context()).unwrap());
+    terms.place(0, Err(error(None))).unwrap();
+    let c = &mut Context::new(Limits::new().with_max_work(0), CancelFlag::new());
+    let found = terms.term("f", 0, c).unwrap_err();
+    assert_eq!(found.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(found.span(), Span::new(0, 1));
+}
+
 // An element of a literal with a term in its place is that term, even where
 // a collection was written.
 #[test]
@@ -996,7 +1047,7 @@ fn a_term_can_stand_in_the_place_of_an_element() {
     let inner = tree.nodes.len() - 2;
     let mut terms = SyntaxTerms::new(tree);
     for index in [0, inner] {
-        terms.place(index, parse("y + 1", c).unwrap()).unwrap();
+        terms.place(index, parse("y + 1", c)).unwrap();
         let SyntaxElement::Term(term, _) = terms.element(source, index, c).unwrap() else {
             panic!("a term: node {index}");
         };
@@ -1017,7 +1068,7 @@ fn a_term_can_stand_in_the_place_of_a_user_call() {
     assert_eq!(error.span(), Span::new(0, 4));
 
     let mut placed = SyntaxTerms::new(read_with_f(source, c).unwrap());
-    placed.place(1, parse("y^2", c).unwrap()).unwrap();
+    placed.place(1, parse("y^2", c)).unwrap();
     let found = placed.term(source, 3, c).unwrap();
     let expected = parse("y^2 + 1", c).unwrap();
     assert!(found.equals(&expected, c).unwrap());
@@ -1040,7 +1091,7 @@ fn ten_thousand_levels_with_a_term_in_place_need_a_small_stack() {
         let count = usize::try_from(levels).unwrap();
         let source = format!("{}f{}", "sin(".repeat(count), ")".repeat(count));
         let mut terms = SyntaxTerms::new(read(&source, c).unwrap());
-        terms.place(0, parse("x + 1", c).unwrap()).unwrap();
+        terms.place(0, parse("x + 1", c)).unwrap();
         let term = terms.term(&source, count, c).unwrap();
         assert_eq!(term.depth(), levels + 2);
         assert!((0..=count).all(|index| terms.is_built(index)));

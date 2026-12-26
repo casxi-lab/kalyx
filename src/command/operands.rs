@@ -19,33 +19,50 @@
 //!
 //! This module is the one place of the command entry that reads the text of
 //! an operand with the grammar. In a session, the functions that take the
-//! [`Table`], which carries the bindings, replace each free symbol that the
-//! session binds by its stored term, once and all at the same time, and
-//! [`read_scope`] takes a whole text that is one name as the name of a stored
-//! scope; no binding enters what the others read. Outside a session they do and
-//! charge what the parser does and charges. The table also gives the assumptions
-//! of the session, which [`with_session_scope`] merges with a scope once the
-//! operands are read. What else a session brings to an operand, such as its user
-//! functions, belongs here and in the table.
+//! [`Table`], which carries the bindings, read an expression or a condition into
+//! its syntax tree, give each name in it that the session binds its stored value,
+//! all at the same time, and only then build the operand. The module `terms` says
+//! what a value of each kind is in an expression. An operand with such a name in
+//! the first operand of a `derivative` or a `substitute` is built with its names
+//! as symbols, which [`replace_bound`] then replaces by the stored terms.
+//! [`read_scope`] and the module `stored` take a whole text that is one name as
+//! the name of a stored value; no binding enters what the others read. Outside a
+//! session they do and charge what the parser does and charges. The table also
+//! gives the assumptions of the session, which [`with_session_scope`] merges with
+//! a scope once the operands are read. What else a session brings to an operand,
+//! such as its user functions, belongs here and in the table.
+
+pub(super) mod stored;
+mod terms;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
-use crate::coefficient::NumberField;
+use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Context, StorageCost};
-use crate::functions::{FunctionValue, substitute_operand};
+use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax, substitute_operand};
+use crate::multivariate::MultivariateRing;
+use crate::numerical::framework::ApproxInput;
 use crate::real_sets::RealSet;
 use crate::session::Bindings;
-use crate::syntax::{self, SyntaxTree};
+use crate::syntax::tree::{SyntaxShape, text_at};
+use crate::syntax::{self, SyntaxTerms, SyntaxTree};
 use crate::term::Term;
 use crate::value::Value;
-use crate::{CauseFrame, Error, FaultKind, LimitField, LimitScope, Result};
+use crate::{CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, Result};
 
 use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
 use super::{Operand, Request};
+use terms::{Takes, ball_of, named_value};
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
+
+/// The message of a name in an expression whose value no expression has there.
+const NOT_AN_EXPRESSION: &str =
+    "a name of the expression is bound to a value that is not an expression";
 
 /// The signature of an operation: the roles of the operand table that it
 /// reads, in their order. The input, the operand 0, comes before them.
@@ -337,26 +354,292 @@ pub(super) fn read_entry(
     in_operand(read_term(table, entry.text, context), name, entry.index)
 }
 
-/// Reads `text` as an expression with the start symbol `input`, then replaces
-/// the symbols that the session of `table` binds.
+/// The functions of the parser that build the term of a text and read its tree.
+type Grammar = (
+    fn(&str, &mut Context) -> Result<Term>,
+    fn(&str, &mut Context) -> Result<SyntaxTree>,
+);
+
+/// Reads `text` as an expression with the start symbol `input`, in which the
+/// names that the session of `table` binds stand for their stored values.
 ///
 /// # Errors
 ///
-/// The errors of `parse`, each with its span into `text`, and those of the
-/// replacement, without a span: `Fault(Unsupported)` for a name bound to a
-/// value that is no term, the faults of the operations of the term, such as
-/// `Fault(DivisionByZero)`, and the request failures of the charges.
+/// The errors of `parse` for the text with the values written out, with a span
+/// into `text` unless such a name is written there, and `Fault(Unsupported)`,
+/// without a span, for a value that no expression has. In a text with such a name
+/// in a `derivative` or a `substitute`, `Fault(Unsupported)` for every value that is
+/// no `term`, those of `parse` for the text itself, with their spans, and those of
+/// the replacement without one.
 pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
-    let term = syntax::parse(text, context)?;
-    replace_bound(table, term, context)
+    let grammar: Grammar = (syntax::parse, syntax::read_tree);
+    read_named(table, text, grammar, Takes::Term, context)
 }
 
-/// Reads `text` as a condition with the start symbol `condition_input`, then
-/// replaces the symbols that the session of `table` binds, with the errors of
-/// `parse_condition` and of the replacement, as [`read_term`].
+/// [`read_term`] for an operand in the polynomial ring `ring`, whose names may
+/// also stand for multivariate values. A text that is one name as a whole fails
+/// with `Fault(VariableMismatch)`, without a span, for a value of another ring.
+pub(super) fn read_ring_term(
+    table: &Table<'_>,
+    ring: &MultivariateRing<Rationals>,
+    text: &str,
+    context: &mut Context,
+) -> Result<Term> {
+    let is_name = crate::term::check_name(trimmed(text).0).is_ok();
+    let grammar: Grammar = (syntax::parse, syntax::read_tree);
+    let takes = Takes::Ring(is_name.then_some(ring));
+    read_named(table, text, grammar, takes, context)
+}
+
+/// [`read_term`] for a condition, with the start symbol `condition_input`.
 pub(super) fn read_condition(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
-    let condition = syntax::parse_condition(text, context)?;
-    replace_bound(table, condition, context)
+    let grammar: Grammar = (syntax::parse_condition, syntax::read_condition_tree);
+    read_named(table, text, grammar, Takes::Term, context)
+}
+
+/// Reads `text` by `grammar`, with values of the kinds of `takes` for its names.
+/// The parser alone reads it where the session of `table` binds nothing.
+fn read_named(
+    table: &Table<'_>,
+    text: &str,
+    (parse, read): Grammar,
+    takes: Takes<'_>,
+    context: &mut Context,
+) -> Result<Term> {
+    let Some(bindings) = table.bindings.filter(|bindings| !bindings.is_empty()) else {
+        return parse(text, context);
+    };
+    let tree = read(text, context)?;
+    let root = tree.nodes.len().saturating_sub(1);
+    let Some(names) = Names::find(bindings, text, &tree, takes, context)? else {
+        let term = SyntaxTerms::new(tree).term(text, root, context)?;
+        return replace_bound(bindings, term, context);
+    };
+    let mark = context.mark();
+    let result = names.build(text, tree, context);
+    context.restore(mark);
+    result.map_err(|error| names.locate(error))
+}
+
+impl<'a> Names<'a> {
+    /// The names of `text` with the syntax tree `tree` that `bindings` binds,
+    /// without those in the polynomial of a `root` or a `croot` and those that a
+    /// `substitute` replaces in its first operand.
+    ///
+    /// Charges for each distinct name, from the left to the right, its bytes and
+    /// one unit, bound or not, and what the term of its value costs. Only a
+    /// request failure is an error.
+    ///
+    /// When one of the names is in the first operand of a `derivative` or a
+    /// `substitute`, this charges nothing and returns `None`, or
+    /// `Fault(Unsupported)`, without a span, when a value is no term.
+    fn find(
+        bindings: &'a Bindings,
+        text: &str,
+        tree: &SyntaxTree,
+        takes: Takes<'_>,
+        context: &mut Context,
+    ) -> Result<Option<Self>> {
+        // The first operands around a node, from the outermost: where the call starts
+        // and the names that it hides, `None` for every name. A node comes after those
+        // below it, so backwards a call comes first.
+        let mut around: Vec<(usize, Option<BTreeSet<&str>>)> = Vec::new();
+        let mut ahead = Vec::new();
+        let mut found = Vec::new();
+        let mut in_call = false;
+        for (index, node) in tree.nodes.iter().enumerate().rev() {
+            let start = node.range.start;
+            while around.pop_if(|(call, _)| start < *call).is_some() {}
+            if let Some((_, call)) = ahead.pop_if(|(operand, _)| *operand == index) {
+                around.push(call);
+            }
+            match &node.shape {
+                SyntaxShape::Derivative { expr, .. } => {
+                    ahead.push((*expr, (start, Some(BTreeSet::new()))));
+                }
+                SyntaxShape::Substitute { target, bindings } => {
+                    let hides = bindings.iter().map(|left| text_at(text, left.name));
+                    ahead.push((*target, (start, Some(hides.collect::<Result<_>>()?))));
+                }
+                SyntaxShape::RealRoot { polynomial, .. }
+                | SyntaxShape::ComplexRoot { polynomial, .. } => {
+                    ahead.push((*polynomial, (start, None)));
+                }
+                SyntaxShape::Symbol => {
+                    let name = text_at(text, node.range)?;
+                    let mut hides = around.iter().map(|(_, hides)| hides.as_ref());
+                    if hides.all(|hides| hides.is_some_and(|hides| !hides.contains(name))) {
+                        in_call |= !around.is_empty() && bindings.get(name).is_some();
+                        found.push((index, node.range, name));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if in_call {
+            let mut values = found.iter().filter_map(|(.., name)| bindings.get(name));
+            if values.any(|value| value.as_term().is_none()) {
+                return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
+            }
+            return Ok(None);
+        }
+        let mut names = Self::default();
+        let mut known = BTreeMap::new();
+        for (index, range, name) in found.into_iter().rev() {
+            if !known.contains_key(name) {
+                // `usize` is 64 bits wide on every target of the library.
+                context.charge((name.len() as u64).saturating_add(1))?;
+                let value = bindings.get(name);
+                known.insert(name, value.map(|_| names.values.len()));
+                if let Some(value) = value {
+                    let value = fault_apart(named_value(name, value, takes, context))?;
+                    names.values.push((String::from(name), value));
+                }
+            }
+            if let Some(&Some(position)) = known.get(name) {
+                names.ranges.push(range);
+                names.nodes.insert(index, position);
+            }
+        }
+        Ok(Some(names))
+    }
+
+    /// The term of `text` with these names, whose values stand in its syntax tree
+    /// `tree` as if they were written there.
+    fn build(&self, text: &str, tree: SyntaxTree, context: &mut Context) -> Result<Term> {
+        let root = tree.nodes.len().saturating_sub(1);
+        let mut terms = SyntaxTerms::new(tree);
+        for (&node, &position) in &self.nodes {
+            let value = self.values[position].1.as_ref();
+            let value = value.map(|value| value.term.clone());
+            terms.place(node, value.map_err(Error::clone))?;
+        }
+        let term = terms.term(text, root, context)?;
+        context.check_storage(term.storage(), LimitScope::Value)?;
+        Ok(term)
+    }
+
+    /// The symbols of these values, also those that a call in one binds.
+    fn symbols(&self, context: &mut Context) -> Result<BTreeSet<String>> {
+        let mut symbols = BTreeSet::new();
+        let mut terms = Vec::new();
+        for value in self.values.iter().filter_map(|value| value.1.as_ref().ok()) {
+            terms.push(&value.term);
+            if let Some((condition, assumptions)) = &value.stored {
+                terms.push(condition);
+                let entries = assumptions.entries();
+                symbols.extend(entries.map(|(symbol, _)| String::from(symbol)));
+            }
+        }
+        while let Some(term) = terms.pop() {
+            context.charge(1)?;
+            symbols.extend(term.as_symbol().map(String::from));
+            terms.extend(term.children());
+        }
+        Ok(symbols)
+    }
+
+    /// The balls among the values of these names, each by a symbol that now stands
+    /// for it, since no term holds a ball: its name with as many `_` after it as
+    /// make it none of `taken`, no word of `text` and no symbol of a value.
+    fn name_balls(
+        &mut self,
+        bindings: &Bindings,
+        text: &str,
+        taken: &BTreeSet<String>,
+        context: &mut Context,
+    ) -> Result<BTreeMap<String, ApproxInput>> {
+        let mut found = Vec::new();
+        for (position, (name, _)) in self.values.iter().enumerate() {
+            let ball = bindings.get(name).map(|value| ball_of(value, context));
+            if let Some(Some(ball)) = ball.transpose()? {
+                found.push((position, ball));
+            }
+        }
+        let mut balls = BTreeMap::new();
+        if found.is_empty() {
+            return Ok(balls);
+        }
+        let mut used = &(&words(text) | taken) | &self.symbols(context)?;
+        for (position, ball) in found {
+            let symbol = fresh_symbol(&self.values[position].0, &mut used);
+            let term = Term::symbol(&symbol, context)?;
+            self.values[position].1 = Ok(NamedValue { term, stored: None });
+            balls.insert(symbol, ApproxInput::Enclosure(Box::new(ball)));
+        }
+        Ok(balls)
+    }
+
+    /// `error`, without its span if one of these names is written there.
+    fn locate(&self, error: Error) -> Error {
+        let named = error.span().is_some_and(|span| {
+            let mut ranges = self.ranges.iter();
+            ranges.any(|name| span.start() < name.end && name.start < span.end())
+        });
+        if named { error.without_span() } else { error }
+    }
+}
+
+/// `term`, a value or a condition, with every free symbol that `bindings` binds
+/// replaced by its stored term, all at the same time: a symbol of a stored term is
+/// not looked up again.
+fn replace_bound(bindings: &Bindings, term: Term, context: &mut Context) -> Result<Term> {
+    let terms = bound_terms(bindings, &term, context)?;
+    if terms.is_empty() {
+        return Ok(term);
+    }
+    substitute_operand(&term, &terms, context)
+}
+
+/// The free symbols of `term` that `bindings` binds, with their stored terms, in the
+/// byte order of the names; `Fault(Unsupported)` for a name bound to a value that is
+/// no term. Charges the walk of `term` and, for each free symbol, its bytes and one
+/// unit before it is looked up.
+fn bound_terms(
+    bindings: &Bindings,
+    term: &Term,
+    context: &mut Context,
+) -> Result<Vec<(String, Term)>> {
+    let mut terms = Vec::new();
+    if term.as_number().is_some() {
+        return Ok(terms);
+    }
+    for symbol in term.free_symbols(context)? {
+        // `usize` is 64 bits wide on every target of the library.
+        context.charge((symbol.len() as u64).saturating_add(1))?;
+        let Some(value) = bindings.get(&symbol) else {
+            continue;
+        };
+        let Some(stored) = value.as_term() else {
+            return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
+        };
+        terms.push((symbol, stored.clone()));
+    }
+    Ok(terms)
+}
+
+/// The words of `text`, among which are all its names.
+fn words(text: &str) -> BTreeSet<String> {
+    let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+    words.map(String::from).collect()
+}
+
+/// `name` with as many `_` after it as make it none of `used`, which then has it.
+fn fresh_symbol(name: &str, used: &mut BTreeSet<String>) -> String {
+    let mut symbol = format!("{name}_");
+    while used.contains(&symbol) {
+        symbol.push('_');
+    }
+    used.insert(symbol.clone());
+    symbol
+}
+
+/// `result` with a fault as a value; a request failure is an error at once.
+fn fault_apart<T>(result: Result<T>) -> Result<Result<T>> {
+    match result {
+        Err(error) if !matches!(error.kind(), ErrorKind::Fault(_)) => Err(error),
+        result => Ok(result),
+    }
 }
 
 /// Reads `text` as an expression in which the names are not those of the
@@ -519,105 +802,106 @@ impl<'a> FunctionText<'a> {
         Ok(Self { text, tree })
     }
 
-    /// The function value of the text under the assumptions `scope`, with the
-    /// symbols that the session of `table` binds replaced by their stored terms.
+    /// The function value of the text under the assumptions `scope`, in which the
+    /// names that the session of `table` binds stand for their stored values. The
+    /// assumptions of a stored function value are merged with `scope`.
     ///
-    /// The value is built from the text first, so a part of the text that
-    /// cancels keeps its domain condition, and the stored terms then enter
-    /// both the term and the condition. The assumptions are about the symbols
-    /// of the value after the replacement and stay as they are given. The
-    /// errors are those of [`FunctionValue::parse`], then of [`bound_terms`] and
-    /// [`FunctionValue::substitute`], the latter without a span.
+    /// # Errors
+    ///
+    /// As [`read_term`], with those of [`FunctionValue::parse`], and
+    /// `Fault(ContradictoryAssumptions)`, without a span, for a stored value whose
+    /// assumptions contradict `scope`.
     pub(super) fn build(
         self,
         table: &Table<'_>,
         scope: Assumptions,
         context: &mut Context,
     ) -> Result<FunctionValue> {
-        let value = FunctionValue::build_from_syntax_tree(self.text, self.tree, scope, context)?;
-        let mut terms = bound_terms(table, value.term(), context)?;
-        for (name, term) in bound_terms(table, value.condition(), context)? {
-            if terms.iter().all(|(known, _)| *known != name) {
-                terms.push((name, term));
-            }
+        Ok(self.build_numeric(table, scope, None, context)?.0)
+    }
+
+    /// [`FunctionText::build`] for `approx` with `taken`, the symbols that the
+    /// request has a value or a fact for: its names may also stand for rounded
+    /// numbers and for balls, and the symbols of the balls are none of `taken`.
+    pub(super) fn build_numeric(
+        self,
+        table: &Table<'_>,
+        scope: Assumptions,
+        taken: Option<&BTreeSet<String>>,
+        context: &mut Context,
+    ) -> Result<NumericFunction> {
+        let (text, tree) = (self.text, self.tree);
+        let (mut balls, mut facts) = (BTreeMap::new(), BTreeSet::new());
+        let Some(bindings) = table.bindings.filter(|bindings| !bindings.is_empty()) else {
+            let value = FunctionValue::build_from_syntax_tree(text, tree, scope, context)?;
+            return Ok((value, balls, facts));
+        };
+        let takes = taken.map_or(Takes::Function, |_| Takes::Numeric);
+        let Some(mut names) = Names::find(bindings, text, &tree, takes, context)? else {
+            let value = FunctionValue::build_from_syntax_tree(text, tree, scope, context)?;
+            return Ok((replace_bound_in(bindings, value, context)?, balls, facts));
+        };
+        if let Some(taken) = taken {
+            balls = names.name_balls(bindings, text, taken, context)?;
         }
-        if terms.is_empty() {
-            return Ok(value);
+        let mark = context.mark();
+        let value = build_from_syntax(text, tree, &mut names, scope, context);
+        context.restore(mark);
+        let value = value.map_err(|error| names.locate(error))?;
+        for stored in names.reached {
+            facts.extend(stored.entries().map(|(symbol, _)| String::from(symbol)));
         }
-        let mut replacements = Vec::with_capacity(terms.len());
-        for (name, term) in terms {
-            let replacement = FunctionValue::from_term(&term, Assumptions::new(), context)?;
-            replacements.push((name, replacement));
-        }
-        let unscoped = FunctionValue::new(
-            value.term().clone(),
-            value.condition().clone(),
-            Assumptions::new(),
-            context,
-        )?;
-        let replaced = unscoped.substitute(&replacements, context)?;
-        FunctionValue::new(
-            replaced.term().clone(),
-            replaced.condition().clone(),
-            value.assumptions().clone(),
-            context,
-        )
+        Ok((value, balls, facts))
     }
 }
 
-/// Reads `text` as a function value without assumptions: both steps of
-/// [`FunctionText`] at once.
+/// `value` with every free symbol of its term and its condition that `bindings` binds
+/// replaced by its stored term, all at the same time. A part of the text that cancels
+/// keeps its condition, which the stored terms also enter. The assumptions are about
+/// the symbols of the value after the replacement and stay as they are. The errors are
+/// those of [`bound_terms`] and [`FunctionValue::substitute`], without a span.
+fn replace_bound_in(
+    bindings: &Bindings,
+    value: FunctionValue,
+    context: &mut Context,
+) -> Result<FunctionValue> {
+    let mut terms = bound_terms(bindings, value.term(), context)?;
+    for (name, term) in bound_terms(bindings, value.condition(), context)? {
+        if terms.iter().all(|(known, _)| *known != name) {
+            terms.push((name, term));
+        }
+    }
+    if terms.is_empty() {
+        return Ok(value);
+    }
+    let mut replacements = Vec::with_capacity(terms.len());
+    for (name, term) in terms {
+        let replacement = FunctionValue::from_term(&term, Assumptions::new(), context)?;
+        replacements.push((name, replacement));
+    }
+    let (term, condition) = (value.term().clone(), value.condition().clone());
+    let unscoped = FunctionValue::new(term, condition, Assumptions::new(), context)?;
+    let replaced = unscoped.substitute(&replacements, context)?;
+    let (term, condition) = (replaced.term().clone(), replaced.condition().clone());
+    FunctionValue::new(term, condition, value.assumptions().clone(), context)
+}
+
+/// The function value of a text of `approx`, the balls by the symbols that stand
+/// for them in it, and the symbols of the facts that its stored values brought.
+pub(super) type NumericFunction = (
+    FunctionValue,
+    BTreeMap<String, ApproxInput>,
+    BTreeSet<String>,
+);
+
+/// Reads `text` as a function value without assumptions but for those of its
+/// stored values: both steps of [`FunctionText`] at once.
 pub(super) fn read_function(
     table: &Table<'_>,
     text: &str,
     context: &mut Context,
 ) -> Result<FunctionValue> {
     FunctionText::read(text, context)?.build(table, Assumptions::new(), context)
-}
-
-/// `term`, a value or a condition, with every free symbol that the session of
-/// `table` binds replaced by its stored term, all at the same time: a symbol
-/// of a stored term is not looked up again. Outside a session, and in a
-/// session without bindings, `term` itself, and nothing is charged.
-fn replace_bound(table: &Table<'_>, term: Term, context: &mut Context) -> Result<Term> {
-    let terms = bound_terms(table, &term, context)?;
-    if terms.is_empty() {
-        return Ok(term);
-    }
-    substitute_operand(&term, &terms, context)
-}
-
-/// The free symbols of `term` that the session of `table` binds, with their
-/// stored terms, in the byte order of the names; `Fault(Unsupported)` for a
-/// name bound to a value that is no term. Charges the walk of `term` and, for
-/// each free symbol, its bytes and one unit before it is looked up.
-fn bound_terms(
-    table: &Table<'_>,
-    term: &Term,
-    context: &mut Context,
-) -> Result<Vec<(String, Term)>> {
-    let mut terms = Vec::new();
-    let Some(bindings) = table.bindings else {
-        return Ok(terms);
-    };
-    if bindings.is_empty() || term.as_number().is_some() {
-        return Ok(terms);
-    }
-    for symbol in term.free_symbols(context)? {
-        context.charge((symbol.len() as u64).saturating_add(1))?;
-        let Some(value) = bindings.get(&symbol) else {
-            continue;
-        };
-        let Some(stored) = value.as_term() else {
-            return Err(Error::new(
-                FaultKind::Unsupported,
-                None,
-                "a name of the expression is bound to a value that is not an expression",
-            ));
-        };
-        terms.push((symbol, stored.clone()));
-    }
-    Ok(terms)
 }
 
 /// Steps 6 and 7 of the order of a request: checks the byte sum of the text
@@ -638,18 +922,6 @@ pub(super) fn read(
 ) -> Result<Operands> {
     start(name, table, request, context)?;
     let input = in_operand(read_term(table, &request.input, context), name, 0)?;
-    let mut roles = Vec::with_capacity(table.roles.len());
-    let mut role = 0;
-    while role < table.roles.len() {
-        let entries = &table.roles[role];
-        let mut terms = Vec::with_capacity(entries.len());
-        let mut entry = 0;
-        while entry < entries.len() {
-            terms.push(read_entry(name, table, entries[entry], context)?);
-            entry += 1;
-        }
-        roles.push(terms);
-        role += 1;
-    }
+    let roles = stored::read_roles(name, table, context)?;
     Ok(Operands { input, roles })
 }

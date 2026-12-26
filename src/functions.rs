@@ -58,6 +58,7 @@ mod substitute;
 mod tests;
 mod witness;
 
+pub(crate) use build::{NamedValue, Names, build_from_syntax};
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
 pub(crate) use substitute::substitute_operand;
@@ -199,7 +200,7 @@ impl FunctionValue {
     /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
     pub fn parse(source: &str, assumptions: Assumptions, context: &mut Context) -> Result<Self> {
         let tree = crate::syntax::read_tree(source, context)?;
-        build::build_from_syntax(source, tree, assumptions, context)
+        build::build_from_syntax(source, tree, &mut Names::default(), assumptions, context)
     }
 
     /// Builds a [`FunctionValue`] from an already-parsed syntax tree and
@@ -210,7 +211,7 @@ impl FunctionValue {
         assumptions: Assumptions,
         context: &mut Context,
     ) -> Result<Self> {
-        build::build_from_syntax(source, tree, assumptions, context)
+        build::build_from_syntax(source, tree, &mut Names::default(), assumptions, context)
     }
 
     /// Builds a function value from an already-constructed canonical value

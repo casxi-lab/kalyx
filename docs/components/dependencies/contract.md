@@ -204,6 +204,12 @@ variables that the `substitute`s around the node bind, hide symbols alone.
 SessionDeps(unit, bound_names) = FreeReads(unit, empty, empty) intersect bound_names
 ```
 
+For a request that a session runs, the units are the compiled expressions of its
+operands (`CompiledUnit::Expr`) as they are written, not the terms that they
+simplify to, and each operand that is the name of a stored value adds that name,
+as [the session contract](../session/contract.md#bound-names-in-operands)
+states. So `0*f` depends on `f`.
+
 - **Equivalence with `Term::free_symbols`.** For every `Term` `t` and binding
   name set `S`, `SessionDeps(CompiledUnit::Term(t), S)` equals
   `Term::free_symbols(t) intersect S`.
@@ -294,6 +300,10 @@ capture-by-freeze calls, local functions, and commands:
 | 5 | **Exact or approximate mode** | `mode_tag: u8`: `0x00 = Exact` (no payload) for exact symbolic, algebraic, set, and exact random operations; `0x01 = Approximate` + canonical binary `precision` (`0x40`) encoding (`bits`, `rounding`, `max_guard_bits`, `abs_tol`, `rel_tol`, `max_iterations`). | Strictly separates exact and approximate evaluation; any change in precision bits, rounding mode, guard bits, tolerances, or iteration limit changes the `0x40` payload and key. |
 | 6 | **Settings (exhaustive release 0.3 list: 0 items)** | `settings_count = 0` (base-255 `[0xFF]`, empty key-value list). **Active release 0.3 settings: none (0 items).** In release 0.3, `kalyx::command::Settings` has no fields (non-default settings fail at step 1 with `FaultKind::Unsupported`). No non-0.3 setting (such as angle units, branch-cut preferences, or display formatting) is included. `Request::settings_version` (host revision echo) and `Limits` (resource caps) are not mathematical settings and are excluded from the key. | Future releases introducing settings append tag-sorted entries with `settings_count > 0` (bumping `cache_key_schema_version` if needed). |
 | 7 | **Call table or session anchor** | `env_anchor_tag: u8`: `0x00 = Stateless` (no session, empty `UserCallTable`); `0x01 = CallTableSnapshot` + base-255 count `c` + `c` triples `(fn_name, arity: base-255, fn_value_digest: [u8; 32])` in strictly ascending UTF-8 order by `fn_name` (where `fn_value_digest` is the SHA-256 digest of the `user-function` `0x4A` canonical binary encoding); `0x02 = SessionVersionAnchor` + `session_version: u64` (8-byte little-endian) + `call_table_present: u8` (`0x00` absent, or `0x01` followed by the `CallTableSnapshot` count and triples). | Any change to a referenced user function's definition, arity, or frozen captures changes its `0x4A` digest and key; advancing `session_version` changes `0x02` anchors; pure stateless calls (`0x00`) share keys across sessions. |
+
+For a request that a session runs, the
+[session contract](../session/contract.md#session-scoped-assumptions) states
+which scope class 4 holds.
 
 ### External I/O non-cacheability and `RandomStream` inclusion
 

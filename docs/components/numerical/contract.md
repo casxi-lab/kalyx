@@ -539,7 +539,8 @@ the start of that operand.
   span of the error is the text without it, or the empty span at the end of the
   text when nothing is left.
 - **A rational** is an expression, read with the start symbol `input`, whose
-  term is a number once the names that the session binds are replaced, as
+  term is a number once the names that the session binds have their stored
+  values, as
   [bound names in operands](../session/contract.md#bound-names-in-operands)
   states. The tolerances, the end points and the `input` of `round` are
   rationals, and so are, in the operands of `approx`, the numbers after `abs:`
@@ -547,8 +548,11 @@ the start of that operand.
   - An error of the parser, such as `FaultKind::Syntax` or
     `FaultKind::DivisionByZero`, keeps its kind and its span. An empty text
     fails with `FaultKind::Syntax` and the empty span at its end.
-  - An error of the replacement has no span. A name bound to a value that is
-    not an expression fails with `FaultKind::Unsupported`.
+  - An error of building the term at a part of the text that holds a name with a
+    stored value has no span, with the
+    [exception](../session/contract.md#bound-names-in-operands) of the session
+    contract. A name bound to a value that no expression takes fails with
+    `FaultKind::Unsupported`.
   - A term that is not a number fails with `FaultKind::UnknownSymbol`, without
     a span: one that holds a symbol, and also a closed one that does not reduce
     to a number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
@@ -616,7 +620,8 @@ the order of the table, and the first error ends the request:
 - **`approx` (arity >= 3).** `input` holds a function-value expression;
   required role `precision` holds a count of bits or the full `precision`
   display grammar
-  (`bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>`);
+  (`bits: <b>; rounding: <r>; abs: <a>; rel: <rel>; guards: <i>..<m>; iterations: <n>`)
+  or, in a session, the name of a bound precision;
   required role `scope` holds `-` (empty scope), `scope_input` or, in a session,
   the name of a bound scope; repeatable
   role `binding` (0 or more) holds `NAME = EXPR`, a real ball literal
@@ -633,9 +638,9 @@ the order of the table, and the first error ends the request:
     an empty one included, comes before the errors of the roles, and an error of
     its value, such as a division by zero, after them, as
     [the order of reading](../command/contract.md#the-order-of-reading) states.
-    Both are at the operand 0. An error of the parser or of building the
-    function value has its span, and an error of the replacement of a name that
-    the session binds has none. In a session that has assumptions, `scope` is
+    Both are at the operand 0. An error of the parser has its span, and so has
+    one of building the function value, except at a part of the text that holds
+    a name with a stored value. In a session that has assumptions, `scope` is
     merged with them between the two, after the last `binding` is read and
     before the value of `input` is built.
   - **Errors.** The sections below state those of the roles and those of the
@@ -645,7 +650,10 @@ the order of the table, and the first error ends the request:
 
 The role `precision` holds a count or a display text. A text that starts with
 `bits:`, with or without ASCII whitespace before it, is read as a display text,
-and any other text as a count. Every error is at the operand of the role.
+and any other text as a count. In a session a text that is one symbol name is
+the [name of a bound precision](../session/contract.md#bound-names-in-operands)
+instead. It is taken as it is once `bits + max_guard_bits` is checked against
+`max_integer_bits` again. Every error is at the operand of the role.
 
 - **A count** gives the value that `precision` gives for these bits and
   `nearest` without optional roles.
@@ -680,8 +688,9 @@ empty span at its end.
 In a session that has assumptions, the scope is merged with them, that of `-`
 too. When the two contradict each other, the request fails with
 `FaultKind::ContradictoryAssumptions` at the operand of the role and without a
-span. `approx` checks every fact that the request writes, and of the facts of
-the session only those that
+span. `approx` checks every fact that the request writes or that a stored
+function value of the request brings, and of the facts of the session only those
+that
 [session-scoped assumptions](../session/contract.md#session-scoped-assumptions)
 lists, so an assumption about a symbol that the request does not hold asks for
 no `binding`. The result does not show the facts.
@@ -710,10 +719,12 @@ Then the right side is read. Its first characters decide what it is:
   whitespace between them, and has the form `([re_lo, re_hi], [im_lo, im_hi])`.
   Its real part is read and checked before its imaginary part.
 - **An expression** is any other text. It is read as a function expression, in
-  which the names that the session binds are replaced. Its errors keep their
-  kind, such as `FaultKind::Syntax` for `x = 1+` and `FaultKind::DivisionByZero`
-  for `x = 1/0`. Those of the parser and of building the function value have a
-  span, and those of the replacement have none.
+  which the names that the session binds have their stored values, a stored ball
+  and a rounded number included. Its errors keep their kind, such as
+  `FaultKind::Syntax` for `x = 1+` and `FaultKind::DivisionByZero` for
+  `x = 1/0`. Those of the parser have a span, and so have those of building the
+  function value, except at a part of the text that holds a name with a stored
+  value.
 
 In a ball, ASCII whitespace is free beside a bracket, a parenthesis and a comma,
 and no other whitespace is: with a no-break space between `(` and `[`, the text
@@ -734,33 +745,36 @@ when a bound on the bits of a number in their rounding to the bits of
 The bindings give the symbols their values:
 
 - **When a binding is used.** The expression of a binding is evaluated when the
-  evaluation first needs its name, for `input`, for a fact of `scope` or for a
-  fact of the session. A symbol without a value in a binding that is not used is
-  no error. The errors of the reading, such as that of `x = 1/0`, do not depend
-  on the use.
-- **Symbols in an expression.** Only a session gives them values, when it
-  replaces the names that it binds. Another `binding` of the request does not:
-  `x = y` with `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
+  evaluation first needs its name, for `input` or for a fact of `scope`, of the
+  session or of a stored function value. A symbol without a value in a binding
+  that is not used is no error. The errors of the reading, such as that of
+  `x = 1/0`, and the facts that a stored function value in a binding brings do
+  not depend on the use.
+- **Symbols in an expression.** Only a session gives them values, those of the
+  names that it binds. Another `binding` of the request does not: `x = y` with
+  `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
 - **Names that the session binds.** In `input` such a name stands for its stored
-  expression, as
+  value, as
   [bound names in operands](../session/contract.md#bound-names-in-operands)
   states. A `binding` of the same name still gives the value of the name where
-  `scope` or a fact of the session holds it and where a stored expression holds
-  it after the replacement.
+  `scope` or a fact of the session holds it and where a stored value holds it as
+  a symbol.
 
 ### The evaluation of `approx`
 
 An attempt at one working precision checks the facts of `scope`, merged with
-those facts of the session that
+those that the stored function values of the request bring and with those facts
+of the session that
 [the section on `scope`](#the-precision-and-the-scope-of-approx) keeps, in the
 byte order of their names, then the domain condition of `input`, and then
 computes the value. The errors of these steps are at the operand 0 and have no
 span. They include:
 
 - `FaultKind::UnknownSymbol` for a symbol that the attempt reaches and that has
-  no value. A name that the request writes in `scope`, without a `binding`,
-  fails so even when `input` does not hold it, unless its only property is
-  `complex`, which leaves no fact to check.
+  no value. A name that the request writes in `scope`, or that a stored function
+  value brings a fact about, fails so without a `binding` even when `input` does
+  not hold it, unless its only property is `complex`, which leaves no fact to
+  check.
 - `FaultKind::OutsideDomain` for a fact or a domain condition that is false, and
   for an argument outside the domain of a function.
 - `FaultKind::DivisionByZero` for a divisor that is exactly 0 and that no domain

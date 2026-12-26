@@ -41,7 +41,10 @@ return `VariableMismatch` from a check of their own: an erased polynomial
 (`kalyx::value::ErasedPolynomial`) in its parent check, sum, difference and
 product, a real relation (`kalyx::real_sets::RealRelation`) in its conjunction
 and disjunction, and a factorization (`kalyx::algebra::Factorization`) in
-`recompose`. No operation of the dispatch table returns it.
+`recompose`. In a session the command entry returns it for a stored value in
+another variable, monomial order or number field than its operand must have, as
+[bound names in operands](../session/contract.md#bound-names-in-operands)
+states. No operation of the dispatch table returns it otherwise.
 Real root isolation (`kalyx::real_roots`) returns `InvalidInterval` for
 reversed interval endpoints or a non-positive refinement width.
 The assumption system (`kalyx::assumptions`) returns

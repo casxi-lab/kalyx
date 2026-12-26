@@ -743,7 +743,7 @@ command-line cases, 0 library observations and 0 root calls in `vectors/` (32
 rows total; the pending slices also cover 141 integration test inventory rows,
 222 rows of `terminal_session.tsv` and 28 rows of `terminal_collections.tsv`).
 The slice `session_environment` also covers the 21 rows `environment::sessions`
-of `integration_tests.tsv`: 17 have a test of the same name in
-`tests/session.rs`, and the 4 that `LATER` names there need stored values in
-further operands. A test in `tests/slices.rs` parses the table above and asserts
-that it matches `SLICES` row for row.
+of `integration_tests.tsv`: 20 have a test of the same name in
+`tests/session.rs`, and the one that `LATER` names there needs an operation that
+is planned for a later release. A test in `tests/slices.rs` parses the table
+above and asserts that it matches `SLICES` row for row.

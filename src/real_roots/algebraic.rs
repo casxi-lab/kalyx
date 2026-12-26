@@ -159,29 +159,7 @@ impl RealAlgebraic {
         context.check_width_at(LimitField::Exponent, DEGREE_WIDTH, Some(index), None)?;
 
         let ring = PolynomialRing::new(Rationals, "x", context)?;
-        let isolated = isolate_real_roots(&ring, polynomial, context)?;
-        let idx = usize::try_from(index)
-            .ok()
-            .filter(|&i| i < isolated.roots().len())
-            .ok_or_else(|| {
-                Error::new(
-                    FaultKind::OutsideDomain,
-                    None,
-                    "real root index is out of range for the polynomial",
-                )
-            })?;
-
-        let chosen = &isolated.roots()[idx];
-        if let Some(q) = chosen.rational() {
-            return Self::from_rational(q, context);
-        }
-        let Some(def_poly) = chosen.defining_polynomial() else {
-            return Err(internal(
-                "open isolated root is missing defining polynomial",
-            ));
-        };
-        let (lower, upper) = chosen.interval();
-        canonicalize_from_poly_and_interval(&ring, def_poly, lower, upper, context)
+        isolate_real_roots(&ring, polynomial, context)?.number(&ring, index, context)
     }
 
     /// Returns the exact rational value if this algebraic number has degree

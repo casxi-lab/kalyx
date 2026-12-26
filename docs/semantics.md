@@ -1092,15 +1092,19 @@ and in fields 5 to 11 of an `error-at` line:
   release adds is written by its name.
 - **Spans.** A span counts bytes of the text of one operand, never of the
   operation or the variable. With no location, or with the location of the
-  input, the operand 0, that text is the input of the request; otherwise it
-  is the text of the operand that the innermost frame of the location names.
-  The errors of the parser, including the errors of the terms that it
-  builds, have the spans that its [contract](components/syntax/contract.md#spans)
-  states, and the errors of building the function value of an operand from its
-  text, as `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and
-  `approx` do, have [spans](components/functions/contract.md#fex-r08) as well.
-  An error that has no single range of an operand has the span `-`. The table
-  groups these errors by the part of the request; the
+  input, the operand 0, that text is the input of the request; otherwise it is
+  the text of the operand that the innermost frame of the location names. The
+  errors of the parser, including the errors of the terms that it builds, have
+  the spans that its [contract](components/syntax/contract.md#spans) states, and
+  the errors of building the function value of an operand from its text, as
+  `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx` do,
+  have [spans](components/functions/contract.md#fex-r08) as well. In a session
+  an error of building an operand, once its text is read, has none at a part of
+  the text that holds a name with a stored value, as
+  [the session contract](components/session/contract.md#bound-names-in-operands)
+  states, with an exception for names in a `derivative` or a `substitute`. An
+  error that has no single range of an operand has the span `-`. The table groups
+  these errors by the part of the request; the
   [order of a request](components/command/contract.md#the-request-and-its-order)
   decides which of several is reported:
 
@@ -1111,16 +1115,17 @@ and in fields 5 to 11 of an `error-at` line:
   | Operand table | an entry with an unknown role; a second entry of a role that is not repeatable; an operation that `session-set` does not run; a missing required role |
   | Variable | a variable that is not a symbol name or is reserved |
   | Byte sum | with a nonempty operand table, a sum over `max_input_bytes` |
-  | Operands | a name that a session cannot bind; for `session-get`, and for a scope or a series that an operand names, a name that the session does not bind, and for the latter also a name bound to a value of another kind; a scope that contradicts the assumptions of the session or, in `assumptions`, a scope before it; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; an error of replacing the bound names of an operand by their stored terms |
+  | Operands | a name that a session cannot bind; for `session-get`, and for an operand that takes a stored value and no expression, such as a scope, a set or a series, a name that the session does not bind, and for the latter and for an element of a number field also a name bound to a value of another kind; a stored value in another variable, monomial order or number field than the operand must have; a stored relation that is not solved completely, where a set is read; a scope that contradicts the assumptions of the session or, in `assumptions`, a scope before it; a stored function value whose assumptions contradict these or those of another one; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; in an expression, a name bound to a value that cannot stand there, and every other error of building the operand at a part of the text that holds a name with a stored value |
   | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value, or the answer of `session-vars`, `session-clear`, `assume` or `assumptions`, exceeds |
   | Commit, in a session | a version that cannot advance; bindings and session-scoped assumptions that exceed `max_nodes` or `max_storage_bytes` |
 
-  The request failure of a charge has the span `-` as well, unless the parser
-  or the building of a function value from text charges. This holds for the
-  charge of the context version, of an entry of the table, of a required role,
-  of the variable, of the name of a binding, of an operand that the command
-  entry reads itself, such as `variables`, and of the work on a value. An
-  `Internal` error of the command entry has the span `-` too.
+  The request failure of a charge has the span `-` as well, unless the parser or
+  the building of a function value from text charges. This holds for the charge
+  of the context version, of an entry of the table, of a required role, of the
+  variable, of the name of a binding, of an operand that the command entry reads
+  itself, such as `variables`, and of the work on a value. It also holds for a
+  charge of building an operand at a part of its text that holds a name with a
+  stored value. An `Internal` error of the command entry has the span `-` too.
 - **Limits.** The limit, the scope, the allowed value and the amount are
   those of the `LimitExceeded` record of the error.
 - **Messages.** The message is text for people. Its bytes depend only on the

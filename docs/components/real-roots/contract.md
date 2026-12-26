@@ -651,7 +651,10 @@ a deadline, fails and returns no partial output
 
 Each operation is registered in the single dispatch table of
 [the dispatch table](../command/contract.md#the-dispatch-table) and follows
-[the request and its order](../command/contract.md#the-request-and-its-order):
+[the request and its order](../command/contract.md#the-request-and-its-order).
+In a session an operand may also be the
+[name of a stored value](../session/contract.md#bound-names-in-operands) or hold
+such names; the rest of this section is about a text without them:
 
 | Operation | Signature | Result |
 | --- | --- | --- |
