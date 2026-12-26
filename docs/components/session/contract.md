@@ -406,13 +406,19 @@ of the session.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds
   and its term is defined. For `k` bound to the function value of `0*log(x)`,
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where
-  `x` is not 0, while `defined(0*log(x))` is true everywhere. In a larger
-  operand of `defined` the condition of a stored function value counts in the
-  same way, in the branch of its name, and the condition of that `piecewise`
-  then has to have a value. A function that is written beside it, also in the
-  condition of another `piecewise`, or that the term of another value has, counts
-  only while the term still has it: for this `k`, `defined(0*log(y) + k)` is true
-  where `x` is not 0, whatever `y` is.
+  `x` is not 0, while `defined(0*log(x))` is true everywhere. A stored condition
+  can leave out points at which the text that was stored has a value, and
+  `defined(k)` is false at these too: after `w` is bound to
+  `piecewise(x > 2, 1/(x - 1), 7)`, `approx` of
+  `piecewise(defined(derivative(w, v, 0)), 1, 2)` fails at `x = 1`, as the rule
+  for `derivative` below states, and with `q` bound to the function value of this
+  text, `piecewise(defined(q), 1, 2)` is `2` there. In a larger operand of
+  `defined` the condition of a stored function value counts in the same way, in
+  the branch of its name, and the condition of that `piecewise` then has to have
+  a value. A function that is written beside it, also in the condition of another
+  `piecewise`, or that the term of another value has, counts only while the term
+  still has it: for this `k`, `defined(0*log(y) + k)` is true where `x` is not 0,
+  whatever `y` is.
 - **Exponents.** A name in an exponent, in an order or in the index of a `root`
   or a `croot` stands for its value when that is a number: after `k` is bound to
   `2`, `x^k` is `x^2`. The first operand of `derivative` and `substitute` is the
@@ -441,14 +447,20 @@ of the session.
     the name is written, also in a `defined`, also where it cancels or is
     absorbed, and also where a branch of the value itself avoids the pole. The
     call can therefore fail with `FaultKind::OutsideDomain` at a point where the
-    written text has a value, and a `defined` around the call is false there:
-    after `k` is bound to the function value of `x + 0/(x + 1)`, `approx` of
-    `derivative(piecewise(x > 0, k, 1), y, 0)` fails at `x = -1`. It fails so,
-    and not with `FaultKind::DivisionByZero`, also where a value makes a divisor
-    in that operand 0. A branch that the values do not select is no part of the
-    result, and what it has beside the names is no error: with `n` as above and
-    `j` bound to `-1`, `fexpr` of `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is
-    `1`, while the written text fails. A pole that is such a condition can have a
+    written text has a value: after `k` is bound to the function value of
+    `x + 0/(x + 1)`, `approx` of `derivative(piecewise(x > 0, k, 1), y, 0)` fails
+    at `x = -1`. A `defined` around the call fails there too, since it cannot tell
+    whether the written text has a value: it is false only where its operand has
+    no value without these conditions. After `p` is bound to `1/(x - 1)`, `approx`
+    of `piecewise(defined(derivative(p, v, 0)), 1, 2)` at `x = 1` is `2`, and with
+    `p - p` in the place of `p` it fails. In an operand of `defined` that has such
+    a call, the condition of a stored function value beside the call counts in the
+    same way. The call also fails with `FaultKind::OutsideDomain`, and not with
+    `FaultKind::DivisionByZero`, where a value makes a divisor in its first
+    operand 0. A branch that the values do not select is no part of the result,
+    and what it has beside the names is no error: with `n` as above and `j` bound
+    to `-1`, `fexpr` of `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is `1`, while
+    the written text fails. A pole that is such a condition can have a
     divisor of its own. Where the point makes that 0, `f-subs` fails with
     `FaultKind::OutsideDomain`, also when the call is in a branch that is not
     selected: after `c` is bound to `derivative(1/(x - 1/(x - 1)), t, 1)`,
@@ -479,14 +491,12 @@ of the session.
     `a` is bound to `x - 5`, `simplify` of
     `0*substitute(1/a, a = 3) + derivative(a, v, 0)` is
     `-5 + x + 0*(-5 + x)^(-1)`. Another symbol in the `substitute` avoids that.
-    The conditions that a `defined` looks at have the same limit when the
-    `defined` itself cancels: that of a stored function value, and in a function
-    expression those of the names in the first operand of a call. The symbols
-    that a `substitute` in such a condition replaces are then left. After `g` is
-    bound to the function value of `substitute(1/(x - 1), x = 3)`, `approx` of
+    The condition of a stored function value has the same limit in a `defined`
+    that itself cancels. The symbols that a `substitute` in this condition
+    replaces are then left: after `g` is bound to the function value of
+    `substitute(1/(x - 1), x = 3)`, `approx` of
     `piecewise(defined(0*piecewise(defined(g), 1, 2)), 10, 20)` at `x = 1` is `20`
-    and not `10`. So it is with `derivative(h, v, 0)` in the place of `g`, for `h`
-    bound to the term, and for the written text.
+    and not `10`, as it is for the written text.
 
 These kinds can stand in an expression:
 
