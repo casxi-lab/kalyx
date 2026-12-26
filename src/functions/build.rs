@@ -219,7 +219,8 @@ enum SyntaxStep {
 ///
 /// Where no name that is a symbol everywhere leaves a pole, the whole is built once
 /// more with their values from the start, since the conditions of a value that
-/// enters late are much longer.
+/// enters late are much longer. This is not so when one of them is in a form: its
+/// poles are conditions of the form, and none is left when the form cancels.
 pub(crate) fn build_from_syntax(
     source: &str,
     tree: SyntaxTree,
@@ -275,7 +276,9 @@ pub(crate) fn build_from_syntax(
     let mut built = unscoped(clean_term, final_cond);
     for index in 0..names.back.len() {
         let parts = [&built.term, &built.condition];
+        let mut inner = names.forms.values().flatten();
         let held = index == 3 && !names.back[3].is_empty();
+        let held = held && inner.all(|name| names.held(name.1).is_none());
         if held && pairs_in(&names.back[2], &parts, context)?.is_empty() {
             for from in [2, 3] {
                 let mut values = mem::take(&mut names.back[from]);
