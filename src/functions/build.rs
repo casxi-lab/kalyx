@@ -312,8 +312,8 @@ pub(crate) fn build_from_syntax(
 /// the last form at `form`.
 ///
 /// The conditions of a form can be false where it has a value. So a `defined` around
-/// a form does not take them: where they are not true and its operand has a value,
-/// the whole has none, also in one more `defined`.
+/// a form does not look at them: where they are not true, the whole has no value,
+/// also in one more `defined`.
 fn run_named_step(
     source: &str,
     step: SyntaxStep,
@@ -379,10 +379,7 @@ fn run_named_step(
             value.condition = truth;
         }
         let mut built = finish_syntax_node(source, node, true, vals, context)?;
-        if let Some(holds) = holds {
-            let undefined = Term::not(&built.term, context)?;
-            built.condition = Term::or(&[holds, undefined], context)?;
-        }
+        built.condition = holds.unwrap_or(built.condition);
         built
     } else {
         match &node.shape {

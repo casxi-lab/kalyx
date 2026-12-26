@@ -2947,13 +2947,21 @@ fn a_defined_around_a_call_fails_where_only_a_condition_is_false() {
     bind(session, "k", "simplify", "3");
     bind(session, "p", "simplify", "1/(x - 1)");
     bind(session, "w", "simplify", "piecewise(x > 2, 1/(x - 1), 7)");
+    bind(
+        session,
+        "u",
+        "simplify",
+        "piecewise(defined(1/(x - 1)), 1/(x - 1), 1)",
+    );
+    store(session, "s", ("fexpr", "x + 0/(x - 1)", &[]));
+    let three = "piecewise(defined(piecewise(defined(derivative(p - p, v, 0)), p, 1)), p, 1)";
     let whole = "piecewise(defined(derivative(w, v, 0)), 1, 2)";
     store(session, "q", ("fexpr", whole, &[]));
     for (operand, point, expected) in [
         ("derivative(w, v, 0)", "x = 1", "OutsideDomain"),
         ("derivative(w, v, 0)", "x = 0", "[1, 1]"),
-        ("derivative(p, v, 0)", "x = 1", "[2, 2]"),
-        ("0*derivative(p*k, v, 0)", "x = 1", "[2, 2]"),
+        ("derivative(p, v, 0)", "x = 1", "OutsideDomain"),
+        ("p*derivative(k, v, 0)", "x = 1", "[2, 2]"),
         ("derivative(p - p, v, 0)", "x = 1", "OutsideDomain"),
         ("derivative(p, v, 0)", "x = 3", "[1, 1]"),
         (
@@ -2966,9 +2974,56 @@ fn a_defined_around_a_call_fails_where_only_a_condition_is_false() {
         // The condition stored with `q` leaves that point out.
         ("q", "x = 1", "[2, 2]"),
         ("q", "x = 3", "[1, 1]"),
+        // The text has a value at 1: a `defined` in it is false there, or that of `u`.
+        ("derivative(u, v, 0)", "x = 1", "OutsideDomain"),
+        (
+            "derivative(piecewise(defined(s), p, 1), v, 0)",
+            "x = 1",
+            "OutsideDomain",
+        ),
+        (
+            "derivative(piecewise(defined(0*p), p, 1), v, 0)",
+            "x = 1",
+            "OutsideDomain",
+        ),
+        (
+            "piecewise(defined(derivative(p - p, v, 0)), p, 1)",
+            "x = 1",
+            "OutsideDomain",
+        ),
+        (
+            "piecewise(defined(derivative(s, v, 0)), p, 1)",
+            "x = 1",
+            "OutsideDomain",
+        ),
+        (
+            "substitute(v, v = piecewise(defined(derivative(p - p, v, 0)), p, 1))",
+            "x = 1",
+            "OutsideDomain",
+        ),
+        (
+            "piecewise(x > 1, 1, piecewise(defined(derivative(p - p, v, 0)), p, 1))",
+            "x = 1",
+            "OutsideDomain",
+        ),
+        // An order has to be a number, so a `defined` in it is an error at any point.
+        (
+            "derivative(k, v, piecewise(defined(derivative(p - p, v, 0)), 0, 1))",
+            "x = 3",
+            "OutsideDomain",
+        ),
+        (three, "x = 1", "OutsideDomain"),
+        (three, "x = 3", "[1, 1]"),
+        (
+            "piecewise(defined(derivative(p - p, v, 0)), p, 1)",
+            "x = 3",
+            "[1, 1]",
+        ),
+        // Without a call the inner one is false, and no error.
+        ("piecewise(defined(s), p, 1)", "x = 1", "[1, 1]"),
         ("g", "x = 0", "[2, 2]"),
         ("g*derivative(k, v, 0)", "x = 0", "OutsideDomain"),
-        ("g/x*derivative(k, v, 0)", "x = 0", "[2, 2]"),
+        ("g/x*derivative(k, v, 0)", "x = 0", "OutsideDomain"),
     ] {
         let input = format!("piecewise(defined({operand}), 1, 2)");
         let operands = &[WIDE, NO_FACTS, ("binding", point)];
@@ -3242,7 +3297,7 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
             "0*log(x) + substitute(o, t = 0*log(x))",
             "0*log(x) + substitute(0*log(y), t = 0*log(x))",
             &["x = 0", "y = 0"],
-            true,
+            false,
         ),
         (
             "0*log(x) + substitute(t, t = o)",
@@ -3364,7 +3419,12 @@ fn defined_looks_at_the_condition_of_a_stored_value() {
             assert_eq!(found, expected, "{named} at {points:?}");
         } else {
             // Where a form brings the condition, the whole has no value.
-            let forms = ["derivative(o*t", "derivative(0*l,", "derivative(whole,"];
+            let forms = [
+                "derivative(o*t",
+                "derivative(0*l,",
+                "derivative(whole,",
+                "substitute(o,",
+            ];
             let has_form = forms.iter().any(|form| named.contains(form));
             let value = if has_form { "OutsideDomain" } else { "[2, 2]" };
             assert!(found.contains(value), "{named} at {points:?}: {found}");
