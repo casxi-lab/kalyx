@@ -748,9 +748,12 @@ The bindings give the symbols their values:
   evaluation first needs its name, for `input` or for a fact of `scope`, of the
   session or of a stored function value. A symbol without a value in a binding
   that is not used is no error, and neither is a binding without a value: `x - x`
-  with `x = asin(log(-2))` is 0, since the name cancels and is not needed. The
-  errors of the reading, such as that of `x = 1/0`, and the facts that a stored
-  function value in a binding brings do not depend on the use.
+  with `x = asin(log(-2))` is 0, since the name cancels and is not needed. An
+  attempt evaluates a binding that has a value once. One that has no value or is
+  undecided is evaluated again at each place where the evaluation comes to its
+  name, and charged each time. The errors of the reading, such as that of
+  `x = 1/0`, and the facts that a stored function value in a binding brings do
+  not depend on the use.
 - **Symbols in an expression.** Only a session gives them values, those of the
   names that it binds. Another `binding` of the request does not: `x = y` with
   `y = 2` fails with `FaultKind::UnknownSymbol` when `x` is used.
@@ -788,17 +791,22 @@ false or without a value as the [architecture](../../architecture.md#conditions)
 states, or it is undecided:
 
 - **Comparisons.** The two operands are evaluated one after the other, and the
-  first that has no value or is undecided makes the comparison so. `<`, `<=`,
-  `>` and `>=` need two real operands: with one whose enclosure holds no real
-  number the comparison has no value, and with one that is not certified to be
-  real it is undecided, however far apart the two are. So
-  `piecewise(x > 0, 1, 2)` fails with `FaultKind::OutsideDomain` for `x = i` and
-  is `Undecided` for `x = ([-2, -1], [-1, 1])`. The domain conditions of `asin`,
-  `acos` and `rootn` hold such comparisons.
+  first that gets no enclosure, since it has no value or is undecided, makes the
+  comparison so. `<`, `<=`, `>` and `>=` need two real operands. When the
+  enclosure of either holds no real number, the comparison has no value,
+  whatever the enclosure of the other is. Otherwise, when either is not
+  certified to be real, the comparison is undecided, however far apart the two
+  are. So `piecewise(x > 0, 1, 2)` fails with `FaultKind::OutsideDomain` for
+  `x = i` and is `Undecided` for `x = ([-2, -1], [-1, 1])`. The domain
+  conditions of `asin`, `acos` and `rootn` hold such comparisons.
 - **No numerical rule.** A `derivative` of order 1 or more and a `substitute`
   have none. A comparison, a predicate or a `defined` that needs the value of
   one is undecided, and this is no `FaultKind::Unsupported`:
   `piecewise(derivative(exp(x), x, 1) > 0, 1, 2)` with `x = 1` is `Undecided`.
+  That is the result only after the last attempt, and the attempts can exceed
+  `max_work` before it: under the default limits and a `precision` of 24,
+  `piecewise(and(exp(x) > 0, derivative(exp(x), x, 1) > 0), 1, 2)` with `x = 1`
+  fails with `ResourceLimit`.
 - **`and` and `or`.** One false operand makes an `and` false and one true
   operand makes an `or` true, whether the others are undecided or have no value
   and wherever they stand: `piecewise(or(log(x) == 0, y > 0), 1, 2)` with
