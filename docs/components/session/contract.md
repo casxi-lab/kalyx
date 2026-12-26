@@ -448,7 +448,12 @@ of the session.
     in that operand 0. A branch that the values do not select is no part of the
     result, and what it has beside the names is no error: with `n` as above and
     `j` bound to `-1`, `fexpr` of `derivative(piecewise(j > 0, 1/n, 1), v, 0)` is
-    `1`, while the written text fails.
+    `1`, while the written text fails. A pole that is such a condition can have a
+    divisor of its own. Where the point makes that 0, `f-subs` fails with
+    `FaultKind::OutsideDomain`, also when the call is in a branch that is not
+    selected: after `c` is bound to `derivative(1/(x - 1/(x - 1)), t, 1)`,
+    `f-subs` of `piecewise(t > 1, 0*derivative(c, v, 0), 3)` fails at `t = 1` and
+    `x = 1`, as it does for the written `piecewise(t > 1, 0/(x - 1/(x - 1)), 3)`.
   - In every other operand the poles of a value stay at the places of its name,
     as in the written text, also where the name cancels. A symbol that neither
     the text nor a value has brings them there, the name with one `_` or more
@@ -463,19 +468,25 @@ of the session.
     and an operand without a name in such a call, can leave them: after `d` is
     bound to the term `substitute(1/x, x = x + 1)` and `k` to `3`, `simplify` of
     `0*d` is `0*x^(-1)`, and that of `0*d + derivative(2*k, v, 0)` is
-    `6 + 0*(1 + x)^(-1)`.
+    `6 + 0*(1 + x)^(-1)`. A pole that is 0 everywhere fails then, also in a
+    branch that is not selected: after `b` is bound to
+    `piecewise(x > 2, substitute(1/x, x = 0), 7)`, `approx` of
+    `0*b + derivative(k, v, 0)` at `x = 1` fails with `FaultKind::OutsideDomain`,
+    while the written text is `3`.
   - A symbol that a `substitute` replaces is not kept apart from a name with the
     same text in the first operand of another call. Where that `substitute`
     cancels, the result can then have a condition too many, or lack one: after
     `a` is bound to `x - 5`, `simplify` of
     `0*substitute(1/a, a = 3) + derivative(a, v, 0)` is
     `-5 + x + 0*(-5 + x)^(-1)`. Another symbol in the `substitute` avoids that.
-    A `substitute` in the condition of a stored function value has the same limit
-    where the name cancels in a `defined` that itself cancels: after `g` is bound
-    to the function value of `substitute(derivative(1/(x - y), x, 1), x = 3)` and
-    `x` to `5`, `approx` of
-    `piecewise(defined(0*piecewise(defined(0*g), 1, 2)), 10, 20) + derivative(x, v, 0)`
-    at `y = 5` is `25` and not `15`.
+    The conditions that a `defined` looks at have the same limit when the
+    `defined` itself cancels: that of a stored function value, and in a function
+    expression those of the names in the first operand of a call. The symbols
+    that a `substitute` in such a condition replaces are then left. After `g` is
+    bound to the function value of `substitute(1/(x - 1), x = 3)`, `approx` of
+    `piecewise(defined(0*piecewise(defined(g), 1, 2)), 10, 20)` at `x = 1` is `20`
+    and not `10`. So it is with `derivative(h, v, 0)` in the place of `g`, for `h`
+    bound to the term, and for the written text.
 
 These kinds can stand in an expression:
 
@@ -814,7 +825,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; when the first operand of a `derivative` or a `substitute` has such a name also two walks of the values of all names, one for a `substitute` with a pole and one for their symbols, one substitution in each value that has the symbol of a name there or of a name whose value has such a `substitute`, for the value of each of these names a walk for its poles, with one substitution in a pole for each `substitute` around it, for each outermost of these calls at most two substitutions, in a function expression one in the term and one in the condition, which is simplified, and a walk of what is built, with at most five more substitutions where a symbol for one of these names or its poles is left in it; in a function expression where a value has such a `substitute` and none of its poles is left alone, also reading and building the text once more; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; when the first operand of a `derivative` or a `substitute` has such a name also two walks of the values of all names, one for a `substitute` with a pole and one for their symbols, one substitution in each value that has the symbol of a name there or of a name whose value has such a `substitute`, for the value of each of these names a walk for its poles, with one substitution in a pole for each `substitute` around it, for each outermost of these calls at most two substitutions, in a function expression one in the term and one in the condition, which is simplified, and a walk of what is built, with at most five more substitutions where a symbol for one of these names or its poles is left in it; in a function expression where values have such a `substitute`, no name of these is in such a call and none of their poles is left alone, also reading and building the text once more; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
