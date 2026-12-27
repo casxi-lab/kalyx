@@ -187,3 +187,5 @@ out of reach 4	-	f-subs	-	substitute(piecewise(and(0/u == 0, 1/s != 0), x, log(t
 out of reach 5	-	f-subs	-	substitute(piecewise(0/u == u, x, 1/t), x = 5)	binding=t = 0	error | OutsideDomain	-
 out of reach 6	-	f-subs	-	derivative(piecewise(0/u == 0, 1/t, x), x, 1)	scope=u: zero ; binding=t = 0	error | OutsideDomain	-
 bound value 19	-	f-subs	-	piecewise(1/log(x) == 0, 1, 2)	binding=x = 1/t	function-value | 2 | and(t != 0, log(t^(-1)) != 0) | -	t = 1/2: 2; t = 1: none; t = 0: none
+question 30	-	f-ask	-	piecewise(is_real(1/x), 1, 2)	property=real	query | unknown; evidence: unknown | and(x != 0, or(is_real(x^(-1)), not(is_real(x^(-1))))) | -	-
+question 31	-	f-ask	-	piecewise(not(1/x > 0), 1, 2)	property=real	query | unknown; evidence: unknown | and(x != 0, or(x^(-1) > 0, not(x^(-1) > 0))) | -	-

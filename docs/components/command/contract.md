@@ -1192,14 +1192,15 @@ command line compares its lines with those of the entry, byte for byte.
 This section lists how the results of the 65 operations of release 0.2 differ in
 release 0.3, under the default limits, by two changes. The *first change* is
 about parts of an expression that cancel; everything down to "The second change"
-is about it alone. The *second change* is about the points where a part has no
-value: how a substitution treats them inside `defined` and inside a formal call,
-and which of them a condition names. The paragraph "The second change" at the
-end lists it. It changes `f-subs`, `subs`, `f-series` and `f-ask`, **also where
-nothing cancels**. An `f-ask` of `1/x` with `property=real` and `scope=x: real`
-tells release 0.3 from release 0.2 and from the builds between them that have
-the first change only: the condition of the answer is `x != 0` in release 0.3
-and `true` in the others.
+is about it alone, but for the items of "What a caller has to check" that are
+marked as belonging to the second change. The *second change* is about the
+points where a part has no value: how a substitution treats them inside
+`defined` and inside a formal call, and which of them a condition names. The
+paragraph "The second change" at the end lists it. It changes `f-subs`, `subs`,
+`f-series` and `f-ask`, **also where nothing cancels**. An `f-ask` of `1/x` with
+`property=real` and `scope=x: real` tells release 0.3 from release 0.2 and from
+the builds between them that have the first change only: the condition of the
+answer is `x != 0` in release 0.3 and `true` in the others.
 
 The 58 lines of [`vectors/r02.tsv`](#the-answer-vectors-across-releases) keep
 their bytes. The first change also keeps the bytes of every request in which
@@ -1614,14 +1615,15 @@ inside `defined` release 0.3 runs out from 11, 17, 17 and 20 layers on. More is
 lost where release 0.2 replaced a whole nest by one branch and the nest stays
 now: with the layers `substitute(q, x = t)` and
 `piecewise(exp(q) == 0, i, 0/(x - i))` in turn around `x` and `binding=z = 1`, a
-request runs out from 4 layers on, and 14 layers have an answer in release 0.2.
-One layer is enough below an `and` or an `or`: `f-subs` of
+request runs out with 4 layers and with every larger even number of layers that
+was tried, up to 30, and release 0.2 has an answer for all of them. One layer is
+enough below an `and` or an `or`: `f-subs` of
 `piecewise(and(0*substitute(piecewise(1/x == 0, 2, 1), x = t) == 0, t == 0), 1, 2)`
 with `z = 1` has an answer in release 0.2 and needs more than the default
-`max_nodes` now, and so does the same request with `1/x == y`, which no release
-decides, in place of `1/x == 0`. `subs`, which simplifies no condition, loses no
-answer to this, only to the change of C5. These numbers, too, are the earliest
-that were found and not a bound.
+`max_nodes` now; the same request with `1/x == y`, which no release decides, in
+place of `1/x == 0` does so by the first change already. `subs`, which
+simplifies no condition, loses no answer to this, only to the change of C5.
+These numbers, too, are the earliest that were found and not a bound.
 
 Larger limits give these answers back. Of 629 nested requests of `f-subs` that
 have an answer in release 0.2 and lose it to this change, 555 have one again with

@@ -504,6 +504,15 @@ fn connectives() -> Vec<(&'static str, Text)> {
                 format!("piecewise(or({q} > {i}, 1/(x - {i}) > y), 1/(x - {next}), 2)")
             }),
         ),
+        (
+            "`and` below `or` in every condition",
+            nested("1/x", |q, i| {
+                let next = i + 1;
+                format!(
+                    "piecewise(or(and({q} > {i}, x > {i}), 1/(x - {i}) > y), 1/(x - {next}), 2)"
+                )
+            }),
+        ),
     ]
 }
 
@@ -517,6 +526,7 @@ fn the_work_of_f_ask_on_nested_poles_grows_at_most_like_a_fourth_power() {
         // The condition itself is too long for 32 layers of these.
         let layers = match name {
             "`and` in every condition" | "`or` in every condition" => &[2, 4, 8, 16, 1, 3, 6][..],
+            "`and` below `or` in every condition" => &[1, 2, 3, 4, 6, 8],
             _ => &LAYERS,
         };
         assert_growth(name, layers, |layers| {
