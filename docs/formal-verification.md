@@ -602,9 +602,9 @@ comments and string literals do not count:
   line, unless `:` follows, it is a constructor or a field that is read; both
   are allowed. A dotted name is one name, so `{ w with cfg.native := true }`
   passes, and so does a configuration that gives its fields by position, as
-  `⟨true, …⟩` does; only the audit and the comparator reject an axiom that these
-  lead to. An item admits an axiom only when its `file` is the path of the
-  hand-written module that declares the axiom;
+  `⟨false, true, …⟩` does; only the audit and the comparator reject an axiom
+  that these lead to. An item admits an axiom only when its `file` is the path
+  of the hand-written module that declares the axiom;
 - `axiom` appears only below `verification/externals/`;
 - a file of the statement side imports neither the root module `Kalyx` nor
   a module below `Kalyx.Proofs`.
