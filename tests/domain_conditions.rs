@@ -20,7 +20,7 @@ use kalyx::functions::FunctionValue;
 use kalyx::session::Session;
 use kalyx::syntax::parse;
 use kalyx::term::Term;
-use kalyx::{Context, Limits, Outcome, Request};
+use kalyx::{Context, ErrorKind, FaultKind, Limits, Outcome, Request};
 
 fn context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
@@ -120,7 +120,7 @@ fn answer_of(row: &Row) -> String {
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
     let rows = rows();
-    assert_eq!(rows.len(), 225);
+    assert_eq!(rows.len(), 245);
     for row in rows {
         assert_eq!(answer_of(&row), row.answer, "{}", row.case);
     }
@@ -186,7 +186,7 @@ fn the_answers_of_the_fixture_have_the_derived_values() {
             }
         }
     }
-    assert_eq!((checked, undecided), (99, 89));
+    assert_eq!((checked, undecided), (110, 108));
 }
 
 // The condition that a caller gives need not say where the term has a value. A
@@ -216,6 +216,24 @@ fn a_substitution_keeps_a_condition_that_the_given_condition_does_not_cover() {
             assert_eq!(value_at(&fields, "y = 1").as_deref(), Some(expected));
         }
     }
+}
+
+// More conditions stay in such a value, and a branch without a value fails the
+// substitution where the condition of its `piecewise` stays.
+#[test]
+fn a_branch_without_a_value_fails_where_a_given_value_keeps_the_condition() {
+    let c = &mut context();
+    let zero = FunctionValue::from_term(&parse("0", c).unwrap(), Assumptions::new(), c).unwrap();
+    let bindings = [(String::from("t"), zero)];
+    let term = parse("piecewise(0/u == 0, x, 1/t)", c).unwrap();
+    let built = FunctionValue::from_term(&term, Assumptions::new(), c).unwrap();
+    let value = built.substitute(&bindings, c).unwrap();
+    assert_eq!(value.term().display(c).unwrap(), "x");
+    assert_eq!(value.condition().display(c).unwrap(), "u != 0");
+    let everywhere = Term::truth(true, c).unwrap();
+    let given = FunctionValue::new(term, everywhere, Assumptions::new(), c).unwrap();
+    let error = given.substitute(&bindings, c).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
 }
 
 // ---------------------------------------------------------------------------
@@ -414,6 +432,14 @@ fn assert_substitutions(operation: &str, pole: &'static str, chosen: fn(&str) ->
 #[test]
 fn the_work_of_f_subs_on_nested_calls_grows_at_most_like_a_fourth_power() {
     assert_substitutions("f-subs", "1/x", |_| true);
+    let name = "beside a condition that is kept inside `defined`";
+    assert_growth(name, &[2, 3, 4, 6, 8, 12, 16, 24], |layers| {
+        let none = "1/(2*y - 1)";
+        let shape = nest("x", layers, |q, i| {
+            format!("piecewise(defined(piecewise(1/u == 0, 1, {none})), {none}, {q} + {i})")
+        });
+        Request::new("f-subs", "", &shape).with_operand("binding", "y = 1/2")
+    });
 }
 
 // The three shapes that bind `x = 0` stand below `defined`, where `subs` meets

@@ -15,10 +15,11 @@
 //! A part inside `defined` that has no value makes the `defined` false instead
 //! of failing, and in the first operand of a `substitute` or a `derivative` one
 //! branch of an undecided `piecewise` may be without a value: [`Place`] tells
-//! these places apart. Where no condition of the result says at which points a
-//! condition in the term has a truth value, inside `defined` and in the first
-//! operand of a `substitute` or a `derivative`,
-//! `refine::simplify_condition_exactly` takes the place of
+//! these places apart. Elsewhere one may be only where the condition holds a
+//! `piecewise` in such a place ([`holds_kept_condition`]). Where no condition
+//! of the result says at which points a condition in the term has a truth
+//! value, inside `defined` and in the first operand of a `substitute` or a
+//! `derivative`, `refine::simplify_condition_exactly` takes the place of
 //! `simplify_condition_only`. The facts about the symbols that such a call
 //! binds, or differentiates by, are not used in this operand. The condition of
 //! what `FunctionValue::substitute` returns covers the poles of every
@@ -87,6 +88,10 @@ enum Place {
     /// In a branch of an undecided `piecewise` in such an operand. A part without a
     /// value does not fail: the point can select the other branch.
     Branch,
+    /// In a branch of an undecided `piecewise` outside such an operand. A part
+    /// without a value does not fail, and the condition of the result says at which
+    /// points the branch is selected.
+    OutsideBranch,
     /// Inside `defined`. A part without a value makes the `defined` false.
     Defined,
 }
@@ -96,13 +101,19 @@ impl Place {
     fn operand(self) -> Self {
         match self {
             Place::Outside => Place::Operand,
+            Place::OutsideBranch => Place::Branch,
             place => place,
         }
     }
 
     /// Whether a part without a value is written as [`no_value`] instead of failing.
     fn allows_no_value(self) -> bool {
-        matches!(self, Place::Branch | Place::Defined)
+        matches!(self, Place::Branch | Place::OutsideBranch | Place::Defined)
+    }
+
+    /// Whether the condition of the result holds the domain of the part.
+    fn is_outside(self) -> bool {
+        matches!(self, Place::Outside | Place::OutsideBranch)
     }
 }
 
@@ -1188,7 +1199,7 @@ fn piecewise_after_cond<'a>(
         let [outer, ..] = frames else {
             return Err(domain::internal("empty binding stack in substitution"));
         };
-        if exact || place != Place::Outside {
+        if exact || !place.is_outside() {
             // No condition of the result says where this one has no truth value.
             let scope = &active_frame(frames)?.scope;
             cond_res.term = refine::simplify_condition_exactly(&cond_res.term, scope, context)?;
@@ -1214,6 +1225,11 @@ fn piecewise_after_cond<'a>(
         None => {
             let branch = match (mode, place) {
                 (SubstMode::Function { .. }, Place::Operand) => Place::Branch,
+                (SubstMode::Function { .. }, Place::Outside)
+                    if holds_kept_condition(&cond_res.term, context)? =>
+                {
+                    Place::OutsideBranch
+                }
                 _ => place,
             };
             work.push(SubstStep::PiecewiseBoth { place });
@@ -1230,6 +1246,24 @@ fn piecewise_after_cond<'a>(
     Ok(())
 }
 
+/// Whether `cond` holds a `piecewise` inside a `defined`, a `substitute` or a
+/// `derivative`. A condition that has no truth value at some point is kept there, so
+/// `cond` can be undecided for this reason alone.
+fn holds_kept_condition(cond: &Term, context: &mut Context) -> Result<bool> {
+    let mut nodes = vec![(cond, false)];
+    while let Some((node, inside)) = nodes.pop() {
+        context.charge(SUBS_CHARGE)?;
+        if inside && node.as_call() == Some("piecewise") {
+            return Ok(true);
+        }
+        let inside = inside
+            || matches!(node.as_call(), Some("substitute" | "derivative"))
+            || matches!(node.as_condition(), Some((CondShape::Defined, _)));
+        nodes.extend(node.children().iter().map(|child| (child, inside)));
+    }
+    Ok(false)
+}
+
 fn finish_piecewise_both(
     place: Place,
     mode: SubstMode,
@@ -1239,24 +1273,22 @@ fn finish_piecewise_both(
     let mut else_res = pop_one(results)?;
     let mut then_res = pop_one(results)?;
     let cond_res = pop_one(results)?;
-    if place != Place::Outside {
-        let [cond, then, other] = [&cond_res, &then_res, &else_res].map(can_have_value);
-        if place.allows_no_value() && !(cond && (then || other)) {
-            results.push(no_value(context)?);
-            return Ok(());
-        }
-        if !then && !other {
-            return Err(Error::new(
-                FaultKind::OutsideDomain,
-                None,
-                "no branch of a `piecewise` has a value after the substitution",
-            ));
-        }
-        // The term of such a branch can cancel, so it is not kept.
-        for branch in [&mut then_res, &mut else_res] {
-            if !can_have_value(branch) {
-                *branch = no_value(context)?;
-            }
+    let [cond, then, other] = [&cond_res, &then_res, &else_res].map(can_have_value);
+    if place.allows_no_value() && !(cond && (then || other)) {
+        results.push(no_value(context)?);
+        return Ok(());
+    }
+    if !then && !other {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            None,
+            "no branch of a `piecewise` has a value after the substitution",
+        ));
+    }
+    // The term of such a branch can cancel, so it is not kept.
+    for branch in [&mut then_res, &mut else_res] {
+        if !can_have_value(branch) {
+            *branch = no_value(context)?;
         }
     }
     let condition = if place == Place::Defined || matches!(mode, SubstMode::TermOnly) {
@@ -1271,7 +1303,7 @@ fn finish_piecewise_both(
         )?
     };
     let term = if matches!(mode, SubstMode::Function { .. })
-        && place == Place::Outside
+        && place.is_outside()
         && then_res.term.equals(&else_res.term, context)?
     {
         then_res.term

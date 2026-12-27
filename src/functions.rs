@@ -510,6 +510,8 @@ impl FunctionValue {
     /// the first operand of a formal `substitute` or `derivative`, one branch of
     /// an undecided `piecewise` may be without a value, and the facts about the
     /// symbols that the call binds, or differentiates by, decide no condition.
+    /// Such a branch is also allowed where the condition of the `piecewise` holds
+    /// another one inside `defined` or a formal call.
     ///
     /// `self` is immutable; any error or cancellation leaves `self` and
     /// `context.retained()` unchanged.
