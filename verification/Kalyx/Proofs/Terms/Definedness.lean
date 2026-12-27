@@ -22,10 +22,8 @@ how `piecewise` and `substitute` read their arguments.
 
 namespace Kalyx.Proofs.Terms
 
-open Kalyx.Spec.Terms hiding canonicalPower canonicalProduct canonicalSum Term.nodeOk Term.shapeOk
-  Term.Canonical Term.denote Term.holds Term.denoteList Term.meanings Term.denotePairs
-open Kalyx.Spec.Terms.OpenPoles
-open Kalyx.Statements.Terms.OpenPoles
+open Kalyx.Spec.Terms
+open Kalyx.Statements.Terms
 
 variable {o : Orders} {me : ℕ} {R : RegistryRules} {I : Interp} {ρ : Assignment}
 
@@ -38,7 +36,7 @@ public theorem denoteList_none {ts : List Term} :
   | nil => simp [Term.denoteList]
   | cons t ts ih => cases ht : Term.denote I ρ t <;> simp [Term.denoteList, ht, ih]
 /-- Monomials have no value exactly where one of their cores has none. -/
-public theorem denotePairs_none {ms : List (ℚ × Term)} :
+private theorem denotePairs_none {ms : List (ℚ × Term)} :
     Term.denotePairs I ρ ms = none ↔ ∃ m ∈ ms, Term.denote I ρ m.2 = none := by
   induction ms with
   | nil => simp [Term.denotePairs]
@@ -194,8 +192,9 @@ public theorem valued_call {h : Head} {args : List Term} (hp : h ≠ Head.piecew
     fun h => ⟨rfl, fun _ a ha => (h a ha).1, fun s ⟨a, ha, hs⟩ => (h a ha).2 s hs⟩⟩
 
 /-- A term that is no condition and has no value at an assignment where the `piecewise` without a
-negative power that it reads are defined has an open pole without a value there. Its conditions
-stand in their places, its constants are valid, and no valid constant has the value 0. -/
+negative power that it reads are defined has an open pole without a value there. This needs
+conditions only in their places (`Valued`), valid constants, and an interpretation in which no
+valid constant has the value 0. -/
 public theorem exists_pole_none (hI : I.ConstantsNonzero) {t : Term} (hv : Valued t)
     (hc : t.ConstantsValid) (hp : PlainDefinedAt I ρ t) (hn : Term.denote I ρ t = none) :
     ∃ w ∈ Term.poles t, Term.denote I ρ w = none := by

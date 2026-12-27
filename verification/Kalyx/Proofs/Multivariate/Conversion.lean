@@ -34,8 +34,9 @@ namespace Kalyx.Proofs.Multivariate.Conversion
 open Kalyx.Spec.Fields Kalyx.Spec.Multivariate Kalyx.Statements.Multivariate MvPolynomial
 open Kalyx.Spec.Terms (Term Interp Orders RegistryRules Result mkSymbol mkSum mkProduct mkPower
   zpowMeaning)
-open Kalyx.Statements.Terms (NoPiecewise)
-open Kalyx.Proofs.Terms (NodesFrom mem_nodes_self mem_negBasesList canonical_number)
+open Kalyx.Statements.Terms (PlainDefinedList)
+open Kalyx.Proofs.Terms (NodesFrom mem_nodes_self mem_negBasesList canonical_number
+  plainDefinedList_iff plainDefinedAt_of_noPiecewise)
 open Kalyx.Proofs.Multivariate.Expansion
 
 /-! ## The rules that keep every call -/
@@ -78,9 +79,10 @@ section Constructors
 
 variable {o : Orders} {me : ℕ} {I : Interp} {n : ℕ} (r : MultivariateRing Rationals n)
 
-/-- Built terms hold no call of `piecewise`. -/
-private theorem noPiecewise {ts : List Term} (h : ∀ t ∈ ts, Built r o me t) : NoPiecewise ts := by
-  intro t ht args hc
+/-- Built terms hold no call of `piecewise`, so none that they read is undefined. -/
+private theorem plainDefined {ts : List Term} (h : ∀ t ∈ ts, Built r o me t) (ρ : String → ℂ) :
+    PlainDefinedList I ρ ts := by
+  refine plainDefinedList_iff.2 fun t ht => plainDefinedAt_of_noPiecewise fun args hc => ?_
   rcases (h t ht).2.1 _ hc with hr | ⟨s, hs, hx⟩
   · simp [Term.rank] at hr
   · obtain ⟨name, -, rfl⟩ := List.mem_map.1 hs
@@ -120,7 +122,7 @@ private theorem product_built (ho : o.Total) (hI : I.Lawful) {ts : List Term} {u
     (empty_closed _ _) (empty_keeps _) hI).2.1 ts u (fun t ht => (hts t ht).1) h
   obtain ⟨hN, hF⟩ := Kalyx.Proofs.Terms.Bases.mkProduct_bases h
   rw [h] at hc
-  refine ⟨⟨hc, hF.trans' fun t ht => (hts t ht).2.1, fun b hb => ?_⟩, hm.1 (noPiecewise r hts)⟩
+  refine ⟨⟨hc, hF.trans' fun t ht => (hts t ht).2.1, fun b hb => ?_⟩, fun ρ => hm.2 ρ (plainDefined r hts ρ)⟩
   obtain ⟨t, ht, hb⟩ := mem_negBasesList.1 ((hN b).1 hb)
   exact (hts t ht).2.2 b hb
 
@@ -134,7 +136,7 @@ private theorem sum_built (ho : o.Total) (hI : I.Lawful) {ts : List Term} {u : T
     (empty_closed _ _) (empty_keeps _) hI).1 ts u (fun t ht => (hts t ht).1) h
   obtain ⟨hN, hF⟩ := Kalyx.Proofs.Terms.Bases.mkSum_bases h
   rw [h] at hc
-  refine ⟨⟨hc, hF.trans' fun t ht => (hts t ht).2.1, fun b hb => ?_⟩, hm.1 (noPiecewise r hts)⟩
+  refine ⟨⟨hc, hF.trans' fun t ht => (hts t ht).2.1, fun b hb => ?_⟩, fun ρ => hm.2 ρ (plainDefined r hts ρ)⟩
   obtain ⟨t, ht, hb⟩ := mem_negBasesList.1 ((hN b).1 hb)
   exact (hts t ht).2.2 b hb
 
@@ -146,12 +148,11 @@ private theorem power_built (ho : o.Total) (hI : I.Lawful) {b u : Term} {k : ℤ
     (empty_closed _ _)).2.2.1 b k hb.1
   have hm := (Kalyx.Proofs.Terms.constructorsKeepMeanings o me RegistryRules.empty I ho
     (empty_closed _ _) (empty_keeps _) hI).2.2.1 b k u hb.1 h
-  obtain ⟨hN, hF⟩ := Kalyx.Proofs.Terms.Bases.mkPower_bases hb.1 h
+  obtain ⟨hN, hF⟩ := Kalyx.Proofs.Terms.Bases.mkPower_bases hb.1 hk h
   rw [h] at hc
   have hbs : ∀ t ∈ [b], Built r o me t := by simpa using hb
-  refine ⟨⟨hc, hF.trans' fun t ht => (hbs t ht).2.1, fun x hx => ?_⟩, hm.1 (noPiecewise r hbs)⟩
-  rcases (hN x).1 hx with hx | ⟨hk', -⟩
-  exacts [hb.2.2 x hx, absurd hk' (not_lt.2 hk)]
+  exact ⟨⟨hc, hF.trans' fun t ht => (hbs t ht).2.1, fun x hx => hb.2.2 x ((hN x).1 hx)⟩,
+    fun ρ => hm.2 ρ (plainDefined r hbs ρ)⟩
 
 end Constructors
 

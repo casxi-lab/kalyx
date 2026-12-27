@@ -212,26 +212,6 @@ public theorem mem_negBases {t b : Term} :
     exact ⟨fun ⟨m, hm, hb⟩ => let ⟨k, hk, hc, hn⟩ := (ih m hm).1 hb; ⟨k, hk, hc, m, hm, hn⟩,
       fun ⟨k, hk, hc, m, hm, hn⟩ => ⟨m, hm, (ih m hm).2 ⟨k, hk, hc, hn⟩⟩⟩
 
-/-- A base of `N` is not a constant. -/
-public theorem negBases_isConstant {t b : Term} (h : b ∈ t.negBases) : b.isConstant = false :=
-  let ⟨_, _, hc, _⟩ := mem_negBases.1 h; hc
-/-- A base of `N` is a node. -/
-public theorem negBases_mem_nodes {t b : Term} (h : b ∈ t.negBases) : b ∈ t.nodes :=
-  let ⟨_, _, _, hn⟩ := mem_negBases.1 h
-  nodes_trans hn (by rw [Term.nodes]; exact .tail _ (mem_nodes_self b))
-/-- A base of `N` is smaller than the term. -/
-public theorem negBases_size {t b : Term} (h : b ∈ t.negBases) : b.size < t.size := by
-  obtain ⟨k, -, -, hn⟩ := mem_negBases.1 h
-  have := size_le hn; simp only [Term.size] at this; omega
-/-- `N` is transitive. -/
-public theorem negBases_trans {t b c : Term} (hb : b ∈ t.negBases) (hc : c ∈ b.negBases) :
-    c ∈ t.negBases :=
-  let ⟨k, hk, hk', hn⟩ := mem_negBases.1 hc
-  mem_negBases.2 ⟨k, hk, hk', nodes_trans (negBases_mem_nodes hb) hn⟩
-/-- `N` of a power with an exponent of at least 0 is that of its base. -/
-public theorem negBases_power_pos {b : Term} {k : ℤ} (hk : 0 ≤ k) :
-    (Term.power b k).negBases = b.negBases := by simp [Term.negBases, not_lt.2 hk]
-
 /-! ## The merge condition of powers -/
 
 /-- The merge condition holds exactly for a nonnegative inner or a positive outer exponent. -/
@@ -248,15 +228,17 @@ public theorem mergeCondition_false {j k : ℤ} : mergeCondition j k = false ↔
 
 /-! ## Calls and roots -/
 
-/-- A root has a degree of at least 2, its radicand first and numbers as its other arguments. -/
+/-- A root has a degree of at least 2 and is a call of a registered function, its radicand first
+and numbers as its other arguments. -/
 public theorem rootOf_some {b u : Term} {n : ℕ} (h : rootOf b = some (u, n)) :
-    2 ≤ n ∧ ∃ hd rest, b = .call hd (u :: rest) ∧ ∀ a ∈ rest, ∃ q, a = .number q := by
+    2 ≤ n ∧ ∃ hd rest, b = .call hd (u :: rest) ∧ hd.callClass = .registered ∧
+      ∀ a ∈ rest, ∃ q, a = .number q := by
   unfold rootOf at h
   split at h <;> (try split at h) <;> simp only [Option.some.injEq, Prod.mk.injEq,
     reduceCtorEq] at h <;> obtain ⟨rfl, rfl⟩ := h
-  · exact ⟨le_rfl, _, _, rfl, by simp⟩
+  · rename_i hq; exact ⟨le_rfl, _, _, rfl, by rw [hq], by simp⟩
   · rename_i q hq
-    refine ⟨?_, _, _, rfl, by simp⟩
+    refine ⟨?_, _, _, rfl, by rw [hq.1], by simp⟩
     have : (1 : ℤ) < q.num := by
       rw [← Rat.coe_int_num_of_den_eq_one hq.2.1] at hq; exact_mod_cast hq.2.2
     omega
@@ -355,7 +337,7 @@ public theorem mergeAdjacent_sum {M : Type} [AddCommMonoid M] (join : α → α 
     · rw [hm] at ih; simp only [List.map_cons, List.sum_cons] at ih ⊢
       rw [hj x y z hz, add_assoc, ih]
 
-/-! ## Sorted lists of terms and maximal bases -/
+/-! ## Sorted lists of terms -/
 
 /-- A sorted list of terms has the terms of the list, in any order of terms. -/
 public theorem mem_sortedTerms' {o : Orders} {ts : List Term} {t : Term} :
@@ -366,47 +348,6 @@ public theorem mem_sortedTerms' {o : Orders} {ts : List Term} {t : Term} :
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨a, ha, rfl⟩ := mergeAdjacent_from _ id hj _ t h; exact ha
   · obtain ⟨z, hz, rfl⟩ := mergeAdjacent_cover _ id hj _ t h; exact hz
-
-/-- The maximal elements, in any order of terms: the bases negative inside none of them. -/
-public theorem mem_maxBases' {o : Orders} {bs : List Term} {b : Term} :
-    b ∈ maxBases o bs ↔ b ∈ bs ∧ ∀ c ∈ bs, b ∉ c.negBases := by
-  simp [maxBases, mem_sortedTerms']
-
-/-- The maximal elements depend only on the elements of the list of bases. -/
-public theorem maxBases_congr {o : Orders} (hc : TotalCmp (Term.cmp o)) {bs bs' : List Term}
-    (h : ∀ t, t ∈ bs ↔ t ∈ bs') : maxBases o bs = maxBases o bs' :=
-  eq_of_strictlyIncreasing hc (maxBases_strictlyIncreasing hc bs)
-    (maxBases_strictlyIncreasing hc bs') fun t => by simp only [mem_maxBases', h]
-
-/-- A maximal element is an element. -/
-public theorem maxBases_subset {o : Orders} {bs : List Term} {b : Term}
-    (h : b ∈ maxBases o bs) : b ∈ bs := (mem_maxBases'.1 h).1
-
-/-- Every base of a list is maximal or in `N` of a maximal one. -/
-public theorem maxBases_cover (o : Orders) (bs : List Term) {x : Term} (hx : x ∈ bs) :
-    x ∈ maxBases o bs ∨ ∃ m ∈ maxBases o bs, x ∈ m.negBases := by
-  induction hn : (bs.map Term.size).sum - x.size using Nat.strong_induction_on generalizing x with
-  | _ n ih =>
-    by_cases hmax : ∀ c ∈ bs, x ∉ c.negBases
-    · exact .inl (mem_maxBases'.2 ⟨hx, hmax⟩)
-    push Not at hmax
-    obtain ⟨c, hc, hxc⟩ := hmax
-    have := negBases_size hxc; have := List.le_sum_of_mem (List.mem_map_of_mem (f := Term.size) hc)
-    rcases ih _ (by omega) hc rfl with h | ⟨m, hm, hcm⟩
-    exacts [.inr ⟨c, h, hxc⟩, .inr ⟨m, hm, negBases_trans hcm hxc⟩]
-
-/-- The maximal elements are empty only for no bases. -/
-public theorem maxBases_eq_nil {o : Orders} {bs : List Term} : maxBases o bs = [] ↔ bs = [] := by
-  refine ⟨fun h => List.eq_nil_iff_forall_not_mem.2 fun x hx => ?_, fun h => by subst h; rfl⟩
-  rcases maxBases_cover o bs hx with h' | ⟨m, h', -⟩ <;> simp [h] at h'
-
-/-- `N` of the reciprocals of bases that are not constants: the bases and their `N`. -/
-public theorem mem_negBases_reciprocals {bs : List Term} (hbs : ∀ b ∈ bs, b.isConstant = false)
-    {x : Term} :
-    x ∈ Term.negBasesList (bs.map Term.reciprocal) ↔ ∃ b ∈ bs, x = b ∨ x ∈ b.negBases := by
-  simp only [mem_negBasesList, List.mem_map, exists_exists_and_eq_and]
-  refine exists_congr fun b => and_congr_right fun hb => ?_
-  simp [Term.reciprocal, Term.negBases, hbs b hb]
 
 /-- The elements of `uncovered`. -/
 public theorem mem_uncovered {b : Term} {bs cs : List Term} :
@@ -442,12 +383,6 @@ public theorem sumContent_scale {a : ℚ} (ha : a ≠ 0) (c : ℚ) : ∀ ms : Li
   | (b, t) :: ms => by
     simp only [List.map_cons, sumContent, mul_eq_zero, ha, false_or, sumContent_scale ha c ms]
     split_ifs <;> rfl
-
-/-- Scaled monomials hold the same bases in `N`. -/
-public theorem negBasesPairs_map (a : ℚ) : ∀ ms : List (ℚ × Term),
-    Term.negBasesPairs (ms.map fun m => (a * m.1, m.2)) = Term.negBasesPairs ms
-  | [] => rfl
-  | (_, t) :: ms => by simp only [List.map_cons, Term.negBasesPairs, negBasesPairs_map a ms]
 
 /-! ## Nodes that come from the operands -/
 

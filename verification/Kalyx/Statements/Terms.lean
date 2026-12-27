@@ -1,10 +1,10 @@
 module
 
 public import Kalyx.Spec.Terms.Condition
-public import Kalyx.Spec.Terms.Canonical
+public import Kalyx.Spec.Terms.CanonicalForm
 public import Kalyx.Spec.Terms.Display
 public import Kalyx.Spec.Terms.Eval
-public import Kalyx.Spec.Terms.Semantics
+public import Kalyx.Spec.Terms.Meaning
 
 /-!
 # Statements about the term core
@@ -16,21 +16,18 @@ numbered requirements of the terms contract
 (`docs/components/terms/contract.md`), whose table of requirements and
 statements names, for each requirement, the statements that state it.
 
-The first nine are the properties of the canonical forms: sums and products
-do not depend on the order or the grouping of their operands; the
-constructors return canonical terms, which rebuild into themselves; the order
-of terms is total; merging adds coefficients and exponents; the constructors
-keep the bases of negative powers, and the meaning of their inputs; the
-faults of strict evaluation; when a comparison under `maxIntegerBits` may
-report `ResourceLimit`; and calls are atoms. A property holds for every total
-choice of the orders that are parameters (`Orders.Total`), for rules of calls
-that return canonical terms and keep the bases of negative powers
-(`RegistryRules.Closed`), and for every limit `maxExponent`, on operands that
-are canonical under them (`Term.Canonical`); `ConstructorsKeepMeanings` also
-assumes meaning-preserving call rules (`RegistryRules.Keeps`) and a lawful
-interpretation (`Interp.Lawful`). Free-symbol scoping, closed-vs-open `eval`
-behavior, and fixed logical bytes for named constants and calls are stated by
-`FreeSymbolsRespectBindings`, `EvalRespectsFreeScope` and
+The first five are properties of the canonical forms: sums and products do not
+depend on the order or the grouping of their operands; the order of terms is
+total; the faults of strict evaluation; when a comparison under
+`maxIntegerBits` may report `ResourceLimit`; and calls are atoms. The four
+other properties of the canonical forms, those of the results of the
+constructors, are in `Statements/Terms/Constructors.lean`. A property holds for
+every total choice of the orders that are parameters (`Orders.Total`), for
+rules of calls that return canonical terms and keep the bases of negative
+powers (`RegistryRules.Closed`), and for every limit `maxExponent`, on operands
+that are canonical under them (`Term.Canonical`). Free-symbol scoping,
+closed-vs-open `eval` behavior, and fixed logical bytes for named constants and
+calls are stated by `FreeSymbolsRespectBindings`, `EvalRespectsFreeScope` and
 `LogicalBytesOfConstantsAndCalls`.
 
 The others are a positive and a negative example of each requirement. The
@@ -71,32 +68,6 @@ def iPower (k : ℤ) : Term :=
   else if k % 4 = 1 then Term.imaginaryUnit
   else if k % 4 = 2 then .number (-1)
   else .product (-1) [Term.imaginaryUnit]
-
-/-- No term of `ts` holds a call of `piecewise`, of any number of
-arguments. -/
-def NoPiecewise (ts : List Term) : Prop := ∀ t ∈ ts, ∀ args, Term.call Head.piecewise args ∉ t.nodes
-
-/-- At the assignment `ρ`, every node that is a value of every call of
-`piecewise` in the terms `ts`, of any number of arguments, the call itself
-included, is defined. -/
-def PiecewiseDefinedAt (I : Interp) (ρ : Assignment) (ts : List Term) : Prop :=
-  ∀ t ∈ ts, ∀ args s, Term.call Head.piecewise args ∈ t.nodes →
-    s ∈ (Term.call Head.piecewise args).nodes → s.isCondition = false → s.denote I ρ ≠ none
-
-/-- The meaning of the result `u` of a construction against the strict meaning
-`f` of its input, whose operands are `ts`: when no operand holds `piecewise`,
-the two are equal at every assignment; wherever both are defined, they have
-the same value; and at an assignment where every value inside the calls of
-`piecewise` of the operands is defined (`PiecewiseDefinedAt`), `u` is defined
-only where `f` is. Elsewhere `u` can be defined where `f` is not: the
-witnesses of the term core keep neither a point where a `piecewise` is
-undefined, by its condition or by its number of arguments, nor a point where
-a base is 0 that a witness keeps only through a `piecewise` holding it in a
-branch. -/
-def MeaningKept (I : Interp) (ts : List Term) (u : Term) (f : Assignment → Option ℂ) : Prop :=
-  (NoPiecewise ts → ∀ ρ, u.denote I ρ = f ρ) ∧
-    (∀ ρ v w, u.denote I ρ = some v → f ρ = some w → v = w) ∧
-    ∀ ρ, PiecewiseDefinedAt I ρ ts → ∀ v, u.denote I ρ = some v → f ρ = some v
 
 /-- Every call of the term `u` is a call of one of the terms `ts`, with the
 same head and the same arguments. -/
@@ -140,39 +111,6 @@ def SumsAndProductsIgnoreOrderAndGrouping : Prop :=
     ∀ ts u me, mkProduct o maxExponent ts = .value u → maxExponent ≤ me →
       mkProduct o me ts = .value u
 
-/-- The constructors return canonical terms, and a canonical term rebuilds
-into itself (TRM-R02, TRM-R05, TRM-R06, TRM-R13 to TRM-R15). On canonical
-operands, every constructor of the term core, the sum, the product, the
-power, the negation, the difference, the quotient, the condition and the
-symbol, returns a canonical term or fails with a fault other than `Internal`
-or with `ResourceLimit`; the call constructor returns a canonical term or
-fails, and fails with `Internal` only where the rules do. Under a positive
-limit, a canonical term whose exponents the limit admits is rebuilt from its
-parts through the constructors into itself (`Term.rebuild`). The limit 0 is
-left out: rebuilding a product, or a monomial of a sum, checks the exponents
-of its factors against the limit, the exponent 1 of a factor that is not a
-power included, which `Term.exponentsWithin` does not read; so under the
-limit 0 a term such as `8 * x` or `x + y` fails with `ResourceLimit`. -/
-def CanonicalFormsAreClosedAndIdempotent : Prop :=
-  ∀ (o : Orders) (maxExponent : ℕ) (R : RegistryRules), o.Total →
-    R.Closed (fun me => Term.Canonical o me R) Term.negBases →
-    let canonical := Term.Canonical o maxExponent R
-    let built := CanonicalResult canonical
-    (∀ ts, (∀ t ∈ ts, canonical t) → built (mkSum o ts)) ∧
-    (∀ ts, (∀ t ∈ ts, canonical t) → built (mkProduct o maxExponent ts)) ∧
-    (∀ b k, canonical b → built (mkPower o maxExponent b k)) ∧
-    (∀ t, canonical t → built (mkNegate o maxExponent t)) ∧
-    (∀ a b, canonical a → canonical b → built (mkSubtract o maxExponent a b)) ∧
-    (∀ a b, canonical a → canonical b → built (mkDivide o maxExponent a b)) ∧
-    (∀ s ops, (∀ t ∈ ops, canonical t) → built (mkCondition s ops)) ∧
-    (∀ name, built (mkSymbol name)) ∧
-    (∀ h args, (∀ a ∈ args, canonical a) →
-      (∀ u, mkCall maxExponent R h args = .value u → canonical u) ∧
-      (mkCall maxExponent R h args = .fault .internal →
-        R.apply maxExponent h args = .fault .internal)) ∧
-    ∀ t, canonical t → 0 < maxExponent → t.exponentsWithin maxExponent = true →
-      t.rebuild o maxExponent R = .value t
-
 /-- The order of terms is total (TRM-R01, TRM-R03, TRM-R13 to TRM-R15): for
 every total choice of the order parameters, `Term.cmp` and the order of the
 keys of factors are total orders, oriented, transitive, and `eq` exactly for
@@ -183,152 +121,6 @@ def TermOrderIsTotal : Prop :=
   ∀ o : Orders, o.Total →
     TotalCmp (Term.cmp o) ∧ TotalCmp (Key.cmp o) ∧
       ∀ s t, s.rank < t.rank → Term.cmp o s t = .lt
-
-/-- Merging adds coefficients and exponents (TRM-R04, TRM-R05, TRM-R13). On
-canonical operands:
-
-* the sum keeps the constant of its operands and, for every core, their
-  total coefficient, the parts read from the result as `sumParts` reads an
-  operand; its monomials with the coefficient 0 are at most the witness
-  monomial over the maximal elements of the bases that the cores of total 0
-  hold with a negative exponent and the other cores do not;
-* the product of operands whose merged root items have exponent below their
-  degree, with a coefficient other than 0, keeps the coefficient and, for
-  every key other than that of `i`, the total exponent of its operands; a
-  constant has one key for both signs; and the total exponent `e` of `i`
-  returns to `i ^ (e mod 4)`: the sign `-1` in the coefficient when `e mod 4`
-  is 2 or 3, and `i` with the exponent 1 when `e` is odd;
-* the product with the coefficient 0 is the zero witness of the maximal
-  elements of the bases of its operands;
-* a one `(b^-1)^0` whose base the other operands hold with a negative
-  exponent does not change the product;
-* `i ^ k` is `i` to the power `k` modulo 4, the sign in the coefficient;
-* for a root `s` of radicand `u` and literal degree `n` and `k >= n`,
-  `s^k = u ^ (k / n) * s ^ (k % n)` when both sides succeed;
-* for a root `s` of radicand `u` and literal degree `n` and positive
-  exponents `j`, `k` with `j + k >= n`, a product holding factors `s^j` and
-  `s^k` equals the product replacing them by `u ^ ((j + k) / n)` and
-  `s ^ ((j + k) % n)` when both sides succeed. -/
-def MergingAddsCoefficientsAndExponents : Prop :=
-  ∀ (o : Orders) (maxExponent : ℕ) (R : RegistryRules), o.Total →
-    R.Closed (fun me => Term.Canonical o me R) Term.negBases →
-    let canonical := Term.Canonical o maxExponent R
-    (∀ ts u, (∀ t ∈ ts, canonical t) → mkSum o ts = .value u →
-      let ms := (sumParts ts).2
-      let cancelled := ms.filter fun m => coefficientOf m.2 ms = 0
-      let kept := ms.filter fun m => coefficientOf m.2 ms ≠ 0
-      let bs := maxBases o (uncovered (Term.negBasesPairs cancelled) (Term.negBasesPairs kept))
-      (sumParts [u]).1 = (sumParts ts).1 ∧
-        (∀ t, coefficientOf t (sumParts [u]).2 = coefficientOf t ms) ∧
-        (sumParts [u]).2.filter (fun m => m.1 = 0) =
-          if bs = [] then [] else [(0, witnessCore bs)]) ∧
-    (∀ ts u p q, (∀ t ∈ ts, canonical t) → productParts maxExponent ts = .value p →
-      (forall K r n, rootOf K.base = some (r, n) -> exponentOf K p.items < (n : Int)) ->
-      Not (p.coefficient = 0) ->
-      mkProduct o maxExponent ts = .value u → productParts maxExponent [u] = .value q →
-      let e := exponentOf (Key.of Term.imaginaryUnit 1) p.items
-      q.coefficient = p.coefficient * (if e % 4 = 2 ∨ e % 4 = 3 then -1 else 1) ∧
-        exponentOf (Key.of Term.imaginaryUnit 1) q.items = (if e % 2 = 1 then 1 else 0) ∧
-        ∀ K, K.base ≠ Term.imaginaryUnit → exponentOf K q.items = exponentOf K p.items) ∧
-    (∀ ts u, (∀ t ∈ ts, canonical t) → mkProduct o maxExponent (.number 0 :: ts) = .value u →
-      u = zeroWitness (maxBases o (Term.negBasesList ts))) ∧
-    (∀ b ts, (∀ t ∈ ts, canonical t) → b ∈ Term.negBasesList ts →
-      mkProduct o maxExponent (b.oneOf :: ts) = mkProduct o maxExponent ts) ∧
-    (∀ k, k.natAbs ≤ exponentBound maxExponent →
-      mkPower o maxExponent Term.imaginaryUnit k = .value (iPower k)) ∧
-    (forall s u n k v w, canonical s -> rootOf s = some (u, n) -> (n : Int) <= k ->
-      mkPower o maxExponent s k = .value v ->
-      (do
-        let a <- mkPower o maxExponent u (k / n)
-        let b <- mkPower o maxExponent s (k % n)
-        mkProduct o maxExponent [a, b] : Result Term) = .value w ->
-      v = w) /\
-    (forall ts s u n j k a b v w,
-      (forall t, List.Mem t ts -> canonical t) -> canonical s -> rootOf s = some (u, n) ->
-      0 < j -> 0 < k -> (n : Int) <= j + k ->
-      mkPower o maxExponent s j = .value a ->
-      mkPower o maxExponent s k = .value b ->
-      mkProduct o maxExponent (a :: b :: ts) = .value v ->
-      (do
-        let p <- mkPower o maxExponent u ((j + k) / n)
-        let r <- mkPower o maxExponent s ((j + k) % n)
-        mkProduct o maxExponent (p :: r :: ts) : Result Term) = .value w ->
-      v = w)
-
-/-- The constructors keep the bases of negative powers (TRM-R05, TRM-R06,
-TRM-R13, TRM-R14), the structural form of the negative-exponent invariant.
-On canonical operands, `N` of every operand is contained in `N` of the
-result of the sum, the product, the power, the negation, the difference, the
-quotient and the call, except the rule of `piecewise` on a truth value,
-which selects a branch; the bases that a negative power introduces, of the
-base of a power with a negative exponent and of the divisor of a quotient
-(`Term.introducedBases`), are in `N` of the result; `hasNegativePower` holds
-exactly when `N` is not empty; and the witnesses name the maximal elements of
-the bases they keep: `t - t` is the zero witness of the maximal elements of
-`N(t)`, and `t ^ 0` for a value `t` that is not a number is 1 or the ones of
-the maximal elements of `N(t)` (`powerZero`). -/
-def ConstructorsKeepNegativeBases : Prop :=
-  ∀ (o : Orders) (maxExponent : ℕ) (R : RegistryRules), o.Total →
-    R.Closed (fun me => Term.Canonical o me R) Term.negBases →
-    let canonical := Term.Canonical o maxExponent R
-    (∀ ts u, (∀ t ∈ ts, canonical t) → mkSum o ts = .value u → BasesKept ts u) ∧
-    (∀ ts u, (∀ t ∈ ts, canonical t) → mkProduct o maxExponent ts = .value u →
-      BasesKept ts u) ∧
-    (∀ b k u, canonical b → mkPower o maxExponent b k = .value u → BasesKept [b] u) ∧
-    (∀ t u, canonical t → mkNegate o maxExponent t = .value u → BasesKept [t] u) ∧
-    (∀ a b u, canonical a → canonical b → mkSubtract o maxExponent a b = .value u →
-      BasesKept [a, b] u) ∧
-    (∀ a b u, canonical a → canonical b → mkDivide o maxExponent a b = .value u →
-      BasesKept [a, b] u) ∧
-    (∀ h args u, (∀ a ∈ args, canonical a) → (h = Head.piecewise → piecewiseBranch args = none) →
-      mkCall maxExponent R h args = .value u → BasesKept args u) ∧
-    (∀ b k u, canonical b → k < 0 → mkPower o maxExponent b k = .value u →
-      ∀ c ∈ b.introducedBases, c ∈ u.negBases) ∧
-    (∀ a b u, canonical a → canonical b → mkDivide o maxExponent a b = .value u →
-      ∀ c ∈ b.introducedBases, c ∈ u.negBases) ∧
-    (∀ t : Term, t.hasNegativePower = true ↔ t.negBases ≠ []) ∧
-    (∀ t u, canonical t → mkSubtract o maxExponent t t = .value u →
-      u = zeroWitness (maxBases o t.negBases)) ∧
-    ∀ t : Term, t.isCondition = false → (∀ q, t ≠ .number q) →
-      mkPower o maxExponent t 0 = .value (powerZero o t)
-
-/-- The constructors keep the meaning of their inputs (TRM-R04 to TRM-R06,
-TRM-R13 to TRM-R15), the semantic form of the negative-exponent invariant.
-The meaning of a term is a partial function from assignments to the complex
-numbers (`Term.denote`). Under an interpretation whose laws hold
-(`Interp.Lawful`: the truth values, the identities of roots, nonzero values of
-valid constants), for rules of calls that keep the meaning of a call
-(`RegistryRules.Keeps`), on canonical operands, the result of the sum, the
-product, the power, the negation, the difference and the quotient has the
-strict meaning of its input at every assignment when no operand holds
-`piecewise`; it has the value of its input wherever both are defined; and at
-an assignment where every value inside the calls of `piecewise` of the
-operands is defined (`PiecewiseDefinedAt`), it is defined only where its
-input is, so it gives no value there where its input is undefined
-(`MeaningKept`). A call constructed by the call constructor has the meaning
-of the call at every assignment. -/
-def ConstructorsKeepMeanings : Prop :=
-  ∀ (o : Orders) (maxExponent : ℕ) (R : RegistryRules) (I : Interp), o.Total →
-    R.Closed (fun me => Term.Canonical o me R) Term.negBases →
-    R.Keeps (fun t ρ => t.denote I ρ) → I.Lawful →
-    let canonical := Term.Canonical o maxExponent R
-    (∀ ts u, (∀ t ∈ ts, canonical t) → mkSum o ts = .value u →
-      MeaningKept I ts u fun ρ => (Term.denoteList I ρ ts).map List.sum) ∧
-    (∀ ts u, (∀ t ∈ ts, canonical t) → mkProduct o maxExponent ts = .value u →
-      MeaningKept I ts u fun ρ => (Term.denoteList I ρ ts).map List.prod) ∧
-    (∀ b k u, canonical b → mkPower o maxExponent b k = .value u →
-      MeaningKept I [b] u fun ρ => (b.denote I ρ).bind fun v => zpowMeaning v k) ∧
-    (∀ t u, canonical t → mkNegate o maxExponent t = .value u →
-      MeaningKept I [t] u fun ρ => (t.denote I ρ).map fun v => -v) ∧
-    (∀ a b u, canonical a → canonical b → mkSubtract o maxExponent a b = .value u →
-      MeaningKept I [a, b] u fun ρ =>
-        (a.denote I ρ).bind fun v => (b.denote I ρ).map fun w => v - w) ∧
-    (∀ a b u, canonical a → canonical b → mkDivide o maxExponent a b = .value u →
-      MeaningKept I [a, b] u fun ρ =>
-        (a.denote I ρ).bind fun v => (b.denote I ρ).bind fun w =>
-          (zpowMeaning w (-1)).map fun r => v * r) ∧
-    ∀ h args u, (∀ a ∈ args, canonical a) → mkCall maxExponent R h args = .value u →
-      ∀ ρ, u.denote I ρ = (Term.call h args).denote I ρ
 
 /-- The faults of strict evaluation (TRM-R05 to TRM-R07), under an explicit
 `maxExponent`:

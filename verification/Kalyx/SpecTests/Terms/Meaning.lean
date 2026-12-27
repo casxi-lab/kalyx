@@ -16,10 +16,7 @@ there and not at the assignment of the call, and the hypothesis of
 
 namespace Kalyx.SpecTests.Terms.Meaning
 
-open Kalyx.Spec.Terms hiding mkSubtract Term.denote Term.holds Term.denoteList Term.meanings
-  Term.denotePairs
-open Kalyx.Spec.Terms.OpenPoles
-open Kalyx.Statements.Terms.OpenPoles
+open Kalyx.Spec.Terms Kalyx.Statements.Terms
 
 /-! ## A lawful interpretation -/
 

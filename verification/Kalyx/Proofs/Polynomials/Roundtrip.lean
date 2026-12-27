@@ -28,7 +28,7 @@ namespace Kalyx.Proofs.Polynomials.Roundtrip
 
 open Kalyx.Spec.Fields Kalyx.Spec.Polynomials Kalyx.Statements.Polynomials Polynomial
 open Kalyx.Spec.Terms (Term Orders mkSymbol mkSum mkProduct mkPower exponentBound checkExponent
-  sumParts mergeMonomials cancelMonomials assembleSum maxBases uncovered sortedTerms sortBy
+  sumParts mergeMonomials cancelMonomials assembleSum maxPoles uncovered sortedTerms sortBy
   insertBy mergeAdjacent)
 open Kalyx.Proofs.Polynomials.Canonical Kalyx.Proofs.Polynomials.Operations
 open Kalyx.Proofs.Polynomials.Expansion Kalyx.Proofs.Polynomials.Conversion
@@ -39,8 +39,8 @@ section Constructors
 
 open Kalyx.Spec.Terms
 
-private theorem maxBases_nil (o : Orders) : maxBases o [] = [] := by
-  simp [maxBases, sortedTerms, sortBy, mergeAdjacent]
+private theorem maxPoles_nil (o : Orders) : maxPoles o [] = [] := by
+  simp [maxPoles, sortedTerms, sortBy, mergeAdjacent]
 
 private theorem mkProduct_symbol (o : Orders) {me : ℕ} {q : ℚ} (s : String) (hq : q ≠ 0)
     (hme : 1 ≤ exponentBound me) :
@@ -49,8 +49,8 @@ private theorem mkProduct_symbol (o : Orders) {me : ℕ} {q : ℚ} (s : String) 
   have h1 : ¬ exponentBound me < 1 := by omega
   simp [mkProduct, productParts, factorParts, itemParts, buildProduct, settleItems, mergeItems,
     sortBy, insertBy, mergeAdjacent, reduceItem, checkExponent, h1, rootOf, Term.isCondition,
-    ProductParts.append, ProductParts.unit, itemFactor, uncovered, Term.negBasesList,
-    maxBases_nil, assembleProduct, hq, Term.imaginaryUnit, Term.depthList, Term.depth]
+    ProductParts.append, ProductParts.unit, itemFactor, uncovered, Term.polesList,
+    Term.poles, sortFactors, maxPoles_nil, assembleProduct, hq, Term.imaginaryUnit, Term.depthList, Term.depth]
 
 private theorem mkPower_symbol (o : Orders) {me k : ℕ} (s : String) (hk : 2 ≤ k)
     (hme : k ≤ exponentBound me) :
@@ -61,7 +61,7 @@ private theorem mkPower_symbol (o : Orders) {me k : ℕ} (s : String) (hk : 2 �
   simp [mkPower, checkExponent, h1, h2, h3, Term.isCondition, distributedPower, mergedPower,
     mergePowers, buildProduct, settleItems, mergeItems, sortBy, insertBy, mergeAdjacent,
     reduceItem, rootOf, ProductParts.append, ProductParts.unit, itemFactor, uncovered,
-    Term.negBasesList, Term.negBases, maxBases_nil, assembleProduct, Term.imaginaryUnit,
+    Term.polesList, Term.poles, sortFactors, maxPoles_nil, assembleProduct, Term.imaginaryUnit,
     Term.depthList, Term.depth]
 
 private theorem mkProduct_power (o : Orders) {me k : ℕ} {q : ℚ} (s : String) (hq : q ≠ 0)
@@ -74,7 +74,7 @@ private theorem mkProduct_power (o : Orders) {me k : ℕ} {q : ℚ} (s : String)
   simp [mkProduct, productParts, factorParts, itemParts, buildProduct, settleItems, mergeItems,
     sortBy, insertBy, mergeAdjacent, reduceItem, checkExponent, h1, h2, h3, rootOf,
     Term.isCondition, ProductParts.append, ProductParts.unit, itemFactor, uncovered,
-    Term.negBasesList, Term.negBases, maxBases_nil, assembleProduct, hq, Term.imaginaryUnit,
+    Term.polesList, Term.poles, sortFactors, maxPoles_nil, assembleProduct, hq, Term.imaginaryUnit,
     Term.depthList, Term.depth]
 
 end Constructors
@@ -186,8 +186,8 @@ private theorem mkSum_monos {o : Orders} (ho : o.Total) (s : String) (c : ℚ)
     List.filter_eq_self.2 fun m hm => by simpa using hcz m hm
   have h2 : (monos s l).filter (fun m => decide (m.1 = 0)) = [] :=
     List.filter_eq_nil_iff.2 fun m hm => by simpa using hcz m hm
-  simp [mkSum, hts, hparts, hm, cancelMonomials, h1, h2, Term.negBasesPairs, uncovered,
-    maxBases_nil]
+  simp [mkSum, hts, hparts, hm, cancelMonomials, h1, h2, Term.polesPairs, uncovered,
+    maxPoles_nil]
 
 /-! ## Storage costs over the rationals -/
 

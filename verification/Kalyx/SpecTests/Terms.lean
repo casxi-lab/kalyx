@@ -1,6 +1,6 @@
 module
 
-public meta import Kalyx.Spec.Terms.Power
+public meta import Kalyx.Spec.Terms.Constructors
 public meta import Kalyx.Spec.Terms.Call
 public meta import Kalyx.Spec.Terms.Eval
 public meta import Kalyx.Spec.Terms.Algebraic

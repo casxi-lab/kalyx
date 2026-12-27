@@ -4,6 +4,7 @@ public import Kalyx.Statements.Terms
 public import Kalyx.Proofs.Terms.Basics
 public import Kalyx.Proofs.Terms.Sorting
 public import Kalyx.Proofs.Terms.Order
+public import Kalyx.Proofs.Terms.Witnesses
 
 /-!
 # Sums
@@ -17,7 +18,7 @@ the coefficient 0 being at most the witness monomial. The tools that other
 proofs share: the parts of a list and of appended lists (`sumParts_cons`,
 `sumParts_append`), the total coefficient of appended monomials
 (`coefficientOf_append`), a sum that succeeds (`mkSum_eq_value`), the
-cancellation and its witness (`cancelBases`, `cancelMonomials_eq`,
+cancellation and its witness (`cancelPoles`, `cancelMonomials_eq`,
 `mem_cancelMonomials`, `filter_zero_cancelMonomials`), and the shape of the
 cores of canonical operands and of witnesses, which a sum reads back
 (`CoreShape`, `coreShape_sumParts`, `coreShape_witnessCore`,
@@ -116,17 +117,17 @@ private theorem mem_of_coefficientOf_ne {t : Term} {ms : List (ℚ × Term)}
 
 /-! ## Cancellation -/
 
-/-- The bases of the witness monomial that `cancelMonomials` adds to `ms`. -/
-@[expose] public def cancelBases (o : Orders) (ms : List (ℚ × Term)) : List Term :=
-  maxBases o (uncovered (Term.negBasesPairs (ms.filter fun m => decide (m.1 = 0)))
-    (Term.negBasesPairs (ms.filter fun m => decide (m.1 ≠ 0))))
+/-- The keepers of the witness monomial that `cancelMonomials` adds to `ms`. -/
+@[expose] public def cancelPoles (o : Orders) (ms : List (ℚ × Term)) : List Term :=
+  maxPoles o (uncovered (Term.polesPairs (ms.filter fun m => decide (m.1 = 0)))
+    (Term.polesPairs (ms.filter fun m => decide (m.1 ≠ 0))))
 
-/-- `cancelMonomials`: the nonzero monomials, with the witness inserted when it has bases. -/
+/-- `cancelMonomials`: the nonzero monomials, with the witness inserted when it has keepers. -/
 public theorem cancelMonomials_eq (o : Orders) (ms : List (ℚ × Term)) :
-    cancelMonomials o ms = if cancelBases o ms = [] then ms.filter (fun m => decide (m.1 ≠ 0))
-      else insertBy (monomialCmp o) (0, witnessCore (cancelBases o ms))
+    cancelMonomials o ms = if cancelPoles o ms = [] then ms.filter (fun m => decide (m.1 ≠ 0))
+      else insertBy (monomialCmp o) (0, witnessCore o (cancelPoles o ms))
         (ms.filter fun m => decide (m.1 ≠ 0)) := by
-  unfold cancelMonomials cancelBases
+  unfold cancelMonomials cancelPoles
   dsimp only
   split <;> simp_all
 
@@ -134,7 +135,7 @@ public theorem cancelMonomials_eq (o : Orders) (ms : List (ℚ × Term)) :
 public theorem mem_cancelMonomials {o : Orders} {ms : List (ℚ × Term)} {m : ℚ × Term} :
     m ∈ cancelMonomials o ms ↔
       (m ∈ ms ∧ m.1 ≠ 0) ∨
-        (cancelBases o ms ≠ [] ∧ m = (0, witnessCore (cancelBases o ms))) := by
+        (cancelPoles o ms ≠ [] ∧ m = (0, witnessCore o (cancelPoles o ms))) := by
   rw [cancelMonomials_eq]
   split
   · simp_all
@@ -153,7 +154,7 @@ public theorem coefficientOf_cancelMonomials (o : Orders) (ms : List (ℚ × Ter
 /-- The monomials of the coefficient 0 of a cancellation: the witness, if any. -/
 public theorem filter_zero_cancelMonomials (o : Orders) (ms : List (ℚ × Term)) :
     (cancelMonomials o ms).filter (fun m => decide (m.1 = 0)) =
-      if cancelBases o ms = [] then [] else [(0, witnessCore (cancelBases o ms))] := by
+      if cancelPoles o ms = [] then [] else [(0, witnessCore o (cancelPoles o ms))] := by
   have hnil : (ms.filter fun m => decide (m.1 ≠ 0)).filter (fun m => decide (m.1 = 0)) = [] :=
     List.filter_eq_nil_iff.2 fun m hm => by simp_all
   rw [cancelMonomials_eq]
@@ -161,51 +162,44 @@ public theorem filter_zero_cancelMonomials (o : Orders) (ms : List (ℚ × Term)
   · exact hnil
   · exact List.perm_singleton.1 (((perm_insertBy _ _ _).filter _).trans (by simp))
 
-/-- The bases that the cores of total 0 of `X` hold with a negative exponent and
-no core of another total holds. -/
+/-- The open poles of the cores of `X` that no core of a total other than 0 has. -/
 private def Unc (X : List (ℚ × Term)) (b : Term) : Prop :=
-  (∃ t ∈ X.map Prod.snd, coefficientOf t X = 0 ∧ b ∈ t.negBases) ∧
-    ∀ t, coefficientOf t X ≠ 0 → b ∉ t.negBases
+  b ∈ Term.polesPairs X ∧ ∀ t, coefficientOf t X ≠ 0 → b ∉ Term.poles t
 
-/-- The uncovered bases of monomials `L` with the cores of `X`, weighed by `w` as
-the total coefficients of `X`, are `Unc X`. -/
+/-- The uncovered open poles of monomials `L` with the cores of `X`, weighed by `w` as the total
+coefficients of `X`, are `Unc X`. -/
 private theorem mem_uncovered_iff {L X : List (ℚ × Term)} (w : ℚ × Term → ℚ)
     (hcore : ∀ t, t ∈ L.map Prod.snd ↔ t ∈ X.map Prod.snd)
     (hcoef : ∀ m ∈ L, w m = coefficientOf m.2 X) (b : Term) :
-    b ∈ uncovered (Term.negBasesPairs (L.filter fun m => decide (w m = 0)))
-        (Term.negBasesPairs (L.filter fun m => decide (w m ≠ 0))) ↔ Unc X b := by
-  simp only [mem_uncovered, mem_negBasesPairs, List.mem_filter, decide_eq_true_eq, Unc]
+    b ∈ uncovered (Term.polesPairs (L.filter fun m => decide (w m = 0)))
+        (Term.polesPairs (L.filter fun m => decide (w m ≠ 0))) ↔ Unc X b := by
+  simp only [mem_uncovered, mem_polesPairs, List.mem_filter, decide_eq_true_eq, Unc]
   constructor
   · rintro ⟨⟨m, ⟨hm, h0⟩, hb⟩, hn⟩
-    refine ⟨⟨m.2, (hcore _).1 (List.mem_map_of_mem hm), (hcoef m hm).symm.trans h0, hb⟩,
-      fun t ht hbt => hn ?_⟩
-    obtain ⟨m', hm', rfl⟩ := List.mem_map.1 ((hcore t).2 (mem_of_coefficientOf_ne ht))
-    exact ⟨m', ⟨hm', by rwa [hcoef m' hm']⟩, hbt⟩
-  · rintro ⟨⟨t, ht, h0, hb⟩, hn⟩
-    obtain ⟨m, hm, rfl⟩ := List.mem_map.1 ((hcore t).2 ht)
-    exact ⟨⟨m, ⟨hm, by rwa [hcoef m hm]⟩, hb⟩,
+    refine ⟨?_, fun t ht hbt => hn ?_⟩
+    · obtain ⟨n, hn, e⟩ := List.mem_map.1 ((hcore _).1 (List.mem_map_of_mem hm))
+      exact ⟨n, hn, e ▸ hb⟩
+    · obtain ⟨m', hm', rfl⟩ := List.mem_map.1 ((hcore t).2 (mem_of_coefficientOf_ne ht))
+      exact ⟨m', ⟨hm', by rwa [hcoef m' hm']⟩, hbt⟩
+  · rintro ⟨⟨n, hn', hb⟩, hn⟩
+    obtain ⟨m, hm, e⟩ := List.mem_map.1 ((hcore n.2).2 (List.mem_map_of_mem hn'))
+    refine ⟨⟨m, ⟨hm, ?_⟩, e ▸ hb⟩,
       fun ⟨m', ⟨hm', h'⟩, hb'⟩ => hn m'.2 (by rwa [← hcoef m' hm']) hb'⟩
+    by_contra h; exact hn n.2 (by rwa [← e, ← hcoef m hm]) hb
 
-/-- The uncovered bases of merged monomials are `Unc` of the monomials. -/
-private theorem cancelBases_merge {o : Orders} (hc : TotalCmp (Term.cmp o)) (X : List (ℚ × Term))
+/-- The uncovered open poles of merged monomials are `Unc` of the monomials. -/
+private theorem cancelPoles_merge {o : Orders} (hc : TotalCmp (Term.cmp o)) (X : List (ℚ × Term))
     (b : Term) :
-    b ∈ uncovered (Term.negBasesPairs ((mergeMonomials o X).filter fun m => decide (m.1 = 0)))
-      (Term.negBasesPairs ((mergeMonomials o X).filter fun m => decide (m.1 ≠ 0))) ↔ Unc X b :=
+    b ∈ uncovered (Term.polesPairs ((mergeMonomials o X).filter fun m => decide (m.1 = 0)))
+      (Term.polesPairs ((mergeMonomials o X).filter fun m => decide (m.1 ≠ 0))) ↔ Unc X b :=
   mem_uncovered_iff Prod.fst (mem_cores_mergeMonomials hc X)
     (fun _ hm => ((mem_mergeMonomials hc).1 hm).2) b
 
-/-- The bases of a witness are not constants. -/
-private theorem cancelBases_nonconst {o : Orders} {ms : List (ℚ × Term)} {c : Term}
-    (h : c ∈ cancelBases o ms) : c.isConstant = false := by
-  obtain ⟨m, -, hm⟩ := mem_negBasesPairs.1 (mem_uncovered.1 (maxBases_subset h)).1
-  exact negBases_isConstant hm
-
-/-- `N` of the core of a witness: its bases and their `N`. -/
-private theorem mem_negBases_witnessCore {bs : List Term} (h : ∀ b ∈ bs, b.isConstant = false)
-    {x : Term} : x ∈ (witnessCore bs).negBases ↔ ∃ b ∈ bs, x = b ∨ x ∈ b.negBases := by
-  rw [← mem_negBases_reciprocals h]
-  rcases bs with _ | ⟨b, _ | ⟨c, bs⟩⟩ <;>
-    simp [witnessCore, Term.negBases, Term.negBasesList]
+/-- The open poles of a witness are keepers. -/
+private theorem cancelPoles_isKeeper {ms : List (ℚ × Term)} {c : Term}
+    (h : c ∈ uncovered (Term.polesPairs (ms.filter fun m => decide (m.1 = 0)))
+      (Term.polesPairs (ms.filter fun m => decide (m.1 ≠ 0)))) : Term.isKeeper c = true :=
+  let ⟨_, _, hm⟩ := mem_polesPairs.1 (mem_uncovered.1 h).1; poles_isKeeper hm
 
 /-- The merged monomials of the coefficients other than 0 depend only on the totals. -/
 private theorem rest_merge_congr {o : Orders} (hc : TotalCmp (Term.cmp o))
@@ -229,29 +223,20 @@ private theorem cancel_merge_congr {o : Orders} (hc : TotalCmp (Term.cmp o))
     {X Y : List (ℚ × Term)} (hκ : ∀ t, coefficientOf t X = coefficientOf t Y)
     (hU : ∀ b, Unc X b ↔ Unc Y b) :
     cancelMonomials o (mergeMonomials o X) = cancelMonomials o (mergeMonomials o Y) := by
-  have h2 : cancelBases o (mergeMonomials o X) = cancelBases o (mergeMonomials o Y) :=
-    maxBases_congr hc fun b =>
-      (cancelBases_merge hc X b).trans ((hU b).trans (cancelBases_merge hc Y b).symm)
+  have h2 : cancelPoles o (mergeMonomials o X) = cancelPoles o (mergeMonomials o Y) :=
+    maxPoles_congr hc fun b =>
+      (cancelPoles_merge hc X b).trans ((hU b).trans (cancelPoles_merge hc Y b).symm)
   rw [cancelMonomials_eq, cancelMonomials_eq, rest_merge_congr hc hκ, h2]
 
-/-- A cancelled merge keeps `N` of the cores of the monomials. -/
-public theorem negBases_cancel_merge {o : Orders} (hc : TotalCmp (Term.cmp o))
-    {ms : List (ℚ × Term)} {b : Term} (h : b ∈ Term.negBasesPairs ms) :
-    b ∈ Term.negBasesPairs (cancelMonomials o (mergeMonomials o ms)) := by
-  obtain ⟨⟨a, t⟩, hm, hb⟩ := mem_negBasesPairs.1 h
-  rw [mem_negBasesPairs]
-  by_cases hB : ∃ t', coefficientOf t' ms ≠ 0 ∧ b ∈ t'.negBases
-  · obtain ⟨t', h', hb'⟩ := hB
-    exact ⟨(coefficientOf t' ms, t'), mem_cancelMonomials.2
-      (.inl ⟨(mem_mergeMonomials hc).2 ⟨mem_of_coefficientOf_ne h', rfl⟩, h'⟩), hb'⟩
-  · have hU : Unc ms b := ⟨⟨t, List.mem_map_of_mem (f := Prod.snd) hm,
-      by_contra fun h => hB ⟨t, h, hb⟩, hb⟩, fun t' h hb' => hB ⟨t', h, hb'⟩⟩
-    obtain ⟨c, hc', hbc⟩ :
-        ∃ c ∈ cancelBases o (mergeMonomials o ms), b = c ∨ b ∈ c.negBases := by
-      rcases maxBases_cover o _ ((cancelBases_merge hc ms b).2 hU) with h | ⟨m, hm, h⟩
-      exacts [⟨b, h, .inl rfl⟩, ⟨m, hm, .inr h⟩]
-    exact ⟨_, mem_cancelMonomials.2 (.inr ⟨List.ne_nil_of_mem hc', rfl⟩),
-      (mem_negBases_witnessCore fun _ hc => cancelBases_nonconst hc).2 ⟨c, hc', hbc⟩⟩
+/-- A cancelled merge keeps the open poles of the cores of the monomials. -/
+public theorem polesPairs_cancel_merge {o : Orders} (hc : TotalCmp (Term.cmp o))
+    {ms : List (ℚ × Term)} {b : Term} :
+    b ∈ Term.polesPairs (cancelMonomials o (mergeMonomials o ms)) ↔ b ∈ Term.polesPairs ms := by
+  rw [polesPairs_cancelMonomials, mem_polesPairs, mem_polesPairs]
+  have h := fun t => mem_cores_mergeMonomials hc ms t
+  simp only [List.mem_map] at h
+  exact ⟨fun ⟨m, hm, hb⟩ => let ⟨n, hn, e⟩ := (h m.2).1 ⟨m, hm, rfl⟩; ⟨n, hn, e ▸ hb⟩,
+    fun ⟨m, hm, hb⟩ => let ⟨n, hn, e⟩ := (h m.2).2 ⟨m, hm, rfl⟩; ⟨n, hn, e ▸ hb⟩⟩
 
 /-- Replacing monomials `B` among others by their cancelled merge does not change the
 cancelled merge. -/
@@ -262,33 +247,11 @@ public theorem cancelMonomials_group {o : Orders} (hc : TotalCmp (Term.cmp o))
   have hκ : ∀ t, coefficientOf t (A ++ cancelMonomials o (mergeMonomials o B) ++ D) =
       coefficientOf t (A ++ B ++ D) := fun t => by
     simp only [coefficientOf_append, coefficientOf_cancelMonomials, coefficientOf_mergeMonomials hc]
+  have ha : ∀ (X Y : List (ℚ × Term)) b, b ∈ Term.polesPairs (X ++ Y) ↔
+      b ∈ Term.polesPairs X ∨ b ∈ Term.polesPairs Y := fun X Y b => by
+    simp only [mem_polesPairs, List.mem_append, or_and_right, exists_or]
   refine cancel_merge_congr hc hκ fun b => ?_
-  simp only [Unc, hκ, List.map_append, List.mem_append]
-  constructor
-  · rintro ⟨⟨t, ht, h0, hb⟩, hn⟩
-    refine ⟨?_, hn⟩
-    rcases ht with (ht | ht) | ht
-    · exact ⟨t, .inl (.inl ht), h0, hb⟩
-    · obtain ⟨m, hm, rfl⟩ := List.mem_map.1 ht
-      rcases mem_cancelMonomials.1 hm with ⟨hm, -⟩ | ⟨-, rfl⟩
-      · exact ⟨m.2, .inl (.inr ((mem_cores_mergeMonomials hc B _).1 (List.mem_map_of_mem hm))),
-          h0, hb⟩
-      · -- A base of the witness lies in or below a base of a core of `B` of total 0.
-        obtain ⟨c, hc', hbc⟩ :=
-          (mem_negBases_witnessCore fun _ hc => cancelBases_nonconst hc).1 hb
-        obtain ⟨⟨t', ht', -, hct'⟩, -⟩ := (cancelBases_merge hc B c).1 (maxBases_subset hc')
-        have hbt' : b ∈ t'.negBases := hbc.elim (fun e => e ▸ hct') (negBases_trans hct')
-        exact ⟨t', .inl (.inr ht'), by_contra fun h => hn t' h hbt', hbt'⟩
-    · exact ⟨t, .inr ht, h0, hb⟩
-  · rintro ⟨⟨t, ht, h0, hb⟩, hn⟩
-    refine ⟨?_, hn⟩
-    rcases ht with (ht | ht) | ht
-    · exact ⟨t, .inl (.inl ht), h0, hb⟩
-    · obtain ⟨m', hm', rfl⟩ := List.mem_map.1 ht
-      obtain ⟨m, hm, hbm⟩ :=
-        mem_negBasesPairs.1 (negBases_cancel_merge hc (mem_negBasesPairs.2 ⟨m', hm', hb⟩))
-      exact ⟨m.2, .inl (.inr (List.mem_map_of_mem hm)), by_contra fun h => hn _ h hbm, hbm⟩
-    · exact ⟨t, .inr ht, h0, hb⟩
+  simp only [Unc, hκ, ha, polesPairs_cancel_merge hc]
 
 /-! ## Reading a sum back -/
 
@@ -312,9 +275,9 @@ public theorem sumParts_assembleSum (c : ℚ) {ms : List (ℚ × Term)}
   · simp [assembleSum, sumParts]
 
 /-- The core of the witness monomial reads back. -/
-public theorem coreShape_witnessCore (bs : List Term) : CoreShape (witnessCore bs) := by
-  rcases bs with _ | ⟨b, _ | ⟨c, bs⟩⟩ <;>
-    exact ⟨by simp [witnessCore, Term.coreOk, Term.reciprocal], rfl⟩
+public theorem coreShape_witnessCore {o : Orders} {ws : List Term}
+    (hk : ∀ w ∈ ws, Term.isKeeper w = true) : CoreShape (witnessCore o ws) :=
+  ⟨(witnessCore_read hk).1, by rw [(witnessCore_read hk).2.1, ← witnessCore_eq]⟩
 
 /-- A core that is a canonical node reads back. -/
 private theorem coreShape_of_nodeOk {o : Orders} {me : ℕ} {R : RegistryRules} {t : Term}
@@ -383,7 +346,7 @@ public theorem mkSum_reread {o : Orders} {me : ℕ} {R : RegistryRules} (ho : o.
   · obtain ⟨m', hm', e⟩ := List.mem_map.1
       ((mem_cores_mergeMonomials (termCmp_total o ho) _ m.2).1 (List.mem_map_of_mem hm))
     exact e ▸ coreShape_sumParts h hv m' hm'
-  · exact coreShape_witnessCore _
+  · exact coreShape_witnessCore fun w hw => cancelPoles_isKeeper (mem_maxPoles.1 hw).1
 
 /-! ## The conjuncts -/
 
@@ -420,11 +383,11 @@ public theorem sumsMergeCoefficients (o : Orders) (maxExponent : ℕ) (R : Regis
       let ms := (sumParts ts).2
       let cancelled := ms.filter fun m => coefficientOf m.2 ms = 0
       let kept := ms.filter fun m => coefficientOf m.2 ms ≠ 0
-      let bs := maxBases o (uncovered (Term.negBasesPairs cancelled) (Term.negBasesPairs kept))
+      let bs := maxPoles o (uncovered (Term.polesPairs cancelled) (Term.polesPairs kept))
       (sumParts [u]).1 = (sumParts ts).1 ∧
         (∀ t, coefficientOf t (sumParts [u]).2 = coefficientOf t ms) ∧
         (sumParts [u]).2.filter (fun m => m.1 = 0) =
-          if bs = [] then [] else [(0, witnessCore bs)] := by
+          if bs = [] then [] else [(0, witnessCore o bs)] := by
   intro ts u hc hu
   have hT := termCmp_total o ho
   dsimp only
@@ -434,10 +397,10 @@ public theorem sumsMergeCoefficients (o : Orders) (maxExponent : ℕ) (R : Regis
   refine ⟨rfl, fun t => by
     rw [coefficientOf_cancelMonomials, coefficientOf_mergeMonomials hT], ?_⟩
   generalize (sumParts ts).2 = ms
-  have e : cancelBases o (mergeMonomials o ms) =
-      maxBases o (uncovered (Term.negBasesPairs (ms.filter fun m => coefficientOf m.2 ms = 0))
-        (Term.negBasesPairs (ms.filter fun m => coefficientOf m.2 ms ≠ 0))) :=
-    maxBases_congr hT fun b => (cancelBases_merge hT _ b).trans
+  have e : cancelPoles o (mergeMonomials o ms) =
+      maxPoles o (uncovered (Term.polesPairs (ms.filter fun m => coefficientOf m.2 ms = 0))
+        (Term.polesPairs (ms.filter fun m => coefficientOf m.2 ms ≠ 0))) :=
+    maxPoles_congr hT fun b => (cancelPoles_merge hT _ b).trans
       (mem_uncovered_iff (fun m => coefficientOf m.2 ms) (fun _ => Iff.rfl) (fun _ _ => rfl) b).symm
   rw [e]
 

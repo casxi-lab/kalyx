@@ -34,7 +34,7 @@ where they are cancelled.
 
 @[expose] public section
 
-namespace Kalyx.Spec.Terms.OpenPoles
+namespace Kalyx.Spec.Terms
 
 /-! ## Scoped calls -/
 
@@ -173,6 +173,6 @@ def powerZero (o : Orders) (t : Term) : Term :=
   | [w] => Term.oneOf w
   | ws => .product 1 (ws.map Term.oneOf)
 
-end Kalyx.Spec.Terms.OpenPoles
+end Kalyx.Spec.Terms
 
 end

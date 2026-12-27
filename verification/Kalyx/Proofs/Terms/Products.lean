@@ -173,11 +173,11 @@ private theorem reduceItem_up {me me' : ℕ} (hle : me ≤ me') (x : Term × ℤ
 /-- The term that `buildProduct` assembles from settled parts. -/
 @[expose] public def finish (o : Orders) (p : ProductParts) : Term :=
   if p.coefficient = 0 then
-    zeroWitness (maxBases o (Term.negBasesList (p.items.map itemFactor ++ p.ones)))
+    zeroWitness o (maxPoles o (Term.polesList (p.items.map itemFactor ++ p.ones)))
   else
-    assembleProduct p.coefficient (sortBy (fun f g => Key.cmp o f.key g.key)
-      (p.items.map itemFactor ++ (maxBases o (uncovered (Term.negBasesList p.ones)
-        (Term.negBasesList (p.items.map itemFactor)))).map Term.oneOf))
+    assembleProduct p.coefficient (sortFactors o (p.items.map itemFactor ++
+      (maxPoles o (uncovered (Term.polesList p.ones)
+        (Term.polesList (p.items.map itemFactor)))).map Term.oneOf))
 /-- One round of `settleItems`. -/
 public theorem settleItems_succ (o : Orders) (me fuel : ℕ) (p : ProductParts) :
     settleItems o me (fuel + 1) p = (mergeItems o p.items).mapM (reduceItem me) >>= fun rs =>
@@ -221,21 +221,21 @@ public theorem buildProduct_eq (o : Orders) (me : ℕ) (p : ProductParts) :
   rw [buildProduct, settleItems_ones]
   rcases settleItems o me _ ⟨c, items, []⟩ with v | _ | _ <;> try rfl
   simp only [Result.map, bind_value, finish]; split <;> rfl
-/-- `N` of two lists together. -/
-private theorem mem_negBasesList_append {b : Term} {l l' : List Term} :
-    b ∈ Term.negBasesList (l ++ l') ↔ b ∈ Term.negBasesList l ∨ b ∈ Term.negBasesList l' := by
-  simp only [mem_negBasesList, List.mem_append, or_and_right, exists_or]
-/-- The assembly reads the ones only through the bases they hold that the factors do not. -/
+/-- The open poles of two lists together. -/
+private theorem mem_polesList_append {b : Term} {l l' : List Term} :
+    b ∈ Term.polesList (l ++ l') ↔ b ∈ Term.polesList l ∨ b ∈ Term.polesList l' := by
+  simp only [mem_polesList, List.mem_append, or_and_right, exists_or]
+/-- The assembly reads the ones only through the open poles they hold that the factors do not. -/
 private theorem finish_congr {o : Orders} (hT : TotalCmp (Term.cmp o)) {c : ℚ}
     {its : List (Term × ℤ)} {os os' : List Term}
-    (h : ∀ b, b ∈ Term.negBasesList os ∨ b ∈ Term.negBasesList (its.map itemFactor) ↔
-      b ∈ Term.negBasesList os' ∨ b ∈ Term.negBasesList (its.map itemFactor)) :
+    (h : ∀ b, b ∈ Term.polesList os ∨ b ∈ Term.polesList (its.map itemFactor) ↔
+      b ∈ Term.polesList os' ∨ b ∈ Term.polesList (its.map itemFactor)) :
     finish o ⟨c, its, os⟩ = finish o ⟨c, its, os'⟩ := by
   unfold finish; dsimp only; split
-  · rw [maxBases_congr hT (bs' := Term.negBasesList (its.map itemFactor ++ os')) fun b => by
-      rw [mem_negBasesList_append, mem_negBasesList_append, or_comm, h, or_comm]]
-  · rw [maxBases_congr hT (bs := uncovered (Term.negBasesList os) _)
-      (bs' := uncovered (Term.negBasesList os') (Term.negBasesList (its.map itemFactor)))
+  · rw [maxPoles_congr hT (ws' := Term.polesList (its.map itemFactor ++ os')) fun b => by
+      rw [mem_polesList_append, mem_polesList_append, or_comm, h, or_comm]]
+  · rw [maxPoles_congr hT (ws := uncovered (Term.polesList os) _)
+      (ws' := uncovered (Term.polesList os') (Term.polesList (its.map itemFactor)))
       fun b => by
         have := h b; simp only [uncovered, List.mem_filter, Bool.not_eq_true', Bool.eq_false_iff,
           ne_eq, List.contains_iff_mem]; tauto]
@@ -286,7 +286,7 @@ public theorem mkProduct_perm (o : Orders) (ho : o.Total) (me : ℕ) {ts ts' : L
       (depthList_le.2 fun t ht => depthList_le.1 le_rfl t (hd.mem_iff.2 ht))]
   congr 1; funext s
   exact finish_congr (termCmp_total o ho) fun b => by
-    simp only [mem_negBasesList, (hn.append_right s.ones).mem_iff]
+    simp only [mem_polesList, (hn.append_right s.ones).mem_iff]
 /-- A product that succeeds under a limit gives the same term under a larger one. -/
 public theorem mkProduct_mono {o : Orders} {me me' : ℕ} {ts : List Term} {u : Term}
     (h : mkProduct o me ts = .value u) (hle : me ≤ me') : mkProduct o me' ts = .value u := by
@@ -490,20 +490,20 @@ public theorem mkProduct_value_or_limit (o : Orders) (ho : o.Total) (me : ℕ) {
   exact ((VL.mapM fun t _ => factorParts_vl me 1 t).bind fun _ _ => .inl ⟨_, rfl⟩).bind
     fun p _ => buildProduct_value_or_limit o ho me p
 
-/-! ## Bases of negative powers through the rounds -/
+/-! ## Open poles through the rounds -/
 
-/-- `N` of the factor of an item is `N` of its power. -/
-private theorem negBases_itemFactor (y : Term × ℤ) :
-    (itemFactor y).negBases = (Term.power y.1 y.2).negBases := by
+/-- The factor of an item has the open poles of its power. -/
+private theorem poles_itemFactor (y : Term × ℤ) :
+    Term.poles (itemFactor y) = Term.poles (.power y.1 y.2) := by
   unfold itemFactor; split
-  · rw [negBases_power_pos (by omega)]
+  · rw [poles_power_nonneg (by omega)]
   · rfl
-/-- `N` of the factors of items is `N` of their powers. -/
-private theorem negBasesList_itemFactor (L : List (Term × ℤ)) :
-    Term.negBasesList (L.map itemFactor) = Term.negBasesList (L.map fun y => Term.power y.1 y.2) := by
+/-- The factors of items have the open poles of their powers. -/
+private theorem polesList_itemFactor (L : List (Term × ℤ)) :
+    Term.polesList (L.map itemFactor) = Term.polesList (L.map fun y => Term.power y.1 y.2) := by
   induction L with
   | nil => rfl
-  | cons y L ih => simp only [List.map_cons, Term.negBasesList, negBases_itemFactor, ih]
+  | cons y L ih => simp only [List.map_cons, Term.polesList, poles_itemFactor, ih]
 /-- The items of the parts of the operands of a product. -/
 private theorem productParts_items {me : ℕ} {ts : List Term} {p : ProductParts}
     (h : productParts me ts = .value p) : ∀ y ∈ p.items, ∃ t ∈ ts, y ∈ (uFactor 1 t).items := by
@@ -549,25 +549,25 @@ public theorem settleItems_coeff {o : Orders} {me : ℕ} : ∀ {fuel : ℕ} {p s
 
 /-! ## Zero coefficients, ones and powers of `i` -/
 
-/-- `N` of the settled factors and of the ones is that of the factors of the items and of
+/-- The settled factors and the ones have the open poles of the factors of the items and of
 the ones. -/
-public theorem settle_N {o : Orders} {me fuel : ℕ} {p s : ProductParts}
+public theorem settle_poles {o : Orders} {me fuel : ℕ} {p s : ProductParts}
     (hz : ∀ y ∈ p.items, y.2 ≠ 0)
     (hs : settleItems o me fuel ⟨p.coefficient, p.items, []⟩ = .value s) (b : Term) :
-    b ∈ Term.negBasesList (s.items.map itemFactor ++ (p.ones ++ s.ones)) ↔
-      b ∈ Term.negBasesList (p.items.map itemFactor ++ p.ones) := by
-  have h := Bases.settleItems_negBases hs hz b
-  simp only [partsTerms, List.append_nil, mem_negBasesList_append, negBasesList_itemFactor] at h ⊢
+    b ∈ Term.polesList (s.items.map itemFactor ++ (p.ones ++ s.ones)) ↔
+      b ∈ Term.polesList (p.items.map itemFactor ++ p.ones) := by
+  have h := Bases.settleItems_poles hs hz b
+  simp only [partsTerms, List.append_nil, mem_polesList_append, polesList_itemFactor] at h ⊢
   tauto
-/-- `N` of the settled factors and of all the ones of a product is that of its operands. -/
-public theorem settled_N {o : Orders} {me fuel : ℕ} {ts : List Term}
+/-- The settled factors and all the ones of a product have the open poles of its operands. -/
+public theorem settled_poles {o : Orders} {me fuel : ℕ} {ts : List Term}
     {p s : ProductParts} (hp : productParts me ts = .value p)
     (hs : settleItems o me fuel ⟨p.coefficient, p.items, []⟩ = .value s) (b : Term) :
-    b ∈ Term.negBasesList (s.items.map itemFactor ++ (p.ones ++ s.ones)) ↔
-      b ∈ Term.negBasesList ts := by
-  obtain ⟨hz, hN⟩ := Bases.productParts_negBases hp
-  rw [settle_N hz hs, ← hN, partsTerms, mem_negBasesList_append, mem_negBasesList_append,
-    negBasesList_itemFactor]
+    b ∈ Term.polesList (s.items.map itemFactor ++ (p.ones ++ s.ones)) ↔
+      b ∈ Term.polesList ts := by
+  obtain ⟨hz, hN⟩ := Bases.productParts_poles hp
+  rw [settle_poles hz hs, ← hN, partsTerms, mem_polesList_append, mem_polesList_append,
+    polesList_itemFactor]
 /-- A product of values: its operands are values, its parts and their assembly. -/
 public theorem mkProduct_split {o : Orders} {me : ℕ} {ts : List Term} {u : Term}
     (h : mkProduct o me ts = .value u) : (∀ t ∈ ts, t.isCondition = false) ∧
@@ -575,10 +575,10 @@ public theorem mkProduct_split {o : Orders} {me : ℕ} {ts : List Term} {u : Ter
   unfold mkProduct at h; split at h; · cases h
   rename_i hv; simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true] at hv
   exact ⟨hv, bind_eq_value.1 h⟩
-/-- A product with the coefficient 0 is the zero witness of the bases of its operands. -/
+/-- A product with the coefficient 0 is the zero witness of the open poles of its operands. -/
 public theorem mkProduct_zero (o : Orders) (ho : o.Total) (me : ℕ) {ts : List Term} {u : Term}
     (h : mkProduct o me (.number 0 :: ts) = .value u) :
-    u = zeroWitness (maxBases o (Term.negBasesList ts)) := by
+    u = zeroWitness o (maxPoles o (Term.polesList ts)) := by
   obtain ⟨-, p, hp, h⟩ := mkProduct_split h
   rw [buildProduct_eq] at h
   obtain ⟨s, hs, rfl⟩ := map_eq_value.1 h
@@ -588,31 +588,28 @@ public theorem mkProduct_zero (o : Orders) (ho : o.Total) (me : ℕ) {ts : List 
     obtain ⟨p', -, rfl⟩ := map_eq_value.1 hp'
     cases hr; simp
   unfold finish; dsimp only; rw [ite_eq_left (settleItems_coeff hs hc)]
-  have := settled_N hp hs
-  simp only [Term.negBasesList, Term.negBases, List.nil_append] at this
-  rw [maxBases_congr (termCmp_total o ho) this]
-/-- A one `(b⁻¹)⁰` whose base the other operands hold in `N` does not change a product. -/
-public theorem mkProduct_one (o : Orders) (ho : o.Total) (me : ℕ) {b : Term} {ts : List Term}
-    (hb : b ∈ Term.negBasesList ts) : mkProduct o me (b.oneOf :: ts) = mkProduct o me ts := by
+  have := settled_poles hp hs
+  simp only [Term.polesList, Term.poles, List.nil_append] at this
+  rw [maxPoles_congr (termCmp_total o ho) this]
+/-- A one `w⁰` whose `w` is an open pole of the other operands does not change a product. -/
+public theorem mkProduct_one (o : Orders) (ho : o.Total) (me : ℕ) {w : Term} {ts : List Term}
+    (hw : w ∈ Term.polesList ts) :
+    mkProduct o me (.power w 0 :: ts) = mkProduct o me ts := by
   unfold mkProduct
-  rw [show (b.oneOf :: ts).any Term.isCondition = ts.any Term.isCondition by
-    simp [Term.oneOf, Term.isCondition]]
+  rw [show (Term.power w 0 :: ts).any Term.isCondition = ts.any Term.isCondition by
+    simp [Term.isCondition]]
   split; · rfl
-  rw [productParts_cons, show factorParts me 1 b.oneOf = .value ⟨1, [], [b.oneOf]⟩ from rfl,
+  rw [productParts_cons, show factorParts me 1 (.power w 0) = .value ⟨1, [], [.power w 0]⟩ from rfl,
     bind_value]
   rcases hp : productParts me ts with p | _ | _ <;> try rfl
   simp only [Result.map, bind_value, buildProduct_eq, one_mul, List.nil_append]
   rcases hs : settleItems o me _ ⟨p.coefficient, p.items, []⟩ with s | _ | _ <;> try rfl
   dsimp only; congr 1
   refine finish_congr (termCmp_total o ho) fun x => ?_
-  have := settled_N hp hs x
-  rw [mem_negBasesList_append] at this
-  have hx : x ∈ b.oneOf.negBases → x ∈ Term.negBasesList ts := fun hx => by
-    obtain ⟨t, ht, hbt⟩ := mem_negBasesList.1 hb
-    refine mem_negBasesList.2 ⟨t, ht, ?_⟩
-    have : x = b ∨ x ∈ b.negBases := by simp [Term.oneOf, Term.negBases] at hx; tauto
-    rcases this with rfl | hx; exacts [hbt, negBases_trans hbt hx]
-  simp only [List.cons_append, Term.negBasesList, List.mem_append]
+  have := settled_poles hp hs x
+  rw [mem_polesList_append] at this
+  have hx : x ∈ Term.poles w → x ∈ Term.polesList ts := polesList_trans hw
+  simp only [List.cons_append, Term.polesList, List.mem_append, poles_power_nonneg le_rfl]
   tauto
 /-- `i ^ k` is `i` to the power `k` modulo 4, the sign in the coefficient. -/
 public theorem mkPower_imaginaryUnit (o : Orders) (me : ℕ) {k : ℤ}
@@ -633,9 +630,28 @@ public theorem mkPower_imaginaryUnit (o : Orders) (me : ℕ) {k : ℤ}
     List.isEmpty_nil, ite_true, Result.map, List.append_nil, List.prod_cons, List.prod_nil, mul_one,
     one_mul, List.nil_append]
   have : k % 4 = 0 ∨ k % 4 = 1 ∨ k % 4 = 2 ∨ k % 4 = 3 := by omega
-  rcases this with h | h | h | h <;> simp [h, finish, assembleProduct, iPower, itemFactor, maxBases,
-    uncovered, sortedTerms, Term.negBasesList, sortBy, insertBy, mergeAdjacent, Term.imaginaryUnit]
+  rcases this with h | h | h | h <;> simp [h, finish, assembleProduct, iPower, itemFactor, maxPoles,
+    uncovered, sortedTerms, sortFactors, Term.polesList, Term.poles, sortBy, insertBy, mergeAdjacent, Term.imaginaryUnit]
   norm_num
+
+/-- The merges of a power of a one end at its keeper with the exponent 0. -/
+public theorem mergePowers_one {me : ℕ} {w : Term} {k : ℤ} (hw : Term.isKeeper w = true) :
+    mergePowers me (.power w 0) k = .value (w, 0) := by
+  rcases isKeeper_iff.1 hw with ⟨b, -, rfl⟩ | ⟨g, as, -, rfl⟩ <;>
+    simp [mergePowers, mergeCondition, checkExponent, Term.reciprocal]
+/-- Every power of a one is the one itself. -/
+public theorem mkPower_one {o : Orders} (ho : o.Total) {me : ℕ} {R : RegistryRules} {w : Term}
+    {k : ℤ} (hw : Term.Canonical o me R (.power w 0)) (hk : k.natAbs ≤ exponentBound me) :
+    mkPower o me (.power w 0) k = .value (.power w 0) := by
+  have hkw : Term.isKeeper w = true := by
+    have := List.all_eq_true.1 hw.1 _ (mem_nodes_self _)
+    simp only [Term.nodeOk, canonicalPower, Bool.and_eq_true] at this
+    simpa using this.2
+  obtain ⟨e1, e2⟩ := powerZero_keeper (termCmp_total o ho) hkw
+  unfold mkPower checkExponent; rw [ite_eq_right (by omega)]
+  by_cases h1 : k = 1; · simp [h1, Term.isCondition]
+  by_cases h0 : k = 0; · simp [h0, e2, Term.isCondition]
+  simp [h1, h0, distributedPower, mergedPower, mergePowers_one hkw, e1, Term.isCondition]
 
 /-! ## Merging without roots -/
 
@@ -674,9 +690,9 @@ public theorem productParts_finish (o : Orders) (me : ℕ) {s q : ProductParts}
   obtain ⟨c, its, os⟩ := s
   dsimp only at hc hs ⊢; unfold finish; dsimp only; rw [ite_eq_right hc]
   have hL := perm_sortBy (fun f g : Term => Key.cmp o f.key g.key) (its.map itemFactor ++
-    (maxBases o (uncovered (Term.negBasesList os) (Term.negBasesList (its.map itemFactor)))).map
+    (maxPoles o (uncovered (Term.polesList os) (Term.polesList (its.map itemFactor)))).map
       Term.oneOf)
-  generalize sortBy _ _ = L at hL
+  unfold sortFactors; generalize sortBy _ _ = L at hL
   have hu : ∀ f ∈ L, (uItem 1 f).coefficient = 1 ∧ f.factorOk = true := fun f hf => by
     rcases List.mem_append.1 (hL.mem_iff.1 hf) with hf | hf <;>
       obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hf
@@ -736,10 +752,9 @@ private theorem uFactor_shape {o : Orders} {me : ℕ} {R : RegistryRules} {t : T
     simp only [uItem] at hy; split at hy; · simp at hy
     simp only [List.mem_singleton] at hy; subst hy
     simp only [Term.nodeOk, canonicalPower, Bool.and_eq_true] at hn
-    refine ⟨by simpa, hn.1.1.1.1, fun c i e => ?_⟩
+    refine ⟨by simpa, hn.1.1.1.1.1, fun c i e => ?_⟩
     subst e
-    have h2 : mergeCondition i j = false := by
-      have := hn.2; simp only [Bool.and_eq_true, Bool.not_eq_true'] at this; exact this.1
+    have h2 : mergeCondition i j = false := by simpa using hn.1.2
     have := mergeCondition_false.1 h2; dsimp only; omega
   | _ => simp only [uItem, List.mem_singleton] at hy; subst hy; simp_all [ItemShape, Term.factorOk]
 /-- The reduction of a merged item that is no root: dropped at 0, `i` modulo 4, or kept. -/
@@ -955,24 +970,24 @@ public theorem settleItems_shape {o : Orders} (hK : TotalCmp (Key.cmp o)) {me me
     · cases h; exact fun z hz => hall z (List.mem_append_left _ hz)
     · exact settleItems_shape hK h hall
 /-- A zero witness reads back with the coefficient 0. -/
-public theorem zeroWitness_parts {me : ℕ} {bs : List Term} {A : ProductParts}
-    (h : factorParts me 1 (zeroWitness bs) = .value A) : A.coefficient = 0 := by
+public theorem zeroWitness_parts {o : Orders} {me : ℕ} {ws : List Term} {A : ProductParts}
+    (h : factorParts me 1 (zeroWitness o ws) = .value A) : A.coefficient = 0 := by
   unfold zeroWitness at h; split at h
   · cases h; simp
   · obtain ⟨ps, -, h⟩ := bind_eq_value.1 h; cases h; simp [foldl_append]
 /-- Assemblies of settled parts with the same coefficient, the same items where it is not
-0, and the same bases in `N` of the factors and the ones are equal. -/
+0, and the same open poles of the factors and the ones are equal. -/
 public theorem finish_eq {o : Orders} (ho : o.Total) {p q : ProductParts}
     (hc : p.coefficient = q.coefficient) (hi : p.coefficient ≠ 0 → p.items = q.items)
-    (hN : ∀ b, b ∈ Term.negBasesList (p.items.map itemFactor ++ p.ones) ↔
-      b ∈ Term.negBasesList (q.items.map itemFactor ++ q.ones)) : finish o p = finish o q := by
+    (hN : ∀ b, b ∈ Term.polesList (p.items.map itemFactor ++ p.ones) ↔
+      b ∈ Term.polesList (q.items.map itemFactor ++ q.ones)) : finish o p = finish o q := by
   obtain ⟨c, its, os⟩ := p; obtain ⟨c', its', os'⟩ := q
   dsimp only at hc hi hN; subst hc
   by_cases h0 : c = 0
   · unfold finish; dsimp only; rw [ite_eq_left h0, ite_eq_left h0,
-      maxBases_congr (termCmp_total o ho) hN]
+      maxPoles_congr (termCmp_total o ho) hN]
   · obtain rfl := hi h0
     exact finish_congr (termCmp_total o ho) fun b => by
-      have := hN b; rw [mem_negBasesList_append, mem_negBasesList_append] at this; tauto
+      have := hN b; rw [mem_polesList_append, mem_polesList_append] at this; tauto
 
 end Kalyx.Proofs.Terms.Products

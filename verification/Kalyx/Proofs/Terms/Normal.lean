@@ -1,6 +1,6 @@
 module
 
-public import Kalyx.Statements.Terms
+public import Kalyx.Statements.Terms.Constructors
 import Kalyx.Proofs.Terms.Faults
 import Kalyx.Proofs.Terms.Grouping
 import Kalyx.Proofs.Terms.Closure
@@ -10,15 +10,15 @@ import Kalyx.Proofs.Terms.Closure
 
 One theorem for each registered statement of `Kalyx.Statements.Terms` about
 the canonical forms that the constructors return: their independence of the
-order and the grouping of the operands, their closure and idempotence,
-merging, the bases of negative powers, the faults of strict evaluation and the
-atomicity of calls, whose type is exactly that statement. Each theorem
-assembles the results of the helper modules, which register nothing:
-`Kalyx.Proofs.Terms.Sums` and `Kalyx.Proofs.Terms.Products` for sums and
-products, `Kalyx.Proofs.Terms.Grouping` for the grouping of products and the
-powers of roots, `Kalyx.Proofs.Terms.Closure` for the closure, the rebuild and
-the negation, `Kalyx.Proofs.Terms.Bases` for the bases of negative powers and
-the calls, and `Kalyx.Proofs.Terms.Faults` for strict evaluation.
+order and the grouping of the operands, their closure and idempotence, the
+bases of negative powers, the faults of strict evaluation and the atomicity of
+calls, whose type is exactly that statement; merging is in `FreeSymbols.lean`.
+Each theorem assembles the results of the helper modules, which register
+nothing: `Kalyx.Proofs.Terms.Sums` and `Kalyx.Proofs.Terms.Products` for sums
+and products, `Kalyx.Proofs.Terms.Grouping` for the grouping of products and
+the powers of roots, `Kalyx.Proofs.Terms.Closure` for the closure, the rebuild
+and the negation, `Kalyx.Proofs.Terms.Bases` for the bases of negative powers
+and the calls, and `Kalyx.Proofs.Terms.Faults` for strict evaluation.
 -/
 
 namespace Kalyx.Proofs.Terms

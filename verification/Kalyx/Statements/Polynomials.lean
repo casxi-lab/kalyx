@@ -5,7 +5,7 @@ public import Kalyx.Spec.Polynomials.Evaluate
 public import Kalyx.Spec.Polynomials.Maps
 public import Kalyx.Spec.Polynomials.Ring
 public import Kalyx.Spec.Polynomials.Terms
-public import Kalyx.Spec.Terms.Semantics
+public import Kalyx.Spec.Terms.Meaning
 public import Mathlib.Algebra.Polynomial.Derivative
 
 /-!

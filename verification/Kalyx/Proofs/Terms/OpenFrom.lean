@@ -11,8 +11,7 @@ apart into bases, factors, cores, radicands and open poles, and by putting
 numbers, powers, products and sums together. `Kept Q` says that these steps
 keep the property `Q`, and `OpenFrom ts u` that the term `u` has every such
 property that the terms `ts` have. That the result of a constructor comes from
-its operands in this sense is not proved here; it is left to the proofs about
-the constructors.
+its operands in this sense is proved in `Bases.lean`.
 
 Two consequences of `OpenFrom ts u`: every node of `u` is built or a node of
 one of `ts` (`NodesFrom`); and where the terms `ts` are values with their
@@ -25,8 +24,7 @@ is `Valued` and `PlainDefinedAt` together, not `PlainDefinedAt` alone.
 namespace Kalyx.Proofs.Terms
 
 open Kalyx.Spec.Terms
-open Kalyx.Spec.Terms.OpenPoles (Term.poles)
-open Kalyx.Statements.Terms.OpenPoles
+open Kalyx.Statements.Terms
 
 variable {ts : List Term} {u : Term}
 
@@ -97,7 +95,7 @@ public theorem OpenFrom.plainDefinedAt {I : Interp} {ρ : Assignment} (h : OpenF
   · intro b k; rw [valued_power, PlainDefinedAt]
   · intro c fs; rw [valued_product, PlainDefinedAt, plainDefinedList_iff, forall₂_and]
   · intro c ms; rw [valued_sum, PlainDefinedAt, plainDefinedPairs_iff, forall₂_and]
-  · obtain ⟨hd, rest, rfl, hc, -⟩ := root_registered hr
+  · obtain ⟨-, hd, rest, rfl, hc, -⟩ := rootOf_some hr
     exact ⟨(valued_call fun e => by rw [e] at hc; cases hc).1 h.1 u (.head _),
       (plainDefinedAt_registered hc).1 h.2 u (.head _)⟩
 
