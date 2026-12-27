@@ -1018,6 +1018,13 @@ impl Term {
         self.0.negative
     }
 
+    /// Whether the term is a scoped call, which a witness keeps as a whole: a
+    /// `piecewise` that holds a negative power, a `substitute` whose target
+    /// holds one, or a `derivative` whose first operand holds a scoped call.
+    pub(crate) fn is_scoped_call(&self) -> bool {
+        formal::is_scoped_call(self)
+    }
+
     /// The children of the term in their stored order: the base of a power,
     /// the factors of a product, the cores of the monomials of a sum, the
     /// arguments of a call in their given order (`[u, x1, v1, ...]` for

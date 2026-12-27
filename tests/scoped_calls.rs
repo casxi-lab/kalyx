@@ -888,17 +888,28 @@ fn the_default_limits_allow_a_few_layers_of_conditions() {
     }
 }
 
-// A request in which nothing cancels does not pay for the witnesses that it does
-// not have: this one needs 98,466 of the 100,000 units of the default `max_work`,
-// as it did in release 0.2.
+// A request without a scoped call pays nothing for them: each of these needs the
+// work that it needed in release 0.2. Nothing cancels in the first one, which
+// comes close to the default `max_work` of 100,000 units. In the others, a factor
+// becomes 0 beside a function call or beside a power of a reciprocal.
 #[test]
-fn a_derivative_without_a_witness_needs_no_more_work_than_in_release_0_2() {
+fn a_request_without_a_scoped_call_needs_the_work_of_release_0_2() {
     let factors: Vec<String> = (1..=15).map(|i| format!("(x + {i})")).collect();
-    let request = Request::new("f-diff", "x", &format!("x/({})", factors.join("*")));
-    let c = &mut Context::new(Limits::new(), CancelFlag::new());
-    let outcome = execute(&request, c);
-    assert!(outcome.result().is_ok(), "{outcome:?}");
-    assert_eq!(c.work_used(), 98_466);
+    let quotient = format!("x/({})", factors.join("*"));
+    for (operation, variable, input, work) in [
+        ("f-diff", "x", quotient.as_str(), 98_466),
+        ("fexpr", "", "sin(0/x)*log(y)", 151),
+        ("fexpr", "", "y*sin(0/x)*log(1/(y + 1))*log(z) + z", 430),
+        ("f-diff", "z", "z*(exp(0/x) - 1)*(1 + log(y))", 347),
+        ("fexpr", "", "0/(x^(-2)*y^(-2))", 303),
+        ("fexpr", "", "y + 0/(x^(-2)*z^(-2))", 448),
+        ("fexpr", "", "0/log(y)^(-2)", 139),
+    ] {
+        let c = &mut Context::new(Limits::new(), CancelFlag::new());
+        let outcome = execute(&Request::new(operation, variable, input), c);
+        assert!(outcome.result().is_ok(), "{input}: {outcome:?}");
+        assert_eq!(c.work_used(), work, "{operation} of {input}");
+    }
 }
 
 // One cancelled call, not nested, in the condition of another call exceeds

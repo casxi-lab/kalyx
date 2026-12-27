@@ -4604,6 +4604,7 @@ fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
         format!("sin(0*{call}) + x"),
         format!("0*derivative({call}, x, 1)"),
         format!("piecewise(y > 2, 0*{call}, 1/z)"),
+        "0*piecewise(y > 4, 1 + log(x - 5) + 0/z, 1 + log(x - 5))".to_owned(),
     ] {
         let raw = parse(&source, c).unwrap();
         assert!(raw.has_negative_power(), "{source}");

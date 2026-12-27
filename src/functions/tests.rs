@@ -360,6 +360,44 @@ fn a_removed_witness_of_a_call_leaves_the_domain_of_the_call() {
     }
 }
 
+// A `piecewise` whose branches become equal is replaced by their common value.
+// When a removed witness kept that call, it leaves the domain of the value too,
+// also where a call that is not defined everywhere is only a part of the value.
+#[test]
+fn a_removed_witness_leaves_the_domain_of_the_common_value_of_two_branches() {
+    let mut context = ctx();
+    let choice = "or(not(z > 0), and(x != 0, z > 0))";
+    for (value, domain) in [
+        ("log(y)", "y != 0"),
+        ("1 + log(y)", "y != 0"),
+        ("2*log(y)", "y != 0"),
+        ("log(y)^2", "y != 0"),
+        (
+            "1 + derivative(abs(y), y, 1)",
+            "defined(derivative(abs(y), y, 1))",
+        ),
+    ] {
+        let call = format!("piecewise(z > 0, {value} + 0/x, {value})");
+        for (input, term) in [
+            (format!("0*{call}"), "0"),
+            (format!("{call}^0"), "1"),
+            (format!("t + {call} - {call}"), "t"),
+            (format!("sin(y + 0*{call})"), "sin(y)"),
+        ] {
+            let parsed = parse(&input, &mut context).unwrap();
+            let (clean, left) = remove_negative_exponents(&parsed, &mut context).unwrap();
+            assert_eq!(
+                (
+                    clean.display(&mut context).unwrap(),
+                    left.display(&mut context).unwrap()
+                ),
+                (term.to_owned(), format!("and({domain}, {choice})")),
+                "{input}"
+            );
+        }
+    }
+}
+
 #[test]
 fn asin_pi_rejected_in_both_parse_and_from_term() {
     let mut context = ctx();

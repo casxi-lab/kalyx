@@ -240,7 +240,7 @@ evaluates `c` first:
 **Negative-exponent witness removal (`remove_negative_exponents`).**
 `remove_negative_exponents(term, context)` rejects conditions with
 `FaultKind::Syntax` and operates strictly through public `Term` accessors and
-constructors:
+constructors, and the term core's own test for a scoped call:
 
 - Strict positions are the root and operands of sums, products, powers,
   registered calls, and the condition of a strict `piecewise` when that
@@ -260,8 +260,12 @@ constructors:
     `0 * x^(-1) -> (0, x != 0)` and `(x^(-1))^0 -> (1, x != 0)`. The condition
     `b != 0` has no truth value where the base `b` itself is undefined.
   - A scoped call, which the term core keeps whole, is rewritten as at any other
-    strict position and then records its whole domain, since the bases inside it
-    do not tell where it is undefined:
+    strict position, and what it has become then records its whole domain, since
+    the bases inside it do not tell where it is undefined. Where equal branches
+    have collapsed, this is the domain of their common value:
+    `0*piecewise(z > 0, 1 + log(y) + 0/x, 1 + log(y))` returns 0 with the
+    condition `and(y != 0, or(not(z > 0), and(x != 0, z > 0)))`. Where the call is
+    still a call, the domain is:
     - for `piecewise(c, a, e)`, the domain $D_c$ of the condition, with `and`
       and `or` read as strong Kleene connectives, conjoined with
       $(c \land D_a) \lor (\lnot c \land D_e)$, so that a base in a branch
@@ -273,6 +277,11 @@ constructors:
     - for a `substitute`, `defined` of the call conjoined with the domains of
       the bound values: `0*substitute(1/t, t = 1/y)` returns
       `(0, and(y != 0, defined(substitute(t^(-1), t = y^(-1)))))`.
+- A product in which the rewriting makes a factor 0, such as `sin(0/x)*log(y)`,
+  becomes 0, and its other factors record the same: their strict negative bases
+  when no factor held a scoped call, and otherwise whole domains as above. The
+  domain of a function call beside such a factor is not recorded without a
+  scoped call; the build of a `FunctionValue` adds it.
 - Opposite-sign powers of equal bases in products merge by summing exponents
   (including sum content extraction so `(2*x + 2*y) / (x + y)` yields
   `(2, x + y != 0)`, and bounded multi-round re-merging when root lowering such
