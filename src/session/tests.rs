@@ -5633,7 +5633,7 @@ const REPRESENTATIVES: [Representative; 37] = [
             session
         },
         call: |session, c| call(session, ("series-coeff", "T", &[("power", "3")]), c),
-        points: 13,
+        points: 15,
         least: (14, 101),
         ..VALUE
     },

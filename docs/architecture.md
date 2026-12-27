@@ -793,18 +793,42 @@ $C$ and a scope $S$, an explicit value that holds assumptions about names.
   $(t, C, S)$ is $[t]$ where $C$ is true and $[t]$ is defined, and undefined
   elsewhere. At an assignment that does not satisfy $S$, it asserts nothing.
 - **The scope is the premise of the assertion.** Building a function value
-  (`fexpr`), the term constructors and the decision of conditions never read
-  the scope; only the scoped rewriting `f-refine` and the assumption queries
-  `ask` and `f-ask` read it. So with the scope "$x$ is positive", the
-  function value of $\sqrt{x^2}$ keeps $\sqrt{x^2}$, and `f-refine` rewrites
-  it to $x$.
+  (`fexpr`) and the term constructors never read the scope. The assumption
+  queries `ask` and `f-ask` answer by it, `f-refine` rewrites the value by it,
+  and `approx` takes no point that contradicts it. `f-diff` and `f-series` find
+  by it whether a rule or an expansion holds, and `f-subs` uses it for
+  conditions only. These three simplify the condition of the result by it, and
+  `f-subs` and `f-diff` also decide the condition of a `piecewise` by it. So
+  with the scope "$x$ is positive", the function value of $\sqrt{x^2}$ keeps
+  $\sqrt{x^2}$, `f-refine` rewrites it to $x$, and `f-diff` in $x$ of
+  $\lvert x \rvert$ is 1. In the first operand of a `substitute` or a
+  `derivative`, `f-subs` uses no fact about the symbol that the call binds or
+  differentiates by, since it is not the symbol there that the scope is about.
 - **Substitution.** Write the scope of a value as $S' \land (x : M)$, where
   $M$ holds its facts about $x$. Substituting the value $(t_u, C_u, S_u)$ for
   $x$ turns these facts into a condition $F_M(t_u)$ on the substituted term:
 
   ```math
-  \bigl( t[x := t_u],\ C[x := t_u] \land C_u \land F_M(t_u),\ S' \land S_u \bigr)
+  \bigl( t[x := t_u],\ C[x := t_u] \land C_u \land P(t_u) \land F_M(t_u),\ S' \land S_u \bigr)
   ```
+
+  Here $P(t_u)$ says that the base of every negative power that $t_u$ still
+  holds is not 0: $C_u$ is `true` for $1/t$, and $P(t_u)$ is $t \ne 0$. So the
+  result has no value where $u$ has none, wherever $x$ stands in $t$ and also
+  when it is gone from the result: $0 \cdot x$ with $x = 1/t$ is 0 with the
+  condition $t \ne 0$, as it is with $x = \log t$.
+
+  A part that the substitution leaves without a value makes the request fail,
+  but inside `defined` it makes `defined` false. A `piecewise` is decided when
+  its condition is `true` or `false` after a simplification under the scope.
+  Inside `defined` and in the first operand of a `substitute` or a `derivative`,
+  the simplification keeps a condition that has no truth value at some points,
+  since no condition of the result says so there.
+  [FEX-R13](components/functions/contract.md#fex-r13) states these rules.
+
+  The substitution into a bare term, `subs`, has no condition: it does not
+  simplify one, decides a `piecewise` only by a condition that is `true` or
+  `false` already, and does not report where $u$ has no value.
 
   An operation on two values joins their scopes by intersecting their facts
   about each name, and fails with `ContradictoryAssumptions` when an
@@ -873,9 +897,17 @@ weaker guarantee rather than enforcing $D_c$ everywhere.
   $\mathrm{piecewise}(\mathrm{true}, 7, 1/0)$ is 7, while $1/0$ alone fails
   with `DivisionByZero`. When it is undecided, both branches are built
   strictly, so $\mathrm{piecewise}(x \gt 0, \log 0, 3)$ fails with
-  `OutsideDomain`. Substitution, `at` and `f-refine` decide the condition
-  first as well when they rebuild a `piecewise`. Every term that is built is
-  evaluated [strictly](#strict-numeric-evaluation).
+  `OutsideDomain`. A condition is decided here only when it is a truth literal:
+  $\mathrm{piecewise}(0 = 0, 1, 1/0)$ fails with `DivisionByZero`. `f-refine`,
+  `f-subs` and `f-diff` simplify the condition first, and `subs` does not:
+  `f-subs` of $\mathrm{piecewise}(x = 0, 1, 1/x)$ with $x = 0$ is 1, and `subs`
+  fails with `DivisionByZero`. When a condition stays undecided after a
+  substitution, both branches are built strictly again, although one of them
+  alone may have a value: `f-subs` of
+  $\mathrm{piecewise}(t \gt y, x/(x - 1), t)$ with $x = 1$ fails with
+  `OutsideDomain`. `at` takes a rational function and no `piecewise` that is
+  still in the term. Every term that is built is evaluated
+  [strictly](#strict-numeric-evaluation).
 - **A `piecewise` that cancels.** The term core keeps a `piecewise` that holds a
   negative power whole where it [cancels](#negative-exponent-invariant), so a
   base in a branch counts only where that branch is selected:
@@ -912,7 +944,13 @@ that is removed with its witness is carried by its own domain.
 
 - $x^2 x^{-1}$ gives $x$ with $x \ne 0$, and $0 \cdot x^{-1}$ gives 0 with
   $x \ne 0$; $1/x$ stays as it is. `f-subs` with $x = 0$ therefore fails with
-  `OutsideDomain` on $x^2 x^{-1}$, as it does on $1/x$.
+  `OutsideDomain` on $x^2 x^{-1}$, as it does on $1/x$. A power that stays adds
+  nothing to the condition, since the term shows it. An answer that does not
+  show the term, or not all of it, adds $b \ne 0$ for the base $b$ of each such
+  power that it hides: that of
+  [`f-ask`](components/functions/contract.md#f-ask), a
+  [series](components/functions/contract.md#fex-r12) and a coefficient of
+  `series-coeff`.
 - $\mathrm{piecewise}(x = 0, 1, x/x)$ is 1 everywhere, and `f-subs` with
   $x = 0$ gives 1.
 - $0 \cdot \mathrm{piecewise}(x = 0, 1, 1/x)$ gives 0 with the condition
@@ -1767,14 +1805,14 @@ no partial line, and the same bytes for the same outcome under every
 context. For every line written by a released request, apart from the lines of
 the requests that a
 [correction of a charge or a check](components/command/contract.md#command-entry)
-makes run out of a limit earlier or later and those whose result is listed in
-[changed results of released operations](components/command/contract.md#changed-results-of-released-operations),
-the number of fields, field order and bytes of each released kind do not change;
-new information comes as a new kind of line or as a trailing field added to a
-value kind that no tagged release has written yet, and that value kind always
-carries the trailing field thereafter. An `answer` line's number of fields is fixed
-jointly by the line kind and field 5 (the value kind), and a `committed`
-line's by the line kind and field 6 (the value kind):
+makes run out of a limit earlier or later and those that the changes listed in
+[changed results of released operations](components/command/contract.md#changed-results-of-released-operations)
+affect, the number of fields, field order and bytes of each released kind do not
+change; new information comes as a new kind of line or as a trailing field added
+to a value kind that no tagged release has written yet, and that value kind
+always carries the trailing field thereafter. An `answer` line's number of
+fields is fixed jointly by the line kind and field 5 (the value kind), and a
+`committed` line's by the line kind and field 6 (the value kind):
 
 | Kind | Fields | Written for |
 | --- | --- | --- |

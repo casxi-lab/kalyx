@@ -194,13 +194,18 @@ evaluates `c` first:
     `piecewise(x > 0, piecewise(x > 0, undefined, y), undefined)` yields `y`
     with the condition `and(x > 0, not(x > 0))`. A condition that an operation
     reduces to `false` later, for example by its scope or by a binding, fails
-    with `FaultKind::OutsideDomain` without a span.
+    with `FaultKind::OutsideDomain` without a span. This is about the condition
+    of the value itself: a part inside `defined` that has no value makes the
+    `defined` false instead ([FEX-R13](#fex-r13)).
   - Evaluating `undefined` in any other position fails with
     `FaultKind::OutsideDomain` at the `undefined` span.
 - When `c` is undecided and neither branch is `undefined`, both branches are
   built strictly left to right (any error in either branch fails the whole
   build with its span), and the branch condition is
   $C_c \land ((c \land C_a) \lor (\lnot c \land C_b))$.
+  Building simplifies no condition, so `0 == 0` and `3 > 0` are undecided:
+  `fexpr` of `piecewise(0 == 0, 1, 1/0)` fails with `Fault(DivisionByZero)`.
+  [FEX-R13](#fex-r13) states how a substitution decides a condition.
 - When the two built branch terms are structurally equal (`a.equals(b)`), the
   `piecewise` collapses to `a` while conjoining the branch condition and `b != 0`
   for every strict negative-exponent base occurring in `c` when `c` is a
@@ -219,15 +224,25 @@ evaluates `c` first:
 - For `derivative(u, x, n)`: when `n == 0` reduces the derivative to `u`, the
   condition is $C_u \land C_n$. When $n \ge 1$ builds a formal `derivative`
   node, the condition is `defined(derivative(u, x, n))` conjoined with $C_n$
-  (without conjoining $C_u$).
+  (without conjoining $C_u$). Where a `derivative` with $n \ge 1$ that is not a
+  scoped call cancels in the operand of `defined`, in the target of `substitute`
+  or in the first operand of `derivative`, its domain is lost, like that of a
+  function call
+  ([limits](../terms/contract.md#negative-exponents-and-witnesses)): `fexpr` of
+  `piecewise(defined(0*derivative(abs(x), x, 1)), 3, 4)` is
+  `piecewise(defined(0), 3, 4)`, which is 3 at $x = 0$, where the input is 4.
 - For `substitute(u, x_1 = v_1, ..., x_k = v_k)`: the condition is
   `defined(substitute(u, ...))` conjoined with the RHS binding conditions
   $C_{v_1}, \dots, C_{v_k}$ (without leaking $C_u$ for bound variables). This
   holds where the call cancels as well: `fexpr` of
   `0*substitute(1/t, t = x) + x` is `x` with the condition
   `defined(substitute(t^(-1), t = x))`, which asks nothing of a symbol `t`
-  outside the call.
-- For `defined(u)`: the condition is `true`.
+  outside the call. In the same way, a fact of the scope about `t` says nothing
+  about the `t` in the target, and a substitution decides no condition there by
+  it ([FEX-R13](#fex-r13)).
+- For `defined(u)`: the condition is `true`. A substitution that leaves a part
+  of `u` without a value makes `defined(u)` false where that part is needed, and
+  does not fail ([FEX-R13](#fex-r13)).
 - If an erased `undefined` branch occurred inside the operand of a formal
   `derivative` ($n \ge 1$), the target of `substitute`, or the operand of
   `defined`, building fails with `FaultKind::OutsideDomain` rather than
@@ -257,7 +272,11 @@ constructors, and the term core's own test for a scoped call:
   witnesses kept whole. At region completion, only non-constant bases in
   $\text{candidates} \setminus N_s(t^*)$ emit `b != 0`, and each of these calls
   emits its domain; uncancelled negative powers remain as written without
-  redundant conditions, so `1/x` returns `(x^(-1), true)`.
+  redundant conditions, so `1/x` returns `(x^(-1), true)`. Some results do not
+  show every power that the value writes, and their conditions have `b != 0` for
+  it in addition: that of [`f-ask`](#f-ask), that of a series
+  ([FEX-R12](#fex-r12)) and, for the powers of the bound values, that of
+  `FunctionValue::substitute` ([FEX-R13](#fex-r13)).
 - The three [term-core
   witnesses](../terms/contract.md#negative-exponents-and-witnesses) are stripped
   in strict positions: zero products, zero sum monomials and power-zero one
@@ -344,7 +363,9 @@ with zero native recursion
 ([convention 15](../../conventions/public-api.md#15-depth)). Sorting,
 deduplication, and set difference over `Term` lists use iterative bottom-up
 merge sort and two-pointer scans charging `context` at every step and comparing
-terms solely via `Term::compare`.
+terms solely via `Term::compare`. The walk that finds the negative powers that a
+term still writes, for the conditions of [`f-ask`](#f-ask), of a series and of
+the bound values of a substitution, is iterative and charged in the same way.
 
 ### FEX-R07
 
@@ -366,6 +387,32 @@ cancellation, and deadlines. Errors from syntax building carry node byte spans
 via `Error::with_default_span`. No production path panics; broken internal
 invariants return `FaultKind::Internal`
 ([convention 12](../../conventions/public-api.md#12-no-panic)).
+
+The length of a condition grows with the nesting of the value. The conditions
+that [`f-ask`](#f-ask), [FEX-R12](#fex-r12) and [FEX-R13](#fex-r13) add for
+negative powers write each base out, so for divisions nested in divisors they
+grow with about the square of the number of layers. An `and` or an `or` writes
+the domain of each operand twice ([FEX-R03](#fex-r03)). Where they are nested in
+one another and the operands have domains, such as those of calls of `log`, the
+length therefore grows exponentially. In `piecewise(c, 1, 2)`, a layer
+`and(or(c, log(x - k) > y), log(y - k) > x)` around the condition `c` multiplies
+the condition of `f-ask` by about 4: it has 18,743 bytes for 4 layers around
+`x > 0`, with $k$ from 0 to 3, and 5 layers fail with `ResourceLimit` under the
+default limits. With `1/(x - k)` and `1/(y - k)` in place of the logarithms,
+each layer adds 94 bytes.
+
+`f-subs` computes the domain of these conditions again, and so do `f-refine`,
+`f-diff` and `f-series` where the scope decides a comparison in them whose
+operands have a domain, such as `1/x > 0` with `x: positive`. Their work then
+grows by a larger factor with each layer. It also grows faster than any fixed
+power of the number of layers for calls with a domain that are nested without an
+`and` or an `or`, as in `log(1/(q - 1))` with the inner layer `q`. In `f-subs`,
+the same holds inside `defined` and in the first operand of a `substitute` or a
+`derivative` for conditions such as `1/q == 0` that are nested in one another,
+since the operation looks there for the points where a condition has no truth
+value ([FEX-R13](#fex-r13)).
+[Deep nesting of scoped calls](../terms/contract.md#charges) names some depths
+at which the default limits are reached.
 
 ### FEX-R09
 
@@ -622,6 +669,13 @@ differentiates `self` with respect to `variable` `order` times under
   `defined(derivative(abs(x), x, 1))`, which is false at `x = 0`, where the
   derivative is 0. Only a formal `derivative` of the whole, as below, asks for no
   more than its own existence.
+- **The condition is about the point, not about the points near it.** Where the
+  result is a formal `derivative`, the condition says that the input has a value
+  at the point and that the derivative of the written term exists there. It does
+  not say that the input is defined near the point: `f-diff` in `x` of
+  `piecewise(x == 0, 5*x, undefined)` is `derivative(5*x, x, 1)` with the
+  condition `and(x == 0, defined(derivative(5*x, x, 1)))`, which is true at
+  $x = 0$, although the input has a value at no other point.
 - **Assumption interior, domain interior, and `piecewise` stability.** Each
   differentiation step simplifies the active condition via
   `simplify_condition_only` (rejecting `false` with `Fault(OutsideDomain)`),
@@ -674,7 +728,8 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
   (`ResourceLimit(Exponent)` on excess); and simplifies `self.condition`
   strictly through `simplify_condition_only` (never invoking
   `FunctionValue::refine`), rejecting literal `false` with
-  `Fault(OutsideDomain)`.
+  `Fault(OutsideDomain)`. The poles that the answer does not show, below, are
+  added after this step.
 - **Representation, invariants, and storage cost.** `SeriesExpansion` holds
   private `source`, `variable`, `center`, `order`, `coefficients`, `condition`,
   and `assumptions`. When evaluated (`is_evaluated() == true`),
@@ -691,19 +746,41 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
   `0*piecewise(y == x, x, 1/y)` with `center=0` has no coefficients and the
   condition `or(y == x, and(y != 0, not(y == x)))`. For $y = 0$ this is false at
   every $x \ne 0$, although it is true with $x$ replaced by the center 0.
-- **What the condition leaves out.** The condition does not say that the base of
-  a negative power that stays in the input is not 0. Where the base holds the
-  variable and the result has coefficients, the expansion has shown that it is
-  not 0 near `center`. Any other such power is shown by the coefficients, except
-  in three cases. `order` cuts its term off: the series of `x^2/y` at `center=0`
-  with `order=1` has no coefficients and the condition `true`. The other factor
-  of its product has no coefficient, because it is 0 or because its coefficients
-  cancel: with every `order` above 1, the series of
-  `(x*(x + 1) - x^2 - x)/y + x` and of `(sin(x)^2 + cos(x)^2 - 1)/y + x` at
-  `center=0` are `x` with the condition `true`. The result is unevaluated: the
-  ones of `abs(x)/y` and `1/(x + y)` have the condition `true` as well. The
-  domains of function calls and the witnesses of cancelled poles are in the
-  condition also in a term that is cut off: for `x^2*log(y)` it is `y != 0`.
+- **Poles that the answer does not show.** The condition also says that the base
+  of a negative power is not 0 where the input writes such a power and the
+  answer does not show it. A base that is a rational number or a constant such
+  as `pi` is never 0 and adds nothing.
+  - *With coefficients*, the condition holds `b != 0` for each base `b` without
+    `variable` of which no coefficient writes a negative power. This covers a
+    term that `order` cuts off: the series of `x^2/y` at `center=0` with
+    `order=1` has no coefficients and the condition `y != 0`. It also covers a
+    factor beside one that has no coefficient, because it is 0 or because its
+    coefficients cancel: with every `order` above 1, the series of
+    `(x*(x + 1) - x^2 - x)/y + x` and of `(sin(x)^2 + cos(x)^2 - 1)/y + x` at
+    `center=0` are `x` with the condition `y != 0`. A base that holds the
+    variable adds nothing, since the expansion has shown that it is not 0 near
+    `center`.
+  - A coefficient shows a base only by a negative power of this same base. So
+    the condition can say more than is needed: for `x/(y^2 + y) - x^3/y` with
+    `order=2` it is `y != 0`, although the coefficient `(y + y^2)^(-1)` has no
+    value at $y = 0$ either, and for `x^2/log(2)` with `order=1` it is
+    `log(2) != 0`.
+  - *Without coefficients*, the condition holds the poles of every negative
+    power that the input still writes, by the rule of [`f-ask`](#f-ask), by
+    branch in a `piecewise` and also for a base that holds the variable: it is
+    `y != 0` for `abs(x)/y`, `x + y != 0` for `1/(x + y)` and `x != 0` for
+    `abs(x)/x`.
+  - These conditions are not simplified under `self.assumptions()`, so the
+    expansion does not fail with `Fault(OutsideDomain)` for them: the series in
+    `y` of `abs(y)/x` at `center=0` with `scope=x: zero` is unevaluated and has
+    the condition `x != 0`.
+
+  The domains of function calls and the witnesses of cancelled poles are in the
+  condition also in a term that is cut off: for `x^2*log(y)` it is `y != 0`. The
+  session operation
+  [`series-coeff`](../session/contract.md#roles-of-the-implemented-operations)
+  shows one coefficient only and adds the bases of the negative powers that the
+  others write and this one does not.
 - **Zero native recursion and exact order propagation.** Expression traversal
   runs over an explicit heap stack with zero native recursion. Truncated
   Laurent jets track proved remainder order exactly: sum takes
@@ -794,7 +871,24 @@ preserving `context.retained()` on every error or cancellation:
   canonical positive-before-negative `Property::ALL` order) into canonical
   `is_<prop>(v)` and `not(is_<prop>(v))` condition predicates on its
   replacement term $v$, and every replacement value's domain condition is
-  retained.
+  retained, together with its poles as the next rule states.
+- **The points where a bound value has no value.** Where a bound value has no
+  value, the result of `FunctionValue::substitute` has none. Its condition holds
+  the domain condition of every bound value and says that the base of every
+  negative power that the value writes is not 0, by the rule of
+  [`f-ask`](#f-ask). This does not depend on where the symbol stands, nor on
+  whether it is still in the result: `f-subs` of `0*x` with `x = 1/t` is `0`
+  with the condition `t != 0`, as it is with `x = log(t)`, and `f-subs` of `y`
+  with `x = 1/t` is `y` with the condition `t != 0`. A `defined` around the
+  symbol does not change this: the condition of `piecewise(defined(x), 3, 4)`
+  with `x = 1/t` holds `t != 0`. To ask whether `1/t` is defined, write it in
+  the input: `piecewise(defined(1/t), 3, 4)` is 4 at $t = 0$. These conditions
+  are simplified under the target scope with all the others: for `0*x` with
+  `x = 1/t`, `scope=t: positive` gives the condition `true`, and `scope=t: zero`
+  makes the request fail with `Fault(OutsideDomain)`. For the names that a
+  session replaces in an operand, [the session
+  contract](../session/contract.md#bound-names-in-operands) states what is
+  recorded.
 - **Formal nodes, capture avoidance, and lazy `piecewise`.** Formal
   `substitute` nodes shadow their bound variables inside their target while
   substituting outer bindings into their right-hand sides; any unshadowed outer
@@ -803,20 +897,97 @@ preserving `context.retained()` on every error or cancellation:
   push safe parameter bindings inside the integrand and defer bindings
   targeting or capturing the differentiation variable by wrapping in a formal
   `substitute` node (preserving `defined(...)` in `FunctionValue::substitute`).
-  `piecewise` simplifies its substituted condition first under the target scope
-  and substitutes only the selected branch when the condition reduces to `true`
-  or `false`.
+  `FunctionValue::substitute` simplifies the substituted condition of a
+  `piecewise` first and substitutes only the selected branch when the condition
+  reduces to `true` or `false`: `f-subs` of `piecewise(x == 0, 1, 1/x)` with
+  `x = 0` is 1. When it stays undecided, both branches are substituted, and an
+  error in either fails the request, although the other branch may have a value:
+  `f-subs` of `piecewise(t > y, x/(x - 1), t)` with `x = 1` fails with
+  `Fault(OutsideDomain)`.
+- **`substitute_term` simplifies no condition.** It has no condition to report
+  and decides a `piecewise` only by a truth literal, so `0 == 0` stays
+  undecided: `subs` of `piecewise(x == 0, 1, 2)` with `x = 0` is
+  `piecewise(0 == 0, 1, 2)`, and of `piecewise(x == 0, 1, 1/x)` it fails with
+  `Fault(DivisionByZero)`.
+- **Conditions without a truth value.** A condition has no truth value where an
+  operand that it needs has no value, such as `1/t == 0` at $t = 0$, or where
+  the order of two values that are not both real is asked for, such as `i > 0`.
+  - Where the condition of the value says at which points the conditions in its
+    term have a truth value, `simplify_condition_only` simplifies them as
+    everywhere else: `f-subs` of `piecewise(1/t == 0, 1, 2)` with `z = 1` is `2`
+    with the condition `t != 0`.
+  - Inside `defined`, and in the first operand of a `substitute` or a
+    `derivative`, no condition of the result says so. There a condition is
+    replaced only by one that is true, false and without a truth value at the
+    same points: `f-subs` of
+    `piecewise(defined(piecewise(1/(x - 1) != 0, 1, 2)), 3, 4)` with `y = 0`
+    keeps `(-1 + x)^(-1) != 0` and does not write `-1 + x != 0`, which is false
+    at $x = 1$. A fact that gives the operands a value everywhere, such as
+    `scope=t: positive` for `1/t > 0`, still decides the condition.
+  - The second rule holds in the whole term of a value that `FunctionValue::new`
+    made, whose condition need not cover the term.
+- **Facts about bound symbols.** In the first operand of a `substitute`, the
+  names that it binds are other symbols than those outside, and in the first
+  operand of a `derivative`, the symbol that it differentiates by also takes the
+  values near its own. So the facts of the scope about these symbols decide no
+  condition there. All other facts are used there, and those about these symbols
+  are used in the bound values and in the order of the derivative. In nested
+  calls, the symbols of each call around the condition count. `f-subs` of
+  `substitute(piecewise(x > 0, 1, 2), x = y)` with `scope=x: positive` and
+  `y = -1` is `substitute(piecewise(x > 0, 1, 2), x = -1)`, which is 2.
+
+  A condition in such an operand can be undecided only because of such a fact,
+  or only because of the points where it has no truth value. The branch that
+  would otherwise not be selected can then be without a value and does not fail
+  the request: `derivative(piecewise(x > 0, x, 1/t), x, 1)` with
+  `scope=x: positive` and `t = 0` has an answer, in which that branch is written
+  as the next rule states.
+- **Parts of a `defined` that have no value.** Inside `defined`, a negative
+  power of 0 and a call outside its domain fail neither `substitute_term` nor
+  `FunctionValue::substitute`. They make the innermost `defined` around them
+  false: `subs` and `f-subs` of `piecewise(defined(1/x), 3, 4)` with `x = 0` are
+  4. Where a `piecewise` or a connective that is not decided can leave the part
+  out, the `defined` stays and is false only where the part is needed. The part
+  is then written as a term that has no value anywhere, such as
+  `acos(exp(1))^(-1)`; how it is written is not a convention. With `x = 0`,
+  `subs` of `piecewise(defined(piecewise(y != 2, 1/x, 5)), 3, 4)` is
+  `piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4)`, which is
+  3 at $y = 2$ and 4 at every other $y$. The same holds for a `defined` in the
+  condition of a value. Every other error fails the request inside `defined` as
+  well: `NonIntegerExponent` and `Unsupported`, which are not about a point, and
+  `ResourceLimit`, for example of `piecewise(defined(x^4000), 3, 4)` with
+  `x = 2^4000`.
 - **Witness removal, `FEX-R09` separation, and poles.** After substituting both
   the term and condition of a `FunctionValue`, `remove_negative_exponents`
   removes any newly exposed cancelled negative-exponent witnesses with the
   conditions of [FEX-R05](#fex-r05), and `simplify_condition_only` simplifies
   the conjoined condition under the target scope without invoking
   `FunctionValue::refine` (`FEX-R09`). So `f-subs` of
-  `0*piecewise(x == 0, 1, 1/x)` with `x = 0` is `0` with the condition `true`. A
-  pole $0^{-k}$ ($k \gt 0$) inside `FunctionValue::substitute`, an out-of-domain
-  registered call, or a simplified condition of `false` fails with
-  `Fault(OutsideDomain)`, whereas bare `substitute_term` preserves strict
-  `Fault(DivisionByZero)` for $0^{-k}$.
+  `0*piecewise(x == 0, 1, 1/x)` with `x = 0` is `0` with the condition `true`.
+  Outside `defined`, a pole $0^{-k}$ ($k \gt 0$) inside
+  `FunctionValue::substitute`, an out-of-domain registered call, or a simplified
+  condition of `false` fails with `Fault(OutsideDomain)`, whereas bare
+  `substitute_term` preserves strict `Fault(DivisionByZero)` for $0^{-k}$.
+- **Limits.** A substitution can give a value at a point where the input has
+  none or another one:
+  - *A cancelled function call or derivative.* Inside `defined`, and in the
+    first operand of a `substitute` or a `derivative`, a function call and a
+    `derivative` of order 1 or more that is not a scoped call leave no domain of
+    their own where they cancel, as [the term
+    core](../terms/contract.md#negative-exponents-and-witnesses) states:
+    `f-subs` of `piecewise(defined(0*log(x)), 3, 4)` with `x = 0` is
+    `piecewise(defined(0), 3, 4)`, which is 3, and so is
+    `piecewise(defined(0*derivative(abs(x), x, 1)), 3, 4)`. Both inputs are 4 at
+    $x = 0$.
+  - *A bound value without a value, in `substitute_term`.* Its result has no
+    condition and does not say where a bound value has no value: `subs` of `0*x`
+    is `0` both with `x = 1/t` and with `x = log(t)`, also at $t = 0$. `f-subs`
+    returns these points in its condition.
+  - *A cancelled `piecewise` whose condition has no truth value.* When its
+    negative powers are gone, a cancelled `piecewise` leaves no domain either:
+    `f-subs` of `piecewise(defined(0*piecewise(x > 0, 1/y, 2)), 3, 4)` with
+    `x = i` and `y = 1` is `piecewise(defined(0), 3, 4)`, which is 3, although
+    `i > 0` has no truth value and the input is 4.
 
 `substitute_term` and `FunctionValue::substitute` do not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions) for
@@ -941,7 +1112,11 @@ that holds the name, without a span.
   3. Step 8 calls `scope.query(&term, property, context)` and constructs
      `QueryAnswer` with `(truth, evidence, None, scope)`.
 - **Result.** `Settled::Value(Answer::Query(QueryAnswer))`, written as an
-  eight-field `answer` line with `KIND = query` and `CONDITION = -`.
+  eight-field `answer` line with `KIND = query` and `CONDITION = -`. The answer
+  is about the points where the input has a value and does not say which these
+  are: `ask` of `1/x` with `property=real` and `scope=x: real` is `true`,
+  although `1/x` has no value at $x = 0$. [`f-ask`](#f-ask) returns the
+  condition.
 - **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
   `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
   `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,
@@ -966,15 +1141,40 @@ that holds the name, without a span.
      without automatic scoped rewriting), queries
      `fv.assumptions().query(fv.term(), property, context)`, and constructs
      `QueryAnswer` with
-     `(truth, evidence, Some(fv.condition().clone()), fv.assumptions().clone())`.
+     `(truth, evidence, Some(condition), fv.assumptions().clone())`, where
+     `condition` is `fv.condition()` joined with the conditions below for the
+     negative powers of `fv.term()`.
 - **Result.** `Settled::Value(Answer::Query(QueryAnswer))`, written as an
-  eight-field `answer` line with `KIND = query` and
-  `CONDITION = fv.condition()`. The condition holds the domains of the parts that
-  cancelled and of the calls, and no negative power that stays in the value
-  ([FEX-R05](#fex-r05)). The answer does not show the value, so it does not tell
-  that such a power is undefined where its base is 0: `f-ask` of `1/x` with
-  `property=real` and `scope=x: real` is `true` with the condition `true`,
-  although `1/x` has no value at $x = 0$.
+  eight-field `answer` line with `KIND = query` and the condition of step 3.
+  The condition holds the domains of the parts that cancelled and of the calls
+  ([FEX-R05](#fex-r05)). The answer does not show the value, so the condition
+  also holds `b != 0` for the base `b` of every negative power that the value
+  still writes: `f-ask` of `1/x` with `property=real` and `scope=x: real` is
+  `true` with the condition `x != 0`.
+  - A base inside another base counts as well: the condition of `1/(1 + 1/x)` is
+    `and(x != 0, 1 + x^(-1) != 0)`.
+  - In a branch of a `piecewise`, the condition is joined by branch: that of
+    `piecewise(y > 0, 1/x, 1)` is
+    `and(or(y > 0, not(y > 0)), or(not(y > 0), and(x != 0, y > 0)))`.
+  - In the condition of a `piecewise`, a comparison or a property predicate
+    counts, also below `not`: `piecewise(1/x > 0, 1, 2)` has
+    `and(x != 0, or(x^(-1) > 0, not(x^(-1) > 0)))`. Below an `and` or an `or`
+    nothing is added. The condition of the value already holds `or(c, not(c))`
+    for the condition `c` of the `piecewise`, by branch where a branch has a
+    domain, and this is not true where `c` has no truth value. `x != 0` would be
+    wrong for `piecewise(or(y > 0, 1/x > 0), 1, 2)`, which is 1 at $x = 0$ for
+    $y \gt 0$.
+  - Inside `substitute`, `derivative` and `defined` nothing is added. The
+    condition already holds `defined` of the first two, and a `defined` always
+    has a truth value.
+  - A base that is a rational number or a constant that is not 0, such as `pi`,
+    `i` or an algebraic constant, adds nothing. Any other base without a symbol
+    does: the condition of `1/sqrt(2)` is `sqrt(2) != 0`.
+  - What is added is not simplified under `scope`: with `scope=x: positive` the
+    condition of `1/x` is `x != 0` as well.
+
+  [FEX-R08](#fex-r08) states how the length of the condition grows with nesting,
+  exponentially where `and`s and `or`s with such domains are nested.
 - **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
   `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
   `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,
@@ -1012,6 +1212,7 @@ that holds the name, without a span.
      (operand 0) without invoking `FunctionValue::refine` auto-refinement.
 - **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
   as an eight-field `answer` line with `KIND = function-value`.
+  [FEX-R11](#fex-r11) states what the condition says.
 - **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`, `NonIntegerExponent`,
   `Unsupported`, `OutsideDomain`, `ContradictoryAssumptions`, `ResourceLimit`,
   `Cancelled`, `DeadlineExceeded`, and `Internal`. Errors in `input`, building,
@@ -1057,7 +1258,9 @@ that holds the name, without a span.
      `FunctionValue::series(&request.variable, &center, order, context)`
      (operand 0) without invoking `FunctionValue::refine` auto-refinement.
 - **Result.** `Settled::Value(Answer::Series(SeriesExpansion))`, written as an
-  eight-field `answer` line with `KIND = series`.
+  eight-field `answer` line with `KIND = series`. [FEX-R12](#fex-r12) states
+  what the condition says, with coefficients and for an unevaluated expansion,
+  whose line does not show the value.
 - **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
   `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
   `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,
@@ -1099,7 +1302,8 @@ that holds the name, without a span.
      without invoking `FunctionValue::refine`.
 - **Result.** `Settled::Value(Answer::FunctionValue(FunctionValue))`, written
   as an eight-field `answer` line with `KIND = function-value` (no new value
-  kind).
+  kind). The condition is not true where a bound value has no value, whether or
+  not the result still holds it ([FEX-R13](#fex-r13)).
 - **Errors.** `Syntax`, `UnknownSymbol`, `InvalidBinding`,
   `ContradictoryAssumptions`, `OutsideDomain`, `DivisionByZero`,
   `NonIntegerExponent`, `Unsupported`, `ResourceLimit`, `Cancelled`,
@@ -1125,7 +1329,10 @@ that holds the name, without a span.
      the operand text and wrapped in `("subs", entry.index)`.
   3. Step 8 calls `substitute_term(&term, &bindings, context)` (operand 0).
 - **Result.** `Settled::Value(Answer::Term(Term))`, written as a five-field
-  `value` line (no new value kind).
+  `value` line (no new value kind). The line has no condition, so it does not
+  report the points where a bound value has no value: `0*x` with `x = 1/t` is
+  `0`. `f-subs` reports them. Unlike `f-subs`, the operation simplifies no
+  condition of a `piecewise` ([FEX-R13](#fex-r13)).
 - **Errors.** `Syntax`, `InvalidBinding`, `DivisionByZero`,
   `NonIntegerExponent`, `OutsideDomain`, `Unsupported`, `ResourceLimit`,
   `Cancelled`, `DeadlineExceeded`, and `Internal`.
@@ -1252,22 +1459,22 @@ answer	INPUT_VERSION	CONTEXT_VERSION	SETTINGS_VERSION	series	TEXT	CONDITION	ASSU
 
 ## Evidence
 
-| Requirement / section | Unit tests (`src/functions/tests.rs`, `src/command/tests.rs`) | Integration tests (`tests/functions.rs`, `tests/command.rs`, `tests/terms.rs`, `tests/slices.rs`, `tests/random_requests.rs`, `tests/root_names.rs`, `tests/scoped_calls.rs`) |
+| Requirement / section | Unit tests (`src/functions/tests.rs`, `src/command/tests.rs`) | Integration tests (`tests/functions.rs`, `tests/command.rs`, `tests/terms.rs`, `tests/slices.rs`, `tests/random_requests.rs`, `tests/root_names.rs`, `tests/scoped_calls.rs`, `tests/domain_conditions.rs`) |
 | --- | --- | --- |
 | `FEX-R01` | `asin_pi_rejected_in_both_parse_and_from_term` | `function_value_constructor_from_term_equals_display_and_storage`, `a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain`, `function_value_accumulates_call_and_formal_domain_conditions`, `eleven_functions_construct_via_library_and_fexpr` |
 | `FEX-R02` | `call_domain_covers_all_eleven_registry_functions`, `asin_pi_rejected_in_both_parse_and_from_term`, `fexpr_calls_pass_through_term_call_constructor_and_registry` | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_library_domains_arity_and_syntax_ordering`, `function_value_representative_compound_expressions`, `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `parsed_sin_minus_i_equals_constructed_sin_neg_one_times_i` |
 | `FEX-R03` | `strict_neg_base_conds_respects_connective_boundaries` | `strict_evaluation_and_lazy_piecewise_branches`, `function_value_representative_compound_expressions`, `deep_1000_level_condition_has_at_most_d_nested_frames` |
-| `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes` |
+| `FEX-R04` | — | `function_value_accumulates_call_and_formal_domain_conditions`, `function_value_representative_compound_expressions`, `eval_handles_constants_calls_and_closed_formal_nodes`, `the_requests_of_the_fixture_have_their_answers`, `the_answers_of_the_fixture_have_the_derived_values` |
 | `FEX-R05` | `witness_helpers_handle_strict_positions_content_and_roots`, `a_removed_witness_of_a_call_leaves_the_domain_of_the_call`, `a_removed_witness_leaves_the_domain_of_the_common_value_of_two_branches`, `a_part_dropped_inside_a_kept_call_leaves_its_whole_domain`, `a_second_pass_can_merge_the_powers_that_the_first_one_left`, `an_operation_keeps_the_domain_that_the_condition_of_its_value_leaves_out` | `explicit_negative_exponent_removal_preserves_term_constructor_canonical_form`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `a_pole_beside_a_piecewise_with_the_same_pole_stays_in_the_condition`, `a_cancelled_substitute_leaves_its_bound_name_inside`, `a_cancelled_piecewise_is_defined_where_the_selected_branch_is`, `operations_on_function_values_keep_the_poles_beside_a_piecewise`, `a_request_without_a_scoped_call_needs_the_work_of_release_0_2` |
 | `FEX-R06` | `witness_helpers_handle_strict_positions_content_and_roots` | `deep_function_values_and_witness_removal_on_a_2_mib_stack`, `refinement_deep_nesting_on_a_2_mib_stack`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `deep_1000_level_condition_has_at_most_d_nested_frames`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic` |
 | `FEX-R07` / Display | `query_answer_line_serializes_with_exact_limits_and_cancellation`, `series_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `function_value_constructor_from_term_equals_display_and_storage`, `new_function_expression_value_kinds_display_and_roundtrip`, `query_truth_and_evidence_value_kinds_display_and_parse_back`, `series_value_kind_display_and_roundtrip_parse_test`, `command_entry_positive_and_negative_examples_for_f_series`, `the_crate_root_has_exactly_the_listed_public_names`, `every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions` (plus `compile_fail` doctests in `src/functions.rs`, `src/functions/series.rs`, and `src/command.rs`) |
-| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic`, `seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `f_series_1000_seeded_random_requests_never_panic` |
+| `FEX-R08` | — | `function_value_limits_cancellation_and_rollback`, `refinement_limits_cancellation_and_rollback`, `representative_fexpr_and_simplify_inputs_limits_and_cancellation`, `representative_f_refine_ask_and_f_ask_inputs_obey_limits_and_cancellation`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_refinement_and_query_pass_on_a_2_mib_stack`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `seeded_random_function_values_and_witness_removal_never_panic`, `deep_2mib_stack_and_seeded_10000_random_requests_never_panic`, `seeded_1000_random_f_refine_ask_and_f_ask_requests_never_panic`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `f_series_1000_seeded_random_requests_never_panic`, `the_work_of_f_ask_on_nested_poles_grows_at_most_like_a_fourth_power`, `the_work_of_f_series_on_nested_poles_grows_at_most_like_a_fourth_power`, `the_work_of_f_subs_on_nested_calls_grows_at_most_like_a_fourth_power`, `the_work_of_subs_on_nested_calls_grows_at_most_like_a_fourth_power` |
 | `FEX-R09` | `refine_smoke_covers_termination_checklist_and_counters`, `refinement_reads_only_registry_slots_for_all_eleven_functions`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `an_operation_keeps_the_domain_that_the_condition_of_its_value_leaves_out` | `scoped_refinement_rules_positive_and_negative_examples`, `term_call_and_fexpr_never_apply_scoped_or_domain_changing_rules`, `principal_strip_log_exp_handles_branch_cut_and_rejects_unproved`, `keeps_left_domain_preserves_and_discharges_conditions_under_scope`, `refinement_preserves_domains_when_bypassing_parse_and_merging_scopes` (plus doctest in `src/functions.rs`) |
 | `FEX-R10` | `refine_smoke_covers_termination_checklist_and_counters` | `frozen_40_termination_inputs_terminate_with_expected_results`, `refinement_is_deterministic_and_idempotent_across_double_runs`, `refinement_deep_nesting_on_a_2_mib_stack`, `refinement_limits_cancellation_and_rollback` |
 | `FEX-R11` | `differentiation_reads_only_registry_derivative_and_region_slots`, `f_diff_command_entry_exercises_registry_derivative_slots`, `simplify_condition_only_skips_refine_value_rewrites_and_counters`, `formal_derivative_increments_order_and_enforces_max_exponent`, `assumption_interior_domain_interior_and_piecewise_stability_rules`, `an_operation_keeps_the_domain_that_the_condition_of_its_value_leaves_out` | `a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain`, `a_request_without_a_scoped_call_needs_the_work_of_release_0_2`, `all_eleven_registered_functions_first_order_derivatives`, `higher_order_partial_and_chain_rule_derivatives`, `branch_cut_and_branch_point_preserve_formal_derivative_and_defined`, `zero_product_retains_existence_conditions`, `differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09`, `functions_tsv_96_rows_and_bare_fractional_power_negative`, `deep_function_differentiation_passes_on_a_2_mib_stack`, `function_differentiation_obeys_exact_limits_and_cancellation`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `function_derivatives_slice_replays_3144_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `porting_and_fixtures_readme_match_copied_fixture_sha256` (plus doctest in `src/functions.rs`) |
-| `FEX-R12` | `jet_order_propagation_for_inverse_multiply_and_composition`, `series_reads_all_eleven_expansion_slots_and_tangent_pole_slot`, `series_handles_nonzero_centers_cuts_hidden_zeros_and_display`, `f_series_command_entry_exercises_registry_expansion_and_pole_slots`, `series_answer_line_serializes_with_exact_limits_and_cancellation` | `series_expansion_reports_center_order_truncation_coefficients_and_condition`, `seeded_series_product_and_exp_log_roundtrip_properties`, `bernoulli_generating_function_coefficients_match_independent_oracle`, `hidden_zero_leading_coefficient_division_and_composition_order_negatives`, `series_rejects_bad_variable_free_symbol_center_bad_order_and_keeps_no_auto_refine`, `all_eleven_registered_functions_taylor_series_at_regular_points`, `laurent_series_at_poles_of_tan_and_reciprocals`, `log_and_sqrt_at_zero_and_branch_cuts_stay_unevaluated_not_laurent`, `series_value_kind_display_and_roundtrip_parse_test`, `command_entry_positive_and_negative_examples_for_f_series`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `series_slice_replays_164_rows_without_pending`, `f_series_1000_seeded_random_requests_never_panic` (plus doctests in `src/functions.rs` and `src/functions/series.rs`) |
-| `FEX-R13` | `without_drops_selected_symbols_and_respects_limits`, `mask_basis_covers_every_constructible_six_class_mask_exactly` (`src/assumptions/tests.rs`), `function_substitute_converts_all_26_constructible_masks_and_skips_refine`, `substitution_preserves_nonzero_sentinel_retained_storage_on_error_and_cancel` | `simultaneous_substitution_swaps_replaces_once_and_respects_formal_nodes`, `replaced_symbol_facts_convert_to_conditions_and_reject_invalid_bindings_and_conflicts`, `symbolic_tsv_320_rows_match_simultaneous_substitution`, `substitution_obeys_exact_limits_cancellation_and_2_mib_stack`, `a_scope_read_with_negations_holds_for_a_function_value`, `rational_functions_tsv_576_rows_match_at_evaluation_columns`, `deep_rational_function_evaluate_passes_on_a_2_mib_stack` (`tests/partial_fractions.rs`), `command_entry_positive_and_negative_examples_for_f_subs_subs_and_at`, `representative_substitution_and_at_inputs_obey_exact_limits_and_cancellation`, `deep_substitution_and_at_commands_pass_on_a_2_mib_stack`, `substitution_slice_replays_182_rows_without_pending`, `seeded_1000_random_subs_f_subs_and_at_requests_never_panic` (plus doctests in `src/functions.rs` and `src/functions/substitute.rs`) |
-| Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `f_diff_command_entry_exercises_registry_derivative_slots`, `f_series_command_entry_exercises_registry_expansion_and_pole_slots`, `series_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `negated_scopes_reach_every_operation_with_a_scope`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `series_value_kind_display_and_roundtrip_parse_test`, `command_entry_positive_and_negative_examples_for_f_series`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `command_entry_positive_and_negative_examples_for_f_subs_subs_and_at`, `representative_substitution_and_at_inputs_obey_exact_limits_and_cancellation`, `deep_substitution_and_at_commands_pass_on_a_2_mib_stack`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending`, `substitution_slice_replays_182_rows_without_pending`, `function_derivatives_slice_replays_3144_rows_without_pending`, `series_slice_replays_164_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `f_series_1000_seeded_random_requests_never_panic`, `seeded_1000_random_subs_f_subs_and_at_requests_never_panic` |
+| `FEX-R12` | `jet_order_propagation_for_inverse_multiply_and_composition`, `series_reads_all_eleven_expansion_slots_and_tangent_pole_slot`, `series_handles_nonzero_centers_cuts_hidden_zeros_and_display`, `f_series_command_entry_exercises_registry_expansion_and_pole_slots`, `series_answer_line_serializes_with_exact_limits_and_cancellation` | `series_expansion_reports_center_order_truncation_coefficients_and_condition`, `seeded_series_product_and_exp_log_roundtrip_properties`, `bernoulli_generating_function_coefficients_match_independent_oracle`, `hidden_zero_leading_coefficient_division_and_composition_order_negatives`, `series_rejects_bad_variable_free_symbol_center_bad_order_and_keeps_no_auto_refine`, `all_eleven_registered_functions_taylor_series_at_regular_points`, `laurent_series_at_poles_of_tan_and_reciprocals`, `log_and_sqrt_at_zero_and_branch_cuts_stay_unevaluated_not_laurent`, `series_value_kind_display_and_roundtrip_parse_test`, `command_entry_positive_and_negative_examples_for_f_series`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `series_slice_replays_164_rows_without_pending`, `f_series_1000_seeded_random_requests_never_panic`, `the_requests_of_the_fixture_have_their_answers`, `operations_on_function_values_keep_the_poles_beside_a_piecewise`, `the_work_of_f_series_on_nested_poles_grows_at_most_like_a_fourth_power`, `the_work_of_a_coefficient_is_at_most_that_of_its_series` (plus doctests in `src/functions.rs` and `src/functions/series.rs`) |
+| `FEX-R13` | `without_drops_selected_symbols_and_respects_limits`, `mask_basis_covers_every_constructible_six_class_mask_exactly` (`src/assumptions/tests.rs`), `function_substitute_converts_all_26_constructible_masks_and_skips_refine`, `substitution_preserves_nonzero_sentinel_retained_storage_on_error_and_cancel` | `simultaneous_substitution_swaps_replaces_once_and_respects_formal_nodes`, `replaced_symbol_facts_convert_to_conditions_and_reject_invalid_bindings_and_conflicts`, `symbolic_tsv_320_rows_match_simultaneous_substitution`, `substitution_obeys_exact_limits_cancellation_and_2_mib_stack`, `a_scope_read_with_negations_holds_for_a_function_value`, `rational_functions_tsv_576_rows_match_at_evaluation_columns`, `deep_rational_function_evaluate_passes_on_a_2_mib_stack` (`tests/partial_fractions.rs`), `command_entry_positive_and_negative_examples_for_f_subs_subs_and_at`, `representative_substitution_and_at_inputs_obey_exact_limits_and_cancellation`, `deep_substitution_and_at_commands_pass_on_a_2_mib_stack`, `substitution_slice_replays_182_rows_without_pending`, `seeded_1000_random_subs_f_subs_and_at_requests_never_panic`, `the_requests_of_the_fixture_have_their_answers`, `the_answers_of_the_fixture_have_the_derived_values`, `a_substitution_keeps_a_condition_that_the_given_condition_does_not_cover`, `the_work_of_f_subs_on_nested_calls_grows_at_most_like_a_fourth_power`, `the_work_of_subs_on_nested_calls_grows_at_most_like_a_fourth_power` (plus doctests in `src/functions.rs` and `src/functions/substitute.rs`) |
+| Command interface & slice replay | `call_registry_counters_track_fexpr_calls_constants_and_registry_records`, `fexpr_calls_pass_through_term_call_constructor_and_registry`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `f_diff_command_entry_exercises_registry_derivative_slots`, `f_series_command_entry_exercises_registry_expansion_and_pole_slots`, `series_answer_line_serializes_with_exact_limits_and_cancellation`, `value_kinds_public_enums_and_dispatch_index_checks_pass` | `eleven_functions_construct_via_library_and_fexpr`, `six_restricted_domain_functions_and_rootn_degree_negatives`, `five_total_domain_functions_have_negative_examples`, `simplify_normalizes_only_and_matches_release_0_1_canonical_form`, `eval_handles_constants_calls_and_closed_formal_nodes`, `new_commands_missing_or_bad_operands_do_not_fall_back`, `negated_scopes_reach_every_operation_with_a_scope`, `command_entry_positive_examples_for_f_refine_ask_and_f_ask`, `command_entry_negative_examples_for_f_refine_ask_and_f_ask`, `ask_and_f_ask_never_upgrade_numeric_evidence_or_unknown`, `ask_f_ask_and_f_refine_call_assumptions_query_truth_and_evidence`, `command_entry_positive_and_negative_examples_for_f_diff_and_rat_diff`, `representative_f_diff_and_rat_diff_inputs_obey_exact_limits_and_cancellation`, `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack`, `series_value_kind_display_and_roundtrip_parse_test`, `command_entry_positive_and_negative_examples_for_f_series`, `representative_f_series_inputs_obey_exact_limits_and_cancellation`, `deep_f_series_commands_pass_on_a_2_mib_stack`, `command_entry_positive_and_negative_examples_for_f_subs_subs_and_at`, `representative_substitution_and_at_inputs_obey_exact_limits_and_cancellation`, `deep_substitution_and_at_commands_pass_on_a_2_mib_stack`, `function_expressions_slice_replays_3814_rows_without_pending`, `questions_and_refinement_slice_replays_3303_rows_without_pending`, `substitution_slice_replays_182_rows_without_pending`, `function_derivatives_slice_replays_3144_rows_without_pending`, `series_slice_replays_164_rows_without_pending`, `function_diff_and_rat_diff_1000_seeded_random_requests_never_panic`, `f_series_1000_seeded_random_requests_never_panic`, `seeded_1000_random_subs_f_subs_and_at_requests_never_panic`, `the_requests_of_the_fixture_have_their_answers`, `the_work_of_f_ask_on_nested_poles_grows_at_most_like_a_fourth_power` |
 
 ## Current deviations
 

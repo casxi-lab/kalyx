@@ -1231,8 +1231,9 @@ more than once, for example in its condition and in a branch. There each layer
 multiplies the work by a factor, also where nothing cancels, so no power of the
 number of layers bounds it. For `f-refine` and `f-subs` the factor is about 8
 with one `and` or one `or` in every condition, and about 40 with an `or` in an
-`and`; for `f-diff` and `f-series` it is about 4 in the last case. With
-$(q_n \gt n \lor y \gt n) \land x \gt n$ in the place of the condition
+`and`; for `f-diff` and `f-series` without a scope it is about 4 in the last
+case ([FEX-R08](../functions/contract.md#fex-r08) names what makes it larger).
+With $(q_n \gt n \lor y \gt n) \land x \gt n$ in the place of the condition
 $q_n \gt n$, `f-subs` of $0 \cdot q_n$ fails under the default limits for
 $n = 2$, `f-refine` for $n = 3$, and `fexpr`, `f-ask`, `f-diff` and `f-series`
 for $n = 4$.
@@ -1845,7 +1846,8 @@ values that keep the bases of $N$; the values of the calls of registered
 functions, of `derivative` and of algebraic constants, and the truth of
 conditions, of which only the truth values are fixed, while the architecture
 states what `piecewise` means under [branches](../../architecture.md#branches)
-and what `substitute` means under the
+and what `substitute` means under [call nodes](../../architecture.md#call-nodes)
+and the
 [negative exponent invariant](../../architecture.md#negative-exponent-invariant);
 the answer of `eval` for a term without free symbols that holds a formal call;
 and the bytes and text of algebraic constants and conditions. Both the bytes and

@@ -163,8 +163,11 @@ and the notation `krepi@` of a source.
   As there, a power at or above the order and a series that is not evaluated are
   errors, and a lower power without a term has the coefficient 0. Unlike there,
   the bound on the power is checked when the operand is read, before the order,
-  and every coefficient has the condition and all the assumptions of the series,
-  where a coefficient 0 of the source loses those of the expansion variable.
+  and every coefficient has all the assumptions of the series, where a
+  coefficient 0 of the source loses those of the expansion variable. The
+  condition is that of the whole series, joined with $b \ne 0$ for the base $b$
+  of every negative power that the other coefficients write and this one does
+  not.
 - `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:verification/Casxi/Proofs/Binary64NormalizationWords.lean`
   has a function `pack` on extracted words, which computes what `packMantissa`
   computes on a natural number; the specification of the source,

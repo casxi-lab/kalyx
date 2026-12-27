@@ -1543,8 +1543,8 @@ alternative that `value_call` gains is `user_call`, which counts as a new one.
 
 Of the release 0.1 and 0.2 productions, release 0.3 extends only `scope_input`
 and `fact`, and `value_call` for the readers that take a `UserCallTable`. The
-other productions, the entry-point signatures and the canonical forms are
-unchanged; the extensions change neither the results nor the error spans nor the
+other productions and the entry-point signatures are unchanged; the extensions
+change neither the canonical forms nor the results nor the error spans nor the
 work charges of the six non-scope entry points (`parse`, `parse_condition`,
 `parse_binding`, `parse_real_set`, `parse_number_field`, and
 `parse_field_element`).

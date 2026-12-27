@@ -296,6 +296,12 @@ impl FunctionValue {
         &self.condition
     }
 
+    /// The condition joined with `b != 0` for the base `b` of every negative power
+    /// that the term still writes.
+    pub(crate) fn condition_with_written_poles(&self, context: &mut Context) -> Result<Term> {
+        refine::with_written_poles(&self.condition, &self.term, context)
+    }
+
     /// The explicit assumption scope of this function value.
     #[must_use]
     pub const fn assumptions(&self) -> &Assumptions {
@@ -430,6 +436,15 @@ impl FunctionValue {
     /// support) or a nonzero leading coefficient cannot be proved under
     /// `self.assumptions()`.
     ///
+    /// The condition of the result is that of `self`, simplified under
+    /// `self.assumptions()`, joined with `b != 0` for the poles that the result
+    /// does not show, which are not simplified. With coefficients, these are
+    /// the bases without `variable` of the negative powers that `self` writes
+    /// and no coefficient does. Unevaluated, they are the bases of all negative
+    /// powers that `self` writes, by branch in a `piecewise`, unless the
+    /// condition covers the power already, as below an `and` or in a
+    /// `substitute`.
+    ///
     /// ```
     /// use kalyx::assumptions::Assumptions;
     /// use kalyx::context::CancelFlag;
@@ -485,6 +500,16 @@ impl FunctionValue {
     /// [`FunctionValue::refine`]). Passing an empty binding slice re-validates
     /// `self` and simplifies its condition under `self.assumptions()`.
     ///
+    /// The condition of the result holds the condition of every replacement and
+    /// `b != 0` for the base `b` of every negative power that it writes, by
+    /// branch in a `piecewise`, unless the condition of the replacement covers
+    /// the power already, as below an `and` or in a `substitute`. This holds
+    /// whether or not the result still holds the replacement. Inside `defined`,
+    /// a part without a value makes the `defined` false instead of failing. In
+    /// the first operand of a formal `substitute` or `derivative`, the facts
+    /// about the symbols that the call binds, or differentiates by, decide no
+    /// condition.
+    ///
     /// `self` is immutable; any error or cancellation leaves `self` and
     /// `context.retained()` unchanged.
     ///
@@ -512,14 +537,25 @@ impl FunctionValue {
     /// - `Fault(ContradictoryAssumptions)` when merging remaining and
     ///   replacement assumption scopes conflicts on any symbol;
     /// - `Fault(OutsideDomain)` when substitution evaluates a pole or
-    ///   out-of-domain call, or when the simplified domain condition is
-    ///   `false`;
+    ///   out-of-domain call outside `defined`, or when the simplified domain
+    ///   condition is `false`;
     /// - `Fault(DivisionByZero)` or `Fault(NonIntegerExponent)` from strict
     ///   term reconstruction;
     /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
     ///   `Fault(Internal)`.
     pub fn substitute(&self, bindings: &[(String, Self)], context: &mut Context) -> Result<Self> {
-        substitute::substitute_function(self, bindings, context)
+        substitute::substitute_function(self, bindings, true, context)
+    }
+
+    /// [`Self::substitute`] for the names of stored values, of which only those
+    /// that a text comes to are read: the condition does not say where a negative
+    /// power that a replacement writes has no value.
+    pub(crate) fn substitute_names(
+        &self,
+        bindings: &[(String, Self)],
+        context: &mut Context,
+    ) -> Result<Self> {
+        substitute::substitute_function(self, bindings, false, context)
     }
 
     /// Structural equality of `self` and `other` across `term`, `condition`,

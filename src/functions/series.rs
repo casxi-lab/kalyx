@@ -49,6 +49,12 @@ const ENTRY_OVERHEAD: Storage = Storage::new(1, 16);
 /// strictly ascending order of exponent `k`, with every `c_k` nonzero and every
 /// `k < order`.
 ///
+/// The [`condition`](SeriesExpansion::condition) also says that the base of a
+/// negative power of the expanded value is not 0 where the expansion does not
+/// show this power: every such base without the variable that no coefficient
+/// writes, and every base when the expansion is unevaluated, unless the
+/// condition of that value covers the power already.
+///
 /// A `SeriesExpansion` cannot be compared with `==`: comparing terms walks
 /// their trees, so [`equals`](SeriesExpansion::equals) takes the context and
 /// charges each step.
@@ -172,7 +178,9 @@ impl SeriesExpansion {
         self.coefficients.as_deref()
     }
 
-    /// The canonical rank-7 domain condition retained on this expansion.
+    /// The canonical rank-7 domain condition of this expansion: that of the
+    /// expanded value, simplified, and the poles that the expansion does not
+    /// show.
     #[must_use]
     pub const fn condition(&self) -> &Term {
         &self.condition
@@ -198,9 +206,11 @@ impl SeriesExpansion {
 
     /// The coefficient of $(x - c)^k$ for `power` $k$ below the order: the stored
     /// term, or 0 when the expansion has none of that power, with the condition
-    /// and the whole assumption scope of the expansion. Charges one unit for the
-    /// binary search, and the nodes and bytes of the scope, whose storage is
-    /// checked first, before it is copied.
+    /// and the whole assumption scope of the expansion. The condition is joined
+    /// with `b != 0` for the base `b` of every negative power that the other
+    /// coefficients write and this one does not. Charges one unit for the binary
+    /// search, the reading of the coefficients, and the nodes and bytes of the
+    /// scope, whose storage is checked first, before it is copied.
     ///
     /// # Errors
     ///
@@ -221,15 +231,13 @@ impl SeriesExpansion {
             Ok(position) => coefficients[position].1.clone(),
             Err(_) => Term::number(Rational::from(0_i64), context)?,
         };
+        let shown = std::slice::from_ref(&term);
+        let bases = unshown_bases(&terms_of(coefficients), shown, context)?;
+        let condition = with_nonzero_bases(self.condition.clone(), &bases, context)?;
         let scope = self.assumptions.storage();
         context.check_storage(scope, LimitScope::Value)?;
         context.charge(scope.nodes.saturating_add(scope.bytes))?;
-        FunctionValue::new(
-            term,
-            self.condition.clone(),
-            self.assumptions.clone(),
-            context,
-        )
+        FunctionValue::new(term, condition, self.assumptions.clone(), context)
     }
 
     /// Formats the expansion as a deterministic single-line visible ASCII
@@ -515,7 +523,7 @@ fn is_in_open_unit_interval(u0: &Term, scope: &Assumptions, context: &mut Contex
 
 /// Iteratively checks whether `root` contains any `Formal` call node
 /// (`piecewise`, `derivative`, `substitute`) anywhere in its subtree.
-fn contains_formal(root: &Term, context: &mut Context) -> Result<bool> {
+pub(super) fn contains_formal(root: &Term, context: &mut Context) -> Result<bool> {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         context.charge(SERIES_CHARGE)?;
@@ -1832,6 +1840,56 @@ fn pop_outcomes(results: &mut Vec<JetOutcome>, count: usize) -> Result<Vec<JetOu
 // ---------------------------------------------------------------------------
 // Public entry worker for `FunctionValue::series`
 
+/// The coefficients without their exponents.
+fn terms_of(coefficients: &[(i64, Term)]) -> Vec<Term> {
+    coefficients.iter().map(|(_, term)| term.clone()).collect()
+}
+
+/// The bases of the negative powers that `written` writes and `shown` does not.
+fn unshown_bases(written: &[Term], shown: &[Term], context: &mut Context) -> Result<Vec<Term>> {
+    let written = witness::strict_negative_bases(written, context)?;
+    if written.is_empty() {
+        return Ok(written);
+    }
+    let shown = witness::strict_negative_bases(shown, context)?;
+    witness::subtract_sorted_terms(&written, &shown, context)
+}
+
+/// `condition` joined with `base != 0` for each of `bases`.
+fn with_nonzero_bases(condition: Term, bases: &[Term], context: &mut Context) -> Result<Term> {
+    if bases.is_empty() {
+        return Ok(condition);
+    }
+    let mut parts = vec![condition];
+    parts.extend(domain::nonzero_conditions(bases, context)?);
+    domain::conjoin(&parts, context)
+}
+
+/// The bases without `variable` of the negative powers that `term` writes and no
+/// coefficient writes.
+///
+/// A base that holds `variable` needs no condition: the expansion has proved that
+/// its leading coefficient is not 0. A term with coefficients holds no formal
+/// call, so that each such power is at a strict position.
+fn hidden_poles(
+    term: &Term,
+    coefficients: &[(i64, Term)],
+    variable: &str,
+    context: &mut Context,
+) -> Result<Vec<Term>> {
+    if !term.has_negative_power() {
+        return Ok(Vec::new());
+    }
+    let mut hidden = Vec::new();
+    let written = std::slice::from_ref(term);
+    for base in unshown_bases(written, &terms_of(coefficients), context)? {
+        if !depends_on_variable(&base, variable, context)? {
+            hidden.push(base);
+        }
+    }
+    Ok(hidden)
+}
+
 /// Expands `value` around `center` in `variable` up to remainder order `order`.
 pub(super) fn series(
     value: &FunctionValue,
@@ -1901,7 +1959,11 @@ pub(super) fn series(
                     center: center.clone(),
                     order,
                     coefficients: None,
-                    condition: simplified_cond,
+                    condition: refine::with_written_poles(
+                        &simplified_cond,
+                        &expanded_term,
+                        context,
+                    )?,
                     assumptions: scope.clone(),
                 };
                 context.check_storage(result.storage(), LimitScope::Value)?;
@@ -1941,13 +2003,16 @@ pub(super) fn series(
                     cond
                 };
 
+                let hidden = hidden_poles(&expanded_term, &coeffs, variable, context)?;
+                let condition = with_nonzero_bases(final_cond, &hidden, context)?;
+
                 let result = SeriesExpansion {
                     source: value.clone(),
                     variable: String::from(variable),
                     center: center.clone(),
                     order,
                     coefficients: Some(coeffs),
-                    condition: final_cond,
+                    condition,
                     assumptions: scope.clone(),
                 };
                 context.check_storage(result.storage(), LimitScope::Value)?;

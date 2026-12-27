@@ -7011,13 +7011,16 @@ fn a_cancelled_piecewise_is_defined_where_the_selected_branch_is() {
 }
 
 // The lines of more requests of these kinds: the condition of every operation on
-// function values keeps the pole beside the `piecewise`, a `piecewise` that is
-// cancelled in any of the three ways is defined at 0, and `simplify` keeps the
-// factor of a pole that a branch holds too.
+// function values keeps the pole beside the `piecewise`, and that of `f-ask` and
+// `f-series` also has the pole of the branch, which no term shows there. A
+// `piecewise` that is cancelled in any of the three ways is defined at 0, and
+// `simplify` keeps the factor of a pole that a branch holds too.
 #[test]
 fn operations_on_function_values_keep_the_poles_beside_a_piecewise() {
     let sum = "x + piecewise(x > 0, 1, (-1 + x)^(-1))";
     let kept = "and(-1 + x != 0, or(x > 0, not(x > 0)))";
+    let by_branch = "and(-1 + x != 0, or(x > 0, not(x > 0)), \
+                     or(x > 0, and(-1 + x != 0, not(x > 0))))";
     let request = |operation: &str, input: &str| Request::new(operation, "x", input);
     let at_zero = |input: &str| request("f-subs", input).with_operand("binding", "x = 0");
     let rows = [
@@ -7036,13 +7039,13 @@ fn operations_on_function_values_keep_the_poles_beside_a_piecewise() {
             request("f-ask", POLE_BESIDE_A_BRANCH)
                 .with_operand("property", "real")
                 .with_operand("scope", "x: positive"),
-            format!("query\tunknown; evidence: unknown\t{kept}\tx: positive"),
+            format!("query\tunknown; evidence: unknown\t{by_branch}\tx: positive"),
         ),
         (
             request("f-series", POLE_BESIDE_A_BRANCH)
                 .with_operand("center", "1")
                 .with_operand("order", "3"),
-            format!("series\tseries(x, center: 1, order: 3; unevaluated)\t{kept}\t-"),
+            format!("series\tseries(x, center: 1, order: 3; unevaluated)\t{by_branch}\t-"),
         ),
         (
             at_zero("0*piecewise(x == 0, 1, 1/x)"),

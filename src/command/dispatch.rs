@@ -75,7 +75,7 @@ pub(super) enum CommandOperation {
     FRefine,
     /// `ask`: assumption query against a canonical term with required `property` and optional `scope`.
     Ask,
-    /// `f-ask`: assumption query against a function value preserving its domain condition.
+    /// `f-ask`: assumption query against a function value with the condition of its whole domain.
     FAsk,
     /// `poly-ring`: multivariate polynomial ring $\mathbb{Q}[x_1, \dots, x_n]$ with monomial order.
     PolyRing,
@@ -1097,8 +1097,9 @@ fn ask(
 
 /// `f-ask`: builds a `FunctionValue` from the input and optional
 /// `scope` without auto-rewriting, then queries its canonical term against the
-/// required `property` and returns its preserved domain condition; the
-/// variable of the request is not read.
+/// required `property` and returns its domain condition, joined with that of the
+/// negative powers that the term still writes, since the answer does not show the
+/// term; the variable of the request is not read.
 fn f_ask(
     name: &'static str,
     table: &Table<'_>,
@@ -1116,11 +1117,12 @@ fn f_ask(
         name,
         0,
     )?;
+    let condition = operands::in_operand(value.condition_with_written_poles(context), name, 0)?;
     let answer = operands::in_operand(
         QueryAnswer::new(
             truth,
             evidence,
-            Some(value.condition().clone()),
+            Some(condition),
             value.assumptions().clone(),
         ),
         name,
@@ -1387,8 +1389,8 @@ fn alg_at(
 
 /// `f-subs`: builds a `FunctionValue` from the input and optional
 /// `scope` operand, parses zero or more `binding` (`name = expr`) operands via
-/// the shared binding parser, and applies `FunctionValue::substitute`;
-/// `variable` is ignored.
+/// the shared binding parser, and applies `FunctionValue::substitute`, whose
+/// condition also says where a bound value has no value; `variable` is ignored.
 fn f_subs(
     name: &'static str,
     table: &Table<'_>,
@@ -1434,8 +1436,9 @@ fn f_subs(
 }
 
 /// `subs`: simultaneously substitutes one or more `binding` (`name = expr`)
-/// operands into the canonical [`Term`] of the input via [`substitute_term`];
-/// `variable` is ignored.
+/// operands into the canonical [`Term`] of the input via [`substitute_term`],
+/// which simplifies no condition and does not report where a bound value has no
+/// value; `variable` is ignored.
 fn subs(
     name: &'static str,
     table: &Table<'_>,

@@ -188,7 +188,15 @@ reduced numerator, orders all critical points with excluded points taking
 precedence over numerator roots, evaluates exact signs on rational sample
 points between consecutive critical points, and returns a canonical
 `RealRelation` with `Completeness::Complete`, `residual() == None`, and
-`solutions ⊆ domain`.
+`solutions ⊆ domain`. The input is a canonical term already, in which a function
+call that has cancelled leaves no domain of its own, and neither does a
+`derivative` of order 1 or more that is not a scoped call
+([limits](../terms/contract.md#negative-exponents-and-witnesses)). So `domain`
+can hold points where such a part has no value: `ineq` of
+`0*log(x) > -1` and of `0*derivative(abs(x), x, 1) > -1` has `reals()` as
+`solutions` and as `domain`, although `log(x)` and the derivative have no value
+at $x = 0$. The same holds for the conditions that `rel-and`, `rel-or` and
+`rel-not` read.
 
 ### RST-R04
 

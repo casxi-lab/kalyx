@@ -1,0 +1,178 @@
+case	stored	operation	variable	input	operands	answer	values
+defined 1	-	f-subs	-	piecewise(defined(piecewise(y != 2, 1/x, 5)), 3, 4)	binding=x = 0	function-value | piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4) | or(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), not(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)))) | -	y = 1: 4; y = 2: 3
+defined 2	-	f-subs	-	piecewise(defined(piecewise(y != 2, 1/(x - y), 5)), 3, 4)	binding=x = y	function-value | piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4) | or(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), not(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)))) | -	y = 1: 4; y = 2: 3
+defined 3	-	f-subs	-	piecewise(defined(piecewise(y != 2, log(x - y), 5)), 3, 4)	binding=x = y	function-value | piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4) | or(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), not(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)))) | -	y = 1: 4; y = 2: 3
+defined 4	-	f-subs	-	piecewise(defined(1/(x - y)), 3, 4)	binding=x = y	function-value | 4 | true | -	y = 1: 4
+defined 5	-	subs	-	piecewise(defined(piecewise(t != 2, log(x), 5)), 3, 4)	binding=x = 0	term | piecewise(defined(piecewise(t != 2, acos(exp(1))^(-1), 5)), 3, 4)	t = 1: 4; t = 2: 3
+defined 6	-	subs	-	piecewise(defined(piecewise(t != 2, 1/x, 5)), 3, 4)	binding=x = 0	term | piecewise(defined(piecewise(t != 2, acos(exp(1))^(-1), 5)), 3, 4)	t = 1: 4; t = 2: 3
+defined 7	-	f-subs	-	piecewise(defined(piecewise(1/(x - 1) != 0, 1, 2)), 3, 4)	binding=y = 0	function-value | piecewise(defined(piecewise((-1 + x)^(-1) != 0, 1, 2)), 3, 4) | or(defined(piecewise((-1 + x)^(-1) != 0, 1, 2)), not(defined(piecewise((-1 + x)^(-1) != 0, 1, 2)))) | -	x = 1: 4; x = 2: 3
+defined 8	-	f-subs	-	piecewise(defined(piecewise(1/x == 0, 1, 2)), 3, 4)	binding=y = 0	function-value | piecewise(defined(piecewise(x^(-1) == 0, 1, 2)), 3, 4) | or(defined(piecewise(x^(-1) == 0, 1, 2)), not(defined(piecewise(x^(-1) == 0, 1, 2)))) | -	x = 0: 4; x = 1: 3
+defined 9	-	f-subs	-	piecewise(defined(piecewise(t > 1, log(x), 3)), 10, 20)	binding=x = 0	function-value | piecewise(defined(piecewise(t > 1, acos(exp(1))^(-1), 3)), 10, 20) | or(defined(piecewise(t > 1, acos(exp(1))^(-1), 3)), not(defined(piecewise(t > 1, acos(exp(1))^(-1), 3)))) | -	t = 2: 20; t = 0: 10
+defined 10	-	f-subs	-	piecewise(defined(piecewise(t > 1, x + 0/(x - 2), 3)), 10, 20)	binding=x = 2	function-value | piecewise(defined(piecewise(t > 1, 2 + 0*acos(exp(1))^(-1), 3)), 10, 20) | or(defined(piecewise(t > 1, 2 + 0*acos(exp(1))^(-1), 3)), not(defined(piecewise(t > 1, 2 + 0*acos(exp(1))^(-1), 3)))) | -	t = 2: 20; t = 0: 10
+defined 11	-	f-subs	-	piecewise(defined(piecewise(1/(log(4) - 2*log(2)) == 0, 3, 4)), 5, 6)*k	binding=k = 2	function-value | 2*piecewise(defined(piecewise(-1/2*(log(2) - 1/2*log(4))^(-1) == 0, 3, 4)), 5, 6) | or(defined(piecewise(-1/2*(log(2) - 1/2*log(4))^(-1) == 0, 3, 4)), not(defined(piecewise(-1/2*(log(2) - 1/2*log(4))^(-1) == 0, 3, 4)))) | -	: 12
+defined 12	w|simplify||3	approx	-	piecewise(defined(derivative(w, x, 0)*piecewise(x > 0, acos(w), 1)), 3, 4)	binding=x = 1 ; precision=53 ; scope=-	real-ball | [4, 4]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 4
+defined 13	w|simplify||3	fexpr	-	piecewise(defined(derivative(w, x, 0)*piecewise(x > 0, acos(w), 1)), 3, 4)	-	function-value | piecewise(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)), 3, 4) | or(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)), not(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)))) | -	x = 1: 4; x = 0: 3
+defined 14	w|simplify||3	simplify	-	piecewise(defined(derivative(w, x, 0)*piecewise(x > 0, acos(w), 1)), 3, 4)	-	term | piecewise(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)), 3, 4)	x = 1: 4; x = 0: 3
+defined 15	-	subs	-	piecewise(defined(piecewise(x > 0, acos(t), 1)), 3, 4)	binding=t = 3	term | piecewise(defined(piecewise(x > 0, acos(exp(1))^(-1), 1)), 3, 4)	x = 1: 4; x = 0: 3
+defined 16	-	subs	-	piecewise(defined(substitute(2 + t, t = 2 + asin(x - 2))), 3, 4)	binding=x = 0	term | piecewise(defined(substitute(2 + t, t = 2 + acos(exp(1))^(-1))), 3, 4)	: 4
+defined 17	-	f-subs	-	piecewise(defined(substitute(2 + t, t = 2 + asin(x - 2))), 3, 4)	binding=x = 0	function-value | 4 | true | -	: 4
+defined 18	-	f-subs	-	0*substitute(piecewise(u > 1, log(t), 5), u = x)	binding=t = 0	function-value | 0 | defined(substitute(piecewise(u > 1, acos(exp(1))^(-1), 5), u = x)) | -	x = 2: none; x = 0: 0
+defined 19	-	f-subs	-	0*substitute(piecewise(u > 1, 1/t, 5), u = x)	binding=t = 0	function-value | 0 | defined(substitute(piecewise(u > 1, acos(exp(1))^(-1), 5), u = x)) | -	x = 2: none; x = 0: 0
+defined 20	-	f-subs	-	0*derivative(y*piecewise(x > 1, 1/t, 5), y, 1)	binding=t = 0	function-value | 0 | defined(derivative(y*piecewise(x > 1, acos(exp(1))^(-1), 5), y, 1)) | -	x = 2,y = 1: none; x = 0,y = 1: 0
+defined 21	-	f-subs	-	substitute(piecewise(1/t == 0, 1, 2) + w, w = 1)	binding=z = 1	function-value | substitute(w + piecewise(t^(-1) == 0, 1, 2), w = 1) | defined(substitute(w + piecewise(t^(-1) == 0, 1, 2), w = 1)) | -	t = 0: none; t = 1: 3
+defined 22	-	f-subs	-	substitute(0*piecewise(1/t == 0, 1, 2) + w, w = 1)	binding=z = 1	function-value | substitute(w + 0*piecewise(t^(-1) == 0, 1, 2), w = 1) | defined(substitute(w + 0*piecewise(t^(-1) == 0, 1, 2), w = 1)) | -	t = 0: none; t = 1: 1
+defined 23	-	f-subs	-	0*derivative(piecewise(1/t == 0, 1, 2)*y, y, 1)	binding=z = 1	function-value | 0 | defined(derivative(y*piecewise(t^(-1) == 0, 1, 2), y, 1)) | -	t = 0,y = 1: none; t = 1,y = 1: 0
+defined 24	-	f-subs	-	piecewise(defined(0*piecewise(0/y == 0, 0/y, 2)), 10, 20)	binding=t = 1	function-value | piecewise(defined(0*piecewise(0*y^(-1) == 0, 0*y^(-1), 2)), 10, 20) | or(defined(0*piecewise(0*y^(-1) == 0, 0*y^(-1), 2)), not(defined(0*piecewise(0*y^(-1) == 0, 0*y^(-1), 2)))) | -	y = 0: 20; y = 1: 10
+defined 25	-	f-subs	-	piecewise(defined(0*piecewise(1/t != 0, t, 0)), 3, 4)	binding=z = 1	function-value | piecewise(defined(0*piecewise(t^(-1) != 0, t, 0)), 3, 4) | or(defined(0*piecewise(t^(-1) != 0, t, 0)), not(defined(0*piecewise(t^(-1) != 0, t, 0)))) | -	t = 0: 4; t = 1: 3
+defined 26	-	f-subs	-	piecewise(defined(0*piecewise(z > 1, 1, 1/x)), 3, 4)	binding=x = 0	function-value | piecewise(defined(0*piecewise(z > 1, 1, acos(exp(1))^(-1))), 3, 4) | or(defined(0*piecewise(z > 1, 1, acos(exp(1))^(-1))), not(defined(0*piecewise(z > 1, 1, acos(exp(1))^(-1))))) | -	z = 0: 4; z = 2: 3
+defined 27	-	f-subs	-	piecewise(defined(0*piecewise(0/(x - 1) > 1, 1, 0)), 3, 4)	binding=z = 1	function-value | piecewise(defined(0*piecewise(0*(-1 + x)^(-1) > 1, 1, 0)), 3, 4) | or(defined(0*piecewise(0*(-1 + x)^(-1) > 1, 1, 0)), not(defined(0*piecewise(0*(-1 + x)^(-1) > 1, 1, 0)))) | -	x = 1: 4; x = 2: 3
+defined 28	-	f-subs	-	piecewise(defined(0*piecewise(0/(x - 1) > 1, 1, 0)), 3, 4)	-	function-value | piecewise(defined(0*piecewise(0*(-1 + x)^(-1) > 1, 1, 0)), 3, 4) | or(defined(0*piecewise(0*(-1 + x)^(-1) > 1, 1, 0)), not(defined(0*piecewise(0*(-1 + x)^(-1) > 1, 1, 0)))) | -	x = 1: 4; x = 2: 3
+bound symbol 1	-	f-subs	-	substitute(piecewise(x > 0, 1, 2), x = y)	scope=x: positive ; binding=y = -1	function-value | substitute(piecewise(x > 0, 1, 2), x = -1) | defined(substitute(piecewise(x > 0, 1, 2), x = -1)) | x: positive	x = 1: 2
+bound symbol 2	-	f-subs	-	substitute(piecewise(x > 0, 1, 2), x = y)	binding=y = -1	function-value | substitute(piecewise(x > 0, 1, 2), x = -1) | defined(substitute(piecewise(x > 0, 1, 2), x = -1)) | -	x = 1: 2
+bound symbol 3	-	f-subs	-	derivative(piecewise(x == 0, 0, x), x, 1)	scope=x: zero ; binding=y = 1	function-value | derivative(piecewise(x == 0, 0, x), x, 1) | defined(derivative(piecewise(x == 0, 0, x), x, 1)) | x: zero	x = 0: 1
+bound symbol 4	-	f-subs	-	piecewise(defined(0*substitute(piecewise(x > 0, 1/x, 1), x = y)), 3, 4)	scope=x: positive ; binding=y = 0	function-value | piecewise(defined(0*substitute(piecewise(x > 0, x^(-1), 1), x = 0)), 3, 4) | or(defined(0*substitute(piecewise(x > 0, x^(-1), 1), x = 0)), not(defined(0*substitute(piecewise(x > 0, x^(-1), 1), x = 0)))) | x: positive	x = 1: 3
+bound symbol 5	-	f-subs	-	substitute(piecewise(t == 0, 5, 1/t) + x, x = y)	scope=x: positive ; binding=t = 0	function-value | substitute(5 + x, x = y) | defined(substitute(5 + x, x = y)) | x: positive	x = 1,y = -3: 2
+bound symbol 6	-	f-subs	-	derivative(x*piecewise(z > 0, 2, 1/t), x, 1)	scope=x: positive, z: positive ; binding=t = 0	function-value | derivative(2*x, x, 1) | defined(derivative(2*x, x, 1)) | x: positive, z: positive	x = 1,z = 1: 2
+bound symbol 7	-	f-subs	-	substitute(w*x, x = piecewise(x > 0, 3, 1/t))	scope=x: positive ; binding=t = 0	function-value | substitute(w*x, x = 3) | defined(substitute(w*x, x = 3)) | x: positive	x = 1,w = 2: 6
+series 1	-	f-series	x	x^2/y	center=0 ; order=1	series | series(x, center: 0, order: 1; coefficients: []; O((x-(0))^1)) | y != 0 | -	-
+series 2	-	f-series	y	y^2/x + 0*piecewise(y > 1, 1/(x^2 + x), 1)	center=0 ; order=1	series | series(y, center: 0, order: 1; coefficients: []; O((y-(0))^1)) | and(x != 0, or(y > 1, not(y > 1)), or(not(y > 1), and(x + x^2 != 0, y > 1))) | -	-
+series 3	-	f-series	x	(x*(x + 1) - x^2 - x)/z + x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | z != 0 | -	-
+series 4	-	f-series	x	(x*(x + 1) - x^2 - x)/z + x	center=0 ; order=20	series | series(x, center: 0, order: 20; coefficients: [1: 1]; O((x-(0))^20)) | z != 0 | -	-
+series 5	-	f-series	x	(sin(x)^2 + cos(x)^2 - 1)/z + x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | z != 0 | -	-
+series 6	-	f-series	x	(sin(x)^2 + cos(x)^2 - 1)/z + x	center=0 ; order=12	series | series(x, center: 0, order: 12; coefficients: [1: 1]; O((x-(0))^12)) | z != 0 | -	-
+series 7	-	f-series	x	(x*(x + 1) - x^2 - x)*sin(x/z)	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: []; O((x-(0))^6)) | z != 0 | -	-
+series 8	-	f-series	x	(x*(x + 1) - x^2 - x)/z + x + 0*piecewise(w > 0, 1/(z^2 + z), 1)	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | and(z != 0, or(w > 0, not(w > 0)), or(not(w > 0), and(z + z^2 != 0, w > 0))) | -	-
+series 9	-	f-series	x	x/(y^2 + y) - x^3/y	center=0 ; order=2	series | series(x, center: 0, order: 2; coefficients: [1: (y + y^2)^(-1)]; O((x-(0))^2)) | y != 0 | -	-
+series 10	-	f-series	x	x^8/log(2) + x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | log(2) != 0 | -	-
+series 11	-	f-series	x	x^8/z + x	center=0 ; order=6 ; scope=z: positive	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | z != 0 | z: positive	-
+series 12	-	f-series	x	x^8/z + x	center=0 ; order=6 ; scope=z: zero	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | z != 0 | z: zero	-
+series 13	-	f-series	x	x^8/(z*w) + x/z	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: z^(-1)]; O((x-(0))^6)) | w != 0 | -	-
+series 14	-	f-series	x	log(1 + x/z)	center=0 ; order=1	series | series(x, center: 0, order: 1; coefficients: []; O((x-(0))^1)) | and(z != 0, 1 + x*z^(-1) != 0) | -	-
+series 15	-	f-series	x	x^8/(pi - 3) + x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | -3 + pi != 0 | -	-
+series 16	-	f-series	x	x/z	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: z^(-1)]; O((x-(0))^6)) | true | -	-
+series 17	-	f-series	x	x/z - x/z + x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | z != 0 | -	-
+series 18	-	f-series	x	x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | true | -	-
+series 19	-	f-series	x	x^8/pi + x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | true | -	-
+series 20	-	f-series	x	x^8/(x + z) + x	center=0 ; order=6 ; scope=z: nonzero	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | true | z: nonzero	-
+series 21	-	f-series	x	x^2*log(y)	center=0 ; order=1	series | series(x, center: 0, order: 1; coefficients: []; O((x-(0))^1)) | y != 0 | -	-
+series 22	-	f-series	x	(x*(x + 1) - x^2 - x)*log(z) + x	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: 1]; O((x-(0))^6)) | z != 0 | -	-
+series 23	-	f-series	x	x^8/z^3 + x/z	center=0 ; order=6	series | series(x, center: 0, order: 6; coefficients: [1: z^(-1)]; O((x-(0))^6)) | true | -	-
+series 24	-	f-series	x	x/z - x/z + x	center=0 ; order=6 ; scope=z: zero	error | OutsideDomain	-
+coefficient 1	s|f-series|x|x/z + x^2|center=0|order=4	series-coeff	-	s	power=2	function-value | 1 | z != 0 | -	-
+coefficient 2	s|f-series|x|x/z + x^2|center=0|order=4	series-coeff	-	s	power=0	function-value | 0 | z != 0 | -	-
+coefficient 3	s|f-series|x|x/z + x^2|center=0|order=4	series-coeff	-	s	power=-1	function-value | 0 | z != 0 | -	-
+coefficient 4	s|f-series|x|x/(z*w) + x^2/z + x^3/(w + 1)|center=0|order=5	series-coeff	-	s	power=2	function-value | z^(-1) | and(w != 0, 1 + w != 0) | -	-
+coefficient 5	s|f-series|x|x^8/z + x/w + x^2|center=0|order=4	series-coeff	-	s	power=2	function-value | 1 | and(w != 0, z != 0) | -	-
+coefficient 6	s|f-series|x|x/z + x^2|center=0|order=4|scope=z: positive	series-coeff	-	s	power=2	function-value | 1 | z != 0 | z: positive	-
+coefficient 7	s|f-series|x|sin(x) + y|center=0|order=4	series-coeff	-	s	power=1	function-value | 1 | true | -	-
+coefficient 8	s|f-series|x|x/z + x^2|center=0|order=4	series-coeff	-	s	power=1	function-value | z^(-1) | true | -	-
+coefficient 9	s|f-series|x|x/z + x^2*log(z)|center=0|order=4	series-coeff	-	s	power=2	function-value | log(z) | z != 0 | -	-
+coefficient 10	s|f-series|x|x/z + x^2|center=0|order=4	series-coeff	-	s	power=4	error | Unsupported	-
+coefficient 11	e|fexpr||1/z	fexpr	-	e*0 + 1	-	function-value | 1 | z != 0 | -	-
+unevaluated 1	-	f-series	y	abs(y)/x	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | x != 0 | -	-
+unevaluated 2	-	f-series	y	abs(y)/x + 0*piecewise(y > 1, 1/(x^2 + x), 1)	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | and(x != 0, or(y > 1, not(y > 1)), or(not(y > 1), and(x + x^2 != 0, y > 1))) | -	-
+unevaluated 3	-	f-series	y	abs(y)/y	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | y != 0 | -	-
+unevaluated 4	-	f-series	y	abs(y) + piecewise(z > 0, 1/x, 1)	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | and(or(z > 0, not(z > 0)), or(not(z > 0), and(x != 0, z > 0))) | -	-
+unevaluated 5	-	f-series	y	abs(y)/x	center=0 ; order=1 ; scope=x: zero	series | series(y, center: 0, order: 1; unevaluated) | x != 0 | x: zero	-
+unevaluated 6	-	f-series	y	abs(y)/x	center=0 ; order=1 ; scope=x: positive	series | series(y, center: 0, order: 1; unevaluated) | x != 0 | x: positive	-
+unevaluated 7	-	f-series	y	exp(1/y)	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | y != 0 | -	-
+unevaluated 8	-	f-series	y	abs(y)/pi	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | true | -	-
+unevaluated 9	-	f-series	y	y/x	center=0 ; order=2	series | series(y, center: 0, order: 2; coefficients: [1: x^(-1)]; O((y-(0))^2)) | true | -	-
+unevaluated 10	-	f-series	y	abs(y)*log(x)	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | x != 0 | -	-
+unevaluated 11	-	f-series	y	abs(y) + substitute(1/t, t = x)	center=0 ; order=1	series | series(y, center: 0, order: 1; unevaluated) | defined(substitute(t^(-1), t = x)) | -	-
+bound value 1	-	f-subs	-	0*x	binding=x = 1/t	function-value | 0 | t != 0 | -	-
+bound value 2	-	f-subs	-	0*x	binding=x = log(t)	function-value | 0 | t != 0 | -	-
+bound value 3	-	f-subs	-	piecewise(y > 0, x, 1)	binding=x = 1/t	function-value | piecewise(y > 0, t^(-1), 1) | and(t != 0, or(y > 0, not(y > 0))) | -	-
+bound value 4	-	f-subs	-	piecewise(y > 0, x, 1)	binding=x = log(t)	function-value | piecewise(y > 0, log(t), 1) | and(t != 0, or(y > 0, not(y > 0)), or(not(y > 0), and(t != 0, y > 0))) | -	-
+bound value 5	-	f-subs	-	piecewise(y > 0, x, 1)	binding=x = 1/t ; binding=y = -1	function-value | 1 | t != 0 | -	-
+bound value 6	-	f-subs	-	piecewise(y > 0, x, 1)	binding=x = log(t) ; binding=y = -1	function-value | 1 | t != 0 | -	-
+bound value 7	-	f-subs	-	piecewise(defined(x), 3, 4)	binding=x = 1/t	function-value | piecewise(defined(t^(-1)), 3, 4) | and(t != 0, or(defined(t^(-1)), not(defined(t^(-1))))) | -	-
+bound value 8	-	f-subs	-	piecewise(defined(x), 3, 4)	binding=x = log(t)	function-value | piecewise(defined(log(t)), 3, 4) | and(t != 0, or(defined(log(t)), not(defined(log(t))))) | -	-
+bound value 9	-	f-subs	-	0*substitute(0/t, t = x)	binding=t = 1/t	function-value | 0 | and(t != 0, defined(substitute(0*t^(-1), t = x))) | -	-
+bound value 10	-	f-subs	-	y	binding=x = 1/t	function-value | y | t != 0 | -	-
+bound value 11	-	f-subs	-	x	binding=x = 1/t	function-value | t^(-1) | t != 0 | -	-
+bound value 12	-	f-subs	-	0*x	binding=x = piecewise(y > 0, 1/t, 1)	function-value | 0 | and(or(y > 0, not(y > 0)), or(not(y > 0), and(t != 0, y > 0))) | -	-
+bound value 13	-	f-subs	-	0*x	scope=t: positive ; binding=x = 1/t	function-value | 0 | true | t: positive	-
+bound value 14	-	f-subs	-	0*x	scope=t: zero ; binding=x = 1/t	error | OutsideDomain	-
+bound value 15	-	f-subs	-	0*x	binding=x = 1/pi	function-value | 0 | true | -	-
+bound value 16	-	subs	-	0*x	binding=x = 1/t	term | 0	-
+bound value 17	-	subs	-	0*x	binding=x = log(t)	term | 0	-
+bound value 18	-	subs	-	substitute(1/(x - 2)*(0/(x - 2)), x = 1)^0	binding=x = 1/(x - 1)	term | substitute(0*(-2 + x)^(-1), x = 1)^0	-
+question 1	-	f-ask	-	1/x	property=real ; scope=x: real	query | true; evidence: proved | x != 0 | x: real	-
+question 2	-	f-ask	-	1/x + 0*piecewise(y > 1, 1/(x^2 + x), 1)	property=real ; scope=x: real, y: real	query | true; evidence: proved | and(x != 0, or(y > 1, not(y > 1)), or(not(y > 1), and(x + x^2 != 0, y > 1))) | x: real, y: real	-
+question 3	-	f-ask	-	1/log(x)	property=real	query | unknown; evidence: unknown | and(x != 0, log(x) != 0) | -	-
+question 4	-	f-ask	-	sqrt(1/x)	property=real	query | unknown; evidence: unknown | x != 0 | -	-
+question 5	-	f-ask	-	1/(1 + 1/x)	property=real	query | unknown; evidence: unknown | and(x != 0, 1 + x^(-1) != 0) | -	-
+question 6	-	f-ask	-	piecewise(y > 0, 1/x, 1)	property=real	query | unknown; evidence: unknown | and(or(y > 0, not(y > 0)), or(not(y > 0), and(x != 0, y > 0))) | -	-
+question 7	-	f-ask	-	piecewise(1/x > 0, 1, 2)	property=real	query | unknown; evidence: unknown | and(x != 0, or(x^(-1) > 0, not(x^(-1) > 0))) | -	-
+question 8	-	f-ask	-	log(x)	property=real ; scope=x: real	query | unknown; evidence: unknown | x != 0 | x: real	-
+question 9	-	f-ask	-	1/pi	property=real	query | true; evidence: proved | true | -	-
+question 10	-	f-ask	-	substitute(t, t = 1/x)	property=real	query | unknown; evidence: unknown | defined(substitute(t, t = x^(-1))) | -	-
+question 11	-	f-ask	-	piecewise(or(y > 0, 1/x > 0), 1, 2)	property=real	query | unknown; evidence: unknown | or(y > 0, x^(-1) > 0, not(or(y > 0, x^(-1) > 0))) | -	-
+question 12	-	f-ask	-	piecewise(and(y > 0, 1/x > 0), 1, 2)	property=real	query | unknown; evidence: unknown | or(not(and(y > 0, x^(-1) > 0)), and(y > 0, x^(-1) > 0)) | -	-
+question 13	-	f-ask	-	substitute(1/t, t = x)	property=real	query | unknown; evidence: unknown | defined(substitute(t^(-1), t = x)) | -	-
+question 14	-	f-ask	-	derivative(1/x, x, 1)	property=real	query | unknown; evidence: unknown | defined(derivative(x^(-1), x, 1)) | -	-
+question 15	-	f-ask	-	piecewise(defined(1/x), 1, 2)	property=real	query | unknown; evidence: unknown | or(defined(x^(-1)), not(defined(x^(-1)))) | -	-
+question 16	-	f-ask	-	1/sqrt(2)	property=real	query | true; evidence: proved | sqrt(2) != 0 | -	-
+question 17	-	f-ask	-	1/(1 + pi)	property=real	query | true; evidence: proved | 1 + pi != 0 | -	-
+question 18	-	f-ask	-	1/root(x^5 - x - 1, 0)	property=real	query | true; evidence: proved | true | -	-
+question 19	-	f-ask	-	1/3 + x/7	property=real	query | unknown; evidence: unknown | true | -	-
+question 20	-	f-ask	-	1/(log(4) - 2*log(2))	property=real	query | true; evidence: proved | log(2) - 1/2*log(4) != 0 | -	-
+question 21	-	f-ask	-	1/x	property=real ; scope=x: positive	query | true; evidence: proved | x != 0 | x: positive	-
+question 22	-	f-ask	-	1/x	property=real ; scope=x: zero	query | unknown; evidence: unknown | x != 0 | x: zero	-
+question 23	-	f-ask	-	1/(x^2 + 1)	property=real ; scope=x: real	query | true; evidence: proved | 1 + x^2 != 0 | x: real	-
+question 24	-	f-ask	-	1/(x*y)	property=real	query | unknown; evidence: unknown | and(x != 0, y != 0) | -	-
+question 25	-	f-ask	-	exp(1/x)	property=nonzero	query | true; evidence: proved | x != 0 | -	-
+question 26	-	f-ask	-	x/x	property=real	query | true; evidence: proved | x != 0 | -	-
+question 27	-	f-ask	-	substitute(t, t = 1/y) + 1/x	property=real	query | unknown; evidence: unknown | and(x != 0, defined(substitute(t, t = y^(-1)))) | -	-
+question 28	w|fexpr||1/x	f-ask	-	w	property=real	query | unknown; evidence: unknown | x != 0 | -	-
+defined 29	-	f-subs	-	piecewise(defined(piecewise(defined(piecewise(t > 0, 1/x, 1)), 1, log(s))), 3, 4)	binding=x = 0	function-value | piecewise(defined(piecewise(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), 1, log(s))), 3, 4) | or(defined(piecewise(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), 1, log(s))), not(defined(piecewise(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), 1, log(s))))) | -	t = 1,s = 0: 4; t = 1,s = 1: 3; t = 0,s = 0: 3
+defined 30	-	subs	-	piecewise(defined(piecewise(defined(piecewise(t > 0, log(x), 1)), 1, 1/s)), 3, 4)	binding=x = 0	term | piecewise(defined(piecewise(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), 1, s^(-1))), 3, 4)	t = 1,s = 0: 4; t = 0,s = 0: 3
+defined 31	-	f-subs	-	piecewise(defined(piecewise(and(1/x > 0, t > 0), 1, 2)), 3, 4)	binding=x = 0	function-value | piecewise(defined(piecewise(and(t > 0, acos(exp(1))^(-1) > 0), 1, 2)), 3, 4) | or(defined(piecewise(and(t > 0, acos(exp(1))^(-1) > 0), 1, 2)), not(defined(piecewise(and(t > 0, acos(exp(1))^(-1) > 0), 1, 2)))) | -	t = 1: 4; t = -1: 3
+defined 32	-	f-subs	-	piecewise(defined(piecewise(or(log(x) > 0, t > 0), 1, 2)), 3, 4)	binding=x = 0	function-value | piecewise(defined(piecewise(or(t > 0, acos(exp(1))^(-1) > 0), 1, 2)), 3, 4) | or(defined(piecewise(or(t > 0, acos(exp(1))^(-1) > 0), 1, 2)), not(defined(piecewise(or(t > 0, acos(exp(1))^(-1) > 0), 1, 2)))) | -	t = -1: 4; t = 1: 3
+defined 33	-	f-subs	-	piecewise(defined(piecewise(not(1/x == 0), 1, 2)), 3, 4)	binding=y = 1	function-value | piecewise(defined(piecewise(not(x^(-1) == 0), 1, 2)), 3, 4) | or(defined(piecewise(not(x^(-1) == 0), 1, 2)), not(defined(piecewise(not(x^(-1) == 0), 1, 2)))) | -	x = 0: 4; x = 1: 3
+defined 34	-	f-subs	-	piecewise(defined(piecewise(is_complex(1/x), 1, 2)), 3, 4)	binding=y = 1	function-value | piecewise(defined(piecewise(is_complex(x^(-1)), 1, 2)), 3, 4) | or(defined(piecewise(is_complex(x^(-1)), 1, 2)), not(defined(piecewise(is_complex(x^(-1)), 1, 2)))) | -	x = 0: 4; x = 1: 3
+defined 35	-	f-subs	-	piecewise(defined(piecewise(is_nonzero(1/x), 1, 2)), 3, 4)	binding=y = 1	function-value | piecewise(defined(piecewise(is_nonzero(x^(-1)), 1, 2)), 3, 4) | or(defined(piecewise(is_nonzero(x^(-1)), 1, 2)), not(defined(piecewise(is_nonzero(x^(-1)), 1, 2)))) | -	x = 0: 4; x = 1: 3
+defined 36	w|simplify||0	fexpr	-	0*substitute(piecewise(u > 1, log(w), 5), u = x)	-	function-value | 0 | defined(substitute(piecewise(u > 1, acos(exp(1))^(-1), 5), u = x)) | -	x = 2: none; x = 0: 0
+defined 37	-	f-subs	-	piecewise(defined(piecewise(exp(log(x)) != 0, 1, 2)), 3, 4)	binding=y = 1	function-value | piecewise(defined(piecewise(exp(log(x)) != 0, 1, 2)), 3, 4) | or(defined(piecewise(exp(log(x)) != 0, 1, 2)), not(defined(piecewise(exp(log(x)) != 0, 1, 2)))) | -	x = 0: 4; x = 1: 3
+defined 38	-	f-subs	-	piecewise(and(defined(piecewise(t > 0, 1/x, 1)), s > 0), 3, 4)	binding=x = 0	function-value | piecewise(and(s > 0, defined(piecewise(t > 0, acos(exp(1))^(-1), 1))), 3, 4) | or(not(and(s > 0, defined(piecewise(t > 0, acos(exp(1))^(-1), 1)))), and(s > 0, defined(piecewise(t > 0, acos(exp(1))^(-1), 1)))) | -	t = 1,s = 1: 4; t = 0,s = 1: 3
+defined 39	-	f-subs	-	piecewise(not(defined(piecewise(t > 0, 1/x, 1))), 3, 4)	binding=x = 0	function-value | piecewise(not(defined(piecewise(t > 0, acos(exp(1))^(-1), 1))), 3, 4) | or(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), not(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)))) | -	t = 1: 3; t = 0: 4
+defined 40	-	f-subs	-	piecewise(defined(derivative(y*piecewise(t > 0, 1/x, 1), y, 1)), 3, 4)	binding=x = 0	function-value | piecewise(defined(derivative(y*piecewise(t > 0, acos(exp(1))^(-1), 1), y, 1)), 3, 4) | or(defined(derivative(y*piecewise(t > 0, acos(exp(1))^(-1), 1), y, 1)), not(defined(derivative(y*piecewise(t > 0, acos(exp(1))^(-1), 1), y, 1)))) | -	t = 1,y = 1: 4; t = 0,y = 1: 3
+defined 41	-	subs	-	piecewise(defined(derivative(y*piecewise(t > 0, log(x), 1), y, 1)), 3, 4)	binding=x = 0	term | piecewise(defined(derivative(y*piecewise(t > 0, acos(exp(1))^(-1), 1), y, 1)), 3, 4)	t = 1,y = 1: 4; t = 0,y = 1: 3
+defined 42	-	f-subs	-	piecewise(defined(derivative(y*piecewise(t > 0, 1/x, y), y, 0)), 3, 4)	binding=x = 0	function-value | piecewise(defined(y*piecewise(t > 0, acos(exp(1))^(-1), y)), 3, 4) | or(defined(y*piecewise(t > 0, acos(exp(1))^(-1), y)), not(defined(y*piecewise(t > 0, acos(exp(1))^(-1), y)))) | -	t = 1,y = 1: 4; t = 0,y = 1: 3
+defined 43	-	subs	-	piecewise(defined(substitute(2 + u, u = piecewise(t > 0, log(x), 1))), 3, 4)	binding=x = 0	term | piecewise(defined(substitute(2 + u, u = piecewise(t > 0, acos(exp(1))^(-1), 1))), 3, 4)	t = 1: 4; t = 0: 3
+defined 44	-	f-subs	-	piecewise(defined(substitute(2 + u, u = piecewise(t > 0, 1/x, 1))), 3, 4)	binding=x = 0	function-value | piecewise(defined(substitute(2 + u, u = piecewise(t > 0, acos(exp(1))^(-1), 1))), 3, 4) | or(defined(substitute(2 + u, u = piecewise(t > 0, acos(exp(1))^(-1), 1))), not(defined(substitute(2 + u, u = piecewise(t > 0, acos(exp(1))^(-1), 1))))) | -	t = 1: 4; t = 0: 3
+defined 45	w|simplify||0	ineq	x	piecewise(defined(substitute(piecewise(u > 1, log(w), 5), u = x)), 3, 4) > 3	-	relation | completeness=unsolved; solutions=union(); domain=reals(); residual=piecewise(defined(substitute(piecewise(u > 1, acos(exp(1))^(-1), 5), u = x)), 3, 4) > 3 | - | -	-
+defined 46	-	f-subs	-	substitute(piecewise(or(1/t == 0, s > 0), 1, 2) + w, w = 1)	binding=z = 1	function-value | substitute(w + piecewise(or(t^(-1) == 0, s > 0), 1, 2), w = 1) | defined(substitute(w + piecewise(or(t^(-1) == 0, s > 0), 1, 2), w = 1)) | -	t = 0,s = -1: none; t = 0,s = 1: 2; t = 1,s = -1: 3
+defined 47	-	f-subs	-	substitute(piecewise(0/y == 0, 1, 2) + w, w = 1)	binding=z = 1	function-value | substitute(w + piecewise(0*y^(-1) == 0, 1, 2), w = 1) | defined(substitute(w + piecewise(0*y^(-1) == 0, 1, 2), w = 1)) | -	y = 0: none; y = 1: 2
+defined 48	-	f-subs	-	derivative(z*piecewise(1/y == 0, 1/t, 2), z, 1)	binding=t = 0	function-value | derivative(z*piecewise(y^(-1) == 0, acos(exp(1))^(-1), 2), z, 1) | defined(derivative(z*piecewise(y^(-1) == 0, acos(exp(1))^(-1), 2), z, 1)) | -	y = 1,z = 1: 2; y = 0,z = 1: none
+defined 49	w|simplify||0	eval	-	piecewise(defined(substitute(piecewise(u > 1, log(w), 5), u = 2)), 3, 4)	-	term | piecewise(defined(substitute(piecewise(u > 1, acos(exp(1))^(-1), 5), u = 2)), 3, 4)	: 4
+defined 50	w|simplify||3	f-refine	-	0*derivative(y*piecewise(x > 1, acos(w), 5), y, 1)	-	function-value | 0 | defined(derivative(y*piecewise(x > 1, acos(exp(1))^(-1), 5), y, 1)) | -	x = 2,y = 1: none; x = 0,y = 1: 0
+bound symbol 8	-	f-subs	-	piecewise(defined(substitute(piecewise(x > 0, 1, 1/x), x = y)), 3, 4)	scope=x: positive ; binding=y = 0	function-value | piecewise(defined(substitute(piecewise(x > 0, 1, x^(-1)), x = 0)), 3, 4) | or(defined(substitute(piecewise(x > 0, 1, x^(-1)), x = 0)), not(defined(substitute(piecewise(x > 0, 1, x^(-1)), x = 0)))) | x: positive	x = 1: 4
+bound symbol 9	-	f-subs	-	0*substitute(piecewise(x > 0, 1, 1/x), x = y)	scope=x: positive ; binding=z = 1	function-value | 0 | defined(substitute(piecewise(x > 0, 1, x^(-1)), x = y)) | x: positive	x = 1,y = 0: none; x = 1,y = 1: 0
+bound symbol 10	-	f-subs	-	derivative(piecewise(x >= 0, x, -x), x, 1)	scope=x: nonnegative ; binding=y = 1	function-value | derivative(piecewise(x >= 0, x, -x), x, 1) | defined(derivative(piecewise(x >= 0, x, -x), x, 1)) | x: nonnegative	x = 0: none; x = 1: 1
+bound symbol 11	-	f-subs	-	derivative(piecewise(is_integer(x), 1, x), x, 1)	scope=x: integer ; binding=y = 1	function-value | derivative(piecewise(is_integer(x), 1, x), x, 1) | defined(derivative(piecewise(is_integer(x), 1, x), x, 1)) | x: integer	x = 1: 1
+bound symbol 12	-	f-subs	-	substitute(derivative(t*piecewise(x > 0, 1, 2), t, 1), x = y)	scope=x: positive ; binding=y = -1	function-value | substitute(derivative(t*piecewise(x > 0, 1, 2), t, 1), x = -1) | defined(substitute(derivative(t*piecewise(x > 0, 1, 2), t, 1), x = -1)) | x: positive	x = 1,t = 1: 2
+bound symbol 13	-	f-subs	-	substitute(piecewise(y > 0, 1, 2) + x, y = -1)	scope=y: positive ; binding=x = 3	function-value | substitute(3 + piecewise(y > 0, 1, 2), y = -1) | defined(substitute(3 + piecewise(y > 0, 1, 2), y = -1)) | y: positive	y = 1: 5
+bound symbol 14	-	f-subs	-	derivative(piecewise(x > 0, x, 1/t), x, 1)	scope=x: positive ; binding=t = 0	function-value | derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1) | defined(derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)) | x: positive	x = 1: 1
+bound symbol 15	-	f-subs	-	substitute(piecewise(x > 0, 1, 1/t), x = y)	scope=x: positive ; binding=t = 0	function-value | substitute(piecewise(x > 0, 1, acos(exp(1))^(-1)), x = y) | defined(substitute(piecewise(x > 0, 1, acos(exp(1))^(-1)), x = y)) | x: positive	x = 1,y = 1: 1; x = 1,y = -1: none
+no value 1	-	subs	-	1/x	binding=x = 0	error | DivisionByZero	-
+no value 2	-	f-subs	-	1/x	binding=x = 0	error | OutsideDomain	-
+no value 3	-	subs	-	log(x)	binding=x = 0	error | OutsideDomain	-
+no value 4	-	subs	-	piecewise(defined(1/x), 3, 4)	binding=x = 0	term | 4	: 4
+no value 5	-	subs	-	piecewise(defined(log(x)), 3, 4)	binding=x = 0	term | 4	: 4
+no value 6	-	subs	-	piecewise(defined(2^x), 3, 4)	binding=x = 1/2	error | NonIntegerExponent	-
+no value 7	-	f-subs	-	piecewise(defined(2^x), 3, 4)	binding=x = 1/2	error | NonIntegerExponent	-
+no value 8	-	subs	-	piecewise(defined(x^100000), 3, 4)	binding=x = 2	error | ResourceLimit	-
+no value 9	-	f-subs	-	piecewise(defined(x^100000), 3, 4)	binding=x = 2	error | ResourceLimit	-
+no value 10	w|simplify||0	simplify	-	piecewise(defined(derivative(y/w, y, 1)), 3, 4)	-	term | piecewise(defined(derivative(y*acos(exp(1))^(-1), y, 1)), 3, 4)	: 4
+no value 11	w|simplify||0	simplify	-	piecewise(defined(derivative(y*piecewise(x > 1, 1/w, 5), y, 0)), 3, 4)	-	term | piecewise(defined(y*piecewise(x > 1, acos(exp(1))^(-1), 5)), 3, 4)	x = 2,y = 1: 4; x = 0,y = 1: 3
+no value 12	w|simplify||0	simplify	-	derivative(y/w, y, 1)	-	error | DivisionByZero	-
+no value 13	w|simplify||0	subs	-	piecewise(defined(derivative(w, v, 0) + piecewise(t > 0, log(w), 1)), 3, 4)	binding=s = 1	term | piecewise(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), 3, 4)	t = 1: 4; t = -1: 3
+no value 14	w|simplify||0	f-subs	-	piecewise(defined(derivative(w, v, 0) + piecewise(t > 0, log(w), 1)), 3, 4)	binding=s = 1	function-value | piecewise(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), 3, 4) | or(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), not(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)))) | -	t = 1: 4; t = -1: 3
+condition 1	-	f-subs	-	piecewise(1/t == 0, 1, 2)	binding=z = 1	function-value | 2 | t != 0 | -	t = 0: none; t = 1: 2
+condition 2	-	subs	-	piecewise(1/t == 0, 1, 2)	binding=z = 1	term | piecewise(t^(-1) == 0, 1, 2)	t = 0: none; t = 1: 2
+condition 3	-	subs	-	piecewise(defined(piecewise(1/t == 0, 1, 2)), 3, 4)	binding=z = 1	term | piecewise(defined(piecewise(t^(-1) == 0, 1, 2)), 3, 4)	t = 0: 4; t = 1: 3
+condition 4	-	f-subs	-	piecewise(or(1/x > 0, t > 0), 3, 4)	binding=x = 0	error | OutsideDomain	-
+condition 5	w|simplify||1/(x - 1)	fexpr	-	derivative(w*y, y, 1)	-	function-value | derivative(y*(-1 + x)^(-1), y, 1) | defined(derivative(y*(-1 + x)^(-1), y, 1)) | -	-
+condition 6	w|simplify||1/(x - 1)	approx	-	piecewise(x > 2, derivative(w, t, 0), 7)	binding=x = 1 ; precision=53 ; scope=-	real-ball | [7, 7]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	-
