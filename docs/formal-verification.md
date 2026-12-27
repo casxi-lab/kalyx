@@ -49,24 +49,27 @@ functions of the target, audits the theorems of its obligations and checks that
 each of its source mutants is rejected. The base round builds, audits and
 replays the hand-written Lean: today the qualification proofs and the
 definitions that they use, and the specifications of the coefficient fields, of
-the term core, of the polynomials and of the multivariate polynomials with
-their statements, replays and the theorems of their statements, whose state
+the term core, of the polynomials and of the multivariate polynomials with their
+statements, replays and the theorems of their statements, whose state
 `verification/statements.json` records (428 proved statements and 4 planned
-ones, which restate four properties of the term core for witnesses that keep
-its open poles; the proved four stay until the new ones are proved).
-`verification/open.json` holds 25 open obligations, in the
-contracts of four of the five carried A3 target components (1 targeted at
-release `0.3` and 24 deferred to release `0.4`); `cargo xtask formal check`
-checks those tables, `open.json` (up to stage `0.4`), the A3 coverage ratchet
-(`inventory::RATCHET`), and the target, lane, shard, waiver, axiom,
-derived-item and survivor registries, passing with 0 problems (26 files, 275
-functions, 324 derived, 25 open). A2-only modules stay in the contract `paths`
+ones, which restate four properties of the term core for witnesses that keep its
+open poles; the proved four stay until the new ones are proved).
+`verification/open.json` holds 25 open obligations, in the contracts of four of
+the five carried A3 target components (1 targeted at release `0.3` and 24
+deferred to release `0.4`); `cargo xtask formal check` checks those tables,
+`open.json` (up to stage `0.4`), the A3 coverage ratchet (`inventory::RATCHET`),
+and the target, lane, shard, waiver, axiom, derived-item and survivor
+registries, passing with 0 problems (26 files, 275 functions, 324 derived, 25
+open). Before these counts its report names, for each formal target with
+functions in `unclosed`, those functions, about which the target has no theorem,
+and after them each list of [source mutants](#source-mutants) that does not
+record which functions it tried. A2-only modules stay in the contract `paths`
 module list and the `subset` check without per-function inventory coverage or
-`open.json` entries. The `formal` step of `cargo xtask check` runs `cargo xtask
-formal check` and replays the vector fixture in the pinned image. Eleven of
-the registered proof targets are formal, and `function-registry-lookup` and
-`function-registry-items` are planned; `verification/targets.json` records the
-state of each.
+`open.json` entries. The `formal` step of `cargo xtask check` runs
+`cargo xtask formal check` and replays the vector fixture in the pinned image.
+Eleven of the registered proof targets are formal, and
+`function-registry-lookup` and `function-registry-items` are planned;
+`verification/targets.json` records the state of each.
 
 ## Release 0.3 statement
 
@@ -154,7 +157,7 @@ of the five carried A3 target components (`cargo xtask formal check` reports
 
 | Contract | Total | Stage `0.3` | Stage `0.4` | Scope breakdown |
 | --- | --- | --- | --- | --- |
-| [numbers/contract.md](components/numbers/contract.md#open-obligations) | 7 | 0 | 7 | `0.3`: none; the formal target `prime-field` closed the 6 `u32` prime-field core functions in `src/coefficient/prime.rs` (`PrimeField::add`, `sub`, `mul`, `inverse`, `modulus`, `PrimeResidue::value`). `0.4`: `src/coefficient/prime` (charging trait implementations; precondition checks and `from_integer` library-model differential checking) and 6 `num-bigint` constructor/primality functions in `src/coefficient/prime.rs` (`PrimeField::new`, `not_prime`, `integer`, `passes_every_base`, `passes_base`, `squares_reach`) |
+| [numbers/contract.md](components/numbers/contract.md#open-obligations) | 7 | 0 | 7 | `0.3`: none; the formal target `prime-field` closed the 6 `u32` prime-field core functions in `src/coefficient/prime.rs` (`PrimeField::add`, `sub`, `mul`, `inverse`, `modulus`, `PrimeResidue::value`). `0.4`: `src/coefficient/prime` (charging trait implementations, which need [premises](#premises) that kalyx does not yet admit, and `from_integer`, which needs library-model differential checking) and 6 `num-bigint` constructor/primality functions in `src/coefficient/prime.rs` (`PrimeField::new`, `not_prime`, `integer`, `passes_every_base`, `passes_base`, `squares_reach`) |
 | [context/contract.md](components/context/contract.md#open-obligations) | 16 | 0 | 16 | `0.3`: none; the formal target `context-budget-core` closed the 31 accounting-core functions in `src/context.rs`. `0.4`: 13 frame-table functions (`Vec::truncate` library-model differential checking), 2 observer-adapter constructors (`Context::new`, `Context::with_observers`, `Box<dyn Clock>` / `Box<dyn CancelProbe>` boundary unsupported by the pinned extractor) and `Context::fmt` (the trait object `&dyn Debug` of `DebugStruct::field`, unsupported likewise) |
 | [errors/contract.md](components/errors/contract.md#open-obligations) | 0 | 0 | 0 | None; the formal target `result-states` closed the 4 functions of the result-state core (`src/error.rs#Cap::message`, `Halt::from`, `evaluation_stop`, `settle`) |
 | [multivariate/contract.md](components/multivariate/contract.md#open-obligations) | 1 | 0 | 1 | `0.4`: `src/multivariate/order.rs#MonomialOrder::fmt`, outside the comparison core that the formal target `monomial-orders` proves |
@@ -361,7 +364,10 @@ changed together with the pin, as it does for a new Aeneas patch, the message
 first lists each entry of `versions.json` that differs from the manifest of
 the pull request's head. Update the pull request from `main`, then remove the
 label `full-check` and add it again: the update alone does not run the gate
-([CI job](#ci-job)).
+([CI job](#ci-job)). A pull request that changes the tool manifest,
+`verification/extraction.toml` or a file below `verification/tooling/` needs the
+label `spec` and its fields ([guard](#guard)); one that changes the image pin
+alone does not.
 
 `cargo xtask formal toolchain-check --aeneas DIR --charon DIR` checks
 checkouts of Aeneas and Charon and the Aeneas patch against the manifest:
@@ -381,11 +387,11 @@ directories, and a home and a temporary directory of the run.
 | Command | What it does |
 | --- | --- |
 | `cargo xtask formal run [--target NAME]... [--shard PART] [--comparator] [--keep]` | Runs the proof gate or one shard part (`qualification`, `lane/<name>`, `target/<name>/<i>`) on a snapshot of the gate inputs and writes its receipt ([gate run](#gate-run)); `--comparator` runs the comparator on a kept stage (`--keep`), and `--target` runs only named targets, of which none is registered |
-| `cargo xtask formal guard --event PATH` | Checks a pull request, given by the JSON of its `pull_request` event, against the rules for changes of statements, proofs, sources, registries and the module list ([guard](#guard)) |
+| `cargo xtask formal guard --event PATH` | Checks a pull request, given by the JSON of its `pull_request` event, against the rules for changes of statements, proofs, sources, registries, the module list and the tool pins ([guard](#guard)) |
 | `cargo xtask formal toolchain-check --aeneas DIR --charon DIR` | Checks Aeneas and Charon checkouts and the Aeneas patch against the tool manifest ([tools](#tools)) |
-| `cargo xtask formal check [--write]` | Checks that every production function of the A3 target modules in `inventory::RATCHET` is in the `proves` or `unclosed` list of a target or in `verification/open.json` (up to stage `0.4`), that `open.json` matches the contracts, and that the target, lane, shard, waiver, axiom, derived-item and survivor registries hold no problem; `--write` first writes `open.json`. It runs no tool and proves nothing |
+| `cargo xtask formal check [--write]` | Checks that every production function of the A3 target modules in `inventory::RATCHET` is in the `proves` or `unclosed` list of a target or in `verification/open.json` (up to stage `0.4`), that `open.json` matches the contracts, and that the target, lane, shard, waiver, axiom, derived-item and survivor registries hold no problem, that no hand-written module without a planned statement imports one with a planned statement, directly or through others ([base round](#base-round)), and that no target has a premise ([premises](#premises)); `--write` first writes `open.json`. It runs no tool and proves nothing |
 | `cargo xtask formal vectors [COMPONENT]` | Replays the test vectors of a component, or of each component whose contract names a replay, through its specification with the pinned Lean and compares the results line by line with its host results ([test vectors](#test-vectors)); no contract names vectors yet |
-| `cargo xtask formal mutants TARGET [OPTIONS]` | Runs source mutants of a registered formal target against a verified qualification receipt and records any surviving mutants |
+| `cargo xtask formal mutants TARGET [OPTIONS]` | Generates source mutants of the functions in `proves` of a formal target, runs them against a verified qualification receipt and records any surviving mutants ([source mutants](#source-mutants)) |
 | `cargo xtask formal impact --base REV` | Lists the paths changed since the merge base of `REV` and `HEAD`, whether they affect the proof gate, and the registered targets that they affect |
 | `cargo xtask formal merge RECEIPT...` | Merges the receipts of the gate parts into `artifacts/formal/merge/record.json` and `summary.md`, checking completeness, shard coverage and waivers |
 | `cargo xtask formal receipt [RECORD] [--require-fresh]` | Judges a merge record (by default `artifacts/formal/merge/record.json`) against the current checkout and, with `--require-fresh`, requires a fresh CI record |
@@ -438,8 +444,8 @@ error.
 
 The gate inputs are `Cargo.toml`, `Cargo.lock` and `src/` of the root
 package, which is the input of extraction, `.cargo/config.toml`,
-`verification/`, `xtask/`, `.github/workflows/` and `rust-toolchain.toml`.
-A run
+`verification/`, `xtask/`, `.github/workflows/`, `.github/scripts/`, whose
+scripts run the commands of the workflows, and `rust-toolchain.toml`. A run
 
 1. takes the snapshot: the commit checked out, its root tree and the Git
    object of each gate input, or none for a gate input that the commit does
@@ -499,12 +505,13 @@ run. No target is registered, so nothing of the root package is extracted.
 
 #### Offline dependency sources
 
-The proof-tool image holds no crates.io sources, and every container of the
-gate runs with `--network none`, a read-only root file system, and
-`CARGO_NET_OFFLINE=true`. To let Charon and `cargo check` compile the root
-package's registry dependencies (every registry package listed in
-`guard/crates.txt`) without opening network access inside the container, each
-workflow job that can extract or check the root package (`lane`, `shard`, `scoped`, `mutants`) runs
+The proof-tool image holds no crates.io sources, and every container of the gate
+runs with `--network none`, a read-only root file system, and
+`CARGO_NET_OFFLINE=true`. To let Charon and the `cargo build` of a
+[source mutant](#source-mutants) compile the root package's registry
+dependencies (every registry package listed in `guard/crates.txt`) without
+opening network access inside the container, each workflow job that can extract
+or check the root package (`lane`, `shard`, `scoped`, `mutants`) runs
 `cargo xtask formal vendor --out "$RUNNER_TEMP/vendor"` on the host runner
 before starting the container:
 
@@ -564,11 +571,22 @@ imports every module below `Kalyx` and `KalyxGen` of the stage, builds it
 with `lake build --no-cache --wfail`, audits the axioms of every theorem
 with `lake env lean`, replays the build with `leanchecker` and counts the
 heartbeats of each own file with theorems. Its units are `base` and one for
-each statement registered as proved. When statements are registered as
-planned, the round builds every module but the modules of the planned
-statements with `--wfail` first and then the root without it; a module of a
-planned statement may have no message but ``declaration uses `sorry` ``, and
-the audit skips the theorems of planned statements.
+each statement registered as proved. The round of the qualification job, and
+that of a run without a part, has one more, `premises`, the check of the text of
+the [premises](#premises): it is `VERIFIED` when no target has one, as today.
+The target round of a formal target audits its theorems in the target's own
+build, where the type of each theorem of its obligations that proves a
+registered statement must again be that statement; any other type rejects the
+target.
+
+When statements are registered as planned, the base round builds every module
+but the modules of the planned statements with `--wfail` first and then the root
+without it; a module of a planned statement may have no message but
+``declaration uses `sorry` ``, and the audit skips the theorems of planned
+statements. No other module may import the module of a planned statement,
+directly or through others: `cargo xtask formal check` refuses such an import
+before any build and gives its path. A module whose proof is finished may be
+imported once `statements.json` registers its statement as proved.
 
 ### Source rules
 
@@ -577,30 +595,59 @@ comments and string literals do not count:
 
 - a file lies below `verification/Kalyx/` or `verification/externals/` and
   is a module file: its header starts with `module`;
-- `native_decide`, `bv_decide` and the option `native` of `decide` appear
-  only in a file that a `native-decision` item of `verification/tcb.json`
-  names;
+- `native_decide`, `bv_decide` and the name `native`, which `decide` takes as an
+  option, also in a configuration that is defined elsewhere, appear only in a
+  file that a `native-decision` item of `verification/tcb.json` names. Right
+  after `|` on its line `native` is a constructor, and right after `.` on its
+  line, unless `:` follows, it is a constructor or a field that is read; both
+  are allowed. An item admits an axiom only when its `file` is the path of the
+  hand-written module that declares the axiom;
 - `axiom` appears only below `verification/externals/`;
 - a file of the statement side imports neither the root module `Kalyx` nor
   a module below `Kalyx.Proofs`.
+
+### Premises
+
+A premise of a target would restate, over the generated types of the target, a
+theorem that another formal target proves about a function that this one leaves
+in `unclosed`. The proof tooling holds the checks of premises that krepi has:
+`cargo xtask formal check` and the unit `premises` of the qualification job
+compare the text of a premise with the statement that it restates, and each of
+the two targets prints the terms of its side, which the merge compares.
+
+kalyx does not use them yet. `cargo xtask formal check`, which the formal step
+of `cargo xtask check` runs on every pull request, reports a problem for every
+target of `verification/targets.json` whose `premises` is not empty, also for a
+premise that the checks would accept, and no target has one. The gate itself
+makes the two comparisons and has no such refusal. The checks leave gaps, which
+the
+[limitations of krepi](https://github.com/casxi-lab/krepi/blob/40e8b82ca22a3a18fa66c8bbf954d25ee79b2484/docs/formal-verification.md#limitations)
+state: no check compares the build in which a statement is proved with the build
+whose terms are compared, and two generated declarations with one name and type
+count as one. What a target assumes of a function that it cuts stays a
+hypothesis of its theorems, stated in the contract of its component.
 
 ### Guard
 
 `cargo xtask formal guard --event PATH` checks a pull request against the
 rules below. `PATH` is the JSON of a `pull_request` event as GitHub writes
-it; the guard reads the base and head commits, the names of the labels and
-the description, and runs Git itself in the repository root without the
-caller's Git variables and configuration. It prints `PASSED <rule>` or
+it; in CI its labels are those that the pull request has when the job reads
+them ([CI job](#ci-job)), and everything else is that of the event. The guard
+reads the base and head commits, the names of the labels and the description,
+and runs Git itself in the repository root without the caller's Git variables
+and configuration. It prints `PASSED <rule>` or
 `FAILED <rule>: <why>` for each rule, the labels and the statement hash of
 the head, and exits with 0 when every rule holds and with 1 when a rule
 fails or an input cannot be read.
 
-From the merge base of the two commits to the head, the guard finds the
-changed paths of the statement side, the proof files (the `.lean` files
-below `verification/Kalyx/Proofs/`) and the sources (the `.rs` files below
-`src/`); the statements no longer proved and those added, removed or
-renamed in `statements.json`; the newly raised heartbeat limits in the
-changed files of the statement side and proof files; and the entries of the
+From the merge base of the two commits to the head, the guard finds the changed
+paths of the statement side, the proof files (the `.lean` files below
+`verification/Kalyx/Proofs/`), the sources (the `.rs` files below `src/`) and
+the tool pins (`verification/toolchain.json`, `verification/extraction.toml` and
+every path below `verification/tooling/`, by their paths alone, so that a change
+of a comment counts too); the statements no longer proved and those added,
+removed or renamed in `statements.json`; the newly raised heartbeat limits in
+the changed files of the statement side and proof files; and the entries of the
 [module list](#module-list) at the merge base that the head no longer lists.
 
 The description gives these fields, each on a line of its own as
@@ -620,9 +667,9 @@ outside this repository. The pull request template,
 | `Author` | The opaque id of the author |
 | `Module-List-Approval` | The id of the owner's approval of a removed or narrowed entry of the module list |
 
-The labels are `spec` for a change of statements, `proof` for a change of
-proofs, and `ai-proof` for proofs that an AI system wrote, which the guard
-records without judging it.
+The labels are `spec` for a change of statements, of the tool pins and for the
+registry changes below, `proof` for a change of proofs, and `ai-proof` for
+proofs that an AI system wrote, which the guard records without judging it.
 
 | Rule | Fails when |
 | --- | --- |
@@ -633,13 +680,16 @@ records without judging it.
 | `phase-and-author` | The label `spec` or `proof` is present and `Phase` or `Author` is missing or malformed |
 | `proof-of-registered-statements` | A statement is added, removed or renamed and the label `spec` is missing |
 | `module-list` | An entry of the module list at the merge base is not an entry at the head, because it, its block, its section or its contract was removed or it was made narrower, and `Module-List-Approval` is missing; a new entry needs no approval |
+| `tool-pins-need-spec` | `verification/toolchain.json`, `verification/extraction.toml` or a path below `verification/tooling/` changed and the label `spec` is missing; the image pin is no tool pin |
 
-Eighteen additional `registry-*` rules (bringing `RULES` to 25) fail without
+Nineteen additional `registry-*` rules (bringing `RULES` to 27) fail without
 the label `spec` when a pull request removes a target, theorem or mutant,
 narrows `proves`, makes a formal target planned, adds an `unconstrained` item,
 cut point (`opaque`), trusted axiom or model, changes obligations,
 `start_from`, mutant edits (`file`, `find`, `replace`), mutant names, mutant
-`fails` sets or trusted reasons, or leaves `targets.json`, `models.json` or
+`fails` sets or trusted reasons, registers a premise at only one of the two
+commits or changes its `restates`, `function`, `copies` or `parameters`, or
+leaves `targets.json`, `models.json` or
 `tcb.json` unreadable: `registry-target-removed`, `registry-theorem-removed`,
 `registry-mutant-removed`, `registry-proves-narrowed`,
 `registry-formal-made-planned`, `registry-unconstrained-added`,
@@ -648,11 +698,48 @@ cut point (`opaque`), trusted axiom or model, changes obligations,
 `registry-start-from-changed`, `registry-mutant-file-changed`,
 `registry-mutant-find-changed`, `registry-mutant-replace-changed`,
 `registry-mutant-renamed`, `registry-mutant-fails-grown`,
-`registry-trusted-reason-changed` and `registry-unreadable`.
+`registry-trusted-reason-changed`, `registry-premise-changed` and
+`registry-unreadable`. The approved statement hash covers neither the
+registries nor the tool pins, so the reviewer checks those of the head that
+carries the label.
 
 On a pull request, `cargo xtask formal run` runs the same check through the
 gate's Git in a first phase, `guard`, and records it in the receipt; a rule
 that fails there does not change the status of the run.
+
+### Source mutants
+
+`cargo xtask formal mutants TARGET` makes small edits of the functions that a
+formal target lists in `proves`, and runs each: Cargo builds the edited package
+as Charon does, the tools extract it, and the proofs of the target are built on
+it. No theorem of the target is about a function of `unclosed`, so none is
+edited there; a registered mutant may still edit one.
+
+- **What it edits.** Operators, integer literals, some integer methods, and the
+  conditions of `if` and of the guards of `match` arms. It replaces no condition
+  of a `while`, and it edits nothing in a pattern, a type, a macro call, a
+  nested item, an array length or a generic argument.
+- **Where.** An edit replaces the shortest text within its lines that occurs
+  once in the file, or else those lines with the fewest more, at most 8, that
+  occur once. A point without such a text is not generated and is counted in
+  `not_unique`.
+- **What does not build.** An edit that Cargo refuses with an error in the code
+  is counted in `unbuildable`. A build that fails and names no place in the code
+  is a tool failure.
+- **What is recorded.** The list in `verification/mutants/` gives in `functions`
+  the functions that were searched. `cargo xtask formal check` names the
+  functions of `proves` that a list did not try, and each list that does not
+  record them; neither fails the check.
+- **Parallel work.** Two workers run the mutants of a target, registered or
+  generated. Together they run at most two preparations, or one preparation
+  beside at most two builds, and a build that is ready goes first. The work
+  directory of a mutant is removed once it is judged; for a registered mutant,
+  `--keep` keeps it.
+
+The lists that `verification/mutants/` holds today come from an earlier version
+of the tool, which edited the functions of `unclosed` too, took the text that an
+edit replaces from within one line, did not edit the guard of a `match` arm and
+recorded no `functions`.
 
 ### Results
 
@@ -669,8 +756,10 @@ is never a statement about the code. The conventions:
 | Ended by a signal | All | `TOOL_FAILURE` |
 | Exited with a status above 128 | All | `TOOL_FAILURE` |
 | Prints `error: Lean exited with code N` with `N` above 128 | The builds and the audits | `TOOL_FAILURE` |
-| Charon exits with 255 | Charon | `TOOL_FAILURE` |
-| Cargo reports a process ended by a signal, as in `(signal: 9, SIGKILL: kill)` | Charon | `TOOL_FAILURE` |
+| Exits with 255 | Charon, the `cargo build` of a source mutant | `TOOL_FAILURE` |
+| Cargo reports a process ended by a signal, as in `(signal: 9, SIGKILL: kill)` | Charon, the `cargo build` of a source mutant | `TOOL_FAILURE` |
+| Exits with an error, and no error names a place in the code | The `cargo build` of a source mutant | `TOOL_FAILURE` |
+| Exits with another status than 0, or prints no terms of a premise or not as many lines as Lean counted | The terms of the premises of a target | `TOOL_FAILURE` |
 | Could not start or could not keep its output | All | `TOOL_FAILURE` |
 | Ended by itself, and an output file that the gate reads, `translation.json` or a generated Lean file, cannot be read or is not what the tool writes, or `translation.json` is missing after an exit with 0 | Aeneas | `TOOL_FAILURE` |
 | The base build fails with errors or warnings in kalyx's own modules | The base build | `PROOF_FAILURE` |
@@ -684,8 +773,9 @@ comparator but 0 and 1. Any other non-zero status of a tool is a
 `PROOF_FAILURE`, which its call site compares with what it expects. The call
 sites are Charon and Aeneas, the qualification builds, the ill-typed builds
 and the case audits of the [qualification](#qualification), the base build,
-the axiom audit and `leanchecker` of the [base round](#base-round), and the
-comparator.
+the axiom audit and `leanchecker` of the [base round](#base-round), the terms
+of the [premises](#premises) of a target, the `cargo build` of a
+[source mutant](#source-mutants), and the comparator.
 
 kalyx's own modules, in the rows of the base build, are every module below
 `Kalyx` but the root module, and the reviewed external declarations
@@ -708,8 +798,11 @@ command that met a budget, or did not start because its limit was used up,
 `TOOL_FAILURE`, `BUDGET`, `STALE` and `REJECTED` that its failures and the
 conclusions of its units give, `TOOL_FAILURE` when a unit is `NOT_RUN` and
 none of these is given, `SCOPED` for a run of named targets, and otherwise
-`VERIFIED`. A run of the whole gate is complete when its only
-failures are `STALE` and no unit is `NOT_RUN` or `BUDGET`.
+`VERIFIED`. A planned target that `--target` names is checked against its whole
+registration, as a formal one is, when its `proves` has an entry and its
+extraction is complete; a problem concludes it `REJECTED`. A run of the whole
+gate is complete when its only failures are `STALE` and no unit is `NOT_RUN` or
+`BUDGET`.
 
 The command exits with 0 for `VERIFIED` and `SCOPED` and with 1 for any
 other status, printing each failure on standard error; with 2 on a usage
@@ -747,7 +840,7 @@ milliseconds.
 | `budgets` | `gate_seconds`, 7200, and `receipt_margin_seconds`, 300 |
 | `resources` | The disk space of the run directory, the largest resident set of one process and the memory peak of the run's cgroup, each `null` when the host does not report it |
 | `phases` | For each phase, `budget_seconds`, `seconds` and `ran` |
-| `units` | For each unit, its `phase`, its `status` and the `reason` for it, or `null` |
+| `units` | For each unit, its `phase`, its `status` and the `reason` for it, with its paths written as in `failures`, or `null` |
 | `qualification` | What the qualification found, or `null` when it did not start |
 | `base` | What the base round found, or `null` when the round stopped before it recorded it |
 | `base_record` | For a lane comparator run, the digest and timing of the base run's `base.json`, or `null` |
@@ -755,10 +848,10 @@ milliseconds.
 | `handwritten`, `left_out` | For the qualification job, the hand-written modules with their homes and the modules left out under active waivers, or `null` |
 | `part` | For a target shard run (`target/<name>/<i>`), the target, part index and count, budget, whether it judges the unit, and seed build metadata, or `null` |
 | `source_mutants` | What `cargo xtask formal mutants` recorded, or `null` |
-| `proof_targets` | For each extracted target, its unit, state, budget, elapsed time, extraction summary, generated file digests, declarations, proof modules, mutant timings and problems |
-| `guard` | What the [guard](#guard) found on a pull request, or `null` without a pull request event or when its phase did not finish |
-| `commands` | Every command, in the order in which they ran, with its sequence number, phase, unit, call site, arguments, working directory, class and reason, exit status or signal, whether it ran until its limit, the limit and what set it, its time, whether processes of its group survived the kill, and its output files |
-| `failures` | Every failure that is not the conclusion of a unit, with its `status` and `message` |
+| `proof_targets` | For each extracted target, its unit, state, budget, elapsed time, extraction summary, generated file digests, declarations, proof modules, `premises` (the terms that it printed of the [premises](#premises) that it takes or proves; always empty, since kalyx registers none), mutant timings and problems |
+| `guard` | What the [guard](#guard) found on a pull request, or `null` without a pull request event or when its phase did not finish; its `labels` are those of the event of the run, while the job `formal guard` judges those that the pull request has instead |
+| `commands` | Every command, in the order in which they ran, with its sequence number, phase, unit, call site, arguments, working directory, class and reason, with its paths written as in `failures`, exit status or signal, whether it ran until its limit, the limit and what set it, its time, whether processes of its group survived the kill, and its output files |
+| `failures` | Every failure that is not the conclusion of a unit, with its `status` and `message`; a path in the checkout is written relative to the repository root, and any other path as it is |
 
 ## CI job
 
@@ -769,7 +862,11 @@ with read-only repository permissions and no stored credentials:
 - on every pull request event to `main` (`opened`, `synchronize`, `reopened`,
   `labeled`, `unlabeled`, `edited`), `formal fast` computes path impact
   (`cargo xtask formal impact`) and `formal guard` runs
-  `cargo xtask formal guard`;
+  `cargo xtask formal guard`. A step before the guard replaces the labels of the
+  event by those that the API gives the pull request at that time; it fails when
+  the request fails, when the pull request has another head than the event, and
+  when its labels lack the one that the event added or hold the one that it
+  removed;
 - when the label `full-check` is added (the `labeled` event) on a pull
   request whose change affects the gate (a later event on the pull request
   does not re-run the gate, and the verdict checks then fail until the label
@@ -780,9 +877,11 @@ with read-only repository permissions and no stored credentials:
   and `verification/targets.json`;
 - `formal run` runs the qualification shard (`--shard qualification`) in the
   pinned image; beside it, `formal lane <name>` runs each lane of
-  `verification/lanes.json` and then its comparator (`--comparator`) on the
-  kept stage, `formal shard <name>/<i>` runs each part of each formal target,
-  and `formal scoped <name>` runs each affected planned target alone;
+  `verification/lanes.json` and then its comparator (`--comparator`) on the kept
+  stage, `formal shard <name>/<i>` runs each part of each formal target, and
+  `formal scoped <name>` runs each affected planned target alone, with its
+  registration checked when its `proves` has an entry, and concludes it
+  `SCOPED`, or `REJECTED` with a problem;
 - `formal parts` downloads the part receipts and merges them with
   `cargo xtask formal merge`, and `formal merge`, `formal axioms`,
   `formal leanchecker` and `formal comparator` judge the merge record with
@@ -791,7 +890,9 @@ with read-only repository permissions and no stored credentials:
   the merged head;
 - on a manual run on `main` whose `mutants` input names formal targets,
   `formal mutants <target> <n>` runs `cargo xtask formal mutants` after the
-  qualification job.
+  qualification job. At most twelve items of the input may name one target, each
+  for every operator, for several operators or for the `i`-th of `k` parts of
+  one, with `k` at most 4.
 
 The required checks on `main` are `cargo xtask check`, `check summary` (which
 requires `package checks` and `formal step`), `formal fast`, `formal guard`,
@@ -887,6 +988,14 @@ A change of the statement side changes the hash: the base round rejects a
 snapshot whose `statements.json` records another, and the guard requires the
 label `spec` and an approval of the new hash.
 
+In the `@[expose] public section` of its module, a registered statement is a
+line that begins with `def S : Prop := ...`, without parameters and with no
+attribute or modifier before `def`; a unit test requires this line of every
+registered statement. The same test reads all hand-written modules: no name may
+be declared twice in them, except by private declarations of two modules, and
+every declaration must be one that the test can read. A module that breaks
+either rule fails `cargo xtask check`.
+
 ## Test vectors
 
 A contract names its vectors in its section `Legacy test vectors`, in a
@@ -912,15 +1021,16 @@ cargo test --manifest-path xtask/Cargo.toml --bin xtask -- --ignored --exact \
 
 ## Provable subset and design rules
 
-Code of a proof-target module is written in the subset of Rust that Charon
-and Aeneas translate, by the constructs, loop shapes and design rules of the
-[provable Rust subset convention](conventions/provable-subset.md)
-that the contracts cite; the `subset` step checks the parts of it that a
-scan of the source can check, and review checks the rest. Several targets may
-extract the same enumeration, but no two targets may both reach one external
-item, as
+Code of a proof-target module is written in the subset of Rust that Charon and
+Aeneas translate, by the constructs, loop shapes and design rules of the
+[provable Rust subset convention](conventions/provable-subset.md) that the
+contracts cite; the `subset` step checks the parts of it that a scan of the
+source can check, and review checks the rest. Several targets may extract the
+same enumeration, but no two targets may both reach one external item, as
 [rule R6](conventions/provable-subset.md#enumeration-names-across-targets-r6)
-states. Two of the design rules are met as follows:
+states, and new code avoids the
+[names that Lean takes for its own](conventions/provable-subset.md#names-that-lean-takes-for-its-own-r8-r9).
+Two of the design rules are met as follows:
 
 - **Rule 2, no allocation at run time.** The context is an accepted
   deviation: it allocates its frame table and the texts of its failures at run
@@ -938,3 +1048,9 @@ states. Two of the design rules are met as follows:
 
 - The image and its tools are krepi's, taken by digest; a change of a tool
   needs a new image from krepi.
+- No target can take a theorem of another target as a premise: the proof tooling
+  has the checks, but `cargo xtask formal check` refuses every premise
+  ([premises](#premises)).
+- `cargo xtask formal check` refuses a target with `models`, since installing
+  the reviewed external declarations does not check that a file holds only the
+  declarations of its template.

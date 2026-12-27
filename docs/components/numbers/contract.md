@@ -2036,8 +2036,9 @@ tier A3 under the registered formal target `prime-field`
 `PrimeField::sub`, `PrimeField::mul`, and `PrimeField::inverse`). The six
 constructor and primality functions in `src/coefficient/prime.rs` and the
 charging trait implementations in `src/coefficient/prime` remain open and
-deferred to release 0.4 because library-model differential checking and
-precondition checks are not yet implemented in the proof gate.
+deferred to release 0.4 because library-model differential checking is not yet
+implemented in the proof gate and kalyx does not yet admit
+[premises](../../formal-verification.md#premises).
 
 | Obligation | Kind | Verified state | Carrier | Stage |
 | --- | --- | --- | --- | --- |
@@ -2047,7 +2048,7 @@ precondition checks are not yet implemented in the proof gate.
 | `src/coefficient/prime.rs#passes_every_base` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
 | `src/coefficient/prime.rs#passes_base` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
 | `src/coefficient/prime.rs#squares_reach` | `code` | Neither | The proof gate does not yet support library-model differential checking for `Integer` (`num-bigint`). | `0.4` |
-| `src/coefficient/prime` | `code` | Neither | The proof gate does not yet support precondition checks for charging trait laws or library-model differential checking for `from_integer` (`num-bigint`). | `0.4` |
+| `src/coefficient/prime` | `code` | Neither | The implementations charge through `Context::check` and `Context::charge`, which the target `context-budget-core` proves. A target that cuts them needs premises of that target, and the proof gate does not yet compare the build that proves a statement with the build whose terms it compares, so kalyx admits no premise. `from_integer` also needs library-model differential checking for `num-bigint`, which the proof gate does not yet support. | `0.4` |
 
 ## Current deviations
 
