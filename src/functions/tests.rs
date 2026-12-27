@@ -398,6 +398,24 @@ fn a_removed_witness_leaves_the_domain_of_the_common_value_of_two_branches() {
     }
 }
 
+// A second pass finds no witness. It can merge powers that the first pass left
+// side by side, and records their base then; a third pass changes nothing here.
+#[test]
+fn a_second_pass_can_merge_the_powers_that_the_first_one_left() {
+    let mut context = ctx();
+    let mut term = parse("((0/z + x/y)^2)^(-1)*(0/z + x/y)", &mut context).unwrap();
+    for (expected, condition) in [
+        ("x^(-1)*y^(-1)*(y^(-1))^(-2)", "z != 0"),
+        ("x^(-1)*y", "y != 0"),
+        ("x^(-1)*y", "true"),
+    ] {
+        let (clean, left) = remove_negative_exponents(&term, &mut context).unwrap();
+        assert_eq!(clean.display(&mut context).unwrap(), expected);
+        assert_eq!(left.display(&mut context).unwrap(), condition);
+        term = clean;
+    }
+}
+
 #[test]
 fn asin_pi_rejected_in_both_parse_and_from_term() {
     let mut context = ctx();
