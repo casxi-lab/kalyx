@@ -450,7 +450,10 @@ ordered, deduplicated list of monic positive-degree denominator conditions.
   $0 \cdot b^{-1}$) with `multimodular_gcd` cross-reduction and merged
   conditions; and sums evaluate every monomial core even when its coefficient is
   `0` (such as $b^{-1} - b^{-1}$), combining via $g = \gcd(d_1, d_2)$ and
-  reducing the result via `multimodular_gcd` while merging all conditions.
+  reducing the result via `multimodular_gcd` while merging all conditions. A
+  call in a [witness](../terms/contract.md#negative-exponents-and-witnesses) is
+  a call like any other: `x + 0*piecewise(x > 1, 1, 1/x)` fails with
+  `Fault(NotPolynomial)`.
 - **Partial fraction decomposition (`partial_fractions`).** `partial_fractions`
   reconstructs the polynomial ring in `rational.variable()`, validates the
   numerator, denominator, and preserved conditions, and splits

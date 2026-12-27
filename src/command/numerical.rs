@@ -307,12 +307,7 @@ fn with_needed_facts(
         }
     }
     let needed = value.assumptions().without(&unneeded, context)?;
-    FunctionValue::new(
-        value.term().clone(),
-        value.condition().clone(),
-        needed,
-        context,
-    )
+    value.with_assumptions(needed, context)
 }
 
 // ---------------------------------------------------------------------------
@@ -566,8 +561,7 @@ fn parse_approx_binding_rhs(
     let (mut fv, balls, _) = operands::in_operand(read, name, index)?;
     let facts = fv.assumptions().clone();
     if !facts.is_empty() {
-        let (term, condition) = (fv.term().clone(), fv.condition().clone());
-        let unscoped = FunctionValue::new(term, condition, Assumptions::new(), context);
+        let unscoped = fv.with_assumptions(Assumptions::new(), context);
         fv = operands::in_operand(unscoped, name, index)?;
     }
     if let Some(q) = fv.term().as_number()

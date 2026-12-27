@@ -153,18 +153,28 @@ pub(super) fn refine(
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let scope = value.assumptions().merge(extra, context)?;
+    // A witness can lie in an operand inside a scoped call of the value.
+    let whole = value.holds_scoped_call();
 
     // Iteratively refine the value term and remove any newly exposed
     // cancelled negative-exponent witnesses until witness removal makes no
     // further change.
-    let mut current_term = value.term().clone();
+    //
+    // `scope` can select a branch of a call that a witness holds, and what the
+    // branch needs would be lost with it, so the witnesses go first.
+    let (mut current_term, condition) = if value.separated || !whole {
+        (value.term().clone(), value.condition().clone())
+    } else {
+        let (term, condition) = witness::separate_witnesses(value, context)?;
+        let empty = Assumptions::new();
+        (term, refine_condition(condition, &empty, whole, context)?)
+    };
     let mut all_extra_conds: Vec<Term> = Vec::new();
     loop {
         context.charge(REFINE_CHARGE)?;
-        let refined = refine_tree(&current_term, &scope, context)?;
+        let refined = refine_tree(&current_term, &scope, whole, context)?;
         all_extra_conds.extend(refined.extra_conds);
-        let (clean_term, witness_cond) =
-            witness::remove_negative_exponents(&refined.term, context)?;
+        let (clean_term, witness_cond) = witness::remove_witnesses(&refined.term, whole, context)?;
         if domain::is_truth(&witness_cond) != Some(true) {
             all_extra_conds.push(witness_cond);
         }
@@ -178,30 +188,40 @@ pub(super) fn refine(
     // Conjoin the original domain condition with any newly preserved
     // conditions and simplify under the merged scope.
     let mut cond_parts = Vec::with_capacity(all_extra_conds.len().saturating_add(1));
-    cond_parts.push(value.condition().clone());
+    cond_parts.push(condition);
     cond_parts.extend(all_extra_conds);
-    let mut current_cond = domain::conjoin(&cond_parts, context)?;
+    let joined = domain::conjoin(&cond_parts, context)?;
+    let current_cond = refine_condition(joined, &scope, whole, context)?;
+
+    // `FunctionValue::separated` rejects literal `false` with
+    // `Fault(OutsideDomain)` and checks combined `LimitScope::Value` storage.
+    FunctionValue::separated(current_term, current_cond, scope, context)
+}
+
+/// Refines `condition` under `scope` until the conditions that its operands
+/// leave change nothing further.
+fn refine_condition(
+    condition: Term,
+    scope: &Assumptions,
+    whole: bool,
+    context: &mut Context,
+) -> Result<Term> {
+    let mut current_cond = condition;
     loop {
         context.charge(REFINE_CHARGE)?;
-        let refined_cond = refine_tree(&current_cond, &scope, context)?;
+        let refined_cond = refine_tree(&current_cond, scope, whole, context)?;
         if refined_cond.extra_conds.is_empty() {
-            current_cond = refined_cond.term;
-            break;
+            return Ok(refined_cond.term);
         }
         let mut next_parts = Vec::with_capacity(refined_cond.extra_conds.len().saturating_add(1));
         next_parts.push(refined_cond.term);
         next_parts.extend(refined_cond.extra_conds);
         let next_cond = absorb_and_or(domain::conjoin(&next_parts, context)?, context)?;
         if next_cond.equals(&current_cond, context)? {
-            current_cond = next_cond;
-            break;
+            return Ok(next_cond);
         }
         current_cond = next_cond;
     }
-
-    // `FunctionValue::new` rejects literal `false` with `Fault(OutsideDomain)`
-    // and checks combined `LimitScope::Value` storage.
-    FunctionValue::new(current_term, current_cond, scope, context)
 }
 
 /// One step on the explicit heap stack of [`simplify_condition_tree_only`].
@@ -382,12 +402,20 @@ fn simplify_condition_tree_only(
 
 /// Runs the unified iterative explicit-stack refinement pass over a value or
 /// condition tree `root`.
-fn refine_tree(root: &Term, scope: &Assumptions, context: &mut Context) -> Result<RefinedNode> {
+///
+/// `whole` is whether the refined value holds a scoped call, for the witnesses
+/// that are removed from the operands of conditions.
+fn refine_tree(
+    root: &Term,
+    scope: &Assumptions,
+    whole: bool,
+    context: &mut Context,
+) -> Result<RefinedNode> {
     let mut steps = vec![RefineStep::Visit(root.clone())];
     let mut results: Vec<RefinedNode> = Vec::new();
 
     while let Some(step) = steps.pop() {
-        run_step(step, scope, &mut steps, &mut results, context)?;
+        run_step(step, scope, whole, &mut steps, &mut results, context)?;
     }
 
     if results.len() != 1 {
@@ -404,6 +432,7 @@ fn refine_tree(root: &Term, scope: &Assumptions, context: &mut Context) -> Resul
 fn run_step(
     step: RefineStep,
     scope: &Assumptions,
+    whole: bool,
     steps: &mut Vec<RefineStep>,
     results: &mut Vec<RefinedNode>,
     context: &mut Context,
@@ -526,8 +555,8 @@ fn run_step(
         RefineStep::FinishComparison { relation, carried } => {
             let right = pop_one(results)?;
             let left = pop_one(results)?;
-            let (clean_left, w_left) = witness::remove_negative_exponents(&left.term, context)?;
-            let (clean_right, w_right) = witness::remove_negative_exponents(&right.term, context)?;
+            let (clean_left, w_left) = witness::remove_witnesses(&left.term, whole, context)?;
+            let (clean_right, w_right) = witness::remove_witnesses(&right.term, whole, context)?;
             let left_changed = !clean_left.equals(&left.term, context)?;
             let right_changed = !clean_right.equals(&right.term, context)?;
             if left_changed || right_changed {
@@ -554,7 +583,7 @@ fn run_step(
         }
         RefineStep::FinishPredicate { property, carried } => {
             let operand = pop_one(results)?;
-            let (clean_op, w_op) = witness::remove_negative_exponents(&operand.term, context)?;
+            let (clean_op, w_op) = witness::remove_witnesses(&operand.term, whole, context)?;
             if !clean_op.equals(&operand.term, context)? {
                 let mut next_carried = carried;
                 next_carried.extend(operand.extra_conds);
@@ -1242,7 +1271,7 @@ enum DomainStep {
 /// strong-Kleene connective and `piecewise` branch domains, and opaque
 /// `defined(...)` predicates (plus `substitute` binding RHS value domains)
 /// without native recursion.
-fn erased_term_domain(roots: &[Term], context: &mut Context) -> Result<Vec<Term>> {
+pub(super) fn erased_term_domain(roots: &[Term], context: &mut Context) -> Result<Vec<Term>> {
     let mut out = Vec::new();
     for root in roots {
         let cond = single_erased_domain(root, context)?;

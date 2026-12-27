@@ -892,10 +892,11 @@ frame, has an `error` line, and every other error an `error-at` line. For
 every line written by a released request, apart from the lines of the requests
 that a
 [correction of a charge or a check](components/command/contract.md#command-entry)
-makes run out of a limit earlier or later, the fields and bytes of the
-released kinds (`value`, `state`, and `error` from release 0.1, `answer`
-and `error-at` from release 0.2, and `committed` from release 0.3) do not
-change; new information comes as a new kind of line or as a trailing field
+makes run out of a limit earlier or later and those whose result is listed in
+[changed results of released operations](components/command/contract.md#changed-results-of-released-operations),
+the fields and bytes of the released kinds (`value`, `state`, and `error` from
+release 0.1, `answer` and `error-at` from release 0.2, and `committed` from
+release 0.3) do not change; new information comes as a new kind of line or as a trailing field
 added to a value kind that no tagged release has written yet, which always
 carries that trailing field thereafter. An `answer` line's number of fields
 is fixed jointly by the line kind and field 5 (the value kind), and a

@@ -879,11 +879,9 @@ fn replace_bound_in(
         let replacement = FunctionValue::from_term(&term, Assumptions::new(), context)?;
         replacements.push((name, replacement));
     }
-    let (term, condition) = (value.term().clone(), value.condition().clone());
-    let unscoped = FunctionValue::new(term, condition, Assumptions::new(), context)?;
+    let unscoped = value.with_assumptions(Assumptions::new(), context)?;
     let replaced = unscoped.substitute(&replacements, context)?;
-    let (term, condition) = (replaced.term().clone(), replaced.condition().clone());
-    FunctionValue::new(term, condition, value.assumptions().clone(), context)
+    replaced.with_assumptions(value.assumptions().clone(), context)
 }
 
 /// The function value of a text of `approx`, the balls by the symbols that stand

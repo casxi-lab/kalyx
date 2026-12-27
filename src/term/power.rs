@@ -4,14 +4,14 @@
 //! numeric base is evaluated strictly with the exact power of the number:
 //! $0^0 = 1$, and a negative power of zero fails with `DivisionByZero`. For
 //! any other base, the exponent 1 returns the base and the exponent 0 gives
-//! one, or the witness of the bases that would be lost. An integer power
+//! one, or the witness of the open poles that would be lost. An integer power
 //! distributes over a product, $(c \prod f)^k = c^k \prod f^k$. A sum
 //! $s = c \cdot p$, with its content $c$ and its primitive part $p$, gives
 //! $s^k = c^k p^k$ with $c^k$ computed strictly, so
 //! $(2x + 2y)^2 = 4 (x + y)^2$ and $(1 - x)^{-1} = -(x - 1)^{-1}$; a power of
 //! a sum is not expanded. A power of a power $(b^j)^k$ becomes $b^{jk}$ only
 //! when $jk \lt 0$, when $j, k \ge 0$, or when $j = 0$; every integer power
-//! of a witness $(b^{-1})^0$ is therefore the witness itself. A constant is
+//! of a one, $(b^{-1})^0$ or $p^0$, is therefore the one itself. A constant is
 //! a base like a symbol, except that a power of $i$ reduces by its exponent
 //! modulo 4 to 1, $i$, $-1$ or $(-1) \cdot i$, and that a constant is never
 //! a base of $N$, so $c^0 = 1$. A power $k \ge n$ of a root of a literal
