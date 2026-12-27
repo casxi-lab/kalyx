@@ -1767,11 +1767,12 @@ no partial line, and the same bytes for the same outcome under every
 context. For every line written by a released request, apart from the lines of
 the requests that a
 [correction of a charge or a check](components/command/contract.md#command-entry)
-makes run out of a limit earlier or later, the number of fields, field order and
-bytes of each released kind do not change; new information
-comes as a new kind of line or as a trailing field added to a value kind that
-no tagged release has written yet, and that value kind always carries the
-trailing field thereafter. An `answer` line's number of fields is fixed
+makes run out of a limit earlier or later and those whose result is listed in
+[changed results of released operations](components/command/contract.md#changed-results-of-released-operations),
+the number of fields, field order and bytes of each released kind do not change;
+new information comes as a new kind of line or as a trailing field added to a
+value kind that no tagged release has written yet, and that value kind always
+carries the trailing field thereafter. An `answer` line's number of fields is fixed
 jointly by the line kind and field 5 (the value kind), and a `committed`
 line's by the line kind and field 6 (the value kind):
 

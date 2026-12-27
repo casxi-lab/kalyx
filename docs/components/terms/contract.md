@@ -1843,13 +1843,14 @@ assume only that they are total; the rules that the call constructor reads from
 the registry, assumed to keep the meaning of a call and to return canonical
 values that keep the bases of $N$; the values of the calls of registered
 functions, of `derivative` and of algebraic constants, and the truth of
-conditions, of which only the truth values are fixed, while the meanings of
-`piecewise` and `substitute` are those of the
-[architecture](../../architecture.md#branches); the answer of `eval` for a term
-without free symbols that holds a formal call; and the bytes and text of
-algebraic constants and conditions. Both the bytes and the text of named
-constants, and the bytes of calls, are fixed by the specification. The bounds on
-the bits of numbers are those of the [exact
+conditions, of which only the truth values are fixed, while the architecture
+states what `piecewise` means under [branches](../../architecture.md#branches)
+and what `substitute` means under the
+[negative exponent invariant](../../architecture.md#negative-exponent-invariant);
+the answer of `eval` for a term without free symbols that holds a formal call;
+and the bytes and text of algebraic constants and conditions. Both the bytes and
+the text of named constants, and the bytes of calls, are fixed by the
+specification. The bounds on the bits of numbers are those of the [exact
 numbers](../numbers/contract.md#requirements-and-statements), whose
 specification this one imports. [TRM-R08](#trm-r08) is stated for the tree
 size, the depth and the logical bytes, [TRM-R09](#trm-r09) for the depth,

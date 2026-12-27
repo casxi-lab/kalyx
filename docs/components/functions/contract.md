@@ -390,15 +390,15 @@ the domain of that branch would be lost with the witness:
 `{x: zero}` to 0 with the condition `y != 0`.
 
 Two kinds of witnesses are not moved first. One keeps a `piecewise` in an
-operand of the condition of the value, and `refine` can rewrite this `piecewise`
-without a scope: it decides a condition in it, as in
-`is_real(0*piecewise(2 > 1, log(x), 1/x))`, or a rule of the table below that
-needs no assumption makes its branches equal or removes its last negative power,
-as in `is_real(0*piecewise(z > 1, log(x), 1/exp(2*pi*i)))`. The other lies
-inside an `and` or `or` in the condition of a `piecewise` of the term. A domain
-that is lost by this rewriting, here `x != 0`, is missing from the result unless
-the condition of the value states it, which [FEX-R01](#fex-r01) asks of the
-caller.
+operand of the condition of the value. `refine` first rewrites this operand
+without a scope: it decides conditions and applies the rules of the table below
+that need no assumption, and moves only the witness that is left. So
+`is_real(0*piecewise(2 > 1, log(x), 1/x))` and
+`is_real(0*piecewise(z > 1, log(x), 1/exp(2*pi*i)))` leave no condition. The
+other lies inside an `and` or `or` in the condition of a `piecewise` of the
+term. A domain that is lost by this rewriting, here `x != 0`, is missing from
+the result unless the condition of the value states it, which
+[FEX-R01](#fex-r01) asks of the caller.
 
 `FunctionValue::refine` is the sole execution site of scoped and
 domain-preserving local normalization rules: `Term::call`,
@@ -693,17 +693,17 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
   every $x \ne 0$, although it is true with $x$ replaced by the center 0.
 - **What the condition leaves out.** The condition does not say that the base of
   a negative power that stays in the input is not 0. Where the base holds the
-  variable, the expansion has shown that it is not 0 near `center`. Any other
-  such power is shown by the coefficients, except in three cases. `order` cuts
-  its term off: the series of `x^2/y` at `center=0` with `order=1` has no
-  coefficients and the condition `true`. The other factor of its product has no
-  coefficient, because it is 0 or because its coefficients cancel: with every
-  `order` above 1, the series of `(x*(x + 1) - x^2 - x)/y + x` and of
-  `(sin(x)^2 + cos(x)^2 - 1)/y + x` at `center=0` are `x` with the condition
-  `true`. The result is unevaluated: the one of `abs(x)/y` has the condition
-  `true` as well. The domains of function calls and the witnesses of cancelled
-  poles are in the condition also in a term that is cut off: for `x^2*log(y)` it
-  is `y != 0`.
+  variable and the result has coefficients, the expansion has shown that it is
+  not 0 near `center`. Any other such power is shown by the coefficients, except
+  in three cases. `order` cuts its term off: the series of `x^2/y` at `center=0`
+  with `order=1` has no coefficients and the condition `true`. The other factor
+  of its product has no coefficient, because it is 0 or because its coefficients
+  cancel: with every `order` above 1, the series of
+  `(x*(x + 1) - x^2 - x)/y + x` and of `(sin(x)^2 + cos(x)^2 - 1)/y + x` at
+  `center=0` are `x` with the condition `true`. The result is unevaluated: the
+  ones of `abs(x)/y` and `1/(x + y)` have the condition `true` as well. The
+  domains of function calls and the witnesses of cancelled poles are in the
+  condition also in a term that is cut off: for `x^2*log(y)` it is `y != 0`.
 - **Zero native recursion and exact order propagation.** Expression traversal
   runs over an explicit heap stack with zero native recursion. Truncated
   Laurent jets track proved remainder order exactly: sum takes
