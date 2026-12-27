@@ -1881,19 +1881,23 @@ replays through the specification, with `#guard`, the 152 vectors of
 [`vectors/root_calls.tsv`](../../../vectors/root_calls.tsv) whose answers the
 term core alone decides.
 
-Four of the properties speak of what a witness keeps:
+Four of the properties depend on what a witness keeps:
 `CanonicalFormsAreClosedAndIdempotent`, `MergingAddsCoefficientsAndExponents`,
 `ConstructorsKeepNegativeBases` and `ConstructorsKeepMeanings`. In
 `Statements/Terms.lean` they have the witnesses of release 0.2, which name only
-the bases of negative powers, and a `substitute` whose target is read at the
-assignment of the call. The library does not follow these four where a scoped
-call is cancelled.
+the bases of negative powers. The library does not follow the first three there
+in two cases: where a scoped call is cancelled, since it keeps the call and not
+the bases inside it, and where a base is cancelled beside a scoped call that
+holds it, since it keeps a witness of the base as well. The fourth takes
+`substitute` there as a function of the values of its arguments at the
+assignment of the call, which was a mistake of the specification and not a rule
+of the library.
 [`Statements/Terms/Constructors.lean`](../../../verification/Kalyx/Statements/Terms/Constructors.lean)
 states them again, in the namespace `OpenPoles`, for the open poles of
 [negative exponents and witnesses](#negative-exponents-and-witnesses) and for a
-`substitute` that reads its target at the updated assignment. The library follows
-these; `verification/statements.json` records them as planned until their proofs
-are complete, and
+`substitute` that reads its target at the updated assignment. The library
+implements these rules; `verification/statements.json` records the statements as
+planned until their proofs are complete, and
 [`SpecTests/Terms/OpenPoles.lean`](../../../verification/Kalyx/SpecTests/Terms/OpenPoles.lean)
 and [`SpecTests/Terms/Meaning.lean`](../../../verification/Kalyx/SpecTests/Terms/Meaning.lean)
 check their definitions on examples.
