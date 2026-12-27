@@ -771,7 +771,7 @@ REGRESSION_FIXTURE=target/stored_names_regression.tsv \
 The file has the messages of the errors for this comparison only. The test that
 always runs leaves them out, so a new wording of a message needs no new fixture.
 
-The 187 rows of `domain_conditions.tsv` come from no other implementation
+The 188 rows of `domain_conditions.tsv` come from no other implementation
 either. The requests are examples that were written after the rules of the
 [contract of function values](../../docs/components/functions/contract.md) and
 of the [session contract](../../docs/components/session/contract.md). The column
@@ -783,4 +783,4 @@ exponential is a value, with 50 digits, and found the derived value. For the 59
 points that `approx` does not decide this is the only check of the value: it
 evaluates no `substitute` and no `derivative`, and it cannot tell that
 `log(4) - 2*log(2)` is 0. The answers of the rows without points are compared as
-text only. The SHA-256 of the file is `9122c7134fa8cd26ced592b7961a503a0743dbaa2d45faa1ff71f09fbf8796a6`.
+text only. The SHA-256 of the file is `1d5ea7380dd2099c5981c12ced0f317577cb69b1679fac7d362cc57f85e55c65`.

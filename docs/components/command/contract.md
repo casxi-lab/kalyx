@@ -1470,7 +1470,11 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   where release 0.2 failed because it had rewritten the condition: `f-subs` of
   `derivative(piecewise(0/u == 0, x, 1/t), x, 1)` with `binding=t = 0` was
   `OutsideDomain` and is
-  `derivative(piecewise(0*u^(-1) == 0, x, acos(exp(1))^(-1)), x, 1)`.
+  `derivative(piecewise(0*u^(-1) == 0, x, acos(exp(1))^(-1)), x, 1)`. The other
+  way round, a request fails now where the `scope` leaves no point at which the
+  input has a value and release 0.2 had taken the other branch: `f-subs` of
+  `derivative(piecewise(0/u == 0, 1/t, x), x, 1)` with `scope=u: zero` and
+  `binding=t = 0` was `derivative(x, x, 1)` and is `OutsideDomain`.
 - Where `f-series` has coefficients, its condition holds the poles of the
   parameters that no coefficient shows. For every negative power in the
   expression that it expands whose base does not hold the variable, the
