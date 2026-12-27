@@ -195,7 +195,10 @@ pub(super) fn refine(
 
     // `FunctionValue::separated` rejects literal `false` with
     // `Fault(OutsideDomain)` and checks combined `LimitScope::Value` storage.
-    FunctionValue::separated(current_term, current_cond, scope, context)
+    let mut result = FunctionValue::separated(current_term, current_cond, scope, context)?;
+    // A condition that stays in the term adds nothing to a given condition.
+    result.separated = value.separated;
+    Ok(result)
 }
 
 /// Refines `condition` under `scope` until the conditions that its operands
@@ -1376,22 +1379,25 @@ pub(super) fn with_written_poles(
     domain::conjoin(&[condition.clone(), poles], context)
 }
 
-/// `condition`, which is simplified, joined with the written poles of `term`, as
-/// [`with_written_poles`] writes them, simplified under `scope` by themselves.
-/// With the poles in it, the simplification of `condition` can take ten times the
-/// work and leave it longer.
-pub(super) fn with_simplified_poles(
+/// `condition`, which is simplified, joined with the written poles of `terms`, as
+/// [`with_written_poles`] writes them, those of each term simplified under `scope`
+/// by themselves. With the poles in it, the simplification of `condition` can take
+/// ten times the work and leave it longer.
+pub(super) fn with_simplified_poles<'a>(
     condition: Term,
-    term: &Term,
+    terms: impl Iterator<Item = &'a Term>,
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Term> {
-    if !term.has_negative_power() {
-        return Ok(condition);
+    let mut conditions = vec![condition];
+    for term in terms.filter(|term| term.has_negative_power()) {
+        let poles = domain_conditions(term, true, context)?;
+        conditions.push(simplify_condition_only(&poles, scope, context)?);
     }
-    let poles = domain_conditions(term, true, context)?;
-    let poles = simplify_condition_only(&poles, scope, context)?;
-    absorb_and_or(domain::conjoin(&[condition, poles], context)?, context)
+    if conditions.len() == 1 {
+        return Ok(conditions.remove(0));
+    }
+    absorb_and_or(domain::conjoin(&conditions, context)?, context)
 }
 
 /// Computes the combined domain condition of one value or condition `root` using

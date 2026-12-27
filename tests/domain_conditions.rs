@@ -120,7 +120,7 @@ fn answer_of(row: &Row) -> String {
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
     let rows = rows();
-    assert_eq!(rows.len(), 190);
+    assert_eq!(rows.len(), 194);
     for row in rows {
         assert_eq!(answer_of(&row), row.answer, "{}", row.case);
     }
@@ -186,25 +186,36 @@ fn the_answers_of_the_fixture_have_the_derived_values() {
             }
         }
     }
-    assert_eq!((checked, undecided), (83, 59));
+    assert_eq!((checked, undecided), (89, 58));
 }
 
 // The condition that a caller gives need not say where the term has a value. A
 // substitution leaves a condition in the term alone then, unless it can tell
-// what the condition is everywhere.
+// what the condition is everywhere. An empty substitution and `refine` before it
+// do not complete the condition.
 #[test]
 fn a_substitution_keeps_a_condition_that_the_given_condition_does_not_cover() {
     let c = &mut context();
-    let one = FunctionValue::from_term(&parse("1", c).unwrap(), Assumptions::new(), c).unwrap();
-    let term = parse("0*piecewise(1/y != 0, 2, 1)", c).unwrap();
-    let everywhere = Term::truth(true, c).unwrap();
-    let value = FunctionValue::new(term, everywhere, Assumptions::new(), c).unwrap();
-    let value = value.substitute(&[(String::from("z"), one)], c).unwrap();
-    let term = value.term().display(c).unwrap();
-    let condition = value.condition().display(c).unwrap();
-    let fields = ["function-value", &term, &condition, "-"];
-    assert_eq!(value_at(&fields, "y = 0").as_deref(), Some("none"));
-    assert_eq!(value_at(&fields, "y = 1").as_deref(), Some("[0, 0]"));
+    let zero = FunctionValue::from_term(&parse("0", c).unwrap(), Assumptions::new(), c).unwrap();
+    for (input, expected) in [
+        ("0*piecewise(1/y != w, 2, 1)", "[0, 0]"),
+        ("piecewise(1/y == w, 1, 2)", "[2, 2]"),
+    ] {
+        let everywhere = Term::truth(true, c).unwrap();
+        let term = parse(input, c).unwrap();
+        let given = FunctionValue::new(term, everywhere, Assumptions::new(), c).unwrap();
+        let same = given.substitute(&[], c).unwrap();
+        let refined = given.refine(&Assumptions::new(), c).unwrap();
+        for value in [given, same, refined] {
+            let bindings = [(String::from("w"), zero.clone())];
+            let value = value.substitute(&bindings, c).unwrap();
+            let term = value.term().display(c).unwrap();
+            let condition = value.condition().display(c).unwrap();
+            let fields = ["function-value", &term, &condition, "-"];
+            assert_eq!(value_at(&fields, "y = 0").as_deref(), Some("none"));
+            assert_eq!(value_at(&fields, "y = 1").as_deref(), Some(expected));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -514,6 +525,30 @@ fn connectives() -> Vec<(&'static str, Text)> {
             }),
         ),
     ]
+}
+
+// The poles of all bound values are joined to the condition at once: one after
+// the other, 26 of these bindings run out of the default limits.
+#[test]
+fn the_work_of_f_subs_on_many_bound_poles_grows_at_most_like_a_square() {
+    let kinds: [(&str, fn(usize) -> String); 3] = [
+        ("1/t", |i| format!("1/t{i}")),
+        ("1/(t - i)", |i| format!("1/(t - {i})")),
+        ("a branch", |i| format!("piecewise(y > {i}, 1/t{i}, 1)")),
+    ];
+    for (name, value) in kinds {
+        let request = |bindings: usize| {
+            (0..bindings).fold(Request::new("f-subs", "", "y"), |request, i| {
+                request.with_operand("binding", &format!("x{i} = {}", value(i)))
+            })
+        };
+        for bindings in [10, 20, 40, 80] {
+            let (before, after) = (work(&request(bindings)), work(&request(2 * bindings)));
+            assert!(after <= 4 * before, "{name}, {bindings}: {before}, {after}");
+        }
+        let outcome = kalyx::execute(&request(80), &mut context());
+        assert!(outcome.result().is_ok(), "{name}: {outcome:?}");
+    }
 }
 
 /// The numbers of layers for the questions and the series.

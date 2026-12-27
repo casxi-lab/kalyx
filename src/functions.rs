@@ -123,7 +123,8 @@ pub struct FunctionValue {
     condition: Term,
     assumptions: Assumptions,
     /// Whether [`remove_negative_exponents`] has moved the witnesses of the term
-    /// into the condition.
+    /// into the condition, which then also says where a condition in the term
+    /// has no truth value. A condition that a caller gives need not say it.
     separated: bool,
 }
 

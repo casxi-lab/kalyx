@@ -366,15 +366,18 @@ fn substitute_function_inner(
         refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
     if poles {
         // The result need not hold a replacement, nor show its poles.
-        for fv in ordered_fvs.values() {
-            simplified_cond =
-                refine::with_simplified_poles(simplified_cond, fv.term(), &target_scope, context)?;
-        }
+        let bound = ordered_fvs.values().map(|fv| fv.term());
+        simplified_cond =
+            refine::with_simplified_poles(simplified_cond, bound, &target_scope, context)?;
     }
 
     // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
     // `LimitScope::Value` storage.
-    FunctionValue::separated(clean_term, simplified_cond, target_scope, context)
+    let mut result = FunctionValue::separated(clean_term, simplified_cond, target_scope, context)?;
+    // Without a binding, the term was not walked: a given condition may still not
+    // say where a condition in the term has no truth value.
+    result.separated = value.separated || !ordered_fvs.is_empty();
+    Ok(result)
 }
 
 /// Validates a binding name against symbol rules and duplicate keys, mapping
@@ -1321,25 +1324,21 @@ fn finish_derivative(
     let order_res = pop_one(results)?;
     let expr_res = pop_one(results)?;
     let term = Term::derivative(&expr_res.term, variable, &order_res.term, context)?;
-    let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
-        SubstMode::Function { .. } => {
-            if in_defined {
-                let any_false = domain::is_truth(&order_res.condition) == Some(false)
-                    || domain::is_truth(&expr_res.condition) == Some(false);
-                Term::truth(!any_false, context)?
-            } else {
-                let is_zero_order = order_res.term.as_number().is_some_and(Rational::is_zero);
-                let mut parts = Vec::with_capacity(2);
-                if is_zero_order {
-                    parts.push(expr_res.condition);
-                } else {
-                    parts.push(Term::defined(&term, context)?);
-                }
-                parts.push(order_res.condition);
-                domain::conjoin(&parts, context)?
-            }
+    let condition = if in_defined {
+        let value = can_have_value(&order_res) && can_have_value(&expr_res);
+        Term::truth(value, context)?
+    } else if matches!(mode, SubstMode::TermOnly) {
+        Term::truth(true, context)?
+    } else {
+        let is_zero_order = order_res.term.as_number().is_some_and(Rational::is_zero);
+        let mut parts = Vec::with_capacity(2);
+        if is_zero_order {
+            parts.push(expr_res.condition);
+        } else {
+            parts.push(Term::defined(&term, context)?);
         }
+        parts.push(order_res.condition);
+        domain::conjoin(&parts, context)?
     };
     results.push(SubstResult { term, condition });
     Ok(())
@@ -1354,6 +1353,7 @@ fn finish_substitute(
 ) -> Result<()> {
     let rhs_results = pop_n(results, inner_names.len())?;
     let target_res = pop_one(results)?;
+    let value = can_have_value(&target_res) && rhs_results.iter().all(can_have_value);
     let mut inner_pairs = Vec::with_capacity(inner_names.len());
     let mut cond_parts = Vec::with_capacity(inner_names.len().saturating_add(1));
     for (name, res) in inner_names.into_iter().zip(rhs_results) {
@@ -1361,20 +1361,13 @@ fn finish_substitute(
         cond_parts.push(res.condition);
     }
     let term = Term::substitute(&target_res.term, &inner_pairs, context)?;
-    let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
-        SubstMode::Function { .. } => {
-            if in_defined {
-                let any_false = domain::is_truth(&target_res.condition) == Some(false)
-                    || cond_parts
-                        .iter()
-                        .any(|c| domain::is_truth(c) == Some(false));
-                Term::truth(!any_false, context)?
-            } else {
-                cond_parts.push(Term::defined(&term, context)?);
-                domain::conjoin(&cond_parts, context)?
-            }
-        }
+    let condition = if in_defined {
+        Term::truth(value, context)?
+    } else if matches!(mode, SubstMode::TermOnly) {
+        Term::truth(true, context)?
+    } else {
+        cond_parts.push(Term::defined(&term, context)?);
+        domain::conjoin(&cond_parts, context)?
     };
     results.push(SubstResult { term, condition });
     Ok(())

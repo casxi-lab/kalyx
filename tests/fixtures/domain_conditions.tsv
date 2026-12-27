@@ -14,7 +14,7 @@ defined 12	w|simplify||3	approx	-	piecewise(defined(derivative(w, x, 0)*piecewis
 defined 13	w|simplify||3	fexpr	-	piecewise(defined(derivative(w, x, 0)*piecewise(x > 0, acos(w), 1)), 3, 4)	-	function-value | piecewise(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)), 3, 4) | or(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)), not(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)))) | -	x = 1: 4; x = 0: 3
 defined 14	w|simplify||3	simplify	-	piecewise(defined(derivative(w, x, 0)*piecewise(x > 0, acos(w), 1)), 3, 4)	-	term | piecewise(defined(3*piecewise(x > 0, acos(exp(1))^(-1), 1)), 3, 4)	x = 1: 4; x = 0: 3
 defined 15	-	subs	-	piecewise(defined(piecewise(x > 0, acos(t), 1)), 3, 4)	binding=t = 3	term | piecewise(defined(piecewise(x > 0, acos(exp(1))^(-1), 1)), 3, 4)	x = 1: 4; x = 0: 3
-defined 16	-	subs	-	piecewise(defined(substitute(2 + t, t = 2 + asin(x - 2))), 3, 4)	binding=x = 0	term | piecewise(defined(substitute(2 + t, t = 2 + acos(exp(1))^(-1))), 3, 4)	: 4
+defined 16	-	subs	-	piecewise(defined(substitute(2 + t, t = 2 + asin(x - 2))), 3, 4)	binding=x = 0	term | 4	: 4
 defined 17	-	f-subs	-	piecewise(defined(substitute(2 + t, t = 2 + asin(x - 2))), 3, 4)	binding=x = 0	function-value | 4 | true | -	: 4
 defined 18	-	f-subs	-	0*substitute(piecewise(u > 1, log(t), 5), u = x)	binding=t = 0	function-value | 0 | defined(substitute(piecewise(u > 1, acos(exp(1))^(-1), 5), u = x)) | -	x = 2: none; x = 0: 0
 defined 19	-	f-subs	-	0*substitute(piecewise(u > 1, 1/t, 5), u = x)	binding=t = 0	function-value | 0 | defined(substitute(piecewise(u > 1, acos(exp(1))^(-1), 5), u = x)) | -	x = 2: none; x = 0: 0
@@ -165,7 +165,7 @@ no value 6	-	subs	-	piecewise(defined(2^x), 3, 4)	binding=x = 1/2	error | NonInt
 no value 7	-	f-subs	-	piecewise(defined(2^x), 3, 4)	binding=x = 1/2	error | NonIntegerExponent	-
 no value 8	-	subs	-	piecewise(defined(x^100000), 3, 4)	binding=x = 2	error | ResourceLimit	-
 no value 9	-	f-subs	-	piecewise(defined(x^100000), 3, 4)	binding=x = 2	error | ResourceLimit	-
-no value 10	w|simplify||0	simplify	-	piecewise(defined(derivative(y/w, y, 1)), 3, 4)	-	term | piecewise(defined(derivative(y*acos(exp(1))^(-1), y, 1)), 3, 4)	: 4
+no value 10	w|simplify||0	simplify	-	piecewise(defined(derivative(y/w, y, 1)), 3, 4)	-	term | 4	: 4
 no value 11	w|simplify||0	simplify	-	piecewise(defined(derivative(y*piecewise(x > 1, 1/w, 5), y, 0)), 3, 4)	-	term | piecewise(defined(y*piecewise(x > 1, acos(exp(1))^(-1), 5)), 3, 4)	x = 2,y = 1: 4; x = 0,y = 1: 3
 no value 12	w|simplify||0	simplify	-	derivative(y/w, y, 1)	-	error | DivisionByZero	-
 no value 13	w|simplify||0	subs	-	piecewise(defined(derivative(w, v, 0) + piecewise(t > 0, log(w), 1)), 3, 4)	binding=s = 1	term | piecewise(defined(piecewise(t > 0, acos(exp(1))^(-1), 1)), 3, 4)	t = 1: 4; t = -1: 3
@@ -189,3 +189,7 @@ out of reach 6	-	f-subs	-	derivative(piecewise(0/u == 0, 1/t, x), x, 1)	scope=u:
 bound value 19	-	f-subs	-	piecewise(1/log(x) == 0, 1, 2)	binding=x = 1/t	function-value | 2 | and(t != 0, log(t^(-1)) != 0) | -	t = 1/2: 2; t = 1: none; t = 0: none
 question 30	-	f-ask	-	piecewise(is_real(1/x), 1, 2)	property=real	query | unknown; evidence: unknown | and(x != 0, or(is_real(x^(-1)), not(is_real(x^(-1))))) | -	-
 question 31	-	f-ask	-	piecewise(not(1/x > 0), 1, 2)	property=real	query | unknown; evidence: unknown | and(x != 0, or(x^(-1) > 0, not(x^(-1) > 0))) | -	-
+defined 54	-	subs	-	piecewise(defined(substitute(1/t, x = 2)), 3, 4)	binding=t = 0	term | 4	: 4
+defined 55	-	subs	-	piecewise(defined(substitute(1, x = 1/t)), 3, 4)	binding=t = 0	term | 4	: 4
+defined 56	-	subs	-	piecewise(defined(derivative(1/t, x, 1)), 3, 4)	binding=t = 0	term | 4	: 4
+defined 57	-	subs	-	piecewise(defined(piecewise(y > 0, substitute(1/t, x = 2), 1)), 3, 4)	binding=t = 0	term | piecewise(defined(piecewise(y > 0, substitute(acos(exp(1))^(-1), x = 2), 1)), 3, 4)	y = 1: 4; y = -1: 3
