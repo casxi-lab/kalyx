@@ -822,11 +822,13 @@ $C$ and a scope $S$, an explicit value that holds assumptions about names.
   but inside `defined` it makes `defined` false. In the first operand of a
   `substitute` or a `derivative`, a branch of an undecided `piecewise` may be
   without a value, and the request fails only when the other branch has none
-  either. A `piecewise` is decided when its condition is `true` or `false` after
-  a simplification under the scope. Inside `defined` and in the first operand of
-  a `substitute` or a `derivative`, the simplification keeps a condition that
-  has no truth value at some points, since no condition of the result says so
-  there. [FEX-R13](components/functions/contract.md#fex-r13) states these rules.
+  either. The same holds elsewhere where the condition of the `piecewise` holds
+  another one inside `defined` or a formal call. A `piecewise` is decided when
+  its condition is `true` or `false` after a simplification under the scope.
+  Inside `defined` and in the first operand of a `substitute` or a `derivative`,
+  the simplification keeps a condition that has no truth value at some points,
+  since no condition of the result says so there.
+  [FEX-R13](components/functions/contract.md#fex-r13) states these rules.
 
   The substitution into a bare term, `subs`, has no condition: it does not
   simplify one, decides a `piecewise` only by a condition that is `true` or
@@ -907,8 +909,10 @@ weaker guarantee rather than enforcing $D_c$ everywhere.
   substitution, both branches are built strictly again, although one of them
   alone may have a value: `f-subs` of
   $\mathrm{piecewise}(t \gt y, x/(x - 1), t)$ with $x = 1$ fails with
-  `OutsideDomain`. `at` takes a rational function and no `piecewise` that is
-  still in the term. Every term that is built is evaluated
+  `OutsideDomain`. A branch inside `defined`, and for `f-subs` one in the first
+  operand of a `substitute` or a `derivative`, may be without a value, as the
+  rule on substitution states. `at` takes a rational function and no `piecewise`
+  that is still in the term. Every term that is built is evaluated
   [strictly](#strict-numeric-evaluation).
 - **A `piecewise` that cancels.** The term core keeps a `piecewise` that holds a
   negative power whole where it [cancels](#negative-exponent-invariant), so a
