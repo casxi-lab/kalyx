@@ -11,8 +11,7 @@ strictly increasing lists (`strictlyIncreasing`) are determined by their
 elements, and merging the adjacent elements of one key (`mergeAdjacent`)
 keeps the keys and the total weight of each key. Their instances are the
 merging of monomials by core (`mergeMonomials`), of the items of a product by
-key (`mergeItems`), and the sorted lists of terms (`sortedTerms`,
-`maxBases`).
+key (`mergeItems`), and the sorted lists of terms (`sortedTerms`).
 
 The orders are hypotheses (`TotalCmp`, `Std.TransCmp`), so that these lemmas
 do not depend on the proof that the order of terms is total.

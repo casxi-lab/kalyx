@@ -9,20 +9,20 @@ public import Kalyx.Proofs.Terms.Products
 /-!
 # The constructors keep the meaning of their inputs
 
-Proves `ConstructorsKeepMeanings` from `CanonicalFormsAreClosedAndIdempotent`,
-`ConstructorsKeepNegativeBases` and `CallsAreAtoms` (`constructorsKeepMeanings_of`).
+Proves `ConstructorsKeepMeanings` from `CanonicalFormsAreClosedAndIdempotent`
+(`constructorsKeepMeanings_of`).
 
 A total valuation `tval`, with `0⁻¹ = 0` and the value 0 for a `piecewise` whose condition is
 undefined, agrees with `Term.denote` wherever a term is defined. Every rewrite of a sum, a
 product and a power keeps it: coefficients add, the exponents of one key add (`zpow_add'`, with
 constants other than 0), powers of powers multiply, `i` has the period 4, roots follow
 `Interp.RootLaw`, and witnesses and ones have the values 0 and 1. So the result of each
-constructor has the total value of its input. Where the values inside the calls of `piecewise`
-are defined, a strict node that is undefined makes the whole term undefined, and an undefined
-canonical value has a base of a negative power whose value is 0. With the bases of the results
-(the constructors keep `N`, and `Bases` gives the converse) this gives where the result is
-defined. A call built by `mkCall` has the meaning of the call, by `RegistryRules.Keeps` and
-`Interp.CondLaw`.
+constructor has the total value of its input. An open pole that is undefined makes its term
+undefined, and where every `piecewise` without a negative power is defined, an undefined canonical
+value has an undefined open pole (`Definedness`). The open poles of a result are those of the
+operands and the reciprocals of the bases that a negative power introduces (`Bases`), so this
+gives where the result is defined. A call built by `mkCall` has the meaning of the call, by
+`RegistryRules.Keeps` and `Interp.CondLaw`.
 -/
 
 namespace Kalyx.Proofs.Terms.Meaning

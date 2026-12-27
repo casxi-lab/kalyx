@@ -10,12 +10,13 @@ public import Kalyx.Proofs.Terms.OpenFrom
 # The bases of negative powers, and calls as atoms
 
 Proves `CallsAreAtoms`, and `ConstructorsKeepNegativeBases` given `NegationReadsOpposite`. Every
-stage of a sum, a product and a power keeps `N` exactly and builds only numbers, powers, products
-and sums over nodes of its operands (`NodesFrom`); a power of a canonical base merges at most
-once. So each constructor returns exactly the bases of its operands and those that a negative
-power introduces, and only calls of its operands. The parts of the operands of a product and its
-rounds keep `N` (`productParts_poles`, `settleItems_poles`); the merging of products uses
-that, and the cases of a power (`mkPower_cases`) are shared.
+stage of a sum, a product and a power keeps the open poles exactly and builds only numbers,
+powers, products and sums over nodes of its operands (`OpenFrom`); a power of a canonical base
+merges at most once. So each constructor returns exactly the open poles of its operands and the
+reciprocals of the bases that a negative power introduces, and only calls of its operands. The
+parts of the operands of a product and its rounds keep the open poles (`productParts_poles`,
+`settleItems_poles`); the merging of products uses that, and the cases of a power
+(`mkPower_cases`) are shared.
 -/
 
 namespace Kalyx.Proofs.Terms.Bases
