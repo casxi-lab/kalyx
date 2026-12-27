@@ -1306,9 +1306,9 @@ has its own extraction and its own hypotheses, and its statements have not been
 compared with `ContextReturns` and `WidthBounded`, so these stay assumptions
 here.
 
-A rejected edit does not always change what the code computes, since the proofs
-follow the text of the extracted code. Six rejected edits of `series-kernels` do
-not:
+A rejection does not always mean a wrong result: the proofs follow the text of
+the extracted code, and some statements cover more than a caller can reach. Six
+rejected edits of `series-kernels` change no result:
 
 - `exponent > 0` and `exponent >= 1` for `exponent >= 0` in `power_two`, since
   the two branches agree at the exponent 0.
@@ -1320,6 +1320,16 @@ not:
 - Another shift in the branch of `step_odd` that is taken when twice the index
   fits a `u64` and one more does not, which never happens, since twice the index
   is even.
+
+Two more change a result, but only for arguments that no call of a kernel leads
+to:
+
+- `false` for `!q.is_positive()` in `log_point`. Its only caller,
+  `RealBall::log_run`, has checked the signs of both endpoints before it calls
+  it.
+- Another shift in the branch of `step_odd` for an index of $2^{63}$ or more,
+  where twice the index does not fit a `u64`. No run of a series gets through
+  that many steps.
 
 ## Not yet
 
