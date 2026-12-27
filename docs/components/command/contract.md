@@ -1623,6 +1623,12 @@ decides, in place of `1/x == 0`. `subs`, which simplifies no condition, loses no
 answer to this, only to the change of C5. These numbers, too, are the earliest
 that were found and not a bound.
 
+Larger limits give these answers back. Of 629 nested requests of `f-subs` that
+have an answer in release 0.2 and lose it to this change, 555 have one again with
+`max_work` 200,000 and `max_nodes` 16,384, twice the defaults, and all of them
+with `max_work` 5,000,000, `max_nodes` 350,000, `max_storage_bytes` 3,000,000 and
+`max_output_bytes` 700,000.
+
 **What stays as it was.** These hold in release 0.2 and in release 0.3:
 
 - A cancelled call of a registered function keeps no domain: `f-refine` of
