@@ -73,7 +73,7 @@ private theorem holdsScoped_iff {t : Term} : Term.holdsScoped t = true ↔
       fun ⟨g, bs, ⟨m, hm, hn⟩, hs⟩ => ⟨m, hm, (ih m hm).2 ⟨g, bs, hn, hs⟩⟩⟩
 
 /-- The scoped calls are the calls that `KeptWhole` spells out. -/
-public theorem scopedCall_iff {h : Head} {args : List Term} :
+private theorem scopedCall_iff {h : Head} {args : List Term} :
     scopedCall h args = true ↔ KeptWhole h args := by
   simp only [scopedCall, KeptWhole, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
     ← scopesNegative_iff, holdsScopedList_iff, holdsScoped_iff, mem_nodesList]
@@ -82,7 +82,7 @@ public theorem scopedCall_iff {h : Head} {args : List Term} :
     fun ⟨g, bs, ⟨t, ht, hn⟩, hs⟩ => ⟨t, ht, g, bs, hn, hs⟩⟩
 
 /-- A scoped call holds a negative power in its arguments. -/
-public theorem scopedCall_negBases {h : Head} {args : List Term} (hs : scopedCall h args = true) :
+private theorem scopedCall_negBases {h : Head} {args : List Term} (hs : scopedCall h args = true) :
     ∃ b, b ∈ Term.negBasesList args := by
   have neg : ∀ {g : Head} {bs : List Term}, scopesNegative g bs = true →
       ∃ b, b ∈ Term.negBasesList bs := fun {g bs} hg => by
@@ -107,14 +107,6 @@ public theorem scopedCall_registered {h : Head} {args : List Term}
     beq_eq_false_iff_ne.2 fun e => by rw [e, hg] at hc; cases hc
   simp [scopedCall, scopesNegative, ne Head.piecewise rfl, ne Head.substitute rfl,
     ne Head.derivative rfl]
-
-/-- A root is a call of a registered function, its radicand first and numbers after it. -/
-public theorem root_registered {b u : Term} {n : ℕ} (h : rootOf b = some (u, n)) :
-    ∃ hd rest, b = .call hd (u :: rest) ∧ hd.callClass = .registered ∧
-      ∀ a ∈ rest, ∃ q, a = .number q := by
-  obtain ⟨-, hd, rest, rfl, hr⟩ := rootOf_some h
-  refine ⟨hd, rest, rfl, ?_, hr⟩
-  unfold rootOf at h; split at h <;> (try split at h) <;> simp_all
 
 /-! ## The members of `P` -/
 
@@ -227,11 +219,11 @@ public theorem polesList_poles {t x : Term} :
     fun hx => ⟨x, hx, isKeeper_self (poles_isKeeper hx)⟩⟩
 
 /-- An open pole is no larger than the term. -/
-public theorem poles_size_le {t w : Term} (hw : w ∈ Term.poles t) : w.size ≤ t.size := by
+private theorem poles_size_le {t w : Term} (hw : w ∈ Term.poles t) : w.size ≤ t.size := by
   obtain ⟨s, hs, ⟨h, args, -, rfl, rfl⟩ | ⟨b, k, -, -, rfl, rfl⟩⟩ := poles_node hw
   exacts [size_le hs, by simpa [Term.reciprocal, Term.size] using size_le hs]
 /-- An open pole of a keeper other than itself is smaller. -/
-public theorem isKeeper_size {c w : Term} (hc : Term.isKeeper c = true) (hw : w ∈ Term.poles c)
+private theorem isKeeper_size {c w : Term} (hc : Term.isKeeper c = true) (hw : w ∈ Term.poles c)
     (hne : c ≠ w) : w.size < c.size := by
   rcases isKeeper_iff.1 hc with ⟨b, -, rfl⟩ | ⟨h, args, hs, rfl⟩
   · rcases mem_poles_power.1 hw with ⟨-, -, rfl⟩ | hw
@@ -247,7 +239,7 @@ public theorem mem_maxPoles {ws : List Term} {w : Term} :
   simp [maxPoles, mem_sortedTerms']
 
 /-- Every element of a list of keepers is an open pole of a maximal one. -/
-public theorem maxPoles_cover (o : Orders) {ws : List Term}
+private theorem maxPoles_cover (o : Orders) {ws : List Term}
     (hk : ∀ w ∈ ws, Term.isKeeper w = true) {w : Term} (hw : w ∈ ws) :
     ∃ m ∈ maxPoles o ws, w ∈ Term.poles m := by
   induction hn : (ws.map Term.size).sum - w.size using Nat.strong_induction_on generalizing w with
@@ -317,14 +309,6 @@ public theorem maxPoles_covered (hT : TotalCmp (Term.cmp o)) {ws L : List Term}
   eq_of_strictlyIncreasing hT (maxPoles_strictlyIncreasing hT L) hs fun _ =>
     mem_maxPoles_covered hk hu hw hL
 
-/-- Taking the maximal elements of what the maximal elements cover changes nothing. -/
-public theorem maxPoles_idem (hT : TotalCmp (Term.cmp o)) {ws : List Term}
-    (hk : ∀ w ∈ ws, Term.isKeeper w = true) :
-    maxPoles o (Term.polesList (maxPoles o ws)) = maxPoles o ws :=
-  have hk' := fun w (hw : w ∈ maxPoles o ws) => hk w (mem_maxPoles.1 hw).1
-  maxPoles_covered hT (maxPoles_strictlyIncreasing hT ws) hk' (unnested_maxPoles o ws)
-    (fun w hw => mem_polesList.2 ⟨w, hw, isKeeper_self (hk' w hw)⟩) fun _ h => h
-
 /-! ## Open poles and the bases of negative powers -/
 
 /-- `N(t)` is the union of `N(w)` over the open poles `w` of `t`. -/
@@ -364,14 +348,16 @@ public theorem negBases_of_reciprocal {t b : Term} (h : b.reciprocal ∈ Term.po
     simpa [Term.isKeeper, Term.reciprocal] using poles_isKeeper h
   exact mem_negBases_poles.2 ⟨_, h, by simp [Term.reciprocal, Term.negBases, hc]⟩
 
-/-- A term has an open pole exactly when it holds a negative power. -/
+/-- A term has an open pole exactly when it holds a negative power of a base that is not a
+constant. -/
 public theorem poles_eq_nil {t : Term} : Term.poles t = [] ↔ t.negBases = [] := by
   simp only [List.eq_nil_iff_forall_not_mem]
   refine ⟨fun h b hb => let ⟨w, hw, _⟩ := mem_negBases_poles.1 hb; h w hw, fun h w hw => ?_⟩
   rcases isKeeper_iff.1 (poles_isKeeper hw) with ⟨b, -, rfl⟩ | ⟨g, args, hs, rfl⟩
   · exact h b (negBases_of_reciprocal hw)
   · obtain ⟨b, hb⟩ := scopedCall_negBases hs; exact h b (mem_negBases_poles.2 ⟨_, hw, hb⟩)
-/-- A list has an open pole exactly when it holds a negative power. -/
+/-- A list has an open pole exactly when it holds a negative power of a base that is not a
+constant. -/
 public theorem polesList_eq_nil {ts : List Term} :
     Term.polesList ts = [] ↔ Term.negBasesList ts = [] :=
   poles_eq_nil (t := .product 1 ts)
@@ -393,7 +379,7 @@ public theorem poles_call_iff {h : Head} {args : List Term} :
 /-- A root has the open poles of its radicand. -/
 public theorem poles_root {b u : Term} {n : ℕ} (h : rootOf b = some (u, n)) {w : Term} :
     w ∈ Term.poles b ↔ w ∈ Term.poles u := by
-  obtain ⟨hd, rest, rfl, hc, hr⟩ := root_registered h
+  obtain ⟨-, hd, rest, rfl, hc, hr⟩ := rootOf_some h
   rw [poles_unscoped (scopedCall_registered hc), Term.polesList, List.mem_append]
   refine or_iff_left fun hw => ?_
   obtain ⟨a, ha, hw⟩ := mem_polesList.1 hw; obtain ⟨q, rfl⟩ := hr a ha; simp [Term.poles] at hw

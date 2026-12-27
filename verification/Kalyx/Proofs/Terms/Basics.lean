@@ -248,15 +248,17 @@ public theorem mergeCondition_false {j k : ℤ} : mergeCondition j k = false ↔
 
 /-! ## Calls and roots -/
 
-/-- A root has a degree of at least 2, its radicand first and numbers as its other arguments. -/
+/-- A root has a degree of at least 2 and is a call of a registered function, its radicand first
+and numbers as its other arguments. -/
 public theorem rootOf_some {b u : Term} {n : ℕ} (h : rootOf b = some (u, n)) :
-    2 ≤ n ∧ ∃ hd rest, b = .call hd (u :: rest) ∧ ∀ a ∈ rest, ∃ q, a = .number q := by
+    2 ≤ n ∧ ∃ hd rest, b = .call hd (u :: rest) ∧ hd.callClass = .registered ∧
+      ∀ a ∈ rest, ∃ q, a = .number q := by
   unfold rootOf at h
   split at h <;> (try split at h) <;> simp only [Option.some.injEq, Prod.mk.injEq,
     reduceCtorEq] at h <;> obtain ⟨rfl, rfl⟩ := h
-  · exact ⟨le_rfl, _, _, rfl, by simp⟩
+  · rename_i hq; exact ⟨le_rfl, _, _, rfl, by rw [hq], by simp⟩
   · rename_i q hq
-    refine ⟨?_, _, _, rfl, by simp⟩
+    refine ⟨?_, _, _, rfl, by rw [hq.1], by simp⟩
     have : (1 : ℤ) < q.num := by
       rw [← Rat.coe_int_num_of_den_eq_one hq.2.1] at hq; exact_mod_cast hq.2.2
     omega

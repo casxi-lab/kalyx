@@ -27,7 +27,7 @@ variable {o : Orders}
 
 /-- Keepers with one key are equal: the key of `b⁻¹` is `b` with a negative exponent, and that of
 a scoped call is the call with a nonnegative one. -/
-public theorem isKeeper_key {v w : Term} (hv : Term.isKeeper v = true)
+private theorem isKeeper_key {v w : Term} (hv : Term.isKeeper v = true)
     (hw : Term.isKeeper w = true) (h : v.key = w.key) : v = w := by
   rcases isKeeper_iff.1 hv with ⟨b, hb, rfl⟩ | ⟨g, as, -, rfl⟩ <;>
     rcases isKeeper_iff.1 hw with ⟨c, hc, rfl⟩ | ⟨g', bs, -, rfl⟩ <;>
@@ -166,7 +166,7 @@ public theorem zeroWitness_eq {ws : List Term} (hk : ∀ w ∈ ws, Term.isKeeper
   rw [(witnessCore_read hk).2.1, zeroWitness, ite_eq_right (by simpa using hne)]
 
 /-- A keeper is the only maximal element of its open poles. -/
-public theorem maxPoles_poles (hT : TotalCmp (Term.cmp o)) {w : Term}
+private theorem maxPoles_poles (hT : TotalCmp (Term.cmp o)) {w : Term}
     (hw : Term.isKeeper w = true) : maxPoles o (Term.poles w) = [w] :=
   maxPoles_covered hT rfl (by simpa) (by simp [unnested]) (by simpa using isKeeper_self hw)
     (by simp [Term.polesList])
