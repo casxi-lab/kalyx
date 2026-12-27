@@ -415,7 +415,12 @@ of the session.
   `piecewise(defined(0*y), 10, 20) + y` at `x = 2` fails with
   `FaultKind::OutsideDomain`, since `y` has no value there. A condition that
   does not hold fails with `FaultKind::OutsideDomain`, also where the text
-  written out fails with `FaultKind::DivisionByZero`.
+  written out fails with `FaultKind::DivisionByZero`. So does a substitution in
+  a stored condition after which a part of the condition has no value, also
+  where another part decides it: after `v` is bound to the result of `f-subs` of
+  `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)`, whose condition names
+  `1 + x^(-1) != 0` where `y > 0`, `f-subs` of `v` with `x = 0` fails, also with
+  `scope=y: negative`. `approx` of `v` at `x = 0` and `y = -1` is -1.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds
   and its term is defined. For `k` bound to the function value of `0*log(x)`,
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where

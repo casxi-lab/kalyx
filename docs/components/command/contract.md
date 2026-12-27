@@ -1467,8 +1467,11 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   value. The request has an answer all the same: `f-subs` of
   `derivative(piecewise(x > 0, x, 1/t), x, 1)` with `scope=x: positive` and
   `binding=t = 0` was `derivative(x, x, 1)` and is
-  `derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)`. This holds also
-  where release 0.2 failed because it had rewritten the condition: `f-subs` of
+  `derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)`. Such a branch is
+  computed now, and a limit that it runs out of fails the request: with `t^4000`
+  in the place of `1/t` and `binding=t = 2^4000`, the answer of release 0.2
+  becomes `ResourceLimit`. This holds also where release 0.2 failed because it
+  had rewritten the condition: `f-subs` of
   `derivative(piecewise(0/u == 0, x, 1/t), x, 1)` with `binding=t = 0` was
   `OutsideDomain` and is
   `derivative(piecewise(0*u^(-1) == 0, x, acos(exp(1))^(-1)), x, 1)`. The other
@@ -1624,6 +1627,11 @@ with `z = 1` has an answer in release 0.2 and needs more than the default
 place of `1/x == 0` does so by the first change already. `subs`, which
 simplifies no condition, loses no answer to this, only to the change of C5.
 These numbers, too, are the earliest that were found and not a bound.
+
+The poles of the bound values also count where there are many of them: with
+`x0 = piecewise(y > 0, 1/t0, 1)`, `x1 = piecewise(y > 1, 1/t1, 1)` and so on,
+`f-subs` of `x0 + x1 + ...` runs out from 68 bindings on, instead of 101 in
+release 0.2.
 
 Larger limits give these answers back. Of 629 nested requests of `f-subs` that
 have an answer in release 0.2 and lose it to this change, 555 have one again with

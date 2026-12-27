@@ -913,7 +913,14 @@ preserving `context.retained()` on every error or cancellation:
   `x = 0` is 1. When it stays undecided, both branches are substituted, and an
   error in either fails the request, although the other branch may have a value:
   `f-subs` of `piecewise(t > y, x/(x - 1), t)` with `x = 1` fails with
-  `Fault(OutsideDomain)`.
+  `Fault(OutsideDomain)`. The condition of the value is substituted in the same
+  way: a part of it that has no value any more fails the request, also where
+  another part decides the condition. `f-subs` of `y` with
+  `q = piecewise(y > 0, 1/(1 + 1/x), 2)` returns `y` with the condition
+  `and(or(y > 0, not(y > 0)), or(not(y > 0), and(x != 0, 1 + x^(-1) != 0, y > 0)))`,
+  and the substitution of `x = 0` in this value fails with
+  `Fault(OutsideDomain)`, although the condition holds at $y = -1$. It fails for
+  `log(1 + 1/x)` in place of `1/(1 + 1/x)` as well.
 - **`substitute_term` simplifies no condition.** It has no condition to report
   and decides a `piecewise` only by a truth literal, so `0 == 0` stays
   undecided: `subs` of `piecewise(x == 0, 1, 2)` with `x = 0` is
@@ -941,7 +948,8 @@ preserving `context.retained()` on every error or cancellation:
     writes `defined(1)` where `q` is `0/x`, and keeps the condition where it is
     `0*piecewise(y > 0, 1/x, 2/x)`.
   - The second rule holds in the whole term of a value that `FunctionValue::new`
-    made, whose condition need not cover the term.
+    made, whose condition need not cover the term, also after a substitution
+    without a binding and after `FunctionValue::refine`.
 - **Facts about bound symbols.** In the first operand of a `substitute`, the
   names that it binds are other symbols than those outside, and in the first
   operand of a `derivative`, the symbol that it differentiates by also takes the
@@ -1182,7 +1190,8 @@ that holds the name, without a span.
     for the condition `c` of the `piecewise`, by branch where a branch has a
     domain, and this is not true where `c` has no truth value. `x != 0` would be
     wrong for `piecewise(or(y > 0, 1/x > 0), 1, 2)`, which is 1 at $x = 0$ for
-    $y \gt 0$.
+    $y \gt 0$. Only a condition that a caller gave to `FunctionValue::new` need
+    not hold `or(c, not(c))`; it stays without what such a `c` needs.
   - Inside `substitute`, `derivative` and `defined` nothing is added. The
     condition already holds `defined` of the first two, and a `defined` always
     has a truth value.
