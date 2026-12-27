@@ -1619,8 +1619,9 @@ One layer is enough below an `and` or an `or`: `f-subs` of
 `piecewise(and(0*substitute(piecewise(1/x == 0, 2, 1), x = t) == 0, t == 0), 1, 2)`
 with `z = 1` has an answer in release 0.2 and needs more than the default
 `max_nodes` now, and so does the same request with `1/x == y`, which no release
-decides, in place of `1/x == 0`. `subs`, which simplifies no condition, lost no
-answer. These numbers, too, are the earliest that were found and not a bound.
+decides, in place of `1/x == 0`. `subs`, which simplifies no condition, loses no
+answer to this, only to the change of C5. These numbers, too, are the earliest
+that were found and not a bound.
 
 **What stays as it was.** These hold in release 0.2 and in release 0.3:
 
