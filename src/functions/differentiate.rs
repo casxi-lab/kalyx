@@ -351,18 +351,16 @@ pub(super) fn differentiate(
     context.charge(DIFF_CHARGE)?;
 
     if order == 0 {
-        return FunctionValue::new(
-            value.term().clone(),
-            value.condition().clone(),
-            value.assumptions().clone(),
-            context,
-        );
+        return value.with_assumptions(value.assumptions().clone(), context);
     }
 
     let scope = value.assumptions();
     let var_term = Term::symbol(variable, context)?;
-    let mut current_term = value.term().clone();
-    let mut current_cond = value.condition().clone();
+    let (mut current_term, mut current_cond) = if value.separated || !value.holds_scoped_call() {
+        (value.term().clone(), value.condition().clone())
+    } else {
+        witness::separate_witnesses(value, context)?
+    };
 
     let mut step_index: u64 = 0;
     while step_index < order {
@@ -441,7 +439,7 @@ pub(super) fn differentiate(
         step_index += 1;
     }
 
-    FunctionValue::new(current_term, current_cond, scope.clone(), context)
+    FunctionValue::separated(current_term, current_cond, scope.clone(), context)
 }
 
 /// Builds a formal derivative of `node` with respect to `variable`, incrementing

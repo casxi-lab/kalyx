@@ -361,7 +361,9 @@ $\mathbb{Q}[x, y]$ fails with `UnknownSymbol`, and then fails with
 `NotPolynomial` when its exponent is negative, so $x / y$ fails with
 `NotPolynomial`. A constant, a call and a condition of the term core fail
 with `NotPolynomial`, a call before its arguments, as in the expansion of
-the [polynomials](../polynomials/contract.md#expansion). Coefficients that
+the [polynomials](../polynomials/contract.md#expansion), also a call that a
+[witness](../terms/contract.md#negative-exponents-and-witnesses) keeps, as in
+`x + 0*substitute(1/t, t = 2)`. Coefficients that
 cancel leave no term. When a term expands into a polynomial, the term is
 defined at every assignment, and its value is the value of the polynomial
 at the values of the names of the variables.

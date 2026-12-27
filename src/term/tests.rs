@@ -2,7 +2,8 @@
 //! and the records that the call constructor reads, the measures cached in
 //! the nodes against a count written here, the structural invariants of
 //! canonical forms on fixed terms, sharing without an intern table, drop
-//! with shared subterms, and the scaling and the primitive parts of sums.
+//! with shared subterms, the scaling and the primitive parts of sums, and the
+//! scoped calls with the witnesses that keep them as a whole.
 
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -16,6 +17,11 @@ use crate::registry::{
     FunctionIdentityId, FunctionParity, FunctionQuarterValue, FunctionUndefinedPoints,
 };
 use crate::{ErrorKind, FaultKind, Limits};
+
+#[path = "../../tests/support/keepers.rs"]
+mod keepers;
+
+use keepers::{check_witnesses, holds_scoped, is_scoped};
 
 fn context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
@@ -465,15 +471,6 @@ fn factor_key(factor: &Term) -> (Term, bool) {
     }
 }
 
-/// Whether `term` is the reciprocal of a constant.
-fn is_constant_reciprocal(term: &Term) -> bool {
-    matches!(term.as_power(), Some((base, -1)) if base.kind() == TermKind::Constant)
-}
-
-fn is_reciprocal(term: &Term) -> bool {
-    matches!(term.as_power(), Some((_, -1)))
-}
-
 /// Whether the sum `term` is primitive: the coefficient of its first
 /// monomial that is not 0, or its constant when there is none, is 1.
 fn is_primitive(term: &Term) -> bool {
@@ -504,12 +501,6 @@ fn check_power(base: &Term, k: i64) -> std::result::Result<(), String> {
     }
     if k == 1 {
         return Err("the exponent 1".into());
-    }
-    if k == 0 && !is_reciprocal(base) {
-        return Err("the exponent 0 outside a witness".into());
-    }
-    if k == 0 && is_constant_reciprocal(base) {
-        return Err("a one of a constant, which is no base of N".into());
     }
     if base.as_constant() == Some("i") {
         return Err("a power of i, which reduces".into());
@@ -544,12 +535,6 @@ fn check_product(
         }
         if factor.kind() == TermKind::Sum && !is_primitive(factor) {
             return Err("a sum factor that is not primitive".into());
-        }
-        if coefficient.is_zero() && !is_reciprocal(factor) {
-            return Err("a zero product with a factor that is not a reciprocal".into());
-        }
-        if coefficient.is_zero() && is_constant_reciprocal(factor) {
-            return Err("a zero product with the reciprocal of a constant".into());
         }
         if index > 0 {
             let (a, s) = factor_key(&factors[index - 1]);
@@ -600,6 +585,7 @@ fn check_sum(
 }
 
 fn check_node(term: &Term, c: &mut Context) -> std::result::Result<(), String> {
+    check_witnesses(term, c)?;
     if let Some((base, k)) = term.as_power() {
         return check_power(base, k);
     }
@@ -2065,4 +2051,288 @@ fn complex_algebraic_constant_recount_invariants_and_debug() {
     }
     assert!(!inv.has_negative_power());
     assert!(inv_inv.has_negative_power());
+}
+
+// ---------------------------------------------------------------------------
+// Scoped calls and their witnesses
+
+/// `text` with the scoped calls `P`, `S` and `D` written out.
+fn with_calls(text: &str) -> String {
+    text.replace('D', "derivative(P, x, 1)")
+        .replace('P', "piecewise(x > 0, 1, x^(-1))")
+        .replace('S', "substitute(t^(-1), t = x)")
+}
+
+/// Checks that each expression has the canonical form written beside it, with
+/// the calls of [`with_calls`] written out, that the form keeps the local
+/// rules and that it is the same when it is read again.
+fn check_forms(rows: &[(&str, &str)]) {
+    use crate::syntax::parse;
+
+    let c = &mut context();
+    for (text, form) in rows {
+        let term = parse(&with_calls(text), c).unwrap();
+        assert_eq!(show(&term, c), with_calls(form), "{text}");
+        check_invariants(&term, c).unwrap_or_else(|error| panic!("{error}: {text}"));
+        let again = parse(&with_calls(form), c).unwrap();
+        assert!(again.equals(&term, c).unwrap(), "{text}");
+    }
+}
+
+// A witness holds a scoped call as a whole, with the name that a `substitute`
+// binds inside it, and takes apart a `derivative` that is none.
+#[test]
+fn a_witness_keeps_a_scoped_call_and_takes_other_calls_apart() {
+    check_forms(&[
+        ("0*substitute(1/t, t = x)", "0*substitute(t^(-1), t = x)"),
+        ("0*derivative(1/x, x, 1)", "0*x^(-1)"),
+        (
+            "0*derivative(piecewise(x == 0, 1, 1/x), x, 1)",
+            "0*derivative(piecewise(x == 0, 1, x^(-1)), x, 1)",
+        ),
+    ]);
+}
+
+// Exactly three kinds of calls are scoped, and all three ways to cancel one
+// leave the whole call. A negative power counts in the condition too, also
+// inside a connective or a `defined`, and in a witness.
+#[test]
+fn the_three_kinds_of_scoped_calls_stay_whole() {
+    for call in [
+        "P",
+        "piecewise(x^(-1) > 0, 1, 2)",
+        "piecewise(is_real(x^(-1)), 1, 2)",
+        "piecewise(defined(x^(-1)), 1, 2)",
+        "piecewise(or(x > 0, not(x^(-1) > 1)), 1, 2)",
+        "piecewise(x > 0, P, y^(-1))",
+        "piecewise(x > 0, derivative(y^(-1), y, 1), 1)",
+        "piecewise(x > 0, 1, 0*x^(-1))",
+        "piecewise(x > 1, (pi^(-1))^(-1), x)",
+        "S",
+        "substitute(t^(-1), t = 2)",
+        "substitute(t^(-1), t = x^(-1))",
+        "substitute(P, y = 2)",
+        "D",
+        "derivative(D, x, 1)",
+        "derivative((1 + P)^(-1), x, 1)",
+        "derivative(0*P + x^2, x, 1)",
+        "derivative(substitute(t, t = S), x, 1)",
+    ] {
+        check_forms(&[
+            (&format!("0*{call}"), &format!("0*{call}")),
+            (&format!("{call}^0"), &format!("{call}^0")),
+            (&format!("{call} - {call}"), &format!("0*{call}")),
+        ]);
+    }
+}
+
+// The calls that are not scoped, and the open poles that a walk into them
+// finds: a negative power of a constant is none, the bound values of a
+// `substitute` are always evaluated, and a registered function, a `piecewise`
+// without a negative power and a `derivative` without a scoped call leave
+// nothing of their own domain.
+#[test]
+fn a_call_that_is_not_scoped_leaves_only_its_open_poles() {
+    check_forms(&[
+        ("0*piecewise(x > 0, 1, 2)", "0"),
+        ("piecewise(x > 0, 1, 2)^0", "1"),
+        ("0*piecewise(x > 0, 1, 1/pi)", "0"),
+        ("0*substitute(t + 1/pi, t = x)", "0"),
+        ("0*substitute(t, t = 1/x)", "0*x^(-1)"),
+        ("0*substitute(t, t = P)", "0*P"),
+        ("0*substitute(t, t = S)", "0*S"),
+        (
+            "0*substitute(derivative(piecewise(s > 0, 1, 2), s, 1), s = 1/x)",
+            "0*x^(-1)",
+        ),
+        ("0*derivative(log(x), x, 1)", "0"),
+        ("0*derivative(piecewise(x > 0, 1, 2), x, 1)", "0"),
+        (
+            "0*derivative(1/(1 + piecewise(x > 0, y, 1)), x, 1)",
+            "0*(1 + piecewise(x > 0, y, 1))^(-1)",
+        ),
+        ("0*log(x)", "0"),
+        ("log(x)^0", "1"),
+        ("0*log(1/x)", "0*x^(-1)"),
+        ("0*log(P)", "0*P"),
+        ("0*sqrt(P)", "0*P"),
+        ("sqrt(P)^0", "P^0"),
+    ]);
+}
+
+// A call that the constructors simplify away is no part of the form, so nothing
+// of it is kept: `and`, `or` and `not` are evaluated on truth values first, and
+// so are functions at exact arguments. A comparison of numbers is not.
+#[test]
+fn a_call_that_is_simplified_away_leaves_no_witness() {
+    check_forms(&[
+        ("0*piecewise(and(false, 1/x > 0), 1, 2)", "0"),
+        ("0*piecewise(or(1/x > 0, true), 1, 2)", "0"),
+        ("piecewise(or(1/x > 0, true), 1, 2)^0", "1"),
+        ("0*piecewise(or(true, 1/x > 0), 1/y, 2)", "0*y^(-1)"),
+        (
+            "0*piecewise(and(true, 1/x > 0), 1, 2)",
+            "0*piecewise(x^(-1) > 0, 1, 2)",
+        ),
+        (
+            "0*piecewise(not(not(1/x > 0)), 1, 2)",
+            "0*piecewise(x^(-1) > 0, 1, 2)",
+        ),
+        (
+            "0*piecewise(2 > 1, 1, 1/x)",
+            "0*piecewise(2 > 1, 1, x^(-1))",
+        ),
+        ("0*piecewise(x > 0, 1, 1/exp(0))", "0"),
+        ("0*derivative(P, x, 0)", "0*P"),
+    ]);
+}
+
+// The factors of a zero product and of the core of a zero monomial stand in
+// the order of their bases, so a reciprocal of a symbol comes before a call and
+// that of a reciprocal after it. Ones stand in the order of what they are a
+// power of, and a call comes before every reciprocal. Only maximal open poles
+// have a factor: `P` lies inside `P^(-1)`.
+#[test]
+fn the_factors_of_a_witness_have_the_order_of_a_product() {
+    check_forms(&[
+        ("0*P/x", "0*x^(-1)*P"),
+        ("0*S*D*P/x", "0*x^(-1)*D*P*S"),
+        ("0*P*(1/x)^(-1)", "0*P*(x^(-1))^(-1)"),
+        ("0*P/(2*x + 2)", "0*P*(1 + x)^(-1)"),
+        ("P/x - P/x", "0*x^(-1)*P"),
+        ("P + S + 1/x - P - S - 1/x", "0*x^(-1)*P*S"),
+        ("1 + P/x - P/x", "1 + 0*x^(-1)*P"),
+        ("P^0*(1/x)^0", "P^0*(x^(-1))^0"),
+        ("(P/x)^0", "P^0*(x^(-1))^0"),
+        ("(P*S/x)^0*x*y", "x*y*P^0*S^0*(x^(-1))^0"),
+        ("0*P^(-1)", "0*P^(-1)"),
+        ("0*P*P^(-1)", "0*P^(-1)"),
+        ("(P*P^(-1))^0", "(P^(-1))^0"),
+        ("0/(1 + P) + 0*P", "0*(1 + P)^(-1)"),
+        ("0*sqrt(P)^(-1)", "0*sqrt(P)^(-1)"),
+    ]);
+}
+
+// A one of a call goes beside any other factor that has the call as an open
+// pole, whatever its exponent, and every power of a one is the one itself. The
+// pole inside a scoped call is not open, so neither covers the other.
+#[test]
+fn a_one_stays_only_where_no_factor_has_its_pole() {
+    check_forms(&[
+        ("P*P^0", "P"),
+        ("P^2*P^0", "P^2"),
+        ("P^(-1)*P^0", "P^(-1)"),
+        ("P^0*(1 + P)^(-1)", "(1 + P)^(-1)"),
+        ("P^0*(1/(1 + P))^0", "((1 + P)^(-1))^0"),
+        ("(P^2)^0", "P^0"),
+        ("(P^(-1))^0", "(P^(-1))^0"),
+        ("(P^0)^3", "P^0"),
+        ("(P^0)^(-2)", "P^0"),
+        ("sqrt(P^0)^2", "P^0"),
+        ("(P - P)^0", "P^0"),
+        ("0*P^0", "0*P"),
+        ("(1/x)^0*P", "P*(x^(-1))^0"),
+        ("P^0/x", "x^(-1)*P^0"),
+        ("P^0*(1/x)^0/x", "x^(-1)*P^0"),
+        ("(P*S/x)^0*S", "P^0*S*(x^(-1))^0"),
+    ]);
+}
+
+// The zero monomial of a sum keeps the open poles of the cancelled monomials
+// that no other monomial has, and a scoped call covers only itself, not the
+// poles or the calls inside it. The same pole beside a cancelled `derivative`
+// or `substitute` that binds its name stays as well.
+#[test]
+fn a_sum_keeps_the_poles_that_no_other_monomial_has() {
+    check_forms(&[
+        ("1 + P - P", "1 + 0*P"),
+        ("1 + P - P + P", "1 + P"),
+        ("1 + P - P - 1", "0*P"),
+        ("P + 1/x - P", "0*P + x^(-1)"),
+        ("P/x - P/x + 1/x", "0*P + x^(-1)"),
+        ("P/x - P/x + 2*P", "2*P + 0*x^(-1)"),
+        ("P*S - P*S + P + 1/x", "P + 0*S + x^(-1)"),
+        ("P + S + 1/x - P - S", "x^(-1) + 0*P*S"),
+        ("P^0 - P^0 + P", "P"),
+        ("0*D + 1/D", "D^(-1)"),
+        ("0*P + 1/(1 + P)", "(1 + P)^(-1)"),
+        (
+            "0*P + piecewise(x > 5, P, 3)",
+            "0*P + piecewise(x > 5, P, 3)",
+        ),
+        (
+            "0/x + piecewise(x > 5, 1/x, 3)",
+            "piecewise(x > 5, x^(-1), 3) + 0*x^(-1)",
+        ),
+        ("0/x + S", "S + 0*x^(-1)"),
+        ("0/x + derivative(1/x, x, 1)", "derivative(x^(-1), x, 1)"),
+        (
+            "0*derivative(substitute(1/x, x = y), y, 1) + 1/x",
+            "0*derivative(substitute(x^(-1), x = y), y, 1) + x^(-1)",
+        ),
+    ]);
+}
+
+// Every node tells whether it holds a scoped `piecewise` or `substitute`,
+// whatever stands above it: each parent is written around a scoped call, a
+// call that is none, and a negative power, which makes some parents scoped
+// themselves.
+#[test]
+fn every_parent_passes_on_that_it_holds_a_scoped_call() {
+    use crate::syntax::{parse, parse_condition};
+
+    /// The parents of `U`, and whether each is scoped around a negative power.
+    const PARENTS: [(&str, bool); 21] = [
+        ("U", false),
+        ("U + y", false),
+        ("2*U", false),
+        ("U*y", false),
+        ("U^2", false),
+        ("U^(-1)", false),
+        ("sin(U)", false),
+        ("rootn(U, y)", false),
+        ("piecewise(y > 0, 1, U)", true),
+        ("piecewise(U > 0, 1, 2)", true),
+        ("derivative(U, y, 1)", false),
+        ("substitute(U, y = 2)", true),
+        ("substitute(y, y = U)", false),
+        ("U == 1", false),
+        ("1 < U", false),
+        ("is_real(U)", false),
+        ("defined(U)", false),
+        ("not(U > 0)", false),
+        ("and(U > 0, y > 0)", false),
+        ("or(y > 0, U > 0)", false),
+        ("defined(piecewise(U > 0, 1, 2))", true),
+    ];
+    const CONDITIONS: usize = 13;
+    let c = &mut context();
+    for (index, (parent, around_negative)) in PARENTS.into_iter().enumerate() {
+        for (inner, expected) in [
+            ("P", true),
+            ("S", true),
+            ("D", true),
+            ("substitute(t, t = P)", true),
+            ("piecewise(x > 0, 1, 2)", false),
+            ("piecewise(x > 0, 1, pi^(-1))", false),
+            ("derivative(x^2, x, 1)", false),
+            ("x^(-1)", around_negative),
+            ("substitute(t, t = x^(-1))", around_negative),
+        ] {
+            let text = with_calls(&parent.replace('U', inner));
+            let term = if index < CONDITIONS {
+                parse(&text, c)
+            } else {
+                parse_condition(&text, c)
+            };
+            let term = term.unwrap();
+            assert_eq!(term.0.scoped, expected, "{text}");
+            let mut stack = vec![term];
+            while let Some(node) = stack.pop() {
+                assert_eq!(node.0.scoped, holds_scoped(&node), "{text}");
+                assert_eq!(formal::is_scoped_call(&node), is_scoped(&node), "{text}");
+                stack.extend(node.children().iter().cloned());
+            }
+        }
+    }
 }

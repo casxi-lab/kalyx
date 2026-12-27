@@ -1,6 +1,6 @@
 //! Crate-internal unit tests for `kalyx::functions`.
 
-use crate::assumptions::Assumptions;
+use crate::assumptions::{Assumptions, Property};
 use crate::context::CancelFlag;
 use crate::number::{Integer, Rational};
 use crate::registry::{self, FunctionId};
@@ -291,6 +291,290 @@ fn witness_helpers_handle_strict_positions_content_and_roots() {
     assert_eq!(sorted[0].display(&mut context).unwrap(), "1");
     assert_eq!(sorted[1].display(&mut context).unwrap(), "x");
     assert_eq!(sorted[2].display(&mut context).unwrap(), "y");
+}
+
+// A removed witness that keeps a call as a whole leaves the domain of the
+// call: that of a `piecewise` by its branches, and `defined(...)` around a
+// `substitute` or a `derivative`. The witnesses are zero products, ones, and
+// zero monomials whose core is the call or a product. A condition that two
+// witnesses leave stands once, and nothing is left to remove a second time.
+#[test]
+fn a_removed_witness_of_a_call_leaves_the_domain_of_the_call() {
+    let mut context = ctx();
+    let with_calls = |text: &str| {
+        text.replace('Q', "or(x > 0, and(x != 0, not(x > 0)))")
+            .replace('D', "derivative(P, x, 1)")
+            .replace('P', "piecewise(x > 0, 1, x^(-1))")
+            .replace('S', "substitute(t^(-1), t = x)")
+    };
+    for (input, term, condition) in [
+        ("0*P", "0", "Q"),
+        ("0*S", "0", "defined(S)"),
+        ("0*D", "0", "defined(D)"),
+        ("y*P^0", "y", "Q"),
+        ("y*S^0", "y", "defined(S)"),
+        ("y*D^0", "y", "defined(D)"),
+        ("y + P - P", "y", "Q"),
+        ("y + S - S", "y", "defined(S)"),
+        ("y + D - D", "y", "defined(D)"),
+        ("y + P*S - P*S", "y", "and(defined(S), Q)"),
+        ("y + D/z - D/z", "y", "and(z != 0, defined(D))"),
+        ("0*D/z", "0", "and(z != 0, defined(D))"),
+        ("P^0*S^0*(1/z)^0", "1", "and(z != 0, defined(S), Q)"),
+        ("y*P^0 + z*P^0", "y + z", "Q"),
+        ("y*S^0 + z*S^0 + 0*S", "y + z", "defined(S)"),
+        ("y*D^0 + z*(1 + D - D)", "y + z", "defined(D)"),
+        ("0*P^(-1)", "0", "P != 0"),
+        ("sin(y*S^0)", "sin(y)", "defined(S)"),
+        (
+            "piecewise(0*S > y, 1, 2)",
+            "piecewise(0 > y, 1, 2)",
+            "defined(S)",
+        ),
+        (
+            "piecewise(y > 0, 0*S, 2)",
+            "piecewise(y > 0, 0, 2)",
+            "or(not(y > 0), and(y > 0, defined(S)))",
+        ),
+        ("x*P^0*S", "x*S", "Q"),
+        ("P + S + D", "D + P + S", "true"),
+        (
+            "derivative(0*P + x, x, 1)",
+            "derivative(x + 0*P, x, 1)",
+            "true",
+        ),
+    ] {
+        let parsed = parse(&with_calls(input), &mut context).unwrap();
+        let (clean, left) = remove_negative_exponents(&parsed, &mut context).unwrap();
+        assert_eq!(
+            (
+                clean.display(&mut context).unwrap(),
+                left.display(&mut context).unwrap()
+            ),
+            (with_calls(term), with_calls(condition)),
+            "{input}"
+        );
+        let (again, left) = remove_negative_exponents(&clean, &mut context).unwrap();
+        assert!(again.equals(&clean, &mut context).unwrap(), "{input}");
+        assert_eq!(is_truth(&left), Some(true), "{input}");
+    }
+}
+
+// A `piecewise` whose branches become equal is replaced by their common value.
+// When a removed witness kept that call, it leaves the domain of the value too,
+// also where a call that is not defined everywhere is only a part of the value.
+#[test]
+fn a_removed_witness_leaves_the_domain_of_the_common_value_of_two_branches() {
+    let mut context = ctx();
+    let choice = "or(not(z > 0), and(x != 0, z > 0))";
+    for (value, domain) in [
+        ("log(y)", "y != 0"),
+        ("1 + log(y)", "y != 0"),
+        ("2*log(y)", "y != 0"),
+        ("log(y)^2", "y != 0"),
+        (
+            "1 + derivative(abs(y), y, 1)",
+            "defined(derivative(abs(y), y, 1))",
+        ),
+    ] {
+        let call = format!("piecewise(z > 0, {value} + 0/x, {value})");
+        for (input, term) in [
+            (format!("0*{call}"), "0"),
+            (format!("{call}^0"), "1"),
+            (format!("t + {call} - {call}"), "t"),
+            (format!("sin(y + 0*{call})"), "sin(y)"),
+        ] {
+            let parsed = parse(&input, &mut context).unwrap();
+            let (clean, left) = remove_negative_exponents(&parsed, &mut context).unwrap();
+            assert_eq!(
+                (
+                    clean.display(&mut context).unwrap(),
+                    left.display(&mut context).unwrap()
+                ),
+                (term.to_owned(), format!("and({domain}, {choice})")),
+                "{input}"
+            );
+        }
+    }
+}
+
+// Inside a call that a removed witness kept, or beside a call that stays, the
+// rewriting drops other parts. Each counts with its whole domain, wherever it
+// lies, whether the witness is removed from the whole term or, as `refine` does, from
+// one operand of a condition at a time.
+#[test]
+fn a_part_dropped_inside_a_kept_call_leaves_its_whole_domain() {
+    let mut context = ctx();
+    let truth = Term::truth(true, &mut context).unwrap();
+    let empty = Assumptions::new();
+    let positive = Assumptions::new()
+        .with("w", Property::Positive, true, &mut context)
+        .unwrap();
+    let one = FunctionValue::parse("1", empty.clone(), &mut context).unwrap();
+    let zero = FunctionValue::parse("0", empty.clone(), &mut context).unwrap();
+    let mut wrong = Vec::new();
+    // Each term is undefined at `y = 0`, where `x = 1` and `z` is as given, and
+    // defined at `y = 1`.
+    for (source, z) in [
+        ("0*piecewise(z > 0, 1/y, sin(0/x)*log(y))", &zero),
+        ("piecewise(z > 0, 1/y, sin(0/x)*log(y))^0", &zero),
+        ("0*piecewise(z > 0, 1/y, sin(0/x)*(1 + log(y)))", &zero),
+        (
+            "0*piecewise(z > 0, 1/y, sin(0/x)*substitute(t^2, t = 1/y))",
+            &zero,
+        ),
+        ("0*piecewise(sin(0/x)*log(y) > z, 1/y, 1)", &zero),
+        ("0*piecewise(is_real(sin(0/x)*log(y)), 1/x, 1)", &zero),
+        ("x + 0*piecewise(z > 0, 1/y, sin(0/x)*log(y))", &zero),
+        ("0*piecewise(z > 0, 1/y, log(y + 0/x) - log(y))", &zero),
+        (
+            "0*piecewise(z > 0, 1/y, piecewise(w > 0, log(y) + w + v, log(y) + w + v + 0/x) - log(y))",
+            &zero,
+        ),
+        ("0*piecewise(z + 2*log(y) > 2*log(y + 0/x), 1/y, 1)", &zero),
+        ("0*piecewise(z > sin(0/x)*log(y), 1/y, 1)", &zero),
+        ("piecewise(z > 0, 1/x, 1) + log(y + 0/x) - log(y)", &one),
+        (
+            "piecewise(z > 1, 1/x, log(y) + 0/x) - piecewise(z > 1, 1/x, log(y))",
+            &zero,
+        ),
+        (
+            "x + piecewise(z > 1, 1/x, log(y) + 0/x) - piecewise(z > 1, 1/x, log(y))",
+            &zero,
+        ),
+        (
+            "piecewise(w > 0, sin((sqrt(w^2) - w)/x)*log(y), 1/y)",
+            &zero,
+        ),
+        (
+            "sin(0/x)*substitute(t^2, t = piecewise(z > 0, 1/y, 1))",
+            &one,
+        ),
+        (
+            "(sqrt(w^2) - w)*piecewise(sin((sqrt(w^2) - w)/x)*log(y) > z, 1/y, 1)",
+            &zero,
+        ),
+    ] {
+        let raw = parse(source, &mut context).unwrap();
+        let below = parse_condition(&format!("{source} < 2"), &mut context).unwrap();
+        let (clean, left) = remove_negative_exponents(&raw, &mut context).unwrap();
+        let removed = FunctionValue::new(clean, left, empty.clone(), &mut context).unwrap();
+        let mut values = vec![("removed", removed)];
+        for (step, term, condition) in [
+            ("refined", raw, truth.clone()),
+            ("refined condition", one.term().clone(), below),
+        ] {
+            let made = FunctionValue::new(term, condition, empty.clone(), &mut context).unwrap();
+            values.push((step, made.refine(&positive, &mut context).unwrap()));
+        }
+        if source.starts_with("(sqrt") {
+            // Only the refinement finds that this product is 0.
+            values.remove(0);
+        }
+        for (step, value) in values {
+            for (y, defined) in [(&zero, false), (&one, true)] {
+                let point = [("x", &one), ("y", y), ("z", z)]
+                    .map(|(name, number)| (name.to_owned(), number.clone()));
+                if value.substitute(&point, &mut context).is_ok() != defined {
+                    wrong.push(format!("{source}, {step}, at y = {}", i32::from(defined)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// The condition of a value that its caller made can leave out what the term needs.
+// An operation keeps then what release 0.2 kept, and in a value that holds a
+// scoped call all that the parts that it drops need.
+#[test]
+fn an_operation_keeps_the_domain_that_the_condition_of_its_value_leaves_out() {
+    let mut context = ctx();
+    let call = "or(z > 0, piecewise(z == 1, 1/z, 1) > 0)";
+    for (term, condition, scope, variable, expected) in [
+        (
+            "sin(0/y)*tan(x)",
+            "true",
+            "",
+            "x",
+            ("0", "and(y != 0, cos(x) != 0)"),
+        ),
+        (
+            "log(y + 0/x) - log(y)",
+            "true",
+            "y",
+            "y",
+            ("0", "and(x != 0, y != 0)"),
+        ),
+        (
+            "sin(0/y)*tan(x)",
+            call,
+            "",
+            "x",
+            (
+                "0",
+                "and(y != 0, cos(x) != 0, or(z > 0, piecewise(z == 1, z^(-1), 1) > 0))",
+            ),
+        ),
+        ("sin(0/x)*log(y)", "true", "", "", ("0", "x != 0")),
+        (
+            "0*piecewise(x == 0, log(y), 1/y)",
+            "true",
+            "x",
+            "",
+            ("0", "y != 0"),
+        ),
+        (
+            "x",
+            "is_real(0*piecewise(y == 0, log(x), 1/x))",
+            "y",
+            "",
+            ("x", "x != 0"),
+        ),
+    ] {
+        let raw = parse(term, &mut context).unwrap();
+        let given = parse_condition(condition, &mut context).unwrap();
+        let property = if variable.is_empty() {
+            Property::Zero
+        } else {
+            Property::Real
+        };
+        let mut facts = Assumptions::new();
+        if !scope.is_empty() {
+            facts = facts.with(scope, property, true, &mut context).unwrap();
+        }
+        let value = if variable.is_empty() {
+            let made = FunctionValue::new(raw, given, Assumptions::new(), &mut context).unwrap();
+            made.refine(&facts, &mut context).unwrap()
+        } else {
+            let made = FunctionValue::new(raw, given, facts, &mut context).unwrap();
+            made.differentiate(variable, 1, &mut context).unwrap()
+        };
+        let left = value.condition().display(&mut context).unwrap();
+        assert_eq!(
+            (value.display(&mut context).unwrap().as_str(), left.as_str()),
+            expected,
+            "{term} where {condition}"
+        );
+    }
+}
+
+// A second pass finds no witness. It can merge powers that the first pass left
+// side by side, and records their base then; a third pass changes nothing here.
+#[test]
+fn a_second_pass_can_merge_the_powers_that_the_first_one_left() {
+    let mut context = ctx();
+    let mut term = parse("((0/z + x/y)^2)^(-1)*(0/z + x/y)", &mut context).unwrap();
+    for (expected, condition) in [
+        ("x^(-1)*y^(-1)*(y^(-1))^(-2)", "z != 0"),
+        ("x^(-1)*y", "y != 0"),
+        ("x^(-1)*y", "true"),
+    ] {
+        let (clean, left) = remove_negative_exponents(&term, &mut context).unwrap();
+        assert_eq!(clean.display(&mut context).unwrap(), expected);
+        assert_eq!(left.display(&mut context).unwrap(), condition);
+        term = clean;
+    }
 }
 
 #[test]
@@ -843,6 +1127,14 @@ fn simplify_condition_only_skips_refine_value_rewrites_and_counters() {
     let c_erased = parse_condition("is_complex(log(x))", &mut context).unwrap();
     let s_erased = super::refine::simplify_condition_only(&c_erased, &empty, &mut context).unwrap();
     assert_eq!(s_erased.display(&mut context).unwrap(), "x != 0");
+    let c_compared = parse_condition("abs(log(x)) >= 0", &mut context).unwrap();
+    let s_compared =
+        super::refine::simplify_condition_only(&c_compared, &empty, &mut context).unwrap();
+    assert_eq!(s_compared.display(&mut context).unwrap(), "x != 0");
+    // A true part decides an `or` where another part has no truth value.
+    let c_or = parse_condition("or(is_complex(log(x)), z > 0)", &mut context).unwrap();
+    let s_or = super::refine::simplify_condition_only(&c_or, &empty, &mut context).unwrap();
+    assert_eq!(s_or.display(&mut context).unwrap(), "or(x != 0, z > 0)");
 
     // Strictly zero mutations on refine counters.
     assert_eq!(super::refine_registry_items_count(), 0);
