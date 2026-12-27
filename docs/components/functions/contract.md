@@ -401,6 +401,17 @@ the condition of `f-ask` by about 4: it has 18,743 bytes for 4 layers around
 default limits. With `1/(x - k)` and `1/(y - k)` in place of the logarithms,
 each layer adds 94 bytes.
 
+The length also grows exponentially for two kinds of nests without a call of
+that kind in an `and` or an `or`, as it did in release 0.2. Where each layer is
+a `piecewise` with an `and` or an `or` in its condition and a domain in a
+branch, as in `piecewise(and(q > k, y > k), 1/(x - k - 1), 2)` with the inner
+layer `q`, the condition of `f-ask` and that of `f-series` about double with
+each layer: that of `f-ask` has 24,878 bytes for 7 layers around `x`, with $k$
+from 1, and 8 layers fail under the default limits. In `f-series`, calls of
+`log` or `asin` that are nested without an `and` or an `or` are enough: the
+condition for `abs(z)*(q)` in `z`, with the layers `log(1/(q - k))` around `x`,
+has 11, 46, 250 and 1,669 bytes for 1 to 4 layers, and 5 layers fail.
+
 `f-subs` computes the domain of these conditions again, and so do `f-refine`,
 `f-diff` and `f-series` where the scope decides a comparison in them whose
 operands have a domain, such as `1/x > 0` with `x: positive`. Their work then
@@ -1186,7 +1197,7 @@ that holds the name, without a span.
     true, that is everywhere, although the input is 5 at $x = 0$.
 
   [FEX-R08](#fex-r08) states how the length of the condition grows with nesting,
-  exponentially where `and`s and `or`s with such domains are nested.
+  and for which nests it grows exponentially.
 - **Errors.** `Syntax`, `UnknownSymbol`, `DivisionByZero`,
   `NonIntegerExponent`, `Unsupported`, `OutsideDomain`,
   `ContradictoryAssumptions`, `ResourceLimit`, `Cancelled`, `DeadlineExceeded`,

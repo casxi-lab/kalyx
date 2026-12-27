@@ -304,8 +304,7 @@ fn substitute_function_inner(
     }
 
     // Convert replaced symbols' facts from `value.assumptions()` into
-    // canonical condition predicates, and retain all binding conditions, with
-    // the poles that the bound values still write.
+    // canonical condition predicates, and retain all binding conditions.
     let mut all_conds: Vec<Term> = Vec::new();
     for (&name, &fv) in &ordered_fvs {
         if value.assumptions().contains_symbol(name) {
@@ -324,14 +323,8 @@ fn substitute_function_inner(
                 }
             }
         }
-        // The result need not hold the replacement, nor show its poles.
-        let condition = if poles {
-            fv.condition_with_written_poles(context)?
-        } else {
-            fv.condition().clone()
-        };
-        if domain::is_truth(&condition) != Some(true) {
-            all_conds.push(condition);
+        if domain::is_truth(fv.condition()) != Some(true) {
+            all_conds.push(fv.condition().clone());
         }
     }
 
@@ -369,7 +362,15 @@ fn substitute_function_inner(
     }
 
     let combined_cond = domain::conjoin(&all_conds, context)?;
-    let simplified_cond = refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
+    let mut simplified_cond =
+        refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
+    if poles {
+        // The result need not hold a replacement, nor show its poles.
+        for fv in ordered_fvs.values() {
+            simplified_cond =
+                refine::with_simplified_poles(simplified_cond, fv.term(), &target_scope, context)?;
+        }
+    }
 
     // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
     // `LimitScope::Value` storage.

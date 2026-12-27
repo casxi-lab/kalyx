@@ -1376,6 +1376,24 @@ pub(super) fn with_written_poles(
     domain::conjoin(&[condition.clone(), poles], context)
 }
 
+/// `condition`, which is simplified, joined with the written poles of `term`, as
+/// [`with_written_poles`] writes them, simplified under `scope` by themselves.
+/// With the poles in it, the simplification of `condition` can take ten times the
+/// work and leave it longer.
+pub(super) fn with_simplified_poles(
+    condition: Term,
+    term: &Term,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<Term> {
+    if !term.has_negative_power() {
+        return Ok(condition);
+    }
+    let poles = domain_conditions(term, true, context)?;
+    let poles = simplify_condition_only(&poles, scope, context)?;
+    absorb_and_or(domain::conjoin(&[condition, poles], context)?, context)
+}
+
 /// Computes the combined domain condition of one value or condition `root` using
 /// an explicit heap stack: the whole domain of an erased operand, or, with
 /// `written_poles`, what [`with_written_poles`] joins.

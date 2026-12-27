@@ -1558,18 +1558,21 @@ the input `x`, with `t` in place of its own `x`:
 
 | Layer | `f-ask` | `f-series`, `unevaluated` | `f-series`, coefficients | `f-subs` |
 | --- | --- | --- | --- | --- |
-| `exp(1/(q - 1))`, or `abs` for `exp` | 43, 25 | 42, 24 | 43, 35 | 43, 22 |
+| `exp(1/(q - 1))`, or `abs` for `exp` | 43, 25 | 42, 24 | 43, 35 | 43, 23 |
 | `sqrt(1/(q - 1))` | 43, 24 | 42, 23 | 43, 34 | 43, 22 |
-| `1/(exp(q) + y)` | 43, 21 | 42, 20 | 43, 31 | 43, 19 |
-| `1/(q + 1)` | over 60, 32 | over 60, 31 | over 60, 53 | over 60, 29 |
+| `1/(exp(q) + y)` | 43, 21 | 42, 20 | 43, 31 | 43, 20 |
+| `1/(q + 1)` | over 60, 32 | over 60, 31 | over 60, 53 | over 60, 30 |
 | `tan(1/(q - 1))` | 18, 16 | 17, 16 | 18, 17 | 17, 15 |
 | `asin(1/(q - 1))` | 13, 12 | 4, 4 | 4, 4 | 4, 4 |
-| `log(1/(q - 1))` | 19, 17 | 4, 4 | 4, 4 | 4, 3 |
+| `log(1/(q - 1))` | 19, 17 | 4, 4 | 4, 4 | 4, 4 |
 | `piecewise(q > i, 1/(x - i - 1), 1/(y - i))` | 18, 16 | 17, 15 | no coefficients | 15, 13 |
-| `piecewise(not(q > i), 1/(x - i - 1), 2)` | 18, 14 | 16, 14 | no coefficients | 15, 12 |
+| `piecewise(not(q > i), 1/(x - i - 1), 2)` | 18, 14 | 16, 13 | no coefficients | 15, 12 |
 | `piecewise(and(q > i, 1/(x - i) > y), 1/(x - i - 1), 2)`, or `or` for `and` | 8, 8 | 7, 7 | no coefficients | 7, 7 |
 | a sum of terms `1/(x - k)` | 321, 207 | 224, 158 | 211, 164 | 205, 129 |
-| a product of factors `1/(x - k)` | 277, 193 | 163, 129 | 177, 141 | 174, 118 |
+| a product of factors `1/(x - k)` | 277, 193 | 163, 129 | 177, 141 | 174, 129 |
+
+In both releases, the conditions of the row with the `and` about double with
+each layer, and those of `f-series` for `log` and `asin` grow faster still.
 
 A division below an `and` or an `or` does not lengthen a condition: with the
 layers `and(or(q, 1/(x - i - 1) > y), 1/(y - i - 1) > x)` or
