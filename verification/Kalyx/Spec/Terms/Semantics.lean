@@ -4,15 +4,12 @@ public import Kalyx.Spec.Terms.Algebraic
 public import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 
 /-!
-# Terms: the meaning of a term
+# Terms: interpretations
 
-The meaning of a term (architecture, "Meaning of a function value") is a
-strict partial function from the assignments of its symbols to the complex
-numbers: `Term.denote I ρ t` is `some v` where `t` is defined at `ρ` with the
-value `v`, and `none` where it is undefined. A node is defined where its
-children are defined and lie in the domain of its operation: a negative power
-is undefined where its base is 0, and a product or a sum where any of its
-parts is, the coefficient 0 of a witness included.
+What the meaning of a term (`Term.denote`, in `Meaning.lean`; architecture,
+"Meaning of a function value") is built from: the assignments of the symbols,
+the values of the constants, the integer powers of a value, where a negative
+power of 0 is undefined (`zpowMeaning`), and an interpretation.
 
 Numbers are their values, `π` is `Real.pi`, `i` is `Complex.I`, and symbols
 take their values from the assignment. What the term core does not fix is an
@@ -22,11 +19,9 @@ interpretation, `Interp`:
   The term core treats every call as a total uninterpreted atom
   (architecture, "Domains of calls"): a call is defined where its arguments
   are, and the domain of the function is carried by the condition of a
-  function value, outside the term core. `derivative` and `substitute` are
-  such atoms too, of the values of all their arguments, which the term core
-  never rewrites. `piecewise` is the exception: its
-  meaning is that of a branch where its condition is true or false, and
-  undefined where its condition is undefined (architecture, "Branches").
+  function value, outside the term core. `derivative` is such an atom too, of
+  the values of all its arguments. `piecewise` and `substitute` are the
+  exceptions: `Term.denote` fixes their meanings (architecture, "Branches").
 * `cond`, the truth of a condition, true, false or undefined, from its shape
   and the meanings of its operands. Of the conditions only the truth values
   are fixed (`Interp.CondLaw`); the decision of comparisons and properties
@@ -37,9 +32,7 @@ The laws that the statements assume of an interpretation are separate
 propositions: the truth values (`Interp.CondLaw`), the identities of the
 function registry that the term core reads for the powers of roots
 (`Interp.RootLaw`), and nonzero values of the valid constants
-(`Interp.ConstantsNonzero`). `Term.SameMeaning` names the same meaning at
-every assignment, the criterion of the rules that the term core and the
-call constructor may apply.
+(`Interp.ConstantsNonzero`).
 
 This module is not computable, and the computable modules of the
 specification do not import it.

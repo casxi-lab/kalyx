@@ -17,11 +17,11 @@ as well:
    `1 · t`. Constants and coefficients are added exactly.
 2. **Merging** (`mergeMonomials`): the monomials are sorted by core in the
    order of terms, and monomials of one core add their coefficients.
-3. **Cancellation** (`cancelMonomials`): the monomials whose coefficient is
-   0 are removed, and the bases that they hold with a negative exponent and
-   that no remaining core holds with one are kept by a single witness
-   monomial with the coefficient 0 over their maximal elements, at its place
-   among the cores.
+3. **Cancellation** (`cancelMonomials`, in `Constructors.lean`): the
+   monomials whose coefficient is 0 are removed, and the open poles that they
+   have and that no remaining core has are kept by a single witness monomial
+   with the coefficient 0 over their maximal elements, at its place among the
+   cores.
 4. **Assembly** (`assembleSum`): no monomial gives the constant; the
    constant 0 and one monomial give that monomial, its core for the
    coefficient 1 and otherwise the product of the coefficient and the

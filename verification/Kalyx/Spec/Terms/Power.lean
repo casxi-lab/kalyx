@@ -3,7 +3,7 @@ module
 public import Kalyx.Spec.Terms.Product
 
 /-!
-# Terms: powers, negation, differences and quotients
+# Terms: powers
 
 The canonical integer power `b ^ k` (terms contract, "Powers" and "Strict
 numeric evaluation"; architecture, "Constants"; TRM-R05 to TRM-R07,
@@ -16,8 +16,8 @@ TRM-R13, TRM-R14), under an explicit `maxExponent`:
    `DivisionByZero`. The bound on the bits of the result belongs to the
    rationals, and is not part of this specification.
 3. The exponent 1 gives the base.
-4. The exponent 0 gives `powerZero`: 1, or the ones of the maximal elements
-   of `N` of the base.
+4. The exponent 0 gives `powerZero`: 1, or the ones of the maximal open poles
+   of the base.
 5. A power distributes over a product, `(c ∏ f)ᵏ = cᵏ ∏ fᵏ`: `cᵏ` is
    computed strictly, so a product with the coefficient 0 raised to a
    negative power fails with `DivisionByZero`; each `fᵏ` follows rule 7, and
@@ -34,12 +34,14 @@ TRM-R13, TRM-R14), under an explicit `maxExponent`:
 8. A power of a sum is not expanded.
 
 So `(x⁻¹)² = x⁻²` and `(x²)³ = x⁶`, while `(x⁻¹)⁻¹` stays; every power of a
-one `(b⁻¹)⁰` is the one itself; `i⁻³ = i`; and for a root `s = ³√x`,
+one `w⁰` is the one itself; `i⁻³ = i`; and for a root `s = ³√x`,
 `s⁶ = x²` while `s²` and `s⁻²` stay.
 
-`mkNegate` multiplies by `-1`; `mkSubtract` adds the negation of its second
-operand; `mkDivide` multiplies by the power `-1` of the divisor, which it
-builds first, so that `1/0` fails with `DivisionByZero` when it is built.
+`mkPower`, which follows these rules, is in `Constructors.lean`, with the
+negation, the difference and the quotient: `mkNegate` multiplies by `-1`;
+`mkSubtract` adds the negation of its second operand; `mkDivide` multiplies by
+the power `-1` of the divisor, which it builds first, so that `1/0` fails with
+`DivisionByZero` when it is built.
 -/
 
 @[expose] public section

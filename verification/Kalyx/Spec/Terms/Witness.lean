@@ -3,12 +3,13 @@ module
 public import Kalyx.Spec.Terms.Order
 
 /-!
-# Terms: negative exponents and witnesses
+# Terms: the bases of negative powers
 
-`N(t)`, the bases of the negative powers of a term, and the witnesses that
-keep them where a simplification would lose them (terms contract, "Negative
+`N(t)`, the bases of the negative powers of a term (terms contract, "Negative
 exponents and witnesses"; architecture, "Negative-exponent invariant",
-"Constants"; TRM-R05, TRM-R06):
+"Constants"; TRM-R05, TRM-R06). The open poles of a term, and the witnesses
+that keep them where a simplification would lose them, are those of
+`OpenPoles.lean`:
 
 * `Term.negBases t` lists `N(t)`: the base `b` of every power `b ^ k` with
   `k < 0` in `t`, nested ones included, also inside the arguments of calls
@@ -19,14 +20,10 @@ exponents and witnesses"; architecture, "Negative-exponent invariant",
   elements.
 * `Term.hasNegativePower t` is `N(t)` not empty: so it is false for `π⁻¹`.
   `BasesKept ts t` says that `N` of each of `ts` is contained in `N(t)`.
-* `maxBases o bs` keeps the maximal elements of a list of bases, those that
-  do not occur with a negative exponent inside another element, sorted in
-  the order of terms and without repetitions: the bases that a witness
-  names.
-* The witnesses: the one `(b⁻¹)⁰` (`Term.oneOf`), the zero witness
-  `0 · ∏ b⁻¹` (`zeroWitness`), the core of the witness monomial of a sum
-  (`witnessCore`), and the power 0 of a term (`powerZero`), which is 1 or
-  the ones of the maximal elements of its `N`.
+* `sortedTerms`, `uncovered` and `Term.reciprocal` serve the open poles and
+  their witnesses: a list of terms in the order of terms and without
+  repetitions, the elements of one list that another one does not hold, and
+  `b⁻¹`.
 -/
 
 @[expose] public section

@@ -3,9 +3,14 @@ module
 public import Kalyx.Spec.Terms.Algebraic
 
 /-!
-# Terms: the canonical form
+# Terms: the parts of the canonical form
 
-The canonical-form predicate (TRM-R02) says which trees are the terms that the
+This module holds what the canonical-form predicate (`Term.Canonical`, in
+`CanonicalForm.lean`) is built from: the nodes of a term, the terms that can be
+a factor or a core, the shape of a call, the validity of the constants, and the
+exponents that a limit admits.
+
+The predicate (TRM-R02) says which trees are the terms that the
 constructors return: every node has the canonical shape of the terms contract
 ("Canonical shape"), with what the constants, calls and conditions add
 (architecture, "Constants", "Call nodes", "Rules of the call constructor",

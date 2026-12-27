@@ -16,21 +16,18 @@ numbered requirements of the terms contract
 (`docs/components/terms/contract.md`), whose table of requirements and
 statements names, for each requirement, the statements that state it.
 
-The first nine are the properties of the canonical forms: sums and products
-do not depend on the order or the grouping of their operands; the
-constructors return canonical terms, which rebuild into themselves; the order
-of terms is total; merging adds coefficients and exponents; the constructors
-keep the bases of negative powers, and the meaning of their inputs; the
-faults of strict evaluation; when a comparison under `maxIntegerBits` may
-report `ResourceLimit`; and calls are atoms. A property holds for every total
-choice of the orders that are parameters (`Orders.Total`), for rules of calls
-that return canonical terms and keep the bases of negative powers
-(`RegistryRules.Closed`), and for every limit `maxExponent`, on operands that
-are canonical under them (`Term.Canonical`); `ConstructorsKeepMeanings` also
-assumes meaning-preserving call rules (`RegistryRules.Keeps`) and a lawful
-interpretation (`Interp.Lawful`). Free-symbol scoping, closed-vs-open `eval`
-behavior, and fixed logical bytes for named constants and calls are stated by
-`FreeSymbolsRespectBindings`, `EvalRespectsFreeScope` and
+The first five are properties of the canonical forms: sums and products do not
+depend on the order or the grouping of their operands; the order of terms is
+total; the faults of strict evaluation; when a comparison under
+`maxIntegerBits` may report `ResourceLimit`; and calls are atoms. The four
+other properties of the canonical forms, those of the results of the
+constructors, are in `Statements/Terms/Constructors.lean`. A property holds for
+every total choice of the orders that are parameters (`Orders.Total`), for
+rules of calls that return canonical terms and keep the bases of negative
+powers (`RegistryRules.Closed`), and for every limit `maxExponent`, on operands
+that are canonical under them (`Term.Canonical`). Free-symbol scoping,
+closed-vs-open `eval` behavior, and fixed logical bytes for named constants and
+calls are stated by `FreeSymbolsRespectBindings`, `EvalRespectsFreeScope` and
 `LogicalBytesOfConstantsAndCalls`.
 
 The others are a positive and a negative example of each requirement. The
