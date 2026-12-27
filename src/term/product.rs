@@ -2,23 +2,23 @@
 //!
 //! A product is collected from a work stack of operands: nested products are
 //! flattened, numbers and the coefficients of nested products are multiplied
-//! exactly into one coefficient, ones $(b^{-1})^0$ are set aside as witnesses,
-//! and every other operand becomes a factor item: a base and its exponent, 1
-//! for an operand that is not a power. A sum $s$ is taken as $s = c \cdot p$,
-//! its content $c$ and its primitive part $p$: $c$ multiplies into the
-//! coefficient and $p$ is the item, so $(2x + 2y) z = 2 (x + y) z$. The items
-//! are sorted by their key, the base and the sign of the exponent, and items
-//! with equal keys merge by adding their exponents, so
-//! $(2x + 2y)(x + y) = 2 (x + y)^2$; items of one base with exponents of
-//! opposite sign have different keys and never merge, so the product keeps
-//! every base of $N$. A named constant, an exact number other than 0, is the
-//! exception: its key has no sign, so its exponents of both signs add and only
-//! their total is checked, a total 0 drops it, and a power of $i$ reduces
-//! modulo 4. A zero coefficient keeps the witness $0 \cdot \prod b^{-1}$ of the
-//! bases it would drop, and a one $(b^{-1})^0$ stays only where the other
-//! factors do not cover its base. A coefficient other than 0 and 1 times a
-//! single factor that is a sum is that sum scaled by the coefficient, so no
-//! product has a sum as its only factor.
+//! exactly into one coefficient, ones (powers with the exponent 0) are set
+//! aside as witnesses, and every other operand becomes a factor item: a base
+//! and its exponent, 1 for an operand that is not a power. A sum $s$ is taken
+//! as $s = c \cdot p$, its content $c$ and its primitive part $p$: $c$
+//! multiplies into the coefficient and $p$ is the item, so
+//! $(2x + 2y) z = 2 (x + y) z$. The items are sorted by their key, the base and
+//! the sign of the exponent, and items with equal keys merge by adding their
+//! exponents, so $(2x + 2y)(x + y) = 2 (x + y)^2$; items of one base with
+//! exponents of opposite sign have different keys and never merge, so the
+//! product keeps every base of $N$. A named constant, an exact number other
+//! than 0, is the exception: its key has no sign, so its exponents of both
+//! signs add and only their total is checked, a total 0 drops it, and a power
+//! of $i$ reduces modulo 4. A zero coefficient keeps the zero witness of the
+//! open poles it would drop, and a one stays only where the other factors do
+//! not cover its open pole. A coefficient other than 0 and 1 times a single
+//! factor that is a sum is that sum scaled by the coefficient, so no product
+//! has a sum as its only factor.
 //!
 //! Operands that are numbers and one sum $s$ are not collected: the product
 //! $a$ of the numbers scales $s$ directly, which gives the term that the
@@ -203,11 +203,11 @@ fn lone_sum(operands: &[Term]) -> Option<Term> {
 /// The product of `coefficient`, the numbers among `operands` and their only
 /// sum `sum` $= s$: the coefficient $a$ of the numbers, the exponent 1 of
 /// the item of the sum checked as an exponent, and then the zero witness of
-/// $\max N(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise $s$ scaled
+/// $\max P(s)$ for $a = 0$, $s$ itself for $a = 1$, and otherwise $s$ scaled
 /// by $a$. [`collection`] gives the same term: it takes $s = c \cdot p$
 /// with its content $c$ and its primitive part $p = s/c$, checks the item
 /// $(p, 1)$, and assembles the coefficient $a c$ with the single factor $p$;
-/// $p$ has the cores of $s$, so $\max N(p) = \max N(s)$, and $p$ scaled by
+/// $p$ has the cores of $s$, so $\max P(p) = \max P(s)$, and $p$ scaled by
 /// $a c$ is $s$ scaled by $a$, coefficient by coefficient. The primitive
 /// part, whose numbers and bytes can exceed those of the result, is never
 /// built or checked, while the products of the numbers are checked: under a
@@ -450,8 +450,8 @@ fn factor_power_parts(
 }
 
 /// The parts of the power `term`$^q$, $q \ge 1$, of a term that is neither
-/// a number nor a product: a one $(b^{-1})^0$ is set aside, since every
-/// power of a one is the one itself; a power $b^j$ gives the item
+/// a number nor a product: a one is set aside, since every power of a one is
+/// the one itself; a power $b^j$ gives the item
 /// $(b, jq)$, whose exponent is checked; a sum $c \cdot p$ gives $c^q$ and
 /// the item $(p, q)$; and any other term $t$ the item $(t, q)$.
 fn atom_power_parts(
@@ -836,29 +836,28 @@ fn entry_factors(entries: &[FactorItem], context: &mut Context) -> Result<Vec<Te
     Ok(factors)
 }
 
-/// A product whose coefficient is 0: $0 \cdot \prod b^{-1}$ over the maximal
-/// bases that occur with a negative exponent in its factors and witnesses,
-/// or the number 0 when there are none.
+/// A product whose coefficient is 0: the zero witness of the maximal open
+/// poles of its factors and witnesses, or the number 0 when there are none.
 fn zero_product(mut factors: Vec<Term>, witnesses: &[Term], context: &mut Context) -> Result<Term> {
     factors.extend_from_slice(witnesses);
-    let top = witness::maximal_bases(&factors, context)?;
+    let top = witness::maximal_poles(&factors, context)?;
     witness::zero_with(&top, context)
 }
 
-/// The factors with the ones $(b^{-1})^0$ that the witnesses need: the
-/// maximal bases of the witnesses that the factors do not cover, in the
-/// order of the factor keys. A base of the witnesses that the factors do not
-/// cover is maximal exactly when it is not an inner base of the witnesses:
-/// $N$ of the factors holds every base inside each of its elements.
+/// The factors with the ones that the witnesses need: those of the maximal
+/// open poles of the witnesses that the factors do not cover, in the order of
+/// the factor keys. An open pole of the witnesses that the factors do not
+/// cover is maximal exactly when it is not an inner pole of the witnesses: the
+/// open poles of the factors hold every pole inside each of them.
 fn with_witnesses(
     factors: Vec<Term>,
     witnesses: &[Term],
     context: &mut Context,
 ) -> Result<Vec<Term>> {
-    let (needed, inner) = witness::negative_bases_with_inner(witnesses, context)?;
-    let covered = witness::negative_bases(&factors, context)?;
-    let rest = witness::difference(&needed, &covered, context)?;
-    let top = witness::difference(&rest, &inner, context)?;
+    let (needed, inner) = witness::open_poles_with_inner(witnesses, context)?;
+    let covered = witness::open_poles(&factors, context)?;
+    let rest = needed.without(&covered, context)?;
+    let top = rest.without(&inner, context)?;
     if top.is_empty() {
         return Ok(factors);
     }

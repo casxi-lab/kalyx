@@ -4545,6 +4545,133 @@ fn zero_product_retains_existence_conditions() {
     assert_fv_parts(&diff_pow_zero, "0", "x != 0", c);
 }
 
+/// The value of `value` and its condition at a point, as text; `None` where it is
+/// undefined.
+fn at_point(value: &FunctionValue, point: [&str; 3], c: &mut Context) -> Option<[String; 2]> {
+    let bindings: Vec<_> = ["x", "y", "z"]
+        .into_iter()
+        .zip(point)
+        .map(|(name, number)| (name.to_owned(), parse_fv(number, Assumptions::new(), c)))
+        .collect();
+    match value.substitute(&bindings, c) {
+        Ok(result) => Some([
+            result.term().display(c).unwrap(),
+            result.condition().display(c).unwrap(),
+        ]),
+        Err(error) => {
+            assert_fault(&error, FaultKind::OutsideDomain);
+            None
+        }
+    }
+}
+
+/// The first coefficient of the series of `value`, or 0 when it has none, with
+/// the condition of the series.
+fn first_coefficient(
+    value: &FunctionValue,
+    variable: &str,
+    center: &str,
+    c: &mut Context,
+) -> FunctionValue {
+    let center = parse(center, c).unwrap();
+    let series = value.series(variable, &center, 2, c).unwrap();
+    let term = match series.coefficients().and_then(<[_]>::first) {
+        Some((_, term)) => term.clone(),
+        None => parse("0", c).unwrap(),
+    };
+    let condition = series.condition().clone();
+    FunctionValue::new(term, condition, series.assumptions().clone(), c).unwrap()
+}
+
+/// A value that [`FunctionValue::new`] makes of a term with a witness of a whole
+/// call keeps the domain of the call: at every point, each operation gives what it
+/// gives for the value parsed from the same text.
+#[test]
+fn a_value_made_with_the_witness_of_a_whole_call_keeps_its_domain() {
+    let limits = Limits::new().with_max_work(10_000_000);
+    let c = &mut default_context();
+    let truth = Term::truth(true, c).unwrap();
+    let empty = Assumptions::new();
+    let call = "piecewise(x < 1, 1, 1/(x - 5))";
+    let mut different = Vec::new();
+    for source in [
+        format!("{call}^0"),
+        format!("0*{call}"),
+        format!("y + 0*{call}"),
+        "0*substitute(1/t, t = x - 5)".to_owned(),
+        "y + substitute(1/t, t = x - 5)^0".to_owned(),
+        format!("1/(x - 7) + 0*{call}"),
+        format!("sin(0*{call}) + x"),
+        format!("0*derivative({call}, x, 1)"),
+        format!("piecewise(y > 2, 0*{call}, 1/z)"),
+        "0*piecewise(y > 4, 1 + log(x - 5) + 0/z, 1 + log(x - 5))".to_owned(),
+    ] {
+        let raw = parse(&source, c).unwrap();
+        assert!(raw.has_negative_power(), "{source}");
+        for scope in ["", "x: real"] {
+            let c = &mut context(limits);
+            let scope = if scope.is_empty() {
+                empty.clone()
+            } else {
+                parse_scope(scope, c).unwrap()
+            };
+            let made = FunctionValue::new(raw.clone(), truth.clone(), scope.clone(), c).unwrap();
+            let parsed = parse_fv(&source, scope, c);
+            let mut pairs = Vec::new();
+            for variable in ["x", "y", "z"] {
+                for order in [1, 2] {
+                    pairs.push((
+                        format!("order {order} in {variable}"),
+                        made.differentiate(variable, order, c).unwrap(),
+                        parsed.differentiate(variable, order, c).unwrap(),
+                    ));
+                }
+            }
+            for (variable, center) in [("x", "4"), ("y", "3"), ("z", "1")] {
+                pairs.push((
+                    format!("series in {variable}"),
+                    first_coefficient(&made, variable, center, c),
+                    first_coefficient(&parsed, variable, center, c),
+                ));
+            }
+            pairs.push((
+                "refine".to_owned(),
+                made.refine(&empty, c).unwrap(),
+                parsed.refine(&empty, c).unwrap(),
+            ));
+            for (name, text) in [("z", "1"), ("y", "2"), ("x", "x + z")] {
+                let bindings = [(name.to_owned(), parse_fv(text, empty.clone(), c))];
+                pairs.push((
+                    format!("{name} = {text}"),
+                    made.substitute(&bindings, c).unwrap(),
+                    parsed.substitute(&bindings, c).unwrap(),
+                ));
+            }
+            for (operation, left, right) in pairs {
+                let c = &mut context(limits);
+                for point in [
+                    ["0", "3", "0"],
+                    ["5", "3", "0"],
+                    ["4", "3", "1"],
+                    ["7", "3", "0"],
+                ] {
+                    let (left, right) = (at_point(&left, point, c), at_point(&right, point, c));
+                    if left != right {
+                        different.push(format!(
+                            "{source}, {operation}, at {point:?}: {left:?}, but {right:?}"
+                        ));
+                    }
+                }
+                let pole = at_point(&left, ["5", "3", "0"], c);
+                if pole.is_some_and(|[_, condition]| condition == "true") {
+                    different.push(format!("{source}, {operation}: defined at x = 5"));
+                }
+            }
+        }
+    }
+    assert!(different.is_empty(), "{}", different.join("\n"));
+}
+
 #[test]
 fn differentiation_rejects_bad_order_scope_variable_and_keeps_fex_r09() {
     let c = &mut default_context();
@@ -6128,10 +6255,18 @@ fn log_and_sqrt_at_zero_and_branch_cuts_stay_unevaluated_not_laurent() {
     }
 
     // Raw negative-exponent witnesses constructed via `FunctionValue::new` must retain their
-    // nonzero base conditions in `SeriesExpansion::condition()`.
+    // nonzero base conditions, and the domain of a call kept as a whole, in
+    // `SeriesExpansion::condition()`.
     let zero_center = parse("0", c).unwrap();
     let truth_true = Term::truth(true, c).unwrap();
-    for (raw_src, expected_cond) in [("0 * x^(-1)", "x != 0"), ("0 * y^(-1)", "y != 0")] {
+    for (raw_src, expected_cond) in [
+        ("0 * x^(-1)", "x != 0"),
+        ("0 * y^(-1)", "y != 0"),
+        (
+            "0 * substitute(t^(-1), t = y)",
+            "defined(substitute(t^(-1), t = y))",
+        ),
+    ] {
         let raw_term = parse(raw_src, c).unwrap();
         let raw_fv = FunctionValue::new(raw_term, truth_true.clone(), empty.clone(), c).unwrap();
         let s = raw_fv.series("x", &zero_center, 3, c).unwrap();
@@ -6769,4 +6904,181 @@ fn substitution_obeys_exact_limits_cancellation_and_2_mib_stack() {
         })
         .expect("spawn 2 MiB stack thread");
     handle.join().expect("deep substitution thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// Scoped calls beside a pole and in a witness
+
+/// The displays of the term and the condition of `value`.
+fn shown(value: &FunctionValue, ctx: &mut Context) -> [String; 2] {
+    [value.term(), value.condition()].map(|term| term.display(ctx).unwrap())
+}
+
+/// `f-subs` of `source` at the point `bindings`.
+fn substituted(
+    source: &str,
+    bindings: &[(&str, &str)],
+    ctx: &mut Context,
+) -> Result<FunctionValue, Error> {
+    let bindings: Vec<_> = bindings
+        .iter()
+        .map(|(name, value)| {
+            let value = parse_fv(value, Assumptions::new(), ctx);
+            (String::from(*name), value)
+        })
+        .collect();
+    parse_fv(source, Assumptions::new(), ctx).substitute(&bindings, ctx)
+}
+
+/// `0/(x - 1)` beside a `piecewise` with the same pole in a branch that is not
+/// selected at 1: a sum without a value there.
+const POLE_BESIDE_A_BRANCH: &str = "x + 0/(x - 1) + piecewise(x > 0, 1, 1/(x - 1))";
+
+// A pole of the whole expression stays in the condition also where a branch or
+// the condition of a `piecewise` beside it holds the same pole or its witness.
+#[test]
+fn a_pole_beside_a_piecewise_with_the_same_pole_stays_in_the_condition() {
+    let c = &mut default_context();
+    let value = parse_fv(POLE_BESIDE_A_BRANCH, Assumptions::new(), c);
+    assert_eq!(
+        shown(&value, c),
+        [
+            "x + piecewise(x > 0, 1, (-1 + x)^(-1))",
+            "and(-1 + x != 0, or(x > 0, not(x > 0)))",
+        ]
+    );
+    for (source, point) in [
+        (POLE_BESIDE_A_BRANCH, "1"),
+        ("0/(x - 1) + piecewise(defined(1/(x - 1)), 1, 2)", "1"),
+        (
+            "piecewise(x > 0, 1/(x - 2), 3)*piecewise(x > 0, 0/(x - 1), 0)",
+            "2",
+        ),
+        ("(1/(x - 1))^0*piecewise(x > 2, 1/(x - 1), 1)", "1"),
+    ] {
+        let error = substituted(source, &[("x", point)], c).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::Fault(FaultKind::OutsideDomain),
+            "{source}"
+        );
+    }
+}
+
+// The `t` of `substitute(1/t, t = x)` is bound, so a cancelled call leaves no
+// condition on a `t` outside, and a value for that `t` changes nothing: at
+// `x = 3` the difference is defined, and what is left has the value 3.
+#[test]
+fn a_cancelled_substitute_leaves_its_bound_name_inside() {
+    let c = &mut default_context();
+    let value = parse_fv("0*substitute(1/t, t = x) + x", Assumptions::new(), c);
+    assert_eq!(
+        shown(&value, c),
+        ["x", "defined(substitute(t^(-1), t = x))"]
+    );
+    let difference = "piecewise(defined(substitute(1/t, t = x) - substitute(1/t, t = x)), 3, 4)";
+    for (bindings, value) in [(&[][..], "x"), (&[("x", "3"), ("t", "0")], "3")] {
+        let found = if bindings.is_empty() {
+            parse_fv(difference, Assumptions::new(), c)
+        } else {
+            substituted(difference, bindings, c).unwrap()
+        };
+        let defined = format!("defined(0*substitute(t^(-1), t = {value}))");
+        assert_eq!(
+            shown(&found, c),
+            [
+                format!("piecewise({defined}, 3, 4)"),
+                format!("or({defined}, not({defined}))"),
+            ]
+        );
+    }
+}
+
+// At 0 the `piecewise` selects 1, so 0 times it is defined and the result has
+// the value 3: the pole of the other branch does not count.
+#[test]
+fn a_cancelled_piecewise_is_defined_where_the_selected_branch_is() {
+    let c = &mut default_context();
+    let source = "piecewise(defined(0*piecewise(x == 0, 1, 1/x)), 3, 4)";
+    let found = substituted(source, &[("x", "0")], c).unwrap();
+    assert_eq!(
+        shown(&found, c),
+        [
+            "piecewise(defined(0), 3, 4)",
+            "or(defined(0), not(defined(0)))",
+        ]
+    );
+}
+
+// The lines of more requests of these kinds: the condition of every operation on
+// function values keeps the pole beside the `piecewise`, a `piecewise` that is
+// cancelled in any of the three ways is defined at 0, and `simplify` keeps the
+// factor of a pole that a branch holds too.
+#[test]
+fn operations_on_function_values_keep_the_poles_beside_a_piecewise() {
+    let sum = "x + piecewise(x > 0, 1, (-1 + x)^(-1))";
+    let kept = "and(-1 + x != 0, or(x > 0, not(x > 0)))";
+    let request = |operation: &str, input: &str| Request::new(operation, "x", input);
+    let at_zero = |input: &str| request("f-subs", input).with_operand("binding", "x = 0");
+    let rows = [
+        (
+            request("f-refine", POLE_BESIDE_A_BRANCH),
+            format!("function-value\t{sum}\t{kept}\t-"),
+        ),
+        (
+            request("f-diff", POLE_BESIDE_A_BRANCH),
+            format!(
+                "function-value\tderivative({sum}, x, 1)\tand(-1 + x != 0, \
+                 defined(derivative({sum}, x, 1)), or(x > 0, not(x > 0)))\t-"
+            ),
+        ),
+        (
+            request("f-ask", POLE_BESIDE_A_BRANCH)
+                .with_operand("property", "real")
+                .with_operand("scope", "x: positive"),
+            format!("query\tunknown; evidence: unknown\t{kept}\tx: positive"),
+        ),
+        (
+            request("f-series", POLE_BESIDE_A_BRANCH)
+                .with_operand("center", "1")
+                .with_operand("order", "3"),
+            format!("series\tseries(x, center: 1, order: 3; unevaluated)\t{kept}\t-"),
+        ),
+        (
+            at_zero("0*piecewise(x == 0, 1, 1/x)"),
+            String::from("function-value\t0\ttrue\t-"),
+        ),
+        (
+            at_zero("piecewise(defined(piecewise(x == 0, 1, 1/x)^0), 3, 4)"),
+            String::from(
+                "function-value\tpiecewise(defined(1), 3, 4)\t\
+                 or(defined(1), not(defined(1)))\t-",
+            ),
+        ),
+        (
+            at_zero(
+                "piecewise(defined(piecewise(x == 0, 1, 1/x) - piecewise(x == 0, 1, 1/x)), 3, 4)",
+            ),
+            String::from(
+                "function-value\tpiecewise(defined(0), 3, 4)\t\
+                 or(defined(0), not(defined(0)))\t-",
+            ),
+        ),
+    ];
+    for (request, expected) in rows {
+        let line = request_line(&request);
+        assert_eq!(line, format!("answer\t0\t0\t0\t{expected}\n"));
+    }
+    let request = request("simplify", "(1/(x - 1))^0*piecewise(x > 2, 1/(x - 1), 1)");
+    assert_eq!(
+        request_line(&request),
+        "value\t0\t0\t0\tpiecewise(x > 2, (-1 + x)^(-1), 1)*((-1 + x)^(-1))^0\n"
+    );
+}
+
+/// The line of `request` under the default limits.
+fn request_line(request: &Request) -> String {
+    let c = &mut default_context();
+    let outcome = execute(request, c);
+    String::from_utf8(serialize(&outcome, c).unwrap()).unwrap()
 }

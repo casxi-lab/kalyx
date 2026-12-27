@@ -1540,6 +1540,88 @@ mod evaluation {
                 &LimitId::Field(LimitField::Work)
             );
         }
+
+        // A cancelled part counts where it has no value itself. The pole beside a
+        // `piecewise` is one also where a branch that is not selected holds it, and
+        // the pole of such a branch is none of the whole. The bound `t` of a
+        // `substitute` is not the `t` that a binding gives a value. A `piecewise` has
+        // no value where its condition has no truth value, as `x > 0` at `x = i`.
+        // `Undecided` stands where `approx` has no rule for a `substitute` or a
+        // `derivative`: the values would be 1, 3, 4, 4 and 4, in the order of the rows.
+        #[test]
+        fn a_cancelled_call_has_the_domain_of_the_written_expression() {
+            const SUM: &str = "x + 0/(x - 1) + piecewise(x > 0, 1, 1/(x - 1))";
+            const DIFFERENCE: &str = "substitute(1/t, t = x) - substitute(1/t, t = x)";
+            const JUMP: &str = "piecewise(x == 0, 1, 1/x)";
+            let is_defined = |part: &str| format!("piecewise(defined({part}), 3, 4)");
+            for (input, bindings, expected) in [
+                (
+                    String::from(SUM),
+                    &["x = 1"][..],
+                    "error\t0\t0\t0\tOutsideDomain\t",
+                ),
+                (
+                    is_defined(SUM),
+                    &["x = 1"],
+                    "answer\t0\t0\t0\treal-ball\t[4, 4];",
+                ),
+                (
+                    is_defined(&format!("0*{JUMP}")),
+                    &["x = 0"],
+                    "answer\t0\t0\t0\treal-ball\t[3, 3];",
+                ),
+                (
+                    String::from("0*substitute(1/t, t = x) + 1"),
+                    &["x = 3"],
+                    "state\t0\t0\t0\tUndecided\n",
+                ),
+                (
+                    is_defined(DIFFERENCE),
+                    &["x = 3", "t = 0"],
+                    "state\t0\t0\t0\tUndecided\n",
+                ),
+                (
+                    is_defined("0*substitute(1/t, t = x)"),
+                    &["x = 0", "t = 1"],
+                    "state\t0\t0\t0\tUndecided\n",
+                ),
+                (
+                    is_defined(&format!("0*derivative({JUMP}, x, 1)")),
+                    &["x = 0"],
+                    "state\t0\t0\t0\tUndecided\n",
+                ),
+                (
+                    is_defined("0*derivative(piecewise(x > 0, 1/y, 2), y, 1)"),
+                    &["x = i", "y = 1"],
+                    "state\t0\t0\t0\tUndecided\n",
+                ),
+                (
+                    is_defined("0*piecewise(x > 0, 1/y, 2)"),
+                    &["x = i", "y = 1"],
+                    "answer\t0\t0\t0\treal-ball\t[4, 4];",
+                ),
+                (
+                    is_defined("0*piecewise(y > 0, 5, 1/piecewise(x > 0, 1, 2))"),
+                    &["x = i", "y = 1"],
+                    "answer\t0\t0\t0\treal-ball\t[3, 3];",
+                ),
+                (
+                    is_defined("0*piecewise(defined(1/x), 5, 6)"),
+                    &["x = 0"],
+                    "answer\t0\t0\t0\treal-ball\t[3, 3];",
+                ),
+                (
+                    is_defined("0*piecewise(defined(1/piecewise(x > 0, 1, 2)), 5, 6)"),
+                    &["x = i"],
+                    "answer\t0\t0\t0\treal-ball\t[3, 3];",
+                ),
+            ] {
+                let c = &mut eval_ctx();
+                let outcome = execute(&approx_req("24", "-", &input, bindings), c);
+                let line = String::from_utf8(serialize(&outcome, c).unwrap()).unwrap();
+                assert!(line.starts_with(expected), "{input}: {line}");
+            }
+        }
     }
 
     mod properties {

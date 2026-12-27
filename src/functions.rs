@@ -122,11 +122,20 @@ pub struct FunctionValue {
     term: Term,
     condition: Term,
     assumptions: Assumptions,
+    /// Whether [`remove_negative_exponents`] has moved the witnesses of the term
+    /// into the condition.
+    separated: bool,
 }
 
 impl FunctionValue {
     /// Constructs a validated function value from `term`, `condition`, and
     /// `assumptions`.
+    ///
+    /// The condition is taken as it is given: whether it covers the domain of
+    /// `term` is up to the caller, and a part of the domain that it leaves out can
+    /// be lost when an operation drops the part of `term` that needs it.
+    /// [`FunctionValue::parse`] and [`FunctionValue::from_term`] compute the
+    /// domain.
     ///
     /// Checks the syntax classes of `term` and `condition`, charges one work
     /// unit, rejects a literal `false` condition with `Fault(OutsideDomain)`,
@@ -177,7 +186,40 @@ impl FunctionValue {
             term,
             condition,
             assumptions,
+            separated: false,
         })
+    }
+
+    /// Whether the term or the condition holds a scoped call. A witness can lie
+    /// inside the call then.
+    fn holds_scoped_call(&self) -> bool {
+        self.term.holds_scoped_call() || self.condition.holds_scoped_call()
+    }
+
+    /// [`FunctionValue::new`] for a term that [`remove_negative_exponents`]
+    /// returned and a condition that holds its witnesses.
+    fn separated(
+        term: Term,
+        condition: Term,
+        assumptions: Assumptions,
+        context: &mut Context,
+    ) -> Result<Self> {
+        let mut value = Self::new(term, condition, assumptions, context)?;
+        value.separated = true;
+        Ok(value)
+    }
+
+    /// The value with `assumptions` in place of its own, checked and charged as
+    /// [`FunctionValue::new`] does.
+    pub(crate) fn with_assumptions(
+        &self,
+        assumptions: Assumptions,
+        context: &mut Context,
+    ) -> Result<Self> {
+        let (term, condition) = (self.term.clone(), self.condition.clone());
+        let mut value = Self::new(term, condition, assumptions, context)?;
+        value.separated = self.separated;
+        Ok(value)
     }
 
     /// Parses `source` in the input expression grammar, accumulates domain
@@ -523,12 +565,22 @@ impl StorageCost for FunctionValue {
 /// Removes cancelled negative-exponent witnesses from strict positions of
 /// `term`, returning `(rewritten_term, condition)` where `condition` records
 /// $b \ne 0$ for every non-constant strict negative base $b$ cancelled out of
-/// `term` (and branch-scoped conditions for `piecewise`).
+/// `term` (and branch-scoped conditions for `piecewise`), and the whole domain
+/// of every call that a removed witness kept as a whole.
 ///
 /// Uncancelled negative powers remain as written without emitting a redundant
 /// condition: `1/x` returns `(x^(-1), true)`, whereas `x/x` returns
 /// `(1, x != 0)` and `0 * x^(-1)` returns `(0, x != 0)`. Formal `derivative`
-/// and `substitute` calls are treated as opaque atoms.
+/// and `substitute` calls are treated as opaque atoms, so
+/// `0 * substitute(1/t, t = x)` returns
+/// `(0, defined(substitute(t^(-1), t = x)))`.
+///
+/// The rewriting can make further parts cancel, as in `sin(0/x)*log(y)`, which
+/// becomes 0. The condition holds the whole domain of such a part only when
+/// `term` holds a `piecewise` with a negative power or a `substitute` with one in
+/// its first operand; otherwise it holds the strict negative bases of the part,
+/// and not that `log(y)` needs `y != 0`. The condition of a [`FunctionValue`]
+/// that is parsed or built from a term holds these domains in either case.
 ///
 /// # Errors
 ///

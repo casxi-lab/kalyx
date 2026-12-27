@@ -652,7 +652,11 @@ $0 \cdot x^{-1}$, $(x^{-1})^0$ and the witness monomial of
 $x^{-1} - x^{-1} + x$, and a base whose polynomial is a constant, such as
 $((x + 1)^2 - x^2 - 2x)^{-1}$. A base that holds another symbol, with the
 variable or without it as in $y^{-1}$, fails with `UnknownSymbol` first, at
-that symbol.
+that symbol. A `piecewise`, `substitute` or `derivative` that a
+[witness](../terms/contract.md#negative-exponents-and-witnesses) keeps whole
+fails with `NotPolynomial` as every call does, before its arguments, so
+`3 + 0*substitute(1/t, t = 2)` fails with `NotPolynomial` in $x$ although it
+holds $t$.
 
 **Order of failures.** The expansion reports the first failure in this
 order, and only that one: the depth of the term; then the steps of the walk

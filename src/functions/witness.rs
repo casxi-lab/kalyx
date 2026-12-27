@@ -10,19 +10,64 @@ use crate::number::Rational;
 use crate::term::{CallClass, CondShape, Relation, Term, TermKind};
 use crate::{Context, Error, FaultKind, LimitField, Result};
 
+use super::FunctionValue;
 use super::domain;
+use super::refine;
 
 /// One rewriting region (the root term or one branch of a `piecewise`).
 struct Region {
+    /// Whether a dropped factor is recorded as a whole: the input of the
+    /// rewriting holds a scoped call, inside which the bases of negative powers
+    /// do not tell where a term is undefined.
+    whole: bool,
+    /// Bases of negative powers that the rewriting dropped.
     candidates: Vec<Term>,
+    /// Terms that the rewriting dropped as a whole.
+    dropped: Vec<Term>,
+    /// Conditions that the rewriting found on its way.
     extra_conds: Vec<Term>,
 }
 
 impl Region {
-    fn new() -> Self {
+    fn new(whole: bool) -> Self {
         Self {
+            whole,
             candidates: Vec::new(),
+            dropped: Vec::new(),
             extra_conds: Vec::new(),
+        }
+    }
+
+    /// Records what is lost with the dropped `factors`: their strict negative
+    /// bases or, in a region that records whole factors, the strict bases of
+    /// each negative power, whose nonzero condition also tells where the base is
+    /// undefined, and every other factor as a whole.
+    fn drop_factors(&mut self, factors: &[Term], context: &mut Context) -> Result<()> {
+        if !self.whole {
+            self.candidates
+                .extend(strict_negative_bases(factors, context)?);
+            return Ok(());
+        }
+        let mut powers = Vec::with_capacity(factors.len());
+        for factor in factors {
+            if factor.as_power().is_some_and(|(_, exponent)| exponent < 0) {
+                powers.push(factor.clone());
+            } else {
+                context.charge(1)?;
+                self.dropped.push(factor.clone());
+            }
+        }
+        self.candidates
+            .extend(strict_negative_bases(&powers, context)?);
+        Ok(())
+    }
+
+    /// Records what is lost with the core of a dropped zero monomial: its
+    /// factors, or the core itself when it is not a product.
+    fn drop_core(&mut self, core: &Term, context: &mut Context) -> Result<()> {
+        match core.as_product() {
+            Some((_, factors)) if self.whole => self.drop_factors(factors, context),
+            _ => self.drop_factors(std::slice::from_ref(core), context),
         }
     }
 }
@@ -151,10 +196,43 @@ fn push_strict_condition_operands(
     Ok(())
 }
 
+/// The term and the condition of `value`, with the witnesses of the term in the
+/// condition.
+///
+/// The function values that the library makes hold no witness in the term; one
+/// that `FunctionValue::new` makes can, and its condition can leave out what else
+/// the term needs.
+pub(super) fn separate_witnesses(
+    value: &FunctionValue,
+    context: &mut Context,
+) -> Result<(Term, Term)> {
+    if !value.term().has_negative_power() {
+        return Ok((value.term().clone(), value.condition().clone()));
+    }
+    let (term, witnesses) = remove_witnesses(value.term(), value.holds_scoped_call(), context)?;
+    let condition = if domain::is_truth(&witnesses) == Some(true) {
+        value.condition().clone()
+    } else {
+        domain::conjoin(&[value.condition().clone(), witnesses], context)?
+    };
+    Ok((term, condition))
+}
+
 /// Removes cancelled negative-exponent witnesses from strict positions of
 /// `term`, returning `(rewritten_term, witness_condition)`.
 pub(super) fn remove_negative_exponents(
     term: &Term,
+    context: &mut Context,
+) -> Result<(Term, Term)> {
+    remove_witnesses(term, term.holds_scoped_call(), context)
+}
+
+/// [`remove_negative_exponents`] for a `term` that is a part of a value.
+/// `whole` is whether that value holds a scoped call: the witness that the
+/// removal drops can lie inside the call.
+pub(super) fn remove_witnesses(
+    term: &Term,
+    whole: bool,
     context: &mut Context,
 ) -> Result<(Term, Term)> {
     if term.is_condition() {
@@ -164,7 +242,7 @@ pub(super) fn remove_negative_exponents(
             "cannot remove negative exponents from a condition",
         ));
     }
-    let mut regions = vec![Region::new()];
+    let mut regions = vec![Region::new(whole)];
     let mut steps = vec![RewriteStep::Visit(term.clone())];
     let mut values: Vec<Term> = Vec::new();
     let mut branch_results: Vec<(Term, Term)> = Vec::new();
@@ -176,7 +254,7 @@ pub(super) fn remove_negative_exponents(
                 visit_term(node, &mut steps, &mut values, context)?;
             }
             RewriteStep::BeginRegion => {
-                regions.push(Region::new());
+                regions.push(Region::new(whole));
             }
             RewriteStep::EndRegion => {
                 let Some(region) = regions.pop() else {
@@ -468,8 +546,7 @@ fn finish_power(
     context: &mut Context,
 ) -> Result<Term> {
     if exponent == 0 {
-        let bases = strict_negative_bases(std::slice::from_ref(&base_star), context)?;
-        region.candidates.extend(bases);
+        region.drop_factors(std::slice::from_ref(&base_star), context)?;
         return Term::number(Rational::from(1_i64), context);
     }
     if exponent < 0
@@ -497,8 +574,7 @@ fn finish_product(
     context: &mut Context,
 ) -> Result<Term> {
     if coeff.is_zero() {
-        let bases = strict_negative_bases(&factors, context)?;
-        region.candidates.extend(bases);
+        region.drop_factors(&factors, context)?;
         return Term::number(Rational::from(0_i64), context);
     }
 
@@ -521,8 +597,7 @@ fn finish_product(
             collect_product_items(cur_coeff, &cur_factors, region, context)?;
 
         if round_coeff.is_zero() {
-            let bases = strict_negative_bases(&cur_factors, context)?;
-            region.candidates.extend(bases);
+            region.drop_factors(&cur_factors, context)?;
             return Term::number(Rational::from(0_i64), context);
         }
 
@@ -536,8 +611,7 @@ fn finish_product(
 
         if let Some((rc, rfs)) = rebuilt.as_product() {
             if rc.is_zero() {
-                let bases = strict_negative_bases(rfs, context)?;
-                region.candidates.extend(bases);
+                region.drop_factors(rfs, context)?;
                 return Term::number(Rational::from(0_i64), context);
             }
             if needs_another_product_round(rfs, context)? {
@@ -551,8 +625,7 @@ fn finish_product(
         if let Some((base, exp)) = rebuilt.as_power()
             && exp == 0
         {
-            let bases = strict_negative_bases(std::slice::from_ref(base), context)?;
-            region.candidates.extend(bases);
+            region.drop_factors(std::slice::from_ref(base), context)?;
             return Term::number(Rational::from(1_i64), context);
         }
         return Ok(rebuilt);
@@ -600,8 +673,7 @@ fn collect_product_items(
                     return Err(domain::internal("power term without parts"));
                 };
                 if exp == 0 {
-                    let bases = strict_negative_bases(std::slice::from_ref(base), context)?;
-                    region.candidates.extend(bases);
+                    region.drop_factors(std::slice::from_ref(base), context)?;
                 } else if base.kind() == TermKind::Sum {
                     let (content, prim) = extract_sum_content(base, context)?;
                     if content != Rational::from(1_i64) {
@@ -777,8 +849,7 @@ fn finish_sum(
     for (coeff, core) in coeffs.iter().zip(cores) {
         context.charge(1)?;
         if coeff.is_zero() {
-            let bases = strict_negative_bases(&[core], context)?;
-            region.candidates.extend(bases);
+            region.drop_core(&core, context)?;
         } else if *coeff == Rational::from(1_i64) {
             summands.push(core);
         } else {
@@ -788,7 +859,59 @@ fn finish_sum(
         }
     }
     let combined = Term::sum(&summands, context)?;
+    let monomials: usize = summands.iter().map(monomial_count).sum();
+    if region.whole && monomial_count(&combined) < monomials {
+        drop_cancelled_cores(&summands, &combined, region, context)?;
+    }
     strip_sum_zero_witness(combined, region, context)
+}
+
+/// The number of monomials of `term` as a summand; a number is none.
+fn monomial_count(term: &Term) -> usize {
+    match term.as_sum() {
+        Some((_, _, cores)) => cores.len(),
+        None => usize::from(term.kind() != TermKind::Number),
+    }
+}
+
+/// Records the cores of `summands` that `combined`, their sum, no longer holds.
+/// The rewriting can make two cores equal, as in `log(y + 0/x) - log(y)`; they
+/// cancel then, and the witness that the sum keeps names only the poles inside
+/// them.
+fn drop_cancelled_cores(
+    summands: &[Term],
+    combined: &Term,
+    region: &mut Region,
+    context: &mut Context,
+) -> Result<()> {
+    let mut before = Vec::new();
+    for summand in summands {
+        push_monomial_cores(summand, &mut before, context)?;
+    }
+    let mut after = Vec::new();
+    push_monomial_cores(combined, &mut after, context)?;
+    let before = sort_and_dedup_terms(&before, context)?;
+    let after = sort_and_dedup_terms(&after, context)?;
+    for core in subtract_sorted_terms(&before, &after, context)? {
+        region.drop_core(&core, context)?;
+    }
+    Ok(())
+}
+
+/// Adds the cores of the monomials of `term` as a summand to `cores`.
+fn push_monomial_cores(term: &Term, cores: &mut Vec<Term>, context: &mut Context) -> Result<()> {
+    if let Some((_, _, own)) = term.as_sum() {
+        for core in own {
+            context.charge(1)?;
+            cores.push(core.clone());
+        }
+    } else if let Some((_, factors)) = term.as_product() {
+        cores.push(Term::product(factors, context)?);
+    } else if term.kind() != TermKind::Number {
+        context.charge(1)?;
+        cores.push(term.clone());
+    }
+    Ok(())
 }
 
 /// Strips any zero product or zero monomial witness from `sum_term`.
@@ -800,8 +923,7 @@ fn strip_sum_zero_witness(
     if let Some((coeff, factors)) = sum_term.as_product()
         && coeff.is_zero()
     {
-        let bases = strict_negative_bases(factors, context)?;
-        region.candidates.extend(bases);
+        region.drop_factors(factors, context)?;
         return Term::number(Rational::from(0_i64), context);
     }
     if let Some((constant, coeffs, cores)) = sum_term.as_sum() {
@@ -821,8 +943,7 @@ fn strip_sum_zero_witness(
             for (coeff, core) in coeffs.iter().zip(cores) {
                 context.charge(1)?;
                 if coeff.is_zero() {
-                    let bases = strict_negative_bases(std::slice::from_ref(core), context)?;
-                    region.candidates.extend(bases);
+                    region.drop_core(core, context)?;
                 } else if *coeff == Rational::from(1_i64) {
                     clean.push(core.clone());
                 } else {
@@ -868,13 +989,15 @@ fn finish_piecewise(
 }
 
 /// Finishes `region` for `region_term`: emits `b != 0` for each cancelled base
-/// in `candidates \ strict_negative_bases(region_term)` and conjoins with
-/// `region.extra_conds`.
+/// in `candidates \ strict_negative_bases(region_term)` and the domain of each
+/// term dropped as a whole, and conjoins them with `region.extra_conds`.
 fn finish_region(region: Region, region_term: Term, context: &mut Context) -> Result<(Term, Term)> {
     let remaining = strict_negative_bases(std::slice::from_ref(&region_term), context)?;
     let unique_candidates = sort_and_dedup_terms(&region.candidates, context)?;
     let cancelled = subtract_sorted_terms(&unique_candidates, &remaining, context)?;
     let mut conds = domain::nonzero_conditions(&cancelled, context)?;
+    let dropped = sort_and_dedup_terms(&region.dropped, context)?;
+    conds.extend(refine::erased_term_domain(&dropped, context)?);
     conds.extend(region.extra_conds);
     let cond = domain::conjoin(&conds, context)?;
     Ok((region_term, cond))

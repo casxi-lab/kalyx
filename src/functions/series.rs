@@ -1859,17 +1859,7 @@ pub(super) fn series(
     context.check_width_at(LimitField::Exponent, MAX_SERIES_POWER, Some(order), None)?;
 
     let scope = value.assumptions();
-    let (expanded_term, base_cond) = if value.term().has_negative_power() {
-        let (clean, witness_cond) = witness::remove_negative_exponents(value.term(), context)?;
-        let merged = if domain::is_truth(&witness_cond) == Some(true) {
-            value.condition().clone()
-        } else {
-            domain::conjoin(&[value.condition().clone(), witness_cond], context)?
-        };
-        (clean, merged)
-    } else {
-        (value.term().clone(), value.condition().clone())
-    };
+    let (expanded_term, base_cond) = witness::separate_witnesses(value, context)?;
     let simplified_cond = refine::simplify_condition_only(&base_cond, scope, context)?;
     if domain::is_truth(&simplified_cond) == Some(false) {
         return Err(Error::new(

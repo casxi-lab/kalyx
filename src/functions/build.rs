@@ -218,7 +218,7 @@ pub(crate) fn build_from_syntax(
         whole,
     )?;
     spanned(
-        FunctionValue::new(clean_term, final_cond, assumptions, context),
+        FunctionValue::separated(clean_term, final_cond, assumptions, context),
         whole,
     )
 }
@@ -1360,7 +1360,7 @@ pub(super) fn build_from_term(
     let root = term_value(term, false, false, context)?;
     let (clean_term, witness_cond) = witness::remove_negative_exponents(&root.term, context)?;
     let final_cond = domain::conjoin(&[root.condition, witness_cond], context)?;
-    FunctionValue::new(clean_term, final_cond, assumptions, context)
+    FunctionValue::separated(clean_term, final_cond, assumptions, context)
 }
 
 /// The value of `term` with its negative powers, `opaque` as its node is, and
