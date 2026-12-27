@@ -294,6 +294,8 @@ constructors, and the term core's own test for a scoped call:
   the registered domains of [FEX-R02](#fex-r02), since it can lie inside the call:
   `0*piecewise(z > 0, 1/y, sin(0/x)*log(y))` returns 0 with the condition
   `and(or(z > 0, and(x != 0, y != 0, not(z > 0))), or(not(z > 0), and(y != 0, z > 0)))`.
+  A factor with a negative power records its strict negative bases only: `b != 0`
+  has no truth value where `b` has no value.
   Where `FunctionValue::refine`, `differentiate` and `series` remove the witnesses
   of the value that they are given, they go by whether its term or its condition
   holds a scoped call. So does `refine` where it removes witnesses from the
@@ -314,9 +316,10 @@ constructors, and the term core's own test for a scoped call:
   its own region; equal rewritten branches collapse to `a*` with branch guard
   and strict condition negative-base guards, and distinct branches emit the
   branch guard only when at least one branch emitted a non-`true` condition.
-- The output term holds no witness, so a second pass over it removes none. The
-  second pass can still merge powers of one base with exponents of opposite
-  signs that the first pass left side by side, and then records the base:
+- The output term holds no witness in a strict position, so a second pass over it
+  removes none. The second pass can still merge powers of one base with exponents
+  of opposite signs that the first pass left side by side, and then records the
+  base:
   `((0/z + x/y)^2)^(-1)*(0/z + x/y)` returns
   `(x^(-1)*y^(-1)*(y^(-1))^(-2), z != 0)`, and the pass over this term returns
   `(x^(-1)*y, y != 0)`. The value and the points where it is defined stay the
@@ -384,7 +387,12 @@ witnesses of its term and of the operands in its condition into the condition. T
 scope $S$ can select a branch of a call that a witness holds, and the domain of
 that branch would be lost with the witness: `0*piecewise(x == 0, log(y), 1/y)`
 with the condition `true` refines under `{x: zero}` to 0 with the condition
-`y != 0`.
+`y != 0`. Two kinds of witnesses are not moved first: one whose call has a
+condition that needs no scope, in an operand of the condition of the value, such
+as `is_real(0*piecewise(2 > 1, log(x), 1/x))`, and one inside an `and` or `or` in
+the condition of a `piecewise` of the term. The domain of the branch that is
+selected there, here `x != 0`, is lost unless the condition of the value states
+it, which [FEX-R01](#fex-r01) asks of the caller.
 
 `FunctionValue::refine` is the sole execution site of scoped and
 domain-preserving local normalization rules: `Term::call`,
@@ -679,12 +687,15 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
   every $x \ne 0$, although it is true with $x$ replaced by the center 0.
 - **What the condition leaves out.** The condition does not say that the base
   of a negative power that stays in the input is not 0. The coefficients show
-  such a power, unless `order` cuts its term off or the result is unevaluated:
-  the series of `x^2/y` at `center=0` with `order=1` has no coefficients and the
-  condition `true`, and the one of `abs(x)/y` is unevaluated and has the
-  condition `true` as well. The domains of function calls and the witnesses of
-  cancelled poles are in the condition also in a term that is cut off: for
-  `x^2*log(y)` it is `y != 0`.
+  such a power, except in three cases. `order` cuts its term off: the series of
+  `x^2/y` at `center=0` with `order=1` has no coefficients and the condition
+  `true`. The other factor of its product has no coefficient, because it is 0
+  or because its coefficients cancel: with every `order` above 1, the series of
+  `(x*(x + 1) - x^2 - x)/y + x` and of `(sin(x)^2 + cos(x)^2 - 1)/y + x` at
+  `center=0` are `x` with the condition `true`. The result is unevaluated: the
+  one of `abs(x)/y` has the condition `true` as well. The domains of function
+  calls and the witnesses of cancelled poles are in the condition also in a
+  term that is cut off: for `x^2*log(y)` it is `y != 0`.
 - **Zero native recursion and exact order propagation.** Expression traversal
   runs over an explicit heap stack with zero native recursion. Truncated
   Laurent jets track proved remainder order exactly: sum takes

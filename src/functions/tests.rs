@@ -398,9 +398,9 @@ fn a_removed_witness_leaves_the_domain_of_the_common_value_of_two_branches() {
     }
 }
 
-// Inside a call that a removed witness kept, the rewriting drops other parts of
-// the call. Each counts with its whole domain, wherever it lies in the call,
-// whether the witness is removed from the whole term or, as `refine` does, from
+// Inside a call that a removed witness kept, or beside a call that stays, the
+// rewriting drops other parts. Each counts with its whole domain, wherever it
+// lies, whether the witness is removed from the whole term or, as `refine` does, from
 // one operand of a condition at a time.
 #[test]
 fn a_part_dropped_inside_a_kept_call_leaves_its_whole_domain() {
