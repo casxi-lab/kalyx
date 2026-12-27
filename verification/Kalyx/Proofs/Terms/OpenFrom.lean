@@ -8,12 +8,18 @@ public import Kalyx.Proofs.Terms.Definedness
 
 A sum, a product and a power are built from their operands by taking terms
 apart into bases, factors, cores, radicands and open poles, and by putting
-numbers, powers, products and sums together. So the result has every property
-that these steps keep (`Kept`) and that the operands have: it comes from the
-operands (`OpenFrom`). Two such properties: every node of the result is built
-or a node of an operand (`NodesFrom`), and at an assignment where every
-`piecewise` without a negative power that the operands read is defined, every
-one that the result reads is defined (`PlainDefinedAt`).
+numbers, powers, products and sums together. `Kept Q` says that these steps
+keep the property `Q`, and `OpenFrom ts u` that the term `u` has every such
+property that the terms `ts` have. That the result of a constructor comes from
+its operands in this sense is not proved here; it is left to the proofs about
+the constructors.
+
+Two consequences of `OpenFrom ts u`: every node of `u` is built or a node of
+one of `ts` (`NodesFrom`); and where the terms `ts` are values with their
+conditions in their places (`Valued`), as canonical values are, and every
+`piecewise` without a negative power that they read is defined, every one that
+`u` reads is defined (`PlainDefinedAt`). The property that the steps keep there
+is `Valued` and `PlainDefinedAt` together, not `PlainDefinedAt` alone.
 -/
 
 namespace Kalyx.Proofs.Terms
