@@ -723,7 +723,7 @@ src/context/storage.rs
 The target `context-budget-core` of `verification/targets.json` is about the
 accounting core as Charon and Aeneas translate it. It is formal: the proof gate
 extracts its functions, audits the theorems of its 19 statements and checks
-that each of its source mutants is rejected. The statements are in
+that each of its registered mutants is rejected. The statements are in
 `verification/Kalyx/Statements/ContextBudgetCore/` and their proofs in
 `verification/Kalyx/Proofs/ContextBudgetCore/`. The statements compare the code
 with the specification
@@ -783,7 +783,9 @@ judge the edit. As a start point the function stays. The extracted
 code also calls `Observer::now`, `Error::cancelled` and `LimitExceeded::id` in
 one place only, and the statements name them. They are not start points, since
 none of the edits that `cargo xtask formal mutants` generates from the present
-code removes one of these calls.
+code removes one of these calls: in the
+[recorded run](#generated-source-mutants-of-the-accounting-core) the statements
+compiled with every edit.
 
 **What it assumes.** The extraction leaves four functions without a body: one
 reading of the clock, one reading of the probe, the copy of a text into a
@@ -861,6 +863,52 @@ and nothing about what it returns.
   [open obligations](#open-obligations). Nor does a statement speak of the
   running time of a call, such as the constant time of `check_storage`,
   `reserve` and `retained` whatever the number of open frames.
+
+### Generated source mutants of the accounting core
+
+Besides the 29 mutants that the target registers, `cargo xtask formal mutants`
+makes small edits of its own, such as another operator, another literal or
+`false` for a condition, in the functions that the target lists in `proves`
+([source mutants](../../formal-verification.md#source-mutants)). An edit counts
+as rejected when an error of its build falls inside a theorem that the
+obligations of the target list in `verification/targets.json`. The list
+`verification/mutants/context-budget-core.json` records the hosted run
+`52093740730` on commit `8fc33980e73cf03ef0a396830f1303aab35a40dc`: 74 edits,
+all rejected. None survived, none failed to compile and none was left
+untranslated. What the list does not show by itself:
+
+- **Places left out.** There are none: `not_unique` is 0. The tool needs a text
+  that occurs only once in the file, and where a line occurs twice, it takes the
+  lines around it as well. The comparisons `value > allowed` in
+  `check_parameter` and `total > allowed` in `fit` are such lines. Both are
+  edited, each to `true`, to `false` and to `>=`.
+- **Functions without an edit.** The edits are in 19 of the 43 functions in
+  `proves`. The bodies of the other 24 hold nothing that the tool edits.
+  Registered mutants edit 5 of them: `charge_output`, `check_bound_at`,
+  `check_storage_at` and `admit` of `Context`, and `Error::resource_limit`. No
+  mutant of either kind edits the other 19: `Reserved::cost`; `limits`,
+  `work_used`, `output_used`, `charge`, `charge_at`, `deadline_reached`, `check`
+  and `check_storage` of `Context`; `retained_exceeded` and `field_exceeded`;
+  `Observer::cancelled` and `Observer::now`; `Error::cancelled`,
+  `Error::deadline_exceeded`, `LimitExceeded::new` and `LimitExceeded::id`;
+  `Storage::new`; and `Limits::get`. The tool edits only the bodies of
+  functions. Of the constants, a registered mutant changes `POLL_WINDOW`, and
+  none changes `LARGE_CHARGE`, `SMALL_OVERRUN` or `Storage::ZERO`. None changes
+  the derived equality of `Storage` either.
+- **Functions that the extraction cuts.** `ClockHandle::now`,
+  `ProbeHandle::cancelled`, `text` and `limit_message` are in `unclosed`, which
+  the tool does not edit. The list says nothing about them, and that they return
+  normally is an assumption of the statements, not proved.
+- **Edits that a caller cannot observe.** Five of the 74 change nothing that a
+  caller can observe, so the list does not show 74 wrong behaviours. In four of
+  them the two branches agree where the two sides are equal: `>=` for `>` in
+  `overrun_bound`, and `<=` for `<` at `width < limit` in `check_width_at` and
+  at both comparisons of `lower`. The proofs reject them because they follow the
+  text of the extracted code. The fifth is `false` for `cost == Storage::ZERO`
+  in `reserve`: a reservation of nothing then goes through the check of the
+  limits, which it passes in every context whose retained total is within them,
+  as it is after every operation. `ReservationsRefine` covers every state of a
+  context, also one beyond its limits, where the edited code fails.
 
 ## Open obligations
 

@@ -1,7 +1,7 @@
 {
   "schema": 3,
   "target": "monomial-orders",
-  "commit": "740037bdc6e1df81d70ae6f50a7ad234eb01b7fd",
+  "commit": "8fc33980e73cf03ef0a396830f1303aab35a40dc",
   "operators": [
     "ordering",
     "equality",
@@ -13,10 +13,25 @@
     "condition",
     "method"
   ],
+  "functions": [
+    "src/multivariate/order.rs#Monomial::cmp",
+    "src/multivariate/order.rs#Monomial::degree",
+    "src/multivariate/order.rs#Monomial::new",
+    "src/multivariate/order.rs#Monomial::partial_cmp",
+    "src/multivariate/order.rs#Monomial::powers",
+    "src/multivariate/order.rs#MonomialOrder::block",
+    "src/multivariate/order.rs#MonomialOrder::compare_exponents",
+    "src/multivariate/order.rs#compare_blocks",
+    "src/multivariate/order.rs#compare_graded_reverse",
+    "src/multivariate/order.rs#compare_lex",
+    "src/multivariate/order.rs#compare_reverse",
+    "src/multivariate/order.rs#compare_reverse_range",
+    "src/multivariate/order.rs#partial_degree"
+  ],
   "runs": [
     {
-      "run": "1798064381-7-0",
-      "run_id": "51445578337",
+      "run": "1798368919-7-0",
+      "run_id": "52093740730",
       "operators": [
         "ordering",
         "equality",
@@ -29,15 +44,15 @@
         "method"
       ],
       "part": null,
-      "generated": 22,
-      "receipt_sha256": "ebb9fe7d989c770398792c435ea2ca9f98feac318d6e35ec9a91264f5dea776a",
-      "qualification_sha256": "beb3ea9cba91b171bf9c893dda5002fcc1c342c667127b5b21ff50249c1da69d"
+      "generated": 40,
+      "receipt_sha256": "29b4040f332814a1252575c48fc11f49dd33c82ac6e9906cfa58d8ddce11bd5d",
+      "qualification_sha256": "90c341cfa3642117944c3cbb40d3b9c493030ef79732327e612159d1c55d0705"
     }
   ],
-  "generated": 22,
-  "killed": 22,
+  "generated": 40,
+  "killed": 40,
   "unbuildable": 0,
-  "not_unique": 18,
+  "not_unique": 0,
   "survivors": [],
   "untranslated": []
 }

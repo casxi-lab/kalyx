@@ -1,7 +1,7 @@
 {
   "schema": 3,
   "target": "binary64-eft",
-  "commit": "06c6f90e9fcb9bac029d9f99fe2b27ceebe3eb3f",
+  "commit": "8fc33980e73cf03ef0a396830f1303aab35a40dc",
   "operators": [
     "ordering",
     "equality",
@@ -13,10 +13,21 @@
     "condition",
     "method"
   ],
+  "functions": [
+    "src/binary64.rs#Binary64::from_bits",
+    "src/binary64.rs#Binary64::to_bits",
+    "src/binary64.rs#abs",
+    "src/binary64.rs#classify",
+    "src/binary64.rs#equal",
+    "src/binary64.rs#identical",
+    "src/binary64.rs#less_or_equal",
+    "src/binary64/error_free.rs#two_product",
+    "src/binary64/error_free.rs#two_sum"
+  ],
   "runs": [
     {
-      "run": "1798172362-7-0",
-      "run_id": "51720350486",
+      "run": "1798368924-8-0",
+      "run_id": "52093740730",
       "operators": [
         "ordering",
         "equality",
@@ -29,55 +40,15 @@
         "method"
       ],
       "part": null,
-      "generated": 71,
-      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
-      "qualification_sha256": "1562a3600227ddb32a58acba11a7e63b7e33c758955f2a1b59591031fffd0f07"
+      "generated": 52,
+      "receipt_sha256": "4f19f18d564e19c798e76373500f272efd9994f2e907e8f88a5b8717a15c7c61",
+      "qualification_sha256": "90c341cfa3642117944c3cbb40d3b9c493030ef79732327e612159d1c55d0705"
     }
   ],
-  "generated": 71,
-  "killed": 67,
+  "generated": 52,
+  "killed": 52,
   "unbuildable": 0,
-  "not_unique": 33,
-  "survivors": [
-    {
-      "point": "src/binary64/primitive.rs:33:39",
-      "operator": "arithmetic",
-      "find": ") +",
-      "replace": ") -",
-      "function": "src/binary64/primitive.rs#add",
-      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
-      "class": "no-theorem",
-      "reason": "The build passes. The extraction cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs. Its behaviour is an assumption, a premise of the statements about its callers, and no theorem can cover it."
-    },
-    {
-      "point": "src/binary64/primitive.rs:40:39",
-      "operator": "arithmetic",
-      "find": ") - ",
-      "replace": ") + ",
-      "function": "src/binary64/primitive.rs#sub",
-      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
-      "class": "no-theorem",
-      "reason": "The build passes. The extraction cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs. Its behaviour is an assumption, a premise of the statements about its callers, and no theorem can cover it."
-    },
-    {
-      "point": "src/binary64/primitive.rs:47:39",
-      "operator": "arithmetic",
-      "find": ") *",
-      "replace": ") +",
-      "function": "src/binary64/primitive.rs#mul",
-      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
-      "class": "no-theorem",
-      "reason": "The build passes. The extraction cuts this function: the generated code declares it without a body, so no edit of its body reaches the proofs. Its behaviour is an assumption, a premise of the statements about its callers, and no theorem can cover it."
-    }
-  ],
-  "untranslated": [
-    {
-      "point": "src/binary64.rs:207:28",
-      "operator": "logical",
-      "find": "(magnitude_a == 0 &&",
-      "replace": "(magnitude_a == 0 ||",
-      "receipt_sha256": "20290dc62fef3fb10c2d7637937eecbf1936b143ff109ca7653d98fc612c6009",
-      "reason": "generated build: KalyxGen/Binary64Eft/Funs.lean:250:17: Application type mismatch: The argument; KalyxGen/Binary64Eft/Funs.lean:241:19: Application type mismatch: The argument; KalyxGen/Binary64Eft/Funs.lean:225:15: Application type mismatch: The argument; …"
-    }
-  ]
+  "not_unique": 0,
+  "survivors": [],
+  "untranslated": []
 }
