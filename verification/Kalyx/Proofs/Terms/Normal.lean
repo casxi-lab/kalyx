@@ -1,6 +1,6 @@
 module
 
-public import Kalyx.Statements.Terms
+public import Kalyx.Statements.Terms.Constructors
 import Kalyx.Proofs.Terms.Faults
 import Kalyx.Proofs.Terms.Grouping
 import Kalyx.Proofs.Terms.Closure

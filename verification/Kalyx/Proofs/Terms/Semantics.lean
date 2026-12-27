@@ -1,6 +1,6 @@
 module
 
-public import Kalyx.Statements.Terms
+public import Kalyx.Statements.Terms.Constructors
 import Kalyx.Proofs.Terms.Closure
 import Kalyx.Proofs.Terms.Meaning
 
@@ -22,6 +22,5 @@ open Kalyx.Statements.Terms
 /-- Proves `ConstructorsKeepMeanings`. -/
 public theorem constructorsKeepMeanings : ConstructorsKeepMeanings :=
   Meaning.constructorsKeepMeanings_of Closure.canonicalFormsAreClosedAndIdempotent_holds
-    (Bases.constructorsKeepNegativeBases_of Closure.negationReadsOpposite) Bases.callsAreAtoms_holds
 
 end Kalyx.Proofs.Terms

@@ -1,6 +1,6 @@
 module
 
-public import Kalyx.Statements.Terms
+public import Kalyx.Statements.Terms.Constructors
 public import Kalyx.Proofs.Terms.Basics
 public import Kalyx.Proofs.Terms.Sums
 public import Kalyx.Proofs.Terms.Bases
@@ -47,6 +47,7 @@ private noncomputable def tval (I : Interp) (ρ : Assignment) : Term → ℂ
       | some true => tval I ρ a
       | some false => tval I ρ b
       | none => 0
+    | ⟨"substitute", .formal⟩, u :: bs => tval I (updated ρ bs (tvalList I ρ bs)) u
     | h, args => I.call h (tvalList I ρ args)
   | .power b k => tval I ρ b ^ k
   | .product c fs => c * (tvalList I ρ fs).prod
@@ -99,17 +100,25 @@ private theorem tvalPairs_eq (ms : List (ℚ × Term)) : tvalPairs I ρ ms = mva
 @[simp] private theorem tval_I : tval I ρ Term.imaginaryUnit = Complex.I := by
   simp [tval, Term.imaginaryUnit, Constant.denote]
 
-/-- The meaning of a call that is not a `piecewise` of three arguments. -/
-private theorem denote_call_other (h : Head) (args : List Term)
-    (hh : ∀ c a b, ¬(h = Head.piecewise ∧ args = [c, a, b])) :
+/-- A call that is no `piecewise` of three arguments and no `substitute` with a target. -/
+private def Other (h : Head) (args : List Term) : Prop :=
+  (∀ c a b, h = Head.piecewise → args = [c, a, b] → False) ∧
+    ∀ u bs, h = Head.substitute → args = u :: bs → False
+
+/-- A call of a registered function is such a call. -/
+private theorem other_registered {h : Head} (hc : h.callClass = .registered) (args : List Term) :
+    Other h args :=
+  ⟨fun _ _ _ e => by rw [e] at hc; cases hc, fun _ _ e => by rw [e] at hc; cases hc⟩
+
+/-- The meaning of such a call. -/
+private theorem denote_call_other {h : Head} {args : List Term} (hh : Other h args) :
     (Term.call h args).denote I ρ = (Term.denoteList I ρ args).map (I.call h) := by
-  rw [Term.denote]; exact fun c a b h1 h2 => hh c a b ⟨h1, h2⟩
+  rw [Term.denote]; exacts [hh.1, hh.2]
 
 /-- The total value of such a call. -/
-private theorem tval_call_other (h : Head) (args : List Term)
-    (hh : ∀ c a b, ¬(h = Head.piecewise ∧ args = [c, a, b])) :
+private theorem tval_call_other {h : Head} {args : List Term} (hh : Other h args) :
     tval I ρ (.call h args) = I.call h (args.map (tval I ρ)) := by
-  rw [tval, tvalList_eq]; exact fun c a b h1 h2 => hh c a b ⟨h1, h2⟩
+  rw [tval, tvalList_eq]; exacts [hh.1, hh.2]
 
 /-- A defined list, from the soundness of its terms: the total values, each term defined with its value. -/
 private theorem denoteList_val : ∀ (ts : List Term),
@@ -137,7 +146,7 @@ private theorem denotePairs_val : ∀ (ms : List (ℚ × Term)),
 
 /-- Soundness: a defined term has its total value. -/
 private theorem denote_val {t : Term} {v : ℂ} (h : t.denote I ρ = some v) : v = tval I ρ t := by
-  induction t using term_induct generalizing v with
+  induction t using term_induct generalizing ρ v with
   | number | constant | symbol =>
     simp only [Term.denote, Option.some.injEq] at h; simp [tval, h]
   | call hd args ih =>
@@ -149,10 +158,16 @@ private theorem denote_val {t : Term} {v : ℂ} (h : t.denote I ρ = some v) : v
       · rename_i e; rw [e]; exact ih a (by simp) h
       · rename_i e; rw [e]; exact ih b (by simp) h
       · cases h
-    · have hh' : ∀ c a b, ¬(hd = Head.piecewise ∧ args = [c, a, b]) :=
-        fun c a b h' => hh ⟨c, a, b, h'⟩
-      rw [denote_call_other hd args hh'] at h
-      rw [tval_call_other hd args hh']
+    by_cases hu : ∃ u bs, hd = Head.substitute ∧ args = u :: bs
+    · obtain ⟨u, bs, rfl, rfl⟩ := hu
+      rw [denote_substitute] at h
+      obtain ⟨vs, hvs, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨rfl, -⟩ := denoteList_val bs (fun a ha _ => ih a (.tail _ ha)) vs hvs
+      rw [ih u (.head _) h]; simp [tval, Head.substitute]
+    · have hh' : Other hd args := ⟨fun c a b h1 h2 => hh ⟨c, a, b, h1, h2⟩,
+        fun u bs h1 h2 => hu ⟨u, bs, h1, h2⟩⟩
+      rw [denote_call_other hh'] at h
+      rw [tval_call_other hh']
       obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp h
       rw [(denoteList_val args (fun a ha _ => ih a ha) vs hvs).1]
   | power b k ih =>
@@ -179,80 +194,6 @@ private theorem denoteList_some {ts : List Term} {vs : List ℂ}
     vs = ts.map (tval I ρ) ∧ ∀ t ∈ ts, t.denote I ρ = some (tval I ρ t) :=
   denoteList_val ts (fun _ _ _ => denote_val) vs h
 
-/-- A list is undefined exactly where one of its terms is. -/
-private theorem denoteList_none {ts : List Term} :
-    Term.denoteList I ρ ts = none ↔ ∃ t ∈ ts, t.denote I ρ = none := by
-  induction ts with
-  | nil => simp [Term.denoteList]
-  | cons t ts ih => cases ht : t.denote I ρ <;> simp [Term.denoteList, ht, ih]
-
-/-- Monomials are undefined exactly where one of their cores is. -/
-private theorem denotePairs_none {ms : List (ℚ × Term)} :
-    Term.denotePairs I ρ ms = none ↔ ∃ m ∈ ms, m.2.denote I ρ = none := by
-  induction ms with
-  | nil => simp [Term.denotePairs]
-  | cons m ms ih =>
-    obtain ⟨a, t⟩ := m; cases ht : t.denote I ρ <;> simp [Term.denotePairs, ht, ih]
-
-/-! ## Strictness and the zero bases -/
-
-/-- `PiecewiseDefinedAt` of a term passes to a term whose nodes are nodes of it. -/
-private theorem pda_of_mem {t a : Term} (h : PiecewiseDefinedAt I ρ [t])
-    (hsub : ∀ x, x ∈ a.nodes → x ∈ t.nodes) : PiecewiseDefinedAt I ρ [a] := by
-  intro u hu args s h1 h2 h3
-  simp only [List.mem_singleton] at hu; subst hu
-  exact h t (by simp) args s (hsub _ h1) h2 h3
-
-/-- Strictness: an undefined value node makes the term undefined, given `PiecewiseDefinedAt`. -/
-private theorem denote_none_of_mem (s : Term) (hs : s.isCondition = false)
-    (hsn : s.denote I ρ = none) (t : Term) (hm : s ∈ t.nodes) (hpw : PiecewiseDefinedAt I ρ [t]) :
-    t.denote I ρ = none := by
-  induction t using term_induct with
-  | number | constant | symbol =>
-    simp only [Term.nodes, List.mem_singleton] at hm; subst hm; exact hsn
-  | call h args ih =>
-    simp only [Term.nodes, List.mem_cons] at hm
-    rcases hm with rfl | hm
-    · exact hsn
-    by_cases hp : h = Head.piecewise
-    · subst hp
-      exact absurd hsn (hpw (Term.call Head.piecewise args) (List.mem_singleton_self _) args s
-        (mem_nodes_self _) (by rw [Term.nodes]; exact List.mem_cons_of_mem _ hm) hs)
-    obtain ⟨a, ha, hsa⟩ := mem_nodesList.mp hm
-    have hsub : ∀ x, x ∈ a.nodes → x ∈ (Term.call h args).nodes :=
-      fun x hx => by simp only [Term.nodes, List.mem_cons, mem_nodesList]; exact .inr ⟨a, ha, hx⟩
-    rw [denote_call_other h args (fun _ _ _ e => hp e.1),
-      denoteList_none.2 ⟨a, ha, ih a ha hsa (pda_of_mem hpw hsub)⟩]
-    rfl
-  | power b k ih =>
-    simp only [Term.nodes, List.mem_cons] at hm
-    rcases hm with rfl | hm
-    · exact hsn
-    have := ih hm (pda_of_mem hpw fun x hx => by simp [Term.nodes, hx])
-    simp [Term.denote, this]
-  | product c fs ih =>
-    simp only [Term.nodes, List.mem_cons] at hm
-    rcases hm with rfl | hm
-    · exact hsn
-    obtain ⟨a, ha, hsa⟩ := mem_nodesList.mp hm
-    have := ih a ha hsa (pda_of_mem hpw fun _ => nodes_trans (mem_nodes_factor ha))
-    simp [Term.denote, denoteList_none.2 ⟨a, ha, this⟩]
-  | sum c ms ih =>
-    simp only [Term.nodes, List.mem_cons] at hm
-    rcases hm with rfl | hm
-    · exact hsn
-    obtain ⟨m, hm', hsm⟩ := mem_nodesPairs.mp hm
-    have hsub : ∀ x, x ∈ m.2.nodes → x ∈ (Term.sum c ms).nodes :=
-      fun x hx => by simp only [Term.nodes, List.mem_cons, mem_nodesPairs]; exact .inr ⟨m, hm', hx⟩
-    simp [Term.denote, denotePairs_none.2 ⟨m, hm', ih m hm' hsm (pda_of_mem hpw hsub)⟩]
-  | condition => simp [Term.denote]
-
-/-- A base of `N` of value 0 makes the term undefined, given `PiecewiseDefinedAt`. -/
-private theorem kill {u b : Term} (hp : PiecewiseDefinedAt I ρ [u]) (hb : b ∈ u.negBases)
-    (hz : b.denote I ρ = some 0) : u.denote I ρ = none := by
-  obtain ⟨k, hk, -, hn⟩ := mem_negBases.1 hb
-  exact denote_none_of_mem (.power b k) rfl (by simp [Term.denote, hz, zpowMeaning, hk]) u hn hp
-
 /-- A canonical value. -/
 private def Op (o : Orders) (me : ℕ) (R : RegistryRules) (t : Term) : Prop :=
   Term.Canonical o me R t ∧ t.isCondition = false
@@ -260,81 +201,6 @@ private def Op (o : Orders) (me : ℕ) (R : RegistryRules) (t : Term) : Prop :=
 /-- The node shape of a node of a canonical term. -/
 private theorem nodeOk_of {t x : Term} (ht : Term.Canonical o me R t) (hx : x ∈ t.nodes) :
     x.nodeOk o me R = true := List.all_eq_true.1 ht.1 x hx
-
-/-- An undefined canonical value has a base of `N` of value 0, given `PiecewiseDefinedAt`. -/
-private theorem zero_base (hI : I.ConstantsNonzero) {t : Term} (ht : Op o me R t)
-    (hp : PiecewiseDefinedAt I ρ [t]) (hn : t.denote I ρ = none) :
-    ∃ b ∈ t.negBases, b.denote I ρ = some 0 := by
-  obtain ⟨⟨hs, hv⟩, hc⟩ := ht
-  suffices H : ∃ b k, Term.power b k ∈ t.nodes ∧ k < 0 ∧ b.isConstant = false ∧
-      b.denote I ρ = some 0 by
-    obtain ⟨b, k, h1, h2, h3, h4⟩ := H; exact ⟨b, mem_negBases.2 ⟨k, h2, h3, h1⟩, h4⟩
-  have child : ∀ {t a : Term}, (∀ x, x ∈ a.nodes → x ∈ t.nodes) → t.shapeOk o me R = true →
-      t.ConstantsValid → PiecewiseDefinedAt I ρ [t] →
-      a.shapeOk o me R = true ∧ a.ConstantsValid ∧ PiecewiseDefinedAt I ρ [a] :=
-    fun hsub hs hv hp => ⟨List.all_eq_true.2 fun x hx => List.all_eq_true.1 hs x (hsub x hx),
-      fun c hc => hv c (hsub _ hc), pda_of_mem hp hsub⟩
-  induction t using term_induct with
-  | number | constant | symbol => simp [Term.denote] at hn
-  | call h args ih =>
-    by_cases hpw : h = Head.piecewise
-    · subst hpw
-      exact absurd hn (hp _ (List.mem_singleton_self _) args _ (mem_nodes_self _)
-        (mem_nodes_self _) hc)
-    rw [denote_call_other h args (fun _ _ _ e => hpw e.1), Option.map_eq_none_iff] at hn
-    obtain ⟨a, ha, han⟩ := denoteList_none.1 hn
-    have hok : (Term.call h args).nodeOk o me R = true := List.all_eq_true.1 hs _ (mem_nodes_self _)
-    simp only [Term.nodeOk, canonicalCall, Bool.and_eq_true] at hok
-    have hsub : ∀ x, x ∈ a.nodes → x ∈ (Term.call h args).nodes :=
-      fun x hx => by simp only [Term.nodes, List.mem_cons, mem_nodesList]; exact .inr ⟨a, ha, hx⟩
-    obtain ⟨hs', hv', hp'⟩ := child hsub hs hv hp
-    obtain ⟨b, k, hbk, hk, hbc, hb0⟩ :=
-      ih a ha hp' han (argsOkFrom_values hpw hok.1.1 a ha) hs' hv'
-    exact ⟨b, k, hsub _ hbk, hk, hbc, hb0⟩
-  | power b k ih =>
-    have hok : (Term.power b k).nodeOk o me R = true := List.all_eq_true.1 hs _ (mem_nodes_self _)
-    simp only [Term.nodeOk, canonicalPower, Bool.and_eq_true] at hok
-    have hsub : ∀ x, x ∈ b.nodes → x ∈ (Term.power b k).nodes :=
-      fun x hx => by simp [Term.nodes, hx]
-    simp only [Term.denote, Option.bind_eq_none_iff] at hn
-    cases hb : b.denote I ρ with
-    | none =>
-      obtain ⟨hs', hv', hp'⟩ := child hsub hs hv hp
-      obtain ⟨c, j, hcj, hj, hcc, hc0⟩ := ih hp' hb (factorOk_value hok.1.1.1.1) hs' hv'
-      exact ⟨c, j, hsub _ hcj, hj, hcc, hc0⟩
-    | some x =>
-      have hz := hn x hb
-      simp only [zpowMeaning] at hz
-      split at hz
-      · rename_i hxk
-        refine ⟨b, k, mem_nodes_self _, hxk.2, ?_, by rw [hb, hxk.1]⟩
-        cases b with
-        | constant c =>
-          simp only [Term.denote, Option.some.injEq] at hb
-          exact absurd (hb.trans hxk.1) (hI c (hv c (by simp [Term.nodes])))
-        | _ => rfl
-      · cases hz
-  | product c fs ih =>
-    have hok : (Term.product c fs).nodeOk o me R = true := List.all_eq_true.1 hs _ (mem_nodes_self _)
-    simp only [Term.nodeOk, canonicalProduct, Bool.and_eq_true] at hok
-    simp only [Term.denote, Option.map_eq_none_iff] at hn
-    obtain ⟨a, ha, han⟩ := denoteList_none.1 hn
-    obtain ⟨hs', hv', hp'⟩ := child (fun _ => nodes_trans (mem_nodes_factor ha)) hs hv hp
-    obtain ⟨b, k, hbk, hk, hbc, hb0⟩ :=
-      ih a ha hp' han (factorOk_value (List.all_eq_true.1 hok.1.1.1 a ha)) hs' hv'
-    exact ⟨b, k, nodes_trans (mem_nodes_factor ha) hbk, hk, hbc, hb0⟩
-  | sum c ms ih =>
-    have hok : (Term.sum c ms).nodeOk o me R = true := List.all_eq_true.1 hs _ (mem_nodes_self _)
-    simp only [Term.nodeOk, canonicalSum, Bool.and_eq_true] at hok
-    simp only [Term.denote, Option.map_eq_none_iff] at hn
-    obtain ⟨m, hm, hmn⟩ := denotePairs_none.1 hn
-    have hsub : ∀ x, x ∈ m.2.nodes → x ∈ (Term.sum c ms).nodes :=
-      fun x hx => by simp only [Term.nodes, List.mem_cons, mem_nodesPairs]; exact .inr ⟨m, hm, hx⟩
-    obtain ⟨hs', hv', hp'⟩ := child hsub hs hv hp
-    obtain ⟨b, k, hbk, hk, hbc, hb0⟩ :=
-      ih m hm hp' hmn (coreOk_value (List.all_eq_true.1 hok.1.1.2 m hm)) hs' hv'
-    exact ⟨b, k, hsub _ hbk, hk, hbc, hb0⟩
-  | condition => simp [Term.isCondition] at hc
 
 /-! ## Values of sums -/
 
@@ -418,7 +284,9 @@ private theorem tval_mkSum (ho : o.Total) {ts : List Term} {u : Term}
       · obtain ⟨m', hm', e⟩ := List.mem_map.1 ((mem_cores_mergeMonomials (termCmp_total o ho) _
           m.2).1 (List.mem_map_of_mem hm))
         exact e ▸ Sums.coreShape_sumParts hts hv m' hm'
-      · exact Sums.coreShape_witnessCore _
+      · exact Sums.coreShape_witnessCore fun w hw =>
+          let ⟨_, _, h⟩ := mem_polesPairs.1 (mem_uncovered.1 (mem_maxPoles.1 hw).1).1
+          poles_isKeeper h
   exact ⟨by rw [h1, mval_cancel, mval_merge, tval_sumParts], h2⟩
 
 /-! ## Values of products -/
@@ -589,9 +457,6 @@ private theorem rootn_zpow (hR : I.RootLaw) (z : ℂ) (n : ℕ) (k : ℤ) (hn : 
 private theorem root_zpow (hR : I.RootLaw) {b u : Term} {n : ℕ} {k : ℤ}
     (hb : rootOf b = some (u, n)) (hk : (n : ℤ) ≤ k) :
     tval I ρ b ^ k = tval I ρ u ^ (k / n) * tval I ρ b ^ (k % n) := by
-  have hnp : ∀ (h : Head) (args : List Term), h.callClass = .registered →
-      ∀ c a b, ¬(h = Head.piecewise ∧ args = [c, a, b]) :=
-    fun h _ hc _ _ _ e => by rw [e.1] at hc; cases hc
   unfold rootOf at hb
   split at hb
   · rename_i h u'
@@ -602,7 +467,7 @@ private theorem root_zpow (hR : I.RootLaw) {b u : Term} {n : ℕ} {k : ℤ}
       subst hh
       have hc : tval I ρ (.call ⟨"sqrt", .registered⟩ [u']) =
           I.call ⟨"rootn", .registered⟩ [tval I ρ u', ((2 : ℕ) : ℂ)] := by
-        rw [tval_call_other _ _ (hnp _ _ rfl), List.map_cons, List.map_nil, hR.1]; norm_num
+        rw [tval_call_other (other_registered rfl _), List.map_cons, List.map_nil, hR.1]; norm_num
       rw [hc]; exact rootn_zpow hR _ 2 k (by norm_num) hk
     · cases hb
   · rename_i h u' m
@@ -618,7 +483,7 @@ private theorem root_zpow (hR : I.RootLaw) {b u : Term} {n : ℕ} {k : ℤ}
         rw [← h2, Rat.cast_intCast]; exact_mod_cast congrArg (fun z : ℤ => (z : ℂ)) h1
       have hc : tval I ρ (.call ⟨"rootn", .registered⟩ [u', .number m]) =
           I.call ⟨"rootn", .registered⟩ [tval I ρ u', ((m.num.toNat : ℕ) : ℂ)] := by
-        rw [tval_call_other _ _ (hnp _ _ rfl), hmn]; simp
+        rw [tval_call_other (other_registered rfl _), hmn]; simp
       rw [hc]; exact rootn_zpow hR _ _ k (by omega) hk
     · cases hb
   · cases hb
@@ -731,9 +596,9 @@ private theorem buildProduct_val (hI : I.Lawful) {p : ProductParts} {u : Term}
   split at h <;> simp only [pure_value, Result.value.injEq] at h <;> subst h
   · rename_i hc; unfold zeroWitness; split <;> simp [pval, hc, Term.isCondition]
   · have hL := perm_sortBy (fun f g : Term => Key.cmp o f.key g.key) (p'.items.map itemFactor ++
-      (maxBases o (uncovered (Term.negBasesList p'.ones)
-        (Term.negBasesList (p'.items.map itemFactor)))).map Term.oneOf)
-    generalize sortBy _ _ = L at hL ⊢
+      (maxPoles o (uncovered (Term.polesList p'.ones)
+        (Term.polesList (p'.items.map itemFactor)))).map Term.oneOf)
+    unfold sortFactors; generalize sortBy _ _ = L at hL ⊢
     have hfac : ∀ x ∈ p'.items, tval I ρ (itemFactor x) = tval I ρ x.1 ^ x.2 ∧
         (itemFactor x).isCondition = false := fun x hx => by
       unfold itemFactor; split
@@ -930,30 +795,38 @@ private theorem exists_zero_introduced (hI : I.ConstantsNonzero) {b u : Term} {k
     exact ⟨d, List.mem_flatMap.2 ⟨f, hf, hd⟩, hd0⟩
   | _ => exact zero_introducedBase hI hb.2 hn hz
 
-/-- A base of value 0 that a factor introduces makes the factor undefined or 0. -/
+/-- A base without a value, or of value 0, that a factor introduces makes the factor undefined
+or 0. -/
 private theorem zero_of_introducedBase {f c : Term} (hc : c ∈ f.introducedBase)
-    (hz : c.denote I ρ = some 0) : f.denote I ρ = none ∨ f.denote I ρ = some 0 := by
+    (hz : c.denote I ρ = none ∨ c.denote I ρ = some 0) :
+    f.denote I ρ = none ∨ f.denote I ρ = some 0 := by
   cases f with
   | number | constant | condition => simp [Term.introducedBase] at hc
   | power d j =>
     simp only [Term.introducedBase] at hc
     split_ifs at hc with h1 h2
-    · rw [List.mem_singleton] at hc; subst hc; exact .inr hz
+    · rw [List.mem_singleton] at hc; subst hc; exact hz
     · simp at hc
     · rw [List.mem_singleton] at hc; subst hc
       have : j ≠ 0 := fun e => h2 (.inl e)
-      right; simp [Term.denote, hz, zpowMeaning, h1, zero_zpow _ this]
+      exact hz.imp (fun h => by simp [Term.denote, h]) fun h => by
+        simp [Term.denote, h, zpowMeaning, h1, zero_zpow _ this]
   | sum a ms =>
     simp only [Term.introducedBase, List.mem_singleton] at hc; subst hc
     cases hs : (Term.sum a ms).denote I ρ with
     | none => exact .inl rfl
-    | some w => exact .inr (by rw [denote_val hs, tval_prim, ← denote_val hz, mul_zero])
+    | some w =>
+      rcases hz with hz | hz
+      · rw [primitivePart, denote_scale, hs] at hz; cases hz
+      · exact .inr (by rw [denote_val hs, tval_prim, ← denote_val hz, mul_zero])
   | symbol | call | product =>
-    simp only [Term.introducedBase, List.mem_singleton] at hc; subst hc; exact .inr hz
+    simp only [Term.introducedBase, List.mem_singleton] at hc; subst hc; exact hz
 
-/-- A base of value 0 that a power introduces makes its base undefined or 0. -/
+/-- A base without a value, or of value 0, that a power introduces makes its base undefined
+or 0. -/
 private theorem zero_of_introduced {b c : Term} (hc : c ∈ b.introducedBases)
-    (hz : c.denote I ρ = some 0) : b.denote I ρ = none ∨ b.denote I ρ = some 0 := by
+    (hz : c.denote I ρ = none ∨ c.denote I ρ = some 0) :
+    b.denote I ρ = none ∨ b.denote I ρ = some 0 := by
   cases b with
   | product a fs =>
     obtain ⟨f, hf, hc⟩ := List.mem_flatMap.1 hc
@@ -969,65 +842,53 @@ private theorem zero_of_introduced {b c : Term} (hc : c ∈ b.introducedBases)
 
 /-! ## Where the results are defined -/
 
-/-- `PiecewiseDefinedAt` passes to a term whose calls are calls of the terms. -/
-private theorem pda_of_callsWithin {u : Term} {ts : List Term} (hw : CallsWithin u ts)
-    (h : PiecewiseDefinedAt I ρ ts) : PiecewiseDefinedAt I ρ [u] := by
-  intro t ht args s hc hs hsc
-  rw [List.mem_singleton] at ht; subst ht
-  obtain ⟨t', ht', hc'⟩ := hw _ _ hc
-  exact h t' ht' args s hc' hs hsc
-
-/-- The values inside the calls of `piecewise` of terms without them are defined. -/
-private theorem pda_of_np {ts : List Term} (h : NoPiecewise ts) : PiecewiseDefinedAt I ρ ts :=
-  fun t ht args _ hc => absurd hc (h t ht args)
-
-/-- `MeaningKept` from total values, kept bases, calls, and introduced bases `E`, of value 0 where `Zc`. -/
+/-- `MeaningKept` from total values, open poles, and introduced bases `E`, of value 0 where `Zc`. -/
 private theorem meaningKept_gen (hI : I.ConstantsNonzero) {ts : List Term} {u : Term}
     {f : Assignment → Option ℂ} (F : Assignment → ℂ) (E : Term → Prop) (Zc : Assignment → Prop)
-    (hts : ∀ t ∈ ts, Op o me R t) (hu : Op o me R u) (hk : BasesKept ts u)
-    (hE0 : ∀ c, E c → c ∈ u.negBases) (hN : ∀ b ∈ u.negBases, b ∈ Term.negBasesList ts ∨ E b)
-    (hw : CallsWithin u ts) (hE1 : ∀ ρ, Zc ρ → ∃ c, E c ∧ c.denote I ρ = some 0)
-    (hE2 : ∀ ρ c, E c → c.denote I ρ = some 0 → (∃ t ∈ ts, t.denote I ρ = none) ∨ Zc ρ)
+    (hts : ∀ t ∈ ts, Op o me R t) (hu : Op o me R u)
+    (hk : ∀ w, w ∈ Term.poles u ↔ w ∈ Term.polesList ts ∨ ∃ c, E c ∧ w = c.reciprocal)
+    (hw : OpenFrom ts u) (hE1 : ∀ ρ, Zc ρ → ∃ c, E c ∧ c.denote I ρ = some 0)
+    (hE2 : ∀ ρ c, E c → c.denote I ρ = none ∨ c.denote I ρ = some 0 →
+      (∃ t ∈ ts, t.denote I ρ = none) ∨ Zc ρ)
     (hA : ∀ ρ, tval I ρ u = F ρ) (hF : ∀ ρ w, f ρ = some w → w = F ρ)
     (hD : ∀ ρ, f ρ = none ↔ (∃ t ∈ ts, t.denote I ρ = none) ∨ Zc ρ) : MeaningKept I ts u f := by
-  have hB : ∀ ρ, PiecewiseDefinedAt I ρ ts → ∀ v, u.denote I ρ = some v → f ρ = some v := by
-    intro ρ hp v hv
-    have hpu := pda_of_callsWithin hw hp
-    cases hf : f ρ with
-    | some w => rw [hF ρ w hf, ← hA, ← denote_val hv]
+  have hv := fun t ht => valued_of_canonical (hts t ht).1 (hts t ht).2
+  have h2 : ∀ ρ, PlainDefinedList I ρ ts → u.denote I ρ = f ρ := fun ρ hp => by
+    cases hd : u.denote I ρ with
     | none =>
-      exfalso
-      rcases (hD ρ).1 hf with ⟨t, ht, htn⟩ | hz
-      · obtain ⟨b, hb, hb0⟩ := zero_base hI (hts t ht) (pda_of_callsWithin (fun _ _ hc => ⟨t, ht, hc⟩) hp) htn
-        rw [kill hpu (hk b (mem_negBasesList.2 ⟨t, ht, hb⟩)) hb0] at hv; cases hv
-      · obtain ⟨c, hc, hc0⟩ := hE1 ρ hz
-        rw [kill hpu (hE0 c hc) hc0] at hv; cases hv
-  refine ⟨fun hnp ρ => ?_, fun ρ v w hv hw' => (denote_val hv).trans ((hA ρ).trans
-    (hF ρ w hw').symm), hB⟩
-  cases hv : u.denote I ρ with
-  | some v => exact (hB ρ (pda_of_np hnp) v hv).symm
-  | none =>
-    have hnu : NoPiecewise [u] := fun t ht args hc => by
-      rw [List.mem_singleton] at ht; subst ht
-      obtain ⟨t', ht', hc'⟩ := hw _ _ hc; exact hnp t' ht' args hc'
-    obtain ⟨b, hb, hb0⟩ := zero_base hI hu (pda_of_np hnu) hv
-    refine ((hD ρ).2 ?_).symm
-    rcases hN b hb with hb | hb
-    · obtain ⟨t, ht, hbt⟩ := mem_negBasesList.1 hb
-      exact .inl ⟨t, ht, kill (pda_of_np fun _ h => List.mem_singleton.1 h ▸ hnp t ht) hbt hb0⟩
-    · exact hE2 ρ b hb hb0
+      obtain ⟨w, hwu, hn⟩ := exists_pole_none hI (valued_of_canonical hu.1 hu.2) hu.1.2
+        (hw.plainDefinedAt hv hp) hd
+      refine ((hD ρ).2 ?_).symm
+      rcases (hk w).1 hwu with hwt | ⟨c, hc, rfl⟩
+      · obtain ⟨t, ht, hwt⟩ := mem_polesList.1 hwt
+        exact .inl ⟨t, ht, denote_none_of_pole hwt hn⟩
+      · exact hE2 ρ c hc ((denote_power_none.1 hn).imp_right And.left)
+    | some v =>
+      cases hf : f ρ with
+      | some w => rw [hF ρ w hf, ← hA, ← denote_val hd]
+      | none =>
+        exfalso
+        rcases (hD ρ).1 hf with ⟨t, ht, htn⟩ | hz
+        · obtain ⟨w, hwt, hn⟩ := exists_pole_none hI (hv t ht) (hts t ht).1.2
+            (plainDefinedList_iff.1 hp t ht) htn
+          rw [denote_none_of_pole ((hk w).2 (.inl (mem_polesList.2 ⟨t, ht, hwt⟩))) hn] at hd
+          cases hd
+        · obtain ⟨c, hc, hc0⟩ := hE1 ρ hz
+          rw [denote_none_of_pole ((hk _).2 (.inr ⟨c, hc, rfl⟩))
+            (denote_power_none.2 (.inr ⟨hc0, by norm_num⟩))] at hd
+          cases hd
+  refine ⟨fun ρ v hf => ?_, h2⟩
+  rw [h2 ρ (plainDefinedList_iff.2 fun t ht => plainDefinedAt_of_value fun hn => ?_), hf]
+  rw [(hD ρ).2 (.inl ⟨t, ht, hn⟩)] at hf; cases hf
 
 /-! ## The constructors -/
 
-/-- Proves `ConstructorsKeepMeanings` from the closure of the canonical forms, the bases of
-negative powers that the constructors keep, and calls as atoms. -/
-public theorem constructorsKeepMeanings_of (hClosed : CanonicalFormsAreClosedAndIdempotent)
-    (hBases : ConstructorsKeepNegativeBases) (hCalls : CallsAreAtoms) : ConstructorsKeepMeanings := by
+/-- Proves `ConstructorsKeepMeanings` from the closure of the canonical forms. -/
+public theorem constructorsKeepMeanings_of (hClosed : CanonicalFormsAreClosedAndIdempotent) :
+    ConstructorsKeepMeanings := by
   intro o me R I ho hR hK hI
   dsimp only
   obtain ⟨c1, c2, c3, c4, c5, c6, -⟩ := hClosed o me R ho hR
-  obtain ⟨b1, b2, b3, b4, b5, b6, -, b8, b9, -⟩ := hBases o me R ho hR
-  obtain ⟨w1, w2, w3, -⟩ := hCalls o me R ho hR
   have can : ∀ {r : Result Term} {u : Term}, CanonicalResult (Term.Canonical o me R) r →
       r = .value u → Term.Canonical o me R u := by rintro r u hc rfl; exact hc
   have hP : ∀ {k : ℤ} f r, Term.Canonical o me R f → mkPower o me f k = .value r →
@@ -1035,30 +896,30 @@ public theorem constructorsKeepMeanings_of (hClosed : CanonicalFormsAreClosedAnd
   have hI0 := hI.2.2
   refine ⟨fun ts u hts h => ?_, fun ts u hts h => ?_, fun b k u hb h => ?_,
     fun t u ht h => ?_, fun a b u ha hb h => ?_, fun a b u ha hb h => ?_,
-    fun hd args u _ h ρ => ?_⟩
+    fun hd args u _ h ρ => ?_, specialFormsRead I⟩
   · have hv := (Sums.mkSum_eq_value.1 h).1
     refine meaningKept_gen hI0 (fun ρ => (ts.map (tval I ρ)).sum) (fun _ => False)
       (fun _ => False) (fun t ht => ⟨hts t ht, hv t ht⟩)
-      ⟨can (c1 ts hts) h, (tval_mkSum (I := I) (ρ := fun _ => 0) ho hts h).2⟩ (b1 ts u hts h)
-      (fun _ => False.elim) (fun x hx => .inl (((Bases.mkSum_bases h).1 x).1 hx)) (w1 ts u hts h)
+      ⟨can (c1 ts hts) h, (tval_mkSum (I := I) (ρ := fun _ => 0) ho hts h).2⟩
+      (fun w => by simp [(Bases.mkSum_poles h).1]) (Bases.mkSum_poles h).2
       (fun _ => False.elim) (fun _ _ => False.elim) (fun ρ => (tval_mkSum ho hts h).1)
       (fun ρ w hw => ?_) (fun ρ => by simp [denoteList_none])
     obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.1 hw; rw [(denoteList_some hvs).1]
   · have hv := (Products.mkProduct_split h).1
     refine meaningKept_gen hI0 (fun ρ => (ts.map (tval I ρ)).prod) (fun _ => False)
       (fun _ => False) (fun t ht => ⟨hts t ht, hv t ht⟩)
-      ⟨can (c2 ts hts) h, (tval_mkProduct (ρ := fun _ => 0) hI hts h).2⟩ (b2 ts u hts h)
-      (fun _ => False.elim) (fun x hx => .inl (((Bases.mkProduct_bases h).1 x).1 hx))
-      (w2 ts u hts h) (fun _ => False.elim) (fun _ _ => False.elim)
+      ⟨can (c2 ts hts) h, (tval_mkProduct (ρ := fun _ => 0) hI hts h).2⟩
+      (fun w => by simp [(Bases.mkProduct_poles h).1]) (Bases.mkProduct_poles h).2
+      (fun _ => False.elim) (fun _ _ => False.elim)
       (fun ρ => (tval_mkProduct hI hts h).1) (fun ρ w hw => ?_) (fun ρ => by simp [denoteList_none])
     obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.1 hw; rw [(denoteList_some hvs).1]
   · have hT := fun ρ => tval_mkPower (ρ := ρ) hI hP hb h
     refine meaningKept_gen hI0 (fun ρ => tval I ρ b ^ k) (fun c => k < 0 ∧ c ∈ b.introducedBases)
       (fun ρ => k < 0 ∧ b.denote I ρ = some 0) (by simpa using ⟨hb, (hT fun _ => 0).2.2⟩)
-      ⟨can (c3 b k hb) h, (hT fun _ => 0).2.1⟩ (b3 b k u hb h)
-      (fun c hc => b8 b k u hb hc.1 h c hc.2)
-      (fun x hx => by simpa [Term.negBasesList] using ((Bases.mkPower_bases hb h).1 x).1 hx)
-      (w3 b k u hb h) (fun ρ hz => let ⟨c, hc, hc0⟩ := exists_zero_introduced hI0 hb hz.1 h hz.2
+      ⟨can (c3 b k hb) h, (hT fun _ => 0).2.1⟩
+      (fun w => by simp [(Bases.mkPower_poles hb h).1, Term.polesList, and_assoc])
+      (Bases.mkPower_poles hb h).2 (fun ρ hz =>
+        let ⟨c, hc, hc0⟩ := exists_zero_introduced hI0 hb hz.1 h hz.2
         ⟨c, ⟨hz.1, hc⟩, hc0⟩)
       (fun ρ c hc hz => (zero_of_introduced hc.2 hz).imp (fun hn => ⟨b, by simp, hn⟩)
         fun h0 => ⟨hc.1, h0⟩) (fun ρ => (hT ρ).1) (fun ρ w hw => ?_) (fun ρ => ?_)
@@ -1072,11 +933,10 @@ public theorem constructorsKeepMeanings_of (hClosed : CanonicalFormsAreClosedAnd
       List.forall_mem_cons.2 ⟨canonical_number _, by simpa using ht⟩
     refine meaningKept_gen hI0 (fun ρ => -tval I ρ t) (fun _ => False) (fun _ => False)
       (by simpa using ⟨ht, hv t (by simp)⟩)
-      ⟨can (c4 t ht) h, (tval_mkProduct (ρ := fun _ => 0) hI hts h').2⟩ (b4 t u ht h)
-      (fun _ => False.elim)
-      (fun x hx => .inl (by simpa [Term.negBasesList] using ((Bases.mkNegate_bases h).1 x).1 hx))
-      (callsWithin_of_nodesFrom (Bases.mkNegate_bases h).2) (fun _ => False.elim)
-      (fun _ _ => False.elim) (fun ρ => by simpa using (tval_mkProduct hI hts h').1)
+      ⟨can (c4 t ht) h, (tval_mkProduct (ρ := fun _ => 0) hI hts h').2⟩
+      (fun w => by simp [(Bases.mkNegate_poles h).1, Term.polesList]) (Bases.mkNegate_poles h).2
+      (fun _ => False.elim) (fun _ _ => False.elim)
+      (fun ρ => by simpa using (tval_mkProduct hI hts h').1)
       (fun ρ w hw => ?_) (fun ρ => by simp)
     obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hw; rw [denote_val hx]
   · obtain ⟨nb, hn, hs⟩ := bind_eq_value.1 h
@@ -1088,10 +948,9 @@ public theorem constructorsKeepMeanings_of (hClosed : CanonicalFormsAreClosedAnd
       List.forall_mem_cons.2 ⟨canonical_number _, by simpa using hb⟩
     refine meaningKept_gen hI0 (fun ρ => tval I ρ a - tval I ρ b) (fun _ => False)
       (fun _ => False) (by simpa using ⟨⟨ha, hv a (by simp)⟩, hb, hbv b (by simp)⟩)
-      ⟨can (c5 a b ha hb) h, (tval_mkSum (I := I) (ρ := fun _ => 0) ho hts2 hs).2⟩ (b5 a b u ha hb h)
-      (fun _ => False.elim) (fun x hx => .inl (((Bases.mkSubtract_bases h).1 x).1 hx))
-      (callsWithin_of_nodesFrom (Bases.mkSubtract_bases h).2) (fun _ => False.elim)
-      (fun _ _ => False.elim) (fun ρ => ?_) (fun ρ w hw => ?_) (fun ρ => ?_)
+      ⟨can (c5 a b ha hb) h, (tval_mkSum (I := I) (ρ := fun _ => 0) ho hts2 hs).2⟩
+      (fun w => by simp [(Bases.mkSubtract_poles h).1]) (Bases.mkSubtract_poles h).2
+      (fun _ => False.elim) (fun _ _ => False.elim) (fun ρ => ?_) (fun ρ w hw => ?_) (fun ρ => ?_)
     · rw [(tval_mkSum ho hts2 hs).1]; simp [(tval_mkProduct hI hts1 hn').1, sub_eq_add_neg]
     · obtain ⟨x, hx, hw⟩ := Option.bind_eq_some_iff.1 hw
       obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.1 hw
@@ -1104,9 +963,8 @@ public theorem constructorsKeepMeanings_of (hClosed : CanonicalFormsAreClosedAnd
     refine meaningKept_gen hI0 (fun ρ => tval I ρ a * tval I ρ b ^ (-1 : ℤ))
       (fun c => c ∈ b.introducedBases) (fun ρ => b.denote I ρ = some 0)
       (by simpa using ⟨⟨ha, hav a (by simp)⟩, hb, (hT fun _ => 0).2.2⟩)
-      ⟨can (c6 a b ha hb) h, (tval_mkProduct (ρ := fun _ => 0) hI hts hp).2⟩ (b6 a b u ha hb h)
-      (fun c hc => b9 a b u ha hb h c hc) (fun x hx => ((Bases.mkDivide_bases hb h).1 x).1 hx)
-      (callsWithin_of_nodesFrom (Bases.mkDivide_bases hb h).2)
+      ⟨can (c6 a b ha hb) h, (tval_mkProduct (ρ := fun _ => 0) hI hts hp).2⟩
+      (Bases.mkDivide_poles hb h).1 (Bases.mkDivide_poles hb h).2
       (fun ρ hz => exists_zero_introduced hI0 hb (by norm_num) hr hz)
       (fun ρ c hc hz => (zero_of_introduced hc hz).imp_left fun hn => ⟨b, by simp, hn⟩)
       (fun ρ => by simp [(tval_mkProduct hI hts hp).1, (hT ρ).1]) (fun ρ w hw => ?_)

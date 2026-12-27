@@ -544,9 +544,4 @@ public theorem sortedTerms_strictlyIncreasing {o : Orders} (hc : TotalCmp (Term.
     (pairwise_sortBy (Term.cmp o) ts)).1
   rwa [List.map_id] at h
 
-/-- The maximal elements increase strictly in the order of terms. -/
-public theorem maxBases_strictlyIncreasing {o : Orders} (hc : TotalCmp (Term.cmp o))
-    (bs : List Term) : strictlyIncreasing (Term.cmp o) (maxBases o bs) = true :=
-  sortedTerms_strictlyIncreasing hc _
-
 end Kalyx.Proofs.Terms

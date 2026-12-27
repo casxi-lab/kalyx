@@ -355,7 +355,7 @@ public theorem mergeAdjacent_sum {M : Type} [AddCommMonoid M] (join : α → α 
     · rw [hm] at ih; simp only [List.map_cons, List.sum_cons] at ih ⊢
       rw [hj x y z hz, add_assoc, ih]
 
-/-! ## Sorted lists of terms and maximal bases -/
+/-! ## Sorted lists of terms -/
 
 /-- A sorted list of terms has the terms of the list, in any order of terms. -/
 public theorem mem_sortedTerms' {o : Orders} {ts : List Term} {t : Term} :
@@ -366,47 +366,6 @@ public theorem mem_sortedTerms' {o : Orders} {ts : List Term} {t : Term} :
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨a, ha, rfl⟩ := mergeAdjacent_from _ id hj _ t h; exact ha
   · obtain ⟨z, hz, rfl⟩ := mergeAdjacent_cover _ id hj _ t h; exact hz
-
-/-- The maximal elements, in any order of terms: the bases negative inside none of them. -/
-public theorem mem_maxBases' {o : Orders} {bs : List Term} {b : Term} :
-    b ∈ maxBases o bs ↔ b ∈ bs ∧ ∀ c ∈ bs, b ∉ c.negBases := by
-  simp [maxBases, mem_sortedTerms']
-
-/-- The maximal elements depend only on the elements of the list of bases. -/
-public theorem maxBases_congr {o : Orders} (hc : TotalCmp (Term.cmp o)) {bs bs' : List Term}
-    (h : ∀ t, t ∈ bs ↔ t ∈ bs') : maxBases o bs = maxBases o bs' :=
-  eq_of_strictlyIncreasing hc (maxBases_strictlyIncreasing hc bs)
-    (maxBases_strictlyIncreasing hc bs') fun t => by simp only [mem_maxBases', h]
-
-/-- A maximal element is an element. -/
-public theorem maxBases_subset {o : Orders} {bs : List Term} {b : Term}
-    (h : b ∈ maxBases o bs) : b ∈ bs := (mem_maxBases'.1 h).1
-
-/-- Every base of a list is maximal or in `N` of a maximal one. -/
-public theorem maxBases_cover (o : Orders) (bs : List Term) {x : Term} (hx : x ∈ bs) :
-    x ∈ maxBases o bs ∨ ∃ m ∈ maxBases o bs, x ∈ m.negBases := by
-  induction hn : (bs.map Term.size).sum - x.size using Nat.strong_induction_on generalizing x with
-  | _ n ih =>
-    by_cases hmax : ∀ c ∈ bs, x ∉ c.negBases
-    · exact .inl (mem_maxBases'.2 ⟨hx, hmax⟩)
-    push Not at hmax
-    obtain ⟨c, hc, hxc⟩ := hmax
-    have := negBases_size hxc; have := List.le_sum_of_mem (List.mem_map_of_mem (f := Term.size) hc)
-    rcases ih _ (by omega) hc rfl with h | ⟨m, hm, hcm⟩
-    exacts [.inr ⟨c, h, hxc⟩, .inr ⟨m, hm, negBases_trans hcm hxc⟩]
-
-/-- The maximal elements are empty only for no bases. -/
-public theorem maxBases_eq_nil {o : Orders} {bs : List Term} : maxBases o bs = [] ↔ bs = [] := by
-  refine ⟨fun h => List.eq_nil_iff_forall_not_mem.2 fun x hx => ?_, fun h => by subst h; rfl⟩
-  rcases maxBases_cover o bs hx with h' | ⟨m, h', -⟩ <;> simp [h] at h'
-
-/-- `N` of the reciprocals of bases that are not constants: the bases and their `N`. -/
-public theorem mem_negBases_reciprocals {bs : List Term} (hbs : ∀ b ∈ bs, b.isConstant = false)
-    {x : Term} :
-    x ∈ Term.negBasesList (bs.map Term.reciprocal) ↔ ∃ b ∈ bs, x = b ∨ x ∈ b.negBases := by
-  simp only [mem_negBasesList, List.mem_map, exists_exists_and_eq_and]
-  refine exists_congr fun b => and_congr_right fun hb => ?_
-  simp [Term.reciprocal, Term.negBases, hbs b hb]
 
 /-- The elements of `uncovered`. -/
 public theorem mem_uncovered {b : Term} {bs cs : List Term} :

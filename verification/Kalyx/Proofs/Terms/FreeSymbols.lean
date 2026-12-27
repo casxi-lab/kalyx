@@ -1,6 +1,6 @@
 module
 
-public import Kalyx.Statements.Terms
+public import Kalyx.Statements.Terms.Constructors
 import Kalyx.Proofs.Terms.Sums
 import Kalyx.Proofs.Terms.Products
 import Kalyx.Proofs.Terms.Grouping
@@ -25,10 +25,11 @@ public theorem mergingAddsCoefficientsAndExponents : MergingAddsCoefficientsAndE
   And.intro (Sums.sumsMergeCoefficients o me R ho)
     (And.intro (fun _ _ _ _ hc hp hr h0 hu hq => Products.mkProduct_parts o ho hc hp hr h0 hu hq)
       (And.intro (fun _ _ _ h => Products.mkProduct_zero o ho me h)
-        (And.intro (fun _ _ _ hb => Products.mkProduct_one o ho me hb)
+        (And.intro (fun _ _ _ hw => Products.mkProduct_one o ho me hw)
           (And.intro (fun _ hk => Products.mkPower_imaginaryUnit o me hk)
-            (And.intro (Grouping.powersOfRoots o me R ho)
-              (Grouping.productsOfRootPowers o me R ho))))))
+            (And.intro (fun _ _ hw hk => Products.mkPower_one ho hw hk)
+              (And.intro (Grouping.powersOfRoots o me R ho)
+                (Grouping.productsOfRootPowers o me R ho)))))))
 
 /-! ## Free-symbol scoping helpers -/
 
