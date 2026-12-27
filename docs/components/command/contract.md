@@ -1697,9 +1697,13 @@ around `x` and `binding=t = 0`, `f-subs` runs out from 3 layers on, instead of
 its own: `f-subs` of
 `piecewise(piecewise(defined(piecewise(1/u == 0, 1, 1/t)), 1, 2) == 1, 1/t, piecewise(1/w == 0, 0, y))`
 with `binding=t = 0` is `y` in release 0.2 and needs more than the default
-`max_nodes` now. An answer that keeps such a condition can also run out when a
-second substitution is made in it, even of a symbol that it does not hold: in a
-session, `f-subs` of
+`max_nodes` now. Most such requests have an answer with a few times the default
+limits, but some need far more: `f-subs` of
+`piecewise(y > 0, piecewise(is_positive(piecewise(and(defined(piecewise(and(1/u == 0, y > 0), 1, 1/t)), defined(x)), 1, -1)), x/t, piecewise(1/w == 0, 0/u, x)), q)`
+with `binding=t = 0` and `binding=q = 2` took 6,632 units of work in release
+0.2, and now takes 5,914,929 and more than 128 times the default `max_nodes`. An
+answer that keeps such a condition can also run out when a second substitution
+is made in it, even of a symbol that it does not hold: in a session, `f-subs` of
 `piecewise(derivative(piecewise(1/u == 0, 2, x), x, 1) - derivative(x, x, 1) == 0, log(w), 1/t)`
 with `binding=t = 0` has an answer, and `binding=u = 2` in that answer does not,
 while both bindings in one request give `log(w)`. More is lost where release 0.2

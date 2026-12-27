@@ -120,7 +120,7 @@ fn answer_of(row: &Row) -> String {
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
     let rows = rows();
-    assert_eq!(rows.len(), 254);
+    assert_eq!(rows.len(), 255);
     for row in rows {
         assert_eq!(answer_of(&row), row.answer, "{}", row.case);
     }

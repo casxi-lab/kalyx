@@ -1028,9 +1028,14 @@ preserving `context.retained()` on every error or cancellation:
     `piecewise(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))), acos(exp(1))^(-1), 0)`
     with the condition
     `not(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))))`, which is 0 at
-    every `u`. The condition of the value is substituted here as well and can
-    still fail the request, as in release 0.2: with `log(x/t)` for the second
-    `1/t`, or with `piecewise(1/t > 0, x, 2)`, the substitution fails with
+    every `u`. A bound value can bring the inner `piecewise` in: with `t = 0`
+    and `x = piecewise(1/u == 0, 1, 2)`, `piecewise(defined(x), y, 1/t)` is
+    `piecewise(defined(piecewise(u^(-1) == 0, 1, 2)), y, acos(exp(1))^(-1))`,
+    while `piecewise(x > 0, y, 1/t)` fails with `Fault(OutsideDomain)`, since
+    its condition holds no `defined`, `substitute` or `derivative`. The
+    condition of the value is substituted here as well and can still fail the
+    request, as in release 0.2: with `log(x/t)` for the second `1/t`, or with
+    `piecewise(1/t > 0, x, 2)`, the substitution fails with
     `Fault(OutsideDomain)`, since this condition holds `x*t^(-1) != 0` or
     `t^(-1) > 0`. `substitute_term` makes no exception for the first operand of
     a `substitute` or a `derivative`, nor this one.

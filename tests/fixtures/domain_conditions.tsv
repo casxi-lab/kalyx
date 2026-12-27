@@ -253,3 +253,4 @@ out of reach 45	-	f-subs	-	piecewise(defined(piecewise(1/u == 0, 1, 1/t)), log(x
 out of reach 46	-	f-subs	-	piecewise(defined(log(u) + piecewise(t == 0, 1, 1/u)), 1/t, 2)	binding=t = 0	error | OutsideDomain	-
 out of reach 47	-	f-subs	-	piecewise(defined(x), y, 1/t)	binding=t = 0 ; binding=x = piecewise(1/u == 0, 1, 2)	function-value | piecewise(defined(piecewise(u^(-1) == 0, 1, 2)), y, acos(exp(1))^(-1)) | and(u != 0, defined(piecewise(u^(-1) == 0, 1, 2))) | -	y = 3,u = 1: 3; y = 3,u = 0: none
 out of reach 48	-	f-subs	-	0*piecewise(y > 0, x, 1/t)	binding=t = 0	function-value | 0 | y > 0 | -	x = 2,y = 1: 0; x = 2,y = -1: none
+out of reach 49	-	f-subs	-	piecewise(x > 0, y, 1/t)	binding=t = 0 ; binding=x = piecewise(1/u == 0, 1, 2)	error | OutsideDomain	-
