@@ -16991,6 +16991,9 @@ enum Expected {
     Fault(FaultKind),
 }
 
+/// The input, the bindings and the precision of a request, and what it gives.
+type ApproxRow<'a> = (&'a str, &'a [&'a str], &'a str, Expected);
+
 #[test]
 fn approx_decides_conditions_with_undefined_and_undecided_parts() {
     use Expected::{Fault, Near, Point, State};
@@ -17000,7 +17003,7 @@ fn approx_decides_conditions_with_undefined_and_undecided_parts() {
     const BITS: &str = "53";
     const CAP: &str =
         "bits: 24; rounding: nearest; abs: 0; rel: 1/8388608; guards: 16..64; iterations: 1";
-    let rows: [(&str, &[&str], &str, Expected); 41] = [
+    let rows: [ApproxRow; 41] = [
         // Connectives: an operand that decides does so beside one without a value, and
         // otherwise a state, an undecided operand and the first error come in this order.
         (
@@ -17246,9 +17249,13 @@ fn approx_decides_conditions_with_undefined_and_undecided_parts() {
         ),
     ];
     // One logarithm of a number takes more than the default work.
-    let limits = Limits::new().with_max_work(50_000_000);
+    check_approx(&rows, Limits::new().with_max_work(50_000_000));
+}
+
+/// Checks the answers of `approx` to `rows` under `limits`.
+fn check_approx(rows: &[ApproxRow], limits: Limits) {
     let c = &mut context(wide());
-    for (input, bindings, precision, expected) in rows {
+    for &(input, bindings, precision, ref expected) in rows {
         let mut request = Request::new("approx", "", input)
             .with_operand("precision", precision)
             .with_operand("scope", "-");
@@ -17258,12 +17265,12 @@ fn approx_decides_conditions_with_undefined_and_undecided_parts() {
         let (outcome, _) = run(&request, limits);
         let label = format!("{input} at {bindings:?}: {:?}", outcome.result());
         match (expected, outcome.result()) {
-            (Point(value), Ok(Settled::Value(Answer::RealBall(found)))) => {
-                let value = Rational::from(i64::from(value));
+            (Expected::Point(value), Ok(Settled::Value(Answer::RealBall(found)))) => {
+                let value = Rational::from(i64::from(*value));
                 assert!(found.ball().is_singleton(), "{label}");
                 assert!(found.ball().contains(&value, c).unwrap(), "{label}");
             }
-            (Near(digits), Ok(Settled::Value(Answer::RealBall(found)))) => {
+            (Expected::Near(digits), Ok(Settled::Value(Answer::RealBall(found)))) => {
                 let scale = "0".repeat(digits.len() - 2);
                 for (last, is_inside) in [("", true), (" + 10^(-15)", false)] {
                     let number = format!("{}/1{scale}{last}", &digits[2..]);
@@ -17272,15 +17279,110 @@ fn approx_decides_conditions_with_undefined_and_undecided_parts() {
                     assert_eq!(is_found.unwrap(), is_inside, "{label}");
                 }
             }
-            (State(state), Ok(Settled::State(found))) => assert_eq!(*found, state, "{label}"),
-            (Fault(kind), Err(found)) => {
-                assert_eq!(found.kind(), ErrorKind::Fault(kind), "{label}");
+            (Expected::State(state), Ok(Settled::State(found))) => {
+                assert_eq!(found, state, "{label}")
+            }
+            (Expected::Fault(kind), Err(found)) => {
+                assert_eq!(found.kind(), ErrorKind::Fault(*kind), "{label}");
                 assert_eq!(found.span(), None, "{label}");
                 assert_eq!(frames(found), [("approx", 0)], "{label}");
             }
             _ => panic!("{label}"),
         }
     }
+}
+
+// The first attempt tries a condition at 8 bits, which do not decide `x > 1/1000` for
+// x = 1/999. What the try then meets beyond it, and the attempt itself does not, changes
+// no answer. With one attempt no later one can make up for the first.
+#[test]
+fn approx_takes_no_error_from_a_try_that_decides_nothing() {
+    const X: &str = "x = 1/999";
+    // The input, its bindings, the iteration cap and the answer.
+    let rows: [(&str, &[&str], u32, u32); 8] = [
+        // Names without a value.
+        ("piecewise(or(x > 1/1000, y > 0), 1, 2)", &[X], 4096, 1),
+        ("piecewise(and(x < 1/1000, y > 0), 1, 2)", &[X], 4096, 2),
+        ("piecewise(or(x > 1/1000, defined(y)), 1, 2)", &[X], 4096, 1),
+        // `max_exponent`, `max_integer_bits` and the iteration cap.
+        (
+            "piecewise(or(x > 1/1000, rootn(y, z) > 0), 1, 2)",
+            &[X, "y = 2", "z = 5120"],
+            4096,
+            1,
+        ),
+        (
+            "piecewise(or(x > 1/1000, exp(y) > 0), 1, 2)",
+            &[X, "y = 10^6"],
+            4096,
+            1,
+        ),
+        (
+            "piecewise(or(x > 1/1000, exp(y) > 0), 1, 2)",
+            &[X, "y = 1"],
+            1,
+            1,
+        ),
+        // An operand without a value beside the undecided one.
+        (
+            "piecewise(or(log(y) == 0, x > 1/1000), 1, 2)",
+            &[X, "y = 0"],
+            4096,
+            1,
+        ),
+        // Here the try decides, and the attempt itself would reach the iteration cap.
+        ("piecewise(exp(1) > 2, 1, 2)", &[], 7, 1),
+    ];
+    let rows = rows.map(|(input, bindings, iterations, value)| {
+        let precision = format!(
+            "bits: 24; rounding: nearest; abs: 0; rel: 1/8388608; guards: 16..16; \
+             iterations: {iterations}"
+        );
+        (input, bindings, precision, value)
+    });
+    let rows = rows
+        .each_ref()
+        .map(|(input, bindings, precision, value)| -> ApproxRow {
+            (input, bindings, precision, Expected::Point(*value))
+        });
+    check_approx(&rows, Limits::new());
+}
+
+// A kernel fails when it is asked for more bits than it works at, and 8 are fewer than
+// those of the request.
+#[test]
+fn approx_tries_every_function_at_fewer_bits_than_the_request() {
+    for call in [
+        "sin(x)",
+        "cos(x)",
+        "tan(x)",
+        "asin(x)",
+        "acos(x)",
+        "atan(x)",
+        "exp(x)",
+        "log(x)",
+        "sqrt(x)",
+        "rootn(x, 3)",
+        "abs(x)",
+    ] {
+        let input = format!("piecewise({call} < 9, 1, 2)");
+        for precision in ["24", "60"] {
+            let row = (&*input, &["x = 1/3"][..], precision, Expected::Point(1));
+            check_approx(&[row], Limits::new());
+        }
+    }
+}
+
+// At the bits of the attempt alone, each of these takes more than the default work.
+#[test]
+fn approx_decides_simple_conditions_within_the_default_work() {
+    use Expected::Point;
+    let rows: [ApproxRow; 3] = [
+        ("piecewise(pi == pi, 1, 2)", &[], "60", Point(1)),
+        ("piecewise(log(2) < log(2), 1, 2)", &[], "24", Point(2)),
+        ("piecewise(sin(i) == sin(i), 1, 2)", &[], "60", Point(1)),
+    ];
+    check_approx(&rows, Limits::new());
 }
 
 // An operand of a condition that is given up after some of its parts leaves none of
