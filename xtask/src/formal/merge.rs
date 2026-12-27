@@ -21,7 +21,7 @@ use super::receipt::{self, Checks, Job, Merge, Part, Receipt, SCHEMA};
 use super::registry::{self, State, Target};
 use super::run::{self, Gate, Phase};
 use super::toolchain::sha256;
-use super::{base, comparator, guard, lean, mutants, qualify, waiver};
+use super::{base, comparator, guard, lean, mutants, premises, qualify, waiver};
 
 /// The wall-clock limit of the gate, from the start of its first job to the
 /// end of its merge.
@@ -466,6 +466,18 @@ pub fn merge(root: &Path, layout: &Layout, paths: &[PathBuf], job: Option<Durati
     let kept = Vec::from_iter(receipts.iter().map(|(_, receipt)| receipt));
     merged.checks = check(&kept, &targets, &waived, &mut problems);
     merged.checks.seeds = Some(seeds(&kept, &mut problems));
+    // The premises, from what their targets printed in the receipts: `true`
+    // when there is one and each was compared, without a problem.
+    let verified = |name: &str| {
+        let unit = units.get(&run::target_unit(name));
+        unit.is_some_and(|unit| unit.status == Status::Verified)
+    };
+    let printed = Vec::from_iter(kept.iter().flat_map(|receipt| receipt.printed()));
+    let (found, left) = premises::compared(&targets, &waived, &verified, &printed);
+    let all = left.is_empty() && targets.iter().any(|target| !target.premises.is_empty());
+    merged.checks.premises = (all || !found.is_empty()).then_some(found.is_empty());
+    problems.extend(found);
+    merged.premises = left;
     // The conclusion, which only a merge without a problem synthesizes.
     let failures = receipts.iter().flat_map(|(_, receipt)| &receipt.failures);
     let mut statuses = Vec::from_iter(failures.map(|failure| failure.status));
@@ -480,6 +492,16 @@ pub fn merge(root: &Path, layout: &Layout, paths: &[PathBuf], job: Option<Durati
     merged.waiver_date = date;
     let statements = statements.unwrap_or_default();
     waiver::conclude(&mut merged, layout, &kept, &waivers, &targets, &statements);
+    // A waiver that leaves a premise uncompared is used too.
+    let left = |premise: &registry::Premise| merged.premises.contains_key(&premise.definition);
+    let left = targets.iter().filter(|t| t.premises.iter().any(left));
+    let left = BTreeSet::from_iter(left.map(|target| &target.name));
+    for waived in &mut merged.waivers {
+        waived.used |= waived.waiver.scope.iter().any(|name| left.contains(name));
+    }
+    if merged.passes && merged.waivers.iter().any(|waived| waived.used) {
+        merged.status = Status::Rejected;
+    }
     // The jobs, each with the seconds of its receipts, and the synthetic wall
     // clock: the longest chain of jobs that `needs` gives and the merge to its end.
     let (flag, mut jobs) = (FLAG.as_secs_f64(), BTreeMap::new());
@@ -655,6 +677,9 @@ fn summary(merged: &Merge) -> String {
     lines.extend((merged.passes && status != "VERIFIED").then_some(passes));
     let waivers = (merged.waivers.iter()).map(|waived| format!("- {}", waived.line()));
     lines.extend(waivers);
+    let left = (merged.premises.iter())
+        .map(|(definition, why)| format!("- premise {definition} was not compared: {why}"));
+    lines.extend(left.map(|line| line.escape_debug().to_string()));
     let over = "the synthetic wall clock is above 80% of the wall-clock limit of the gate";
     let over = format!("- {over}, {} s", WALL_CLOCK.as_secs());
     lines.extend(merged.over_80_percent.then_some(over));
@@ -681,8 +706,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::formal::fixture::{self, Fixture};
     use crate::formal::outcome::{Class, Site};
+    use crate::formal::premises::tests::{linked, printed};
     use crate::formal::process::LimitBy;
     use crate::formal::receipt::{Command, Failure, Gates, Image, Inputs, Mode, Unit};
+    use crate::formal::receipt::{PremiseSide, Printed};
     use crate::formal::run::tests::register;
     use crate::formal::waiver::tests::waive;
     use crate::formal::{lanes, registry};
@@ -1230,7 +1257,8 @@ pub(crate) mod tests {
                 names: true,
                 waivers: true,
                 extraction: true,
-                seeds: Some(true)
+                seeds: Some(true),
+                premises: None
             }
         );
         let module = |name: &str| name.to_string();
@@ -2072,6 +2100,151 @@ pub(crate) mod tests {
         let none = merged(&|receipt| receipt.part = None);
         let problem = "the receipt of target/a/2 records no part";
         no_conclusion(&none, &[problem.to_string()]);
+    }
+
+    /// The definition of the premise of [`premised`].
+    const PREMISE: &str = "Kalyx.Statements.Q.Adds";
+
+    /// A checkout of the target `p` and of `q`, whose premise restates a
+    /// statement of `p`.
+    fn premised(label: &str) -> Fixture {
+        checkout(label, &linked(&["Adds"]).0.to_string())
+    }
+
+    /// The merge in `fixture`, one of [`premised`], of receipts in which each
+    /// target printed its side, after `edit` of the receipt of each.
+    fn compared(fixture: &Fixture, edit: &dyn Fn(&str, &mut Receipt)) -> Merge {
+        let mut paths = vec![write(fixture, "job", &qualification(fixture))];
+        for (target, side) in [("p", PremiseSide::Provider), ("q", PremiseSide::Consumer)] {
+            let shard = format!("target/{target}/1");
+            let mut part = receipt(fixture, &shard, &units_of(target));
+            let mut record = receipt::Target::default();
+            record.premises.push(printed(side, "Adds"));
+            part.proof_targets.insert(target.to_string(), record);
+            edit(target, &mut part);
+            paths.push(write(fixture, target, &part));
+        }
+        merge_in(fixture, &paths)
+    }
+
+    #[test]
+    fn the_merge_compares_what_both_targets_printed_of_a_premise() {
+        let fixture = premised("merge-premise");
+        let whole = compared(&fixture, &|_, _| {});
+        verified(&whole);
+        let seen = |merged: &Merge| (merged.checks.premises, merged.passes, merged.premises.len());
+        assert_eq!(seen(&whole), (Some(true), true, 0));
+        // The merge gives no conclusion, for one problem that starts with
+        // `problem`, where `edit` changes what `side` printed.
+        let fails = |side: &str, problem: &str, edit: &dyn Fn(&mut Vec<Printed>)| {
+            let merged = compared(&fixture, &|target, part| {
+                let record = part.proof_targets.get_mut(target).expect("the target");
+                if target == side {
+                    edit(&mut record.premises);
+                }
+            });
+            no_conclusion(&merged, &merged.problems[..1]);
+            assert_eq!(seen(&merged), (Some(false), false, 0));
+            assert!(
+                merged.problems[0].starts_with(problem),
+                "{:?}",
+                merged.problems
+            );
+        };
+        for (side, word) in [("q", "consumer"), ("p", "provider")] {
+            let of = |problem: &str| format!("target q: premise {PREMISE}: {problem}");
+            let by = |problem: &str| of(&format!("{side} printed {problem}"));
+            // The same text over a generated type that differs.
+            let nat = "type generated.charge.Record.mk = [] (forall default const.Nat[]";
+            let unit = nat.replace("Nat", "Unit");
+            let differs = of("type generated.charge.Record.mk differs: …");
+            fails(side, &differs, &|sides| {
+                (sides[0].lines.iter_mut()).for_each(|line| *line = line.replace(nat, &unit));
+            });
+            // Without its side, with a line less of it, with it twice and with
+            // a side of no premise.
+            fails(side, &by("no side of it"), &|sides| sides.clear());
+            let count = printed(PremiseSide::Consumer, "Adds").count;
+            let cut = by(&format!("{count} lines, and {} are left", count - 1));
+            fails(side, &cut, &|sides| drop(sides[0].lines.pop()));
+            let twice = by("its side 2 times");
+            fails(side, &twice, &|sides| sides.push(sides[0].clone()));
+            let other =
+                format!("target {side}: it printed the side {word} of Kalyx.Statements.Q.opened");
+            fails(side, &other, &|sides| {
+                sides.push(printed(sides[0].side, "opened"))
+            });
+        }
+    }
+
+    #[test]
+    fn a_waiver_of_the_target_that_takes_a_premise_leaves_it_uncompared() {
+        let fixture = premised("merge-premise-waived");
+        // Whether or not the targets printed their sides.
+        let merged = |keep: bool| {
+            compared(&fixture, &|_, part| {
+                let records = part.proof_targets.values_mut();
+                records.for_each(|record| record.premises.retain(|_| keep));
+            })
+        };
+        waive(&fixture, "q", "9999-12-31");
+        let why = "a waiver covers the target q";
+        for merged in [true, false].map(merged) {
+            assert_eq!(merged.problems, Vec::<String>::new());
+            assert_eq!((merged.status, merged.passes), (Status::Rejected, true));
+            assert_eq!(
+                (merged.waivers[0].used, merged.checks.premises),
+                (true, None)
+            );
+            assert_eq!(
+                merged.premises,
+                BTreeMap::from([(PREMISE.into(), why.into())])
+            );
+            let line = format!("- premise {PREMISE} was not compared: {why}\n");
+            assert!(summary(&merged).contains(&line));
+        }
+        // A waiver of the target that proves it alone leaves it without a basis.
+        waive(&fixture, "p", "9999-12-31");
+        let why = "a waiver covers the target p that proves it and not q: a waiver must cover both";
+        for merged in [true, false].map(merged) {
+            no_conclusion(&merged, &[format!("target q: premise {PREMISE}: {why}")]);
+            assert_eq!(
+                (merged.checks.premises, merged.passes),
+                (Some(false), false)
+            );
+        }
+        // Nor does it pass where the waiver is of use, as that target failed.
+        let failed = compared(&fixture, &|target, part| {
+            if target == "p" {
+                let units = part.units.values_mut();
+                units.for_each(|unit| unit.status = Status::Rejected);
+                part.proof_targets.clear();
+            }
+        });
+        no_conclusion(&failed, &[format!("target q: premise {PREMISE}: {why}")]);
+        assert_eq!(
+            (failed.checks.premises, failed.passes),
+            (Some(false), false)
+        );
+    }
+
+    #[test]
+    fn a_premise_of_a_rejected_target_leaves_the_merge_rejected() {
+        let fixture = premised("merge-premise-rejected");
+        for rejected in ["p", "q"] {
+            let merged = compared(&fixture, &|target, part| {
+                if target == rejected {
+                    let units = part.units.values_mut();
+                    units.for_each(|unit| unit.status = Status::Rejected);
+                    part.proof_targets.clear();
+                }
+            });
+            assert_eq!(merged.problems, Vec::<String>::new());
+            assert_eq!((merged.status, merged.passes), (Status::Rejected, false));
+            let why = format!("the target {rejected} is not verified");
+            assert_eq!(merged.premises, BTreeMap::from([(PREMISE.into(), why)]));
+            assert_eq!(merged.checks.premises, None);
+        }
     }
 
     #[test]

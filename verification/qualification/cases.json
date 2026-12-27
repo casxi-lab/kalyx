@@ -2367,6 +2367,360 @@
       "external_functions": [],
       "external_types": [],
       "loop_sources": []
+    },
+    {
+      "name": "sparse-copy-table",
+      "module": "Qual.SparseCopyTable",
+      "start_from": [
+        "crate::sparse_copy_table"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "nested-class-field",
+      "module": "Qual.NestedClassField",
+      "start_from": [
+        "crate::nested_class_field"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "source-in-record-update",
+      "module": "Qual.SourceInRecordUpdate",
+      "start_from": [
+        "crate::source_in_record_update"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "mut-table-lent-shared",
+      "module": "Qual.MutTableLentShared",
+      "start_from": [
+        "crate::mut_table_lent_shared"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "mut_table_lent_shared.raise_first_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "link-walk-with-mut-table",
+      "module": "Qual.LinkWalkWithMutTable",
+      "start_from": [
+        "crate::link_walk_with_mut_table"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "link_walk_with_mut_table.reaches_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "components-in-one-write-set",
+      "module": "Qual.ComponentsInOneWriteSet",
+      "start_from": [
+        "crate::components_in_one_write_set"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "components_in_one_write_set.take_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "result-array-by-value",
+      "module": "Qual.ResultArrayByValue",
+      "start_from": [
+        "crate::result_array_by_value"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "result_array_by_value.found_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "plan-loop-descent",
+      "module": "Qual.PlanLoopDescent",
+      "start_from": [
+        "crate::plan_loop_descent"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "plan_loop_descent.step_loop src/lib.rs",
+        "plan_loop_descent.copied_loop src/lib.rs",
+        "plan_loop_descent.lowest_loop src/lib.rs",
+        "plan_loop_descent.above_loop src/lib.rs",
+        "plan_loop_descent.left_loop src/lib.rs",
+        "plan_loop_descent.removes_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "enum-in-two-parts",
+      "module": "Qual.EnumInTwoParts",
+      "start_from": [],
+      "parts": [
+        {
+          "module": "Qual.EnumInTwoParts.Objects",
+          "start_from": [
+            "crate::enum_in_two_parts::objects"
+          ]
+        },
+        {
+          "module": "Qual.EnumInTwoParts.Capabilities",
+          "start_from": [
+            "crate::enum_in_two_parts::capabilities"
+          ]
+        }
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "queue-neighbours-in-copies",
+      "module": "Qual.QueueNeighboursInCopies",
+      "start_from": [
+        "crate::queue_neighbours_in_copies"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "optional-registrations",
+      "module": "Qual.OptionalRegistrations",
+      "start_from": [
+        "crate::optional_registrations"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "optional_registrations.elsewhere_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "links-by-wait-kind",
+      "module": "Qual.LinksByWaitKind",
+      "start_from": [
+        "crate::links_by_wait_kind"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "links_by_wait_kind.position_of_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "fields-of-nested-elements",
+      "module": "Qual.FieldsOfNestedElements",
+      "start_from": [
+        "crate::fields_of_nested_elements"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": [
+        "fields_of_nested_elements.write_back_loop src/lib.rs"
+      ]
+    },
+    {
+      "name": "r8-variant-named-bool",
+      "module": "Qual.R8VariantNamedBool",
+      "start_from": [
+        "crate::r8_variant_named_bool"
+      ],
+      "expect": "ill-typed",
+      "type_errors_in": "Funs.lean",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "r8-variant-named-result",
+      "module": "Qual.R8VariantNamedResult",
+      "start_from": [
+        "crate::r8_variant_named_result"
+      ],
+      "expect": "ill-typed",
+      "type_errors_in": "Funs.lean",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "r9-lean-keyword-binding",
+      "module": "Qual.R9LeanKeywordBinding",
+      "start_from": [
+        "crate::r9_lean_keyword_binding"
+      ],
+      "expect": "ill-typed",
+      "type_errors_in": "Funs.lean",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "option-slice-call-in-value",
+      "module": "Qual.OptionSliceCallInValue",
+      "start_from": [
+        "crate::option_slice_call_in_value"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Nested borrows are not supported yet",
+        "[Warn ] Could not translate the body of function 'formal_qualification::option_slice_call_in_value::new because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "option-slice-literal-check",
+      "module": "Qual.OptionSliceLiteralCheck",
+      "start_from": [
+        "crate::option_slice_literal_check"
+      ],
+      "expect": "rejected",
+      "diagnostics": [
+        "[Error] Unimplemented: found a loan and its corresponding borrow in the same region abstraction (this can happen in some situations involving the 'static lifetime)",
+        "[Warn ] Could not translate the body of function 'formal_qualification::option_slice_literal_check::new because of previous error"
+      ],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "option-slice-literal",
+      "module": "Qual.OptionSliceLiteral",
+      "start_from": [
+        "crate::option_slice_literal"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "option-slice-helper",
+      "module": "Qual.OptionSliceHelper",
+      "start_from": [
+        "crate::option_slice_helper"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "record-from-constant",
+      "module": "Qual.RecordFromConstant",
+      "start_from": [
+        "crate::record_from_constant"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "slice-element-by-mut",
+      "module": "Qual.SliceElementByMut",
+      "start_from": [
+        "crate::slice_element_by_mut"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "match-on-pairs",
+      "module": "Qual.MatchOnPairs",
+      "start_from": [
+        "crate::match_on_pairs"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "borrowed-structure-in-field",
+      "module": "Qual.BorrowedStructureInField",
+      "start_from": [
+        "crate::borrowed_structure_in_field"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "root-lent-in-parts",
+      "module": "Qual.RootLentInParts",
+      "start_from": [
+        "crate::root_lent_in_parts"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
+    },
+    {
+      "name": "plan-from-slice-element",
+      "module": "Qual.PlanFromSliceElement",
+      "start_from": [
+        "crate::plan_from_slice_element"
+      ],
+      "expect": "translated",
+      "diagnostics": [],
+      "external_functions": [],
+      "external_types": [],
+      "loop_sources": []
     }
   ]
 }

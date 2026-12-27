@@ -21,6 +21,7 @@ pub enum Site {
     BaseBuild,
     TargetBuild,
     AxiomAudit,
+    PremiseTerms,
     DeclarationRanges,
     CargoCheck,
     Leanchecker,
@@ -33,7 +34,7 @@ impl Site {
     pub fn cap(self) -> Option<Duration> {
         let seconds = match self {
             Site::Charon | Site::CaseAudit | Site::AxiomAudit => 1_800,
-            Site::DeclarationRanges | Site::CargoCheck => 1_800,
+            Site::PremiseTerms | Site::DeclarationRanges | Site::CargoCheck => 1_800,
             Site::Aeneas => 3_600,
             Site::QualificationBuild | Site::IllTypedBuild | Site::BaseBuild => 7_200,
             Site::TargetBuild => 7_200,
@@ -95,17 +96,15 @@ pub fn classify(site: Site, ran: &Ran, own: usize, unread: Option<&str>) -> Verd
     let name = &ran.name;
     // Each gives a reason for any command that did not exit.
     let killed = match site {
-        Site::Charon => charon_killed(ran),
+        Site::Charon | Site::CargoCheck => charon_killed(ran),
         Site::QualificationBuild
         | Site::IllTypedBuild
         | Site::CaseAudit
         | Site::BaseBuild
         | Site::TargetBuild
         | Site::AxiomAudit => killed(ran),
-        Site::DeclarationRanges => killed(ran),
-        Site::Aeneas | Site::CargoCheck | Site::Leanchecker | Site::Comparator | Site::Git => {
-            stopped(ran)
-        }
+        Site::PremiseTerms | Site::DeclarationRanges => killed(ran),
+        Site::Aeneas | Site::Leanchecker | Site::Comparator | Site::Git => stopped(ran),
     };
     let signal = ran.code().filter(|code| *code > 128).map(|code| {
         format!("{name} exited with {code}, the status of a process that a signal ended")
@@ -124,6 +123,9 @@ pub fn classify(site: Site, ran: &Ran, own: usize, unread: Option<&str>) -> Verd
     let exited = format!("{name} exited with {code}");
     let owned = format!("{exited}: {own} errors or warnings in kalyx's own modules");
     let unbuilt = (ran.output.lines()).any(|line| line.starts_with("error: Child exited with "));
+    // An error in the code names its place; one of a full disk does not.
+    let mut errors = (ran.output.split("\n\n")).filter(|text| text.starts_with("error"));
+    let placed = errors.any(|error| error.contains("--> "));
     let (class, reason) = match site {
         _ if budget => (Class::Budget, failed.join("; ")),
         _ if !failed.is_empty() => (Class::ToolFailure, failed.join("; ")),
@@ -135,7 +137,9 @@ pub fn classify(site: Site, ran: &Ran, own: usize, unread: Option<&str>) -> Verd
             format!("{exited}: what it compares was not built"),
         ),
         Site::Comparator if code == 1 => (Class::ProofFailure, exited),
-        Site::DeclarationRanges | Site::Comparator | Site::Git => (Class::ToolFailure, exited),
+        Site::PremiseTerms | Site::DeclarationRanges => (Class::ToolFailure, exited),
+        Site::CargoCheck if !placed => (Class::ToolFailure, exited),
+        Site::Comparator | Site::Git => (Class::ToolFailure, exited),
         Site::Charon
         | Site::Aeneas
         | Site::QualificationBuild
@@ -205,7 +209,8 @@ pub fn exit_codes(output: &str) -> Vec<&str> {
 /// Why Charon did not finish by itself: it was ended by a signal or ran out
 /// of time; it exited with 255, which it does only when a signal ended the
 /// Cargo it runs; or Cargo reports that a process it ran, such as the Charon
-/// driver, was ended by a signal, as in `(signal: 9, SIGKILL: kill)`.
+/// driver, was ended by a signal, as in `(signal: 9, SIGKILL: kill)`. The
+/// `cargo build` of a source mutant, which Charon runs too, is judged alike.
 pub fn charon_killed(charon: &Ran) -> Option<String> {
     const MARK: &str = "(signal: ";
     if charon.code() == Some(255) {
@@ -319,7 +324,7 @@ pub(crate) mod conventions {
     use crate::formal::process::{Ended, Limit, LimitBy};
 
     /// Every site.
-    pub const SITES: [Site; 13] = [
+    pub const SITES: [Site; 14] = [
         Site::Charon,
         Site::Aeneas,
         Site::QualificationBuild,
@@ -328,6 +333,7 @@ pub(crate) mod conventions {
         Site::BaseBuild,
         Site::TargetBuild,
         Site::AxiomAudit,
+        Site::PremiseTerms,
         Site::DeclarationRanges,
         Site::CargoCheck,
         Site::Leanchecker,
@@ -336,7 +342,8 @@ pub(crate) mod conventions {
     ];
 
     /// The sites that run tools on the code: Charon, Aeneas, the four
-    /// builds, the two audits and `leanchecker`.
+    /// builds, the two audits, the terms of premises, `leanchecker` and the
+    /// `cargo build` of a source mutant.
     pub const TOOLS: &[Site] = &[
         Site::Charon,
         Site::Aeneas,
@@ -346,7 +353,9 @@ pub(crate) mod conventions {
         Site::BaseBuild,
         Site::TargetBuild,
         Site::AxiomAudit,
+        Site::PremiseTerms,
         Site::Leanchecker,
+        Site::CargoCheck,
     ];
 
     /// The sites whose `lake build` log reports the Lean processes it ran.
@@ -469,7 +478,19 @@ pub(crate) mod conventions {
                 ),
                 limit: limit(LONG, LimitBy::Cap),
                 ends: |ended| *ended == Ended::Exited(101),
-                sites: &[Site::Charon],
+                sites: &[Site::Charon, Site::CargoCheck],
+                own: 0,
+                class: Class::ToolFailure,
+            },
+            Row {
+                name: "cargo-names-no-place",
+                script: Some(
+                    "printf 'warning: unused variable\\n --> src/lib.rs:1:1\\n\\n\
+                     error: failed to write: No space left on device\\n' >&2; exit 101",
+                ),
+                limit: limit(LONG, LimitBy::Cap),
+                ends: |ended| *ended == Ended::Exited(101),
+                sites: &[Site::CargoCheck],
                 own: 0,
                 class: Class::ToolFailure,
             },
@@ -859,11 +880,21 @@ mod tests {
             .filter(|site| *site != Site::BaseBuild)
         {
             let name = word(&site);
-            let verdict = classify(site, &ran(&name, Ended::Exited(2), "error: x\n"), 0, None);
+            let verdict = classify(
+                site,
+                &ran(&name, Ended::Exited(2), "error: x\n --> a.rs:1:1\n"),
+                0,
+                None,
+            );
+            // The printer of the terms judges no proof.
+            let class = match site {
+                Site::PremiseTerms => Class::ToolFailure,
+                _ => Class::ProofFailure,
+            };
             assert_eq!(
                 verdict,
                 Verdict {
-                    class: Class::ProofFailure,
+                    class,
                     reason: Some(format!("{name} exited with 2")),
                 }
             );
@@ -1025,6 +1056,7 @@ mod tests {
             ("base-build", Some(7_200)),
             ("target-build", Some(7_200)),
             ("axiom-audit", Some(1_800)),
+            ("premise-terms", Some(1_800)),
             ("declaration-ranges", Some(1_800)),
             ("cargo-check", Some(1_800)),
             ("leanchecker", None),

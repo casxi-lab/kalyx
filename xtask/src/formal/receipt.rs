@@ -69,6 +69,16 @@ pub struct Receipt {
     pub failures: Vec<Failure>,
 }
 
+impl Receipt {
+    /// What the targets of the receipt printed of premises, each with its target.
+    pub fn printed(&self) -> Vec<(&str, &Printed)> {
+        let targets = self.proof_targets.iter();
+        targets
+            .flat_map(|(name, target)| target.premises.iter().map(move |p| (name.as_str(), p)))
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Mode {
@@ -289,8 +299,9 @@ pub struct TargetPart {
 /// only the base round needs, its state, budget and the seconds of its
 /// commands, what its extraction gave, the SHA-256 of each file that Aeneas
 /// wrote, the declarations of its templates that stay axioms, its proof
-/// modules, whether its generated definitions type-check, the seconds of
-/// each mutant and its problems.
+/// modules, whether its generated definitions type-check, the terms that it
+/// printed of premises, none in a receipt written before it did, the seconds
+/// of each mutant and its problems.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Target {
     pub unit: Option<String>,
@@ -302,8 +313,29 @@ pub struct Target {
     pub declarations: Vec<String>,
     pub proof_modules: Vec<String>,
     pub typed: bool,
+    #[serde(default)]
+    pub premises: Vec<Printed>,
     pub mutants: BTreeMap<String, f64>,
     pub problems: Vec<String>,
+}
+
+/// The side of a premise that a target prints: that of the target that takes
+/// it or that of the target that proves it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PremiseSide {
+    Consumer,
+    Provider,
+}
+
+/// What a target printed of one side of the premise `definition`: its lines,
+/// without the tag that Lean printed before each, and how many Lean counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Printed {
+    pub side: PremiseSide,
+    pub definition: String,
+    pub count: usize,
+    pub lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,7 +363,8 @@ pub struct Gates {
     pub comparator: bool,
 }
 
-/// The record of a merge; its fields are written in this order.
+/// The record of a merge; its fields are written in this order. `premises`
+/// has why it did not compare a premise, by its definition.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Merge {
     pub schema: u32,
@@ -354,6 +387,8 @@ pub struct Merge {
     pub units: BTreeMap<String, Unit>,
     pub axioms: BTreeMap<String, Vec<String>>,
     pub checks: Checks,
+    #[serde(default)]
+    pub premises: BTreeMap<String, String>,
     pub jobs: BTreeMap<String, Job>,
     pub chain: Vec<String>,
     pub chain_seconds: f64,
@@ -365,8 +400,9 @@ pub struct Merge {
 }
 
 /// Whether the hand-written modules of the receipts of a merge pass its
-/// checks of coverage, names, waivers and extraction, and whether the parts
-/// of each target pass that of their seeds.
+/// checks of coverage, names, waivers and extraction, whether the parts of
+/// each target pass that of their seeds, and whether the premises of the
+/// registry pass theirs, or none where one was not compared or there is none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checks {
     pub coverage: bool,
@@ -374,6 +410,7 @@ pub struct Checks {
     pub waivers: bool,
     pub extraction: bool,
     pub seeds: Option<bool>,
+    pub premises: Option<bool>,
 }
 
 /// A job of the gate in a merge: the seconds of its receipts, its largest
@@ -409,8 +446,8 @@ pub struct Part {
 }
 
 /// A waiver that held on the date of a merge, and whether the merge used
-/// it: a unit of its targets is not `VERIFIED`, or a part of them has a
-/// failure.
+/// it: a unit of its targets is not `VERIFIED`, a part of them has a failure
+/// or a premise that they take was not compared.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Waived {
     pub waiver: Waiver,
@@ -821,6 +858,14 @@ mod tests {
             declarations: vec!["T.f".to_string()],
             proof_modules: vec!["Kalyx.Proofs.T".to_string()],
             typed: true,
+            premises: [PremiseSide::Consumer, PremiseSide::Provider]
+                .map(|side| Printed {
+                    side,
+                    definition: "Kalyx.Statements.T.S".to_string(),
+                    count: 1,
+                    lines: vec!["statement = (sort 0)".to_string()],
+                })
+                .into(),
             mutants: BTreeMap::from([("m".to_string(), 3.25)]),
             problems: vec!["Kalyx.Proofs.T.t depends on sorryAx".to_string()],
         }
@@ -962,6 +1007,7 @@ mod tests {
             demoted: paths(&["Kalyx.Statements.C.S"]),
             restated: paths(&["Kalyx.Statements.C.S", "Kalyx.Statements.C.T"]),
             raised: paths(&["verification/Kalyx/Proofs/C.lean"]),
+            pins: Vec::new(),
             registry: BTreeMap::new(),
             rules: [
                 "statement-change-needs-spec",
@@ -1336,7 +1382,9 @@ mod tests {
                 waivers: true,
                 extraction: true,
                 seeds: Some(true),
+                premises: None,
             },
+            premises: BTreeMap::new(),
             jobs: BTreeMap::from([(
                 "formal run".to_string(),
                 Job {
@@ -1437,8 +1485,10 @@ mod tests {
     "names": true,
     "waivers": true,
     "extraction": true,
-    "seeds": true
+    "seeds": true,
+    "premises": null
   }},
+  "premises": {{}},
   "jobs": {{
     "formal run": {{
       "seconds": 1095.7,
@@ -1557,17 +1607,21 @@ mod tests {
         let record = merged(&fixture, Mode::Manual, None);
         assert_eq!(judged(&fixture, &record, false), verdict("CURRENT", 0, &[]));
         // Paths outside the gate inputs do not count.
-        fixture.write("tools/notes.txt", "a tool\n");
-        fixture.write(".github/scripts/notes.txt", "a script\n");
+        fixture.write("docs/notes.txt", "a note\n");
         fixture.commit_all();
         assert_eq!(judged(&fixture, &record, false), verdict("CURRENT", 0, &[]));
-        fixture.write("verification/notes.txt", "a change\n");
-        fixture.commit_all();
-        let other = "the gate inputs verification of the record are not those of the checkout";
-        assert_eq!(
-            judged(&fixture, &record, false),
-            verdict("not CURRENT", 1, &[other])
-        );
+        let head = fixture.git(&["rev-parse", "HEAD"]);
+        for input in ["verification", ".github/scripts"] {
+            fixture.write(&format!("{input}/notes.txt"), "a change\n");
+            fixture.commit_all();
+            let other =
+                format!("the gate inputs {input} of the record are not those of the checkout");
+            assert_eq!(
+                judged(&fixture, &record, false),
+                verdict("not CURRENT", 1, &[&other])
+            );
+            fixture.git(&["reset", "--quiet", "--hard", head.trim()]);
+        }
     }
 
     #[test]

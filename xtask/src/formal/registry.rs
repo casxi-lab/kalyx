@@ -45,8 +45,9 @@ pub struct Specification {
 }
 
 /// Whether a target is registered for the gate or only planned: a planned
-/// target is only extracted and type-checked, and needs no obligation and
-/// no mutant.
+/// target is only extracted and type-checked, and checked against its
+/// registration when it has an entry in `proves`, and needs no obligation
+/// and no mutant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
@@ -85,7 +86,7 @@ pub struct Target {
     #[serde(default)]
     pub trusted_axioms: Vec<TrustedAxiom>,
     #[serde(default)]
-    pub premises: Vec<Value>,
+    pub premises: Vec<Premise>,
     #[serde(default)]
     pub proof_modules: Vec<String>,
     #[serde(default)]
@@ -162,6 +163,33 @@ pub struct TrustedAxiom {
     pub reason: String,
 }
 
+/// A premise: the proposition `definition` of the statement side, which
+/// restates over the generated types of its target the statement of the
+/// theorem `restates` of another target about `function`, a function that its
+/// target leaves unproved. `copies` are the definitions of the other target
+/// that the statement reaches and the module of the premise repeats, and
+/// `parameters` those that the premise binds instead, in their order.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Premise {
+    pub definition: String,
+    pub restates: String,
+    pub function: String,
+    pub copies: Vec<String>,
+    #[serde(default)]
+    pub parameters: Vec<String>,
+}
+
+impl Premise {
+    /// The problem `found` of the premise of `target`.
+    pub fn problem(&self, target: &Target, found: &str) -> String {
+        format!(
+            "target {}: premise {}: {found}",
+            target.name, self.definition
+        )
+    }
+}
+
 /// An obligation: a statement and the theorems that establish it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,6 +238,68 @@ fn blank(text: &Option<String>) -> bool {
     text.as_deref().is_none_or(|text| text.trim().is_empty())
 }
 
+/// The formal target of `targets` other than `target` that registers the
+/// theorem which `premise` restates.
+pub fn provider<'a>(
+    targets: &'a [Target],
+    target: &Target,
+    premise: &Premise,
+) -> Option<&'a Target> {
+    let restated = |o: &Obligation| o.theorems.contains(&premise.restates);
+    (targets.iter())
+        .filter(|other| other.state == State::Formal && other.name != target.name)
+        .find(|other| other.obligations.iter().any(restated))
+}
+
+/// The static rules of the premises of `targets`: each is registered once, by
+/// a formal target that lists its function in `unclosed`, and restates a
+/// theorem of another formal target, which lists the function in `proves`.
+/// Neither has a directory `models`: its generated functions import the files
+/// of that, where an instance or a macro may change what they mean, and the
+/// comparison of the premises sees their types alone.
+pub fn premise_rules(targets: &[Target]) -> Vec<String> {
+    let (mut problems, mut definitions) = (Vec::new(), BTreeSet::new());
+    for (target, premise) in targets
+        .iter()
+        .flat_map(|t| t.premises.iter().map(move |p| (t, p)))
+    {
+        let function = &premise.function;
+        let mut found = Vec::new();
+        if !definitions.insert(&premise.definition) {
+            found.push("it is registered twice".to_string());
+        }
+        if target.state != State::Formal {
+            found.push("a planned target takes no premise".to_string());
+        }
+        if !target.unclosed.contains(function) {
+            found.push(format!("the target does not list {function} in unclosed"));
+        }
+        let provider = provider(targets, target, premise);
+        let reviewed = [Some(target), provider].into_iter().flatten();
+        found.extend(reviewed.filter(|t| t.models.is_some()).map(|t| {
+            let name = &t.name;
+            format!("the target {name} has reviewed external declarations, which its generated functions import")
+        }));
+        match provider {
+            None => found.push(format!(
+                "no other formal target registers the theorem {}",
+                premise.restates
+            )),
+            Some(provider) if !provider.proves.contains(function) => found.push(format!(
+                "the target {} does not list {function} in proves",
+                provider.name
+            )),
+            Some(_) => {}
+        }
+        problems.extend(
+            found
+                .into_iter()
+                .map(|found| premise.problem(target, &found)),
+        );
+    }
+    problems
+}
+
 /// The static rules of the registry: names, modules and theorems are
 /// unique; a target name is made of lowercase letters, digits and hyphens
 /// and starts with a letter or a digit; a target with a module has a root
@@ -217,9 +307,10 @@ fn blank(text: &Option<String>) -> bool {
 /// obligation a theorem, every mutant a theorem of its target that is to
 /// fail; `proves`, `unclosed` and `derived` are disjoint; a cut point gives
 /// its source and reason; no target registers more than [`MUTANTS`]
-/// mutants; and a target with parts has no budget of its own, at most as
+/// mutants; a target with parts has no budget of its own, at most as
 /// many parts, whose budgets add up to at most as much, as [`PARTS`] gives,
-/// and each of its mutants in exactly one part, which names no other.
+/// and each of its mutants in exactly one part, which names no other; and the
+/// premises keep their rules ([`premise_rules`]).
 pub fn rules(registry: &Registry) -> Vec<String> {
     let mut problems = Vec::new();
     let (mut names, mut modules, mut theorems) =
@@ -347,6 +438,7 @@ pub fn rules(registry: &Registry) -> Vec<String> {
             }
         }
     }
+    problems.extend(premise_rules(&registry.targets));
     problems
 }
 
@@ -403,11 +495,16 @@ pub fn check(targets: &str, models: &str) -> Result<(Registry, Vec<String>), Str
     let registry = parse(targets)?;
     for target in &registry.targets {
         let name = &target.name;
-        if !target.premises.is_empty() {
-            problems.push(format!("target {name}: premises are not supported yet"));
-        }
         if !target.exclude.is_empty() {
             problems.push(format!("target {name}: exclude is not supported yet"));
+        }
+        // For now: whoever registers the first `models` removes this, and
+        // first settles how the gate checks a reviewed file against its
+        // template, which `externals::install` does only in part.
+        if target.models.is_some() {
+            problems.push(format!(
+                "target {name}: reviewed external declarations are not supported yet"
+            ));
         }
     }
     problems.extend(super::merge::budget_problems(&registry.targets));
@@ -1020,12 +1117,114 @@ pub(crate) mod tests {
         );
     }
 
+    /// [`valid`] with a formal target `reader`, whose premise restates the
+    /// theorem of `table` about `lookup`, which `reader` leaves unproved.
+    fn premised() -> Value {
+        let (mut registry, theorem) = (valid(), "Kalyx.Proofs.Reader.read_refines");
+        let theorems = table(&mut registry)["obligations"][0]["theorems"].clone();
+        let function = "kernel/src/table.rs#lookup";
+        let reader = json!({
+            "name": "reader",
+            "unclosed": [function],
+            "premises": [{
+                "definition": "Kalyx.Statements.Reader.Lookup",
+                "restates": theorems[0],
+                "function": function,
+                "copies": []
+            }],
+            "obligations": [{"id": "read", "theorems": [theorem]}],
+            "mutants": [{"name": "m", "file": "f", "find": "a", "replace": "b", "fails": [theorem]}]
+        });
+        registry["targets"]
+            .as_array_mut()
+            .expect("the targets")
+            .push(reader);
+        registry
+    }
+
     #[test]
-    fn non_empty_premises_are_refused() {
-        assert_eq!(
-            unsupported(r#"{"name": "a", "state": "planned", "premises": [{}]}"#),
-            ["target a: premises are not supported yet"]
+    fn the_registry_entries_of_a_premise_are_checked() {
+        // The problems of `premised` after `edit`, without the premise.
+        let broken = |edit: &dyn Fn(&mut Value)| {
+            let mut registry = premised();
+            edit(&mut registry["targets"]);
+            let found = rules(&parse(&registry.to_string()).expect("a registry")).into_iter();
+            let label = "target reader: premise Kalyx.Statements.Reader.Lookup: ";
+            let short = |found: String| found.strip_prefix(label).map(String::from);
+            Vec::from_iter(found.map(|found| short(found.clone()).unwrap_or(found)))
+        };
+        assert_eq!(broken(&|_| ()), Vec::<String>::new());
+        let theorem = premised()["targets"][2]["premises"][0]["restates"].clone();
+        let none = format!(
+            "no other formal target registers the theorem {}",
+            theorem.as_str().expect("a name")
         );
+        let function = "kernel/src/table.rs#lookup";
+        let not = |list: &str, target: &str| {
+            format!("the target {target}does not list {function} in {list}")
+        };
+        type Edit = fn(&mut Value);
+        let reviewed = |target: &str| {
+            format!(
+                "the target {target} has reviewed external declarations, which its generated functions import"
+            )
+        };
+        let cases: [(Edit, String); 9] = [
+            // Those of either side may change what its functions mean.
+            (|t| t[2]["models"] = json!("m"), reviewed("reader")),
+            (|t| t[0]["models"] = json!("m"), reviewed("table")),
+            (
+                |t| t[2]["state"] = json!("planned"),
+                "a planned target takes no premise".to_string(),
+            ),
+            (|t| t[2]["unclosed"] = json!([]), not("unclosed", "")),
+            (|t| t[0]["proves"] = json!([]), not("proves", "table ")),
+            // The theorem of a planned target, of the target itself and of none.
+            (|t| t[0]["state"] = json!("planned"), none),
+            (
+                |t| t[2]["premises"][0]["restates"] = json!("Kalyx.Proofs.Reader.read_refines"),
+                "no other formal target registers the theorem Kalyx.Proofs.Reader.read_refines"
+                    .to_string(),
+            ),
+            (
+                |t| t[2]["premises"][0]["restates"] = json!("Kalyx.Spec.Table.lookup_total"),
+                "no other formal target registers the theorem Kalyx.Spec.Table.lookup_total"
+                    .to_string(),
+            ),
+            (
+                |t| {
+                    let first = t[2]["premises"][0].clone();
+                    t[2]["premises"] = json!([first, first]);
+                },
+                "it is registered twice".to_string(),
+            ),
+        ];
+        for (edit, problem) in cases {
+            assert_eq!(broken(&edit), [problem]);
+        }
+        // An entry has its five fields and no other, and `parameters` alone
+        // may be left out.
+        let refused = |edit: &dyn Fn(&mut Value)| {
+            let mut registry = premised();
+            edit(&mut registry["targets"][2]["premises"][0]);
+            parse(&registry.to_string()).expect_err("not a premise")
+        };
+        let error = refused(&|premise| premise["target"] = json!("table"));
+        assert!(error.contains("unknown field `target`"), "{error}");
+        for field in ["definition", "restates", "function", "copies"] {
+            let error =
+                refused(&|premise| _ = premise.as_object_mut().expect("a premise").remove(field));
+            assert!(
+                error.contains(&format!("missing field `{field}`")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn premises_that_keep_the_rules_are_accepted() {
+        let (_, problems) = check(&premised().to_string(), NO_MODELS).expect("valid registries");
+        assert_eq!(problems, Vec::<String>::new());
     }
 
     #[test]
@@ -1044,6 +1243,27 @@ pub(crate) mod tests {
             unsupported(r#"{"name": "a", "state": "planned", "exclude": ["k::f"]}"#),
             ["target a: exclude is not supported yet"]
         );
+    }
+
+    #[test]
+    fn reviewed_external_declarations_of_a_target_are_refused_and_those_of_a_case_are_read() {
+        let refused = |name: &str| {
+            format!("target {name}: reviewed external declarations are not supported yet")
+        };
+        let planned = r#"{"name": "a", "state": "planned", "models": "verification/externals/M"}"#;
+        assert_eq!(unsupported(planned), [refused("a")]);
+        let mut registry = valid();
+        let formal = &mut registry["targets"][0];
+        formal["models"] = json!("verification/externals/M");
+        let name = formal["name"].as_str().expect("a name").to_string();
+        let (read, problems) = check(&registry.to_string(), NO_MODELS).expect("valid registries");
+        assert_eq!(read.targets[0].state, State::Formal);
+        assert_eq!(problems, [refused(&name)]);
+        // The qualification cases are no targets.
+        let cases = include_str!("../../../verification/qualification/cases.json");
+        let cases = crate::formal::qualify::load_cases(cases, &crate::formal::Layout::PRODUCTION);
+        let cases = cases.expect("the committed cases are valid");
+        assert!(cases.iter().any(|case| case.models.is_some()));
     }
 
     #[test]

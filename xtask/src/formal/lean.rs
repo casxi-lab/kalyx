@@ -113,9 +113,17 @@ pub fn module_file(module: &str) -> String {
     format!("{}.lean", module.replace('.', "/"))
 }
 
+/// Whether `line` of a Lean or Lake log reports an error: `error:` or, for an
+/// error that Lean names, the word `error(<name>):`, as `lake env lean`
+/// prints it; the log of a Lake build leaves the name out.
+pub fn reports_error(line: &str) -> bool {
+    let named = |word: &str| word.starts_with("error(") && word.ends_with("):");
+    line.contains("error:") || line.split_whitespace().any(named)
+}
+
 /// The lines of a Lean or Lake log that report an error, trimmed.
 pub fn errors(output: &str) -> Vec<String> {
-    let lines = output.lines().filter(|line| line.contains("error:"));
+    let lines = output.lines().filter(|line| reports_error(line));
     lines.map(|line| line.trim().to_string()).collect()
 }
 
@@ -215,7 +223,7 @@ pub enum Token {
 }
 
 /// The tokens of the Lean `text` with their lines. White space, comments,
-/// and string, raw string and character literals are skipped, but the `{}`
+/// `}` and string, raw string and character literals are skipped, but the `{}`
 /// parts of a string, which an interpolated string reads as code, are not.
 pub fn tokens(text: &str) -> Vec<(usize, Token)> {
     let (chars, mut tokens) = (Vec::from_iter(text.chars()), Vec::new());
@@ -284,7 +292,10 @@ fn scan(chars: &[char], mut at: usize, braced: bool, tokens: &mut Vec<(usize, To
                 at = to.map_or(chars.len(), |to| to + close.len());
             }
             ('\'', Some(n)) if n == '\\' || chars.get(at + 1) == Some(&'\'') => ends(&mut at, '\''),
-            ('{', _) => depth += 1,
+            ('{', _) => {
+                depth += 1;
+                tokens.push((start, Token::Symbol(c)));
+            }
             ('}', _) if braced && depth == 0 => return at,
             ('}', _) => depth -= usize::from(depth > 0),
             _ if c == '«' || c == '_' || c.is_alphanumeric() => {
@@ -318,22 +329,38 @@ pub fn source_problems(path: &str, text: &str, tcb: &[Item], layout: &Layout) ->
     }
     let trusted = |item: &Item| matches!(item, Item::NativeDecision { file, .. } if file == path);
     let (native, tokens) = (!tcb.iter().any(trusted), tokens(text));
-    // The option `native` of `decide`, in any of its forms, such as
-    // `+native` or `(native := true)`, is reported at the `decide` before it.
-    let (mut problems, mut decide) = (Vec::new(), None);
-    for (line, token) in &tokens {
+    let symbol = |at: usize| match tokens.get(at) {
+        Some((_, Token::Symbol(symbol))) => Some(*symbol),
+        _ => None,
+    };
+    // The option `native` of `decide` may be set far from it, as in a
+    // configuration with a name, so every `native` is reported but one right
+    // after `|` on its line, a constructor, and one right after `.` on its
+    // line, a constructor or a field that is read, unless `:` follows, as in
+    // `{ w with cfgs[0].native := true }` and with a type before the `:=`.
+    // On another line, either may end the value of the field before, as in
+    // `{ n := |x|` and `{ n := f ..`, since a line break separates fields as
+    // a comma does.
+    let named = |at: usize| {
+        let before = at.checked_sub(1).filter(|i| tokens[*i].0 == tokens[at].0);
+        match before.and_then(symbol) {
+            Some('|') => true,
+            Some('.') => symbol(at + 1) != Some(':'),
+            _ => false,
+        }
+    };
+    let mut problems = Vec::new();
+    for (at, (line, token)) in tokens.iter().enumerate() {
         let word = match token {
             Token::Name(name) => name.as_str(),
             _ => "",
         };
-        let (line, found) = match (token, word) {
-            (Token::Unread, _) => (line, "a string that reads otherwise as interpolated"),
-            (_, "axiom") if !below(layout.externals) => (line, word),
-            (_, "native_decide" | "bv_decide") if native => (line, word),
-            (_, "native" | "«native»") if native => (decide.unwrap_or(line), "decide +native"),
-            (_, "decide") => {
-                decide = Some(line);
-                continue;
+        let found = match (token, word) {
+            (Token::Unread, _) => "a string that reads otherwise as interpolated",
+            (_, "axiom") if !below(layout.externals) => word,
+            (_, "native_decide" | "bv_decide") if native => word,
+            (_, "native" | "«native»") if native && !named(at) => {
+                "native, the name of an option of decide"
             }
             _ => continue,
         };
@@ -457,8 +484,9 @@ pub const KINDS: [(Kind, [bool; 4]); 3] = [
     (Kind::Target, [false, true, true, true]),
 ];
 
-/// The axioms of the case, the registries, the stage's declarations, and
-/// the module that declares each native-decision axiom that the audit saw.
+/// The axioms of the case, the registries, the stage's declarations, the
+/// module that declares each native-decision axiom that the audit saw, and
+/// the layout whose project the files of `native-decision` items lie in.
 #[derive(Debug, Clone, Default)]
 pub struct Sources {
     pub case: Vec<String>,
@@ -466,13 +494,27 @@ pub struct Sources {
     pub tcb: Vec<Item>,
     pub declared: BTreeSet<String>,
     pub native: BTreeMap<String, String>,
+    pub layout: Option<Layout>,
+}
+
+impl Sources {
+    /// The sources of the project of `layout`, with the texts `axioms` and
+    /// `tcb` of its registries.
+    pub fn of(layout: Layout, axioms: &str, tcb: &str) -> Result<Self, String> {
+        Ok(Self {
+            registry: load_axioms(axioms).map_err(|e| format!("{}: {e}", layout.axioms))?,
+            tcb: load_tcb(tcb).map_err(|error| format!("{}: {error}", layout.tcb))?,
+            layout: Some(layout),
+            ..Self::default()
+        })
+    }
 }
 
 /// Whether a theorem of `kind` may depend on `axiom` with `sources`. Only a
 /// `native-decision` item admits the axiom of a native decision, of its
-/// declaration and declared in the module of its file, and a
-/// `library-native-decision` item one of its lemma, private to its source
-/// and declared there.
+/// declaration and declared in the hand-written module of its file in the
+/// project of the layout, and a `library-native-decision` item one of its
+/// lemma, private to its source and declared there.
 pub fn allows(kind: Kind, axiom: &str, sources: &Sources) -> bool {
     let below = |name: &str, prefix: &str| {
         let rest = name.strip_prefix(prefix);
@@ -482,8 +524,10 @@ pub fn allows(kind: Kind, axiom: &str, sources: &Sources) -> bool {
     let private = axiom.strip_prefix("_private.").unwrap_or_default();
     let public = private.split_once(".0.").map_or(axiom, |(_, name)| name);
     let native = is_native(axiom);
-    let module = (sources.native.get(axiom)).map(|module| format!("/{}", module_file(module)));
-    let declared_in = |file: &str| module.as_ref().is_some_and(|module| file.ends_with(module));
+    let own = sources.layout.zip(sources.native.get(axiom));
+    let own = own.filter(|(layout, module)| module.starts_with(&format!("{}.", layout.namespace)));
+    let own = own.map(|(layout, module)| format!("{}/{}", layout.project, module_file(module)));
+    let declared_in = |file: &str| own.as_deref() == Some(file);
     // `<tactic>.ax_<i>_<j>`, the rest of the name of a native decision.
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let decided = |rest: &str| {
@@ -1420,6 +1464,32 @@ mod tests {
     }
 
     #[test]
+    fn named_errors_are_errors() {
+        // `lake env lean` prints the name of an error that has one.
+        let audit = captured(include_str!("fixtures/base/audit/counter.txt"));
+        assert_eq!(
+            errors(audit),
+            [
+                "Audit.lean:4:40: error: Type mismatch",
+                "Audit.lean:6:10: error(lean.unknownIdentifier): Unknown identifier `Kalyx.Statements.Counter.Missing`",
+            ]
+        );
+        assert!(reports_error("error(lean.unknownIdentifier): x"));
+        for text in ["x_error(y): z", "  f error(x + 1): Nat", "error() : T"] {
+            assert!(!reports_error(text), "{text}");
+        }
+        // The log of a Lake build names none.
+        assert_eq!(
+            errors(captured(include_str!("fixtures/base/build.txt"))),
+            [
+                "error: Kalyx/Proofs/Main.lean:6:8: Unknown identifier `no_such_lemma`",
+                "error: KalyxGen/Qual/Checked/Funs.lean:47:17: Type mismatch",
+                "error: build failed",
+            ]
+        );
+    }
+
+    #[test]
     fn the_tokens_of_lean_text_skip_comments_and_strings() {
         let text = "module -- a comment\n\
             /- a /- nested -/ block axiom -/ def\n\
@@ -1475,6 +1545,34 @@ mod tests {
         assert_eq!(tokens("-- a \\\nb"), [name(2, "b")]);
     }
 
+    /// What the scan reports for the name `native`.
+    const NATIVE: &str = "native, the name of an option of decide";
+
+    #[test]
+    fn a_constructor_named_native_passes_the_scan() {
+        let path = "verification/Kalyx/Proofs/X.lean";
+        let names = "module\n\
+            inductive Op where\n  | kernel\n  | native\n\
+            theorem a : 1 = 1 := by decide\n\
+            def f : Op → Nat\n  | .native => 1\n  | .kernel => 0\n\
+            def g := [Op.native, .native]\n\
+            def h (cs : Array Config) := cs[0].native\n";
+        assert_eq!(scanned(path, names, ""), Vec::<String>::new());
+        // What can set the option is reported at the name, wherever it is.
+        let sets = "module\n\
+            theorem a : 1 = 1 := by decide\n\
+            def c : Lean.Parser.Tactic.DecideConfig :=\n  { native := true }\n\
+            def d := fun | native => { native }\n\
+            theorem b : 1 = 1 := by decide +«native»\n\
+            def e := { w with cfgs[0].native := true }\n\
+            def f := { w with cfgs[0].native : Bool := true }\n\
+            def g : Cfg :=\n  { n := |x|\n    native := true }\n\
+            def h : Cfg := id <| { native := true }\n\
+            def i := fun | native => {\n    n := f ..\n    native }\n";
+        let reported = [4, 5, 6, 7, 8, 11, 12, 15].map(|line| format!("{path}:{line}: {NATIVE}"));
+        assert_eq!(scanned(path, sets, ""), reported);
+    }
+
     #[test]
     fn a_native_decision_in_a_handwritten_file_fails_the_scan() {
         let path = "verification/Kalyx/Proofs/X.lean";
@@ -1503,13 +1601,13 @@ mod tests {
             problems(""),
             [
                 format!("{path}:3: native_decide"),
-                format!("{path}:4: decide +native"),
-                format!("{path}:5: decide +native"),
-                format!("{path}:7: decide +native"),
+                format!("{path}:4: {NATIVE}"),
+                format!("{path}:5: {NATIVE}"),
+                format!("{path}:8: {NATIVE}"),
                 format!("{path}:9: bv_decide"),
-                format!("{path}:15: decide +native"),
-                format!("{path}:16: decide +native"),
-                format!("{path}:17: decide +native"),
+                format!("{path}:15: {NATIVE}"),
+                format!("{path}:16: {NATIVE}"),
+                format!("{path}:17: {NATIVE}"),
                 format!("{path}:19: native_decide"),
             ]
         );
@@ -1644,6 +1742,7 @@ mod tests {
                 "_private.Kalyx.Proofs.Native.0.Kalyx.Proofs.Native.n_bv_decide2._native.bv_decide.ax_1_5",
                 "_private.Kalyx.Proofs.Native.0.Kalyx.Proofs.Native.n_native_decide._native.native_decide.ax_1_1",
             ].map(|axiom| (axiom.to_string(), "Kalyx.Proofs.Native".to_string()))),
+            layout: Some(Layout::PRODUCTION),
             ..Sources::default()
         };
         let allowed = |axiom: &str, sources: &Sources| allows(Kind::Target, axiom, sources);
@@ -1680,6 +1779,7 @@ mod tests {
         let sources = Sources {
             tcb,
             native: audit.native.clone(),
+            layout: Some(Layout::PRODUCTION),
             ..Sources::default()
         };
         let judged = |theorem: &str| {
@@ -1693,6 +1793,50 @@ mod tests {
             "Kalyx.Proofs.Forged"
         );
         assert!(!allowed("Kalyx.Proofs.Native.n_bv_decide.helper", &sources));
+    }
+
+    #[test]
+    fn a_native_decision_item_admits_only_the_module_of_its_own_file() {
+        // Whether an item of `file` admits, in `layout`, the native decision
+        // of `P.d` that `module` declares.
+        let admits = |module: &str, file: &str, layout: Option<Layout>| {
+            let axiom = format!("_private.{module}.0.P.d._native.bv_decide.ax_1_5");
+            let sources = Sources {
+                tcb: vec![Item::NativeDecision {
+                    file: file.to_string(),
+                    declaration: "P.d".to_string(),
+                    reason: "r".to_string(),
+                }],
+                native: BTreeMap::from([(axiom.clone(), module.to_string())]),
+                layout,
+                ..Sources::default()
+            };
+            allows(Kind::Target, &axiom, &sources)
+        };
+        let production = Some(Layout::PRODUCTION);
+        // A module of the library and a generated one are not hand-written,
+        // whatever file the item names.
+        for (module, file) in [
+            ("Aeneas.B", "verification/Kalyx/Aeneas/B.lean"),
+            ("Aeneas.B", "verification/Aeneas/B.lean"),
+            ("KalyxGen.B", "verification/KalyxGen/B.lean"),
+        ] {
+            assert!(!admits(module, file, production), "{file}");
+        }
+        // A hand-written module is that of its path in the project of the
+        // layout, and without a layout there is none.
+        let own = "verification/Kalyx/Proofs/N.lean";
+        let other = "verification/qualification/calibration/Kalyx/Proofs/N.lean";
+        let calibration = Some(Layout::CALIBRATION);
+        for (file, layout, admitted) in [
+            (own, production, true),
+            (other, production, false),
+            (other, calibration, true),
+            (own, calibration, false),
+            (own, None, false),
+        ] {
+            assert_eq!(admits("Kalyx.Proofs.N", file, layout), admitted, "{file}");
+        }
     }
 
     #[test]
@@ -1829,6 +1973,7 @@ mod tests {
             .into_iter()
             .map(|(axiom, module)| (axiom.to_string(), module.to_string()))
             .collect(),
+            layout: Some(Layout::PRODUCTION),
         };
         // Each source, and what each kind admits from it.
         let rows = [
@@ -2850,6 +2995,10 @@ mod tests {
             failed[1].contains("Kalyx.Proofs.Absent does not exist"),
             "{failed:?}"
         );
+        // An error that Lean names is listed with its name.
+        let named = "Ranges.lean:3:0: error(lean.unknownIdentifier): Unknown identifier `x`";
+        let failed = ranges_of(&ran(1, named), &fixture).expect_err("failed");
+        assert_eq!(failed, ["Lean ended with status 1", named]);
         let table = edited(
             captured(mutants::RANGES),
             &[("kalyx-ranges-missing Kalyx.Proofs.Missing", "")],

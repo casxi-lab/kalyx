@@ -1361,6 +1361,133 @@ jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
         );
     }
 
+    /// The step of the workflow job `job` named `name`, and its place among
+    /// the steps.
+    fn step_named<'a>(job: &'a Yaml, name: &str) -> (usize, &'a Yaml) {
+        let mut steps = job["steps"].as_vec().into_iter().flatten().enumerate();
+        let found = steps.find(|(_, step)| step["name"].as_str() == Some(name));
+        found.unwrap_or_else(|| panic!("a step {name}"))
+    }
+
+    /// Writes the shell script `text` as the program `file` of `scratch`, and
+    /// gives a path that finds the programs of its directory `bin` first.
+    fn stand_in(scratch: &Scratch, file: &str, text: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        scratch.write(file, &format!("#!/bin/sh\n{text}"));
+        let executable = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(scratch.0.join(file), executable).expect("chmod");
+        let path = std::env::var("PATH").unwrap_or_default();
+        format!("{}:{path}", scratch.0.join("bin").display())
+    }
+
+    /// Whether jq is on the path, as on the runners.
+    fn has_jq() -> bool {
+        let jq = Command::new("jq")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .status();
+        jq.is_ok_and(|status| status.success())
+    }
+
+    #[test]
+    fn the_guard_reads_the_labels_of_the_pull_request_as_they_are() {
+        let tree = Tree::load(&crate::repo::root()).expect("the tracked files");
+        let text = tree.text(".github/workflows/formal.yml");
+        let documents = YamlLoader::load_from_str(text.expect("the workflow is tracked"));
+        let documents = documents.expect("valid YAML");
+        let guard = &documents[0]["jobs"]["guard"];
+        let permission = guard["permissions"]["pull-requests"].as_str();
+        assert_eq!(permission, Some("read"));
+        let (at, step) = step_named(guard, "Read the labels of the pull request");
+        let (next, check) = step_named(guard, "Check the pull request with formal guard");
+        assert_eq!(next, at + 1);
+        let judged = check["run"].as_str().expect("a script");
+        assert!(judged.contains("formal guard --event artifacts/formal/event.json"));
+        assert!(!judged.contains("GITHUB_EVENT_PATH"), "{judged}");
+        let number = step["env"]["NUMBER"].as_str();
+        assert_eq!(number, Some("${{ github.event.pull_request.number }}"));
+        let token = step["env"]["GH_TOKEN"].as_str();
+        assert_eq!(token, Some("${{ github.token }}"));
+        let script = step["run"].as_str().expect("a script");
+        assert!(!script.contains("${{"), "{script}");
+        if !has_jq() {
+            eprintln!("skipped: jq is not on the path");
+            return;
+        }
+        // On an event with the action `action` of the label `spec` and the
+        // labels `labels`, while the API gives the pull request the head
+        // `head` and the labels `now`: whether the step passes, and the event
+        // that it writes. An empty head stands for a request that fails.
+        let event = |action: &str, labels: &[&str]| {
+            let labels =
+                Vec::from_iter(labels.iter().map(|name| serde_json::json!({"name": name})));
+            serde_json::json!({
+                "action": action,
+                "label": {"name": "spec"},
+                "pull_request": {
+                    "body": "b",
+                    "base": {"sha": "0"},
+                    "head": {"sha": "abc"},
+                    "labels": labels,
+                },
+            })
+        };
+        let run = |action: &str, labels: &[&str], head: &str, now: &[&str]| {
+            let scratch = Scratch::temporary("labels");
+            let gh = "[ \"$*\" = \"api repos/casxi-lab/kalyx/pulls/7\" ] && cat pull.json\n";
+            let path = stand_in(&scratch, "bin/gh", gh);
+            scratch.write("event.json", &event(action, labels).to_string());
+            if !head.is_empty() {
+                let mut pull = event("", now)["pull_request"].clone();
+                pull["body"] = "other".into();
+                pull["base"]["sha"] = "1".into();
+                pull["head"]["sha"] = head.into();
+                scratch.write("pull.json", &pull.to_string());
+            }
+            // With the shell of the steps, in the directory `scratch`.
+            scratch.write("step.sh", script);
+            let output = Command::new("bash")
+                .args(["--noprofile", "--norc", "-eo", "pipefail", "step.sh"])
+                .current_dir(&scratch.0)
+                .env_clear()
+                .env("PATH", path)
+                .env("GITHUB_REPOSITORY", "casxi-lab/kalyx")
+                .env("GITHUB_EVENT_PATH", "event.json")
+                .env("NUMBER", "7")
+                .output()
+                .expect("run the script of the step");
+            let written = fs::read_to_string(scratch.0.join("artifacts/formal/event.json"));
+            let written = serde_json::from_str::<Value>(&written.unwrap_or_default());
+            (output.status.success(), written.ok())
+        };
+        // The labels are those of the API, whether the event has fewer or
+        // more, and everything else is that of the event.
+        let hostile = "$(exit 1)`exit 1`'\"::error::x";
+        let taken: [(&str, &[&str], &[&str]); 5] = [
+            ("opened", &[], &["spec"]),
+            ("opened", &["spec"], &[]),
+            ("edited", &["spec"], &["proof", hostile]),
+            ("labeled", &["spec"], &["proof", "spec"]),
+            ("unlabeled", &["proof"], &["proof"]),
+        ];
+        for (action, labels, now) in taken {
+            let expected = (true, Some(event(action, now)));
+            assert_eq!(run(action, labels, "abc", now), expected, "{action}");
+        }
+        // Another head, a request that fails, and labels that lack the one
+        // that the event added or hold the one that it removed fail the step,
+        // which then leaves no event for the guard.
+        let refused: [(&str, &str, &[&str]); 4] = [
+            ("opened", "def", &["spec"]),
+            ("opened", "", &[]),
+            ("labeled", "abc", &["proof"]),
+            ("unlabeled", "abc", &["proof", "spec"]),
+        ];
+        for (action, head, now) in refused {
+            assert_eq!(run(action, &["spec"], head, now), (false, None), "{action}");
+        }
+    }
+
     #[test]
     fn the_committed_repository_has_no_calibration_project_files() {
         let tree = Tree::load(&crate::repo::root()).expect("the tracked files");

@@ -250,6 +250,30 @@ fn below(krate: &str, module: &str) -> String {
     }
 }
 
+/// Whether a pattern of `opaque` of `target` cuts the body of the function
+/// `key`, as Charon matches it: the pattern starts with `crate`, and each of
+/// its segments is `_` or that of the function, which may have more. One that
+/// names a type, a trait or an implementation is not read, since a key does
+/// not tell these apart, and neither is one that starts with `_` or with the
+/// name of the crate: what it cuts does not count as cut.
+pub fn is_cut(target: &Target, key: &str, inventory: &Inventory) -> bool {
+    let (file, name) = key.split_once('#').unwrap_or((key, ""));
+    let name = name.split('#').next().unwrap_or_default();
+    let mut modules = inventory.modules.get(file).into_iter().flatten();
+    modules.any(|module| {
+        let path = ["crate", module.as_str(), name].map(|part| part.split("::"));
+        let path = Vec::from_iter(path.into_iter().flatten().filter(|part| !part.is_empty()));
+        let module = |segment: &str| !segment.starts_with(char::is_uppercase);
+        target.opaque.iter().any(|opaque| {
+            let pattern = Vec::from_iter(opaque.pattern.split("::"));
+            let mut pairs = pattern.iter().zip(&path);
+            pattern[0] == "crate"
+                && pattern.len() <= path.len()
+                && pairs.all(|(part, segment)| *part == "_" || part == segment && module(segment))
+        })
+    })
+}
+
 /// The index of the brace that closes the first `{` of `name`.
 fn closing(name: &str) -> Option<usize> {
     let mut depth = 0usize;
@@ -511,6 +535,33 @@ mod tests {
         let before = entries.len();
         entries.retain(|entry| entry != key);
         assert_eq!(entries.len() + 1, before, "{key} is not in {list}");
+    }
+
+    #[test]
+    fn a_cut_point_names_the_functions_that_it_cuts() {
+        let cut = |pattern: &str, key: &str| {
+            let opaque = json!([{"pattern": pattern, "source": FILE, "reason": "A test."}]);
+            is_cut(&target(json!({"opaque": opaque})), key, &crate_inventory())
+        };
+        let [read, load, total] =
+            ["hardware::read", "load", "Table::total"].map(|name| format!("{FILE}#{name}"));
+        let pattern = "crate::registration::hardware::read";
+        assert!(cut(pattern, &read) && !cut(pattern, &load));
+        assert!(cut("crate::registration::_::read", &read));
+        // A pattern of a module, also an inline one, cuts all below it.
+        assert!(cut("crate::registration", &load) && cut("crate::registration", &read));
+        assert!(cut("crate::registration::hardware", &read) && cut("crate", &load));
+        assert!(cut("crate::registration::_", &total) && cut("crate::registration::_", &load));
+        // Not one of a method, whose implementation has a segment of its own,
+        // and one of the trait `Table`, which cuts `total`, is not read.
+        let bump = format!("{FILE}#Slots::bump#2");
+        assert!(cut("crate::registration::_::bump", &bump));
+        assert!(!cut("crate::registration::Slots::bump", &bump));
+        assert!(!cut("crate::registration::Table", &total));
+        // Nor one of another module or crate, or of none.
+        for other in ["crate::names", "", "_", "core", "core::registration::load"] {
+            assert!(!cut(other, &load), "{other}");
+        }
     }
 
     #[test]

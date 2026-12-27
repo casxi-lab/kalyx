@@ -6,10 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::iter::successors;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use proc_macro2::{LineColumn, Span};
@@ -26,7 +27,7 @@ use super::receipt::{self, Receipt};
 use super::registry::{self, Mutant, Target};
 use super::run::{self, Gate, Request, RunDir};
 use super::toolchain::{environment::Tool, sha256};
-use super::{externals, extract, inventory, merge, paths, qualify};
+use super::{externals, extract, inventory, merge, paths, qualify, storage};
 use crate::repo::Tree;
 
 /// The budget of a run of `cargo xtask formal mutants`, in place of that of
@@ -325,7 +326,7 @@ pub fn build_failure(modules: &[String], build: &Ran) -> Result<String, String> 
 /// one line: a Lake build fails on a warning as well.
 fn messages(output: &str) -> String {
     let lines = output.lines().map(str::trim);
-    let kept = lines.filter(|line| line.contains("error:") || line.starts_with("warning:"));
+    let kept = lines.filter(|line| lean::reports_error(line) || line.starts_with("warning:"));
     kept.collect::<Vec<_>>().join(" | ")
 }
 
@@ -371,7 +372,7 @@ enum Judged {
     Rejected,
     /// It survives: it was built and judged accepted, for the reason.
     Survived(String),
-    /// `cargo check` does not build it.
+    /// Cargo does not build it.
     Unbuildable,
     /// It was not translated, for the reason.
     Untranslated(String),
@@ -395,6 +396,10 @@ enum Ready {
 /// extraction that is not complete, unless one of its commands failed as a
 /// tool or met the budget, and generated files that cannot be installed
 /// leave the mutant untranslated.
+///
+/// The check is the `cargo build` that Charon runs itself: `cargo check`
+/// passes code that the compiler refuses only when it generates code, such
+/// as a constant index past the end of an array, and Charon then fails.
 fn prepare(
     gate: &Gate,
     target: &Target,
@@ -407,7 +412,8 @@ fn prepare(
     let (from, root) = (source.join(layout.kernel), work.join("source"));
     let package = root.join(layout.kernel);
     let rejected = |why: String| Ok(Ready::Told(Judged::Failed(Status::Rejected, why)));
-    let text = fs::read_to_string(from.join(mutation.file)).map_err(at(&from))?;
+    let original = from.join(mutation.file);
+    let text = fs::read_to_string(&original).map_err(at(&original))?;
     if text.matches(mutation.find).count() != 1 {
         return rejected(format!(
             "the pattern must occur exactly once in {}",
@@ -425,7 +431,7 @@ fn prepare(
     if check {
         let (target_dir, args) = (
             work.join("check"),
-            ["check", "--lib", "--locked", "--quiet"],
+            ["build", "--lib", "--locked", "--quiet"],
         );
         let mut args = Vec::from_iter(
             args.iter()
@@ -574,7 +580,8 @@ fn copy_tree(what: &str, from: &Path, to: &Path) -> Result<(), String> {
 /// make no table, every mutant is inconclusive, and the tool failure of the
 /// target is returned. Each mutant starts from that build, which is listed
 /// before the first and after the last: a change is the tool failure of the
-/// target.
+/// target. The work directory of a registered mutant is removed once it is
+/// concluded, unless the run keeps its work directory.
 pub fn after(
     gate: &mut Gate,
     target: &Target,
@@ -634,9 +641,9 @@ pub fn after(
             }
         },
         |mutant, ready| {
-            let unit = unit(mutant);
+            let (unit, work) = (unit(mutant), work.join(&mutant.name));
             let judged = || judge(gate, target, &unit, &mutant.fails, &ranges, ready?);
-            let conclusion = match run::in_work(&work.join(&mutant.name), judged)? {
+            let conclusion = match run::in_work(&work, judged)? {
                 Judged::Rejected => (Status::Verified, None),
                 Judged::Survived(why) => (Status::Rejected, Some(why)),
                 Judged::Unbuildable => (Status::Rejected, Some("it does not build".into())),
@@ -646,18 +653,145 @@ pub fn after(
                 Judged::Failed(status, why) => (status, Some(why)),
             };
             gate.conclude(&unit, conclusion);
-            Ok(())
+            // Nothing reads the stage of a mutant, with its copy of the build
+            // of the target, once the mutant is concluded.
+            match gate.keep {
+                true => Ok(()),
+                false => storage::remove(&[work]),
+            }
         },
     )?;
     Ok(listed(Some(&before)).err())
 }
 
+/// The two parts of the work on a mutant: its preparation, which extracts
+/// it, and its build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Preparation,
+    Build,
+}
+
+impl Work {
+    /// The most that the work under way of both workers may count together:
+    /// two preparations, or one beside two builds. The extraction of a large
+    /// target holds several times the memory of its build near its end, so
+    /// no build runs beside two of them.
+    const LIMIT: usize = 4;
+
+    /// What the work counts.
+    fn count(self) -> usize {
+        match self {
+            Work::Preparation => 2,
+            Work::Build => 1,
+        }
+    }
+}
+
+/// What a worker has under way, and whether a mutant that it prepared waits
+/// for its build.
+#[derive(Debug, Clone, Copy, Default)]
+struct Worker {
+    prepares: bool,
+    prepared: bool,
+    builds: bool,
+}
+
+/// The work that the workers of a target have under way.
+struct Underway {
+    workers: Mutex<Vec<Worker>>,
+    changed: Condvar,
+}
+
+/// Work under way, until it is dropped.
+struct Started<'a> {
+    underway: &'a Underway,
+    worker: usize,
+    work: Work,
+}
+
+impl Underway {
+    fn new(workers: usize) -> Underway {
+        Underway {
+            workers: Mutex::new(vec![Worker::default(); workers]),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Worker>> {
+        self.workers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts `work` of the worker `worker` once [`may_start`] allows it,
+    /// or gives nothing once `stopped` holds, which [`Underway::wake`] must
+    /// follow.
+    fn start(&self, worker: usize, work: Work, stopped: impl Fn() -> bool) -> Option<Started<'_>> {
+        let mut workers = self.lock();
+        while !stopped() {
+            if may_start(&workers, work) {
+                match work {
+                    Work::Preparation => workers[worker].prepares = true,
+                    Work::Build => {
+                        workers[worker].prepared = false;
+                        workers[worker].builds = true;
+                        // A preparation may have waited for this build alone.
+                        self.changed.notify_all();
+                    }
+                }
+                return Some(Started {
+                    underway: self,
+                    worker,
+                    work,
+                });
+            }
+            workers = (self.changed.wait(workers)).unwrap_or_else(PoisonError::into_inner);
+        }
+        None
+    }
+
+    /// Makes the work that waits look again whether it may start.
+    fn wake(&self) {
+        // With the lock, no thread is between its look and its wait.
+        let _workers = self.lock();
+        self.changed.notify_all();
+    }
+}
+
+impl Drop for Started<'_> {
+    fn drop(&mut self) {
+        let mut workers = self.underway.lock();
+        let worker = &mut workers[self.worker];
+        match self.work {
+            Work::Preparation => (worker.prepares, worker.prepared) = (false, true),
+            Work::Build => worker.builds = false,
+        }
+        self.underway.changed.notify_all();
+    }
+}
+
+/// Whether `work` may start beside what `workers` have under way: together
+/// they count at most [`Work::LIMIT`], and no preparation starts while a
+/// prepared mutant could be built, that is, while its worker builds none.
+/// Builds go first because a preparation that took their place would leave
+/// processors idle.
+fn may_start(workers: &[Worker], work: Work) -> bool {
+    let count = |worker: &Worker| {
+        usize::from(worker.prepares) * Work::Preparation.count()
+            + usize::from(worker.builds) * Work::Build.count()
+    };
+    let due = |worker: &Worker| worker.prepared && !worker.builds;
+    workers.iter().map(count).sum::<usize>() + work.count() <= Work::LIMIT
+        && (work == Work::Build || !workers.iter().any(due))
+}
+
 /// Runs `finish` on each of `items` with what `prepare` gave for it on
 /// [`merge::WORKERS`] workers, of which the `w`-th takes every
-/// `WORKERS`-th item from the `w`-th on, in order, through [`pipeline`]. A
-/// worker that stops at an error or panics stops the others before their
-/// next item, even while its own next item is prepared; once all have
-/// ended, the first error, in the order of the workers, is returned.
+/// `WORKERS`-th item from the `w`-th on, in order, through [`pipeline`],
+/// each `prepare` as a [`Work::Preparation`] and each `finish` as a
+/// [`Work::Build`], which wait until they [`may_start`]. A worker that stops
+/// at an error or panics stops the others before their next item, even while
+/// its own next item is prepared; once all have ended, the first error, in
+/// the order of the workers, is returned.
 fn workers<T: Sync, P: Send>(
     items: &[T],
     prepare: impl Fn(&T) -> Result<P, String> + Sync,
@@ -677,18 +811,33 @@ fn workers_of<T: Sync, P: Send>(
     finish: &(impl Fn(&T, Result<P, String>) -> Result<(), String> + Sync),
 ) -> Result<(), String> {
     let stopped = || failed.load(Ordering::SeqCst);
+    let underway = &Underway::new(count);
     let ended = std::thread::scope(|scope| {
         let workers = Vec::from_iter((0..count).map(|first| {
             let part = Vec::from_iter(items.iter().skip(first).step_by(count));
             scope.spawn(move || {
-                let finish = |item: &&T, prepared: Result<P, String>| {
+                // Nothing is prepared, and what was is not finished, once a
+                // worker has stopped.
+                let prepare = |item: &&T| {
+                    let started = underway.start(first, Work::Preparation, stopped);
+                    started.map(|_started| prepare(item)).transpose()
+                };
+                let finish = |item: &&T, prepared: Result<Option<P>, String>| {
+                    let started = underway.start(first, Work::Build, stopped);
+                    let Some((_started, prepared)) = started.zip(prepared.transpose()) else {
+                        return Ok(());
+                    };
                     let ended = run::caught(|| finish(item, prepared)).and_then(|ended| ended);
+                    // Before the drop of `_started`, which wakes those that wait.
                     failed.fetch_or(ended.is_err(), Ordering::SeqCst);
                     ended
                 };
-                let run = || pipeline(&part, stopped, |item| prepare(item), finish);
-                let ended = run::caught(run).and_then(|ended| ended);
+                let ended = run::caught(|| pipeline(&part, stopped, prepare, finish));
+                let ended = ended.and_then(|ended| ended);
                 failed.fetch_or(ended.is_err(), Ordering::SeqCst);
+                // Preparations wait for the build of a mutant whose own
+                // preparation panicked, which never comes: this wakes them.
+                underway.wake();
                 ended
             })
         }));
@@ -778,8 +927,10 @@ pub enum Category {
 }
 
 /// The list of survivors of a target, `<mutants>/<target>.json`, with the
-/// commit and the operators of its runs, the runs, their counts added up,
-/// their survivors and their untranslated mutants.
+/// commit and the operators of its runs, the inventory keys of the functions
+/// whose bodies they searched, the runs, their counts added up, their survivors
+/// and their untranslated mutants. A list written before the functions were
+/// recorded has none of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct List {
@@ -787,6 +938,8 @@ pub struct List {
     pub target: String,
     pub commit: String,
     pub operators: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub functions: Option<BTreeSet<String>>,
     pub runs: Vec<Run>,
     pub generated: usize,
     pub killed: usize,
@@ -838,6 +991,13 @@ impl Points {
             }
         }
     }
+
+    /// The points of the condition from `start` to `end`: `true` and `false`.
+    fn condition(&mut self, start: LineColumn, end: LineColumn) {
+        for to in [" true ", " false "] {
+            self.0.push((start, end, "condition", to.to_string()));
+        }
+    }
 }
 
 /// The span of the first token of a binary operator, and its text.
@@ -853,9 +1013,11 @@ fn binary(op: &BinOp) -> Option<(Span, &'static str)> {
         BitXorAssign "^=" BitAndAssign "&=" BitOrAssign "|=" ShlAssign "<<=" ShrAssign ">>=")
 }
 
-/// The points of a function body: operators, integer literals, `if`
-/// conditions and integer methods, but not in patterns, types, attributes,
-/// macro calls, nested items, array lengths or generic arguments.
+/// The points of a function body: operators, integer literals, the
+/// conditions of `if` and of the guards of `match` arms, and integer methods,
+/// but not in patterns, types, attributes, macro calls, nested items, array
+/// lengths or generic arguments. The conditions of `while` stay, since a loop
+/// may then not end.
 impl<'ast> Visit<'ast> for Points {
     fn visit_expr_binary(&mut self, node: &'ast syn::ExprBinary) {
         if let Some((span, text)) = binary(&node.op) {
@@ -893,11 +1055,8 @@ impl<'ast> Visit<'ast> for Points {
     }
     fn visit_expr_if(&mut self, node: &'ast syn::ExprIf) {
         if !matches!(*node.cond, Expr::Let(_)) {
-            let start = node.if_token.span.end();
             let end = node.then_branch.brace_token.span.open().start();
-            for to in [" true ", " false "] {
-                self.0.push((start, end, "condition", to.to_string()));
-            }
+            self.condition(node.if_token.span.end(), end);
         }
         visit::visit_expr_if(self, node);
     }
@@ -907,6 +1066,17 @@ impl<'ast> Visit<'ast> for Points {
     }
     fn visit_expr_repeat(&mut self, node: &'ast syn::ExprRepeat) {
         self.visit_expr(&node.expr);
+    }
+    fn visit_arm(&mut self, node: &'ast syn::Arm) {
+        // syn reads the guard of an arm as the outermost part of its pattern.
+        if let syn::Pat::Guard(pat) = &node.pat {
+            if !matches!(*pat.guard, Expr::Let(_)) {
+                let end = node.fat_arrow_token.spans[0].start();
+                self.condition(pat.if_token.span.end(), end);
+            }
+            self.visit_expr(&pat.guard);
+        }
+        self.visit_expr(&node.body);
     }
     fn visit_pat(&mut self, _: &'ast syn::Pat) {}
     fn visit_type(&mut self, _: &'ast syn::Type) {}
@@ -984,9 +1154,13 @@ fn offset(text: &str, starts: &[usize], at: LineColumn) -> Option<usize> {
     Some(text.len() - line.len() + columns.into_iter().nth(at.column)?)
 }
 
-/// The shortest text of `text` that holds the bytes from `start` to `end`,
-/// lies within their lines, does not cut a word and occurs once, by its
-/// start and end.
+/// The most lines that the text of a point takes beyond its own.
+const LINES: usize = 8;
+
+/// The text of `text` that holds the bytes from `start` to `end` and occurs
+/// once, by its start and end: the shortest within their lines that does not
+/// cut a word, or else those lines with the fewest more, at most [`LINES`],
+/// rather below than above.
 fn unique(text: &str, start: usize, end: usize) -> Option<(usize, usize)> {
     let first = text[..start].rfind('\n').map_or(0, |at| at + 1);
     let last = text[end..].find('\n').map_or(text.len(), |at| end + at);
@@ -995,39 +1169,56 @@ fn unique(text: &str, start: usize, end: usize) -> Option<(usize, usize)> {
         let (before, after) = (text[..at].chars().next_back(), text[at..].chars().next());
         !(before.is_some_and(word) && after.is_some_and(word))
     };
+    let once = |window: &str| text.find(window) == text.rfind(window);
     for length in (end - start)..=(last - first) {
         for from in first.max(end.saturating_sub(length))..=start.min(last - length) {
             let (to, ok) = (
                 from + length,
                 text.is_char_boundary(from) && text.is_char_boundary(from + length),
             );
-            let once = |window: &str| text.find(window) == text.rfind(window);
             if ok && cuts(from) && cuts(to) && once(&text[from..to]) {
                 return Some((from, to));
             }
         }
     }
-    None
+    // The starts of the first line and of those above it, and the ends of the
+    // last line and of those below it.
+    let starts = successors(Some(first), |at| {
+        Some(text[..at.checked_sub(1)?].rfind('\n').map_or(0, |n| n + 1))
+    });
+    let ends = successors(Some(last), |at| {
+        let next = text.get(at + 1..)?;
+        Some(next.find('\n').map_or(text.len(), |n| at + 1 + n))
+    });
+    let (starts, ends) = (
+        Vec::from_iter(starts.take(LINES + 1)),
+        Vec::from_iter(ends.take(LINES + 1)),
+    );
+    let windows = (1..=LINES).flat_map(|more| (0..=more).map(move |up| (up, more - up)));
+    let mut windows = windows.filter_map(|(up, down)| Some((*starts.get(up)?, *ends.get(down)?)));
+    windows.find(|(from, to)| once(&text[*from..*to]))
 }
 
-/// The source mutants of `target` with `operators` in the files that `read`
-/// gives by their paths, by the path of their file and then by the line and
-/// column of their point, of class `no-theorem` in a function of `unclosed`
-/// and without a class otherwise, and the number of points without a text
-/// that occurs once in their file.
+/// The source mutants of the functions of `proves` of `target` with
+/// `operators` in the files that `read` gives by their paths, by the path of
+/// their file and then by the line and column of their point, the number of
+/// points without a text that occurs once in their file, and the inventory
+/// keys of the functions whose bodies it found. No theorem of the target is
+/// about a function of `unclosed`, so a survivor in one tells nothing.
 pub fn generate(
     read: &dyn Fn(&str) -> Option<String>,
     target: &Target,
     operators: &[String],
-) -> Result<(Vec<Survivor>, usize), String> {
+) -> Result<(Vec<Survivor>, usize, BTreeSet<String>), String> {
     let mut files: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for key in target.proves.iter().chain(&target.unclosed) {
+    for key in &target.proves {
         let (file, name) = key
             .split_once('#')
             .ok_or(format!("{key}: not an inventory key"))?;
         files.entry(file).or_default().insert(name);
     }
     let (mut mutants, mut not_unique, mut seen) = (Vec::new(), 0, BTreeSet::new());
+    let mut functions = BTreeSet::new();
     for (file, names) in files {
         let text = read(file).ok_or(format!("{file} cannot be read"))?;
         let text = text.as_str();
@@ -1043,6 +1234,8 @@ pub fn generate(
             .iter()
             .filter(|(name, _)| names.contains(name.as_str()))
         {
+            let function = format!("{file}#{name}");
+            functions.insert(function.clone());
             let mut points = Points::default();
             points.visit_block(body);
             points.0.sort_by_key(|(start, ..)| *start);
@@ -1061,24 +1254,22 @@ pub fn generate(
                     &text[left..right],
                     [&text[left..from], &to, &text[until..right]].concat(),
                 );
-                let function = format!("{file}#{name}");
-                let class = target.unclosed.contains(&function);
                 if seen.insert((file, find.to_string(), replace.clone())) {
                     mutants.push(Survivor {
                         point: format!("{file}:{}:{}", start.line, start.column + 1),
                         operator: operator.to_string(),
                         find: find.to_string(),
                         replace,
-                        function,
+                        function: function.clone(),
                         receipt_sha256: String::new(),
-                        class: class.then_some(Category::NoTheorem),
+                        class: None,
                         reason: None,
                     });
                 }
             }
         }
     }
-    Ok((mutants, not_unique))
+    Ok((mutants, not_unique, functions))
 }
 
 /// Generates the source mutants of `target` that `mutants` selects from the
@@ -1106,7 +1297,7 @@ fn generated(
     }
     let source = gate.source();
     let read = |file: &str| fs::read_to_string(source.join(file)).ok();
-    let (points, not_unique) = generate(&read, target, &mutants.operators)?;
+    let (points, not_unique, functions) = generate(&read, target, &mutants.operators)?;
     let range = interval(points.len(), mutants.part);
     let not_unique = not_unique * usize::from(mutants.part.is_none_or(|(i, _)| i == 1));
     let points = (points.into_iter().enumerate()).skip(range.start);
@@ -1117,6 +1308,7 @@ fn generated(
         schema,
         target: target_name,
         operators,
+        functions: Some(functions),
         generated,
         not_unique,
         ..List::default()
@@ -1258,14 +1450,15 @@ pub fn write_list(
 /// `generated build`, of no run of the list or of an operator that its run
 /// did not take, a run with more untranslated mutants than it allows, a
 /// survivor of no run of the list, without a class or a reason, and one in a
-/// function of `unclosed` of another class than `no-theorem`; and the
-/// inventory keys of the functions of the survivors that no theorem covers.
+/// function of `unclosed` of another class than `no-theorem`; the inventory
+/// keys of the functions of the survivors that no theorem covers; and what
+/// [`untried`] tells of each list, which is no problem.
 pub fn list_problems(
     tree: &Tree,
     layout: &Layout,
     targets: &[Target],
-) -> (Vec<String>, BTreeSet<String>) {
-    let (mut problems, mut uncovered) = (Vec::new(), BTreeSet::new());
+) -> (Vec<String>, BTreeSet<String>, Vec<String>) {
+    let (mut problems, mut uncovered, mut left) = (Vec::new(), BTreeSet::new(), Vec::new());
     let below = |path: &&str| {
         path.strip_prefix(layout.mutants)
             .is_some_and(|r| r.starts_with('/'))
@@ -1289,6 +1482,7 @@ pub fn list_problems(
         if registered.is_none() || path != list_path(layout, &list.target) {
             problems.push(format!("{path}: not the list of a registered target"));
         }
+        left.extend(registered.and_then(|target| untried(&list, target)));
         let runs = inventory::runs_problems(&list).into_iter();
         problems.extend(runs.map(|problem| format!("{path}: {problem}")));
         let receipts = BTreeSet::from_iter(list.runs.iter().map(|run| &run.receipt_sha256));
@@ -1368,7 +1562,22 @@ pub fn list_problems(
             }
         }
     }
-    (problems, uncovered)
+    (problems, uncovered, left)
+}
+
+/// The functions of `proves` of `target` that its `list` did not try, or that
+/// the list does not record them, as one written before they were recorded.
+fn untried(list: &List, target: &Target) -> Option<String> {
+    let name = &target.name;
+    let Some(tried) = &list.functions else {
+        return Some(format!(
+            "the list of {name} does not record which functions it tried"
+        ));
+    };
+    let keys = target.proves.iter().filter(|key| !tried.contains(*key));
+    let keys = Vec::from_iter(keys.map(String::as_str)).join(", ");
+    let left = format!("functions of proves that the list of {name} did not try: {keys}");
+    (!keys.is_empty()).then_some(left)
 }
 
 /// The command line of `cargo xtask formal mutants`, with the text `about`.
@@ -1438,8 +1647,8 @@ mod tests {
     use crate::formal::fixture::{self, Fixture};
     use crate::formal::process::{Ended, Limit, LimitBy};
     use crate::formal::run::tests::{
-        Done, gate, gate_as, generating_run, plenty, register, source_run, target_run, two_targets,
-        with_targets,
+        Done, gate, gate_as, generating_run, plenty, register, source_run, target_run, translate_f,
+        two_targets, with_targets,
     };
 
     const FAILED: &str = include_str!("fixtures/mutants/failed.txt");
@@ -1975,32 +2184,22 @@ mod tests {
         assert_eq!(write(&done, &receipt), ExitCode::FAILURE);
         assert!(!path.exists());
         // A source mutant of `f`, which the target proves, Aeneas translates
-        // and Cargo checks, whose build writes the build of the target that
-        // seeded it, makes the target a tool failure.
+        // and Cargo builds, whose build writes the build of the target that
+        // seeded it, makes the target a tool failure. It writes there only
+        // when its own stage starts with what the build of the target left.
         let mut registry: serde_json::Value = serde_json::from_str(&two_targets(1_800, 1)).unwrap();
         registry[0]["proves"] = serde_json::json!(["src/lib.rs#f"]);
-        let source = "#![no_std]\npub fn f() -> u32 {\n    1\n}\n";
-        fixture.write("src/lib.rs", source);
+        translate_f(&fixture, "t");
         register(&fixture, &registry.to_string());
-        let shape = fixture.root().join("artifacts/shapes/t");
-        let from = shape.to_str().expect("UTF-8");
-        fixture.write("artifacts/shapes/KalyxGen.T.from", from);
-        let function = r#"{"rust_name": "kalyx::f", "lean_name": "KalyxGen.T.f",
-            "lean_file": "KalyxGen/T/Funs.lean", "is_local": true, "is_opaque": false,
-            "source": {"file": "src/lib.rs"}}"#;
-        let translation = format!("{{\"functions\": [{function}], \"types\": []}}");
-        fixture.write("artifacts/shapes/t/translation.json", &translation);
-        for file in ["Types", "Funs"] {
-            fixture.write(&format!("artifacts/shapes/t/KalyxGen/T/{file}.lean"), "");
-        }
         let cargo = "artifacts/formal/tools/cargo/bin/cargo";
         let real = fs::read_to_string(fixture.root().join(cargo)).expect("the Cargo stand-in");
-        let checks = real.replacen("\n", "\n[ \"$1\" = check ] && exit 0\n", 1);
+        let checks = real.replacen("\n", "\n[ \"$1\" = build ] && exit 0\n", 1);
         fixture.write(cargo, &checks);
         fixture.chmod(cargo, 0o755);
         let seed = "${PWD%/mutants/*}/targets/t/stage/verification/.lake/build";
-        let script =
-            format!("case $PWD in */mutants/*) : > {seed}/x ;; *) mkdir -p {BUILD} ;; esac");
+        let script = format!(
+            "case $PWD in */mutants/*) if [ -e {BUILD}/seeded ]; then : > {seed}/x; fi ;; *) mkdir -p {BUILD} && : > {BUILD}/seeded ;; esac"
+        );
         fixture::lake_script(&fixture, "+Kalyx", &script);
         let run = generating_run(&fixture, &["t"], operators.clone());
         let done = gate(&fixture, &["t"], run);
@@ -2033,13 +2232,16 @@ mod tests {
     #[test]
     fn a_part_of_the_source_mutants_runs_its_interval_of_those_of_its_operator() {
         // Three mutants of `literal` in `f`, which the target proves, and which
-        // `cargo check` does not build, and two points of it without a text
-        // that occurs once.
+        // Cargo does not build, and two points of it without a text that
+        // occurs once, each in the middle of the same lines.
         let fixture = with_targets("generated-parts", &two_targets(1_800, 1));
         let mut registry: serde_json::Value = serde_json::from_str(&two_targets(1_800, 1)).unwrap();
         registry[0]["proves"] = serde_json::json!(["src/lib.rs#f"]);
-        let source = "#![no_std]\npub fn f() -> u32 {\n    let a = 6;\n    let a = 6;\n    a + 7 + 8 + 9\n}\n";
-        fixture.write("src/lib.rs", source);
+        let same = "    let b = a;\n".repeat(LINES);
+        let same = format!("{same}    let a = 6;\n{same}").repeat(2);
+        let source =
+            format!("#![no_std]\npub fn f(a: u32) -> u32 {{\n{same}    a + 7 + 8 + 9\n}}\n");
+        fixture.write("src/lib.rs", &source);
         register(&fixture, &registry.to_string());
         let shape = fixture.root().join("artifacts/shapes/t");
         fixture.write(
@@ -2058,7 +2260,11 @@ mod tests {
         let real = fs::read_to_string(fixture.root().join(cargo)).expect("the Cargo stand-in");
         fixture.write(
             cargo,
-            &real.replacen("\n", "\n[ \"$1\" = check ] && exit 1\n", 1),
+            &real.replacen(
+                "\n",
+                "\n[ \"$1\" = build ] && { echo 'error: x\n --> a.rs:1:1' >&2; exit 1; }\n",
+                1,
+            ),
         );
         fixture.chmod(cargo, 0o755);
         // The whole operator, its two parts, of 1 and 2 mutants, and the first
@@ -2126,16 +2332,20 @@ mod tests {
 
     /// The fixture `label` of [`with_targets`] whose target `t` proves `f`,
     /// with two mutants of `literal`, `6` to `7` and then `7` to `8`, which
-    /// Cargo checks and Aeneas translates, with [`generated_log`] in the
+    /// Cargo builds and Aeneas translates, with [`generated_log`] in the
     /// directory of the Lake stand-in and `build` as the script of the builds.
     fn literal_fixture(label: &str, build: &str) -> Fixture {
+        literals(label, "6 + 7", build)
+    }
+
+    /// [`literal_fixture`] whose `f` is the expression `sum`, with a mutant
+    /// for each literal of it.
+    fn literals(label: &str, sum: &str, build: &str) -> Fixture {
         let fixture = with_targets(label, &two_targets(1_800, 1));
         let mut registry: serde_json::Value = serde_json::from_str(&two_targets(1_800, 1)).unwrap();
         registry[0]["proves"] = serde_json::json!(["src/lib.rs#f"]);
-        fixture.write(
-            "src/lib.rs",
-            "#![no_std]\npub fn f() -> u32 {\n    6 + 7\n}\n",
-        );
+        let source = format!("#![no_std]\npub fn f() -> u32 {{\n    {sum}\n}}\n");
+        fixture.write("src/lib.rs", &source);
         register(&fixture, &registry.to_string());
         let shape = fixture.root().join("artifacts/shapes/t");
         let from = shape.to_str().expect("UTF-8");
@@ -2150,7 +2360,7 @@ mod tests {
         }
         let cargo = "artifacts/formal/tools/cargo/bin/cargo";
         let real = fs::read_to_string(fixture.root().join(cargo)).expect("the Cargo stand-in");
-        let checks = real.replacen("\n", "\n[ \"$1\" = check ] && exit 0\n", 1);
+        let checks = real.replacen("\n", "\n[ \"$1\" = build ] && exit 0\n", 1);
         fixture.write(cargo, &checks);
         fixture.chmod(cargo, 0o755);
         fixture.write("artifacts/lake/generated.log", &generated_log());
@@ -2206,6 +2416,8 @@ mod tests {
             list.unbuildable,
         );
         assert_eq!(counts, (2, 1, 0, 0));
+        let functions = BTreeSet::from(["src/lib.rs#f".to_string()]);
+        assert_eq!(list.functions, Some(functions));
         let receipt = Some(sha256(&fs::read(done.run.receipt()).expect("the receipt")));
         let (point, operator) = ("src/lib.rs:3:5".to_string(), "literal".to_string());
         let (find, replace, reason) = ("6".to_string(), "7".to_string(), reason.to_string());
@@ -2247,6 +2459,73 @@ mod tests {
     }
 
     #[test]
+    fn a_source_mutant_that_only_code_generation_refuses_does_not_build() {
+        // `cargo check` passes the first mutant, whose constant index is past
+        // the end of its array, and `cargo build` refuses it.
+        let fixture = literal_fixture("unbuildable", &rejecting());
+        let cargo = "artifacts/formal/tools/cargo/bin/cargo";
+        let stand_in = fs::read_to_string(fixture.root().join(cargo)).expect("the Cargo stand-in");
+        let with = |build: &str| {
+            let script = format!(
+                "\ncase \"$1 $PWD\" in check*) exit 0 ;; build*/mutants/t/0/*) {build} ;; esac\n"
+            );
+            fixture.write(cargo, &stand_in.replacen('\n', &script, 1));
+            fixture.chmod(cargo, 0o755);
+            literal_run(&fixture)
+        };
+        let refused =
+            r"printf 'error: this operation will panic at runtime\n --> src/lib.rs:3:5\n' >&2";
+        let done = with(&format!("{refused}; exit 101"));
+        assert_eq!(done.receipt.status, Status::Scoped, "{:?}", done.failures());
+        let list = written(&fixture, &done).expect("a list");
+        assert_eq!(
+            (list.unbuildable, list.killed, list.untranslated),
+            (1, 1, vec![])
+        );
+        let commands = fixture::commands(&done, "mutants/t");
+        let first = commands.iter().filter(|c| c.cwd.contains("/mutants/t/0/"));
+        let first = Vec::from_iter(first.map(|c| (c.site, c.argv[1..].join(" "))));
+        let build = "build --lib --locked --quiet --target aarch64-unknown-linux-gnu".to_string();
+        assert_eq!(first, [(Site::CargoCheck, build)]);
+        // A compiler that a signal ended tells nothing about the mutant.
+        let done = with(
+            "echo \"process didn't exit successfully: (signal: 9, SIGKILL: kill)\" >&2; exit 101",
+        );
+        assert_eq!(fixture::status(&done, "mutants/t").0, Status::ToolFailure);
+        assert!(written(&fixture, &done).is_none());
+    }
+
+    #[test]
+    fn an_aeneas_that_writes_no_translation_leaves_no_untranslated_mutant() {
+        // The Aeneas of the first mutant ends well without a file: it failed
+        // as a tool, and what it did not write says nothing about the mutant.
+        let fixture = literal_fixture("untranslated-nothing", &rejecting());
+        let bin = fixture.root().join("artifacts/formal/tools/bin");
+        fs::rename(bin.join("aeneas"), bin.join("aeneas-stand-in")).expect("rename");
+        let first = |script: &str| {
+            let stand_in = "exec \"$(dirname \"$0\")/aeneas-stand-in\" \"$@\"\n";
+            let first = format!("case $PWD in */mutants/t/0/*) {script} ;; esac\n");
+            fixture.tool("aeneas", &(first + stand_in));
+        };
+        first("exit 0");
+        let done = literal_run(&fixture);
+        assert_eq!(fixture::status(&done, "mutants/t").0, Status::ToolFailure);
+        let record = done.receipt.source_mutants.expect("a record");
+        assert_eq!(record.untranslated, []);
+        // One that writes its `translation.json` and no Lean file ran, and
+        // left the mutant untranslated.
+        first(
+            r#"for a in "$@"; do
+                 [ "$d" = -dest ] && mkdir -p "$a" &&
+                   echo '{"functions": [], "types": []}' > "$a/translation.json"
+                 d=$a
+               done
+               exit 0"#,
+        );
+        first_untranslated(&fixture, "extraction: not complete: ");
+    }
+
+    #[test]
     fn a_tool_failure_of_another_mutant_does_not_force_this_one() {
         // The Charon of the first mutant fails once that of the second was
         // killed and its work directory removed.
@@ -2268,11 +2547,11 @@ mod tests {
     #[test]
     fn an_extraction_that_meets_the_budget_is_no_untranslated_mutant() {
         let fixture = literal_fixture("untranslated-budget", &rejecting());
-        let sleeping = "case $PWD in */mutants/*) exec sleep 5 ;; esac\n";
+        let sleeping = "case $PWD in */mutants/*) exec sleep 30 ;; esac\n";
         fixture.tool("charon", &(sleeping.to_string() + fixture::CHARON));
         let operators = Some(vec!["literal".to_string()]);
         let mut phases = generating_run(&fixture, &["t"], operators);
-        let (duration, by) = (Duration::from_millis(500), LimitBy::Target);
+        let (duration, by) = (Duration::from_secs(1), LimitBy::Target);
         let limited = run::tests::phase("limited", run::tests::LONG, &[], move |run| {
             run.overrides = Some((Site::Charon, Limit { duration, by }, "charon".to_string()));
             Ok(())
@@ -2324,6 +2603,29 @@ mod tests {
         let over =
             "the run r has 2 untranslated mutants, more than the 1 that 3 generated mutants allow";
         assert_eq!(problems, [over]);
+    }
+
+    #[test]
+    fn the_untranslated_mutants_over_the_cap_are_named_before_those_that_tell_nothing() {
+        // Three mutants: the generated definitions of the first two do not
+        // build, and the Lean of the third ends with a status of its own.
+        let ends = "echo 'error: Lean exited with code 3'; exit 1";
+        let script = format!(
+            "case $PWD in */mutants/t/2/*) {ends} ;; \
+             */mutants/*) cat \"$lake/generated.log\"; exit 1 ;; esac\n"
+        );
+        let fixture = literals("untranslated-order", "6 + 7 + 8", &script);
+        let done = literal_run(&fixture);
+        let (status, reason) = fixture::status(&done, "mutants/t");
+        let at = |column| format!("src/lib.rs:3:{column}: {UNTRANSLATED}");
+        let over = "2 untranslated mutants, more than the 1 that 3 generated mutants allow";
+        let nothing = "1 mutants tell nothing: src/lib.rs:3:13: inconclusive, ";
+        let expected = format!("{over}: {}; {}; {nothing}", at(5), at(9));
+        assert_eq!(status, Status::Rejected);
+        assert!(
+            reason.is_some_and(|reason| reason.starts_with(&expected)),
+            "{reason:?}"
+        );
     }
 
     #[test]
@@ -2458,7 +2760,11 @@ mod tests { fn t() { let _ = 1 + 1; } }
             .targets
             .remove(0);
         let read = |file: &str| tree.text(file).map(str::to_string);
-        generate(&read, &target, &names(operators)).expect("mutants")
+        let (mutants, missing, functions) =
+            generate(&read, &target, &names(operators)).expect("mutants");
+        let proved = target.proves.iter().cloned();
+        assert_eq!(functions, BTreeSet::from_iter(proved));
+        (mutants, missing)
     }
 
     /// The source that `mutant` gives.
@@ -2523,18 +2829,74 @@ mod tests { fn t() { let _ = 1 + 1; } }
         );
         let (some, _) = generated_from(&["kernel/src/lib.rs#Table::charge"], &["method"]);
         assert_eq!(some.len(), 2);
-        // The mutants of a proved function have no class, and those of an
-        // unclosed one no theorem.
+        // An unclosed function, which no theorem of the target is about, has
+        // none.
         assert!(mutants.iter().all(|m| m.class.is_none()));
-        let (unclosed, _) = generated_in("unclosed", &["kernel/src/lib.rs#other"], &["equality"]);
-        assert_eq!(
-            Vec::from_iter(unclosed.iter().map(|m| m.class)),
-            [Some(Category::NoTheorem)]
-        );
+        let unclosed = generated_in("unclosed", &["kernel/src/lib.rs#other"], &["equality"]);
+        assert_eq!(unclosed, (vec![], 0));
     }
 
     #[test]
-    fn a_point_takes_the_shortest_text_that_occurs_once_or_none() {
+    fn a_function_without_a_body_in_its_file_does_not_count_as_tried() {
+        let registry = serde_json::json!({"schema": 3, "specifications": [], "targets": [
+            {"name": "t", "proves": [format!("{FILE}#other"), format!("{FILE}#gone")]}]});
+        let target = registry::parse(&registry.to_string()).expect("a registry");
+        let read = |_: &str| Some(SOURCE.to_string());
+        let generated = generate(&read, &target.targets[0], &names(&["equality"]));
+        let (mutants, _, functions) = generated.expect("mutants");
+        assert_eq!(mutants.len(), 1);
+        assert_eq!(functions, BTreeSet::from([format!("{FILE}#other")]));
+    }
+
+    #[test]
+    fn a_registered_mutant_of_an_unclosed_function_is_run() {
+        let fixture = literal_fixture("registered-unclosed", &rejecting());
+        let mut registry: serde_json::Value = serde_json::from_str(&two_targets(1_800, 1)).unwrap();
+        registry[0]["unclosed"] = serde_json::json!(["src/lib.rs#f"]);
+        let mutant = &mut registry[0]["mutants"][0];
+        (mutant["find"], mutant["replace"]) = ("6".into(), "7".into());
+        register(&fixture, &registry.to_string());
+        let done = gate(&fixture, &[], target_run(&fixture, &[]));
+        for unit in ["target/t", "target/t/mutant/m0"] {
+            assert_eq!(fixture::status(&done, unit), (Status::Verified, None));
+        }
+        let commands = fixture::commands(&done, "target/t/mutant/m0");
+        let sites = Vec::from_iter(commands.iter().map(|command| command.site));
+        assert_eq!(sites, [Site::Charon, Site::Aeneas, Site::TargetBuild]);
+    }
+
+    #[test]
+    fn the_guard_of_a_match_arm_is_edited_and_its_pattern_is_not() {
+        let source = "pub fn f(x: Option<u32>) -> u32 {\n    match x {\n        \
+                      Some(n) if n > 5 => n,\n        Some(3) => 1,\n        \
+                      Some(n) if let Some(m) = n.checked_sub(7) => m,\n        _ => 0,\n    }\n}\n";
+        let registry = serde_json::json!({"schema": 3, "specifications": [],
+            "targets": [{"name": "t", "proves": [format!("{FILE}#f")]}]});
+        let target = registry::parse(&registry.to_string()).expect("a registry");
+        let operators = Vec::from_iter(OPERATORS.split(' ').map(String::from));
+        let read = |_: &str| Some(source.to_string());
+        let generated = generate(&read, &target.targets[0], &operators);
+        let (mutants, missing, _) = generated.expect("mutants");
+        let applied = mutants
+            .iter()
+            .map(|m| source.replacen(&m.find, &m.replace, 1));
+        let expected = [
+            ("if n > 5 =>", "if true =>"),
+            ("if n > 5 =>", "if false =>"),
+            ("n > 5", "n >= 5"),
+            ("n > 5", "n > 6"),
+            ("=> 1", "=> 0"),
+            ("checked_sub", "checked_add"),
+            ("(7)", "(8)"),
+            ("=> 0", "=> 1"),
+        ];
+        let expected = expected.map(|(from, to)| source.replacen(from, to, 1));
+        assert_eq!(Vec::from_iter(applied), expected);
+        assert_eq!(missing, 0);
+    }
+
+    #[test]
+    fn a_point_takes_the_shortest_text_that_occurs_once_or_whole_lines_or_none() {
         let keys = [
             "kernel/src/lib.rs#plain",
             "kernel/src/lib.rs#other",
@@ -2546,18 +2908,63 @@ mod tests { fn t() { let _ = 1 + 1; } }
                 .iter()
                 .map(|m| (m.find.as_str(), m.replace.as_str())),
         );
-        // `x == 4` occurs twice, and the two lines of `twice` are the same;
-        // in the order of their places, `>>` before the `!=` that holds it.
+        // `x == 4` occurs twice, and the two lines of `twice` are the same,
+        // so that each takes the next line too; in the order of their places,
+        // `>>` before the `!=` that holds it.
+        let line = "    let y = x + 1;";
+        let (two, next) = (format!("{line}\n{line}"), format!("{line}\n    y"));
+        let minus = |text: &str| text.replacen('+', "-", 1);
+        let (first, second) = (minus(&two), minus(&next));
         let expected = [
             ("== 4 |", "!= 4 |"),
             (">>", "<<"),
             ("!=", "=="),
             ("== 4 }", "!= 4 }"),
+            (&two, &first),
+            (&next, &second),
         ];
         assert_eq!(edits, expected);
-        assert_eq!(missing, 2);
+        assert_eq!(missing, 0);
         assert_eq!(unique("ab ab abc", 6, 7), Some((6, 9)));
-        assert_eq!(unique("ab\nab", 3, 4), None);
+        assert_eq!(unique("ab\nab", 3, 4), Some((0, 5)));
+        // Below before above, and no more than `LINES` lines.
+        assert_eq!(unique("c\nab\nab\nd", 2, 3), Some((2, 7)));
+        let block = "x\n".repeat(LINES) + "ab\n" + &"x\n".repeat(LINES);
+        let at = block.find('a').expect("the point");
+        assert_eq!(unique(&block.repeat(2), at, at + 1), None);
+        let once = block.clone() + "y\n" + &block;
+        assert_eq!(unique(&once, at, at + 1), None);
+        // Exactly `LINES` more.
+        let last = block.clone() + "ab\n" + &"x\n".repeat(LINES - 1) + "y\n";
+        let at = last.rfind('a').expect("the point");
+        assert_eq!(unique(&last, at, at + 1), Some((at, last.len() - 1)));
+    }
+
+    #[test]
+    fn a_function_of_proves_that_a_list_did_not_try_is_named() {
+        let registry = r#"{"schema": 3, "specifications": [],
+            "targets": [{"name": "t", "proves": ["a.rs#f", "a.rs#g"], "unclosed": ["a.rs#h"]}]}"#;
+        let targets = registry::parse(registry).expect("a registry").targets;
+        let untried = |functions: Option<&[&str]>| {
+            let text = list("t", Some(Category::NoTheorem), Some("No theorem."));
+            let mut list: List = serde_json::from_str(&text).expect("a list");
+            list.survivors[0].function = "a.rs#h".into();
+            let functions = functions.map(|keys| keys.iter().map(|key| key.to_string()));
+            list.functions = functions.map(BTreeSet::from_iter);
+            let text = serde_json::to_string(&list).expect("JSON");
+            assert_eq!(text.contains("functions"), list.functions.is_some());
+            let tree = Tree::from_files(&[("verification/mutants/t.json", &text)]);
+            // Neither is a problem, nor is a survivor of an unclosed function.
+            let (problems, _, left) = list_problems(&tree, &Layout::PRODUCTION, &targets);
+            assert_eq!(problems, Vec::<String>::new());
+            left
+        };
+        let named = "functions of proves that the list of t did not try: a.rs#g";
+        assert_eq!(untried(Some(&["a.rs#f"])), [named]);
+        assert_eq!(untried(Some(&["a.rs#f", "a.rs#g"])), Vec::<String>::new());
+        // A list of before the functions were recorded.
+        let silent = "the list of t does not record which functions it tried";
+        assert_eq!(untried(None), [silent]);
     }
 
     /// A run `run` of a list of survivors, of the CI run `run_id`, with
@@ -2682,21 +3089,21 @@ mod tests { fn t() { let _ = 1 + 1; } }
                 &targets,
             )
         };
-        let (problems, _) = check(&list("t", None, None));
+        let (problems, ..) = check(&list("t", None, None));
         assert_eq!(
             problems,
             [format!(
                 "{path}: the survivor at kernel/src/lib.rs:5:22 has no class"
             )]
         );
-        let (problems, _) = check(&list("t", Some(Category::MissingLemma), Some(" ")));
+        let (problems, ..) = check(&list("t", Some(Category::MissingLemma), Some(" ")));
         assert_eq!(
             problems,
             [format!(
                 "{path}: the survivor at kernel/src/lib.rs:5:22 has no reason"
             )]
         );
-        let (problems, uncovered) = check(&list(
+        let (problems, uncovered, _) = check(&list(
             "t",
             Some(Category::NoTheorem),
             Some("No theorem covers it."),
@@ -2711,7 +3118,8 @@ mod tests { fn t() { let _ = 1 + 1; } }
             Some(Category::MissingLemma),
             Some("No lemma bounds it."),
         );
-        assert_eq!(check(&lemma), (Vec::new(), BTreeSet::new()));
+        let (problems, uncovered, _) = check(&lemma);
+        assert_eq!((problems, uncovered), (Vec::new(), BTreeSet::new()));
         // A survivor in an unclosed function has no theorem.
         let registry = r#"{"schema": 3, "specifications": [],
             "targets": [{"name": "t", "unclosed": ["kernel/src/lib.rs#Table::charge"]}]}"#;
@@ -2723,7 +3131,7 @@ mod tests { fn t() { let _ = 1 + 1; } }
                 "{path}: the survivor at kernel/src/lib.rs:5:22 is in an unclosed function, not no-theorem"
             )]
         );
-        let (problems, _) = check(&list(
+        let (problems, ..) = check(&list(
             "u",
             Some(Category::Equivalent),
             Some("Same meaning."),
@@ -2732,7 +3140,7 @@ mod tests { fn t() { let _ = 1 + 1; } }
             problems,
             [format!("{path}: not the list of a registered target")]
         );
-        let (problems, _) = check("{}");
+        let (problems, ..) = check("{}");
         assert!(
             problems[0].starts_with(&format!("{path}: not a list of survivors: ")),
             "{problems:?}"
@@ -2946,7 +3354,7 @@ mod tests { fn t() { let _ = 1 + 1; } }
         let source = "pub fn f(a: u32, b: u32) -> u32 {\n    a * b + a - b\n}\n";
         let read = |_: &str| Some(source.to_string());
         let generated = generate(&read, &target.targets[0], &names(&["arithmetic"]));
-        let (mutants, _) = generated.expect("mutants");
+        let (mutants, ..) = generated.expect("mutants");
         let points = Vec::from_iter(mutants.iter().map(|m| m.point.as_str()));
         let places = ["2:7", "2:11", "2:15"].map(|at| format!("{FILE}:{at}"));
         assert_eq!(points, places);
@@ -3056,13 +3464,18 @@ mod tests { fn t() { let _ = 1 + 1; } }
     #[test]
     fn a_worker_that_stops_at_an_error_stops_the_others_before_their_next_item() {
         // Of two workers, the first takes a and c, and the second b and d.
-        // b fails once a runs, which waits for it, while d is prepared.
+        // b fails once a runs, which waits for it, while d is prepared. The
+        // preparation of a starts before that of b ends: one that started
+        // later could wait for that of d, which waits for b.
         let (failed, ran) = (AtomicBool::new(false), Mutex::new(Vec::new()));
-        let runs = AtomicBool::new(false);
+        let (prepares, runs) = (AtomicBool::new(false), AtomicBool::new(false));
         let has_failed = || fixture::wait_until(|| failed.load(Ordering::SeqCst), "b never failed");
         let prepare = |&name: &&str| {
-            if name == "d" {
-                has_failed();
+            match name {
+                "a" => prepares.store(true, Ordering::SeqCst),
+                "b" => fixture::wait_until(|| prepares.load(Ordering::SeqCst), "a never prepared"),
+                "d" => has_failed(),
+                _ => {}
             }
             Ok(())
         };
@@ -3095,6 +3508,136 @@ mod tests { fn t() { let _ = 1 + 1; } }
         );
         let result = workers_of(3, &failed, &["a", "b", "c", "d"], &ok, &finish);
         assert_eq!(result, Err("panicked: asked to by the test".to_string()));
+    }
+
+    #[test]
+    fn at_most_two_preparations_or_one_beside_two_builds_are_under_way() {
+        // What may start beside two workers that prepare, wait to build and
+        // build as given.
+        let may = |given: [[bool; 3]; 2], work| {
+            let workers = given.map(|[prepares, prepared, builds]| Worker {
+                prepares,
+                prepared,
+                builds,
+            });
+            may_start(&workers, work)
+        };
+        let (idle, prepares, builds) = (
+            [false, false, false],
+            [true, false, false],
+            [false, false, true],
+        );
+        let (due, both) = ([false, true, false], [true, false, true]);
+        let ahead = [false, true, true];
+        for (given, preparation, build) in [
+            ([idle, idle], true, true),
+            ([prepares, idle], true, true),
+            ([prepares, prepares], false, false),
+            ([prepares, builds], false, true),
+            ([builds, builds], true, true),
+            ([both, builds], false, false),
+            // A build that could start goes first, and one whose worker
+            // still builds holds nothing up.
+            ([due, idle], false, true),
+            ([due, builds], false, true),
+            ([ahead, idle], true, true),
+            ([ahead, builds], true, true),
+        ] {
+            assert_eq!(may(given, Work::Preparation), preparation, "{given:?}");
+            assert_eq!(may(given, Work::Build), build, "{given:?}");
+        }
+        // The runs of eight mutants on the two workers. The first two
+        // preparations wait for each other, and the first two builds for a
+        // preparation beside both and then for the other one, which only the
+        // end of the first lets start.
+        let (now, seen) = (Mutex::new((0, 0)), Mutex::new(BTreeSet::new()));
+        let change = |preparations: isize, builds: isize| {
+            let mut now = now.lock().expect("now");
+            *now = (now.0 + preparations, now.1 + builds);
+            seen.lock().expect("seen").insert(*now);
+        };
+        let sees = |both| {
+            let has = || seen.lock().expect("seen").contains(&both);
+            fixture::wait_until(has, &format!("never {both:?} under way"));
+        };
+        let (built, begun) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
+        let prepare = |&item: &usize| {
+            change(1, 0);
+            begun.fetch_add(1, Ordering::SeqCst);
+            if item < merge::WORKERS {
+                sees((2, 0));
+            } else {
+                // The build of the mutant before it on its worker started.
+                let before = item - merge::WORKERS;
+                let started = || built.lock().expect("built").contains(&before);
+                fixture::wait_until(started, &format!("{item} went before {before}"));
+            }
+            change(-1, 0);
+            Ok(item)
+        };
+        let finish = |&item: &usize, prepared: Result<usize, String>| {
+            change(0, 1);
+            built.lock().expect("built").push(prepared?);
+            if item < merge::WORKERS {
+                sees((1, 2));
+                let both = || begun.load(Ordering::SeqCst) >= 2 * merge::WORKERS;
+                fixture::wait_until(both, "the end of a preparation let none start");
+            }
+            change(0, -1);
+            Ok(())
+        };
+        let items = Vec::from_iter(0..8);
+        assert_eq!(workers(&items, prepare, finish), Ok(()));
+        let mut built = built.into_inner().expect("built");
+        built.sort_unstable();
+        assert_eq!(built, items);
+        let seen = seen.into_inner().expect("seen");
+        let allowed = |&(preparations, builds): &(isize, isize)| {
+            builds <= 2 && (preparations <= 1 || (preparations, builds) == (2, 0))
+        };
+        assert!(seen.iter().all(allowed), "{seen:?}");
+        // The first two preparations wait for each other. Beside the first
+        // two builds one of the next two preparations is under way, and the
+        // other waits; it never starts once a build has failed.
+        let (failed, prepared) = (AtomicBool::new(false), Mutex::new(Vec::new()));
+        let has_failed = || fixture::wait_until(|| failed.load(Ordering::SeqCst), "no failure");
+        let begun = |count: usize| {
+            let has = || prepared.lock().expect("prepared").len() >= count;
+            fixture::wait_until(has, &format!("no {count} preparations begun"));
+        };
+        let prepare = |&item: &usize| {
+            prepared.lock().expect("prepared").push(item);
+            match item {
+                0 | 1 => begun(2),
+                _ => has_failed(),
+            }
+            Ok(())
+        };
+        let finish = |&item: &usize, _: Result<(), String>| {
+            begun(3);
+            if item == 1 {
+                return Err("the build failed".to_string());
+            }
+            has_failed();
+            Ok(())
+        };
+        let result = workers_of(2, &failed, &[0, 1, 2, 3], &prepare, &finish);
+        assert_eq!(result, Err("the build failed".to_string()));
+        assert_eq!(prepared.into_inner().expect("prepared").len(), 3);
+        // Nothing builds the mutant whose preparation panics, so the next
+        // preparation of the other worker waits for good unless the end of
+        // this worker wakes it. That takes the right moment, which the
+        // rounds look for.
+        for round in 0..200 {
+            let prepare = |&item: &usize| {
+                assert!(item > 0, "asked to by the test");
+                std::thread::sleep(Duration::from_micros(round));
+                Ok(())
+            };
+            let result = workers(&items, prepare, |_, ready: Result<(), String>| ready);
+            let panicked = "panicked: a scoped thread panicked".to_string();
+            assert_eq!(result, Err(panicked));
+        }
     }
 
     #[test]

@@ -27,7 +27,8 @@ use super::registry::{self, State, Target};
 use super::toolchain::environment::{self, Installation, RunDirs, Tool};
 use super::toolchain::{self, Manifest};
 use super::{
-    base, classify, externals, extract, guard, merge, mutants, qualify, storage, vendor, waiver,
+    base, classify, externals, extract, guard, merge, mutants, premises, qualify, storage, vendor,
+    waiver,
 };
 use crate::repo::{self, Entry, Tree};
 
@@ -118,6 +119,31 @@ fn relative(base: &Path, path: &Path) -> String {
         Ok(rest) => rest.to_string_lossy().into_owned(),
         Err(_) => path.to_string_lossy().into_owned(),
     }
+}
+
+/// `text` with each path in the checkout, which each of `roots` names,
+/// relative to it; any other path, such as one in a directory whose name only
+/// starts with that of the checkout, stays as it is.
+fn relative_paths(roots: &[String], text: &str) -> String {
+    // Whether a character next to a root belongs to the same path.
+    let part = |c: char| !c.is_whitespace() && !"\"'`()[]{}<>,;:=".contains(c);
+    roots.iter().fold(text.to_string(), |text, root| {
+        let mut pieces = text.split(root.as_str());
+        let mut written = pieces.next().unwrap_or_default().to_string();
+        for piece in pieces {
+            let below = piece.trim_start_matches('/');
+            let longer = below == piece && piece.starts_with(part);
+            let parts = if written.ends_with(part) || longer {
+                [root.as_str(), piece]
+            } else if below.starts_with(part) {
+                ["", below]
+            } else {
+                [".", below]
+            };
+            written.extend(parts);
+        }
+        written
+    })
 }
 
 /// What a run takes from its caller: `host` as [`host`] finds it, `uid`,
@@ -714,6 +740,15 @@ pub(crate) fn execute(
     mutants::seconds(&mut receipt);
     receipt.resources.largest_process_max_rss = process::largest_child_rss();
     receipt.resources.cgroup_memory_peak = process::cgroup_memory_peak();
+    // Some messages name a path by the resolved root.
+    let resolved = fs::canonicalize(context.root).unwrap_or(context.root.to_path_buf());
+    let roots = [context.root, resolved.as_path()].map(|root| root.display().to_string());
+    let failures = receipt.failures.iter_mut().map(|f| &mut f.message);
+    let units = (receipt.units.values_mut()).filter_map(|unit| unit.reason.as_mut());
+    let commands = (receipt.commands.iter_mut()).filter_map(|c| c.reason.as_mut());
+    for text in failures.chain(units).chain(commands) {
+        *text = relative_paths(&roots, text);
+    }
     conclude(&mut receipt, !targets.is_empty() && context.shard.is_none());
     receipt.seconds = receipt::seconds(start.elapsed());
     (receipt, draft)
@@ -723,7 +758,7 @@ pub(crate) fn execute(
 pub(super) fn conclude(receipt: &mut Receipt, scoped: bool) {
     let failures = receipt.failures.iter().map(|failure| failure.status);
     let units = receipt.units.values().map(|unit| unit.status);
-    // Every failure but STALE stops the run or makes it a tool failure.
+    // Every failure but STALE leaves the run incomplete.
     let complete = !scoped
         && failures.clone().all(|status| status == Status::Stale)
         && (units.clone()).all(|status| !matches!(status, Status::NotRun | Status::Budget));
@@ -1058,7 +1093,8 @@ fn check_package(
         }
     }
     // The inventory of the export, which the registration checks read,
-    // scoped to the production files referenced by formal targets.
+    // scoped to the production files referenced by the formal targets and by
+    // the planned ones with entries in `proves`.
     if extracts {
         let mut tree = Tree::default();
         let src = if dir.is_empty() { "src" } else { dir };
@@ -1075,7 +1111,7 @@ fn check_package(
             .collect::<Vec<_>>();
         let formal_files: BTreeSet<String> = registered
             .iter()
-            .filter(|target| target.state == State::Formal)
+            .filter(|target| target.state == State::Formal || !target.proves.is_empty())
             .flat_map(|target| {
                 target
                     .proves
@@ -1158,6 +1194,8 @@ pub(super) fn target_phases<'a>(
             .flat_map(|(targets, _)| targets.iter().map(in_part)),
     );
     let states = BTreeMap::from_iter(all.iter().map(|t| (t.name.clone(), (t.state, t.budget()))));
+    let registered = read.iter().flat_map(|(targets, _)| targets.iter().cloned());
+    let (registered, whole) = (Vec::from_iter(registered), shard.is_none());
     let named = Vec::from_iter(named.iter().cloned());
     let chosen = selected(&states, &named, shard.is_some()).into_iter();
     let chosen = BTreeSet::from_iter(chosen.map(String::from));
@@ -1232,7 +1270,14 @@ pub(super) fn target_phases<'a>(
                 gate.handwritten = merge::handwritten(gate)?.0;
             }
             let generate = generate.as_ref();
-            (formal.iter()).try_for_each(|t| finish_target(gate, t, generate))
+            (formal.iter()).try_for_each(|t| finish_target(gate, t, generate))?;
+            // A run without a part compares what its targets printed of the
+            // premises, which the merge compares otherwise; one of source
+            // mutants prints none.
+            if whole && generate.is_none() {
+                compare_premises(gate, &registered);
+            }
+            Ok(())
         }),
     ];
     let mut phases = (phases.into_iter().zip(bodies)).map(|((name, budget, units), body)| {
@@ -1323,10 +1368,11 @@ pub(super) fn waive(
 /// Extracts `target`, installs what the tools generated in its stage and
 /// type-checks the generated definitions with warnings as errors, as
 /// commands of its unit when the run selects it, `chosen`, and of `base`
-/// otherwise; checks the registration of a selected formal target,
-/// concludes a selected planned one and records it. A target that registers
-/// more mutants than a target may, `registered` in all its parts, is not run
-/// and is `BUDGET`.
+/// otherwise; checks the registration of a selected formal target, and of a
+/// selected planned one that has entries in `proves` and is extracted
+/// completely, concludes a selected planned one and records it. A target
+/// that registers more mutants than a target may, `registered` in all its
+/// parts, is not run and is `BUDGET`.
 fn extract_target(
     gate: &mut Gate,
     target: &Target,
@@ -1387,7 +1433,10 @@ fn extract_target(
                 record.problems.push(why);
             }
         }
-        if chosen && target.state == State::Formal {
+        // Against an incomplete translation, each entry of a planned target
+        // would be a problem of its own beside the one that says so.
+        let filled = extraction.complete && !target.proves.is_empty();
+        if chosen && (target.state == State::Formal || filled) {
             let none = (Inventory::default(), BTreeSet::new());
             let (inventory, unread) = gate.inventory.as_ref().unwrap_or(&none);
             let found = classify::classify(target, &extraction, layout.kernel, inventory).0;
@@ -1410,12 +1459,33 @@ fn extract_target(
     Ok(())
 }
 
+/// Compares the terms that the verified targets of the run printed of the
+/// premises of `targets`: each problem rejects the run, whatever its units
+/// conclude, and a premise with another target is left out.
+fn compare_premises(gate: &mut Gate, targets: &[Target]) {
+    let concluded = BTreeMap::from_iter(gate.records().conclusions.iter().cloned());
+    let verified = |name: &str| {
+        let conclusion = concluded.get(&target_unit(name));
+        conclusion.is_some_and(|(status, _)| *status == Status::Verified)
+    };
+    let printed = gate.receipt.printed();
+    let (problems, _) = premises::compared(targets, &BTreeSet::new(), &verified, &printed);
+    let failures = problems.into_iter().map(|message| {
+        let status = Status::Rejected;
+        Failure { status, message }
+    });
+    let failures = Vec::from_iter(failures);
+    gate.receipt.failures.extend(failures);
+}
+
 /// Builds the proof modules of the selected formal target `target` in its
 /// stage, with the hand-written Lean of the export and warnings as errors,
 /// audits the theorems of its obligations with the allowlist of a target,
-/// its trusted axioms and the declarations that its templates keep, runs
-/// its mutants, or the source mutants of `generate`, once it is verified,
-/// and concludes its unit, unless its extraction concluded it.
+/// its trusted axioms and the declarations that its templates keep, each
+/// theorem with a proved statement for that type, prints
+/// its sides of premises unless it generates source mutants, runs its
+/// mutants, or the source mutants of `generate`, once it is verified, and
+/// concludes its unit, unless its extraction concluded it.
 fn finish_target(
     gate: &mut Gate,
     target: &Target,
@@ -1459,8 +1529,13 @@ fn finish_target(
     if judges == Some(false) {
         return seeded(gate, target, built.then_some(project.as_path()));
     }
+    // The statements that these prove, which must be their types in this stage
+    // too, from which the target prints its sides of premises.
+    let registered = base::read(&source.join(layout.statements))?;
+    let mut stated = guard::load_statements(&registered, &layout)?.statements;
+    stated.retain(|s| s.state == guard::State::Proved && theorems.contains(&&s.theorem));
     if built {
-        let text = lean::audit_source(layout.namespace, &[], modules);
+        let text = lean::audit_source(layout.namespace, &stated, modules);
         let written = fs::write(project.join(lean::AUDIT), text);
         written.map_err(|error| format!("{}: {error}", lean::AUDIT))?;
         let (ran, verdict, _) = gate.run(&unit, &audit, |_| Ok(()));
@@ -1471,20 +1546,29 @@ fn finish_target(
     }
     if let Some(audit) = &audited {
         let input = |path: &str| base::read(&source.join(path));
-        let mut sources = lean::Sources {
-            registry: lean::load_axioms(&input(layout.axioms)?)?,
-            tcb: lean::load_tcb(&input(layout.tcb)?)?,
-            declared: BTreeSet::from_iter(record.declarations.iter().cloned()),
-            native: audit.native.clone(),
-            ..lean::Sources::default()
-        };
+        let mut sources = lean::Sources::of(layout, &input(layout.axioms)?, &input(layout.tcb)?)?;
+        sources.declared.extend(record.declarations.iter().cloned());
+        sources.native.clone_from(&audit.native);
         let trusted = target.trusted_axioms.iter().map(|axiom| &axiom.name);
         (sources.registry).extend(record.declarations.iter().chain(trusted).cloned());
         problems.extend(lean::target_problems(audit, &theorems, modules, &sources));
+        let exact = |name: &String| audit.statements.get(name).is_some_and(|(_, exact)| *exact);
+        problems.extend(stated.iter().filter(|s| !exact(&s.name)).map(|s| {
+            let (theorem, name) = (&s.theorem, &s.name);
+            format!("{theorem}: its type is not the statement {name}")
+        }));
     } else if built {
         problems.push("the audit did not pass".to_string());
     }
-    let verified = (audited.is_some() && problems.is_empty() && tool.is_none()).then_some(&project);
+    let mut verified = audited.is_some() && problems.is_empty() && tool.is_none();
+    if verified && generate.is_none() {
+        match premises::print(gate, target, &unit, &project)? {
+            Ok(printed) => record.premises = printed,
+            Err(problem) => problems.push(problem),
+        }
+        verified = problems.is_empty();
+    }
+    let verified = verified.then_some(&project);
     tool = tool.or(mutants::after(
         gate,
         target,
@@ -2086,6 +2170,67 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_read_is_named_by_its_path_in_the_checkout() {
+        let fixture = Fixture::new("absent-file");
+        let script = format!("test -d '{}'", fixture.root().display());
+        let phases = vec![phase("base", LONG, &["u1", "u2"], |run| {
+            let absent = run.source().join("absent");
+            shell_reading(run, "u1", &script, |_| base::read(&absent).map(drop));
+            run.conclude("u1", (Status::Verified, None));
+            // The phase stops at the same file, named by the resolved root.
+            let source = fs::canonicalize(run.source()).map_err(|error| error.to_string())?;
+            base::read(&source.join("absent")).map(drop)
+        })];
+        let done = gate(&fixture, &[], phases);
+        let absent = relative(fixture.root(), &done.run.source().join("absent"));
+        let problem = format!("{absent}: No such file or directory (os error 2)");
+        let unread = format!("base-build: {problem}");
+        let stopped = format!("the phase base stopped: {problem}");
+        assert_eq!(done.failures(), [stopped.as_str()]);
+        assert_eq!(done.stderr, format!("TOOL_FAILURE: {stopped}\n"));
+        let failed = (Status::ToolFailure, Some(unread.as_str()));
+        assert_eq!(fixture::status(&done, "u1"), failed);
+        let not_run = (Status::NotRun, Some(stopped.as_str()));
+        assert_eq!(fixture::status(&done, "u2"), not_run);
+        let command = fixture::commands(&done, "u1")[0];
+        assert_eq!(command.reason, Some(unread));
+        // The command line stays as it ran, and so does the conclusion.
+        assert_eq!(command.argv, ["/bin/sh", "-c", script.as_str()]);
+        let receipt = done.written();
+        assert_eq!(receipt, done.receipt);
+        assert_eq!(receipt.status, Status::ToolFailure);
+        assert!(!receipt.complete);
+        assert_eq!(done.code, ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn only_a_path_in_the_checkout_is_written_relative_to_it() {
+        let roots = ["/r/kalyx", "/private/r/kalyx"].map(String::from);
+        for (text, written) in [
+            ("/r/kalyx/a/b: absent", "a/b: absent"),
+            ("cannot list /r/kalyx: denied", "cannot list .: denied"),
+            ("in /r/kalyx/, in /r/kalyx//a", "in ., in a"),
+            ("--dir=/r/kalyx/a '/r/kalyx'", "--dir=a '.'"),
+            ("[/r/kalyx] (/r/kalyx/a)", "[.] (a)"),
+            (
+                r#"(2): ["/private/r/kalyx/a", "/r/kalyx-2/a"]"#,
+                r#"(2): ["a", "/r/kalyx-2/a"]"#,
+            ),
+        ] {
+            assert_eq!(relative_paths(&roots, text), written);
+        }
+        for text in [
+            "/r/kalyx-2/a: absent",
+            "cannot list /r/kalyx.old",
+            "/mnt/r/kalyx/a: absent",
+            "user 0 can write /opt/krepi-formal",
+            "a/r/kalyx is not in the snapshot",
+        ] {
+            assert_eq!(relative_paths(&roots, text), text);
+        }
+    }
+
+    #[test]
     fn a_unit_without_a_conclusion_fails_the_run() {
         let fixture = Fixture::new("missing");
         let phases = vec![phase("checks", LONG, &["u1", "u2"], |run| {
@@ -2170,6 +2315,28 @@ pub(crate) mod tests {
         fixture.commit_all();
     }
 
+    /// Writes the function `f` in the kernel crate of `fixture` and makes the
+    /// tools translate it for the target `name`, whose module has the name of
+    /// the target in upper case. The caller commits the crate.
+    pub(crate) fn translate_f(fixture: &Fixture, name: &str) {
+        let source = "#![no_std]\npub fn f() -> u32 {\n    1\n}\n";
+        fixture.write("src/lib.rs", source);
+        let (shape, module) = (format!("artifacts/shapes/{name}"), name.to_uppercase());
+        let from = fixture.root().join(&shape).display().to_string();
+        fixture.write(&format!("artifacts/shapes/KalyxGen.{module}.from"), &from);
+        let translation = serde_json::json!({"types": [], "functions": [
+            {"rust_name": "kalyx::f", "lean_name": format!("KalyxGen.{module}.f"),
+             "lean_file": format!("KalyxGen/{module}/Funs.lean"), "is_local": true,
+             "is_opaque": false, "source": {"file": "src/lib.rs"}}]});
+        fixture.write(
+            &format!("{shape}/translation.json"),
+            &translation.to_string(),
+        );
+        for file in ["Types", "Funs"] {
+            fixture.write(&format!("{shape}/KalyxGen/{module}/{file}.lean"), "");
+        }
+    }
+
     /// A phase that concludes its unit `base` as verified.
     fn verified() -> Vec<Phase<'static>> {
         vec![phase("base", LONG, &["base"], |run| {
@@ -2250,6 +2417,8 @@ pub(crate) mod tests {
             let text = format!("{{\"schema\": 1, \"{list}\": []}}\n");
             fixture.write(&format!("verification/{file}.json"), &text);
         }
+        let none = serde_json::json!({"schema": 1, "hash": "0".repeat(40), "statements": []});
+        fixture.write("verification/statements.json", &none.to_string());
         let proof = "module\n\npublic theorem f_spec : True := trivial\n";
         fixture.write("verification/Kalyx/Proofs/T.lean", proof);
         let failed = "error: Kalyx/Proofs/T.lean:3:0: unsolved goals";
@@ -3056,10 +3225,7 @@ pub(crate) mod tests {
             part: None,
         };
         let done = mutants_run(&fixture, &source);
-        let none = format!(
-            "{} has 0 qualification receipts",
-            fixture.root().join(QUALIFIED).display()
-        );
+        let none = format!("{QUALIFIED} has 0 qualification receipts");
         assert!(ran_no_mutant(&done, &none), "{:?}", done.failures());
         assert!(fixture::commands(&done, "mutants/t").is_empty());
         let record = mutants::Record::default();
@@ -3445,6 +3611,181 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_planned_target_with_a_wrong_registration_is_rejected() {
+        // The planned target `p` proves a function that the translation of
+        // the fixture, which has none, does not hold.
+        let key = "src/lib.rs#f";
+        let mut targets: serde_json::Value =
+            serde_json::from_str(&two_targets(1_800, 1)).expect("JSON");
+        targets[1]["proves"] = serde_json::json!([key]);
+        let fixture = with_targets("planned-registration", &targets.to_string());
+        let run = || {
+            let done = named_run(&fixture, &["p"]);
+            let status = done.receipt.units["target/p"].status;
+            (status, done.receipt.proof_targets["p"].problems.clone())
+        };
+        let problem = format!("p: proved function {key} is not translated by this extraction");
+        assert_eq!(run(), (Status::Rejected, vec![problem]));
+        // An incomplete extraction is the only problem.
+        let status = "artifacts/shapes/KalyxGen.P.status";
+        fixture.write(status, "1\n");
+        let incomplete = "the extraction is not complete".to_string();
+        assert_eq!(run(), (Status::Rejected, vec![incomplete]));
+        fs::remove_file(fixture.root().join(status)).expect("remove");
+        // Without an entry in `proves`, the registration is not checked.
+        targets[1]["unclosed"] = targets[1]["proves"].take();
+        targets[1]["proves"] = serde_json::json!([]);
+        register(&fixture, &targets.to_string());
+        assert_eq!(run(), (Status::Scoped, Vec::new()));
+        // A right registration passes once the function is translated.
+        translate_f(&fixture, "p");
+        targets[1]["proves"] = targets[1]["unclosed"].take();
+        targets[1]["unclosed"] = serde_json::json!([]);
+        register(&fixture, &targets.to_string());
+        assert_eq!(run(), (Status::Scoped, Vec::new()));
+    }
+
+    #[test]
+    fn the_gate_checks_the_premises_of_the_targets_it_runs() {
+        use receipt::PremiseSide::{Consumer, Provider};
+        let (mut targets, statements) = premises::tests::linked(&["Adds"]);
+        // What Aeneas wrote for the fixture has no function.
+        let none = serde_json::json!([]);
+        (targets[0]["proves"], targets[1]["unclosed"]) = (none.clone(), none);
+        let fixture = with_targets("premises", &targets.to_string());
+        let files = premises::tests::LEAN.map(|(module, text)| {
+            let file = lean::module_file(module);
+            fixture.write(&format!("verification/{file}"), text);
+            file
+        });
+        fixture.write("verification/statements.json", &statements.to_string());
+        fixture.commit_all();
+        // Lean prints the file of its target, or fails without it, and keeps
+        // the program and what it reads.
+        let script = "case \"$PWD $4\" in */targets/*' PremiseTerms.lean')\n\
+             target=${PWD%/stage/*}; target=\"$lake/${target##*/}\"\n\
+             cp PremiseTerms.lean \"$target.lean\"; cp PremiseTerms.json \"$target.json\"\n\
+             cat \"$target.txt\" 2>/dev/null || exit 3\n\
+             grep -q kalyx-premise \"$target.txt\"; exit ;; esac\n\
+             [ ! -e \"$lake/unsaid\" ] || sed -i.bak '/for (statement, thm)/d' Audit.lean\n";
+        fixture::lake_script(&fixture, "audit", script);
+        let [p, q] = [Provider, Consumer].map(|side| premises::tests::printed(side, "Adds"));
+        let print = |target: &str, side: &receipt::Printed, count: usize| {
+            let tag = "kalyx-premise 0 ";
+            let lines = String::from_iter(side.lines.iter().map(|line| format!("{tag}{line}\n")));
+            let text = format!("{lines}{tag}lines = {count}\n");
+            fixture.write(&format!("artifacts/lake/{target}.txt"), &text);
+        };
+        print("p", &p, p.count);
+        print("q", &q, q.count);
+        // A whole run around a base round that finds these files.
+        let whole = || {
+            let mut phases = target_run(&fixture, &[]);
+            let files = files.clone();
+            phases[1].body = Box::new(move |run| {
+                run.handwritten = files.into();
+                run.conclude("base", (Status::Verified, None));
+                Ok(())
+            });
+            gate(&fixture, &[], phases)
+        };
+        let ended = |done: &Done| (done.receipt.status, done.failures().join("; "));
+        let unit = |done: &Done, target| {
+            let unit = &done.receipt.units[&target_unit(target)];
+            (unit.status, unit.reason.clone().unwrap_or_default())
+        };
+        let verified = (Status::Verified, String::new());
+        // It prints both sides after the audits and compares them.
+        let done = whole();
+        assert_eq!(
+            (ended(&done), done.receipt.complete),
+            (verified.clone(), true)
+        );
+        for (target, side) in [("p", p), ("q", q.clone())] {
+            assert_eq!(done.written().proof_targets[target].premises, [side]);
+            let commands = fixture::commands(&done, &target_unit(target));
+            let sites = Vec::from_iter(commands.iter().map(|command| command.site));
+            assert!(
+                sites
+                    .windows(2)
+                    .any(|two| two == [Site::AxiomAudit, Site::PremiseTerms])
+            );
+            assert_eq!(sites.last(), Some(&Site::DeclarationRanges));
+        }
+        // One program for both, whatever they are named, and the names as data.
+        let kept = |file: &str| {
+            let path = fixture.root().join("artifacts/lake").join(file);
+            fs::read_to_string(path).expect(file)
+        };
+        assert_eq!(kept("p.lean"), kept("q.lean"));
+        assert!(kept("q.json").contains(r#"["Kalyx","Statements","Q","3\", \""]"#));
+        // The statement that a target prints is the type of its theorem in this
+        // build too, or the target is rejected, also where the audit says
+        // nothing of it; that of another target or a planned one is not.
+        let exact = "artifacts/lake/statements/Kalyx.Statements.P.Adds";
+        let why = "Kalyx.Proofs.P.Adds: its type is not the statement Kalyx.Statements.P.Adds";
+        for (file, text) in [
+            ("artifacts/lake/unsaid", ""),
+            (exact, "Kalyx.Statements.P.Main false"),
+        ] {
+            fixture.write(file, text);
+            let done = whole();
+            assert_eq!(unit(&done, "p"), (Status::Rejected, why.to_string()));
+            assert_eq!(unit(&done, "q"), verified);
+            fs::remove_file(fixture.root().join("artifacts/lake/unsaid")).unwrap_or_default();
+        }
+        let registry = "verification/statements.json";
+        fixture.write(
+            registry,
+            &statements.to_string().replace("proved", "planned"),
+        );
+        fixture.commit_all();
+        assert_eq!(ended(&whole()), verified);
+        fixture.write(registry, &statements.to_string());
+        fixture.commit_all();
+        fs::remove_file(fixture.root().join(exact)).expect("the file");
+        // Terms that differ reject a run of both, also by name, and change no
+        // unit; a run of one, and its part, print its side alone.
+        let mut other = q.clone();
+        other.lines[1] = other.lines[1].replace("(bvar 1)", "(bvar 2)");
+        print("q", &other, other.count);
+        for done in [whole(), named_run(&fixture, &["p", "q"])] {
+            let differs = "target q: premise Kalyx.Statements.Q.Adds: statement differs: …";
+            assert!(done.has_failure(Status::Rejected, differs) && done.failures().len() == 1);
+            assert_eq!(done.receipt.status, Status::Rejected);
+            assert_eq!(
+                [unit(&done, "p"), unit(&done, "q")],
+                [verified.clone(), verified.clone()]
+            );
+        }
+        let done = named_run(&fixture, &["q"]);
+        assert_eq!(ended(&done), (Status::Scoped, String::new()));
+        assert_eq!(done.receipt.proof_targets["q"].premises, [other]);
+        assert_eq!(ended(&part_run(&fixture, "target/q/1")), verified);
+        // A side that is not whole, and one that Lean does not print, with a
+        // word on it and without.
+        let failed = |why: &str| (Status::ToolFailure, format!("premise-terms: {why}"));
+        print("q", &q, 7);
+        let short = "the terms of Kalyx.Statements.Q.Adds are not whole";
+        assert_eq!(unit(&named_run(&fixture, &["q"]), "q"), failed(short));
+        fixture.write("artifacts/lake/q.txt", "\nerror: no terms\n");
+        let why = "Lean exited with 1: error: no terms";
+        assert_eq!(unit(&named_run(&fixture, &["q"]), "q"), failed(why));
+        fs::remove_file(fixture.root().join("artifacts/lake/q.txt")).expect("the file");
+        let (done, why) = (whole(), "Lean exited with 3: it says no more");
+        assert_eq!(unit(&done, "q"), failed(why));
+        assert_eq!(ended(&done), (Status::ToolFailure, String::new()));
+        let last = fixture::commands(&done, "target/q").last().map(|c| c.site);
+        assert_eq!(last, Some(Site::PremiseTerms));
+        // A run of source mutants prints and compares none.
+        let phases = generating_run(&fixture, &["p", "q"], Some(vec!["literal".to_string()]));
+        let done = gate(&fixture, &["p", "q"], phases);
+        let sites = done.sites();
+        assert!(sites.contains(&Site::AxiomAudit) && !sites.contains(&Site::PremiseTerms));
+        assert_eq!(done.failures(), Vec::<String>::new());
+    }
+
+    #[test]
     fn a_mutant_stage_holds_nothing_that_its_target_stage_wrote_and_the_backend_is_unchanged() {
         let fixture = with_targets("isolation", &two_targets(1_800, 1));
         // The build of the proofs writes a file into the stage of the
@@ -3488,6 +3829,34 @@ pub(crate) mod tests {
         // phase and over the run.
         assert_eq!(done.receipt.failures, []);
         assert_eq!(lean::listing(&roots, Some(&before)), Ok(before.clone()));
+    }
+
+    #[test]
+    fn the_files_of_a_mutant_are_removed_once_it_is_concluded_unless_the_run_keeps_them() {
+        // The build of the second mutant of the first worker, `next`, records
+        // whether the directory of the first, m0, is there, and fails as that
+        // of every mutant in the theorem that it names.
+        let failed = "error: Kalyx/Proofs/T.lean:3:0: unsolved goals";
+        let failing = fixture::failing("Kalyx.Proofs.T", &[failed], 1);
+        let next = format!("m{}", merge::WORKERS);
+        let script = format!(
+            "case $PWD in\n  */mutants/{next}/*) [ -d ../../../{next}/stage ] || exit 2\n\
+             [ -e ../../../m0 ] && echo kept > \"$lake/m0\" || echo removed > \"$lake/m0\";;\n\
+             esac\ncase $PWD in */mutants/*) {failing};; esac\n"
+        );
+        for (keep, left) in [(false, "removed\n"), (true, "kept\n")] {
+            let fixture = with_targets(
+                &format!("mutant-files-{keep}"),
+                &two_targets(1_800, merge::WORKERS + 1),
+            );
+            fixture::lake_script(&fixture, "+Kalyx", &script);
+            let phases = target_run(&fixture, &[]);
+            let done = gate_as(&fixture, &[], phases, keep, plenty);
+            let failures = done.failures();
+            assert_eq!(done.receipt.status, Status::Verified, "{failures:?}");
+            let seen = fs::read_to_string(fixture.root().join("artifacts/lake/m0"));
+            assert_eq!(seen.expect("the build of the next mutant"), left);
+        }
     }
 
     #[test]
@@ -3812,7 +4181,8 @@ pub(crate) mod tests {
             .into_iter()
             .find(|f| f.starts_with("the phase targets stopped"));
         let stopped = stopped.expect("the phase stopped");
-        assert!(stopped.contains("No such file or directory"), "{stopped}");
+        let missing = "src/missing.rs: No such file or directory";
+        assert!(stopped.contains(missing), "{stopped}");
         // The mutant before it is concluded; the failed one ran nothing.
         assert_eq!(
             fixture::status(&done, "target/t/mutant/m0"),
@@ -3982,7 +4352,11 @@ pub(crate) mod tests {
         // the budget of the target has already spent.
         let fixture = with_targets("target-budget", &two_targets(3, 1));
         fixture::lake_script(&fixture, "+Kalyx", "exec sleep 30\n");
-        let done = gate(&fixture, &[], target_run(&fixture, &[]));
+        // The phases have far more time, so that on any host the budget of
+        // the target alone limits the build.
+        let mut phases = target_run(&fixture, &[]);
+        phases.iter_mut().for_each(|phase| phase.budget = LONG);
+        let done = gate(&fixture, &[], phases);
         assert_eq!(done.code, ExitCode::FAILURE);
         let receipt = done.written();
         assert_eq!(receipt, done.receipt);
@@ -4177,7 +4551,6 @@ pub(crate) mod tests {
     #[test]
     fn cargo_configuration_outside_the_snapshot_fails_the_run() {
         let fixture = Fixture::new("cargo-config");
-        let root = fs::canonicalize(fixture.root()).expect("resolve the fixture");
         let expect_found = |path: &str| {
             let done = gate(&fixture, &[], Vec::new());
             assert_eq!(done.code, ExitCode::FAILURE);
@@ -4186,8 +4559,7 @@ pub(crate) mod tests {
             assert_eq!(
                 done.failures(),
                 [format!(
-                    "Cargo would read {} in the export, which is not in the snapshot",
-                    root.join(path).display()
+                    "Cargo would read {path} in the export, which is not in the snapshot"
                 )]
             );
         };
@@ -4214,14 +4586,13 @@ pub(crate) mod tests {
         fixture.commit_all();
         let done = gate(&fixture, &[], Vec::new());
         assert_eq!(done.receipt.status, Status::ToolFailure);
-        let source = fs::canonicalize(done.run.source()).expect("resolve the export");
-        let found = |directory: &Path| {
-            format!(
-                "Cargo would read {} in the export, which is not in the snapshot",
-                directory.join(".cargo/config.toml").display()
-            )
+        let source = relative(fixture.root(), &done.run.source());
+        let found = |path: &str| {
+            format!("Cargo would read {path} in the export, which is not in the snapshot")
         };
-        assert_eq!(done.failures(), [found(&source), found(&root)]);
+        let config = ".cargo/config.toml";
+        let exported = found(&format!("{source}/{config}"));
+        assert_eq!(done.failures(), [exported, found(config)]);
     }
 
     #[test]
@@ -4742,7 +5113,7 @@ pub(crate) mod tests {
             .before
             .clone()
             .expect("the snapshot is taken");
-        assert_eq!(before.len(), 8);
+        assert_eq!(before.len(), 9);
         assert!(before.values().all(Option::is_some), "{before:?}");
         assert_eq!(
             (
@@ -5036,7 +5407,7 @@ pub(crate) mod tests {
         assert_eq!(receipt.status, Status::ToolFailure);
         assert!(!receipt.complete);
         assert_eq!(done.failures().len(), 1, "{:?}", done.failures());
-        let start = format!("cannot remove {}: ", work.display());
+        let start = format!("cannot remove {}: ", relative(fixture.root(), &work));
         assert!(
             done.has_failure(Status::ToolFailure, &start),
             "{:?}",
@@ -5074,12 +5445,7 @@ pub(crate) mod tests {
         let done = gate(&fixture, &[], target_run(&fixture, &[]));
         assert_eq!(done.written().status, Status::ToolFailure);
         assert!(!done.receipt.complete);
-        let packages = fixture
-            .root()
-            .join("artifacts/formal/tools/backend/.lake/packages");
-        let changed = [fs::canonicalize(packages)
-            .expect("the packages")
-            .join("README")];
+        let changed = ["artifacts/formal/tools/backend/.lake/packages/README"];
         assert_eq!(
             done.failures(),
             [format!(
@@ -5256,10 +5622,10 @@ pub(crate) mod tests {
     #[test]
     fn a_run_as_root_or_as_the_owner_of_the_installation_fails_the_run() {
         let fixture = Fixture::new("owner");
-        let prefix = fixture.root().join("artifacts/formal/tools");
+        let prefix = "artifacts/formal/tools";
         for uid in [0, process::effective_uid()] {
             let done = on_the_ci_host(&fixture, uid, &[]);
-            let failure = format!("image: user {uid} can write {}", prefix.display());
+            let failure = format!("image: user {uid} can write {prefix}");
             stopped_by_the_image(&done, &failure);
             let image = done.receipt.image.as_ref().expect("the image is recorded");
             assert_eq!((image.uid, image.writable), (uid, Some(true)));
@@ -5278,7 +5644,7 @@ pub(crate) mod tests {
         for mode in [0o775, 0o757] {
             fixture.chmod("artifacts/formal/tools", mode);
             let done = on_the_ci_host(&fixture, other_uid(), &[]);
-            let failure = format!("image: user {} can write {}", other_uid(), prefix.display());
+            let failure = format!("image: user {} can write {prefix}", other_uid());
             stopped_by_the_image(&done, &failure);
         }
     }
