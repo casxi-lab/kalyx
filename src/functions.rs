@@ -507,9 +507,9 @@ impl FunctionValue {
     /// the power already, as below an `and` or in a `substitute`. This holds
     /// whether or not the result still holds the replacement. Inside `defined`,
     /// a part without a value makes the `defined` false instead of failing. In
-    /// the first operand of a formal `substitute` or `derivative`, the facts
-    /// about the symbols that the call binds, or differentiates by, decide no
-    /// condition.
+    /// the first operand of a formal `substitute` or `derivative`, one branch of
+    /// an undecided `piecewise` may be without a value, and the facts about the
+    /// symbols that the call binds, or differentiates by, decide no condition.
     ///
     /// `self` is immutable; any error or cancellation leaves `self` and
     /// `context.retained()` unchanged.
@@ -538,8 +538,9 @@ impl FunctionValue {
     /// - `Fault(ContradictoryAssumptions)` when merging remaining and
     ///   replacement assumption scopes conflicts on any symbol;
     /// - `Fault(OutsideDomain)` when substitution evaluates a pole or
-    ///   out-of-domain call outside `defined`, or when the simplified domain
-    ///   condition is `false`;
+    ///   out-of-domain call outside `defined` and such a branch, when both
+    ///   branches there have no value, or when the simplified domain condition is
+    ///   `false`;
     /// - `Fault(DivisionByZero)` or `Fault(NonIntegerExponent)` from strict
     ///   term reconstruction;
     /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and

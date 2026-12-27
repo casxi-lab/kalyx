@@ -132,17 +132,17 @@ the values that are given for them were derived by hand:
   the rest are truth values and generators of number fields. The test
   `requests_of_earlier_forms_are_unchanged` in `tests/session.rs` runs every row
   through `kalyx::execute` and in a session that holds nothing.
-- `domain_conditions.tsv` holds 177 requests with their answers, about the
+- `domain_conditions.tsv` holds 225 requests with their answers, about the
   points where a part of an expression has no value: what a substitution does
   with such a part inside `defined` and in the first operand of a `substitute`
   or a `derivative`, and which poles the conditions of `f-subs`, `f-ask`,
-  `f-series` and `series-coeff` name. For 73 of the answers it also has their
-  values at 127 points. The test
+  `f-series` and `series-coeff` name. For 108 of the answers it also has their
+  values at 188 points. The test
   `the_requests_of_the_fixture_have_their_answers` in
   `tests/domain_conditions.rs` runs every row, in a session where the row stores
   a value first, and compares the answer byte for byte.
   `the_answers_of_the_fixture_have_the_derived_values` evaluates the answers at
-  the points with `approx`, which decides 74 of them, and compares the values.
+  the points with `approx`, which decides 99 of them, and compares the values.
 
 ## Format
 
@@ -543,12 +543,12 @@ case	stored	operation	variable	input	operands	answer	values
 
 | Column | Content |
 | --- | --- |
-| `case` | A unique name of the row: what it is about and a number. `defined` (50 rows) and `no value` (14) are parts without a value inside `defined` and outside it, `bound symbol` (15) facts of the scope about a symbol that a call binds, `condition` (6) conditions without a truth value at some points, `bound value` (18) values with a pole that `f-subs` and `subs` bind, `question` (28) conditions of `f-ask`, `series` (24) and `unevaluated` (11) those of `f-series` with and without coefficients, and `coefficient` (11) those of `series-coeff` and, in the last row, that of a stored value that cancels. |
-| `stored` | What a session stores before the request: a name and the request that gives its value, as `name\|operation\|variable\|input` and a further `\|role=text` for each operand. `-` in the 151 rows that need no session. |
+| `case` | A unique name of the row: what it is about and a number. `defined` (63 rows) and `no value` (14) are parts without a value inside `defined` and outside it, `bound symbol` (15) facts of the scope about a symbol that a call binds, `condition` (6) conditions without a truth value at some points, `bound value` (19) values with a pole that `f-subs` and `subs` bind, `question` (31) conditions of `f-ask`, `series` (24) and `unevaluated` (11) those of `f-series` with and without coefficients, `coefficient` (11) those of `series-coeff` and, in the last row, that of a stored value that cancels, and `out of reach` (31) a `piecewise` with a branch that has no value after the substitution, in the first operand of a `substitute` or a `derivative` and at other places, where the request fails. |
+| `stored` | What a session stores before the request: a name and the request that gives its value, as `name\|operation\|variable\|input` and a further `\|role=text` for each operand. `-` in the 190 rows that need no session. |
 | `operation`, `variable`, `input` | These fields of the request; `-` for a `variable` that is empty. |
 | `operands` | The operand table of the request, `role=text` with ` ; ` between two entries; `-` without operands. |
 | `answer` | What the [output line](../../docs/semantics.md#output-lines) says of the result, with ` \| ` between the parts: for an `answer` line the kind, the text, the condition and the assumptions; for a `value` line `term` and the text; for an error `error` and its kind. |
-| `values` | Points and the value of the answer there, with `; ` between two of them. A point gives the symbols their values, as in `x = 2,y = 1: 4`, and is empty where the answer has the same value everywhere. `none` says that the answer has no value there: the condition is not true, or the text has no value. `-` in the 104 rows without points. |
+| `values` | Points and the value of the answer there, with `; ` between two of them. A point gives the symbols their values, as in `x = 2,y = 1: 4`, and is empty where the answer has the same value everywhere. `none` says that the answer has no value there: the condition is not true, or the text has no value. `-` in the 117 rows without points. |
 
 The test rejects another header row and a row without exactly eight columns.
 
@@ -771,7 +771,7 @@ REGRESSION_FIXTURE=target/stored_names_regression.tsv \
 The file has the messages of the errors for this comparison only. The test that
 always runs leaves them out, so a new wording of a message needs no new fixture.
 
-The 188 rows of `domain_conditions.tsv` come from no other implementation
+The 225 rows of `domain_conditions.tsv` come from no other implementation
 either. The requests are examples that were written after the rules of the
 [contract of function values](../../docs/components/functions/contract.md) and
 of the [session contract](../../docs/components/session/contract.md). The column
@@ -779,8 +779,8 @@ of the [session contract](../../docs/components/session/contract.md). The column
 kalyx wrote the column `answer`. When it was written, a separate program that
 shares no code with kalyx evaluated the condition and the text of each answer at
 each point of `values`, with exact numbers or, where a logarithm or an
-exponential is a value, with 50 digits, and found the derived value. For the 59
+exponential is a value, with 50 digits, and found the derived value. For the 89
 points that `approx` does not decide this is the only check of the value: it
 evaluates no `substitute` and no `derivative`, and it cannot tell that
 `log(4) - 2*log(2)` is 0. The answers of the rows without points are compared as
-text only. The SHA-256 of the file is `1d5ea7380dd2099c5981c12ced0f317577cb69b1679fac7d362cc57f85e55c65`.
+text only. The SHA-256 of the file is `e3026bff3cf337ad7946b32c9f5f375f5d732ff539cb7ff70a5b59ebecc51999`.

@@ -286,18 +286,6 @@ pub(super) fn simplify_condition_exactly(
     Ok(simplify_condition_tree_only(cond, scope, OnDecided::Keep, context)?.term)
 }
 
-/// The one truth value that `cond` can have at the points that `scope` allows, if
-/// this decides it. It says nothing on the points where `cond` has none.
-pub(super) fn condition_truth(
-    cond: &Term,
-    scope: &Assumptions,
-    context: &mut Context,
-) -> Result<Option<bool>> {
-    context.charge(REFINE_CHARGE)?;
-    let written = simplify_condition_tree_only(cond, scope, OnDecided::Forget, context)?.term;
-    Ok(domain::is_truth(&written))
-}
-
 /// What becomes of the domain of the operands of a decided atomic condition, which
 /// the truth literal does not show.
 #[derive(Clone, Copy)]
