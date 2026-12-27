@@ -16,6 +16,10 @@ use super::refine;
 
 /// One rewriting region (the root term or one branch of a `piecewise`).
 struct Region {
+    /// Whether a dropped factor is recorded as a whole: the input of the
+    /// rewriting holds a scoped call, inside which the bases of negative powers
+    /// do not tell where a term is undefined.
+    whole: bool,
     /// Bases of negative powers that the rewriting dropped.
     candidates: Vec<Term>,
     /// Terms that the rewriting dropped as a whole.
@@ -25,27 +29,21 @@ struct Region {
 }
 
 impl Region {
-    fn new() -> Self {
+    fn new(whole: bool) -> Self {
         Self {
+            whole,
             candidates: Vec::new(),
             dropped: Vec::new(),
             extra_conds: Vec::new(),
         }
     }
 
-    /// Records what is lost with the dropped `factors`. When none of them held
-    /// a scoped call, that is their strict negative bases. When one did, it is
-    /// the strict bases of each negative power, whose nonzero condition also
-    /// tells where the base is undefined, and every other factor as a whole:
-    /// the rewriting can turn a scoped call into any term, such as the common
-    /// value `1 + log(y)` of its branches.
-    fn drop_factors(
-        &mut self,
-        factors: &[Term],
-        scoped: bool,
-        context: &mut Context,
-    ) -> Result<()> {
-        if !scoped {
+    /// Records what is lost with the dropped `factors`: their strict negative
+    /// bases or, in a region that records whole factors, the strict bases of
+    /// each negative power, whose nonzero condition also tells where the base is
+    /// undefined, and every other factor as a whole.
+    fn drop_factors(&mut self, factors: &[Term], context: &mut Context) -> Result<()> {
+        if !self.whole {
             self.candidates
                 .extend(strict_negative_bases(factors, context)?);
             return Ok(());
@@ -65,38 +63,12 @@ impl Region {
     }
 
     /// Records what is lost with the core of a dropped zero monomial: its
-    /// factors, when it is a `scoped` product, or the core itself.
-    fn drop_core(&mut self, core: &Term, scoped: bool, context: &mut Context) -> Result<()> {
+    /// factors, or the core itself when it is not a product.
+    fn drop_core(&mut self, core: &Term, context: &mut Context) -> Result<()> {
         match core.as_product() {
-            Some((_, factors)) if scoped => self.drop_factors(factors, scoped, context),
-            _ => self.drop_factors(std::slice::from_ref(core), scoped, context),
+            Some((_, factors)) if self.whole => self.drop_factors(factors, context),
+            _ => self.drop_factors(std::slice::from_ref(core), context),
         }
-    }
-}
-
-/// A rewritten subterm.
-struct Rewritten {
-    term: Term,
-    /// Whether the subterm held a scoped call before the rewriting. The bases
-    /// in such a call do not tell where it is undefined, so its whole domain
-    /// is recorded when the subterm is dropped.
-    scoped: bool,
-}
-
-impl Rewritten {
-    /// The rewritten condition of a `piecewise`. The call has its own flag, so
-    /// nothing reads this one.
-    fn condition(term: Term) -> Self {
-        Self {
-            term,
-            scoped: false,
-        }
-    }
-
-    /// The terms of `items`, and whether one of them is scoped.
-    fn unzip(items: Vec<Self>) -> (Vec<Term>, bool) {
-        let scoped = items.iter().any(|item| item.scoped);
-        (items.into_iter().map(|item| item.term).collect(), scoped)
     }
 }
 
@@ -128,9 +100,7 @@ enum RewriteStep {
         property: String,
         not_count: usize,
     },
-    FinishPiecewise {
-        scoped: bool,
-    },
+    FinishPiecewise,
 }
 
 /// A factor item `(base, exponent)` collected during product merging.
@@ -253,6 +223,17 @@ pub(super) fn remove_negative_exponents(
     term: &Term,
     context: &mut Context,
 ) -> Result<(Term, Term)> {
+    remove_witnesses(term, term.holds_scoped_call(), context)
+}
+
+/// [`remove_negative_exponents`] for a `term` that is a part of a value.
+/// `whole` is whether that value holds a scoped call: the witness that the
+/// removal drops can lie inside the call.
+pub(super) fn remove_witnesses(
+    term: &Term,
+    whole: bool,
+    context: &mut Context,
+) -> Result<(Term, Term)> {
     if term.is_condition() {
         return Err(Error::new(
             FaultKind::Syntax,
@@ -260,9 +241,9 @@ pub(super) fn remove_negative_exponents(
             "cannot remove negative exponents from a condition",
         ));
     }
-    let mut regions = vec![Region::new()];
+    let mut regions = vec![Region::new(whole)];
     let mut steps = vec![RewriteStep::Visit(term.clone())];
-    let mut values: Vec<Rewritten> = Vec::new();
+    let mut values: Vec<Term> = Vec::new();
     let mut branch_results: Vec<(Term, Term)> = Vec::new();
 
     while let Some(step) = steps.pop() {
@@ -272,7 +253,7 @@ pub(super) fn remove_negative_exponents(
                 visit_term(node, &mut steps, &mut values, context)?;
             }
             RewriteStep::BeginRegion => {
-                regions.push(Region::new());
+                regions.push(Region::new(whole));
             }
             RewriteStep::EndRegion => {
                 let Some(region) = regions.pop() else {
@@ -281,39 +262,39 @@ pub(super) fn remove_negative_exponents(
                 let Some(region_term) = values.pop() else {
                     return Err(domain::internal("value stack underflow at region end"));
                 };
-                let finished = finish_region(region, region_term.term, context)?;
+                let finished = finish_region(region, region_term, context)?;
                 branch_results.push(finished);
             }
             RewriteStep::FinishPower { exponent } => {
-                let Some(Rewritten { term, scoped }) = values.pop() else {
+                let Some(base_star) = values.pop() else {
                     return Err(domain::internal("missing power base on rewrite stack"));
                 };
                 let Some(region) = regions.last_mut() else {
                     return Err(domain::internal("missing active region"));
                 };
-                let term = finish_power(term, exponent, scoped, region, context)?;
-                values.push(Rewritten { term, scoped });
+                let rebuilt = finish_power(base_star, exponent, region, context)?;
+                values.push(rebuilt);
             }
             RewriteStep::FinishProduct { coeff, count } => {
-                let (factors, scoped) = Rewritten::unzip(pop_n(&mut values, count)?);
+                let factors = pop_n(&mut values, count)?;
                 let Some(region) = regions.last_mut() else {
                     return Err(domain::internal("missing active region"));
                 };
-                let term = finish_product(coeff, factors, scoped, region, context)?;
-                values.push(Rewritten { term, scoped });
+                let rebuilt = finish_product(coeff, factors, region, context)?;
+                values.push(rebuilt);
             }
             RewriteStep::FinishSum { constant, coeffs } => {
-                let (cores, scoped) = Rewritten::unzip(pop_n(&mut values, coeffs.len())?);
+                let cores = pop_n(&mut values, coeffs.len())?;
                 let Some(region) = regions.last_mut() else {
                     return Err(domain::internal("missing active region"));
                 };
-                let term = finish_sum(constant, &coeffs, cores, scoped, region, context)?;
-                values.push(Rewritten { term, scoped });
+                let rebuilt = finish_sum(constant, &coeffs, cores, region, context)?;
+                values.push(rebuilt);
             }
             RewriteStep::FinishRegisteredCall { name, arity } => {
-                let (args, scoped) = Rewritten::unzip(pop_n(&mut values, arity)?);
-                let term = Term::call(&name, &args, context)?;
-                values.push(Rewritten { term, scoped });
+                let args = pop_n(&mut values, arity)?;
+                let rebuilt = Term::call(&name, &args, context)?;
+                values.push(rebuilt);
             }
             RewriteStep::FinishCondComparison {
                 relation,
@@ -325,9 +306,9 @@ pub(super) fn remove_negative_exponents(
                 let Some(left) = values.pop() else {
                     return Err(domain::internal("missing left comparison operand"));
                 };
-                let mut cond = Term::comparison(relation, &left.term, &right.term, context)?;
+                let mut cond = Term::comparison(relation, &left, &right, context)?;
                 cond = wrap_nots(cond, not_count, context)?;
-                values.push(Rewritten::condition(cond));
+                values.push(cond);
             }
             RewriteStep::FinishCondPredicate {
                 property,
@@ -336,11 +317,11 @@ pub(super) fn remove_negative_exponents(
                 let Some(operand) = values.pop() else {
                     return Err(domain::internal("missing predicate operand"));
                 };
-                let mut cond = Term::property(&property, &operand.term, context)?;
+                let mut cond = Term::property(&property, &operand, context)?;
                 cond = wrap_nots(cond, not_count, context)?;
-                values.push(Rewritten::condition(cond));
+                values.push(cond);
             }
-            RewriteStep::FinishPiecewise { scoped } => {
+            RewriteStep::FinishPiecewise => {
                 let Some((else_star, c_e_star)) = branch_results.pop() else {
                     return Err(domain::internal("missing else branch result"));
                 };
@@ -353,16 +334,10 @@ pub(super) fn remove_negative_exponents(
                 let Some(region) = regions.last_mut() else {
                     return Err(domain::internal("missing enclosing region for piecewise"));
                 };
-                let term = finish_piecewise(
-                    cond_star.term,
-                    then_star,
-                    c_a_star,
-                    else_star,
-                    c_e_star,
-                    region,
-                    context,
+                let rebuilt = finish_piecewise(
+                    cond_star, then_star, c_a_star, else_star, c_e_star, region, context,
                 )?;
-                values.push(Rewritten { term, scoped });
+                values.push(rebuilt);
             }
         }
     }
@@ -378,22 +353,19 @@ pub(super) fn remove_negative_exponents(
     let Some(root_term) = values.pop() else {
         return Err(domain::internal("missing root term"));
     };
-    finish_region(root_region, root_term.term, context)
+    finish_region(root_region, root_term, context)
 }
 
 /// Dispatches one visited term onto `steps` or `values`.
 fn visit_term(
     node: Term,
     steps: &mut Vec<RewriteStep>,
-    values: &mut Vec<Rewritten>,
+    values: &mut Vec<Term>,
     context: &mut Context,
 ) -> Result<()> {
     match node.kind() {
         TermKind::Number | TermKind::Constant | TermKind::Symbol => {
-            values.push(Rewritten {
-                term: node,
-                scoped: false,
-            });
+            values.push(node);
             Ok(())
         }
         TermKind::Condition => Err(Error::new(
@@ -450,7 +422,7 @@ fn visit_term(
 fn visit_call(
     node: Term,
     steps: &mut Vec<RewriteStep>,
-    values: &mut Vec<Rewritten>,
+    values: &mut Vec<Term>,
     context: &mut Context,
 ) -> Result<()> {
     match node.call_class() {
@@ -469,7 +441,6 @@ fn visit_call(
             Ok(())
         }
         Some(CallClass::Formal) => {
-            let scoped = node.is_scoped_call();
             if node.as_call() == Some("piecewise") && node.children().len() == 3 {
                 let cond = &node.children()[0];
                 let then_branch = node.children()[1].clone();
@@ -479,7 +450,7 @@ fn visit_call(
                 // 2. then_branch in fresh region
                 // 3. else_branch in fresh region
                 // 4. FinishPiecewise
-                steps.push(RewriteStep::FinishPiecewise { scoped });
+                steps.push(RewriteStep::FinishPiecewise);
                 steps.push(RewriteStep::EndRegion);
                 steps.push(RewriteStep::Visit(else_branch));
                 steps.push(RewriteStep::BeginRegion);
@@ -489,7 +460,7 @@ fn visit_call(
                 schedule_strict_condition_rewrite(cond, steps, values, context)
             } else {
                 // Opaque formal calls (`derivative`, `substitute`) remain unchanged.
-                values.push(Rewritten { term: node, scoped });
+                values.push(node);
                 Ok(())
             }
         }
@@ -503,7 +474,7 @@ fn visit_call(
 fn schedule_strict_condition_rewrite(
     cond: &Term,
     steps: &mut Vec<RewriteStep>,
-    values: &mut Vec<Rewritten>,
+    values: &mut Vec<Term>,
     context: &mut Context,
 ) -> Result<()> {
     let mut current = cond;
@@ -548,7 +519,7 @@ fn schedule_strict_condition_rewrite(
             Ok(())
         }
         CondShape::And | CondShape::Or | CondShape::Defined | CondShape::Truth(_) => {
-            values.push(Rewritten::condition(cond.clone()));
+            values.push(cond.clone());
             Ok(())
         }
         _ => Err(domain::internal("unexpected condition shape in piecewise")),
@@ -570,12 +541,11 @@ fn wrap_nots(mut cond: Term, not_count: usize, context: &mut Context) -> Result<
 fn finish_power(
     base_star: Term,
     exponent: i64,
-    scoped: bool,
     region: &mut Region,
     context: &mut Context,
 ) -> Result<Term> {
     if exponent == 0 {
-        region.drop_factors(std::slice::from_ref(&base_star), scoped, context)?;
+        region.drop_factors(std::slice::from_ref(&base_star), context)?;
         return Term::number(Rational::from(1_i64), context);
     }
     if exponent < 0
@@ -599,12 +569,11 @@ fn finish_power(
 fn finish_product(
     coeff: Rational,
     factors: Vec<Term>,
-    scoped: bool,
     region: &mut Region,
     context: &mut Context,
 ) -> Result<Term> {
     if coeff.is_zero() {
-        region.drop_factors(&factors, scoped, context)?;
+        region.drop_factors(&factors, context)?;
         return Term::number(Rational::from(0_i64), context);
     }
 
@@ -624,10 +593,10 @@ fn finish_product(
     while round < max_rounds {
         context.charge(1)?;
         let (round_coeff, raw_items) =
-            collect_product_items(cur_coeff, &cur_factors, scoped, region, context)?;
+            collect_product_items(cur_coeff, &cur_factors, region, context)?;
 
         if round_coeff.is_zero() {
-            region.drop_factors(&cur_factors, scoped, context)?;
+            region.drop_factors(&cur_factors, context)?;
             return Term::number(Rational::from(0_i64), context);
         }
 
@@ -641,7 +610,7 @@ fn finish_product(
 
         if let Some((rc, rfs)) = rebuilt.as_product() {
             if rc.is_zero() {
-                region.drop_factors(rfs, scoped, context)?;
+                region.drop_factors(rfs, context)?;
                 return Term::number(Rational::from(0_i64), context);
             }
             if needs_another_product_round(rfs, context)? {
@@ -655,7 +624,7 @@ fn finish_product(
         if let Some((base, exp)) = rebuilt.as_power()
             && exp == 0
         {
-            region.drop_factors(std::slice::from_ref(base), scoped, context)?;
+            region.drop_factors(std::slice::from_ref(base), context)?;
             return Term::number(Rational::from(1_i64), context);
         }
         return Ok(rebuilt);
@@ -671,7 +640,6 @@ fn finish_product(
 fn collect_product_items(
     init_coeff: Rational,
     factors: &[Term],
-    scoped: bool,
     region: &mut Region,
     context: &mut Context,
 ) -> Result<(Rational, Vec<FactorItem>)> {
@@ -704,7 +672,7 @@ fn collect_product_items(
                     return Err(domain::internal("power term without parts"));
                 };
                 if exp == 0 {
-                    region.drop_factors(std::slice::from_ref(base), scoped, context)?;
+                    region.drop_factors(std::slice::from_ref(base), context)?;
                 } else if base.kind() == TermKind::Sum {
                     let (content, prim) = extract_sum_content(base, context)?;
                     if content != Rational::from(1_i64) {
@@ -870,7 +838,6 @@ fn finish_sum(
     constant: Rational,
     coeffs: &[Rational],
     cores: Vec<Term>,
-    scoped: bool,
     region: &mut Region,
     context: &mut Context,
 ) -> Result<Term> {
@@ -881,7 +848,7 @@ fn finish_sum(
     for (coeff, core) in coeffs.iter().zip(cores) {
         context.charge(1)?;
         if coeff.is_zero() {
-            region.drop_core(&core, scoped, context)?;
+            region.drop_core(&core, context)?;
         } else if *coeff == Rational::from(1_i64) {
             summands.push(core);
         } else {
@@ -891,20 +858,19 @@ fn finish_sum(
         }
     }
     let combined = Term::sum(&summands, context)?;
-    strip_sum_zero_witness(combined, scoped, region, context)
+    strip_sum_zero_witness(combined, region, context)
 }
 
 /// Strips any zero product or zero monomial witness from `sum_term`.
 fn strip_sum_zero_witness(
     sum_term: Term,
-    scoped: bool,
     region: &mut Region,
     context: &mut Context,
 ) -> Result<Term> {
     if let Some((coeff, factors)) = sum_term.as_product()
         && coeff.is_zero()
     {
-        region.drop_factors(factors, scoped, context)?;
+        region.drop_factors(factors, context)?;
         return Term::number(Rational::from(0_i64), context);
     }
     if let Some((constant, coeffs, cores)) = sum_term.as_sum() {
@@ -924,7 +890,7 @@ fn strip_sum_zero_witness(
             for (coeff, core) in coeffs.iter().zip(cores) {
                 context.charge(1)?;
                 if coeff.is_zero() {
-                    region.drop_core(core, scoped, context)?;
+                    region.drop_core(core, context)?;
                 } else if *coeff == Rational::from(1_i64) {
                     clean.push(core.clone());
                 } else {
@@ -985,7 +951,7 @@ fn finish_region(region: Region, region_term: Term, context: &mut Context) -> Re
 }
 
 /// Pops `count` elements from the end of `values` preserving their push order.
-fn pop_n(values: &mut Vec<Rewritten>, count: usize) -> Result<Vec<Rewritten>> {
+fn pop_n(values: &mut Vec<Term>, count: usize) -> Result<Vec<Term>> {
     if values.len() < count {
         return Err(domain::internal("value stack underflow during rewrite"));
     }

@@ -1,6 +1,6 @@
 //! Crate-internal unit tests for `kalyx::functions`.
 
-use crate::assumptions::Assumptions;
+use crate::assumptions::{Assumptions, Property};
 use crate::context::CancelFlag;
 use crate::number::{Integer, Rational};
 use crate::registry::{self, FunctionId};
@@ -396,6 +396,72 @@ fn a_removed_witness_leaves_the_domain_of_the_common_value_of_two_branches() {
             );
         }
     }
+}
+
+// Inside a call that a removed witness kept, the rewriting drops other parts of
+// the call. Each counts with its whole domain, wherever it lies in the call,
+// whether the witness is removed from the whole term or, as `refine` does, from
+// one operand of a condition at a time.
+#[test]
+fn a_part_dropped_inside_a_kept_call_leaves_its_whole_domain() {
+    let mut context = ctx();
+    let truth = Term::truth(true, &mut context).unwrap();
+    let empty = Assumptions::new();
+    let positive = Assumptions::new()
+        .with("w", Property::Positive, true, &mut context)
+        .unwrap();
+    let one = FunctionValue::parse("1", empty.clone(), &mut context).unwrap();
+    let zero = FunctionValue::parse("0", empty.clone(), &mut context).unwrap();
+    let mut wrong = Vec::new();
+    // Each term is undefined at `y = 0`, where `x = 1` and `z` is as given, and
+    // defined at `y = 1`.
+    for (source, z) in [
+        ("0*piecewise(z > 0, 1/y, sin(0/x)*log(y))", &zero),
+        ("piecewise(z > 0, 1/y, sin(0/x)*log(y))^0", &zero),
+        ("0*piecewise(z > 0, 1/y, sin(0/x)*(1 + log(y)))", &zero),
+        (
+            "0*piecewise(z > 0, 1/y, sin(0/x)*substitute(t^2, t = 1/y))",
+            &zero,
+        ),
+        ("0*piecewise(sin(0/x)*log(y) > z, 1/y, 1)", &zero),
+        ("0*piecewise(is_real(sin(0/x)*log(y)), 1/x, 1)", &zero),
+        ("x + 0*piecewise(z > 0, 1/y, sin(0/x)*log(y))", &zero),
+        (
+            "sin(0/x)*substitute(t^2, t = piecewise(z > 0, 1/y, 1))",
+            &one,
+        ),
+        (
+            "(sqrt(w^2) - w)*piecewise(sin((sqrt(w^2) - w)/x)*log(y) > z, 1/y, 1)",
+            &zero,
+        ),
+    ] {
+        let raw = parse(source, &mut context).unwrap();
+        let below = parse_condition(&format!("{source} < 2"), &mut context).unwrap();
+        let (clean, left) = remove_negative_exponents(&raw, &mut context).unwrap();
+        let removed = FunctionValue::new(clean, left, empty.clone(), &mut context).unwrap();
+        let mut values = vec![("removed", removed)];
+        for (step, term, condition) in [
+            ("refined", raw, truth.clone()),
+            ("refined condition", one.term().clone(), below),
+        ] {
+            let made = FunctionValue::new(term, condition, empty.clone(), &mut context).unwrap();
+            values.push((step, made.refine(&positive, &mut context).unwrap()));
+        }
+        if source.starts_with("(sqrt") {
+            // Only the refinement finds that this product is 0.
+            values.remove(0);
+        }
+        for (step, value) in values {
+            for (y, defined) in [(&zero, false), (&one, true)] {
+                let point = [("x", &one), ("y", y), ("z", z)]
+                    .map(|(name, number)| (name.to_owned(), number.clone()));
+                if value.substitute(&point, &mut context).is_ok() != defined {
+                    wrong.push(format!("{source}, {step}, at y = {}", i32::from(defined)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // A second pass finds no witness. It can merge powers that the first pass left

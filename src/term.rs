@@ -1018,11 +1018,10 @@ impl Term {
         self.0.negative
     }
 
-    /// Whether the term is a scoped call, which a witness keeps as a whole: a
-    /// `piecewise` that holds a negative power, a `substitute` whose target
-    /// holds one, or a `derivative` whose first operand holds a scoped call.
-    pub(crate) fn is_scoped_call(&self) -> bool {
-        formal::is_scoped_call(self)
+    /// Whether a scoped call, a `piecewise` that holds a negative power or a
+    /// `substitute` whose target holds one, occurs in the term at any depth.
+    pub(crate) fn holds_scoped_call(&self) -> bool {
+        self.0.scoped
     }
 
     /// The children of the term in their stored order: the base of a power,

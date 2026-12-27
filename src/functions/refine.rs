@@ -153,6 +153,8 @@ pub(super) fn refine(
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let scope = value.assumptions().merge(extra, context)?;
+    // A witness can lie in an operand inside a scoped call of the value.
+    let whole = value.term().holds_scoped_call() || value.condition().holds_scoped_call();
 
     // Iteratively refine the value term and remove any newly exposed
     // cancelled negative-exponent witnesses until witness removal makes no
@@ -161,10 +163,9 @@ pub(super) fn refine(
     let mut all_extra_conds: Vec<Term> = Vec::new();
     loop {
         context.charge(REFINE_CHARGE)?;
-        let refined = refine_tree(&current_term, &scope, context)?;
+        let refined = refine_tree(&current_term, &scope, whole, context)?;
         all_extra_conds.extend(refined.extra_conds);
-        let (clean_term, witness_cond) =
-            witness::remove_negative_exponents(&refined.term, context)?;
+        let (clean_term, witness_cond) = witness::remove_witnesses(&refined.term, whole, context)?;
         if domain::is_truth(&witness_cond) != Some(true) {
             all_extra_conds.push(witness_cond);
         }
@@ -183,7 +184,7 @@ pub(super) fn refine(
     let mut current_cond = domain::conjoin(&cond_parts, context)?;
     loop {
         context.charge(REFINE_CHARGE)?;
-        let refined_cond = refine_tree(&current_cond, &scope, context)?;
+        let refined_cond = refine_tree(&current_cond, &scope, whole, context)?;
         if refined_cond.extra_conds.is_empty() {
             current_cond = refined_cond.term;
             break;
@@ -382,12 +383,20 @@ fn simplify_condition_tree_only(
 
 /// Runs the unified iterative explicit-stack refinement pass over a value or
 /// condition tree `root`.
-fn refine_tree(root: &Term, scope: &Assumptions, context: &mut Context) -> Result<RefinedNode> {
+///
+/// `whole` is whether the refined value holds a scoped call, for the witnesses
+/// that are removed from the operands of conditions.
+fn refine_tree(
+    root: &Term,
+    scope: &Assumptions,
+    whole: bool,
+    context: &mut Context,
+) -> Result<RefinedNode> {
     let mut steps = vec![RefineStep::Visit(root.clone())];
     let mut results: Vec<RefinedNode> = Vec::new();
 
     while let Some(step) = steps.pop() {
-        run_step(step, scope, &mut steps, &mut results, context)?;
+        run_step(step, scope, whole, &mut steps, &mut results, context)?;
     }
 
     if results.len() != 1 {
@@ -404,6 +413,7 @@ fn refine_tree(root: &Term, scope: &Assumptions, context: &mut Context) -> Resul
 fn run_step(
     step: RefineStep,
     scope: &Assumptions,
+    whole: bool,
     steps: &mut Vec<RefineStep>,
     results: &mut Vec<RefinedNode>,
     context: &mut Context,
@@ -526,8 +536,8 @@ fn run_step(
         RefineStep::FinishComparison { relation, carried } => {
             let right = pop_one(results)?;
             let left = pop_one(results)?;
-            let (clean_left, w_left) = witness::remove_negative_exponents(&left.term, context)?;
-            let (clean_right, w_right) = witness::remove_negative_exponents(&right.term, context)?;
+            let (clean_left, w_left) = witness::remove_witnesses(&left.term, whole, context)?;
+            let (clean_right, w_right) = witness::remove_witnesses(&right.term, whole, context)?;
             let left_changed = !clean_left.equals(&left.term, context)?;
             let right_changed = !clean_right.equals(&right.term, context)?;
             if left_changed || right_changed {
@@ -554,7 +564,7 @@ fn run_step(
         }
         RefineStep::FinishPredicate { property, carried } => {
             let operand = pop_one(results)?;
-            let (clean_op, w_op) = witness::remove_negative_exponents(&operand.term, context)?;
+            let (clean_op, w_op) = witness::remove_witnesses(&operand.term, whole, context)?;
             if !clean_op.equals(&operand.term, context)? {
                 let mut next_carried = carried;
                 next_carried.extend(operand.extra_conds);
