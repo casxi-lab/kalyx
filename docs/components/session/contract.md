@@ -619,7 +619,10 @@ text, or in parentheses, it stands for its terms.
   `defined` around a stored function value the terms that ask for its condition.
   An operand with a name in a `derivative` or a `substitute` charges what its
   text and one request of `subs` or `f-subs` with its values do, and the bytes
-  and one unit only for each symbol that is left.
+  and one unit only for each symbol that is left. What these charge can change
+  between releases, and with it the amount that `Required` names when a request
+  runs out of `max_work`: [work is not compared across
+  releases](../command/contract.md#the-request-and-its-order).
   `approx` copies a ball, which checks its storage and charges its nodes and
   bytes, makes a complex ball of a real one, and then walks the values of the
   names of that text for their symbols and makes a symbol for each ball. Outside
