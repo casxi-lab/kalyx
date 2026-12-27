@@ -38,12 +38,15 @@ pub fn stage(
 /// project `project` of its stage, each template replaced by the reviewed
 /// declarations of that name in its `models` directory below `root`, or kept
 /// when it has none, and returns the names of the declarations that remain
-/// axioms. A reviewed file may only define declarations of its template,
-/// each of an item that a model of the model registry `models` provides for
-/// the target, and may not use `sorry`; a reviewed file that is missing or
-/// does not fit is the inner error, a rejection of the target. A file that
-/// cannot be read, other than a missing reviewed file, or written is the
-/// outer error, a tool failure.
+/// axioms. A reviewed file may declare no axiom that its template does not
+/// declare and may not use `sorry`, and each declaration of the template
+/// that it does not keep as an axiom must be of an item that a model of the
+/// model registry `models` provides for the target. Nothing here refuses a
+/// further definition, an instance or a macro in it, which the generated
+/// functions import, so [`super::registry::check`] refuses a target with
+/// `models`. A reviewed file that is missing or does not fit is the inner
+/// error, a rejection of the target. A file that cannot be read, other than
+/// a missing reviewed file, or written is the outer error, a tool failure.
 pub fn install(
     root: &Path,
     target: &Target,

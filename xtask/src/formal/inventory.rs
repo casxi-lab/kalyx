@@ -17,7 +17,8 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, Ident, Lit, Token, Type};
 
 use super::lanes::{self, Home, Homes};
-use super::{Layout, classify, mutants, registry, storage, waiver};
+use super::registry::Target;
+use super::{Layout, classify, guard, lean, mutants, premises, registry, storage, waiver};
 use crate::repo::{self, Tree};
 use crate::subset;
 
@@ -641,6 +642,46 @@ pub fn homes(tree: &Tree, layout: &Layout) -> Homes {
     files.map(|file| (module(&file), home(&file))).collect()
 }
 
+/// The hand-written `modules` that hold no planned statement of `statements`
+/// and reach the module of one through their imports, each with a shortest
+/// path: the base round builds them with `--wfail`, and so refuses the
+/// `sorry` of the planned module.
+fn planned_imports(modules: &premises::Modules, statements: &[guard::Statement]) -> Vec<String> {
+    let planned = (statements.iter()).filter(|s| s.state == guard::State::Planned);
+    let planned = BTreeSet::from_iter(planned.map(|s| s.module.as_str()));
+    if planned.is_empty() {
+        return Vec::new();
+    }
+    let others = modules
+        .iter()
+        .filter(|(m, _)| !planned.contains(m.as_str()));
+    let imports = |text: &str| guard::header_imports(&lean::tokens(text)).1;
+    let others = Vec::from_iter(others.map(|(m, text)| (m.as_str(), imports(text))));
+    // The import by which each module reaches a planned one. Each pass adds
+    // the modules that are one import further away, until none is added.
+    let mut next: BTreeMap<&str, &str> = BTreeMap::new();
+    loop {
+        let reaches = |m: &&str| planned.contains(m) || next.contains_key(m);
+        let new = others
+            .iter()
+            .filter(|(module, _)| !next.contains_key(module));
+        let new = new.filter_map(|(module, imports)| {
+            Some((*module, imports.iter().map(String::as_str).find(reaches)?))
+        });
+        let new = Vec::from_iter(new);
+        if new.is_empty() {
+            break;
+        }
+        next.extend(new);
+    }
+    let path = |module: &&str| {
+        let path = std::iter::successors(Some(*module), |module| next.get(module).copied());
+        let path = Vec::from_iter(path).join(" imports ");
+        format!("{path}, the module of a planned statement")
+    };
+    next.keys().map(path).collect()
+}
+
 /// Whether the non-empty ratchet entry `entry` covers `item`: either `entry`
 /// equals `item`, or `entry` is a path (no `#`) containing the file part of
 /// `item`.
@@ -783,6 +824,22 @@ fn check_with(
     let homes = homes(tree, layout);
     let lanes = text(layout.lanes).map(|t| lanes::check(layout.lanes, t, &homes, &targets));
     problems.extend(lanes.unwrap_or_else(|problem| vec![problem]));
+    let mut modules = premises::Modules::new();
+    for module in homes.keys() {
+        let path = format!("{}/{}", layout.project, lean::module_file(module));
+        match tree.text(&path) {
+            Some(text) => modules.extend([(module.clone(), text.to_string())]),
+            None => problems.extend([format!("{path}: not a UTF-8 regular file")]),
+        }
+    }
+    match text(layout.statements).and_then(|t| guard::load_statements(t, layout)) {
+        Ok(file) => {
+            let statements = &file.statements;
+            problems.extend(premises::problems(layout, &modules, &targets, statements));
+            problems.extend(planned_imports(&modules, statements));
+        }
+        Err(problem) => problems.extend([problem]),
+    }
     let axioms = text(layout.axioms).and_then(registry::axiom_rules);
     let axioms = axioms.unwrap_or_else(|problem| vec![problem]);
     problems.extend(
@@ -813,7 +870,7 @@ fn check_with(
         }
         problems.extend(classify::derived_problems(target, &inventory));
     }
-    let (lists, uncovered) = mutants::list_problems(tree, layout, &targets);
+    let (lists, uncovered, untried) = mutants::list_problems(tree, layout, &targets);
     problems.extend(lists);
     // A layout without open obligations reads no contract.
     let (obligations, tables) = match layout.open {
@@ -855,7 +912,10 @@ fn check_with(
     }
     let (files, functions) = (inventory.reached.len(), audited.len());
     let (derived, open) = (inventory.derived.len(), obligations.len());
-    let mut read = format!("{files} files, {functions} functions, {derived} derived, {open} open");
+    let mut read = unclosed(&targets, &inventory);
+    read.push_str(&format!(
+        "{files} files, {functions} functions, {derived} derived, {open} open"
+    ));
     if !uncovered.is_empty() {
         let uncovered = Vec::from_iter(uncovered).join(", ");
         read.push_str(&format!(
@@ -866,14 +926,52 @@ fn check_with(
         let missing = missing.join(", ");
         read.push_str(&format!("; the shard plan has no entry for {missing}"));
     }
+    for left in untried {
+        read.push_str(&format!("; {left}"));
+    }
     (read, problems)
 }
 
 /// Checks the tracked files of `tree` with the `roots` of the targets of the
 /// root package against [`RATCHET`], the A3 target modules and function keys
-/// audited by the coverage ratchet.
+/// audited by the coverage ratchet, and refuses every premise.
 pub fn check(tree: &Tree, roots: &[(String, bool)], layout: &Layout) -> (String, Problems) {
-    check_with(tree, roots, layout, RATCHET)
+    let (read, mut problems) = check_with(tree, roots, layout, RATCHET);
+    let registry = tree.text(layout.registry).unwrap_or_default();
+    problems.extend(refused_premises(registry));
+    (read, problems)
+}
+
+/// A problem for each target of the registry `text` with a premise, also one
+/// that keeps the rules: kalyx takes none yet. [`check_with`] reports a
+/// registry that does not parse.
+fn refused_premises(text: &str) -> Vec<String> {
+    let targets = registry::parse(text).map_or_else(|_| Vec::new(), |read| read.targets);
+    let held = targets.iter().filter(|target| !target.premises.is_empty());
+    held.map(|target| format!("target {}: premises are not supported yet", target.name))
+        .collect()
+}
+
+/// A line for each formal target of `targets` with functions in `unclosed`:
+/// those whose bodies it translates and those that it cuts, about none of
+/// which it has a theorem.
+fn unclosed(targets: &[Target], inventory: &Inventory) -> String {
+    let formal = |target: &&Target| target.state == registry::State::Formal;
+    let line = |target: &Target| {
+        let cut = |key: &&String| classify::is_cut(target, key, inventory);
+        let (cut, translated): (Vec<_>, Vec<_>) = target.unclosed.iter().partition(cut);
+        let listed = [("translated", translated), ("cut", cut)].into_iter();
+        let listed = listed
+            .filter(|(_, keys)| !keys.is_empty())
+            .map(|(how, keys)| {
+                let keys = Vec::from_iter(keys.into_iter().map(String::as_str));
+                format!("{how}: {}", keys.join(", "))
+            });
+        let listed = Vec::from_iter(listed).join("; ");
+        format!("target {} has no theorem about: {listed}\n", target.name)
+    };
+    let left = targets.iter().filter(formal);
+    left.filter(|t| !t.unclosed.is_empty()).map(line).collect()
 }
 
 /// The command line of `cargo xtask formal check`, with the text `about`.
@@ -963,6 +1061,8 @@ mod tests {
     const NO_MODELS: &str = "{\"schema\": 1, \"models\": []}\n";
 
     const NO_PARTS: &str = "{\"schema\": 1, \"parts\": []}\n";
+
+    const NO_STATEMENTS: &str = "{\"schema\": 1, \"hash\": \"0000000000000000000000000000000000000000\", \"statements\": []}\n";
 
     /// The lanes of the fixture: the lane `a` of the component `A`, the
     /// module of its formal targets.
@@ -1062,6 +1162,7 @@ let s = "#[derive(Clone)] struct InString;";
             (LAYOUT.models, NO_MODELS),
             (LAYOUT.shards, NO_PARTS),
             (LAYOUT.lanes, LANES),
+            (LAYOUT.statements, NO_STATEMENTS),
         ]);
         tree.insert(
             LAYOUT.axioms,
@@ -1952,6 +2053,29 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
     }
 
     #[test]
+    fn the_report_names_what_the_formal_targets_leave_without_a_theorem() {
+        let lib = (LIB, "pub fn f() {}\npub fn g() {}\npub mod m;\n");
+        let m = ("kernel/demo/src/m.rs", "pub fn h() {}\n");
+        let report = |state: &str| {
+            let target = json!({"name": "a", "state": state, "module": "A", "start_from": ["f"],
+                "proves": [format!("{LIB}#f")],
+                "unclosed": [format!("{LIB}#g"), "kernel/demo/src/m.rs#h"],
+                "opaque": [{"pattern": "crate::m::h", "source": "src/m.rs", "reason": "A test."}],
+                "obligations": [{"id": "o", "theorems": ["T.t"]}],
+                "mutants": [{"name": "m", "file": LIB, "find": "f", "replace": "f", "fails": ["T.t"]}]});
+            let targets = json!({"schema": 3, "targets": [target]}).to_string();
+            let files = tree(&[lib, m, (LAYOUT.registry, &targets)]);
+            let (read, problems) = check_with(&files, &roots(&[]), &LAYOUT, &["kernel/demo"]);
+            assert_eq!(problems, Problems::new());
+            read
+        };
+        let named = "target a has no theorem about: translated: kernel/demo/src/lib.rs#g; \
+                     cut: kernel/demo/src/m.rs#h\n2 files, 3 functions";
+        assert!(report("formal").starts_with(named), "{}", report("formal"));
+        assert!(report("planned").starts_with("2 files, 3 functions"));
+    }
+
+    #[test]
     fn the_lists_of_survivors_fail_the_check_and_name_what_no_theorem_covers() {
         let lib = (LIB, "pub fn f() {}\npub fn g() {}\n");
         let targets = r#"{"schema": 3, "targets": [{"name": "a", "state": "planned",
@@ -1993,15 +2117,15 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
         let (read, problems) = checked(vec![survivor("f", None)]);
         let no_class = format!("{path}: the survivor at {LIB}:1:1 has no class");
         assert_eq!(problems, [no_class]);
-        assert_eq!(read, "1 files, 2 functions, 0 derived, 0 open");
+        let untried = "the list of a does not record which functions it tried";
+        let counts = "1 files, 2 functions, 0 derived, 0 open";
+        assert_eq!(read, format!("{counts}; {untried}"));
         let no_theorem = Some(mutants::Category::NoTheorem);
         let (read, problems) = checked(vec![survivor("f", no_theorem), survivor("g", no_theorem)]);
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(
             read,
-            format!(
-                "1 files, 2 functions, 0 derived, 0 open; survivors that no theorem covers in {LIB}#f, {LIB}#g"
-            )
+            format!("{counts}; survivors that no theorem covers in {LIB}#f, {LIB}#g; {untried}")
         );
     }
 
@@ -2051,16 +2175,188 @@ fn merge(a: &Set, b: &Set) -> Set { a.union(b) }
 
     #[test]
     fn the_refusals_of_the_registries_fail_the_check() {
-        let targets = r#"{"schema": 3, "targets": [{"name": "a", "state": "planned", "premises": [{}], "exclude": ["k::f"]}]}"#;
+        let targets =
+            r#"{"schema": 3, "targets": [{"name": "a", "state": "planned", "exclude": ["k::f"]}]}"#;
         assert_eq!(
             problems(&[(LIB, ""), (LAYOUT.registry, targets)]),
-            [
-                "target a: exclude is not supported yet",
-                "target a: premises are not supported yet"
-            ]
+            ["target a: exclude is not supported yet"]
         );
         let models = r#"{"schema": 1, "models": [{}]}"#;
         assert_eq!(problems(&[(LIB, ""), (LAYOUT.models, models)]).len(), 1);
+    }
+
+    #[test]
+    fn the_text_of_a_premise_is_compared_in_the_check() {
+        let side = |side: &str, law: &str| {
+            let namespace = format!("Kalyx.Statements.{side}");
+            format!(
+                "module\n\npublic import KalyxGen.{side}.Funs\n\nnamespace {namespace}\n\n\
+                 def Law : Prop := ∀ x, charge x = {law}\n\nend {namespace}\n"
+            )
+        };
+        let (theorem, function) = ("Kalyx.Proofs.P.law", "kernel/demo/src/lib.rs#charge");
+        let premise = json!({"definition": "Kalyx.Statements.Q.Law", "restates": theorem,
+            "function": function, "copies": []});
+        let targets = json!({"schema": 3, "targets": [
+            {"name": "p", "module": "P", "start_from": ["demo::f"], "proves": [function],
+             "obligations": [{"id": "law", "theorems": [theorem]}]},
+            {"name": "q", "module": "Q", "start_from": ["demo::f"], "unclosed": [function],
+             "proof_modules": ["Kalyx.Proofs.Q.Law"], "premises": [premise]},
+        ]});
+        let statement = json!({"name": "Kalyx.Statements.P.Law", "theorem": theorem,
+            "module": "Kalyx.Proofs.P.Law", "state": "proved"});
+        let statements = json!({"schema": 1, "hash": "0".repeat(40), "statements": [statement]});
+        // The theorem of a planned target, and of the target `q` itself.
+        let (mut planned, mut own) = (targets.clone(), targets.clone());
+        planned["targets"][0]["state"] = json!("planned");
+        own["targets"][1]["obligations"] = own["targets"][0]["obligations"].take();
+        own["targets"][0]["obligations"] = json!([]);
+        let (targets, statements) = (targets.to_string(), statements.to_string());
+        // The problems of the premise when the law of `Q` is `law`.
+        let found = |law: &str, statements: &[(&str, &str)]| {
+            let (p, q) = (side("P", "x"), side("Q", law));
+            let proof = "module\n\nimport Kalyx.Statements.Q.Law\n";
+            let files = [
+                (LIB, "pub fn charge() {}\n"),
+                (LAYOUT.registry, targets.as_str()),
+                ("verification/Kalyx/Statements/P/Law.lean", p.as_str()),
+                ("verification/Kalyx/Statements/Q/Law.lean", q.as_str()),
+                ("verification/Kalyx/Proofs/Q/Law.lean", proof),
+            ];
+            let of = |problem: &String| {
+                ["premise", "statements"]
+                    .iter()
+                    .any(|word| problem.contains(word))
+            };
+            Vec::from_iter(
+                problems(&[&files, statements].concat())
+                    .into_iter()
+                    .filter(of),
+            )
+        };
+        let registry = [(LAYOUT.statements, statements.as_str())];
+        assert_eq!(found("x", &registry), Vec::<String>::new());
+        let differs = "target q: premise Kalyx.Statements.Q.Law: its body is not that of the statement Kalyx.Statements.P.Law";
+        assert_eq!(found("0", &registry), [differs]);
+        for targets in [planned, own].map(|targets| targets.to_string()) {
+            let none = "no other formal target registers the theorem Kalyx.Proofs.P.law";
+            let none = format!("target q: premise Kalyx.Statements.Q.Law: {none}");
+            let files = [registry[0], (LAYOUT.registry, targets.as_str())];
+            assert_eq!(found("x", &files), [none]);
+        }
+    }
+
+    #[test]
+    fn a_premise_that_keeps_the_rules_is_refused() {
+        // The premise of `q` restates the theorem of `p` as the check of its
+        // text requires.
+        let law = |side: &str| {
+            let namespace = format!("Kalyx.Statements.{side}");
+            format!(
+                "module\n\npublic import KalyxGen.{side}.Funs\n\nnamespace {namespace}\n\n\
+                 def Law : Prop := ∀ x, charge x = x\n\nend {namespace}\n"
+            )
+        };
+        let (theorem, function) = ("Kalyx.Proofs.P.law", "kernel/demo/src/lib.rs#charge");
+        let targets = json!({"schema": 3, "targets": [
+            {"name": "p", "module": "P", "start_from": ["demo::f"], "proves": [function],
+             "obligations": [{"id": "law", "theorems": [theorem]}]},
+            {"name": "q", "module": "Q", "start_from": ["demo::f"], "unclosed": [function],
+             "proof_modules": ["Kalyx.Proofs.Q.Law"],
+             "premises": [{"definition": "Kalyx.Statements.Q.Law", "restates": theorem,
+                "function": function, "copies": []}]},
+        ]});
+        let statement = json!({"name": "Kalyx.Statements.P.Law", "theorem": theorem,
+            "module": "Kalyx.Proofs.P.Law", "state": "proved"});
+        let statements = json!({"schema": 1, "hash": "0".repeat(40), "statements": [statement]});
+        let proof = "module\n\nimport Kalyx.Statements.Q.Law\n";
+        let tree = tree(&[
+            (LIB, "pub fn charge() {}\n"),
+            (LAYOUT.registry, &targets.to_string()),
+            (LAYOUT.statements, &statements.to_string()),
+            ("verification/Kalyx/Statements/P/Law.lean", &law("P")),
+            ("verification/Kalyx/Statements/Q/Law.lean", &law("Q")),
+            ("verification/Kalyx/Proofs/Q/Law.lean", proof),
+        ]);
+        // Without the refusal, the check has nothing against the premise.
+        let accepted = check_with(&tree, &roots(&[]), &LAYOUT, RATCHET).1;
+        let of = |problem: &&String| {
+            ["premise", "statements"]
+                .iter()
+                .any(|word| problem.contains(word))
+        };
+        assert_eq!(accepted.iter().find(of), None);
+        // The refusal is the one problem that it adds.
+        let problems = check(&tree, &roots(&[]), &LAYOUT).1;
+        let added = Vec::from_iter(problems.symmetric_difference(&accepted));
+        assert_eq!(added, ["target q: premises are not supported yet"]);
+    }
+
+    #[test]
+    fn a_module_that_reaches_the_module_of_a_planned_statement_fails_the_check() {
+        // The problems of the imports in `layout`, with the statements of the
+        // modules `P` and `S` in the states `p` and `s`.
+        let found = |layout: &Layout, p: &str, s: &str| {
+            let statement = |name: &str, state: &str| {
+                let module = format!("Kalyx.Proofs.A.{name}");
+                json!({"name": format!("Kalyx.Statements.A.{name}"),
+                    "theorem": format!("{module}.t"), "module": module, "state": state})
+            };
+            let statements = json!({"schema": 1, "hash": "0".repeat(40),
+                "statements": [statement("P", p), statement("Q", "proved"), statement("S", s)]});
+            let mut tree = tree(&[(LIB, ""), (layout.statements, &statements.to_string())]);
+            for (name, header) in [
+                ("P", "public import Kalyx.Proofs.A.S"),
+                ("Q", "import Kalyx.Proofs.A.P"),
+                (
+                    "R",
+                    "public import Kalyx.Proofs.A.T\nimport Kalyx.Proofs.A.Q",
+                ),
+                ("S", "import Kalyx.Proofs.A.P"),
+                (
+                    "T",
+                    "-- import Kalyx.Proofs.A.S\n/- import Kalyx.Proofs.A.P -/",
+                ),
+            ] {
+                let file = format!("{}/Kalyx/Proofs/A/{name}.lean", layout.project);
+                let text = format!("module\n\n{header}\n");
+                tree.insert(&file, repo::Entry::File(text.into_bytes()));
+            }
+            let problems = check(&tree, &roots(&[]), layout).1.into_iter();
+            let short = |problem: String| problem.replace("Kalyx.Proofs.A.", "");
+            let found = problems.filter(|problem| problem.contains("planned statement"));
+            Vec::from_iter(found.map(short))
+        };
+        for layout in [Layout::PRODUCTION, Layout::CALIBRATION] {
+            // The planned `P` and `S` may import each other, and `T` has the
+            // imports in comments alone.
+            let planned = [
+                "Q imports P, the module of a planned statement",
+                "R imports Q imports P, the module of a planned statement",
+            ];
+            assert_eq!(found(&layout, "planned", "planned"), planned);
+            let proved = [
+                "P imports S, the module of a planned statement",
+                "Q imports P imports S, the module of a planned statement",
+                "R imports Q imports P imports S, the module of a planned statement",
+            ];
+            assert_eq!(found(&layout, "proved", "planned"), proved);
+            let none = found(&layout, "proved", "proved");
+            assert_eq!(none, Vec::<String>::new());
+        }
+        let untracked = check(&Tree::default(), &roots(&[]), &LAYOUT).1;
+        assert!(untracked.contains("verification/statements.json is not tracked"));
+        // The imports of a module that cannot be read are not known.
+        let path = "verification/Kalyx/Proofs/A/P.lean";
+        for entry in [
+            repo::Entry::Symlink("Q.lean".into()),
+            repo::Entry::File(vec![0xff]),
+        ] {
+            let mut tree = tree(&[]);
+            tree.insert(path, entry);
+            let unread = check(&tree, &roots(&[]), &LAYOUT).1;
+            assert!(unread.contains(&format!("{path}: not a UTF-8 regular file")));
+        }
     }
 
     #[test]

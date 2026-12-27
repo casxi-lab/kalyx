@@ -1259,23 +1259,24 @@ on commit `c446a0d401afcbc112c89f07aeb8b090c027fdb4`:
 | `series-summer` | 6 | 6 | 0 | 0 |
 | `series-kernels` | 108 | 77 | 31 | 0 |
 
-For `series-kernels`, 44 more edits were not generated: the text that an edit
-replaces is taken from within one line and must occur only once in the file, and
-a line whose whole text occurs elsewhere in the file holds no such text. The 77
-rejected edits say nothing about these 44. All edits of `precision_bits`,
-`atan_series`, `atan_point`, `ExpSeries::term`, `ExpSeries::tail`,
-`AtanSeries::tail`, `AtanSeries::accumulate`, `RealBall::divide` and
-`RealBall::square` are among the 44, so the run says nothing about these nine
-functions. Registered mutants edit four of them: `ExpSeries::term`,
-`ExpSeries::tail`, `AtanSeries::accumulate` and `atan_point`.
+The lists come from an earlier version of the tool, which also edited functions
+in `unclosed`. For `series-kernels`, 44 more edits were not generated: the text
+that an edit replaced was taken from within one line and had to occur only once
+in the file, and a line whose whole text occurs elsewhere in the file holds no
+such text. The 77 rejected edits say nothing about these 44. All edits of
+`precision_bits`, `atan_series`, `atan_point`, `ExpSeries::term`,
+`ExpSeries::tail`, `AtanSeries::tail`, `AtanSeries::accumulate`,
+`RealBall::divide` and `RealBall::square` are among the 44, so the run says
+nothing about these nine functions. Registered mutants edit four of them:
+`ExpSeries::term`, `ExpSeries::tail`, `AtanSeries::accumulate` and `atan_point`.
 
 The run says nothing either about the functions whose bodies hold nothing that
 the tool edits: 21 of the 45 functions in `proves` of `series-kernels`, such as
 `widen`, `enclose` and `LogSeries::term`, 34 of the 46 in `unclosed`, and
-`sum_series` in `series-summer`. The tool does not edit the guard of a `match`
-arm either, and does not count it. The functions of the two targets have one,
-the test for a power of two in `Integer::div_rem_rounded`, which the extraction
-cuts, so it does not matter for what the proofs say.
+`sum_series` in `series-summer`. The tool of that run did not edit the guard of
+a `match` arm either, and did not count it. The functions of the two targets
+have one, the test for a power of two in `Integer::div_rem_rounded`, which the
+extraction cuts, so it does not matter for what the proofs say.
 
 No edit of a function in `proves` survives; for `series-kernels` these are 71
 edits in 17 of the 45 functions. The 31 survivors are all in nine functions that

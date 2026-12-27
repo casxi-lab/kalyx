@@ -1166,7 +1166,7 @@ mod tests {
             "unwrap-in-helper",
             "division-walk",
         ];
-        const NEW: [&str; 53] = [
+        const NEW: [&str; 79] = [
             "cfg-shape",
             "const-generic",
             "r1-function-item-value",
@@ -1220,16 +1220,42 @@ mod tests {
             "staged-plan-results",
             "record-in-words",
             "chained-plan-steps",
+            "sparse-copy-table",
+            "nested-class-field",
+            "source-in-record-update",
+            "mut-table-lent-shared",
+            "link-walk-with-mut-table",
+            "components-in-one-write-set",
+            "result-array-by-value",
+            "plan-loop-descent",
+            "enum-in-two-parts",
+            "queue-neighbours-in-copies",
+            "optional-registrations",
+            "links-by-wait-kind",
+            "fields-of-nested-elements",
+            "r8-variant-named-bool",
+            "r8-variant-named-result",
+            "r9-lean-keyword-binding",
+            "option-slice-call-in-value",
+            "option-slice-literal-check",
+            "option-slice-literal",
+            "option-slice-helper",
+            "record-from-constant",
+            "slice-element-by-mut",
+            "match-on-pairs",
+            "borrowed-structure-in-field",
+            "root-lent-in-parts",
+            "plan-from-slice-element",
         ];
         let text = include_str!("../../../verification/qualification/cases.json");
         let cases = load_cases(text, &Layout::PRODUCTION).expect("the committed cases are valid");
         let names: Vec<&str> = cases.iter().map(|case| case.name.as_str()).collect();
         let frozen: Vec<&str> = KEPT.iter().chain(&NEW).copied().collect();
         assert_eq!(names, frozen);
-        assert_eq!(names.len(), 156);
+        assert_eq!(names.len(), 182);
         let unique: BTreeSet<&str> = frozen.iter().copied().collect();
-        assert_eq!(unique.len(), 156);
-        assert_eq!(units(&cases).len(), 159);
+        assert_eq!(unique.len(), 182);
+        assert_eq!(units(&cases).len(), 185);
     }
 
     /// The extraction of the captured `shape`, of the case `module`, with
@@ -1620,13 +1646,7 @@ mod tests {
         let receipt = done.written();
         assert_eq!(receipt.status, Status::ToolFailure);
         assert!(!receipt.complete);
-        let packages = fs::canonicalize(
-            fixture
-                .root()
-                .join("artifacts/formal/tools/backend/.lake/packages"),
-        )
-        .expect("the packages");
-        let changed = [packages.join("README")];
+        let changed = ["artifacts/formal/tools/backend/.lake/packages/README"];
         // The run finds the change after its last phase too.
         assert_eq!(
             done.failures(),
@@ -2136,6 +2156,80 @@ mod tests {
         );
     }
 
+    /// The case [`parts`] when the module of the case is expected to build.
+    fn translated_parts() -> Value {
+        let mut case = parts();
+        case["expect"] = json!("translated");
+        case.as_object_mut()
+            .expect("a case")
+            .remove("type_errors_in");
+        case
+    }
+
+    #[test]
+    fn the_parts_of_a_translated_case_that_build_together_are_verified() {
+        let fixture = qualification("parts-build", &json!([translated_parts()]));
+        let done = run(&fixture);
+        assert_eq!(
+            status(&done, "qualification/parts"),
+            (Status::Verified, None)
+        );
+        use Class::Passed;
+        assert_eq!(
+            sites(&done, "qualification/parts"),
+            [
+                (Site::Charon, Passed),
+                (Site::Aeneas, Passed),
+                (Site::Charon, Passed),
+                (Site::Aeneas, Passed),
+                (Site::QualificationBuild, Passed),
+            ]
+        );
+        // The build is of the module that imports both parts, not of the
+        // module of a part.
+        let build = commands(&done, "qualification/parts")[4];
+        assert_eq!(
+            build.argv.last().map(String::as_str),
+            Some("KalyxGen.Qual.Parts.Check")
+        );
+        let project = done.run.path.join("work/cases/parts/stage/verification");
+        assert_eq!(
+            fs::read_to_string(project.join("KalyxGen/Qual/Parts/Check.lean")).expect("the check"),
+            "module\npublic import KalyxGen.Qual.Parts.A.Funs\npublic import KalyxGen.Qual.Parts.B.Funs\n"
+        );
+        let record = &record(&done).cases["parts"];
+        assert_eq!(record.expect, Expect::Translated);
+        assert_eq!(record.parts, ["Qual.Parts.A", "Qual.Parts.B"]);
+        assert_eq!(record.type_errors, None);
+        assert_eq!(record.differences, Vec::<String>::new());
+        assert_eq!(done.receipt.status, Status::Verified);
+    }
+
+    #[test]
+    fn the_parts_of_a_translated_case_that_do_not_build_together_are_rejected() {
+        let fixture = qualification("parts-clash", &json!([translated_parts()]));
+        parts_fail(&fixture);
+        let done = run(&fixture);
+        // The shell of the stand-in drops the quotes of the message.
+        let difference = "the generated code does not type-check: error: \
+             KalyxGen/Qual/Parts/Check.lean:1:0: import KalyxGen.Qual.Parts.B.Types failed, \
+             environment already contains instDiscriminantErrorIsize from \
+             KalyxGen.Qual.Parts.A.Types | error: build failed";
+        assert_eq!(
+            status(&done, "qualification/parts"),
+            (Status::Rejected, Some(difference))
+        );
+        assert_eq!(
+            sites(&done, "qualification/parts")[4],
+            (Site::QualificationBuild, Class::ProofFailure)
+        );
+        let record = &record(&done).cases["parts"];
+        assert_eq!(record.type_errors, None);
+        assert_eq!(record.differences, [difference]);
+        assert_eq!(done.receipt.status, Status::Rejected);
+        assert!(done.receipt.complete);
+    }
+
     #[test]
     fn a_case_extraction_is_removed_once_its_case_is_concluded_unless_the_run_keeps_it() {
         let cases = json!([arithmetic(), nested_loop(), ill(), parts()]);
@@ -2234,8 +2328,9 @@ mod tests {
             panic!("{failures:?}");
         };
         let start = format!(
-            "the phase qualification stopped: cannot copy {}: ",
-            done.run.source().join(manifest).display()
+            "the phase qualification stopped: cannot copy {}/{}/work/source/{manifest}: ",
+            run::RUNS,
+            done.run.id
         );
         assert!(failure.starts_with(&start), "{failure}");
         for unit in [

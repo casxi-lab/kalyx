@@ -907,11 +907,12 @@ For a function in `unclosed`, `cargo xtask formal check` accepts only the class
 `src/binary64/directed.rs` that is said of `binary64-interval`, not of the
 repository.
 
-The runs say nothing about the edits that the tool did not generate:
+The lists come from an earlier version of the tool, which also edited functions
+in `unclosed`. The runs say nothing about the edits that it did not generate:
 
-- **Edits left out.** The text that an edit replaces is taken from within one
-  line and must occur only once in the file. 36 edits in `binary64-directed`, 54
-  in `binary64-interval` and 33 in `binary64-eft` have no such text; some of
+- **Edits left out.** The text that an edit replaced was taken from within one
+  line and had to occur only once in the file. 36 edits in `binary64-directed`,
+  54 in `binary64-interval` and 33 in `binary64-eft` have no such text; some of
   them are the same. They are in `less`, `less_or_equal` and `equal`, in `add`,
   `mul` and `div` of `src/binary64/directed.rs` and in
   `Binary64Interval::multiply`. Those of `mul` are all that the tool has for it,

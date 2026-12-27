@@ -12176,3 +12176,2808 @@ pub mod chained_plan_steps {
         Ok(())
     }
 }
+
+/// A table whose changed items lie in copies that a sparse index finds, as
+/// the budget ledger holds the records of a write set in progress: an array
+/// of bytes by slot number, each 0 or one more than the index of the copy of
+/// that slot, so that a read takes an element of one array, less one and
+/// widened to `usize`, as the index into another; and copies in a structure
+/// inside that of the table, so that a write assigns elements of arrays of
+/// a nested field. A read gives the copy of its slot, the item of the table
+/// or, beyond the table, a constant; a write replaces the copy of its slot,
+/// adds one, with its index plus one narrowed to `u8` in the sparse index,
+/// or, once the copies are full, writes the item of the table.
+pub mod sparse_copy_table {
+    /// The number of items of the table.
+    const ITEMS: usize = 8;
+    /// The number of copies.
+    const COPIES: usize = 3;
+
+    /// An item: an amount and a mark.
+    #[derive(Clone, Copy)]
+    pub struct Item {
+        pub amount: u64,
+        pub mark: u32,
+    }
+
+    /// The item of a slot beyond the table.
+    const EMPTY: Item = Item { amount: 0, mark: 0 };
+
+    /// The copies of the items that a write set changes, the first `len` of
+    /// `items` with the slot numbers in `slots`, found by slot number in
+    /// `at`.
+    pub struct Copies {
+        pub at: [u8; ITEMS],
+        pub slots: [u32; COPIES],
+        pub items: [Item; COPIES],
+        pub len: usize,
+    }
+
+    /// The items by slot number, with the copies over them.
+    pub struct Table {
+        pub items: [Item; ITEMS],
+        pub copies: Copies,
+    }
+
+    /// The item of `slot`: its copy, that of the table, or `EMPTY`.
+    pub fn item_at(table: &Table, slot: u32) -> Item {
+        let index = slot as usize;
+        if index >= ITEMS {
+            return EMPTY;
+        }
+        let at = table.copies.at[index];
+        if at == 0 {
+            table.items[index]
+        } else {
+            table.copies.items[(at - 1) as usize]
+        }
+    }
+
+    /// Writes `item` as the item of `slot`: into its copy, into a new copy,
+    /// or into the table when the copies are full; nothing beyond the table.
+    pub fn set_item(table: &mut Table, slot: u32, item: Item) {
+        let index = slot as usize;
+        if index >= ITEMS {
+            return;
+        }
+        let at = table.copies.at[index];
+        if at != 0 {
+            table.copies.items[(at - 1) as usize] = item;
+            return;
+        }
+        let len = table.copies.len;
+        if len < COPIES {
+            table.copies.slots[len] = slot;
+            table.copies.items[len] = item;
+            table.copies.at[index] = (len + 1) as u8;
+            table.copies.len = len + 1;
+        } else {
+            table.items[index] = item;
+        }
+    }
+}
+
+/// A write of the innermost field of three nested structures, chosen by an
+/// enumeration, as the budget ledger writes the class ledger of a class in
+/// its copies: a function by `&mut` whose `match` assigns a whole structure
+/// to another field in each arm, a read of the same field by the same
+/// enumeration, which takes the inner structure by value, and two writes of
+/// fields one level less deep, one after the other.
+pub mod nested_class_field {
+    /// The enumeration that chooses the field.
+    #[derive(Clone, Copy)]
+    pub enum Level {
+        High,
+        Middle,
+        Low,
+    }
+
+    /// The account of one level.
+    #[derive(Clone, Copy)]
+    pub struct Account {
+        pub spent: u64,
+        pub stamp: u64,
+    }
+
+    /// The account of each level.
+    #[derive(Clone, Copy)]
+    pub struct Accounts {
+        pub high: Account,
+        pub middle: Account,
+        pub low: Account,
+    }
+
+    /// The accounts in progress, with an amount and a flag beside them.
+    pub struct Copies {
+        pub accounts: Accounts,
+        pub left: u64,
+        pub closed: bool,
+    }
+
+    /// The copies in the structure that the callers hold.
+    pub struct Book {
+        pub epoch: u64,
+        pub copies: Copies,
+    }
+
+    /// Writes `account` as the account of `level`.
+    pub fn set_account(book: &mut Book, level: Level, account: Account) {
+        match level {
+            Level::High => book.copies.accounts.high = account,
+            Level::Middle => book.copies.accounts.middle = account,
+            Level::Low => book.copies.accounts.low = account,
+        }
+    }
+
+    /// The account of `level`.
+    pub fn account_at(book: &Book, level: Level) -> Account {
+        account_in(book.copies.accounts, level)
+    }
+
+    /// The account of `level` among the accounts.
+    fn account_in(accounts: Accounts, level: Level) -> Account {
+        match level {
+            Level::High => accounts.high,
+            Level::Middle => accounts.middle,
+            Level::Low => accounts.low,
+        }
+    }
+
+    /// Takes the amount and sets the flag.
+    pub fn close(book: &mut Book) {
+        book.copies.left = 0;
+        book.copies.closed = true;
+    }
+}
+
+/// An `Option` of a structure written inside a structure update, as the
+/// budget ledger lends a context and takes it back: a `Copy` record of an
+/// enumeration, a word and an `Option` of a reference with a depth, updated
+/// with `..record` to `Some` of a structure that holds a reference and a
+/// sum, beside an enumeration that a function gives from two fields of the
+/// same record, and updated again to `None` beside a field of the same
+/// record.
+pub mod source_in_record_update {
+    /// The levels of a record.
+    #[derive(Clone, Copy)]
+    pub enum Level {
+        High,
+        Low,
+    }
+
+    /// The reference of a thread.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The owner of a borrowed context and the number of loans from it.
+    #[derive(Clone, Copy)]
+    pub struct Source {
+        pub owner: Reference,
+        pub depth: u8,
+    }
+
+    /// The record of a thread.
+    #[derive(Clone, Copy)]
+    pub struct Record {
+        pub level: Level,
+        pub ceiling: Level,
+        pub spent: u64,
+        pub source: Option<Source>,
+        pub effective: Level,
+    }
+
+    /// The record of a borrower on the context of `owner`, one loan deeper
+    /// than `before`, for a lender that runs at `lender`.
+    pub fn lend(record: Record, owner: Reference, before: u8, lender: Level) -> Record {
+        Record {
+            source: Some(Source {
+                owner,
+                depth: before + 1,
+            }),
+            effective: raised(record.level, record.ceiling, lender),
+            ..record
+        }
+    }
+
+    /// The record without a source, at its own level.
+    pub fn withdraw(record: Record) -> Record {
+        Record {
+            source: None,
+            effective: record.level,
+            ..record
+        }
+    }
+
+    /// `High` for a record of that level, or for one with that ceiling and a
+    /// lender that runs at it; `Low` otherwise.
+    fn raised(level: Level, ceiling: Level, lender: Level) -> Level {
+        match level {
+            Level::High => Level::High,
+            Level::Low => match ceiling {
+                Level::High => lender,
+                Level::Low => Level::Low,
+            },
+        }
+    }
+}
+
+/// A table that a function holds by `&mut` and lends by `&` to others, as an
+/// entry of the IPC module holds the object table while each of its branches
+/// calls another entry that takes the table by `&`: `raise_or_clear` lends it
+/// to a check whose error it returns with `?`, then in each arm of a `match`
+/// to another function, and writes a copy back into it after the arms;
+/// `raise_first` lends it in each turn of a loop to a check and in both arms
+/// of its result to another function, writes back and returns or goes on,
+/// and lends it once more after the loop. The functions that take the table
+/// by `&` have no branch and pass its slice, reborrowed shared, to one that
+/// has them. In `shared-table-join` and `shared-table-loop`, which the tools
+/// reject, the function that branches or loops takes the table by `&`.
+pub mod mut_table_lent_shared {
+    /// The slots that the loop takes.
+    pub const COUNT: usize = 4;
+
+    /// The error of a slot beyond the table or without a value.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Beyond,
+        Empty,
+    }
+
+    /// The values of the slots, 0 for none, on storage that the caller gives.
+    pub struct Table<'a> {
+        pub values: &'a mut [u64],
+    }
+
+    /// The changed copy of a slot.
+    pub struct Buffer {
+        pub slot: usize,
+        pub copy: u64,
+    }
+
+    impl<'a> Table<'a> {
+        /// Checks that the slot has a value.
+        fn check(&self, slot: usize) -> Result<(), Error> {
+            check(self.values, slot)
+        }
+
+        /// Writes the copy back into its slot, nothing beyond the table.
+        fn commit(&mut self, buffer: &Buffer) {
+            if buffer.slot < self.values.len() {
+                self.values[buffer.slot] = buffer.copy;
+            }
+        }
+    }
+
+    /// The body of [`Table::check`].
+    fn check(values: &[u64], slot: usize) -> Result<(), Error> {
+        if slot >= values.len() {
+            return Err(Error::Beyond);
+        }
+        if values[slot] == 0 {
+            return Err(Error::Empty);
+        }
+        Ok(())
+    }
+
+    /// Copies the slot with its value raised by one.
+    fn raise(table: &Table<'_>, buffer: &mut Buffer, slot: usize) -> Result<(), Error> {
+        copy(table.values, buffer, slot, true)
+    }
+
+    /// Copies the slot without a value.
+    fn clear(table: &Table<'_>, buffer: &mut Buffer, slot: usize) -> Result<(), Error> {
+        copy(table.values, buffer, slot, false)
+    }
+
+    /// The body of [`raise`] and of [`clear`].
+    fn copy(values: &[u64], buffer: &mut Buffer, slot: usize, raised: bool) -> Result<(), Error> {
+        if slot >= values.len() {
+            return Err(Error::Beyond);
+        }
+        buffer.slot = slot;
+        buffer.copy = if raised {
+            values[slot].wrapping_add(1)
+        } else {
+            0
+        };
+        Ok(())
+    }
+
+    /// Raises the value of `other` or, without one, clears that of `slot`,
+    /// which has a value.
+    pub fn raise_or_clear(
+        table: &mut Table<'_>,
+        buffer: &mut Buffer,
+        slot: usize,
+        other: Option<usize>,
+    ) -> Result<(), Error> {
+        table.check(slot)?;
+        match other {
+            Some(other) => raise(table, buffer, other)?,
+            None => clear(table, buffer, slot)?,
+        }
+        table.commit(buffer);
+        Ok(())
+    }
+
+    /// Raises the value of the first of the slots that has one, and clears
+    /// slot 0 when none has; whether one has.
+    pub fn raise_first(
+        table: &mut Table<'_>,
+        buffer: &mut Buffer,
+        slots: &[usize; COUNT],
+    ) -> Result<bool, Error> {
+        let mut index = 0;
+        while index < COUNT {
+            match table.check(slots[index]) {
+                Ok(()) => {
+                    raise(table, buffer, slots[index])?;
+                    table.commit(buffer);
+                    return Ok(true);
+                }
+                Err(_) => {
+                    clear(table, buffer, slots[index])?;
+                    table.commit(buffer);
+                }
+            }
+            index += 1;
+        }
+        clear(table, buffer, 0)?;
+        table.commit(buffer);
+        Ok(false)
+    }
+}
+
+/// A walk along the links between the entries of two tables by a function
+/// that holds a third one by `&mut`, as a call of the IPC module follows the
+/// calls of other threads: each turn of the loop lends the table by `&` to
+/// the check of a reference and reads the next reference from the two others,
+/// and the walk returns at a reference that is not live or has no link and at
+/// the slot that it looks for. In `link-walk-through-tables` the function
+/// that walks takes the slice of the table, reborrowed shared.
+pub mod link_walk_with_mut_table {
+    /// The slots of the table, which bound the walk.
+    pub const SLOTS: usize = 4;
+
+    /// A reference to a slot at a generation.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The generations of the slots, on storage that the caller gives.
+    pub struct Table<'a> {
+        pub generations: &'a mut [u64],
+    }
+
+    /// The node that each slot waits on, or none, and the reference that
+    /// each node is bound to.
+    pub struct Links {
+        pub nodes: [Option<u32>; SLOTS],
+        pub bound: [Reference; SLOTS],
+    }
+
+    impl<'a> Table<'a> {
+        /// Whether the reference is live.
+        fn is_live(&self, reference: Reference) -> bool {
+            is_live(self.generations, reference)
+        }
+    }
+
+    /// The body of [`Table::is_live`].
+    fn is_live(generations: &[u64], reference: Reference) -> bool {
+        let slot = reference.slot as usize;
+        slot < generations.len() && generations[slot] == reference.generation
+    }
+
+    /// The reference that the node on which the slot waits is bound to.
+    fn next(links: &Links, slot: u32) -> Option<Reference> {
+        if slot as usize >= SLOTS {
+            return None;
+        }
+        let node = links.nodes[slot as usize];
+        match node {
+            Some(node) => {
+                if (node as usize) < SLOTS {
+                    Some(links.bound[node as usize])
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Whether the walk from the reference `first` reaches the slot `sought`.
+    pub fn reaches(table: &mut Table<'_>, links: &Links, first: Reference, sought: u32) -> bool {
+        let mut current = first;
+        let mut index = 0;
+        while index < SLOTS {
+            if !table.is_live(current) {
+                return false;
+            }
+            match next(links, current.slot) {
+                Some(reference) => {
+                    if reference.slot == sought {
+                        return true;
+                    }
+                    current = reference;
+                }
+                None => return false,
+            }
+            index += 1;
+        }
+        false
+    }
+}
+
+/// Entries of three components in one write set, as an entry of the IPC
+/// module composes them: `deliver` makes its check with `?` before the first
+/// write and then calls an entry of each component, which takes the component
+/// and the buffer by `&mut` and the table by `&`, one of them also in an arm
+/// of a `match`; `take` ends, in each turn of its loop, an item whose check
+/// fails in a write set of its own, which `write_back` commits with the copies
+/// of the three components, and returns at the first item that passes, whose
+/// write set stays open. In `mut-table-lent-shared` a buffer alone is written
+/// back.
+pub mod components_in_one_write_set {
+    /// The items of the table and of each component.
+    pub const ITEMS: usize = 4;
+
+    /// The error of a check, or of a commit at an armed point.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Gone,
+        Fault,
+    }
+
+    /// The values of the items, 0 for none, on storage that the caller gives.
+    pub struct Table<'a> {
+        pub values: &'a mut [u64],
+    }
+
+    /// The item that the write set in progress takes out of the table.
+    pub struct Buffer {
+        pub item: Option<usize>,
+    }
+
+    /// The record of an item in a component, which is not `Copy`.
+    pub struct Record {
+        count: u64,
+    }
+
+    /// A component: its records, and the changed copy of one of them.
+    pub struct Component {
+        records: [Record; ITEMS],
+        copy: Record,
+        changed: Option<usize>,
+    }
+
+    impl<'a> Table<'a> {
+        /// Whether the item has a value.
+        fn is_live(&self, item: usize) -> bool {
+            is_live(self.values, item)
+        }
+    }
+
+    /// The body of [`Table::is_live`].
+    fn is_live(values: &[u64], item: usize) -> bool {
+        item < values.len() && values[item] != 0
+    }
+
+    impl Buffer {
+        /// Stages the item when it is live, and none otherwise.
+        fn stage(&mut self, live: bool, item: usize) {
+            self.item = if live { Some(item) } else { None };
+        }
+
+        /// Clears the value of the staged item and empties the buffer, or
+        /// fails at an armed point.
+        fn commit(&mut self, table: &mut Table<'_>, armed: bool) -> Result<(), Error> {
+            if armed {
+                return Err(Error::Fault);
+            }
+            match self.item {
+                Some(item) => {
+                    if item < table.values.len() {
+                        table.values[item] = 0;
+                    }
+                }
+                None => {}
+            }
+            self.item = None;
+            Ok(())
+        }
+    }
+
+    impl Component {
+        /// The body of [`raise`].
+        fn raise(&mut self, item: usize, amount: u64) -> Result<(), Error> {
+            if item >= ITEMS {
+                return Err(Error::Gone);
+            }
+            self.copy.count = self.records[item].count.wrapping_add(amount);
+            self.changed = Some(item);
+            Ok(())
+        }
+
+        /// Writes the copy back into its record.
+        fn commit(&mut self) {
+            match self.changed {
+                Some(item) => {
+                    if item < ITEMS {
+                        self.records[item].count = self.copy.count;
+                    }
+                }
+                None => {}
+            }
+            self.changed = None;
+        }
+    }
+
+    /// The result of the check of an item.
+    fn check(live: bool) -> Result<(), Error> {
+        if live { Ok(()) } else { Err(Error::Gone) }
+    }
+
+    /// An entry of a component: the count of the item, live or not, raised in
+    /// the copy, and a live item staged.
+    fn raise(
+        component: &mut Component,
+        table: &Table<'_>,
+        buffer: &mut Buffer,
+        item: usize,
+        amount: u64,
+    ) -> Result<(), Error> {
+        let live = table.is_live(item);
+        buffer.stage(live, item);
+        component.raise(item, amount)
+    }
+
+    /// Writes the buffer and the copies of the three components back.
+    fn write_back(
+        calls: &mut Component,
+        loans: &mut Component,
+        queues: &mut Component,
+        table: &mut Table<'_>,
+        buffer: &mut Buffer,
+        armed: bool,
+    ) -> Result<(), Error> {
+        buffer.commit(table, armed)?;
+        calls.commit();
+        loans.commit();
+        queues.commit();
+        Ok(())
+    }
+
+    /// Changes the three components for the item, and the second one for
+    /// `other` before it when there is one; the new count of the first.
+    pub fn deliver(
+        calls: &mut Component,
+        loans: &mut Component,
+        queues: &mut Component,
+        table: &mut Table<'_>,
+        buffer: &mut Buffer,
+        item: usize,
+        other: Option<usize>,
+    ) -> Result<u64, Error> {
+        check(table.is_live(item))?;
+        raise(calls, table, buffer, item, 1)?;
+        match other {
+            Some(other) => raise(loans, table, buffer, other, 1)?,
+            None => {}
+        }
+        raise(loans, table, buffer, item, 2)?;
+        raise(queues, table, buffer, item, 1)?;
+        Ok(calls.copy.count)
+    }
+
+    /// Delivers the first of the items that is live, and ends each one before
+    /// it; none when none is live.
+    pub fn take(
+        calls: &mut Component,
+        loans: &mut Component,
+        queues: &mut Component,
+        table: &mut Table<'_>,
+        buffer: &mut Buffer,
+        items: &[usize; ITEMS],
+        armed: bool,
+    ) -> Result<Option<u64>, Error> {
+        let mut index = 0;
+        while index < ITEMS {
+            let item = items[index];
+            match check(table.is_live(item)) {
+                Ok(()) => {
+                    let count = deliver(calls, loans, queues, table, buffer, item, None)?;
+                    return Ok(Some(count));
+                }
+                Err(_) => {
+                    raise(queues, table, buffer, item, 1)?;
+                    write_back(calls, loans, queues, table, buffer, armed)?;
+                }
+            }
+            index += 1;
+        }
+        Ok(None)
+    }
+}
+
+/// The results of several calls given by value in one array, as the
+/// capability tables find the count of an object among the pools of the
+/// object table: a function without a branch takes the table by `&` and
+/// passes an array literal of calls, one for each pool, that return
+/// `Result<u64, _>`, by value to a function that walks it by an index loop.
+/// The loop returns the first element that is not the refusal of its pool,
+/// through a function that changes the error: a count, or another error of
+/// that pool. When every pool refuses the reference, the loop ends and the
+/// function returns an error of its own. In `staged_plan_results` such an
+/// array goes by `&`, its results carry no value, and the loop returns only
+/// an error.
+pub mod result_array_by_value {
+    /// The pools of the table.
+    pub const POOLS: usize = 3;
+
+    /// The slots of a pool.
+    pub const SLOTS: usize = 4;
+
+    /// The error of a resolution.
+    #[derive(Clone, Copy)]
+    pub enum ObjectError {
+        WrongPool,
+        Stale,
+        Beyond,
+    }
+
+    /// The error of a count, which carries one of the errors of a resolution.
+    #[derive(Clone, Copy)]
+    pub enum CountError {
+        WrongPool,
+        Stale,
+        Object(ObjectError),
+    }
+
+    /// A reference to an object: its pool, its slot and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub pool: usize,
+        pub slot: usize,
+        pub generation: u64,
+    }
+
+    /// A slot: its generation and its count.
+    #[derive(Clone, Copy)]
+    pub struct Slot {
+        pub generation: u64,
+        pub count: u64,
+    }
+
+    /// The slots of every pool in one slice, on storage that the caller gives.
+    pub struct Table<'a> {
+        pub slots: &'a mut [Slot],
+    }
+
+    /// The count of the object of the reference.
+    pub fn count(table: &Table<'_>, reference: Reference) -> Result<u64, CountError> {
+        found([
+            counted(table, reference, 0),
+            counted(table, reference, 1),
+            counted(table, reference, 2),
+        ])
+    }
+
+    /// The count of the reference in the pool, or the error of its resolution.
+    fn counted(table: &Table<'_>, reference: Reference, pool: usize) -> Result<u64, ObjectError> {
+        counted_in(table.slots, reference, pool)
+    }
+
+    /// The body of [`counted`] on the slots.
+    fn counted_in(slots: &[Slot], reference: Reference, pool: usize) -> Result<u64, ObjectError> {
+        if reference.pool != pool {
+            return Err(ObjectError::WrongPool);
+        }
+        if reference.slot >= SLOTS {
+            return Err(ObjectError::Beyond);
+        }
+        let index = pool * SLOTS + reference.slot;
+        if index >= slots.len() {
+            return Err(ObjectError::Beyond);
+        }
+        let slot = slots[index];
+        if slot.generation != reference.generation {
+            return Err(ObjectError::Stale);
+        }
+        Ok(slot.count)
+    }
+
+    /// The first of the results that is not the refusal of its pool, or
+    /// `WrongPool` when each of them is.
+    fn found(results: [Result<u64, ObjectError>; POOLS]) -> Result<u64, CountError> {
+        let mut index = 0;
+        while index < POOLS {
+            if !refuses_pool(results[index]) {
+                return answer(results[index]);
+            }
+            index += 1;
+        }
+        Err(CountError::WrongPool)
+    }
+
+    /// Whether the result is the refusal of the pool of the reference.
+    fn refuses_pool(result: Result<u64, ObjectError>) -> bool {
+        match result {
+            Ok(_) => false,
+            Err(error) => is_pool_error(error),
+        }
+    }
+
+    /// Whether the error is the refusal of a pool.
+    fn is_pool_error(error: ObjectError) -> bool {
+        match error {
+            ObjectError::WrongPool => true,
+            _ => false,
+        }
+    }
+
+    /// The result with its error as the entry returns it.
+    fn answer(result: Result<u64, ObjectError>) -> Result<u64, CountError> {
+        match result {
+            Ok(count) => Ok(count),
+            Err(error) => Err(of_object(error)),
+        }
+    }
+
+    /// The error of a resolution as the entry returns it.
+    fn of_object(error: ObjectError) -> CountError {
+        match error {
+            ObjectError::WrongPool => CountError::WrongPool,
+            ObjectError::Stale => CountError::Stale,
+            other => CountError::Object(other),
+        }
+    }
+}
+
+/// The plan of a step made by a loop over its places, as a step of a
+/// revocation of the capability tables plans its deletions, with the search
+/// of the items so far that the loop of a step of a teardown makes: the state
+/// of the loop of `step` is two structures, the plan with an array of its
+/// items and the place where the descent goes on, beside the index. While an
+/// entry is left below the target, a turn takes the next leaf and the entries
+/// above it from functions that loop, lends the array of the items so far to
+/// a function that looks them up in a loop, writes its item into the array
+/// and takes the new place from a function that reads the links; the value of
+/// that `if` is the pair of the structures, which a turn without an entry
+/// left carries on as they are. After the loop, the place decides which of
+/// two other fields of the plan, a reference and a flag, is written. The
+/// descent goes to the first child, then to the next sibling, then to the
+/// entry above: a target without a child gives the empty plan, one with a
+/// single entry below it a plan that ends early, and one with more entries
+/// below it than places a full plan that is not complete. In
+/// `link_walk_through_tables` the array that a loop writes is lent to no
+/// function, and in `chained_plan_steps` the places are written out in place
+/// of a loop.
+pub mod plan_loop_descent {
+    /// The places of a plan.
+    pub const PLACES: usize = 2;
+
+    /// The most entries above an entry.
+    pub const DEPTH: usize = 4;
+
+    /// The most copies of a buffer.
+    pub const COPIES: usize = 2;
+
+    /// A reference to an entry; the generation 0 is no reference.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// No reference.
+    const NONE: Reference = Reference {
+        slot: 0,
+        generation: 0,
+    };
+
+    /// An entry of a tree: its generation and its links, each a live
+    /// reference or none.
+    #[derive(Clone, Copy)]
+    pub struct Entry {
+        pub generation: u64,
+        pub parent: Reference,
+        pub first_child: Reference,
+        pub next: Reference,
+    }
+
+    /// The links of an entry.
+    #[derive(Clone, Copy)]
+    enum Link {
+        Parent,
+        FirstChild,
+        Next,
+    }
+
+    /// The changed copies of entries with their slots and their number.
+    pub struct Buffer {
+        pub slots: [u32; COPIES],
+        pub copies: [Entry; COPIES],
+        pub len: usize,
+    }
+
+    /// An item of a plan: an entry to remove, and the nearest entry above it
+    /// that the items before it leave.
+    #[derive(Clone, Copy)]
+    pub struct Removal {
+        pub entry: Reference,
+        pub ancestor: Reference,
+    }
+
+    /// A plan: its items in their order, then none; the target when nothing
+    /// is left below it, and whether that is so.
+    #[derive(Clone, Copy)]
+    pub struct Plan {
+        pub removals: [Removal; PLACES],
+        pub target: Reference,
+        pub complete: bool,
+    }
+
+    /// Where the descent goes on: an entry, or none, and whether the items
+    /// remove every child of it.
+    #[derive(Clone, Copy)]
+    struct Descent {
+        start: Reference,
+        childless: bool,
+    }
+
+    /// No removal.
+    const NO_REMOVAL: Removal = Removal {
+        entry: NONE,
+        ancestor: NONE,
+    };
+
+    /// A plan without an item.
+    const EMPTY: Plan = Plan {
+        removals: [NO_REMOVAL; PLACES],
+        target: NONE,
+        complete: true,
+    };
+
+    /// The plan of a step: the first entries below the target, children
+    /// before parents and siblings in the order of their chain.
+    pub fn step(entries: &[Entry], buffer: &Buffer, target: Reference) -> Plan {
+        let mut plan = EMPTY;
+        let mut descent = Descent {
+            start: linked(entries, buffer, target, Link::FirstChild),
+            childless: false,
+        };
+        let mut index = 0;
+        while index < PLACES {
+            if !is_none(descent.start) {
+                let entry = leaf(entries, buffer, descent);
+                let ancestor = left(&above(entries, buffer, entry), &plan.removals);
+                let removal = Removal { entry, ancestor };
+                plan.removals[index] = removal;
+                descent = after(entries, buffer, target, removal);
+            }
+            index += 1;
+        }
+        if is_none(descent.start) {
+            plan.target = target;
+        } else {
+            plan.complete = false;
+        }
+        plan
+    }
+
+    /// Whether the reference is none.
+    fn is_none(reference: Reference) -> bool {
+        reference.generation == 0
+    }
+
+    /// Whether two references name the same entry.
+    fn same(one: Reference, other: Reference) -> bool {
+        one.slot == other.slot && one.generation == other.generation
+    }
+
+    /// The index of the copy of the slot in the buffer, or none.
+    fn copied(buffer: &Buffer, slot: u32) -> Option<usize> {
+        let mut index = 0;
+        while index < buffer.len && index < COPIES {
+            if buffer.slots[index] == slot {
+                return Some(index);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// A link of the entry of the reference, from its copy when the buffer
+    /// holds one; none for a reference that is not live.
+    fn linked(entries: &[Entry], buffer: &Buffer, reference: Reference, link: Link) -> Reference {
+        match copied(buffer, reference.slot) {
+            Some(index) => link_of(&buffer.copies[index], reference, link),
+            None => {
+                if (reference.slot as usize) < entries.len() {
+                    link_of(&entries[reference.slot as usize], reference, link)
+                } else {
+                    NONE
+                }
+            }
+        }
+    }
+
+    /// The link of the entry when the reference is to it, and none otherwise.
+    fn link_of(entry: &Entry, reference: Reference, link: Link) -> Reference {
+        if is_none(reference) || entry.generation != reference.generation {
+            return NONE;
+        }
+        match link {
+            Link::Parent => entry.parent,
+            Link::FirstChild => entry.first_child,
+            Link::Next => entry.next,
+        }
+    }
+
+    /// The next leaf.
+    fn leaf(entries: &[Entry], buffer: &Buffer, descent: Descent) -> Reference {
+        if descent.childless {
+            descent.start
+        } else {
+            lowest(entries, buffer, descent.start)
+        }
+    }
+
+    /// The entry without a child to which the first children lead.
+    fn lowest(entries: &[Entry], buffer: &Buffer, start: Reference) -> Reference {
+        let mut reference = start;
+        let mut depth = 0;
+        while depth < DEPTH {
+            let child = linked(entries, buffer, reference, Link::FirstChild);
+            if is_none(child) {
+                return reference;
+            }
+            reference = child;
+            depth += 1;
+        }
+        reference
+    }
+
+    /// The entries above an entry, nearest first, then none.
+    fn above(entries: &[Entry], buffer: &Buffer, entry: Reference) -> [Reference; DEPTH] {
+        let mut found = [NONE; DEPTH];
+        let mut reference = entry;
+        let mut index = 0;
+        while index < DEPTH {
+            reference = linked(entries, buffer, reference, Link::Parent);
+            found[index] = reference;
+            index += 1;
+        }
+        found
+    }
+
+    /// The nearest of the entries that the items leave, or none.
+    fn left(above: &[Reference; DEPTH], removals: &[Removal; PLACES]) -> Reference {
+        let mut index = 0;
+        while index < DEPTH {
+            if !removes(removals, above[index]) {
+                return above[index];
+            }
+            index += 1;
+        }
+        NONE
+    }
+
+    /// Whether one of the items removes the entry of the reference.
+    fn removes(removals: &[Removal; PLACES], reference: Reference) -> bool {
+        let mut index = 0;
+        while index < PLACES {
+            if same(removals[index].entry, reference) {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// Where the descent goes on after an item: at the next sibling of its
+    /// entry, or, for the last one, at the entry above it, unless that is the
+    /// target.
+    fn after(entries: &[Entry], buffer: &Buffer, target: Reference, removal: Removal) -> Descent {
+        let next = linked(entries, buffer, removal.entry, Link::Next);
+        if !is_none(next) {
+            return Descent {
+                start: next,
+                childless: false,
+            };
+        }
+        let start = if same(removal.ancestor, target) {
+            NONE
+        } else {
+            removal.ancestor
+        };
+        Descent {
+            start,
+            childless: true,
+        }
+    }
+}
+
+/// One enumeration that two parts extract, each on its own, as the proof
+/// targets of the objects and the capabilities components both extract the
+/// enumerations of the objects component: the part of `objects`, the module
+/// that defines the enumeration, and the part of `capabilities`, whose
+/// function calls that of `objects` and matches on its error. The case builds
+/// a Lean module that imports the definitions of both. In
+/// `r6_same_enum_name` each part has an enumeration of its own under the same
+/// name.
+pub mod enum_in_two_parts {
+    pub mod objects {
+        /// The error of a resolution.
+        #[derive(Clone, Copy)]
+        pub enum Error {
+            WrongPool,
+            Stale,
+        }
+
+        /// The generation of a reference to the pool `pool`, when that is the
+        /// pool `own` and the slot is live at the generation.
+        pub fn resolve(own: u32, live: u64, pool: u32, generation: u64) -> Result<u64, Error> {
+            if pool != own {
+                return Err(Error::WrongPool);
+            }
+            if generation != live {
+                return Err(Error::Stale);
+            }
+            Ok(generation)
+        }
+    }
+
+    pub mod capabilities {
+        use super::objects::{Error, resolve};
+
+        /// Whether a reference to the pool `pool` is live, or the error of
+        /// its pool.
+        pub fn is_live(own: u32, live: u64, pool: u32, generation: u64) -> Result<bool, Error> {
+            match resolve(own, live, pool, generation) {
+                Ok(_) => Ok(true),
+                Err(error) => refused(error),
+            }
+        }
+
+        /// The answer to the error of a resolution.
+        fn refused(error: Error) -> Result<bool, Error> {
+            match error {
+                Error::Stale => Ok(false),
+                other => Err(other),
+            }
+        }
+    }
+}
+
+/// A thread put into a queue and taken out of it on the copies of a write set,
+/// as the waits component links the waiters of a notification and the waits
+/// with a deadline: one write set changes the copies of two or three records,
+/// the thread and its neighbours, and the ends of the queue where it has no
+/// neighbour. An enumeration chooses the queue, and so the links in a record
+/// that a `match` gives or replaces by a structure update; and a neighbour is
+/// an `Option` whose arms each write another item. In `sparse-copy-table` a
+/// write changes one item.
+pub mod queue_neighbours_in_copies {
+    /// The number of threads.
+    const THREADS: usize = 8;
+    /// The number of copies.
+    const COPIES: usize = 3;
+
+    /// The slots of the threads before and after a thread, or none.
+    #[derive(Clone, Copy)]
+    pub struct Links {
+        pub prev: Option<u32>,
+        pub next: Option<u32>,
+    }
+
+    /// The slots of the first and of the last thread of a queue, or none.
+    #[derive(Clone, Copy)]
+    pub struct Ends {
+        pub first: Option<u32>,
+        pub last: Option<u32>,
+    }
+
+    /// A queue.
+    #[derive(Clone, Copy)]
+    pub enum Queue {
+        Waiters,
+        Deadlines,
+    }
+
+    /// The record of a thread: its links in each queue.
+    #[derive(Clone, Copy)]
+    pub struct Record {
+        pub waiters: Links,
+        pub deadlines: Links,
+    }
+
+    /// The records by slot number.
+    pub struct State {
+        pub records: [Record; THREADS],
+    }
+
+    /// The copies of the records that a write set changes, found by slot
+    /// number in `index`, and those of the ends of the queues.
+    pub struct Copies {
+        pub index: [u8; THREADS],
+        pub records: [Record; COPIES],
+        pub len: usize,
+        pub waiters: Ends,
+        pub deadlines: Ends,
+    }
+
+    /// The links of a thread in no queue.
+    const UNLINKED: Links = Links {
+        prev: None,
+        next: None,
+    };
+
+    /// The record of a slot beyond the threads.
+    const FRESH: Record = Record {
+        waiters: UNLINKED,
+        deadlines: UNLINKED,
+    };
+
+    /// The record of `slot`: its copy, that of the state, or `FRESH`.
+    fn record_at(state: &State, copies: &Copies, slot: u32) -> Record {
+        let index = slot as usize;
+        if index >= THREADS {
+            return FRESH;
+        }
+        let position = copies.index[index];
+        if position == 0 {
+            state.records[index]
+        } else {
+            copies.records[(position - 1) as usize]
+        }
+    }
+
+    /// Writes the record of `slot` into its copy or into a new one; nothing
+    /// beyond the threads or once the copies are full.
+    fn set_record(copies: &mut Copies, slot: u32, record: Record) {
+        let index = slot as usize;
+        if index >= THREADS {
+            return;
+        }
+        let position = copies.index[index];
+        let len = copies.len;
+        if position != 0 {
+            copies.records[(position - 1) as usize] = record;
+        } else if len < COPIES {
+            copies.records[len] = record;
+            copies.index[index] = (len + 1) as u8;
+            copies.len = len + 1;
+        }
+    }
+
+    /// The links of the thread of `slot` in the queue.
+    fn links_in(state: &State, copies: &Copies, queue: Queue, slot: u32) -> Links {
+        let record = record_at(state, copies, slot);
+        match queue {
+            Queue::Waiters => record.waiters,
+            Queue::Deadlines => record.deadlines,
+        }
+    }
+
+    /// Writes the links of the thread of `slot` in the queue.
+    fn set_links(state: &State, copies: &mut Copies, queue: Queue, slot: u32, links: Links) {
+        let record = record_at(state, copies, slot);
+        let changed = match queue {
+            Queue::Waiters => Record {
+                waiters: links,
+                ..record
+            },
+            Queue::Deadlines => Record {
+                deadlines: links,
+                ..record
+            },
+        };
+        set_record(copies, slot, changed);
+    }
+
+    /// Writes the ends of the queue.
+    fn set_ends(copies: &mut Copies, queue: Queue, ends: Ends) {
+        match queue {
+            Queue::Waiters => copies.waiters = ends,
+            Queue::Deadlines => copies.deadlines = ends,
+        }
+    }
+
+    /// The ends of the queue as the copies hold them.
+    fn ends_of(copies: &Copies, queue: Queue) -> Ends {
+        match queue {
+            Queue::Waiters => copies.waiters,
+            Queue::Deadlines => copies.deadlines,
+        }
+    }
+
+    /// Writes `next` as the thread after `prev`, or as the first for none.
+    fn set_next(
+        state: &State,
+        copies: &mut Copies,
+        queue: Queue,
+        prev: Option<u32>,
+        next: Option<u32>,
+    ) {
+        match prev {
+            Some(slot) => {
+                let links = links_in(state, copies, queue, slot);
+                set_links(state, copies, queue, slot, Links { next, ..links });
+            }
+            None => {
+                let last = ends_of(copies, queue).last;
+                set_ends(copies, queue, Ends { first: next, last });
+            }
+        }
+    }
+
+    /// Writes `prev` as the thread before `next`, or as the last for none.
+    fn set_prev(
+        state: &State,
+        copies: &mut Copies,
+        queue: Queue,
+        next: Option<u32>,
+        prev: Option<u32>,
+    ) {
+        match next {
+            Some(slot) => {
+                let links = links_in(state, copies, queue, slot);
+                set_links(state, copies, queue, slot, Links { prev, ..links });
+            }
+            None => {
+                let first = ends_of(copies, queue).first;
+                set_ends(copies, queue, Ends { first, last: prev });
+            }
+        }
+    }
+
+    /// Puts the thread of `slot` at the tail of the queue.
+    pub fn append(state: &State, copies: &mut Copies, queue: Queue, slot: u32) {
+        let prev = ends_of(copies, queue).last;
+        set_next(state, copies, queue, prev, Some(slot));
+        set_prev(state, copies, queue, None, Some(slot));
+        set_links(state, copies, queue, slot, Links { prev, next: None });
+    }
+
+    /// Takes the thread of `slot` out of the queue, wherever it is.
+    pub fn unlink(state: &State, copies: &mut Copies, queue: Queue, slot: u32) {
+        let links = links_in(state, copies, queue, slot);
+        set_next(state, copies, queue, links.prev, links.next);
+        set_prev(state, copies, queue, links.next, links.prev);
+        set_links(state, copies, queue, slot, UNLINKED);
+    }
+}
+
+/// The wait set of a thread as an array of optional registrations by position,
+/// as the waits component adds, removes and compares its sources: a function
+/// takes the element of a checked position by value and passes the `Option` to
+/// one that matches on it, a loop compares the elements of the other positions
+/// with an object, and an entry then writes one element, a registration or
+/// none, into the array in the record of the thread. The free positions are
+/// written out, since a repeat expression of an `Option` brings
+/// `Option::clone`, which has no model, into the extraction.
+pub mod optional_registrations {
+    /// The number of threads.
+    const THREADS: usize = 4;
+    /// The positions of a wait set.
+    const POSITIONS: usize = 4;
+
+    /// The reference of an object.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// A registration: the object of its source and the slot of the entry
+    /// through which it was made.
+    #[derive(Clone, Copy)]
+    pub struct Registration {
+        pub object: Reference,
+        pub entry: u16,
+    }
+
+    /// The errors of the entries.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        InvalidPosition,
+        DuplicateSource,
+        PositionOccupied,
+        PositionEmpty,
+    }
+
+    /// The wait set of a thread, with the reference of the thread.
+    pub struct WaitSet {
+        thread: Reference,
+        positions: [Option<Registration>; POSITIONS],
+    }
+
+    /// The wait sets by thread slot.
+    pub struct Table {
+        sets: [WaitSet; THREADS],
+    }
+
+    /// Whether two references are the same.
+    fn same(a: Reference, b: Reference) -> bool {
+        a.slot == b.slot && a.generation == b.generation
+    }
+
+    /// The positions of `thread`, all free for another one than the set
+    /// describes.
+    fn positions_of(table: &Table, thread: Reference) -> [Option<Registration>; POSITIONS] {
+        let index = thread.slot as usize;
+        if index < THREADS && same(table.sets[index].thread, thread) {
+            table.sets[index].positions
+        } else {
+            [None, None, None, None]
+        }
+    }
+
+    /// Whether a position registers the object.
+    fn registers(position: Option<Registration>, object: Reference) -> bool {
+        match position {
+            Some(registration) => same(registration.object, object),
+            None => false,
+        }
+    }
+
+    /// Whether a position registers a source.
+    fn is_taken(position: Option<Registration>) -> bool {
+        match position {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// Whether another position than `taken` registers the object.
+    fn elsewhere(
+        positions: &[Option<Registration>; POSITIONS],
+        taken: usize,
+        object: Reference,
+    ) -> bool {
+        let mut position = 0;
+        while position < POSITIONS {
+            if position != taken && registers(positions[position], object) {
+                return true;
+            }
+            position += 1;
+        }
+        false
+    }
+
+    /// Writes one position of the set of `thread`, which takes its reference;
+    /// nothing beyond the threads.
+    fn set_position(
+        table: &mut Table,
+        thread: Reference,
+        position: usize,
+        registration: Option<Registration>,
+    ) {
+        let mut positions = positions_of(table, thread);
+        positions[position] = registration;
+        let index = thread.slot as usize;
+        if index < THREADS {
+            table.sets[index].thread = thread;
+            table.sets[index].positions = positions;
+        }
+    }
+
+    /// Registers a source that no other position holds at a free position.
+    pub fn add(
+        table: &mut Table,
+        thread: Reference,
+        position: u64,
+        registration: Registration,
+    ) -> Result<(), Error> {
+        if position >= POSITIONS as u64 {
+            return Err(Error::InvalidPosition);
+        }
+        let position = position as usize;
+        let positions = positions_of(table, thread);
+        if elsewhere(&positions, position, registration.object) {
+            return Err(Error::DuplicateSource);
+        }
+        if is_taken(positions[position]) {
+            return Err(Error::PositionOccupied);
+        }
+        set_position(table, thread, position, Some(registration));
+        Ok(())
+    }
+
+    /// Clears a position that holds a registration.
+    pub fn remove(table: &mut Table, thread: Reference, position: u64) -> Result<(), Error> {
+        if position >= POSITIONS as u64 {
+            return Err(Error::InvalidPosition);
+        }
+        let position = position as usize;
+        let positions = positions_of(table, thread);
+        if !is_taken(positions[position]) {
+            return Err(Error::PositionEmpty);
+        }
+        set_position(table, thread, position, None);
+        Ok(())
+    }
+}
+
+/// The links of a waiter in the waiter queue of a notification, which lie in
+/// its record or, for a wait on its wait set, in the registration of that
+/// notification, as the waits component reads and writes them: a `match` on
+/// the kind of the wait chooses between a field of the record and an element
+/// of an array of optional registrations, which a loop finds by its object and
+/// a structure update inside `Some` changes.
+pub mod links_by_wait_kind {
+    /// The positions of a wait set.
+    const POSITIONS: usize = 4;
+
+    /// The slots of the threads before and after a thread, or none.
+    #[derive(Clone, Copy)]
+    pub struct Links {
+        pub prev: Option<u32>,
+        pub next: Option<u32>,
+    }
+
+    /// The kind of a wait.
+    #[derive(Clone, Copy)]
+    pub enum Kind {
+        None,
+        Notification,
+        WaitSet,
+    }
+
+    /// A registration of the notification `object` with the links of its
+    /// waiter.
+    #[derive(Clone, Copy)]
+    pub struct Registration {
+        pub object: u32,
+        pub links: Links,
+    }
+
+    /// The record of a thread, with its links as a direct waiter, and its
+    /// registrations.
+    pub struct Thread {
+        pub kind: Kind,
+        pub queue: Links,
+        pub positions: [Option<Registration>; POSITIONS],
+    }
+
+    /// Whether a position registers the notification.
+    fn registers(position: Option<Registration>, object: u32) -> bool {
+        match position {
+            Some(registration) => registration.object == object,
+            None => false,
+        }
+    }
+
+    /// The position that registers the notification, or none.
+    fn position_of(thread: &Thread, object: u32) -> Option<usize> {
+        let mut position = 0;
+        while position < POSITIONS {
+            if registers(thread.positions[position], object) {
+                return Some(position);
+            }
+            position += 1;
+        }
+        None
+    }
+
+    /// The links of a registration, none for a free position.
+    fn links_at(position: Option<Registration>) -> Links {
+        match position {
+            Some(registration) => registration.links,
+            None => Links {
+                prev: None,
+                next: None,
+            },
+        }
+    }
+
+    /// The registration with the links, none for a free position.
+    fn with_links(position: Option<Registration>, links: Links) -> Option<Registration> {
+        match position {
+            Some(registration) => Some(Registration {
+                links,
+                ..registration
+            }),
+            None => None,
+        }
+    }
+
+    /// The links of the thread in the waiter queue of the notification.
+    pub fn waiter_links(thread: &Thread, object: u32) -> Links {
+        match thread.kind {
+            Kind::WaitSet => match position_of(thread, object) {
+                Some(position) => links_at(thread.positions[position]),
+                None => links_at(None),
+            },
+            _ => thread.queue,
+        }
+    }
+
+    /// Writes the links of the thread in the waiter queue of the notification;
+    /// nothing for a wait on a wait set that does not register it.
+    pub fn set_waiter_links(thread: &mut Thread, object: u32, links: Links) {
+        match thread.kind {
+            Kind::WaitSet => match position_of(thread, object) {
+                Some(position) => {
+                    let registration = with_links(thread.positions[position], links);
+                    thread.positions[position] = registration;
+                }
+                None => {}
+            },
+            _ => thread.queue = links,
+        }
+    }
+}
+
+/// Records of elements that are not `Copy`, with their copies, as the waits
+/// component holds the wait set of each thread: an array of records, each with
+/// an array of elements whose one field is optional. A read takes that field
+/// of an element by value through both arrays, from the copy that a sparse
+/// index finds or from the table; a write reads it from every element of the
+/// record, replaces one in an array of the fields and assigns each of them to
+/// its element of the copy; and a loop assigns them from the copies to the
+/// table, with an element of an element on both sides.
+pub mod fields_of_nested_elements {
+    /// The number of records.
+    const RECORDS: usize = 8;
+    /// The number of copies.
+    const COPIES: usize = 3;
+    /// The number of elements of a record.
+    const POSITIONS: usize = 4;
+
+    /// What an element holds.
+    #[derive(Clone, Copy)]
+    pub struct Item {
+        pub object: u64,
+        pub entry: u16,
+    }
+
+    /// An element, neither `Clone` nor `Copy`.
+    pub struct Element {
+        held: Option<Item>,
+    }
+
+    /// A record with the reference of its owner, neither `Clone` nor `Copy`.
+    pub struct Record {
+        slot: u32,
+        generation: u64,
+        elements: [Element; POSITIONS],
+    }
+
+    /// The records by the slot of their owner.
+    pub struct Table {
+        records: [Record; RECORDS],
+    }
+
+    /// The copies of the records that a write set changes, the first `len` of
+    /// `records`, found by slot in `index`, each 0 or one more than the index
+    /// of the copy.
+    pub struct Copies {
+        index: [u8; RECORDS],
+        records: [Record; COPIES],
+        len: usize,
+    }
+
+    /// What the element holds in the record when that is the one of the
+    /// generation, and none otherwise.
+    fn held_in(record: &Record, generation: u64, position: usize) -> Option<Item> {
+        if record.generation == generation {
+            record.elements[position].held
+        } else {
+            None
+        }
+    }
+
+    /// What the element of the record holds as the copies give it.
+    pub fn held_at(
+        table: &Table,
+        copies: &Copies,
+        slot: u32,
+        generation: u64,
+        position: usize,
+    ) -> Option<Item> {
+        let index = slot as usize;
+        if index >= RECORDS || position >= POSITIONS {
+            return None;
+        }
+        let copy = copies.index[index];
+        if copy == 0 {
+            held_in(&table.records[index], generation, position)
+        } else {
+            held_in(&copies.records[(copy - 1) as usize], generation, position)
+        }
+    }
+
+    /// Writes the record with the elements `held` into the copy at `copy`.
+    fn write_copy(
+        copies: &mut Copies,
+        copy: usize,
+        slot: u32,
+        generation: u64,
+        held: [Option<Item>; POSITIONS],
+    ) {
+        copies.records[copy].slot = slot;
+        copies.records[copy].generation = generation;
+        copies.records[copy].elements[0].held = held[0];
+        copies.records[copy].elements[1].held = held[1];
+        copies.records[copy].elements[2].held = held[2];
+        copies.records[copy].elements[3].held = held[3];
+    }
+
+    /// Writes one element of the record into its copy, or into a new one;
+    /// nothing beyond the records and once the copies are full.
+    pub fn set_held(
+        table: &Table,
+        copies: &mut Copies,
+        slot: u32,
+        generation: u64,
+        position: usize,
+        item: Option<Item>,
+    ) {
+        let index = slot as usize;
+        if index >= RECORDS || position >= POSITIONS {
+            return;
+        }
+        let mut held = [
+            held_at(table, copies, slot, generation, 0),
+            held_at(table, copies, slot, generation, 1),
+            held_at(table, copies, slot, generation, 2),
+            held_at(table, copies, slot, generation, 3),
+        ];
+        held[position] = item;
+        let copy = copies.index[index];
+        let len = copies.len;
+        if copy != 0 {
+            write_copy(copies, (copy - 1) as usize, slot, generation, held);
+        } else if len < COPIES {
+            write_copy(copies, len, slot, generation, held);
+            copies.index[index] = (len + 1) as u8;
+            copies.len = len + 1;
+        }
+    }
+
+    /// Writes each copy into the table, in their order.
+    pub fn write_back(copies: &Copies, table: &mut Table) {
+        let mut copy = 0;
+        while copy < copies.len && copy < COPIES {
+            let index = copies.records[copy].slot as usize;
+            if index < RECORDS {
+                table.records[index].slot = copies.records[copy].slot;
+                table.records[index].generation = copies.records[copy].generation;
+                table.records[index].elements[0].held = copies.records[copy].elements[0].held;
+                table.records[index].elements[1].held = copies.records[copy].elements[1].held;
+                table.records[index].elements[2].held = copies.records[copy].elements[2].held;
+                table.records[index].elements[3].held = copies.records[copy].elements[3].held;
+            }
+            copy += 1;
+        }
+    }
+}
+
+/// Item R8 of the provable subset: an enumeration with a variant `Bool`
+/// whose derived `eq` returns a `bool`. Charon and Aeneas translate it, and
+/// in the namespace of the enumeration, where the generated `eq` is, Lean
+/// takes `Bool` for the constructor of the variant and not for its own type.
+pub mod r8_variant_named_bool {
+    /// The key of an entry: a truth value or a number.
+    #[derive(PartialEq)]
+    pub enum Key {
+        Bool(bool),
+        Number(u64),
+    }
+
+    /// Whether two keys are the same.
+    pub fn same(one: &Key, other: &Key) -> bool {
+        one == other
+    }
+}
+
+/// Item R8 with a variant `Result` and a method: the type that Aeneas gives
+/// the method is `Result Bool`, in which Lean takes `Result` for the
+/// constructor of the variant.
+pub mod r8_variant_named_result {
+    /// What a wait ends with: the result of a call, or its timeout.
+    pub enum Event {
+        Result(u64),
+        Timeout,
+    }
+
+    impl Event {
+        /// Whether the wait timed out.
+        pub fn timed_out(&self) -> bool {
+            match self {
+                Event::Result(_) => false,
+                Event::Timeout => true,
+            }
+        }
+    }
+}
+
+/// Item R9 of the provable subset: an arm of a `match` that binds the
+/// payload of an `Option` to `at`, a keyword of Lean, and reads a field of
+/// an element, as the counts of the capabilities module first did. Charon
+/// and Aeneas translate it. Aeneas writes the name as `«at»` and indents the
+/// second statement of the arm, whose first one starts on the line of the
+/// pattern, too far, so Lean reads it as further arguments of the first.
+pub mod r9_lean_keyword_binding {
+    /// The places of the changes.
+    pub const PLACES: usize = 4;
+
+    /// The changed count of a slot.
+    #[derive(Clone, Copy)]
+    pub struct Change {
+        pub slot: u32,
+        pub count: u64,
+    }
+
+    /// The changes of a write set.
+    pub struct Changes {
+        pub items: [Change; PLACES],
+        pub len: usize,
+    }
+
+    /// The count at the place, or 0 without one.
+    pub fn current(changes: &Changes, place: Option<usize>) -> u64 {
+        match place {
+            Some(at) => changes.items[at].count,
+            None => 0,
+        }
+    }
+}
+
+/// The join of `option-slice-join` with the value built right after it, but
+/// with a call that reads the joined slice in the expression that builds the
+/// value. Aeneas rejects it.
+pub mod option_slice_call_in_value {
+    /// The value of an absent property.
+    const NO_VALUE: &[u8] = &[];
+
+    /// A property value with its number of bytes, or an absent one.
+    #[derive(Clone, Copy)]
+    pub struct Map<'a> {
+        pub bytes: &'a [u8],
+        pub present: bool,
+        pub size: usize,
+    }
+
+    /// The number of bytes.
+    fn count(bytes: &[u8]) -> usize {
+        bytes.len()
+    }
+
+    /// The map of `bytes`, none for an absent property.
+    pub fn new(bytes: Option<&[u8]>) -> Map<'_> {
+        let (bytes, present) = match bytes {
+            Some(value) => (value, true),
+            None => (NO_VALUE, false),
+        };
+        Map {
+            bytes,
+            present,
+            size: count(bytes),
+        }
+    }
+}
+
+/// The join of `option-slice-join` with `&[]` in place of the constant, and
+/// a check with `?` after it. Aeneas rejects it with another error.
+pub mod option_slice_literal_check {
+    /// Why a value is refused.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Error {
+        Bad,
+    }
+
+    /// A property value, or an absent one.
+    #[derive(Clone, Copy)]
+    pub struct Map<'a> {
+        pub bytes: &'a [u8],
+        pub present: bool,
+    }
+
+    /// A present value shorter than one cell, `Bad`.
+    fn check(bytes: &[u8], present: bool) -> Result<(), Error> {
+        if present && bytes.len() < 4 {
+            return Err(Error::Bad);
+        }
+        Ok(())
+    }
+
+    /// The map of `bytes`, none for an absent property, after the check.
+    pub fn new(bytes: Option<&[u8]>) -> Result<Map<'_>, Error> {
+        let (bytes, present): (&[u8], bool) = match bytes {
+            Some(value) => (value, true),
+            None => (&[], false),
+        };
+        check(bytes, present)?;
+        Ok(Map { bytes, present })
+    }
+}
+
+/// The join of `option-slice-literal-check` with the value built right after
+/// it, with no computation between.
+pub mod option_slice_literal {
+    /// A property value, or an absent one.
+    #[derive(Clone, Copy)]
+    pub struct Map<'a> {
+        pub bytes: &'a [u8],
+        pub present: bool,
+    }
+
+    /// The map of `bytes`, none for an absent property.
+    pub fn new(bytes: Option<&[u8]>) -> Map<'_> {
+        let (bytes, present): (&[u8], bool) = match bytes {
+            Some(value) => (value, true),
+            None => (&[], false),
+        };
+        Map { bytes, present }
+    }
+}
+
+/// Another alternative to `option-slice-join`: the join in a private function
+/// that returns it at once, and the check and the value in its caller.
+pub mod option_slice_helper {
+    /// The value of an absent property.
+    const NO_VALUE: &[u8] = &[];
+
+    /// Why a value is refused.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Error {
+        Bad,
+    }
+
+    /// A property value, or an absent one.
+    #[derive(Clone, Copy)]
+    pub struct Map<'a> {
+        pub bytes: &'a [u8],
+        pub present: bool,
+    }
+
+    /// A present value shorter than one cell, `Bad`.
+    fn check(bytes: &[u8], present: bool) -> Result<(), Error> {
+        if present && bytes.len() < 4 {
+            return Err(Error::Bad);
+        }
+        Ok(())
+    }
+
+    /// The bytes of the property and whether it is present.
+    fn pick(bytes: Option<&[u8]>) -> (&[u8], bool) {
+        match bytes {
+            Some(value) => (value, true),
+            None => (NO_VALUE, false),
+        }
+    }
+
+    /// The map of `bytes`, none for an absent property, after the check.
+    pub fn new(bytes: Option<&[u8]>) -> Result<Map<'_>, Error> {
+        let (bytes, present) = pick(bytes);
+        check(bytes, present)?;
+        Ok(Map { bytes, present })
+    }
+}
+
+/// A record made from a constant by a structure update, as the IPC module
+/// gives the fields of a reply record and of an endpoint whose slot describes
+/// another object: each read returns the record of the slot when it names the
+/// reference, and otherwise the constant with the reference in the place of
+/// its own, which no object has. The constants hold a nested constant, an
+/// enumeration without data, an array and an `Option` in each of three
+/// fields, one of them of a structure that holds another one, and a read
+/// beyond the table returns the constant as it is. In
+/// `source_in_record_update` the base of an update is a parameter, and the
+/// constant of `const_array_repeat` is not the base of one.
+pub mod record_from_constant {
+    /// The slots of a table.
+    pub const SLOTS: usize = 4;
+
+    /// The words of a message.
+    pub const WORDS: usize = 2;
+
+    /// A reference to an object: its pool, its slot and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub pool: u32,
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The state of the call of a thread.
+    #[derive(Clone, Copy)]
+    pub enum Call {
+        None,
+        Queued,
+        Delivered,
+    }
+
+    /// The transfer of a call: its source and its rights.
+    #[derive(Clone, Copy)]
+    pub struct Transfer {
+        pub source: Reference,
+        pub rights: u64,
+    }
+
+    /// The reply record of a thread.
+    #[derive(Clone, Copy)]
+    pub struct Reply {
+        pub thread: Reference,
+        pub generation: u64,
+        pub call: Call,
+        pub message: [u64; WORDS],
+        pub transfer: Option<Transfer>,
+        pub receive: Option<Reference>,
+        pub serving: Option<u32>,
+    }
+
+    /// The record of an endpoint.
+    #[derive(Clone, Copy)]
+    pub struct Endpoint {
+        pub endpoint: Reference,
+        pub bound: Reference,
+        pub first: Option<u32>,
+        pub last: Option<u32>,
+        pub receiver: Option<u32>,
+    }
+
+    /// The records of both tables by slot.
+    pub struct Tables {
+        pub endpoints: [Endpoint; SLOTS],
+        pub replies: [Reply; SLOTS],
+    }
+
+    /// The reference that no object has.
+    const NOWHERE: Reference = Reference {
+        pool: 0,
+        slot: 0,
+        generation: 0,
+    };
+
+    /// The record of an endpoint without a thread or a queue.
+    const CLEARED: Endpoint = Endpoint {
+        endpoint: NOWHERE,
+        bound: NOWHERE,
+        first: None,
+        last: None,
+        receiver: None,
+    };
+
+    /// The record of a thread without a call.
+    const FRESH: Reply = Reply {
+        thread: NOWHERE,
+        generation: 1,
+        call: Call::None,
+        message: [0; WORDS],
+        transfer: None,
+        receive: None,
+        serving: None,
+    };
+
+    /// Whether two references name the same object.
+    fn same(one: Reference, other: Reference) -> bool {
+        one.pool == other.pool && one.slot == other.slot && one.generation == other.generation
+    }
+
+    /// The reply record of the slot, or `FRESH` beyond the table.
+    fn reply_at(tables: &Tables, slot: u32) -> Reply {
+        let index = slot as usize;
+        if index >= SLOTS {
+            return FRESH;
+        }
+        tables.replies[index]
+    }
+
+    /// The reply record of the thread, a fresh one when that of its slot is of
+    /// another thread.
+    pub fn reply_of(tables: &Tables, thread: Reference) -> Reply {
+        let reply = reply_at(tables, thread.slot);
+        if same(reply.thread, thread) {
+            reply
+        } else {
+            Reply { thread, ..FRESH }
+        }
+    }
+
+    /// The endpoint record of the slot, or `CLEARED` beyond the table.
+    fn endpoint_at(tables: &Tables, slot: u32) -> Endpoint {
+        let index = slot as usize;
+        if index >= SLOTS {
+            return CLEARED;
+        }
+        tables.endpoints[index]
+    }
+
+    /// The record of the endpoint, a cleared one when that of its slot is of
+    /// another endpoint.
+    pub fn endpoint_of(tables: &Tables, endpoint: Reference) -> Endpoint {
+        let fields = endpoint_at(tables, endpoint.slot);
+        if same(fields.endpoint, endpoint) {
+            fields
+        } else {
+            Endpoint {
+                endpoint,
+                ..CLEARED
+            }
+        }
+    }
+}
+
+/// An element of a mutable slice lent by `&mut` as an argument, as the end of
+/// a write set of the IPC module writes the results of a completed wait into
+/// the saved context of its thread: a function matches on an `Option` of a
+/// `Copy` record, checks the index that the record gives against the length
+/// of the slice and passes `&mut contexts[slot]` to a method that takes the
+/// record by value, writes fields of the element and returns nothing; without
+/// a record and beyond the slice nothing changes. In `nested_enum_payload` a
+/// function writes a field of an element in place and lends no element.
+pub mod slice_element_by_mut {
+    /// The registers of a context.
+    pub const REGISTERS: usize = 3;
+
+    /// The values of a success.
+    pub const VALUES: usize = 2;
+
+    /// The saved context of a thread: its registers and the address at which
+    /// it goes on.
+    #[derive(Clone, Copy)]
+    pub struct Context {
+        pub registers: [u64; REGISTERS],
+        pub address: u64,
+    }
+
+    /// The limit of the addresses of a thread.
+    pub struct Bounds {
+        pub limit: u64,
+    }
+
+    /// The code of each outcome.
+    pub struct Codes {
+        pub success: u64,
+        pub timeout: u64,
+        pub revoked: u64,
+    }
+
+    /// The outcome of a wait.
+    #[derive(Clone, Copy)]
+    pub enum Outcome {
+        Success([u64; VALUES]),
+        Timeout,
+        Revoked(u32),
+    }
+
+    /// The results of a completed wait, with the slot of its thread.
+    #[derive(Clone, Copy)]
+    pub struct Completion {
+        pub slot: u32,
+        pub outcome: Outcome,
+    }
+
+    impl Completion {
+        /// Writes the code and the values, 0 without a success, into the
+        /// registers of a context whose address is within the bounds.
+        pub fn write(self, context: &mut Context, bounds: &Bounds, code: u64) {
+            let values = match self.outcome {
+                Outcome::Success(values) => values,
+                _ => [0; VALUES],
+            };
+            if context.address < bounds.limit {
+                context.registers[0] = code;
+                context.registers[1] = values[0];
+                context.registers[2] = values[1];
+            }
+        }
+    }
+
+    /// The code of the outcome.
+    fn code_of(codes: &Codes, outcome: Outcome) -> u64 {
+        match outcome {
+            Outcome::Success(_) => codes.success,
+            Outcome::Timeout => codes.timeout,
+            Outcome::Revoked(_) => codes.revoked,
+        }
+    }
+
+    /// Writes the results into the context of their thread; nothing for none
+    /// and beyond the contexts.
+    pub fn write_results(
+        completion: Option<Completion>,
+        contexts: &mut [Context],
+        bounds: &Bounds,
+        codes: &Codes,
+    ) {
+        match completion {
+            Some(results) => {
+                let slot = results.slot as usize;
+                if slot < contexts.len() {
+                    let code = code_of(codes, results.outcome);
+                    results.write(&mut contexts[slot], bounds, code);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// A `match` on a pair with a `Result` in it, as the IPC module decides what
+/// a reply and a call find: `answered` matches on a `Result` and an `Option`
+/// of an enumeration with data, one variant of which it takes through all
+/// three levels, and `lookups` on two `Result`s, with an arm for each of
+/// their four combinations. The enumeration, which is not `Copy`, is also
+/// returned beside a reference in an `Option` of a pair, by `first_of` from a
+/// `match` on two `Option`s and by `served` from one on an enumeration and an
+/// `Option`; `drain_step` takes that pair apart, returns early without one
+/// and wraps the enumeration in an `Option` again. In `nested_enum_payload` a
+/// `match` takes one value, and in `staged_plan_results` the `Result`s stand
+/// in an array and are looked at one by one.
+pub mod match_on_pairs {
+    /// A reference to an object: its slot and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The error of a lookup.
+    #[derive(Clone, Copy)]
+    pub enum LookupError {
+        Stale,
+        Denied,
+        Pending,
+    }
+
+    /// The error of a call, which carries one of the errors of a lookup.
+    #[derive(Clone, Copy)]
+    pub enum CallError {
+        Stale,
+        Lookup(LookupError),
+    }
+
+    /// The object that a lookup finds, with its rights.
+    #[derive(Clone, Copy)]
+    pub struct Found {
+        pub object: Reference,
+        pub rights: u64,
+    }
+
+    /// The bound thread of an endpoint, its receiver and the first caller of
+    /// its queue.
+    #[derive(Clone, Copy)]
+    pub struct Endpoint {
+        pub endpoint: Reference,
+        pub bound: Reference,
+        pub receiver: Option<Reference>,
+        pub first: Option<Reference>,
+    }
+
+    /// The state of a call.
+    #[derive(Clone, Copy)]
+    pub enum State {
+        None,
+        Queued,
+        Delivered,
+    }
+
+    /// A call: its caller, its state and the endpoint that it waits on.
+    #[derive(Clone, Copy)]
+    pub struct Call {
+        pub caller: Reference,
+        pub state: State,
+        pub source: Option<Reference>,
+    }
+
+    /// The live wait of a thread, neither `Clone` nor `Copy`.
+    pub enum Live {
+        Queued(Endpoint),
+        Delivered(Reference),
+        Receive(Endpoint),
+    }
+
+    /// What a step of a drain gives: a thread whose wait it ends with the
+    /// thread or the endpoint of that wait, or the bound thread when no wait
+    /// remains.
+    pub enum Step {
+        Ended(Reference, Reference),
+        Drained(Reference),
+        Nothing,
+    }
+
+    /// The live wait when the caller has resolved, the wait is a delivered
+    /// call and its generation `current` is `generation`; none otherwise.
+    pub fn answered(
+        resolved: Result<Found, LookupError>,
+        current: u64,
+        live: Option<Live>,
+        generation: u64,
+    ) -> Option<Live> {
+        match (resolved, live) {
+            (Ok(_), Some(Live::Delivered(server))) => {
+                if current == generation {
+                    Some(Live::Delivered(server))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The place of an error in the order of errors.
+    fn place(error: LookupError) -> u8 {
+        match error {
+            LookupError::Denied => 1,
+            LookupError::Pending => 2,
+            _ => 0,
+        }
+    }
+
+    /// The error of a lookup as a call returns it.
+    fn refused(error: LookupError) -> CallError {
+        match error {
+            LookupError::Stale => CallError::Stale,
+            other => CallError::Lookup(other),
+        }
+    }
+
+    /// Both lookups of a call. Of two errors the one of the earlier place
+    /// decides, and at the same place that of the endpoint.
+    pub fn lookups(
+        endpoint: Result<Found, LookupError>,
+        source: Result<Option<Found>, LookupError>,
+    ) -> Result<(Found, Option<Found>), CallError> {
+        match (endpoint, source) {
+            (Ok(found), Ok(source)) => Ok((found, source)),
+            (Err(error), Ok(_)) => Err(refused(error)),
+            (Ok(_), Err(error)) => Err(refused(error)),
+            (Err(first), Err(second)) => {
+                if place(second) < place(first) {
+                    Err(refused(second))
+                } else {
+                    Err(refused(first))
+                }
+            }
+        }
+    }
+
+    /// The first wait on the endpoint, with its thread: the receiver, else the
+    /// first queued call, else the call that the bound thread serves.
+    fn first_of(
+        endpoint: Endpoint,
+        bound: Result<Found, LookupError>,
+        call: Call,
+    ) -> Option<(Reference, Live)> {
+        match (endpoint.receiver, endpoint.first) {
+            (Some(receiver), _) => Some((receiver, Live::Receive(endpoint))),
+            (None, Some(caller)) => Some((caller, Live::Queued(endpoint))),
+            (None, None) => match bound {
+                Ok(_) => served(endpoint, call),
+                Err(_) => None,
+            },
+        }
+    }
+
+    /// The call with its caller when it is a delivered one to the endpoint.
+    fn served(endpoint: Endpoint, call: Call) -> Option<(Reference, Live)> {
+        match (call.state, call.source) {
+            (State::Delivered, Some(source)) => {
+                if same(source, endpoint.endpoint) {
+                    Some((call.caller, Live::Delivered(endpoint.bound)))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether two references name the same object.
+    fn same(one: Reference, other: Reference) -> bool {
+        one.slot == other.slot && one.generation == other.generation
+    }
+
+    /// The end of the wait of the thread; nothing for none.
+    fn settle(thread: Reference, live: Option<Live>) -> Step {
+        match live {
+            Some(Live::Queued(endpoint)) => Step::Ended(thread, endpoint.endpoint),
+            Some(Live::Delivered(server)) => Step::Ended(thread, server),
+            Some(Live::Receive(endpoint)) => Step::Ended(thread, endpoint.endpoint),
+            None => Step::Nothing,
+        }
+    }
+
+    /// One step of a drain: the end of the first wait on the endpoint, whose
+    /// bound thread resolved to `bound` and serves `call`.
+    pub fn drain_step(endpoint: Endpoint, bound: Result<Found, LookupError>, call: Call) -> Step {
+        let (thread, live) = match first_of(endpoint, bound, call) {
+            Some((thread, live)) => (thread, Some(live)),
+            None => return Step::Drained(endpoint.bound),
+        };
+        settle(thread, live)
+    }
+}
+
+/// A structure with a field that borrows another structure by `&mut`, not a
+/// slice of one, as the kernel root borrows the tables of the records that it
+/// keeps by slot: `Root::new` checks a value and stores the reference, and
+/// `start` and `advance` take the root by `&mut` and only lend the tables
+/// through the field, in one call, to the function that holds their body. It
+/// takes the tables by `&mut` and branches while it holds them; it lends them
+/// by `&` to a function that reads an element by value and by `&mut` to one
+/// that writes an element, and that of `advance` also writes a field of an
+/// element of an array in place. The elements of one table are optional
+/// references, and those of the other are not `Copy`. In
+/// `table-of-mut-slices` every borrowed field is a slice.
+pub mod borrowed_structure_in_field {
+    /// The slots of each table.
+    pub const SLOTS: usize = 4;
+
+    /// A reference to an object: its slot and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The error of a slot beyond the limit, of one that is in use and of one
+    /// that is not.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Beyond,
+        Busy,
+        Idle,
+    }
+
+    /// The place that the work of a slot has reached, while it is active.
+    #[derive(Clone, Copy)]
+    pub struct Cursor {
+        pub active: bool,
+        pub place: u64,
+    }
+
+    /// The record of a slot, which is not `Copy`.
+    pub struct Record {
+        cursor: Cursor,
+    }
+
+    /// The tables by slot: the owner of each slot and its record.
+    pub struct Rows {
+        owners: [Option<Reference>; SLOTS],
+        records: [Record; SLOTS],
+    }
+
+    /// The root: a value and the tables that it borrows.
+    pub struct Root<'a> {
+        limit: u32,
+        rows: &'a mut Rows,
+    }
+
+    impl<'a> Root<'a> {
+        /// The root of the tables, or none for a limit beyond them.
+        pub fn new(limit: u32, rows: &'a mut Rows) -> Option<Root<'a>> {
+            if limit as usize > SLOTS {
+                return None;
+            }
+            Some(Root { limit, rows })
+        }
+    }
+
+    /// The cursor of the slot, an idle one beyond the table.
+    fn cursor_at(rows: &Rows, slot: u32) -> Cursor {
+        let index = slot as usize;
+        if index < SLOTS {
+            rows.records[index].cursor
+        } else {
+            Cursor {
+                active: false,
+                place: 0,
+            }
+        }
+    }
+
+    /// Writes the owner of the slot; nothing beyond the table.
+    fn set_owner(rows: &mut Rows, slot: u32, owner: Reference) {
+        let index = slot as usize;
+        if index < SLOTS {
+            rows.owners[index] = Some(owner);
+        }
+    }
+
+    /// Writes the cursor of the slot; nothing beyond the table.
+    fn set_cursor(rows: &mut Rows, slot: u32, cursor: Cursor) {
+        let index = slot as usize;
+        if index < SLOTS {
+            rows.records[index].cursor = cursor;
+        }
+    }
+
+    /// Gives an idle slot below the limit an owner and a cursor.
+    pub fn start(root: &mut Root<'_>, slot: u32, owner: Reference) -> Result<(), Error> {
+        start_in(root.rows, root.limit, slot, owner)
+    }
+
+    /// The body of [`start`].
+    fn start_in(rows: &mut Rows, limit: u32, slot: u32, owner: Reference) -> Result<(), Error> {
+        if slot >= limit {
+            return Err(Error::Beyond);
+        }
+        let cursor = cursor_at(rows, slot);
+        if cursor.active {
+            return Err(Error::Busy);
+        }
+        set_owner(rows, slot, owner);
+        let first = Cursor {
+            active: true,
+            place: 0,
+        };
+        set_cursor(rows, slot, first);
+        Ok(())
+    }
+
+    /// Moves the cursor of an active slot on, or ends its work at the place
+    /// `last`; the owner while the work goes on.
+    pub fn advance(root: &mut Root<'_>, slot: u32, last: u64) -> Result<Option<Reference>, Error> {
+        advance_in(root.rows, slot, last)
+    }
+
+    /// The body of [`advance`].
+    fn advance_in(rows: &mut Rows, slot: u32, last: u64) -> Result<Option<Reference>, Error> {
+        let index = slot as usize;
+        if index >= SLOTS {
+            return Err(Error::Beyond);
+        }
+        let cursor = cursor_at(rows, slot);
+        if !cursor.active {
+            return Err(Error::Idle);
+        }
+        if cursor.place >= last {
+            rows.records[index].cursor.active = false;
+            return Ok(None);
+        }
+        rows.records[index].cursor.place = cursor.place + 1;
+        Ok(rows.owners[index])
+    }
+}
+
+/// A structure whose three fields borrow for one lifetime, as those of the
+/// kernel root do, a table on borrowed storage by value and two structures by
+/// `&mut`, beside a component by value. The entry `raise_thrice` takes the
+/// structure by `&mut` and only lends its parts apart, once and in one call;
+/// every other function takes the parts that it uses. `write` branches after
+/// each of seven calls, of which four lend the table by `&mut` and three by
+/// `&`, so it takes the table by `&mut`, as `check` does, which branches and
+/// only lends it by `&`. `stage` has no branch and takes the table by `&`: it
+/// makes its two calls, the second also after a first that failed, and gives
+/// both results to a function that takes no table and gives the first error.
+/// In `components-in-one-write-set` no structure holds the table and the
+/// components. When the kernel root was lent whole again and again, the
+/// definition that gave its borrows back grew threefold with each call.
+pub mod root_lent_in_parts {
+    /// The errors of the entry: an item beyond the table, a count at the
+    /// limit, and an empty buffer.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Beyond,
+        Limit,
+        Empty,
+    }
+
+    /// A value for each item, and the count of the write sets.
+    pub struct Table<'a> {
+        values: &'a mut [u64],
+        count: u64,
+    }
+
+    /// The item that a write set raises, or none, and its copy.
+    pub struct Buffer {
+        item: Option<usize>,
+        copy: u64,
+    }
+
+    /// The count of the table as the write set leaves it.
+    pub struct Counts {
+        changed: u64,
+    }
+
+    /// The copy that a write set has written last.
+    pub struct Row {
+        pub last: u64,
+    }
+
+    /// The root: a limit, the table, the component, and the two structures
+    /// that it borrows, of which the entry lends one.
+    pub struct Root<'a> {
+        limit: u64,
+        table: Table<'a>,
+        counts: Counts,
+        row: &'a mut Row,
+        pub other: &'a mut Row,
+    }
+
+    impl<'a> Table<'a> {
+        /// The value of the item, or `Beyond`.
+        fn value(&self, item: usize) -> Result<u64, Error> {
+            value_in(self.values, item)
+        }
+    }
+
+    /// The body of [`Table::value`].
+    fn value_in(values: &[u64], item: usize) -> Result<u64, Error> {
+        if item < values.len() {
+            Ok(values[item])
+        } else {
+            Err(Error::Beyond)
+        }
+    }
+
+    impl Buffer {
+        /// Writes the copy back and empties the buffer, or refuses an empty
+        /// one.
+        fn commit(&mut self, table: &mut Table<'_>) -> Result<(), Error> {
+            match self.item {
+                Some(item) => {
+                    if item < table.values.len() {
+                        table.values[item] = self.copy;
+                    }
+                    self.item = None;
+                    Ok(())
+                }
+                None => Err(Error::Empty),
+            }
+        }
+    }
+
+    impl Counts {
+        /// Raises the count by one, below the limit.
+        fn add(&mut self, count: u64, limit: u64) -> Result<(), Error> {
+            if count >= limit {
+                return Err(Error::Limit);
+            }
+            self.changed = count + 1;
+            Ok(())
+        }
+
+        /// Writes the changed count into the table.
+        fn write(&mut self, table: &mut Table<'_>) {
+            table.count = self.changed;
+        }
+    }
+
+    /// The check of the entry: the item is in the table.
+    fn check(table: &mut Table<'_>, item: usize) -> Result<(), Error> {
+        table.value(item)?;
+        Ok(())
+    }
+
+    /// A write set on the copies: the item raised by one, and the count.
+    fn stage(
+        table: &Table<'_>,
+        counts: &mut Counts,
+        buffer: &mut Buffer,
+        limit: u64,
+        item: usize,
+    ) -> Result<(), Error> {
+        let value = table.value(item);
+        let counted = counts.add(table.count, limit);
+        raise(buffer, item, value, counted)
+    }
+
+    /// Puts the raised value into the buffer, or gives the first error.
+    fn raise(
+        buffer: &mut Buffer,
+        item: usize,
+        value: Result<u64, Error>,
+        counted: Result<(), Error>,
+    ) -> Result<(), Error> {
+        let value = value?;
+        counted?;
+        buffer.item = Some(item);
+        buffer.copy = value.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Ends the write set: the buffer, then the count.
+    fn write_back(
+        table: &mut Table<'_>,
+        counts: &mut Counts,
+        buffer: &mut Buffer,
+    ) -> Result<(), Error> {
+        buffer.commit(table)?;
+        counts.write(table);
+        Ok(())
+    }
+
+    /// The body of [`raise_thrice`] on the parts of the root.
+    fn write(
+        table: &mut Table<'_>,
+        counts: &mut Counts,
+        row: &mut Row,
+        limit: u64,
+        buffer: &mut Buffer,
+        item: usize,
+    ) -> Result<u64, Error> {
+        check(table, item)?;
+        stage(table, counts, buffer, limit, item)?;
+        write_back(table, counts, buffer)?;
+        row.last = buffer.copy;
+        stage(table, counts, buffer, limit, item)?;
+        write_back(table, counts, buffer)?;
+        stage(table, counts, buffer, limit, item)?;
+        write_back(table, counts, buffer)?;
+        row.last = buffer.copy;
+        Ok(buffer.copy)
+    }
+
+    /// Raises the value of the item by one in each of three write sets and
+    /// gives it.
+    pub fn raise_thrice(
+        root: &mut Root<'_>,
+        buffer: &mut Buffer,
+        item: usize,
+    ) -> Result<u64, Error> {
+        write(
+            &mut root.table,
+            &mut root.counts,
+            root.row,
+            root.limit,
+            buffer,
+            item,
+        )
+    }
+}
+
+/// A plan that borrows from an element of a `&mut` slice, as the first step
+/// of the boot of the root copies tables into the segment of its process slot:
+/// `start` takes by value a structure that borrows the segments by `&'s mut`
+/// and the source by `&'s`, checks the slot against the length, takes the set
+/// out of the wrapper that the element is, and gives the plan of `copy_from`,
+/// which borrows for `'s`, in one variant of an enumeration, beside a
+/// reference that borrows nothing, in a pair in a `Result`. `resume` has the
+/// same argument and the same enumeration with its lifetime, but gives only
+/// the variants that borrow nothing: it passes the segments on by value to
+/// `store`, which writes the element and gives a plan without a borrow. In
+/// `plan-iterator-from-mut` the two sets are arguments, and the plan is the
+/// whole result.
+pub mod plan_from_slice_element {
+    /// The entries of a set.
+    pub const SLOTS: usize = 8;
+
+    /// Entries, the first `used` of them taken.
+    pub struct Set {
+        pub entries: [u64; SLOTS],
+        used: usize,
+    }
+
+    /// The storage of one slot, a set in a wrapper.
+    pub struct Segment {
+        set: Set,
+    }
+
+    /// A reference to an object: its slot and its generation.
+    #[derive(Clone, Copy)]
+    pub struct Reference {
+        pub slot: u32,
+        pub generation: u64,
+    }
+
+    /// The error of a slot beyond the segments, of a source without an entry
+    /// and of a set without a free one.
+    #[derive(Clone, Copy)]
+    pub enum Error {
+        Beyond,
+        Empty,
+        Full,
+    }
+
+    /// The plan of `copy_from`: the entries of the source, from `next`.
+    pub struct CopyPlan<'a> {
+        pub source: &'a Set,
+        pub next: usize,
+    }
+
+    /// The plan of `take`: the entry to write.
+    #[derive(Clone, Copy)]
+    pub struct WritePlan {
+        pub index: usize,
+        pub value: u64,
+    }
+
+    /// What a call gives: a plan that borrows, one that does not, or the end.
+    pub enum Step<'s> {
+        Fill(CopyPlan<'s>),
+        Store(WritePlan),
+        Complete,
+    }
+
+    /// What a call borrows: the segments of every slot and the source.
+    pub struct Segments<'s> {
+        segments: &'s mut [Segment],
+        source: &'s Set,
+    }
+
+    impl Set {
+        /// Takes as many entries as `source` has and gives the plan that
+        /// copies them, or refuses a source without one.
+        fn copy_from<'a>(&'a mut self, source: &'a Set) -> Result<CopyPlan<'a>, Error> {
+            if source.used == 0 || source.used > SLOTS {
+                return Err(Error::Empty);
+            }
+            self.used = source.used;
+            Ok(CopyPlan { source, next: 0 })
+        }
+
+        /// Takes one more entry and gives the plan that writes `value`.
+        fn take(&mut self, value: u64) -> Result<WritePlan, Error> {
+            if self.used >= SLOTS {
+                return Err(Error::Full);
+            }
+            let index = self.used;
+            self.used += 1;
+            Ok(WritePlan { index, value })
+        }
+    }
+
+    impl<'s> Segments<'s> {
+        /// The segments with their source.
+        pub fn new(segments: &'s mut [Segment], source: &'s Set) -> Segments<'s> {
+            Segments { segments, source }
+        }
+    }
+
+    /// The step that fills the segment of the slot from the source.
+    fn fill(segments: Segments<'_>, slot: u32) -> Result<Step<'_>, Error> {
+        let index = slot as usize;
+        if index >= segments.segments.len() {
+            return Err(Error::Beyond);
+        }
+        let set = &mut segments.segments[index].set;
+        match set.copy_from(segments.source) {
+            Ok(plan) => Ok(Step::Fill(plan)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The reference of the slot and the first step of its work.
+    pub fn start(
+        segments: Segments<'_>,
+        slot: u32,
+        generation: u64,
+    ) -> Result<(Reference, Step<'_>), Error> {
+        let reference = Reference { slot, generation };
+        match fill(segments, slot) {
+            Ok(step) => Ok((reference, step)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The step after the first: one entry with the value in the segment of
+    /// the slot, or the end without a value.
+    pub fn resume(
+        segments: Segments<'_>,
+        reference: Reference,
+        value: Option<u64>,
+    ) -> Result<Step<'_>, Error> {
+        let index = reference.slot as usize;
+        if index >= segments.segments.len() {
+            return Err(Error::Beyond);
+        }
+        let value = match value {
+            Some(value) => value,
+            None => return Ok(Step::Complete),
+        };
+        match store(segments, index, value) {
+            Ok(plan) => Ok(Step::Store(plan)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The plan of one entry with the value in the segment at the index.
+    fn store(segments: Segments<'_>, index: usize, value: u64) -> Result<WritePlan, Error> {
+        segments.segments[index].set.take(value)
+    }
+}

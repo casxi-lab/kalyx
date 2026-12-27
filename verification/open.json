@@ -6,7 +6,7 @@
       "item": "src/coefficient/prime",
       "kind": "code",
       "verified_state": "neither",
-      "carrier": "The proof gate does not yet support precondition checks for charging trait laws or library-model differential checking for `from_integer` (`num-bigint`).",
+      "carrier": "The implementations charge through `Context::check` and `Context::charge`, which the target `context-budget-core` proves. A target that cuts them needs premises of that target, and the proof gate does not yet compare the build that proves a statement with the build whose terms it compares, so kalyx admits no premise. `from_integer` also needs library-model differential checking for `num-bigint`, which the proof gate does not yet support.",
       "stage": "0.4",
       "contract": "docs/components/numbers/contract.md"
     },

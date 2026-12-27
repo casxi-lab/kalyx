@@ -333,11 +333,13 @@ A pull request with the label `spec` or `proof` gives the proof fields of
 `.github/pull_request_template.md` at the end of its description, which
 `cargo xtask formal guard` reads as
 [formal verification](docs/formal-verification.md#guard) states. When
-opening a pull request that carries `spec`, `proof` or `full-check`, open
-the pull request first and add the label afterwards: opening a pull request
-with a label triggers `opened` and `labeled` events in the same pull-request
-concurrency group of `.github/workflows/formal.yml`, and one run can cancel
-the other. The guard
+opening a pull request that is to carry `full-check`, open the pull request
+first and add the label afterwards: opening a pull request with a label
+triggers `opened` and `labeled` events in the same pull-request concurrency
+group of `.github/workflows/formal.yml`, and one run can cancel the other,
+also the one that would run the gate. The labels `spec` and `proof` may be
+given at once, since the job `formal guard` judges the labels that the pull
+request has when the job reads them. The guard
 requires `Review`, `Approval` and `Approved-Statement-Hash` on every pull
 request with the label `spec`. For a component at tier A2, whose
 specification is checked and whose code is not proved, `Approval` gives the id of the same

@@ -46,7 +46,7 @@ on:
         options: [full, weekly]
         required: true
       mutants:
-        description: "The source mutants that the run generates, or none: items separated by spaces, each <target> for every operator, <target>:<operator>+<operator> for those, or <target>:<operator>@<i>/<k> for the i-th of k intervals of one, at most four of a target"
+        description: "The source mutants that the run generates, or none: items separated by spaces, each <target> for every operator, <target>:<operator>+<operator> for those, or <target>:<operator>@<i>/<k> for the i-th of k intervals of one, at most twelve of a target"
         type: string
         required: false
         default: ""
@@ -212,7 +212,7 @@ jobs:
           # operator, <target>:<operator>+<operator>, those operators, or
           # <target>:<operator>@<i>/<k>, the i-th of k intervals of the
           # mutants of one operator, 1 <= i <= k <= 4; each of a formal
-          # target, which at most four items name.
+          # target, which at most twelve items name.
           mutants='[]'
           items=()
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
@@ -248,8 +248,8 @@ jobs:
               arguments+=(--part "$i/$k")
             fi
             n=$(jq -r --arg target "$target" '[.[] | select(.target == $target)] | length + 1' <<< "$mutants")
-            if [ "$n" -gt 4 ]; then
-              echo "more than 4 items name the target $target" >&2
+            if [ "$n" -gt 12 ]; then
+              echo "more than 12 items name the target $target" >&2
               exit 1
             fi
             mutants=$(jq -c --arg target "$target" --argjson n "$n" --arg args "${arguments[*]}" \
@@ -1325,10 +1325,12 @@ jobs:
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 30 }}
 
   # On every event of a pull request, `cargo xtask formal guard` on the
-  # runner, with the event of the run: it checks the pull request against
-  # the rules for changes of statements, proofs, sources and registries, and
-  # its failure fails the job; it fails as well on any other event than a
-  # pull request, which it does not judge, and on a re-run of an older run.
+  # runner, with the event of the run and the labels that the pull request
+  # has when the job reads them: it checks the pull request against the
+  # rules for changes of statements, proofs, sources, registries and tool
+  # pins, and its failure fails the job; it fails as well on any other event
+  # than a pull request, which it does not judge, and on a re-run of an older
+  # run.
   # Its main command runs under `deadline.sh`, which turns workflow commands
   # off while it prints, and the summary escapes carriage returns and
   # indents its output as code.
@@ -1340,6 +1342,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     steps:
       - name: Check that the event is a pull request
         timeout-minutes: 1
@@ -1375,11 +1378,34 @@ jobs:
           rustup toolchain install
           cargo build --locked --manifest-path xtask/Cargo.toml
 
+      # The labels as they are now, in place of those of the event: of the
+      # runs that opening a pull request with labels starts at once, the group
+      # may leave the one whose event has none. Everything else stays that of
+      # the event. The step fails when the request fails, when the head has
+      # moved, and when the labels lack the one that the event added or hold
+      # the one that it removed.
+      - name: Read the labels of the pull request
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p artifacts/formal
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > artifacts/formal/pull.json
+          jq --slurpfile now artifacts/formal/pull.json '
+            .label.name as $label
+            | ($now[0].labels | any(.name == $label)) as $has
+            | if $now[0].head.sha != .pull_request.head.sha then
+                error("the head of the pull request has moved")
+              elif (.action == "labeled" and ($has | not)) or (.action == "unlabeled" and $has) then
+                error("the labels of the pull request do not agree with the event")
+              else
+                .pull_request.labels = $now[0].labels
+              end' "$GITHUB_EVENT_PATH" > artifacts/formal/event.json
+
       - name: Check the pull request with formal guard
         timeout-minutes: 2
         run: |
-          mkdir -p artifacts/formal
-          cp "$GITHUB_EVENT_PATH" artifacts/formal/event.json
           exec bash .github/scripts/deadline.sh --stop-commands 1m 30s bash -o pipefail -c \
             'xtask/target/debug/xtask formal guard --event artifacts/formal/event.json 2>&1 | tee artifacts/formal/guard.txt'
 

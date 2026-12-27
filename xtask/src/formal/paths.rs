@@ -25,8 +25,9 @@ pub const CARGO_CONFIG: &str = ".cargo/config.toml";
 pub const EXTRACTION: usize = 4;
 
 /// The gate inputs, as repository-relative paths, the inputs of extraction
-/// of the root package first.
-pub fn gate_inputs(_layout: &Layout) -> [&'static str; 8] {
+/// of the root package first; the exit status of a script of `.github/scripts`
+/// is that of a step of the workflows.
+pub fn gate_inputs(_layout: &Layout) -> [&'static str; 9] {
     [
         "Cargo.toml",
         "Cargo.lock",
@@ -35,6 +36,7 @@ pub fn gate_inputs(_layout: &Layout) -> [&'static str; 8] {
         "verification",
         "xtask",
         crate::workflows::DIR,
+        ".github/scripts",
         "rust-toolchain.toml",
     ]
 }
@@ -395,7 +397,7 @@ mod tests {
 
     const COMMIT: &str = "HEAD";
 
-    fn inputs() -> [&'static str; 8] {
+    fn inputs() -> [&'static str; 9] {
         gate_inputs(&Layout::PRODUCTION)
     }
 
@@ -412,6 +414,7 @@ mod tests {
                 "verification",
                 "xtask",
                 ".github/workflows",
+                ".github/scripts",
                 "rust-toolchain.toml",
             ]
         );
@@ -471,9 +474,9 @@ mod tests {
     fn a_change_outside_the_gate_inputs_alone_is_unaffected() {
         let (paths, affecting) = decided("outside", |fixture| {
             fixture.write("docs/notes.md", "Updated notes.\n");
-            fixture.write(".github/scripts/deadline.sh", "#!/bin/sh\n");
+            fixture.write(".github/assets/logo.svg", "<svg/>\n");
         });
-        let expected = [("A", ".github/scripts/deadline.sh"), ("M", "docs/notes.md")];
+        let expected = [("A", ".github/assets/logo.svg"), ("M", "docs/notes.md")];
         assert_eq!(paths, changed(&expected));
         assert_eq!(affecting, Vec::<String>::new());
     }
@@ -525,6 +528,15 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_a_script_of_the_workflows_is_affected() {
+        let (paths, affecting) = decided("script", |fixture| {
+            fixture.write(".github/scripts/deadline.sh", "exit 0\n");
+        });
+        assert_eq!(paths, changed(&[("M", ".github/scripts/deadline.sh")]));
+        assert_eq!(affecting, [".github/scripts/deadline.sh"]);
+    }
+
+    #[test]
     fn a_file_moved_from_the_root_package_to_docs_is_affected() {
         // Without rename detection, the move is a deletion in `src/` and an
         // addition in `docs/`.
@@ -559,8 +571,15 @@ mod tests {
         let (paths, affecting) = decided("beside", |fixture| {
             fixture.write("srcx/a.rs", "\n");
             fixture.write("xtaskfoo/b", "\n");
+            fixture.write(".github/scriptsx/d", "\n");
+            fixture.write(".github/assets/e.svg", "\n");
         });
-        let expected = [("A", "srcx/a.rs"), ("A", "xtaskfoo/b")];
+        let expected = [
+            ("A", ".github/assets/e.svg"),
+            ("A", ".github/scriptsx/d"),
+            ("A", "srcx/a.rs"),
+            ("A", "xtaskfoo/b"),
+        ];
         assert_eq!(paths, changed(&expected));
         assert_eq!(affecting, Vec::<String>::new());
     }
@@ -763,6 +782,7 @@ mod tests {
             taken.keys().map(String::as_str).collect::<Vec<_>>(),
             [
                 ".cargo/config.toml",
+                ".github/scripts",
                 ".github/workflows",
                 "Cargo.lock",
                 "Cargo.toml",

@@ -21,6 +21,7 @@ pub mod merge;
 pub mod mutants;
 pub mod outcome;
 pub mod paths;
+pub mod premises;
 pub mod process;
 pub mod qualify;
 pub mod receipt;
@@ -166,7 +167,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "guard",
-        about: "With --event PATH, the JSON of a pull_request event, check the pull request against the rules for changes of statements, proofs, sources, registries and the module list",
+        about: "With --event PATH, the JSON of a pull_request event, check the pull request against the rules for changes of statements, proofs, sources, registries, the module list and tool pins",
         subcommands: &[],
     },
     Command {
@@ -176,7 +177,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "check",
-        about: "Check that every production function of the A3 proof-target modules in the coverage ratchet is in a target's proves or unclosed list or in verification/open.json, that this file is what the contracts give, that the target registry, verification/axioms.json and the waiver record verification/waivers.json keep their rules, with every key of a target in the inventory, that the registries hold nothing that the gate does not support, that every survivor of the lists of survivors has a class, that the shard plan and the budget of each shard keep their rules, and that the lanes of the base round keep theirs; --write first writes the file, and --calibration checks the calibration target",
+        about: "Check that every production function of the A3 proof-target modules in the coverage ratchet is in a target's proves or unclosed list or in verification/open.json, that this file is what the contracts give, that the target registry, verification/axioms.json and the waiver record verification/waivers.json keep their rules, with every key of a target in the inventory, that the registries hold nothing that the gate does not support, that no target has a premise, that every survivor of the lists of survivors has a class, that the shard plan and the budget of each shard keep their rules, that the lanes of the base round keep theirs, and that no hand-written module without a planned statement imports one with a planned statement, directly or through others; --write first writes the file, and --calibration checks the calibration target",
         subcommands: &[],
     },
     Command {

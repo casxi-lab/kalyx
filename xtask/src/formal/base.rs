@@ -4,9 +4,10 @@
 //! modules of the proof cases of the qualification, or all of it in a run
 //! without a part, built in a stage of its own from a generated root module,
 //! audited, replayed by `leanchecker --fresh` and counted in heartbeats.
-//! Its units are `base`, or `base/lane/<name>` in a lane, and one for each
-//! proved statement of `statements.json` of the part. In the qualification
-//! job and in a lane it leaves out what the waivers that hold leave out.
+//! Its units are `base`, or `base/lane/<name>` in a lane, one for each proved
+//! statement of `statements.json` of the part and, except in a lane, that of
+//! the premises. In the qualification job and in a lane it leaves out what the
+//! waivers that hold leave out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -27,7 +28,7 @@ use super::receipt::{Command, Role};
 use super::registry::{self, Target, declared_axioms};
 use super::run::{self, Gate, Phase, Request};
 use super::toolchain::sha256;
-use super::{inventory, merge, waiver};
+use super::{inventory, merge, premises, waiver};
 use crate::repo::{Entry, Tree};
 
 /// The name of the phase, and the first part of the name of its units.
@@ -173,7 +174,10 @@ pub fn phase<'a>(root: &Path, layout: &'a Layout, shard: Option<&str>) -> Phase<
     let part = |s: &Statement| part_of(held, &s.module, homes.get(&s.module));
     let mine = Vec::from_iter(all.filter(|s| holds(shard, part(s))).cloned());
     let proved = mine.iter().filter(|s| s.state == State::Proved);
-    let (shard, units) = (shard.map(str::to_string), [unit_of(shard)].into_iter());
+    let global = shard.and_then(merge::lane).is_none();
+    let units = [unit_of(shard)].into_iter();
+    let units = units.chain(global.then(|| premises::UNIT.to_string()));
+    let shard = shard.map(str::to_string);
     Phase {
         name: PHASE.to_string(),
         budget: Duration::from_secs(3_600),
@@ -274,25 +278,21 @@ pub fn planned_imports(
 }
 
 /// The target of `targets` whose generated modules each hand-written module
-/// file of `files` in `project` reaches alone, directly or through the
-/// hand-written modules that it imports, by module.
-fn owners(
+/// reaches alone, directly or through the hand-written modules that it
+/// imports, by module, from the `imports` of each.
+pub(super) fn owners(
     layout: &Layout,
-    project: &Path,
-    files: &[String],
+    imports: &BTreeMap<String, Vec<String>>,
     targets: &[Target],
-) -> Result<BTreeMap<String, String>, String> {
-    let module = |file: &String| file.trim_end_matches(".lean").replace('/', ".");
-    let (mut imports, mut reach) = (BTreeMap::new(), BTreeMap::new());
-    for file in files {
-        let header = header(&project.join(file))?;
-        reach.insert(module(file), generating(layout, &header, targets));
-        imports.insert(module(file), header);
-    }
+) -> BTreeMap<String, String> {
+    let own = |(module, header): (&String, &Vec<String>)| {
+        (module.clone(), generating(layout, header, targets))
+    };
+    let mut reach = BTreeMap::from_iter(imports.iter().map(own));
     // Each pass adds the targets of the imported modules, until none is added.
     loop {
         let before = reach.clone();
-        for (module, header) in &imports {
+        for (module, header) in imports {
             let of = (header.iter())
                 .filter_map(|i| before.get(i))
                 .flatten()
@@ -307,7 +307,7 @@ fn owners(
         let [target] = <[String; 1]>::try_from(Vec::from_iter(found)).ok()?;
         Some((module, target))
     };
-    Ok(reach.into_iter().filter_map(alone).collect())
+    reach.into_iter().filter_map(alone).collect()
 }
 
 /// Runs `request` as a command of the unit of the round whose files `read`
@@ -350,11 +350,7 @@ fn round(
         return Err(format!("{path} differs from the one read at the start"));
     }
     let (axioms, tcb) = (input(layout.axioms)?, input(layout.tcb)?);
-    let mut sources = Sources {
-        registry: lean::load_axioms(&axioms).map_err(|e| format!("{}: {e}", layout.axioms))?,
-        tcb: lean::load_tcb(&tcb).map_err(|error| format!("{}: {error}", layout.tcb))?,
-        ..Sources::default()
-    };
+    let mut sources = Sources::of(layout, &axioms, &tcb)?;
     let installation = gate.installation()?;
     // No command may write the library, with its packages, or Lean.
     let read_only = [installation.backend(), installation.lean_bin().join("..")];
@@ -404,13 +400,22 @@ fn round(
     if shard == Some(qualify::PHASE) {
         gate.waived = run::waive(gate, &registered)?.1;
     }
+    let module = |file: &String| file.trim_end_matches(".lean").replace('/', ".");
+    // The premises, compared in every hand-written module: no waiver covers
+    // their unit.
+    if global {
+        let texts = premises::texts(&export, &files)?;
+        let mut found = registry::premise_rules(&registered);
+        let compared = premises::problems(&layout, &texts, &registered, &statements.statements);
+        found.extend(compared);
+        gate.conclude(premises::UNIT, conclusion(&found));
+    }
     let mut left = gate.waived.clone();
     let waived = BTreeSet::from_iter(left.values().cloned());
     let formal = (registered.iter()).filter(|t| t.state == registry::State::Formal);
     let listed = formal.filter(|t| !waived.contains(&t.name));
     let listed = listed.flat_map(|t| t.proof_modules.clone());
     let (listed, mut imports) = (BTreeSet::from_iter(listed), Vec::new());
-    let module = |file: &String| file.trim_end_matches(".lean").replace('/', ".");
     for file in files.iter().filter(|file| !listed.contains(&module(file))) {
         let header = guard::header_imports(&lean::tokens(&read(&export.join(file))?));
         imports.push((module(file), header.1));
@@ -519,7 +524,11 @@ fn round(
     }
     // A module that reaches the generated modules of one planned target alone
     // may use what a proof module of the target could.
-    for (module, owner) in owners(&layout, &project, &gate.handwritten, &registered)? {
+    let mut imports = BTreeMap::new();
+    for file in &gate.handwritten {
+        imports.insert(module(file), header(&project.join(file))?);
+    }
+    for (module, owner) in owners(&layout, &imports, &registered) {
         if let Some(allowed) = (planned.get(&owner)).filter(|_| !targets.contains_key(&module)) {
             targets.insert(module, allowed.clone());
         }
@@ -1604,6 +1613,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_native_decision_item_admits_the_axiom_of_a_proof_in_its_file() {
+        let (module, theorem) = ("Kalyx.Proofs.Main", "Kalyx.Proofs.Main.m");
+        let axiom = format!("_private.{module}.0.{theorem}._native.native_decide.ax_1_1");
+        let depends = format!("{theorem} depends on {axiom}");
+        for (file, problems) in [("Main", vec![]), ("Counter", vec![depends])] {
+            let mut fixture = base("handwritten-native");
+            axioms(&fixture, theorem, &axiom);
+            let script = format!("echo 'kalyx-audit native {axiom} {module}'\n");
+            lake_script(&fixture, "audit", &script);
+            let item = json!({"kind": "native-decision", "reason": "Reviewed.",
+                "file": format!("verification/Kalyx/Proofs/{file}.lean"), "declaration": theorem});
+            let tcb = json!({"schema": 1, "items": [item]});
+            fixture.write(LAYOUT.tcb, &tcb.to_string());
+            let done = run(&mut fixture);
+            assert_eq!(record(&done).theorems[theorem].problems, problems, "{file}");
+        }
+    }
+
+    #[test]
     fn a_native_decision_axiom_of_generated_code_fails_the_audit() {
         let mut fixture = base("generated-native");
         let funs = fs::read_to_string(
@@ -2067,7 +2095,7 @@ pub(crate) mod tests {
         let receipt = done.written();
         assert_eq!(receipt.status, Status::ToolFailure);
         assert!(!receipt.complete);
-        let changed = [fs::canonicalize(fixture.root().join(library)).expect("the library")];
+        let changed = [library];
         // The run finds the change after its last phase too.
         assert_eq!(
             done.failures(),
@@ -2413,6 +2441,90 @@ pub(crate) mod tests {
             assert_eq!(unit, Some(Status::Verified));
         }
         assert_eq!(merged.units, whole.receipt.units);
+    }
+
+    #[test]
+    fn the_premises_are_compared_outside_the_lanes() {
+        // The premise of the target `q` restates the statement `S` of `t`
+        // over nothing generated, so its text is no copy of that of `t`.
+        let mut fixture = base("premises");
+        run::tests::root_package(&fixture, "kalyx-kernel", "");
+        let target = |name: &str, field: &str, theorem: &str| {
+            json!({"name": name, "module": name.to_uppercase(), "start_from": ["crate::f"],
+                field: ["src/lib.rs#f"], "proof_modules": ["Kalyx.Proofs.Counter"],
+                "obligations": [{"id": "s", "theorems": [theorem]}]})
+        };
+        let (provider, mut consumer) = (target("t", "proves", T), target("q", "unclosed", "Q.q"));
+        targets(&fixture, &json!([provider, consumer]));
+        let done = run(&mut fixture);
+        assert_eq!(
+            done.receipt.status,
+            Status::Verified,
+            "{:?}",
+            done.failures()
+        );
+        assert_eq!(status(&done, premises::UNIT), (Status::Verified, None));
+        // The entry breaks a rule of the registry too.
+        consumer["premises"] = json!([{"definition": S, "restates": T,
+            "function": "src/lib.rs#f", "copies": []}]);
+        consumer["unclosed"] = json!([]);
+        targets(&fixture, &json!([provider, consumer]));
+        let done = run(&mut fixture);
+        let reason = [
+            "the target does not list src/lib.rs#f in unclosed",
+            "its module Kalyx.Statements.Counter does not reach the generated modules of the target alone",
+            &format!("no module that reaches the generated modules of the target t alone declares {S}"),
+        ]
+        .map(|problem| format!("target q: premise {S}: {problem}"))
+        .join("; ");
+        assert_eq!(
+            status(&done, premises::UNIT),
+            (Status::Rejected, Some(reason.as_str()))
+        );
+        assert_eq!(status(&done, PHASE), (Status::Verified, None));
+        assert_eq!(done.receipt.status, Status::Rejected);
+        // So does the qualification job, and no lane has the unit.
+        let job = qualification(&fixture);
+        assert_eq!(
+            status(&job, premises::UNIT),
+            (Status::Rejected, Some(reason.as_str()))
+        );
+        assert!(
+            !self::job(&fixture)
+                .receipt
+                .units
+                .contains_key(premises::UNIT)
+        );
+    }
+
+    #[test]
+    fn a_merge_without_the_conclusion_of_the_premises_is_not_verified() {
+        let fixture = merge::tests::checkout("merge-premises", r#"[{"name": "a"}]"#);
+        let units = merge::tests::units_of("a");
+        let shard = merge::tests::receipt(&fixture, "target/a/1", &units);
+        let shard = merge::tests::write(&fixture, "t", &shard);
+        let mut job = merge::tests::qualification(&fixture);
+        let merged = |job: &receipt::Receipt| {
+            let job = merge::tests::write(&fixture, "q", job);
+            merge::tests::merge_in(&fixture, &[job, shard.clone()])
+        };
+        let whole = merged(&job);
+        assert_eq!((whole.status, whole.passes), (Status::Verified, true));
+        // A rejected text check rejects the gate.
+        job.units.get_mut(premises::UNIT).expect("the unit").status = Status::Rejected;
+        let rejected = merged(&job);
+        assert_eq!(
+            (rejected.status, rejected.passes),
+            (Status::Rejected, false)
+        );
+        // Without the check, the gate has no conclusion.
+        job.units.remove(premises::UNIT);
+        let without = merged(&job);
+        assert_eq!(without.problems, ["the unit premises has no conclusion"]);
+        assert_eq!(
+            (without.status, without.passes),
+            (Status::ToolFailure, false)
+        );
     }
 
     /// The unit of the base round of the lane `a`.
