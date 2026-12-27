@@ -888,10 +888,13 @@ fn the_default_limits_allow_a_few_layers_of_conditions() {
     }
 }
 
-// A request without a scoped call pays nothing for them: each of these needs the
-// work that it needed in release 0.2. Nothing cancels in the first one, which
-// comes close to the default `max_work` of 100,000 units. In the others, a factor
-// becomes 0 beside a function call or beside a power of a reciprocal.
+// Where no term that an operation meets holds a scoped call, nothing is paid for
+// them: each of these requests needs the work that it needed in release 0.2.
+// Nothing cancels in the first one, which comes close to the default `max_work`
+// of 100,000 units. In the others, a factor becomes 0 beside a function call or
+// beside a power of a reciprocal, a power has the exponent 0, or two terms of a
+// sum become equal. `f-diff` can write a `piecewise` of its own around a
+// derivative with a negative power, and needs more work then.
 #[test]
 fn a_request_without_a_scoped_call_needs_the_work_of_release_0_2() {
     let factors: Vec<String> = (1..=15).map(|i| format!("(x + {i})")).collect();
@@ -904,9 +907,17 @@ fn a_request_without_a_scoped_call_needs_the_work_of_release_0_2() {
         ("fexpr", "", "0/(x^(-2)*y^(-2))", 303),
         ("fexpr", "", "y + 0/(x^(-2)*z^(-2))", 448),
         ("fexpr", "", "0/log(y)^(-2)", 139),
+        ("fexpr", "", "(0/x + 1/x^(-2))^0", 188),
+        ("fexpr", "", "log(v)*(1/y + 0/z) - log(v)*(1/y)", 570),
+        ("fexpr", "", "u + log(v)*(1/y + 0/z) - log(v)*(1/y)", 618),
+        ("f-refine", "", "sin((sqrt(w^2) - w)/x)*log(y)", 577),
     ] {
         let c = &mut Context::new(Limits::new(), CancelFlag::new());
-        let outcome = execute(&Request::new(operation, variable, input), c);
+        let mut request = Request::new(operation, variable, input);
+        if operation == "f-refine" {
+            request = request.with_operand("scope", "w: positive");
+        }
+        let outcome = execute(&request, c);
         assert!(outcome.result().is_ok(), "{input}: {outcome:?}");
         assert_eq!(c.work_used(), work, "{operation} of {input}");
     }
