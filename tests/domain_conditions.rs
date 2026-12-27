@@ -1,7 +1,7 @@
 //! The conditions on the domain that a substitution and the results of
-//! `f-ask`, `f-series` and `series-coeff` have: "Substitution", "Domain
-//! conditions" and "Series" in `docs/components/functions/contract.md` state
-//! the rules.
+//! `f-ask`, `f-series` and `series-coeff` have: the sections FEX-R12, FEX-R13
+//! and `f-ask` of `docs/components/functions/contract.md` state the rules, and
+//! `docs/components/session/contract.md` states that of `series-coeff`.
 //!
 //! The rows of `tests/fixtures/domain_conditions.tsv` are single requests with
 //! their answers. The other tests measure nested requests: the work of each
@@ -120,7 +120,7 @@ fn answer_of(row: &Row) -> String {
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
     let rows = rows();
-    assert_eq!(rows.len(), 177);
+    assert_eq!(rows.len(), 181);
     for row in rows {
         assert_eq!(answer_of(&row), row.answer, "{}", row.case);
     }
@@ -186,7 +186,7 @@ fn the_answers_of_the_fixture_have_the_derived_values() {
             }
         }
     }
-    assert_eq!((checked, undecided), (74, 53));
+    assert_eq!((checked, undecided), (80, 53));
 }
 
 // The condition that a caller gives need not say where the term has a value. A
@@ -270,7 +270,7 @@ fn assert_growth(name: &str, layers: &[usize], request: impl Fn(usize) -> Reques
 
 /// The nested shapes of a substitution, with its binding and its assumptions.
 /// `pole` has no value at `x = 0`.
-fn substitutions(pole: &'static str) -> [(&'static str, Text, &'static str, &'static str); 8] {
+fn substitutions(pole: &'static str) -> [(&'static str, Text, &'static str, &'static str); 11] {
     let start = format!("piecewise(t != 0, {pole}, 5)");
     let some = move |i| format!("piecewise(t != {}, {pole}, {i})", i + 1);
     [
@@ -351,6 +351,36 @@ fn substitutions(pole: &'static str) -> [(&'static str, Text, &'static str, &'st
             "x = 0",
             "t: positive",
         ),
+        (
+            "in a comparison without a solution, in `derivative`",
+            Box::new(|layers| {
+                let shape = nest("x", layers, |q, i| {
+                    format!("piecewise(1/({q}) == 0, x*{}, 1/(y - {i}))", i + 2)
+                });
+                format!("derivative({shape}, x, 1)")
+            }),
+            "z = 1",
+            "",
+        ),
+        (
+            "in a comparison without a solution, below `defined`",
+            defined(nested("x", |q, i| {
+                format!("piecewise(1/log(1/({q})) != 0, x*{}, 1/(y - {i}))", i + 2)
+            })),
+            "z = 1",
+            "",
+        ),
+        (
+            "in a comparison that the assumptions decide, in `derivative`",
+            Box::new(|layers| {
+                let shape = nest("x", layers, |q, i| {
+                    format!("piecewise({q} > 0, x*{}, 1/(y - {i}))", i + 2)
+                });
+                format!("derivative({shape}, x, 1)")
+            }),
+            "y = 1/2",
+            "x: positive",
+        ),
     ]
 }
 
@@ -376,7 +406,7 @@ fn the_work_of_f_subs_on_nested_calls_grows_at_most_like_a_fourth_power() {
 }
 
 // The three shapes that bind `x = 0` stand below `defined`, where `subs` meets
-// `log(0)` and `1/0` in different ways. The other five do not use `pole`.
+// `log(0)` and `1/0` in different ways. The other shapes do not use `pole`.
 #[test]
 fn the_work_of_subs_on_nested_calls_grows_at_most_like_a_fourth_power() {
     assert_substitutions("subs", "log(x)", |_| true);

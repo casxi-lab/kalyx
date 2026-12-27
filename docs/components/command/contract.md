@@ -1452,8 +1452,10 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   `1/t != 0` is not written as `t != 0` there. At every other place the
   condition of the result says where the condition has no truth value, and the
   results stay: `f-subs` of `piecewise(1/t == 0, 1, 2)` with `z = 1` is `2` with
-  the condition `t != 0` in both releases. `subs` simplifies no condition in
-  either.
+  the condition `t != 0` in both releases. A condition with a `piecewise`, a
+  `substitute` or a `derivative` in an operand always keeps its text in these
+  places, also where the `scope` gives the operand a value everywhere. `subs`
+  simplifies no condition in either.
 - In `f-subs`, a fact of `scope` about a symbol decides no condition in the
   first operand of a `substitute` that binds this symbol, or of a `derivative`
   by it. `f-subs` of `substitute(piecewise(x > 0, 1, 2), x = y)` with
@@ -1521,7 +1523,12 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   the evidence and the scope of the answer stay, and an input that keeps no such
   power keeps its line byte for byte: `f-ask` of `log(x)` has the condition
   `x != 0` in both releases. In a fixed set of 13,131 requests of `f-ask`, the
-  condition of 528 changes.
+  condition of 528 changes. Where a cancelled call or `piecewise` leaves no
+  domain inside `defined`, the value can take another branch than the input, and
+  the condition then says nothing about a point where the input has a value: for
+  `piecewise(defined(0*log(x)), 1/x, 5)` the condition was
+  `or(defined(0), not(defined(0)))` in release 0.2, and now it is false at
+  $x = 0$, where the input is 5. No answer becomes wrong by this.
 - Where the answer of `f-series` is `unevaluated`, its condition says the same
   as that of `f-ask` about the negative powers that stay in the input, by the
   same rule. In `y` with `center=0` and `order=1`, `abs(y)/x` had the condition
@@ -1576,24 +1583,33 @@ Where the order cuts the nest off, or where it stands beside a factor that is 0,
 for the first three rows of the table, instead of 25 to 37.
 
 The other changes of `f-subs`, those inside `defined` and in the first operand
-of a `substitute` or of a `derivative`, cost work where conditions are nested
-there. The operation looks for the points where a condition has no truth value,
-and it builds the branches that release 0.2 left out by a fact about a bound
-symbol. The table gives the least number of layers as above, for layers around
-`x` in the first operand of `derivative(q, x, 1)`:
+of a `substitute` or of a `derivative`, change the work where conditions stand
+there. A condition that release 0.2 replaced by a truth value and that stays now
+costs what an undecided one costs there, and the branches that release 0.2 left
+out by a fact about a bound symbol are built. On the other hand, the domain of a
+nest is no longer computed for every condition in it. The table gives the least
+number of layers as above, for layers around `x` in the first operand of
+`derivative(q, x, 1)`:
 
 | Layer | Request | Release 0.2 | Release 0.3 |
 | --- | --- | --- | --- |
-| `piecewise(1/log(1/q) != 0, x*(i + 2), 1/(y - i))` | `binding=z = 1` | 3 | 2 |
-| `piecewise(1/q == 0, x*(i + 2), 1/(y - i))` | `binding=z = 1` | 17 | 3 |
+| `piecewise(1/log(1/q) != 0, x*(i + 2), 1/(y - i))` | `binding=z = 1` | 3 | 9 |
+| `piecewise(1/q != 0, x*(i + 2), 1/(y - i))` | `binding=z = 1` | 5 | 15 |
+| `piecewise(1/q == 0, x*(i + 2), 1/(y - i))` | `binding=z = 1` | 17 | 15 |
 | `piecewise(q > 0, x*(i + 2), 1/(y - i))` | `scope=x: positive`, `binding=y = 1/2` | 20 | 16 |
 
-Inside `defined`, the first two run out from the same numbers of layers on. Of
-the other nestings that were tried in these places, those without such
-conditions lost an answer at most one layer earlier, from 8 layers on instead of
-9 at the earliest, some that ran out from 17 layers on in release 0.2 have an
-answer now, and `subs`, which simplifies no condition, lost none. These numbers,
-too, are the earliest that were found and not a bound.
+In the first operand of `substitute(q, x = t)` the numbers are the same, and
+inside `defined` release 0.3 runs out from 11, 17, 17 and 20 layers on. More is
+lost where release 0.2 replaced a whole nest by one branch and the nest stays
+now: with the layers `substitute(q, x = t)` and
+`piecewise(exp(q) == 0, i, 0/(x - i))` in turn around `x` and `binding=z = 1`, a
+request runs out from 4 layers on, and 14 layers have an answer in release 0.2.
+One layer is enough below an `and` or an `or`: `f-subs` of
+`piecewise(and(0*substitute(piecewise(1/x == 0, 2, 1), x = t) == 0, t == 0), 1, 2)`
+with `z = 1` has an answer in release 0.2 and needs more than the default
+`max_nodes` now, and so does the same request with `1/x == y`, which no release
+decides, in place of `1/x == 0`. `subs`, which simplifies no condition, lost no
+answer. These numbers, too, are the earliest that were found and not a bound.
 
 **What stays as it was.** These hold in release 0.2 and in release 0.3:
 

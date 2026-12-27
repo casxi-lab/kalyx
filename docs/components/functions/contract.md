@@ -406,11 +406,7 @@ each layer adds 94 bytes.
 operands have a domain, such as `1/x > 0` with `x: positive`. Their work then
 grows by a larger factor with each layer. It also grows faster than any fixed
 power of the number of layers for calls with a domain that are nested without an
-`and` or an `or`, as in `log(1/(q - 1))` with the inner layer `q`. In `f-subs`,
-the same holds inside `defined` and in the first operand of a `substitute` or a
-`derivative` for conditions such as `1/q == 0` that are nested in one another,
-since the operation looks there for the points where a condition has no truth
-value ([FEX-R13](#fex-r13)).
+`and` or an `or`, as in `log(1/(q - 1))` with the inner layer `q`.
 [Deep nesting of scoped calls](../terms/contract.md#charges) names some depths
 at which the default limits are reached.
 
@@ -923,7 +919,13 @@ preserving `context.retained()` on every error or cancellation:
     `piecewise(defined(piecewise(1/(x - 1) != 0, 1, 2)), 3, 4)` with `y = 0`
     keeps `(-1 + x)^(-1) != 0` and does not write `-1 + x != 0`, which is false
     at $x = 1$. A fact that gives the operands a value everywhere, such as
-    `scope=t: positive` for `1/t > 0`, still decides the condition.
+    `scope=t: positive` for `1/t > 0`, still decides the condition. A condition
+    with a `piecewise`, a `substitute` or a `derivative` in an operand is not
+    replaced there, whatever the facts say, since the domain of nested ones can
+    be exponentially longer than they are: with `scope=x: positive, y: real` and
+    `z = 1`, `f-subs` of `piecewise(defined(piecewise(q == 0, 1, 2)), 3, 4)`
+    writes `defined(1)` where `q` is `0/x`, and keeps the condition where it is
+    `0*piecewise(y > 0, 1/x, 2/x)`.
   - The second rule holds in the whole term of a value that `FunctionValue::new`
     made, whose condition need not cover the term.
 - **Facts about bound symbols.** In the first operand of a `substitute`, the
@@ -1172,6 +1174,13 @@ that holds the name, without a span.
     does: the condition of `1/sqrt(2)` is `sqrt(2) != 0`.
   - What is added is not simplified under `scope`: with `scope=x: positive` the
     condition of `1/x` is `x != 0` as well.
+  - The value here is the one that is left after parts of the input cancelled.
+    Where a cancelled call or `piecewise` leaves no domain inside `defined`, as
+    the limits of [FEX-R13](#fex-r13) state, the value can take another branch
+    than the input, and the poles of that branch are in the condition. It is
+    then false at a point where the input has a value: that of
+    `piecewise(defined(0*log(x)), 1/x, 5)` holds `x != 0` where `defined(0)` is
+    true, that is everywhere, although the input is 5 at $x = 0$.
 
   [FEX-R08](#fex-r08) states how the length of the condition grows with nesting,
   exponentially where `and`s and `or`s with such domains are nested.

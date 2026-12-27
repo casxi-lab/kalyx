@@ -3114,8 +3114,9 @@ fn joined_with_the_pole(condition: &str, c: &mut Context) -> String {
 // With a name in the first operand of a `derivative` or a `substitute` an operand is
 // built from its text. Then the values replace the names that are left, as `subs` and
 // `f-subs` do outside a session, but for one thing: the condition of `f-subs` also
-// says where a negative power of a value that is bound has no value. So that
-// condition is the one of the session joined with `-1 + x != 0` for `y`.
+// says where a negative power of a value that is bound has no value, and a session
+// takes the values of its names as they are. So that condition is the one of the
+// session joined with `-1 + x != 0` for `y`.
 #[test]
 fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
     let mut session = with_names();
