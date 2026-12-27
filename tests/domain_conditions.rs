@@ -531,10 +531,13 @@ fn connectives() -> Vec<(&'static str, Text)> {
 // the other, 26 of these bindings run out of the default limits.
 #[test]
 fn the_work_of_f_subs_on_many_bound_poles_grows_at_most_like_a_square() {
-    let kinds: [(&str, fn(usize) -> String); 3] = [
-        ("1/t", |i| format!("1/t{i}")),
-        ("1/(t - i)", |i| format!("1/(t - {i})")),
-        ("a branch", |i| format!("piecewise(y > {i}, 1/t{i}, 1)")),
+    let kinds: [(&str, Text); 3] = [
+        ("1/t", Box::new(|i| format!("1/t{i}"))),
+        ("1/(t - i)", Box::new(|i| format!("1/(t - {i})"))),
+        (
+            "a branch",
+            Box::new(|i| format!("piecewise(y > {i}, 1/t{i}, 1)")),
+        ),
     ];
     for (name, value) in kinds {
         let request = |bindings: usize| {
