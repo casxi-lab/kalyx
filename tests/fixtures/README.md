@@ -771,7 +771,7 @@ REGRESSION_FIXTURE=target/stored_names_regression.tsv \
 The file has the messages of the errors for this comparison only. The test that
 always runs leaves them out, so a new wording of a message needs no new fixture.
 
-The 181 rows of `domain_conditions.tsv` come from no other implementation
+The 186 rows of `domain_conditions.tsv` come from no other implementation
 either. The requests are examples that were written after the rules of the
 [contract of function values](../../docs/components/functions/contract.md) and
 of the [session contract](../../docs/components/session/contract.md). The column
@@ -779,8 +779,8 @@ of the [session contract](../../docs/components/session/contract.md). The column
 kalyx wrote the column `answer`. When it was written, a separate program that
 shares no code with kalyx evaluated the condition and the text of each answer at
 each point of `values`, with exact numbers or, where a logarithm or an
-exponential is a value, with 50 digits, and found the derived value. For the 53
+exponential is a value, with 50 digits, and found the derived value. For the 59
 points that `approx` does not decide this is the only check of the value: it
 evaluates no `substitute` and no `derivative`, and it cannot tell that
 `log(4) - 2*log(2)` is 0. The answers of the rows without points are compared as
-text only. The SHA-256 of the file is `bd01ef3363480757ed044a7ea624e39dbb116cf4ba78708c077a3a35881e82d3`.
+text only. The SHA-256 of the file is `cfabd2a0b31a7e569dec0047a2587c4b082a00330a1cd2cc9aaa2ac4e852609c`.

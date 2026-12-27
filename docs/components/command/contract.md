@@ -1466,7 +1466,11 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   value. The request has an answer all the same: `f-subs` of
   `derivative(piecewise(x > 0, x, 1/t), x, 1)` with `scope=x: positive` and
   `binding=t = 0` was `derivative(x, x, 1)` and is
-  `derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)`.
+  `derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)`. This holds also
+  where release 0.2 failed because it had rewritten the condition: `f-subs` of
+  `derivative(piecewise(0/u == 0, x, 1/t), x, 1)` with `binding=t = 0` was
+  `OutsideDomain` and is
+  `derivative(piecewise(0*u^(-1) == 0, x, acos(exp(1))^(-1)), x, 1)`.
 - Where `f-series` has coefficients, its condition holds the poles of the
   parameters that no coefficient shows. For every negative power in the
   expression that it expands whose base does not hold the variable, the

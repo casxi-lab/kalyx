@@ -943,7 +943,10 @@ preserving `context.retained()` on every error or cancellation:
   would otherwise not be selected can then be without a value and does not fail
   the request: `derivative(piecewise(x > 0, x, 1/t), x, 1)` with
   `scope=x: positive` and `t = 0` has an answer, in which that branch is written
-  as the next rule states.
+  as the next rule states. So has `derivative(piecewise(0/u == 0, x, 1/t), x, 1)`
+  with `t = 0`, whose condition is true wherever it has a truth value. Release
+  0.2 wrote this condition as `u != 0`, which can be false, and failed with
+  `Fault(OutsideDomain)`.
 - **Parts of a `defined` that have no value.** Inside `defined`, a negative
   power of 0 and a call outside its domain fail neither `substitute_term` nor
   `FunctionValue::substitute`. They make the innermost `defined` around them

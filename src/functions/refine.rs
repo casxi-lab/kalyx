@@ -283,9 +283,8 @@ pub(super) fn simplify_condition_exactly(
     Ok(simplify_condition_tree_only(cond, scope, OnDecided::Keep, context)?.term)
 }
 
-/// The truth value of `cond` under `scope`, if this decides it: `false` also where
-/// `cond` has no truth value at some point, and `true` only where it has one at
-/// every point that `scope` allows.
+/// The one truth value that `cond` can have at the points that `scope` allows, if
+/// this decides it. It says nothing on the points where `cond` has none.
 pub(super) fn condition_truth(
     cond: &Term,
     scope: &Assumptions,
@@ -293,10 +292,6 @@ pub(super) fn condition_truth(
 ) -> Result<Option<bool>> {
     context.charge(REFINE_CHARGE)?;
     let written = simplify_condition_tree_only(cond, scope, OnDecided::Forget, context)?.term;
-    if domain::is_truth(&written) != Some(true) {
-        return Ok(domain::is_truth(&written));
-    }
-    let written = simplify_condition_exactly(cond, scope, context)?;
     Ok(domain::is_truth(&written))
 }
 
