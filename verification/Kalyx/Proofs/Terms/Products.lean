@@ -634,6 +634,11 @@ public theorem mkPower_imaginaryUnit (o : Orders) (me : ℕ) {k : ℤ}
     uncovered, sortedTerms, sortFactors, Term.polesList, Term.poles, sortBy, insertBy, mergeAdjacent, Term.imaginaryUnit]
   norm_num
 
+/-- The merges of a power of a one end at its keeper with the exponent 0. -/
+public theorem mergePowers_one {me : ℕ} {w : Term} {k : ℤ} (hw : Term.isKeeper w = true) :
+    mergePowers me (.power w 0) k = .value (w, 0) := by
+  rcases isKeeper_iff.1 hw with ⟨b, -, rfl⟩ | ⟨g, as, -, rfl⟩ <;>
+    simp [mergePowers, mergeCondition, checkExponent, Term.reciprocal]
 /-- Every power of a one is the one itself. -/
 public theorem mkPower_one {o : Orders} (ho : o.Total) {me : ℕ} {R : RegistryRules} {w : Term}
     {k : ℤ} (hw : Term.Canonical o me R (.power w 0)) (hk : k.natAbs ≤ exponentBound me) :
@@ -643,13 +648,10 @@ public theorem mkPower_one {o : Orders} (ho : o.Total) {me : ℕ} {R : RegistryR
     simp only [Term.nodeOk, canonicalPower, Bool.and_eq_true] at this
     simpa using this.2
   obtain ⟨e1, e2⟩ := powerZero_keeper (termCmp_total o ho) hkw
-  have hm : mergePowers me (.power w 0) k = .value (w, 0) := by
-    rcases isKeeper_iff.1 hkw with ⟨b, -, rfl⟩ | ⟨g, as, -, rfl⟩ <;>
-      simp [mergePowers, mergeCondition, checkExponent, Term.reciprocal]
   unfold mkPower checkExponent; rw [ite_eq_right (by omega)]
   by_cases h1 : k = 1; · simp [h1, Term.isCondition]
   by_cases h0 : k = 0; · simp [h0, e2, Term.isCondition]
-  simp [h1, h0, distributedPower, mergedPower, hm, e1, Term.isCondition]
+  simp [h1, h0, distributedPower, mergedPower, mergePowers_one hkw, e1, Term.isCondition]
 
 /-! ## Merging without roots -/
 

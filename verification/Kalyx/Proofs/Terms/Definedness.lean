@@ -8,14 +8,16 @@ public import Kalyx.Proofs.Terms.OpenPoles
 
 A list, a power and a call other than `piecewise` and `substitute` have a
 value only where their parts do. So a term has no value where one of its open
-poles has none (`denote_none_of_pole`). The converse holds for a value whose
-conditions stand only where a condition or a `piecewise` takes them
-(`Valued`), as in a canonical value, at an assignment where the `piecewise`
-without a negative power that it reads are defined (`PlainDefinedAt`;
-`exists_pole_none`): there, the open poles alone say where the term is
-undefined. That hypothesis holds wherever the term has a value and for every
-term without a `piecewise`, and it passes to the open poles. At the end,
-`SpecialFormsRead`: how `piecewise` and `substitute` read their arguments.
+poles has none (`denote_none_of_pole`). The converse (`exists_pole_none`) holds
+for a value whose conditions stand only where a condition or a `piecewise`
+takes them (`Valued`), as in a canonical value, at an assignment where the
+`piecewise` without a negative power that it reads are defined
+(`PlainDefinedAt`), when its constants are valid and no valid constant has the
+value 0: there, the open poles alone say where the term is undefined.
+`PlainDefinedAt` holds wherever the term has a value and for every term without
+a `piecewise`. Together with `Valued` it passes to the open poles; alone it
+does not, since it asks nothing of a condition. At the end, `SpecialFormsRead`:
+how `piecewise` and `substitute` read their arguments.
 -/
 
 namespace Kalyx.Proofs.Terms
@@ -189,8 +191,9 @@ public theorem valued_call {h : Head} {args : List Term} (hp : h ≠ Head.piecew
   exact ⟨fun ⟨_, h1, h2⟩ a ha => ⟨h1 hp a ha, fun s hs => h2 s ⟨a, ha, hs⟩⟩,
     fun h => ⟨rfl, fun _ a ha => (h a ha).1, fun s ⟨a, ha, hs⟩ => (h a ha).2 s hs⟩⟩
 
-/-- A value without a value at an assignment where the `piecewise` without a negative power that
-it reads are defined has an open pole without a value there. -/
+/-- A term that is no condition and has no value at an assignment where the `piecewise` without a
+negative power that it reads are defined has an open pole without a value there. Its conditions
+stand in their places, its constants are valid, and no valid constant has the value 0. -/
 public theorem exists_pole_none (hI : I.ConstantsNonzero) {t : Term} (hv : Valued t)
     (hc : t.ConstantsValid) (hp : PlainDefinedAt I ρ t) (hn : Term.denote I ρ t = none) :
     ∃ w ∈ Term.poles t, Term.denote I ρ w = none := by

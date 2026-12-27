@@ -140,13 +140,9 @@ private theorem mergedPower_parts {f a : Term} {q : ℤ} {X : ProductParts} (hq 
     have hcb : canonicalPower b j = true := hc
     by_cases hj : j = 0
     · subst hj; simp only [itemParts, ite_true] at hX; cases hX
-      refine .inr ⟨rfl, rfl, ?_⟩
-      cases b with
-      | power c i =>
-        simp [canonicalPower] at hcb
-        simp [mergedPower, mergePowers, mergeCondition, checkExponent, hcb] at h
-        exact ⟨_, h.symm⟩
-      | _ => simp [canonicalPower] at hcb
+      simp only [canonicalPower, Bool.and_eq_true] at hcb
+      simp [mergedPower, mergePowers_one (by simpa using hcb.2 : Term.isKeeper b = true)] at h
+      exact .inr ⟨rfl, rfl, _, h.symm⟩
     · left
       simp only [itemParts, hj, ite_false, checkExponent] at hX; split at hX; · cases hX
       rename_i hb; cases hX
@@ -154,7 +150,8 @@ private theorem mergedPower_parts {f a : Term} {q : ℤ} {X : ProductParts} (hq 
       have hb' : mergePowers me b (j * q) = .value (b, j * q) := by
         cases b with
         | power c i =>
-          have hi := (by simpa [canonicalPower] using hcb : _ ∧ mergeCondition i j = false ∧ _).2.1
+          simp only [canonicalPower, Bool.and_eq_true] at hcb
+          have hi : mergeCondition i j = false := by simpa using hcb.1.2
           have : mergeCondition i (j * q) = false := by
             obtain ⟨h1, h2⟩ := mergeCondition_false.1 hi; exact mergeCondition_false.2 ⟨h1, by nlinarith⟩
           simp [mergePowers, this]
