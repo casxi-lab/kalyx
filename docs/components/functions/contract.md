@@ -382,17 +382,23 @@ the combined condition under $S$, and validates the final
 `false` condition with `FaultKind::OutsideDomain` and checking combined
 `LimitScope::Value` storage).
 
-A value that `FunctionValue::new` made and that holds a scoped call first moves the
-witnesses of its term and of the operands in its condition into the condition. The
-scope $S$ can select a branch of a call that a witness holds, and the domain of
-that branch would be lost with the witness: `0*piecewise(x == 0, log(y), 1/y)`
-with the condition `true` refines under `{x: zero}` to 0 with the condition
-`y != 0`. Two kinds of witnesses are not moved first: one whose call has a
-condition that needs no scope, in an operand of the condition of the value, such
-as `is_real(0*piecewise(2 > 1, log(x), 1/x))`, and one inside an `and` or `or` in
-the condition of a `piecewise` of the term. The domain of the branch that is
-selected there, here `x != 0`, is lost unless the condition of the value states
-it, which [FEX-R01](#fex-r01) asks of the caller.
+A value that `FunctionValue::new` made and that holds a scoped call first moves
+the witnesses of its term and of the operands in its condition into the
+condition. The scope $S$ can select a branch of a call that a witness holds, and
+the domain of that branch would be lost with the witness:
+`0*piecewise(x == 0, log(y), 1/y)` with the condition `true` refines under
+`{x: zero}` to 0 with the condition `y != 0`.
+
+Two kinds of witnesses are not moved first. One keeps a `piecewise` in an
+operand of the condition of the value, and `refine` can rewrite this `piecewise`
+without a scope: it decides a condition in it, as in
+`is_real(0*piecewise(2 > 1, log(x), 1/x))`, or a rule of the table below that
+needs no assumption makes its branches equal or removes its last negative power,
+as in `is_real(0*piecewise(z > 1, log(x), 1/exp(2*pi*i)))`. The other lies
+inside an `and` or `or` in the condition of a `piecewise` of the term. A domain
+that is lost by this rewriting, here `x != 0`, is missing from the result unless
+the condition of the value states it, which [FEX-R01](#fex-r01) asks of the
+caller.
 
 `FunctionValue::refine` is the sole execution site of scoped and
 domain-preserving local normalization rules: `Term::call`,
@@ -685,17 +691,19 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
   `0*piecewise(y == x, x, 1/y)` with `center=0` has no coefficients and the
   condition `or(y == x, and(y != 0, not(y == x)))`. For $y = 0$ this is false at
   every $x \ne 0$, although it is true with $x$ replaced by the center 0.
-- **What the condition leaves out.** The condition does not say that the base
-  of a negative power that stays in the input is not 0. The coefficients show
-  such a power, except in three cases. `order` cuts its term off: the series of
-  `x^2/y` at `center=0` with `order=1` has no coefficients and the condition
-  `true`. The other factor of its product has no coefficient, because it is 0
-  or because its coefficients cancel: with every `order` above 1, the series of
-  `(x*(x + 1) - x^2 - x)/y + x` and of `(sin(x)^2 + cos(x)^2 - 1)/y + x` at
-  `center=0` are `x` with the condition `true`. The result is unevaluated: the
-  one of `abs(x)/y` has the condition `true` as well. The domains of function
-  calls and the witnesses of cancelled poles are in the condition also in a
-  term that is cut off: for `x^2*log(y)` it is `y != 0`.
+- **What the condition leaves out.** The condition does not say that the base of
+  a negative power that stays in the input is not 0. Where the base holds the
+  variable, the expansion has shown that it is not 0 near `center`. Any other
+  such power is shown by the coefficients, except in three cases. `order` cuts
+  its term off: the series of `x^2/y` at `center=0` with `order=1` has no
+  coefficients and the condition `true`. The other factor of its product has no
+  coefficient, because it is 0 or because its coefficients cancel: with every
+  `order` above 1, the series of `(x*(x + 1) - x^2 - x)/y + x` and of
+  `(sin(x)^2 + cos(x)^2 - 1)/y + x` at `center=0` are `x` with the condition
+  `true`. The result is unevaluated: the one of `abs(x)/y` has the condition
+  `true` as well. The domains of function calls and the witnesses of cancelled
+  poles are in the condition also in a term that is cut off: for `x^2*log(y)` it
+  is `y != 0`.
 - **Zero native recursion and exact order propagation.** Expression traversal
   runs over an explicit heap stack with zero native recursion. Truncated
   Laurent jets track proved remainder order exactly: sum takes
