@@ -1635,8 +1635,8 @@ src/value/polynomial.rs
 
 The target `collection-tree-text` is formal: the proof gate extracts its
 functions, audits the theorems of its 14 statements and checks that each of its
-source mutants is rejected. Its ten functions are the only ones of the collection
-values at tier A3. `same_keys` has a statement of its own and `copy_keys` has
+registered mutants is rejected. Its ten functions are the only ones of the
+collection values at tier A3. `same_keys` has a statement of its own and `copy_keys` has
 clauses in that of `copy_items`, which are proved too, but the target lists both
 functions as `unclosed`, so they do not count at tier A3. Which functions a target
 proves or leaves open is read from `verification/targets.json` and
@@ -1818,6 +1818,80 @@ integers included, and this is what `TreeAbstractionFaithful` says.
   `Vec::append`: neither that it returns nor that it frees every node. It charges
   nothing and changes no result. The tests of deep nesting and the allocation
   check cover it.
+
+### Generated source mutants of the tree and text core
+
+Besides the 9 mutants that the target registers, `cargo xtask formal mutants`
+makes small edits of its own, such as another operator, another literal or
+`false` for a condition, in the ten functions that the target lists in `proves`
+([source mutants](../../formal-verification.md#source-mutants)). An edit counts
+as rejected when an error of its build falls inside a theorem that the
+obligations of the target list in `verification/targets.json`. The tool has nine
+operators. The edits of `condition`, which puts `true` and `false` for the
+condition of an `if` and for the guard of a `match` arm, are in the table below,
+and the list `verification/mutants/collection-tree-text.json` is for those of
+the other eight.
+
+> **To be filled in when the list is there:** the hosted run of the eight
+> operators, its commit, its counts and the edits that a caller cannot observe.
+> Until then the file is the list of the earlier run `51638378830` on commit
+> `c446a0d401afcbc112c89f07aeb8b090c027fdb4`, which this section does not
+> describe.
+
+The edits of `condition` are not in the list, because a run that takes them
+writes none: two of them have no verdict, and one such edit is enough. The
+hosted run `52093740730` on commit `8fc33980e73cf03ef0a396830f1303aab35a40dc`
+took all nine operators and made 96 edits. Its receipt, with the SHA-256
+`d17fa8bc7d59bb20e966d961b9351aebfce9ac91c3f2a883e67a732d77c0ca3f`, is
+`REJECTED` as a whole and gives these two edits as the only reason. The target
+itself is verified in it, and the other 94 edits are rejected by the proofs. The
+table gives the 32 edits of `condition`, at 16 places. The results are from the
+logs of that run, and the places are those of its commit:
+
+| Place | Function | Condition | Kind | `true` | `false` |
+| --- | --- | --- | --- | --- | --- |
+| `text.rs:26:11` | `char_count` | `starts_character(bytes[index])` | `if` | Rejected | Rejected |
+| `text.rs:43:11` | `char_offset` | `starts_character(bytes[index])` | `if` | Rejected | Rejected |
+| `text.rs:44:15` | `char_offset` | `seen == position` | `if` | Rejected | Rejected |
+| `tree.rs:127:7` | `smaller` | `a < b` | `if` | Rejected | Rejected |
+| `tree.rs:191:11` | `copy_items` | `next < items.len()` | `if` | Rejected | No verdict: a generated function lacks a parameter, so the statements cannot be checked |
+| `tree.rs:312:7` | `equal_items` | `left.len() != right.len()` | `if` | Rejected | Rejected |
+| `tree.rs:328:11` | `equal_walk` | `next < xs.len()` | `if` | Rejected | No verdict: a generated function lacks a parameter, so the statements cannot be checked |
+| `tree.rs:343:27` | `equal_walk` | `a != b` | `if` | Rejected | Rejected |
+| `tree.rs:350:38` | `equal_walk` | `cs.len() == ds.len()` | Guard | Rejected | Rejected |
+| `tree.rs:354:39` | `equal_walk` | `cs.len() == ds.len()` | Guard | Rejected | Rejected |
+| `tree.rs:358:44` | `equal_walk` | `cs.len() == ds.len()` | Guard | Rejected | Rejected |
+| `tree.rs:359:27` | `equal_walk` | `!same_keys(ks, ls, context)?` | `if` | Rejected | Rejected |
+| `tree.rs:367:41` | `equal_walk` | `cs.len() == ds.len()` | Guard | Rejected | Rejected |
+| `tree.rs:368:27` | `equal_walk` | `!same_keys(ks, ls, context)?` | `if` | Rejected | Rejected |
+| `tree.rs:593:7` | `slice_bounds` | `hi > length` | `if` | Rejected | Rejected |
+| `tree.rs:595:14` | `slice_bounds` | `lo > hi` | `if` | Rejected | Rejected |
+
+Thirty of the 32 are rejected. The other two are neither rejected nor survivors:
+`false` for `next < items.len()` in `copy_items` and for `next < xs.len()` in
+`equal_walk`. No code that uses an atom can then be reached, so the function
+that is generated for the loop no longer takes the implementation of `Atom` as a
+parameter. `CopyItemsLoopStops` and `EqualWalkLoopStops`, which
+`CopyItemsRefines` and `EqualWalkRefines` contain, give it this parameter, so
+the statements do not type check, and an error in a statement says nothing about
+the proofs.
+
+- **The guards of `equal_walk`.** The function has four `match` arms with a
+  guard, for two lists (`tree.rs:350`), two tuples (`tree.rs:354`), two records
+  (`tree.rs:358`) and two maps (`tree.rs:367`). Each is edited to `true` and to
+  `false`, and the proofs reject all eight edits. Two of the eight change
+  nothing that a caller can observe: `true` for the guard of the records and for
+  that of the maps. A record or a map holds one key for each child, so two of
+  them with different numbers of children have different numbers of keys.
+  `same_keys` then returns `false` without a charge, and the walk answers
+  `False` as before. `EqualWalkRefines` also covers trees in which the two
+  numbers differ.
+- **`finish`.** Its body holds nothing that the tool edits. The registered
+  mutant `finish-tuple-as-list` edits it.
+- **`copy_keys`.** The target lists it in `unclosed`, whose functions the tool
+  does not edit, and no registered mutant edits it. Its clauses in
+  `CopyItemsRefines` are proved, but no mutant shows that they reject a wrong
+  `copy_keys`.
 
 ## Current deviations
 

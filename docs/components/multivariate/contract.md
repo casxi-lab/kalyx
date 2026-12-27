@@ -710,6 +710,30 @@ src/multivariate.rs
 src/multivariate
 ```
 
+### Generated source mutants of the comparison core
+
+Besides the 10 mutants that the target `monomial-orders` registers,
+`cargo xtask formal mutants` makes small edits of its own, such as another
+operator, another literal or `false` for a condition, in the 13 functions that
+the target lists in `proves`
+([source mutants](../../formal-verification.md#source-mutants)). The list
+`verification/mutants/monomial-orders.json` records the hosted run `52093740730`
+on commit `8fc33980e73cf03ef0a396830f1303aab35a40dc`: 40 edits, all rejected,
+which means that an error of each build falls inside a theorem that the
+obligations of the target list in `verification/targets.json`. No place was left
+out: `not_unique` is 0.
+
+The edits are in `compare_exponents`, `compare_lex`, `compare_reverse`,
+`compare_blocks`, `partial_degree` and `compare_reverse_range`. The bodies of
+the other seven functions hold nothing that the tool edits. A registered mutant
+edits one of them, `Monomial::cmp`. No mutant of either kind edits
+`MonomialOrder::block`, `compare_graded_reverse`, or `new`, `powers`, `degree`
+and `partial_cmp` of `Monomial`.
+
+One of the 40 rejected edits changes no result: `first <= end` for `first < end`
+in `compare_blocks`, where the two branches agree when the two are equal. The
+proofs reject it because they follow the text of the extracted code.
+
 ## Open obligations
 
 The monomial-order comparison core (`src/multivariate/order.rs`) is proved at

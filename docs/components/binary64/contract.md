@@ -860,88 +860,94 @@ src/binary64/double_double.rs
 ### Generated source mutants of the formal targets
 
 Besides the mutants that a target registers, `cargo xtask formal mutants` makes
-small edits of its own, such as another operator or another literal, in the
-functions that the target lists in `proves` or `unclosed`. An edit counts as
-rejected when an error of its build falls inside a theorem that the obligations
-of the target list in `verification/targets.json`. The lists of the four targets
-of this component, in `verification/mutants/`, record two hosted runs:
-`51720350486` on commit `06c6f90e9fcb9bac029d9f99fe2b27ceebe3eb3f` for the first
-three targets of the table, and `51445578337` on commit
+small edits of its own, such as another operator, another literal or `false` for
+a condition, in the functions that the target lists in `proves`
+([source mutants](../../formal-verification.md#source-mutants)). An edit counts
+as rejected when an error of its build falls inside a theorem that the
+obligations of the target list in `verification/targets.json`. The lists of the
+four targets of this component, in `verification/mutants/`, record two hosted
+runs: `52093740730` on commit `8fc33980e73cf03ef0a396830f1303aab35a40dc` for the
+first three targets of the table, and the earlier `51445578337` on commit
 `740037bdc6e1df81d70ae6f50a7ad234eb01b7fd` for the last:
 
 | Target | Generated | Rejected | Listed as survivors | Not translated |
 | --- | --- | --- | --- | --- |
-| `binary64-directed` | 55 | 54 | 0 | 1 |
-| `binary64-interval` | 92 | 76 | 15 | 1 |
-| `binary64-eft` | 71 | 67 | 3 | 1 |
+| `binary64-directed` | 91 | 90 | 0 | 1 |
+| `binary64-interval` | 64 | 64 | 0 | 0 |
+| `binary64-eft` | 52 | 52 | 0 | 0 |
 | `binary64-positive-normalization` | 21 | 21 | 0 | 0 |
 
-A function that several targets list is edited for each of them, so the same
-edit can be in more than one list. The edit that was not translated is the same
-in all three: it puts `||` for `&&` in `less`, and the Lean code generated from
-it does not type check.
+No edit survives, and no place was left out: `not_unique` is 0 in the four
+lists. The edit that was not translated puts `||` for `&&` in `less`. The Lean
+code generated from it does not type check, so no proof was tried on it.
 
-No edit of a function in `proves` survives. The 18 survivors are in six
-functions that the extraction of their target cuts. The generated code declares
-these functions without a body, so the build passes whatever the edit:
+The list of `binary64-positive-normalization` comes from an earlier version of
+the tool, which took the text that an edit replaces from within one line, did
+not edit the guard of a `match` arm and did not record the functions that it
+searched. For this target it makes no difference: the present version makes the
+same 21 edits, all in `normalize_positive`.
 
-- **3 in `binary64-eft`**, one each in `add`, `sub` and `mul` of
-  `src/binary64/primitive.rs`. Their behaviour is an
-  [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage), which
-  no theorem can cover.
-- **15 in `binary64-interval`**, 10 in `add`, 2 in `div` and 3 in `sqrt` of
-  `src/binary64/directed.rs`. What the statements assume of these functions is
-  in the
-  [hypotheses](#hypotheses-of-the-targets-for-directed-rounding-and-intervals)
-  `DeliversAdd`, `DeliversDiv` and `DeliversSqrt`. With 14 of the edits the
-  function does not meet its hypothesis. The other one takes away the case of an
-  operand that is not finite from `sqrt`. It can change only the lower result
-  for positive infinity, and does so only when the fused multiply-add gives a
-  NaN whose sign bit is set, of which nothing is assumed. `binary64-directed`
-  lists the three functions in `proves`, and there the proofs of `AddRefines`,
-  `DivRefines` and `SqrtRefines` reject all 15 edits.
+The lists say nothing about two kinds of functions:
 
-For a function in `unclosed`, `cargo xtask formal check` accepts only the class
-`no-theorem`, so all 18 have it. Its summary names the six functions after
-"survivors that no theorem covers in". For the three of
-`src/binary64/directed.rs` that is said of `binary64-interval`, not of the
-repository.
-
-The lists come from an earlier version of the tool, which also edited functions
-in `unclosed`. The runs say nothing about the edits that it did not generate:
-
-- **Edits left out.** The text that an edit replaced was taken from within one
-  line and had to occur only once in the file. 36 edits in `binary64-directed`,
-  54 in `binary64-interval` and 33 in `binary64-eft` have no such text; some of
-  them are the same. They are in `less`, `less_or_equal` and `equal`, in `add`,
-  `mul` and `div` of `src/binary64/directed.rs` and in
-  `Binary64Interval::multiply`. Those of `mul` are all that the tool has for it,
-  so no generated edit is in this function; the registered mutant
-  `product-residual-split-fma` is.
+- **Functions in `unclosed`.** The tool does not edit them. Most are in the
+  `proves` of another target of this component, whose list covers them: those of
+  `src/binary64.rs`, and `add`, `sub`, `mul`, `div` and `sqrt` of
+  `src/binary64/directed.rs`, which `binary64-interval` cuts. In the `proves` of
+  no target are `Error::new`, which `binary64-interval` translates, and the
+  functions that a target cuts besides those five: `add`, `sub`, `mul` and `fma`
+  of `src/binary64/primitive.rs`, whose behaviour is an
+  [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage), and
+  the six at which `binary64-directed` is cut and `text` of
+  `src/binary64/interval.rs`, of which the statements take
+  [hypotheses](#hypotheses-of-the-targets-for-directed-rounding-and-intervals).
 - **Functions with nothing to edit.** The tool finds nothing in the bodies of
   `next_down`, `Binary64::from_bits`, `Binary64::to_bits`, `two_sum`,
   `two_product`, `sub` of `src/binary64/directed.rs`, and the methods
   `endpoints`, `lower`, `upper`, `negate`, `add`, `subtract` and `reciprocal` of
   `Binary64Interval`. Registered mutants edit eight of these functions. No
   mutant of either kind edits `Binary64::to_bits`, `sub`, or `lower`, `upper`
-  and `negate` of `Binary64Interval`. The tool finds nothing either in
-  `Error::new`, which `binary64-interval` translates, nor in these functions
-  that a target cuts: `fma` of `src/binary64/primitive.rs`, `text` of
-  `src/binary64/interval.rs`, and the six at which `binary64-directed` is cut.
+  and `negate` of `Binary64Interval`.
 
-Two of the rejected edits of run `51720350486` change little or nothing that a
-caller can observe. The proofs reject them because the statements say more:
+A rejection does not always mean a wrong result: the proofs follow the text of
+the extracted code, and some statements cover more than a caller can reach.
+Seven of the rejected edits of run `52093740730` change little or nothing that a
+caller can observe. Four of them change no result:
 
-- One edit of `Binary64Interval::multiply` drops the case of a second operand
-  without a negative member when the first straddles zero. For two valid
-  intervals, and a caller can make no others, the cases after it give the same
-  endpoints: the lower endpoint of the first operand gives only products that
-  are not positive, and the upper one only products that are not negative.
-  `IntervalMultiplyRefines` covers every stored pair of endpoints, and where
-  those of the second operand are reversed the result can change.
-- The edit of `sqrt` above changes a result only in the case named there. No
-  hypothesis of `SqrtRefines` excludes that case, so `binary64-directed` rejects
-  the edit.
+- `&&` for `||` in the test of `equal` for a NaN. Where only one operand is a
+  NaN, the patterns differ and the operands are not two zeros, so the answer is
+  `false` without the test as well.
+- `false` for `is_infinite(value)` in `add` and in `mul` of
+  `src/binary64/directed.rs`, which takes away the case of a result that
+  overflows. The steps after it give the same two results, the infinity and its
+  finite neighbour. The error of such a sum is a NaN, for which `add` returns
+  both neighbours, and the infinity is its own neighbour on one side. The
+  residuals of such a product are two infinities of opposite signs, which move
+  one of the two results.
+- `false` for the last `!less(ZERO, d)` in `Binary64Interval::multiply`, which
+  takes away the case of a second operand without a positive member when the
+  first straddles zero. The case after it takes the smaller of two lower
+  products and the larger of two upper ones, and these are the products of the
+  lost case.
+
+The other three can change a result, but only for operands that no operation on
+valid intervals uses:
+
+- `false` for the last `!less(c, ZERO)` in `Binary64Interval::multiply`, which
+  takes away the case of a second operand without a negative member when the
+  first straddles zero. For two valid intervals, and a caller can make no
+  others, the cases after it give the same endpoints: the lower endpoint of the
+  first operand gives only products that are not positive, and the upper one
+  only products that are not negative. `IntervalMultiplyRefines` covers every
+  stored pair of endpoints, and where those of the second operand are reversed
+  the result can change.
+- `false` for `is_infinite(value)` in `div` of `src/binary64/directed.rs`. For a
+  divisor that is not zero the residuals give the same two results, as in `mul`.
+  For a zero divisor, which `DivRefines` covers, they are NaNs, and the lower
+  result depends on a sign bit of which nothing is assumed.
+- `false` for `!is_finite(a)` in `sqrt` of `src/binary64/directed.rs`. It can
+  change only the lower result for positive infinity, and does so only when the
+  fused multiply-add gives a NaN whose sign bit is set, of which nothing is
+  assumed. No hypothesis of `SqrtRefines` excludes that case.
 
 ### Refinement targets for directed rounding and intervals
 
