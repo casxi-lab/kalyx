@@ -1291,8 +1291,10 @@ No operation of release 0.2 showed an answer that becomes the state `Undecided`.
   no value at the pole, also where the input reads the symbol only inside
   `defined` or not at all, and the request fails where the `scope` says that the
   pole is met (the second change).
-- An error `DivisionByZero` of `subs` that is taken for a sign that the input
-  divides by 0: inside `defined` this is no error now (the second change).
+- An error `DivisionByZero` of `subs` or `OutsideDomain` of `f-subs` that is
+  taken for a sign that the input has no value: inside `defined`, and for
+  `f-subs` in a branch in the first operand of a `substitute` or of a
+  `derivative`, this is no error now (the second change).
 
 | Class | Request | Release 0.2 | Release 0.3 |
 | --- | --- | --- | --- |
@@ -1440,8 +1442,8 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   in both releases, but that of
   `piecewise(defined(piecewise(y > 0, asin(x) - asin(z), 5)), 3, 4)` was
   `piecewise(defined(piecewise(y > 0, 0, 5)), 3, 4)` in release 0.2, which is 3
-  for $y \gt 0$, where the request means 4. `subs` does the same, so a division by 0
-  inside `defined` is no longer an error of `subs`: `subs` of
+  for $y \gt 0$, where the request means 4. `subs` does the same, so a division
+  by 0 inside `defined` is no longer an error of `subs`: `subs` of
   `piecewise(defined(1/x), 3, 4)` with `x = 0` failed with `DivisionByZero` and
   is `4` now, as it is with `f-subs` in both releases. Outside `defined` it
   still fails, and the other kinds of errors fail inside `defined` as well. The
@@ -1489,7 +1491,12 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   the input has none: `f-subs` of `derivative(piecewise(0/u == 0, 1/t, x), x, 1)`
   with `scope=u: zero` and `binding=t = 0` was `derivative(x, x, 1)` in release
   0.2, which is 1, and is
-  `derivative(piecewise(0*u^(-1) == 0, acos(exp(1))^(-1), x), x, 1)` now. At
+  `derivative(piecewise(0*u^(-1) == 0, acos(exp(1))^(-1), x), x, 1)` now. A
+  cancelled function loses its domain as everywhere else, so such an answer can
+  be wrong where that happens: `f-subs` of
+  `derivative(piecewise(y > 0, 0*log(u), 1/t), x, 1)` with `binding=t = 0` was
+  `OutsideDomain` and is `derivative(piecewise(y > 0, 0, acos(exp(1))^(-1)), x, 1)`
+  now, which is 0 at $u = 0$ and $y = 1$, where the request has no value. At
   every other place such a branch fails `f-subs` as before, and it fails `subs`
   at every place outside `defined`.
 - Where `f-series` has coefficients, its condition holds the poles of the
