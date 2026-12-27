@@ -821,13 +821,14 @@ $C$ and a scope $S$, an explicit value that holds assumptions about names.
   A part that the substitution finds to have no value makes the request fail,
   but inside `defined` it makes `defined` false. In the first operand of a
   `substitute` or a `derivative`, a branch of an undecided `piecewise` may be
-  without a value, and the request fails only when the other branch has none
-  either. The same holds elsewhere where the condition of the `piecewise` holds
-  another one inside `defined` or a formal call. A `piecewise` is decided when
-  its condition is `true` or `false` after a simplification under the scope.
-  Inside `defined` and in the first operand of a `substitute` or a `derivative`,
-  the simplification keeps a condition that has no truth value at some points,
-  since no condition of the result says so there.
+  without a value as long as the other branch is not found to have none. The
+  same holds elsewhere where the condition still holds another `piecewise`
+  inside `defined` or a formal call, unless the condition of the value then has
+  a part without a value itself. A `piecewise` is decided when its condition is
+  `true` or `false` after a simplification under the scope. Inside `defined` and
+  in the first operand of a `substitute` or a `derivative`, the simplification
+  keeps a condition that has no truth value at some points, since no condition
+  of the result says so there.
   [FEX-R13](components/functions/contract.md#fex-r13) states these rules.
 
   The substitution into a bare term, `subs`, has no condition: it does not
@@ -896,12 +897,12 @@ weaker guarantee rather than enforcing $D_c$ everywhere.
   the same value and the same domain. Where `undefined` occurs anywhere else,
   or where the condition is false after the removal, the builder fails with
   `OutsideDomain`.
-- **Lazy branches.** The builder builds the condition first. When it is
-  `true` or `false`, the other branch is parsed but never built, so
-  $\mathrm{piecewise}(\mathrm{true}, 7, 1/0)$ is 7, while $1/0$ alone fails
-  with `DivisionByZero`. When it is undecided, both branches are built
-  strictly, so $\mathrm{piecewise}(x \gt 0, \log 0, 3)$ fails with
-  `OutsideDomain`. A condition is decided here only when it is a truth literal:
+- **Lazy branches.** The builder builds the condition first. When it is `true`
+  or `false`, the other branch is parsed but never built, so
+  $\mathrm{piecewise}(\mathrm{true}, 7, 1/0)$ is 7, while $1/0$ alone fails with
+  `DivisionByZero`. When it is undecided, both branches are built strictly, so
+  $\mathrm{piecewise}(x \gt 0, \log 0, 3)$ fails with `OutsideDomain`. A
+  condition is decided here only when it is a truth literal:
   $\mathrm{piecewise}(0 = 0, 1, 1/0)$ fails with `DivisionByZero`. `f-refine`,
   `f-subs` and `f-diff` simplify the condition first, and `subs` does not:
   `f-subs` of $\mathrm{piecewise}(x = 0, 1, 1/x)$ with $x = 0$ is 1, and `subs`
@@ -909,11 +910,12 @@ weaker guarantee rather than enforcing $D_c$ everywhere.
   substitution, both branches are built strictly again, although one of them
   alone may have a value: `f-subs` of
   $\mathrm{piecewise}(t \gt y, x/(x - 1), t)$ with $x = 1$ fails with
-  `OutsideDomain`. A branch inside `defined`, and for `f-subs` one in the first
-  operand of a `substitute` or a `derivative`, may be without a value, as the
-  rule on substitution states. `at` takes a rational function and no `piecewise`
-  that is still in the term. Every term that is built is evaluated
-  [strictly](#strict-numeric-evaluation).
+  `OutsideDomain`. The rule on substitution makes exceptions: a branch inside
+  `defined` may be without a value, and for `f-subs` also one in the first
+  operand of a `substitute` or a `derivative`, or beside a condition that still
+  holds another `piecewise` in such a place. `at` takes a rational function and
+  no `piecewise` that is still in the term. Every term that is built is
+  evaluated [strictly](#strict-numeric-evaluation).
 - **A `piecewise` that cancels.** The term core keeps a `piecewise` that holds a
   negative power whole where it [cancels](#negative-exponent-invariant), so a
   base in a branch counts only where that branch is selected:

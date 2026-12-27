@@ -915,12 +915,12 @@ preserving `context.retained()` on every error or cancellation:
   `f-subs` of `piecewise(t > y, x/(x - 1), t)` with `x = 1` fails with
   `Fault(OutsideDomain)`. The rules below make an exception for a branch without
   a value inside `defined`, in the first operand of a `substitute` or a
-  `derivative`, and where the condition holds a `piecewise` in such a place. The
-  condition of the value is substituted in the same way: a part of it that is
-  found to have no value fails the request, also where another part decides the
-  condition, but not inside `defined` or in a branch that is left out. `f-subs`
-  of `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)` returns `y` with the
-  condition
+  `derivative`, and where the condition still holds another `piecewise` in such
+  a place. The condition of the value is substituted in the same way: a part of
+  it that is found to have no value fails the request, also where another part
+  decides the condition, but not inside `defined` or in a branch that is left
+  out. `f-subs` of `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)` returns `y`
+  with the condition
   `and(or(y > 0, not(y > 0)), or(not(y > 0), and(x != 0, 1 + x^(-1) != 0, y > 0)))`,
   and the substitution of `x = 0` in this value fails with
   `Fault(OutsideDomain)`, although the condition holds at $y = -1$. It fails for
@@ -931,16 +931,20 @@ preserving `context.retained()` on every error or cancellation:
   `piecewise(0 == 0, 1, 2)`, and of `piecewise(x == 0, 1, 1/x)` it fails with
   `Fault(DivisionByZero)`.
 - **What is found to have no value.** In the rules below, a part has no value
-  where the substitution finds it. It finds a negative power of 0, and a call
-  that the column "Exact out-of-domain" of [FEX-R02](#fex-r02) lists, such as
-  `log(0)`, `asin(2)`, `atan(i)` and `asin(pi)`. A call that this column does
-  not list is not found, although it can have no value: `asin(sqrt(5))`,
-  `asin(1 + pi)`, `asin(8*pi/25)` and `atan(1 + i)` stay as they are, and where
-  such a call cancels, its domain is lost (**Limits**). Nothing is found in a
-  call whose bindings are deferred to a `substitute` around it, since they are
-  not written into it; all bindings of a call are deferred where one has to be.
-  The condition `defined` of the call then says where it has no value: `f-subs`
-  of `derivative(piecewise(1/t > 0, x, 2), x, 1)` fails with `t = 0`, and with
+  where the substitution finds it. It finds a negative power whose base is
+  written as 0 or as a kept zero such as `0/y`, and a call that the column
+  "Exact out-of-domain" of [FEX-R02](#fex-r02) lists, such as `log(0)`,
+  `asin(2)`, `atan(i)` and `asin(pi)`. It does not find other parts without a
+  value and writes them: a power such as `1/(log(4) - 2*log(2))`, whose base is
+  0, and a call that this column does not list, such as `asin(sqrt(5))`,
+  `asin(1 + pi)`, `asin(8*pi/25)` and `atan(1 + i)`. Where such a call cancels,
+  its domain is lost (**Limits**). Outside `defined` and the formal calls,
+  `f-subs` still fails where the domain of such a call makes the whole condition
+  `false`, as for `atan(x)` with `x = 1 + i`. Nothing is found in a call whose
+  bindings are deferred to a `substitute` around it, since they are not written
+  into it; all bindings of a call are deferred where one has to be. The
+  condition `defined` of the call then says where it has no value: `f-subs` of
+  `derivative(piecewise(1/t > 0, x, 2), x, 1)` fails with `t = 0`, and with
   `t = 0` and `x = 3` it is
   `substitute(derivative(piecewise(t^(-1) > 0, x, 2), x, 1), t = 0, x = 3)`.
 - **Conditions without a truth value.** A condition has no truth value where an
@@ -1007,41 +1011,50 @@ preserving `context.retained()` on every error or cancellation:
     is `derivative(piecewise(w > 0, x, x), x, 1)`. With `and` in place of this
     `or`, the branch has no value, which is not found: it is
     `piecewise(acos(exp(1))^(-1) > 0, x, 2)`.
-  - At every other place outside `defined`, such a branch fails the substitution
-    unless it is left out or cancels: that of `piecewise(y > 0, x, 1/t)` with
-    `t = 0` fails with `Fault(OutsideDomain)`. This is so also for a value that
+  - At every other place outside `defined`, but for the next item, such a branch
+    fails the substitution, unless it is left out or its `piecewise` has
+    cancelled before the substitution, as in `0*piecewise(y > 0, x, 1/t)`. The
+    substitution of `t = 0` in `piecewise(y > 0, x, 1/t)` fails with
+    `Fault(OutsideDomain)`. This is so also for a value that
     `FunctionValue::new` made, where more conditions stay undecided.
-  - The exception is a `piecewise` whose condition holds another `piecewise`
-    inside a `defined`, a `substitute` or a `derivative`. The inner condition
-    can be one that is kept there although it is decided where it has a truth
-    value, and the outer one can stay undecided for this reason alone. So one of
-    the outer branches may have no value, as above, and the condition of the
-    result says where the other one is selected: `f-subs` of
+  - The exception is a `piecewise` whose condition, after the substitution and
+    the simplification, still holds another `piecewise` inside a `defined`, a
+    `substitute` or a `derivative`. The inner condition can be one that is kept
+    there although it is decided where it has a truth value, and the outer one
+    can stay undecided for this reason alone. So one of the outer branches may
+    have no value, as above, and the condition of the result does not hold where
+    this branch is selected: `f-subs` of
     `piecewise(defined(piecewise(1/u == 0, 1, 1/t)), 1/t, 0)` with `t = 0` is
     `piecewise(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))), acos(exp(1))^(-1), 0)`
     with the condition
     `not(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))))`, which is 0 at
-    every `u`. `substitute_term` makes no exception for the first operand of a
-    `substitute` or a `derivative`.
+    every `u`. The condition of the value is substituted here as well and can
+    still fail the request, as in release 0.2: with `log(x/t)` for the second
+    `1/t`, or with `piecewise(1/t > 0, x, 2)`, the substitution fails with
+    `Fault(OutsideDomain)`, since this condition holds `x*t^(-1) != 0` or
+    `t^(-1) > 0`. `substitute_term` makes no exception for the first operand of
+    a `substitute` or a `derivative`, nor this one.
 - **Parts of a `defined` that have no value.** Inside `defined`, a negative
   power of 0 and a call outside its domain fail neither `substitute_term` nor
   `FunctionValue::substitute`. They make the innermost `defined` around them
   false: with `x = 0`, `subs` and `f-subs` of `piecewise(defined(1/x), 3, 4)`
   give the value 4. This holds as well for the calls of the column "Exact
-  out-of-domain" of [FEX-R02](#fex-r02) that the term core builds, `asin` and
-  `acos` of `q*pi` with $\lvert q \rvert \ge 1/3$, and `asin`, `acos` and `atan`
-  of a complex algebraic constant or a rational multiple of one: `subs` of
-  `piecewise(defined(asin(x)), 3, 4)` with `x = pi` is 4, while `subs` of
-  `asin(x)` is `asin(pi)`. Where a `piecewise` or a connective that is not
-  decided can leave the part out, the `defined` stays and is false only where
-  the part is needed. The part is then written as a term that has no value
-  anywhere, such as `acos(exp(1))^(-1)`; how it is written is not a convention.
-  With `x = 0`, `subs` of `piecewise(defined(piecewise(y != 2, 1/x, 5)), 3, 4)`
-  is `piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4)`, which
-  is 3 at $y = 2$ and 4 at every other $y$. The same holds for a `defined` in
-  the condition of a value. Every other error fails the request inside `defined`
-  as well: `NonIntegerExponent` and `Unsupported`, which are not about a point,
-  and `ResourceLimit`, for example of `piecewise(defined(x^4000), 3, 4)` with
+  out-of-domain" of [FEX-R02](#fex-r02) that the term core builds: `asin` and
+  `acos` of `q*pi` with $\lvert q \rvert \ge 1/3$, `asin`, `acos` and `atan` of
+  a non-real algebraic number that is written as one constant `croot(p, k)`, or
+  of a rational multiple of one, and `rootn` with a degree that is a kept zero,
+  such as `0/y`. So `subs` of `piecewise(defined(asin(x)), 3, 4)` with `x = pi`
+  is 4, while `subs` of `asin(x)` is `asin(pi)`. Where a `piecewise` or a
+  connective that is not decided can leave the part out, the `defined` stays and
+  is false only where the part is needed. The part is then written as a term
+  that has no value anywhere, such as `acos(exp(1))^(-1)`; how it is written is
+  not a convention. With `x = 0`, `subs` of
+  `piecewise(defined(piecewise(y != 2, 1/x, 5)), 3, 4)` is
+  `piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4)`, which is
+  3 at $y = 2$ and 4 at every other $y$. The same holds for a `defined` in the
+  condition of a value. Every other error fails the request inside `defined` as
+  well: `NonIntegerExponent` and `Unsupported`, which are not about a point, and
+  `ResourceLimit`, for example of `piecewise(defined(x^4000), 3, 4)` with
   `x = 2^4000`.
 - **Witness removal, `FEX-R09` separation, and poles.** After substituting both
   the term and condition of a `FunctionValue`, `remove_negative_exponents`
@@ -1050,11 +1063,11 @@ preserving `context.retained()` on every error or cancellation:
   the conjoined condition under the target scope without invoking
   `FunctionValue::refine` (`FEX-R09`). So `f-subs` of
   `0*piecewise(x == 0, 1, 1/x)` with `x = 0` is `0` with the condition `true`.
-  Outside `defined` and a branch without a value in a formal call, a pole
-  $0^{-k}$ ($k \gt 0$) inside `FunctionValue::substitute`, an out-of-domain
-  registered call, or a simplified condition of `false` fails with
-  `Fault(OutsideDomain)`, whereas bare `substitute_term` preserves strict
-  `Fault(DivisionByZero)` for $0^{-k}$.
+  Outside `defined` and the branches that the rules above allow to be without a
+  value, a pole $0^{-k}$ ($k \gt 0$) or an out-of-domain registered call inside
+  `FunctionValue::substitute` fails with `Fault(OutsideDomain)`, and so does a
+  simplified condition of `false`, whereas bare `substitute_term` preserves
+  strict `Fault(DivisionByZero)` for $0^{-k}$ outside `defined`.
 - **Limits.** A substitution can give a value at a point where the input has
   none or another one:
   - *A cancelled function call or derivative.* Inside `defined`, and in the

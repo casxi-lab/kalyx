@@ -479,10 +479,15 @@ of the session.
   `piecewise(x > 2, derivative(l, t, 0), 7)` at `x = 0` fails with
   `FaultKind::OutsideDomain`. The result differs from that of the text with the
   values written out in these ways:
-  - A branch that has no value with the stored values does not always fail, as
-    in `f-subs`: one in the first operand, and one elsewhere whose `piecewise`
-    has in its condition such a call with another `piecewise` in it. After `n`
-    is bound to `0`, `fexpr` of `derivative(piecewise(y > 0, x, 1/n), x, 1)` is
+  - A branch that has no value with the stored values does not always fail. As
+    in `f-subs`, one in the first operand of a `substitute` or a `derivative`
+    does not, nor does one elsewhere where the condition of its `piecewise`
+    still holds such a call with another `piecewise` in it. Unlike in `f-subs`,
+    a `defined` in the condition without such a call does not have this effect:
+    after `n` is bound to `0`, `fexpr` of
+    `piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, 0)` fails with
+    `FaultKind::DivisionByZero`. After `n` is bound to `0`, `fexpr` of
+    `derivative(piecewise(y > 0, x, 1/n), x, 1)` is
     `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)`, and `approx` of
     `piecewise(defined(derivative(piecewise(piecewise(1/u == 0, 0, 1) == 1, 1/n, x), x, 1)), 3, 4)`
     at `u = 1` and `x = 1` is `MathState::Undecided`, where the text means 4. At

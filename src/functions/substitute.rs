@@ -89,8 +89,8 @@ enum Place {
     /// value does not fail: the point can select the other branch.
     Branch,
     /// In a branch of an undecided `piecewise` outside such an operand. A part
-    /// without a value does not fail, and the condition of the result says at which
-    /// points the branch is selected.
+    /// without a value does not fail, and the condition of the result does not hold
+    /// where the branch is selected.
     OutsideBranch,
     /// Inside `defined`. A part without a value makes the `defined` false.
     Defined,
