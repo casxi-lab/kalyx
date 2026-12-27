@@ -402,12 +402,12 @@ of the session.
   can be simpler than the text that was stored, and the rules below are about
   the term. A value of another kind enters as the text that writes it, partial
   fractions as the one quotient that they add up to, with its poles in its
-  negative powers, and the rules of [these
-  poles](../terms/contract.md#negative-exponents-and-witnesses) hold as for a
-  written text, as they do for the poles that the term of a `function-value`
-  still has. A pole in a branch of a `piecewise` counts only where that branch
-  is selected, also when the `piecewise` cancels: with `f` as above, `f-subs` of
-  `0*piecewise(x > 0, 0, f)` at `x = 1` is `0`, and that of
+  negative powers, and the rules of
+  [these poles](../terms/contract.md#negative-exponents-and-witnesses) hold as
+  for a written text, as they do for the poles that the term of a
+  `function-value` still has. A pole in a branch of a `piecewise` counts only
+  where that branch is selected, also when the `piecewise` cancels: with `f` as
+  above, `f-subs` of `0*piecewise(x > 0, 0, f)` at `x = 1` is `0`, and that of
   `0*piecewise(x > 0, f, 0)` fails with `FaultKind::OutsideDomain`. It is the
   same for the function value of `x + 1 + 0/(x - 1)` in the place of `f`. A pole
   beside a `piecewise` counts on its own, also when a branch or the condition
@@ -416,9 +416,11 @@ of the session.
   `FaultKind::OutsideDomain`, since `y` has no value there. A condition that
   does not hold fails with `FaultKind::OutsideDomain`, also where the text
   written out fails with `FaultKind::DivisionByZero`. So does a substitution in
-  a stored condition after which a part of the condition has no value, also
-  where another part decides it: after `v` is bound to the result of `f-subs` of
-  `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)`, whose condition names
+  a stored condition after which a part of the condition is
+  [found to have no value](../functions/contract.md#fex-r13), also where another
+  part decides it, but not inside `defined` or in a branch that is left out:
+  after `v` is bound to the result of `f-subs` of `y` with
+  `q = piecewise(y > 0, 1/(1 + 1/x), 2)`, whose condition names
   `1 + x^(-1) != 0` where `y > 0`, `f-subs` of `v` with `x = 0` fails, also with
   `scope=y: negative`. `approx` of `v` at `x = 0` and `y = -1` is -1.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds

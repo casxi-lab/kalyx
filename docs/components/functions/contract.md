@@ -765,7 +765,7 @@ whenever analyticity or a nonzero leading coefficient cannot be proved:
     term that `order` cuts off: the series of `x^2/y` at `center=0` with
     `order=1` has no coefficients and the condition `y != 0`. It also covers a
     factor beside one that has no coefficient, because it is 0 or because its
-    coefficients cancel: with every `order` above 1, the series of
+    coefficients cancel: with `order=6`, the series of
     `(x*(x + 1) - x^2 - x)/y + x` and of `(sin(x)^2 + cos(x)^2 - 1)/y + x` at
     `center=0` are `x` with the condition `y != 0`. A base that holds the
     variable adds nothing, since the expansion has shown that it is not 0 near
@@ -899,24 +899,27 @@ preserving `context.retained()` on every error or cancellation:
   session replaces in an operand, [the session
   contract](../session/contract.md#bound-names-in-operands) states what is
   recorded.
-- **Formal nodes, capture avoidance, and lazy `piecewise`.** Formal
-  `substitute` nodes shadow their bound variables inside their target while
-  substituting outer bindings into their right-hand sides; any unshadowed outer
-  binding whose replacement would capture an inner bound variable is deferred
-  by wrapping in an outer formal `substitute` node. Formal `derivative` nodes
-  push safe parameter bindings inside the integrand and defer bindings
-  targeting or capturing the differentiation variable by wrapping in a formal
-  `substitute` node (preserving `defined(...)` in `FunctionValue::substitute`).
+- **Formal nodes, capture avoidance, and lazy `piecewise`.** Formal `substitute`
+  nodes shadow their bound variables inside their target while substituting
+  outer bindings into their right-hand sides; any unshadowed outer binding whose
+  replacement would capture an inner bound variable is deferred by wrapping in
+  an outer formal `substitute` node. Formal `derivative` nodes push safe
+  parameter bindings inside the integrand and defer bindings targeting or
+  capturing the differentiation variable by wrapping in a formal `substitute`
+  node (preserving `defined(...)` in `FunctionValue::substitute`).
   `FunctionValue::substitute` simplifies the substituted condition of a
   `piecewise` first and substitutes only the selected branch when the condition
   reduces to `true` or `false`: `f-subs` of `piecewise(x == 0, 1, 1/x)` with
   `x = 0` is 1. When it stays undecided, both branches are substituted, and an
   error in either fails the request, although the other branch may have a value:
   `f-subs` of `piecewise(t > y, x/(x - 1), t)` with `x = 1` fails with
-  `Fault(OutsideDomain)`. The condition of the value is substituted in the same
-  way: a part of it that has no value any more fails the request, also where
-  another part decides the condition. `f-subs` of `y` with
-  `q = piecewise(y > 0, 1/(1 + 1/x), 2)` returns `y` with the condition
+  `Fault(OutsideDomain)`. The rules below make an exception for a branch without
+  a value inside `defined` and in the first operand of a `substitute` or a
+  `derivative`. The condition of the value is substituted in the same way: a
+  part of it that is found to have no value fails the request, also where
+  another part decides the condition, but not inside `defined` or in a branch
+  that is left out. `f-subs` of `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)`
+  returns `y` with the condition
   `and(or(y > 0, not(y > 0)), or(not(y > 0), and(x != 0, 1 + x^(-1) != 0, y > 0)))`,
   and the substitution of `x = 0` in this value fails with
   `Fault(OutsideDomain)`, although the condition holds at $y = -1$. It fails for
@@ -926,6 +929,19 @@ preserving `context.retained()` on every error or cancellation:
   undecided: `subs` of `piecewise(x == 0, 1, 2)` with `x = 0` is
   `piecewise(0 == 0, 1, 2)`, and of `piecewise(x == 0, 1, 1/x)` it fails with
   `Fault(DivisionByZero)`.
+- **What is found to have no value.** In the rules below, a part has no value
+  where the substitution finds it. It finds a negative power of 0, and a call
+  outside its domain where the operand is a number that settles this: a rational
+  number, such a number times `i`, or, for `asin` and `acos`, times `pi`. So
+  `log(0)`, `asin(2)`, `atan(i)` and `asin(pi)` are found. `asin(sqrt(5))`,
+  `asin(1 + pi)` and `atan(1 + i)` are not: such a call stays as it is, and
+  where it cancels, its domain is lost (**Limits**). Nothing is found in a call
+  whose bindings are deferred to a `substitute` around it, since they are not
+  written into it; all bindings of a call are deferred where one has to be. The
+  condition `defined` of the call then says where it has no value: `f-subs` of
+  `derivative(piecewise(1/t > 0, x, 2), x, 1)` fails with `t = 0`, and with
+  `t = 0` and `x = 3` it is
+  `substitute(derivative(piecewise(t^(-1) > 0, x, 2), x, 1), t = 0, x = 3)`.
 - **Conditions without a truth value.** A condition has no truth value where an
   operand that it needs has no value, such as `1/t == 0` at $t = 0$, or where
   the order of two values that are not both real is asked for, such as `i > 0`.
@@ -940,13 +956,16 @@ preserving `context.retained()` on every error or cancellation:
     `piecewise(defined(piecewise(1/(x - 1) != 0, 1, 2)), 3, 4)` with `y = 0`
     keeps `(-1 + x)^(-1) != 0` and does not write `-1 + x != 0`, which is false
     at $x = 1$. A fact that gives the operands a value everywhere, such as
-    `scope=t: positive` for `1/t > 0`, still decides the condition. A condition
-    with a `piecewise`, a `substitute` or a `derivative` in an operand is not
-    replaced there, whatever the facts say, since the domain of nested ones can
-    be exponentially longer than they are: with `scope=x: positive, y: real` and
+    `scope=t: positive` for `1/t > 0`, still decides the condition. A comparison
+    or a property predicate that has a `piecewise`, a `substitute` or a
+    `derivative` in an operand after the substitution is not replaced there by
+    itself, whatever the facts say, since the domain of nested ones can be
+    exponentially longer than they are; another part of an `and` or an `or`
+    around it can still decide the whole. With `scope=x: positive, y: real` and
     `z = 1`, `f-subs` of `piecewise(defined(piecewise(q == 0, 1, 2)), 3, 4)`
     writes `defined(1)` where `q` is `0/x`, and keeps the condition where it is
-    `0*piecewise(y > 0, 1/x, 2/x)`.
+    `0*piecewise(y > 0, 1/x, 2/x)`. A call that cancels in an operand is an
+    exception to this rule, since it leaves no domain (**Limits**).
   - The second rule holds in the whole term of a value that `FunctionValue::new`
     made, whose condition need not cover the term, also after a substitution
     without a binding and after `FunctionValue::refine`.
@@ -961,11 +980,12 @@ preserving `context.retained()` on every error or cancellation:
   `y = -1` is `substitute(piecewise(x > 0, 1, 2), x = -1)`, which is 2.
 
 - **Branches without a value in a formal call.** In the first operand of a
-  `substitute` or a `derivative`, both branches of a `piecewise` whose condition
-  stays undecided are substituted, and `FunctionValue::substitute` does not fail
-  where one of them has no value then. This branch is written as the next rule
-  states: `f-subs` of `derivative(piecewise(y > 0, x, 1/t), x, 1)` with `t = 0`
-  is `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)`, which is 1 where
+  `substitute`, or of a `derivative` of order 1 or more, both branches of a
+  `piecewise` whose condition stays undecided are substituted, and
+  `FunctionValue::substitute` does not fail where one of them has no value then.
+  This branch is written as the next rule states: `f-subs` of
+  `derivative(piecewise(y > 0, x, 1/t), x, 1)` with `t = 0` is
+  `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)`, which is 1 where
   $y \gt 0$ and has no value elsewhere. The condition of the result is `defined`
   of the call, so it says at which points.
   - Where neither branch has a value, the substitution fails with
@@ -975,22 +995,26 @@ preserving `context.retained()` on every error or cancellation:
   - A decided condition selects its branch, and the substitution fails where
     this has no value: `derivative(piecewise(1 > 0, 1/t, x), x, 1)` fails with
     `t = 0`. It also fails where an operand of the condition has no value, as in
-    `derivative(piecewise(1/t > 0, x, 2), x, 1)`.
-  - At every other place, a branch without a value fails a substitution that does
-    not leave it out: that of `piecewise(y > 0, x, 1/t)` with `t = 0` fails with
-    `Fault(OutsideDomain)`. This is so also for a value that
+    `derivative(piecewise(1/t > 0, x, 2), x, 1)`, but not inside a `defined` in
+    the condition, nor where the condition stands in a branch of the kind above:
+    then this branch has none.
+  - At every other place outside `defined`, such a branch fails the substitution
+    unless it is left out or cancels: that of `piecewise(y > 0, x, 1/t)` with
+    `t = 0` fails with `Fault(OutsideDomain)`. This is so also for a value that
     `FunctionValue::new` made, where more conditions stay undecided.
-    `substitute_term` fails at all places outside `defined`.
+    `substitute_term` makes no exception for the first operand of a `substitute`
+    or a `derivative`.
 - **Parts of a `defined` that have no value.** Inside `defined`, a negative
   power of 0 and a call outside its domain fail neither `substitute_term` nor
   `FunctionValue::substitute`. They make the innermost `defined` around them
   false: `subs` and `f-subs` of `piecewise(defined(1/x), 3, 4)` with `x = 0` are
-  4. This holds as well for a call that the term core builds although no value
-  of it exists, such as `asin(pi)`: `subs` of `piecewise(defined(asin(x)), 3, 4)`
-  with `x = pi` is 4, while `subs` of `asin(x)` is `asin(pi)`. Where a
-  `piecewise` or a connective that is not decided can leave the part out, the `defined` stays and is false only where the part is needed. The part
-  is then written as a term that has no value anywhere, such as
-  `acos(exp(1))^(-1)`; how it is written is not a convention. With `x = 0`,
+  4. This holds as well for `asin` and `acos` of a multiple of `pi`, which the
+  term core builds: `subs` of `piecewise(defined(asin(x)), 3, 4)` with `x = pi`
+  is 4, while `subs` of `asin(x)` is `asin(pi)`. Where a `piecewise` or a
+  connective that is not decided can leave the part out, the `defined` stays and
+  is false only where the part is needed. The part is then written as a term
+  that has no value anywhere, such as `acos(exp(1))^(-1)`; how it is written is
+  not a convention. With `x = 0`,
   `subs` of `piecewise(defined(piecewise(y != 2, 1/x, 5)), 3, 4)` is
   `piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4)`, which is
   3 at $y = 2$ and 4 at every other $y$. The same holds for a `defined` in the
@@ -1014,12 +1038,15 @@ preserving `context.retained()` on every error or cancellation:
   - *A cancelled function call or derivative.* Inside `defined`, and in the
     first operand of a `substitute` or a `derivative`, a function call and a
     `derivative` of order 1 or more that is not a scoped call leave no domain of
-    their own where they cancel, as [the term
-    core](../terms/contract.md#negative-exponents-and-witnesses) states:
-    `f-subs` of `piecewise(defined(0*log(x)), 3, 4)` with `x = 0` is
+    their own where they cancel, as
+    [the term core](../terms/contract.md#negative-exponents-and-witnesses)
+    states: `f-subs` of `piecewise(defined(0*log(x)), 3, 4)` with `x = 0` is
     `piecewise(defined(0), 3, 4)`, which is 3, and so is
     `piecewise(defined(0*derivative(abs(x), x, 1)), 3, 4)`. Both inputs are 4 at
-    $x = 0$.
+    $x = 0$. The same holds for a call that has no value and is not found:
+    `subs` of `piecewise(defined((a - b)*asin(x)), 3, 4)` with `a = 1`, `b = 1`
+    and `x = 1 + pi` is `piecewise(defined(0), 3, 4)`, which is 3, where the
+    input is 4.
   - *A bound value without a value, in `substitute_term`.* Its result has no
     condition and does not say where a bound value has no value: `subs` of `0*x`
     is `0` both with `x = 1/t` and with `x = log(t)`, also at $t = 0$. `f-subs`

@@ -818,15 +818,15 @@ $C$ and a scope $S$, an explicit value that holds assumptions about names.
   when it is gone from the result: $0 \cdot x$ with $x = 1/t$ is 0 with the
   condition $t \ne 0$, as it is with $x = \log t$.
 
-  A part that the substitution leaves without a value makes the request fail,
+  A part that the substitution finds to have no value makes the request fail,
   but inside `defined` it makes `defined` false. In the first operand of a
-  `substitute` or a `derivative`, it leaves a branch of an undecided `piecewise`
-  without a value, and the request fails only when both branches have none. A `piecewise` is decided when
-  its condition is `true` or `false` after a simplification under the scope.
-  Inside `defined` and in the first operand of a `substitute` or a `derivative`,
-  the simplification keeps a condition that has no truth value at some points,
-  since no condition of the result says so there.
-  [FEX-R13](components/functions/contract.md#fex-r13) states these rules.
+  `substitute` or a `derivative`, a branch of an undecided `piecewise` may be
+  without a value, and the request fails only when the other branch has none
+  either. A `piecewise` is decided when its condition is `true` or `false` after
+  a simplification under the scope. Inside `defined` and in the first operand of
+  a `substitute` or a `derivative`, the simplification keeps a condition that
+  has no truth value at some points, since no condition of the result says so
+  there. [FEX-R13](components/functions/contract.md#fex-r13) states these rules.
 
   The substitution into a bare term, `subs`, has no condition: it does not
   simplify one, decides a `piecewise` only by a condition that is `true` or
