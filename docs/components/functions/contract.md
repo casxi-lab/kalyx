@@ -407,10 +407,13 @@ a `piecewise` with an `and` or an `or` in its condition and a domain in a
 branch, as in `piecewise(and(q > k, y > k), 1/(x - k - 1), 2)` with the inner
 layer `q`, the condition of `f-ask` and that of `f-series` about double with
 each layer: that of `f-ask` has 24,878 bytes for 7 layers around `x`, with $k$
-from 1, and 8 layers fail under the default limits. In `f-series`, calls of
-`log` or `asin` that are nested without an `and` or an `or` are enough: the
-condition for `abs(z)*(q)` in `z`, with the layers `log(1/(q - k))` around `x`,
-has 11, 46, 250 and 1,669 bytes for 1 to 4 layers, and 5 layers fail.
+from 1, and 8 layers fail under the default limits. With an `and` and an `or`
+around one another in that condition, as in `or(and(q > k, y > k), x > k)`, it
+grows about four times with each layer: 15,365 bytes for 4 layers, and 5 fail.
+In `f-series`, calls of `log` or `asin` that are nested without an `and` or an
+`or` are enough: the condition for `abs(z)*(q)` in `z`, with the layers
+`log(1/(q - k))` around `x`, has 11, 46, 250 and 1,669 bytes for 1 to 4 layers,
+and 5 layers fail.
 
 `f-subs` computes the domain of these conditions again, and so do `f-refine`,
 `f-diff` and `f-series` where the scope decides a comparison in them whose
