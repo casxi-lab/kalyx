@@ -600,7 +600,10 @@ comments and string literals do not count:
   file that a `native-decision` item of `verification/tcb.json` names. Right
   after `|` on its line `native` is a constructor, and right after `.` on its
   line, unless `:` follows, it is a constructor or a field that is read; both
-  are allowed. An item admits an axiom only when its `file` is the path of the
+  are allowed. A dotted name is one name, so `{ w with cfg.native := true }`
+  passes, and so does a configuration that gives its fields by position, as
+  `⟨true, …⟩` does; only the audit and the comparator reject an axiom that these
+  lead to. An item admits an axiom only when its `file` is the path of the
   hand-written module that declares the axiom;
 - `axiom` appears only below `verification/externals/`;
 - a file of the statement side imports neither the root module `Kalyx` nor
@@ -717,8 +720,9 @@ edited there; a registered mutant may still edit one.
 
 - **What it edits.** Operators, integer literals, some integer methods, and the
   conditions of `if` and of the guards of `match` arms. It replaces no condition
-  of a `while`, and it edits nothing in a pattern, a type, a macro call, a
-  nested item, an array length or a generic argument.
+  or guard that is a single `let` and no condition of a `while`, and it edits
+  nothing in a pattern, a type, a macro call, a nested item, an array length or
+  a generic argument.
 - **Where.** An edit replaces the shortest text within its lines that occurs
   once in the file, or else those lines with the fewest more, at most 8, that
   occur once. A point without such a text is not generated and is counted in
@@ -881,7 +885,9 @@ with read-only repository permissions and no stored credentials:
   stage, `formal shard <name>/<i>` runs each part of each formal target, and
   `formal scoped <name>` runs each affected planned target alone, with its
   registration checked when its `proves` has an entry, and concludes it
-  `SCOPED`, or `REJECTED` with a problem;
+  `SCOPED`, or `REJECTED` with a problem. Its receipt is no part of the merge
+  record and the job is no required check, so a `REJECTED` there does not keep
+  the pull request from being merged, and its conclusion is read on its own;
 - `formal parts` downloads the part receipts and merges them with
   `cargo xtask formal merge`, and `formal merge`, `formal axioms`,
   `formal leanchecker` and `formal comparator` judge the merge record with
