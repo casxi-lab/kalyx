@@ -200,7 +200,8 @@ fn push_strict_condition_operands(
 /// condition.
 ///
 /// The function values that the library makes hold no witness in the term; one
-/// that `FunctionValue::new` makes can.
+/// that `FunctionValue::new` makes can, and its condition can leave out what else
+/// the term needs.
 pub(super) fn separate_witnesses(
     value: &FunctionValue,
     context: &mut Context,
@@ -208,7 +209,7 @@ pub(super) fn separate_witnesses(
     if !value.term().has_negative_power() {
         return Ok((value.term().clone(), value.condition().clone()));
     }
-    let (term, witnesses) = remove_negative_exponents(value.term(), context)?;
+    let (term, witnesses) = remove_witnesses(value.term(), value.holds_scoped_call(), context)?;
     let condition = if domain::is_truth(&witnesses) == Some(true) {
         value.condition().clone()
     } else {
@@ -858,7 +859,59 @@ fn finish_sum(
         }
     }
     let combined = Term::sum(&summands, context)?;
+    let monomials: usize = summands.iter().map(monomial_count).sum();
+    if region.whole && monomial_count(&combined) < monomials {
+        drop_cancelled_cores(&summands, &combined, region, context)?;
+    }
     strip_sum_zero_witness(combined, region, context)
+}
+
+/// The number of monomials of `term` as a summand; a number is none.
+fn monomial_count(term: &Term) -> usize {
+    match term.as_sum() {
+        Some((_, _, cores)) => cores.len(),
+        None => usize::from(term.kind() != TermKind::Number),
+    }
+}
+
+/// Records the cores of `summands` that `combined`, their sum, no longer holds.
+/// The rewriting can make two cores equal, as in `log(y + 0/x) - log(y)`; they
+/// cancel then, and the witness that the sum keeps names only the poles inside
+/// them.
+fn drop_cancelled_cores(
+    summands: &[Term],
+    combined: &Term,
+    region: &mut Region,
+    context: &mut Context,
+) -> Result<()> {
+    let mut before = Vec::new();
+    for summand in summands {
+        push_monomial_cores(summand, &mut before, context)?;
+    }
+    let mut after = Vec::new();
+    push_monomial_cores(combined, &mut after, context)?;
+    let before = sort_and_dedup_terms(&before, context)?;
+    let after = sort_and_dedup_terms(&after, context)?;
+    for core in subtract_sorted_terms(&before, &after, context)? {
+        region.drop_core(&core, context)?;
+    }
+    Ok(())
+}
+
+/// Adds the cores of the monomials of `term` as a summand to `cores`.
+fn push_monomial_cores(term: &Term, cores: &mut Vec<Term>, context: &mut Context) -> Result<()> {
+    if let Some((_, _, own)) = term.as_sum() {
+        for core in own {
+            context.charge(1)?;
+            cores.push(core.clone());
+        }
+    } else if let Some((_, factors)) = term.as_product() {
+        cores.push(Term::product(factors, context)?);
+    } else if term.kind() != TermKind::Number {
+        context.charge(1)?;
+        cores.push(term.clone());
+    }
+    Ok(())
 }
 
 /// Strips any zero product or zero monomial witness from `sum_term`.

@@ -356,7 +356,7 @@ pub(super) fn differentiate(
 
     let scope = value.assumptions();
     let var_term = Term::symbol(variable, context)?;
-    let (mut current_term, mut current_cond) = if value.separated {
+    let (mut current_term, mut current_cond) = if value.separated || !value.holds_scoped_call() {
         (value.term().clone(), value.condition().clone())
     } else {
         witness::separate_witnesses(value, context)?

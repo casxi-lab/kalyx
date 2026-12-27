@@ -154,12 +154,21 @@ pub(super) fn refine(
 ) -> Result<FunctionValue> {
     let scope = value.assumptions().merge(extra, context)?;
     // A witness can lie in an operand inside a scoped call of the value.
-    let whole = value.term().holds_scoped_call() || value.condition().holds_scoped_call();
+    let whole = value.holds_scoped_call();
 
     // Iteratively refine the value term and remove any newly exposed
     // cancelled negative-exponent witnesses until witness removal makes no
     // further change.
-    let mut current_term = value.term().clone();
+    //
+    // `scope` can select a branch of a call that a witness holds, and what the
+    // branch needs would be lost with it, so the witnesses go first.
+    let (mut current_term, condition) = if value.separated || !whole {
+        (value.term().clone(), value.condition().clone())
+    } else {
+        let (term, condition) = witness::separate_witnesses(value, context)?;
+        let empty = Assumptions::new();
+        (term, refine_condition(condition, &empty, whole, context)?)
+    };
     let mut all_extra_conds: Vec<Term> = Vec::new();
     loop {
         context.charge(REFINE_CHARGE)?;
@@ -179,30 +188,40 @@ pub(super) fn refine(
     // Conjoin the original domain condition with any newly preserved
     // conditions and simplify under the merged scope.
     let mut cond_parts = Vec::with_capacity(all_extra_conds.len().saturating_add(1));
-    cond_parts.push(value.condition().clone());
+    cond_parts.push(condition);
     cond_parts.extend(all_extra_conds);
-    let mut current_cond = domain::conjoin(&cond_parts, context)?;
+    let joined = domain::conjoin(&cond_parts, context)?;
+    let current_cond = refine_condition(joined, &scope, whole, context)?;
+
+    // `FunctionValue::separated` rejects literal `false` with
+    // `Fault(OutsideDomain)` and checks combined `LimitScope::Value` storage.
+    FunctionValue::separated(current_term, current_cond, scope, context)
+}
+
+/// Refines `condition` under `scope` until the conditions that its operands
+/// leave change nothing further.
+fn refine_condition(
+    condition: Term,
+    scope: &Assumptions,
+    whole: bool,
+    context: &mut Context,
+) -> Result<Term> {
+    let mut current_cond = condition;
     loop {
         context.charge(REFINE_CHARGE)?;
-        let refined_cond = refine_tree(&current_cond, &scope, whole, context)?;
+        let refined_cond = refine_tree(&current_cond, scope, whole, context)?;
         if refined_cond.extra_conds.is_empty() {
-            current_cond = refined_cond.term;
-            break;
+            return Ok(refined_cond.term);
         }
         let mut next_parts = Vec::with_capacity(refined_cond.extra_conds.len().saturating_add(1));
         next_parts.push(refined_cond.term);
         next_parts.extend(refined_cond.extra_conds);
         let next_cond = absorb_and_or(domain::conjoin(&next_parts, context)?, context)?;
         if next_cond.equals(&current_cond, context)? {
-            current_cond = next_cond;
-            break;
+            return Ok(next_cond);
         }
         current_cond = next_cond;
     }
-
-    // `FunctionValue::separated` rejects literal `false` with
-    // `Fault(OutsideDomain)` and checks combined `LimitScope::Value` storage.
-    FunctionValue::separated(current_term, current_cond, scope, context)
 }
 
 /// One step on the explicit heap stack of [`simplify_condition_tree_only`].

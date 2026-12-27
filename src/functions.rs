@@ -131,6 +131,12 @@ impl FunctionValue {
     /// Constructs a validated function value from `term`, `condition`, and
     /// `assumptions`.
     ///
+    /// The condition is taken as it is given: whether it covers the domain of
+    /// `term` is up to the caller, and a part of the domain that it leaves out can
+    /// be lost when an operation drops the part of `term` that needs it.
+    /// [`FunctionValue::parse`] and [`FunctionValue::from_term`] compute the
+    /// domain.
+    ///
     /// Checks the syntax classes of `term` and `condition`, charges one work
     /// unit, rejects a literal `false` condition with `Fault(OutsideDomain)`,
     /// and validates the three-part combined storage against `LimitScope::Value`.
@@ -182,6 +188,12 @@ impl FunctionValue {
             assumptions,
             separated: false,
         })
+    }
+
+    /// Whether the term or the condition holds a scoped call. A witness can lie
+    /// inside the call then.
+    fn holds_scoped_call(&self) -> bool {
+        self.term.holds_scoped_call() || self.condition.holds_scoped_call()
     }
 
     /// [`FunctionValue::new`] for a term that [`remove_negative_exponents`]
@@ -562,6 +574,13 @@ impl StorageCost for FunctionValue {
 /// and `substitute` calls are treated as opaque atoms, so
 /// `0 * substitute(1/t, t = x)` returns
 /// `(0, defined(substitute(t^(-1), t = x)))`.
+///
+/// The rewriting can make further parts cancel, as in `sin(0/x)*log(y)`, which
+/// becomes 0. The condition holds the whole domain of such a part only when
+/// `term` holds a `piecewise` with a negative power or a `substitute` with one in
+/// its first operand; otherwise it holds the strict negative bases of the part,
+/// and not that `log(y)` needs `y != 0`. The condition of a [`FunctionValue`]
+/// that is parsed or built from a term holds these domains in either case.
 ///
 /// # Errors
 ///
