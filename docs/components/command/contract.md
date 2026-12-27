@@ -1434,7 +1434,13 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   0.2, which is 3 at $y = 1$, where the request means 4. Now it is
   `piecewise(defined(piecewise(y != 2, acos(exp(1))^(-1), 5)), 3, 4)`, which is
   4 there: the part is written as a term that has no value anywhere, and which
-  term that is, is not a convention. `subs` does the same, so a division by 0
+  term that is, is not a convention. The same holds for `asin(pi)` and the other
+  calls that release 0.2 wrote although they have no value: `f-subs` of
+  `piecewise(defined(asin(x) - asin(z)), 3, 4)` with `x = pi` and `z = pi` is 4
+  in both releases, but that of
+  `piecewise(defined(piecewise(y > 0, asin(x) - asin(z), 5)), 3, 4)` was
+  `piecewise(defined(piecewise(y > 0, 0, 5)), 3, 4)` in release 0.2, which is 3
+  for $y \gt 0$, where the request means 4. `subs` does the same, so a division by 0
   inside `defined` is no longer an error of `subs`: `subs` of
   `piecewise(defined(1/x), 3, 4)` with `x = 0` failed with `DivisionByZero` and
   is `4` now, as it is with `f-subs` in both releases. Outside `defined` it
@@ -1463,22 +1469,29 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   `scope=x: positive` and `binding=y = -1` was `substitute(1, x = -1)` in
   release 0.2, where the request means 2, and is
   `substitute(piecewise(x > 0, 1, 2), x = -1)` now. A branch that release 0.2
-  left out by such a fact, or by a truth value of the kind above, can have no
-  value. The request has an answer all the same: `f-subs` of
-  `derivative(piecewise(x > 0, x, 1/t), x, 1)` with `scope=x: positive` and
-  `binding=t = 0` was `derivative(x, x, 1)` and is
-  `derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)`. Such a branch is
-  computed now, and a limit that it runs out of fails the request: with `t^4000`
-  in the place of `1/t` and `binding=t = 2^4000`, the answer of release 0.2
-  becomes `ResourceLimit`. This holds also where release 0.2 failed because it
-  had rewritten the condition: `f-subs` of
-  `derivative(piecewise(0/u == 0, x, 1/t), x, 1)` with `binding=t = 0` was
-  `OutsideDomain` and is
-  `derivative(piecewise(0*u^(-1) == 0, x, acos(exp(1))^(-1)), x, 1)`. The other
-  way round, a request fails now where the `scope` leaves no point at which the
-  input has a value and release 0.2 had taken the other branch: `f-subs` of
-  `derivative(piecewise(0/u == 0, 1/t, x), x, 1)` with `scope=u: zero` and
-  `binding=t = 0` was `derivative(x, x, 1)` and is `OutsideDomain`.
+  left out by such a fact, or by a truth value of the kind above, is computed
+  now, and a limit that it runs out of fails the request: `f-subs` of
+  `derivative(piecewise(x > 0, x, t^4000), x, 1)` with `scope=x: positive` and
+  `binding=t = 2^4000` was `derivative(x, x, 1)` and is `ResourceLimit`.
+- In `f-subs`, a branch that has no value no longer fails the request in the
+  first operand of a `substitute` or of a `derivative`, where the condition of
+  its `piecewise` stays undecided. The branch is written as such a term without
+  a value. `f-subs` of `derivative(piecewise(y > 0, x, 1/t), x, 1)` with
+  `binding=t = 0` was `OutsideDomain` in release 0.2 and is
+  `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)` now, which is 1
+  where $y \gt 0$ and has no value elsewhere. So a request of the kind above
+  keeps an answer: the same with `x > 0` in place of `y > 0` and
+  `scope=x: positive` was `derivative(x, x, 1)` and is
+  `derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)`. The request still
+  fails where neither branch has a value, where the condition is decided and the
+  branch that it selects has none, and where an operand of the condition has
+  none. The answer can have no value at any point that the `scope` allows, where
+  the input has none: `f-subs` of `derivative(piecewise(0/u == 0, 1/t, x), x, 1)`
+  with `scope=u: zero` and `binding=t = 0` was `derivative(x, x, 1)` in release
+  0.2, which is 1, and is
+  `derivative(piecewise(0*u^(-1) == 0, acos(exp(1))^(-1), x), x, 1)` now. At
+  every other place such a branch fails `f-subs` as before, and it fails `subs`
+  at every place outside `defined`.
 - Where `f-series` has coefficients, its condition holds the poles of the
   parameters that no coefficient shows. For every negative power in the
   expression that it expands whose base does not hold the variable, the

@@ -477,6 +477,16 @@ of the session.
   `piecewise(x > 2, derivative(l, t, 0), 7)` at `x = 0` fails with
   `FaultKind::OutsideDomain`. The result differs from that of the text with the
   values written out in these ways:
+  - A branch in the first operand that has no value with the stored values does
+    not always fail, as in `f-subs`. After `n` is bound to `0`, `fexpr` of
+    `derivative(piecewise(y > 0, x, 1/n), x, 1)` is
+    `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)`, and `approx` of
+    `piecewise(defined(derivative(piecewise(piecewise(1/u == 0, 0, 1) == 1, 1/n, x), x, 1)), 3, 4)`
+    at `u = 1` and `x = 1` is `MathState::Undecided`, where the text means 4. At
+    every other place the name fails as the text does: `fexpr` of
+    `piecewise(y > 0, x, 1/n)` fails with `FaultKind::DivisionByZero`, and so do
+    `simplify`, `eval`, `ineq` and `subs` of the first expression. These results
+    are still to change before release 0.3.
   - Every name with a stored value, in the first operand of the call or not, must
     have a value of the kind `term`. Another kind fails with
     `FaultKind::Unsupported`, also where the name cancels and in a branch that is

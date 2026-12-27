@@ -819,7 +819,9 @@ $C$ and a scope $S$, an explicit value that holds assumptions about names.
   condition $t \ne 0$, as it is with $x = \log t$.
 
   A part that the substitution leaves without a value makes the request fail,
-  but inside `defined` it makes `defined` false. A `piecewise` is decided when
+  but inside `defined` it makes `defined` false. In the first operand of a
+  `substitute` or a `derivative`, it leaves a branch of an undecided `piecewise`
+  without a value, and the request fails only when both branches have none. A `piecewise` is decided when
   its condition is `true` or `false` after a simplification under the scope.
   Inside `defined` and in the first operand of a `substitute` or a `derivative`,
   the simplification keeps a condition that has no truth value at some points,

@@ -960,21 +960,35 @@ preserving `context.retained()` on every error or cancellation:
   `substitute(piecewise(x > 0, 1, 2), x = y)` with `scope=x: positive` and
   `y = -1` is `substitute(piecewise(x > 0, 1, 2), x = -1)`, which is 2.
 
-  A condition in such an operand can be undecided only because of such a fact,
-  or only because of the points where it has no truth value. The branch that
-  would otherwise not be selected can then be without a value and does not fail
-  the request: `derivative(piecewise(x > 0, x, 1/t), x, 1)` with
-  `scope=x: positive` and `t = 0` has an answer, in which that branch is written
-  as the next rule states. So has `derivative(piecewise(0/u == 0, x, 1/t), x, 1)`
-  with `t = 0`, whose condition is true wherever it has a truth value. Release
-  0.2 wrote this condition as `u != 0`, which can be false, and failed with
-  `Fault(OutsideDomain)`.
+- **Branches without a value in a formal call.** In the first operand of a
+  `substitute` or a `derivative`, both branches of a `piecewise` whose condition
+  stays undecided are substituted, and `FunctionValue::substitute` does not fail
+  where one of them has no value then. This branch is written as the next rule
+  states: `f-subs` of `derivative(piecewise(y > 0, x, 1/t), x, 1)` with `t = 0`
+  is `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)`, which is 1 where
+  $y \gt 0$ and has no value elsewhere. The condition of the result is `defined`
+  of the call, so it says at which points.
+  - Where neither branch has a value, the substitution fails with
+    `Fault(OutsideDomain)`, as with `log(t)` in place of `x` in this example.
+    Inside a branch that can be left out itself, it makes this branch one
+    without a value.
+  - A decided condition selects its branch, and the substitution fails where
+    this has no value: `derivative(piecewise(1 > 0, 1/t, x), x, 1)` fails with
+    `t = 0`. It also fails where an operand of the condition has no value, as in
+    `derivative(piecewise(1/t > 0, x, 2), x, 1)`.
+  - At every other place, a branch without a value fails a substitution that does
+    not leave it out: that of `piecewise(y > 0, x, 1/t)` with `t = 0` fails with
+    `Fault(OutsideDomain)`. This is so also for a value that
+    `FunctionValue::new` made, where more conditions stay undecided.
+    `substitute_term` fails at all places outside `defined`.
 - **Parts of a `defined` that have no value.** Inside `defined`, a negative
   power of 0 and a call outside its domain fail neither `substitute_term` nor
   `FunctionValue::substitute`. They make the innermost `defined` around them
   false: `subs` and `f-subs` of `piecewise(defined(1/x), 3, 4)` with `x = 0` are
-  4. Where a `piecewise` or a connective that is not decided can leave the part
-  out, the `defined` stays and is false only where the part is needed. The part
+  4. This holds as well for a call that the term core builds although no value
+  of it exists, such as `asin(pi)`: `subs` of `piecewise(defined(asin(x)), 3, 4)`
+  with `x = pi` is 4, while `subs` of `asin(x)` is `asin(pi)`. Where a
+  `piecewise` or a connective that is not decided can leave the part out, the `defined` stays and is false only where the part is needed. The part
   is then written as a term that has no value anywhere, such as
   `acos(exp(1))^(-1)`; how it is written is not a convention. With `x = 0`,
   `subs` of `piecewise(defined(piecewise(y != 2, 1/x, 5)), 3, 4)` is
