@@ -117,12 +117,12 @@ private theorem mem_of_coefficientOf_ne {t : Term} {ms : List (ℚ × Term)}
 
 /-! ## Cancellation -/
 
-/-- The bases of the witness monomial that `cancelMonomials` adds to `ms`. -/
+/-- The keepers of the witness monomial that `cancelMonomials` adds to `ms`. -/
 @[expose] public def cancelPoles (o : Orders) (ms : List (ℚ × Term)) : List Term :=
   maxPoles o (uncovered (Term.polesPairs (ms.filter fun m => decide (m.1 = 0)))
     (Term.polesPairs (ms.filter fun m => decide (m.1 ≠ 0))))
 
-/-- `cancelMonomials`: the nonzero monomials, with the witness inserted when it has bases. -/
+/-- `cancelMonomials`: the nonzero monomials, with the witness inserted when it has keepers. -/
 public theorem cancelMonomials_eq (o : Orders) (ms : List (ℚ × Term)) :
     cancelMonomials o ms = if cancelPoles o ms = [] then ms.filter (fun m => decide (m.1 ≠ 0))
       else insertBy (monomialCmp o) (0, witnessCore o (cancelPoles o ms))
@@ -187,7 +187,7 @@ private theorem mem_uncovered_iff {L X : List (ℚ × Term)} (w : ℚ × Term �
       fun ⟨m', ⟨hm', h'⟩, hb'⟩ => hn m'.2 (by rwa [← hcoef m' hm']) hb'⟩
     by_contra h; exact hn n.2 (by rwa [← e, ← hcoef m hm]) hb
 
-/-- The uncovered bases of merged monomials are `Unc` of the monomials. -/
+/-- The uncovered open poles of merged monomials are `Unc` of the monomials. -/
 private theorem cancelPoles_merge {o : Orders} (hc : TotalCmp (Term.cmp o)) (X : List (ℚ × Term))
     (b : Term) :
     b ∈ uncovered (Term.polesPairs ((mergeMonomials o X).filter fun m => decide (m.1 = 0)))

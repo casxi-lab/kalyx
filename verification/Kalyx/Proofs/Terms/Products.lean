@@ -551,7 +551,7 @@ public theorem settleItems_coeff {o : Orders} {me : ℕ} : ∀ {fuel : ℕ} {p s
 
 /-- The settled factors and the ones have the open poles of the factors of the items and of
 the ones. -/
-public theorem settle_N {o : Orders} {me fuel : ℕ} {p s : ProductParts}
+public theorem settle_poles {o : Orders} {me fuel : ℕ} {p s : ProductParts}
     (hz : ∀ y ∈ p.items, y.2 ≠ 0)
     (hs : settleItems o me fuel ⟨p.coefficient, p.items, []⟩ = .value s) (b : Term) :
     b ∈ Term.polesList (s.items.map itemFactor ++ (p.ones ++ s.ones)) ↔
@@ -560,13 +560,13 @@ public theorem settle_N {o : Orders} {me fuel : ℕ} {p s : ProductParts}
   simp only [partsTerms, List.append_nil, mem_polesList_append, polesList_itemFactor] at h ⊢
   tauto
 /-- The settled factors and all the ones of a product have the open poles of its operands. -/
-public theorem settled_N {o : Orders} {me fuel : ℕ} {ts : List Term}
+public theorem settled_poles {o : Orders} {me fuel : ℕ} {ts : List Term}
     {p s : ProductParts} (hp : productParts me ts = .value p)
     (hs : settleItems o me fuel ⟨p.coefficient, p.items, []⟩ = .value s) (b : Term) :
     b ∈ Term.polesList (s.items.map itemFactor ++ (p.ones ++ s.ones)) ↔
       b ∈ Term.polesList ts := by
   obtain ⟨hz, hN⟩ := Bases.productParts_poles hp
-  rw [settle_N hz hs, ← hN, partsTerms, mem_polesList_append, mem_polesList_append,
+  rw [settle_poles hz hs, ← hN, partsTerms, mem_polesList_append, mem_polesList_append,
     polesList_itemFactor]
 /-- A product of values: its operands are values, its parts and their assembly. -/
 public theorem mkProduct_split {o : Orders} {me : ℕ} {ts : List Term} {u : Term}
@@ -588,7 +588,7 @@ public theorem mkProduct_zero (o : Orders) (ho : o.Total) (me : ℕ) {ts : List 
     obtain ⟨p', -, rfl⟩ := map_eq_value.1 hp'
     cases hr; simp
   unfold finish; dsimp only; rw [ite_eq_left (settleItems_coeff hs hc)]
-  have := settled_N hp hs
+  have := settled_poles hp hs
   simp only [Term.polesList, Term.poles, List.nil_append] at this
   rw [maxPoles_congr (termCmp_total o ho) this]
 /-- A one `w⁰` whose `w` is an open pole of the other operands does not change a product. -/
@@ -606,7 +606,7 @@ public theorem mkProduct_one (o : Orders) (ho : o.Total) (me : ℕ) {w : Term} {
   rcases hs : settleItems o me _ ⟨p.coefficient, p.items, []⟩ with s | _ | _ <;> try rfl
   dsimp only; congr 1
   refine finish_congr (termCmp_total o ho) fun x => ?_
-  have := settled_N hp hs x
+  have := settled_poles hp hs x
   rw [mem_polesList_append] at this
   have hx : x ∈ Term.poles w → x ∈ Term.polesList ts := polesList_trans hw
   simp only [List.cons_append, Term.polesList, List.mem_append, poles_power_nonneg le_rfl]

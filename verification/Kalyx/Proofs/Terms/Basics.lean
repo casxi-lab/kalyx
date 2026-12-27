@@ -212,26 +212,6 @@ public theorem mem_negBases {t b : Term} :
     exact ⟨fun ⟨m, hm, hb⟩ => let ⟨k, hk, hc, hn⟩ := (ih m hm).1 hb; ⟨k, hk, hc, m, hm, hn⟩,
       fun ⟨k, hk, hc, m, hm, hn⟩ => ⟨m, hm, (ih m hm).2 ⟨k, hk, hc, hn⟩⟩⟩
 
-/-- A base of `N` is not a constant. -/
-public theorem negBases_isConstant {t b : Term} (h : b ∈ t.negBases) : b.isConstant = false :=
-  let ⟨_, _, hc, _⟩ := mem_negBases.1 h; hc
-/-- A base of `N` is a node. -/
-public theorem negBases_mem_nodes {t b : Term} (h : b ∈ t.negBases) : b ∈ t.nodes :=
-  let ⟨_, _, _, hn⟩ := mem_negBases.1 h
-  nodes_trans hn (by rw [Term.nodes]; exact .tail _ (mem_nodes_self b))
-/-- A base of `N` is smaller than the term. -/
-public theorem negBases_size {t b : Term} (h : b ∈ t.negBases) : b.size < t.size := by
-  obtain ⟨k, -, -, hn⟩ := mem_negBases.1 h
-  have := size_le hn; simp only [Term.size] at this; omega
-/-- `N` is transitive. -/
-public theorem negBases_trans {t b c : Term} (hb : b ∈ t.negBases) (hc : c ∈ b.negBases) :
-    c ∈ t.negBases :=
-  let ⟨k, hk, hk', hn⟩ := mem_negBases.1 hc
-  mem_negBases.2 ⟨k, hk, hk', nodes_trans (negBases_mem_nodes hb) hn⟩
-/-- `N` of a power with an exponent of at least 0 is that of its base. -/
-public theorem negBases_power_pos {b : Term} {k : ℤ} (hk : 0 ≤ k) :
-    (Term.power b k).negBases = b.negBases := by simp [Term.negBases, not_lt.2 hk]
-
 /-! ## The merge condition of powers -/
 
 /-- The merge condition holds exactly for a nonnegative inner or a positive outer exponent. -/
@@ -403,12 +383,6 @@ public theorem sumContent_scale {a : ℚ} (ha : a ≠ 0) (c : ℚ) : ∀ ms : Li
   | (b, t) :: ms => by
     simp only [List.map_cons, sumContent, mul_eq_zero, ha, false_or, sumContent_scale ha c ms]
     split_ifs <;> rfl
-
-/-- Scaled monomials hold the same bases in `N`. -/
-public theorem negBasesPairs_map (a : ℚ) : ∀ ms : List (ℚ × Term),
-    Term.negBasesPairs (ms.map fun m => (a * m.1, m.2)) = Term.negBasesPairs ms
-  | [] => rfl
-  | (_, t) :: ms => by simp only [List.map_cons, Term.negBasesPairs, negBasesPairs_map a ms]
 
 /-! ## Nodes that come from the operands -/
 

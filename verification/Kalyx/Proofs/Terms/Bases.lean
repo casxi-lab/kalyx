@@ -33,7 +33,7 @@ private theorem negBases_of_poles {ts : List Term} {u : Term}
     Iff.rfl, mem_negBases_poles]
   simp only [h, Term.poles]
 
-/-- The core of a product, and the witnesses of terms that come from `ts` come from `ts`. -/
+/-- The core of a product of factors that come from `ts` comes from `ts`. -/
 private theorem openFrom_productCore {ts fs : List Term} (h : ∀ f ∈ fs, OpenFrom ts f) :
     OpenFrom ts (productCore fs) := by
   unfold productCore; split
@@ -158,13 +158,13 @@ private def PartsOf (ts : List Term) (p : ProductParts) : Prop :=
   (∀ b, b ∈ Term.polesList (partsTerms p) ↔ b ∈ Term.polesList ts) ∧
     (∀ x ∈ p.items, x.2 ≠ 0) ∧ ∀ s ∈ partsTerms p, OpenFrom ts s
 
-/-- Parts of `ts` stand for `ts'` when `ts` has the `N` of `ts'` and is built from it. -/
+/-- Parts of `ts` stand for `ts'` when `ts` has the open poles of `ts'` and is built from it. -/
 private theorem partsOf_trans {ts ts' : List Term} {p : ProductParts} (h : PartsOf ts p)
     (hN : ∀ b, b ∈ Term.polesList ts ↔ b ∈ Term.polesList ts')
     (hn : ∀ t ∈ ts, OpenFrom ts' t) : PartsOf ts' p :=
   ⟨fun b => (h.1 b).trans (hN b), h.2.1, fun s hs => (h.2.2 s hs).trans hn⟩
 
-/-- One item `(X, q)` stands for `t` when its power has `N(t)` and `X` is built from `t`. -/
+/-- One item `(X, q)` stands for `t` when its power has the poles of `t` and `X` comes from `t`. -/
 private theorem partsOf_item {t X : Term} {q : ℤ} (c : ℚ) (hq : q ≠ 0)
     (hN : ∀ x, x ∈ Term.poles (.power X q) ↔ x ∈ Term.poles t) (hn : OpenFrom [t] X) :
     PartsOf [t] ⟨c, [(X, q)], []⟩ :=
@@ -201,7 +201,7 @@ private theorem partsOf_union {γ δ : Type} {f : γ → Result δ} {g : γ → 
         List.mem_append_right _ (List.mem_map.2 ⟨x, hx, (List.mem_singleton.1 ht).symm⟩)
 
 /-- The parts of a power `t ^ q`, `q ≥ 1`, of an item stand for `t`. -/
-private theorem itemParts_bases {me : ℕ} {q : ℤ} (hq : 1 ≤ q) {t : Term} {p : ProductParts}
+private theorem itemParts_partsOf {me : ℕ} {q : ℤ} (hq : 1 ≤ q) {t : Term} {p : ProductParts}
     (h : itemParts me q t = .value p) : PartsOf [t] p := by
   have hs : OpenFrom [t] t := .self (List.mem_singleton_self t)
   have hpos : ∀ b : Term, Term.poles (.power b q) = Term.poles b := fun b =>
@@ -224,7 +224,7 @@ private theorem itemParts_bases {me : ℕ} {q : ℤ} (hq : 1 ≤ q) {t : Term} {
     exact partsOf_item _ (by omega) (fun x => by rw [hpos]) hs
 
 /-- The parts of a power `t ^ q`, `q ≥ 1`, of a term stand for `t`. -/
-private theorem factorParts_bases {me : ℕ} {q : ℤ} (hq : 1 ≤ q) {t : Term} {p : ProductParts}
+private theorem factorParts_partsOf {me : ℕ} {q : ℤ} (hq : 1 ≤ q) {t : Term} {p : ProductParts}
     (h : factorParts me q t = .value p) : PartsOf [t] p := by
   cases t with
   | number r =>
@@ -233,20 +233,20 @@ private theorem factorParts_bases {me : ℕ} {q : ℤ} (hq : 1 ≤ q) {t : Term}
   | product c fs =>
     obtain ⟨ps, hps, h⟩ := bind_eq_value.1 h; simp only [pure_value, Result.value.injEq] at h; subst h
     have := partsOf_union (base := []) (g := id) (view := id)
-      (p := ps.foldl ProductParts.append ⟨c ^ q, [], []⟩) hps (fun x _ r h => itemParts_bases hq h)
+      (p := ps.foldl ProductParts.append ⟨c ^ q, [], []⟩) hps (fun x _ r h => itemParts_partsOf hq h)
       (fun s => by rw [mem_partsTerms_foldl]; simp [partsTerms])
       (fun y hy => by simpa using (mem_items_foldl ps _).1 hy)
     exact partsOf_trans (by simpa using this) (fun b => by simp [Term.polesList, Term.poles])
       ((kept_openFrom _).product.1 (.self (List.mem_singleton_self _)))
-  | _ => exact itemParts_bases hq (by simpa [factorParts] using h)
+  | _ => exact itemParts_partsOf hq (by simpa [factorParts] using h)
 
 /-- The parts of the operands of a product stand for them. -/
-private theorem productParts_bases {me : ℕ} {ts : List Term} {p : ProductParts}
+private theorem productParts_partsOf {me : ℕ} {ts : List Term} {p : ProductParts}
     (h : productParts me ts = .value p) : PartsOf ts p := by
   obtain ⟨ps, hps, h⟩ := bind_eq_value.1 h; simp only [pure_value, Result.value.injEq] at h; subst h
   simpa using partsOf_union (base := []) (g := id) (view := id)
     (p := ps.foldl ProductParts.append ProductParts.unit) hps
-    (fun x _ r h => factorParts_bases le_rfl h)
+    (fun x _ r h => factorParts_partsOf le_rfl h)
     (fun s => by rw [mem_partsTerms_foldl]; simp [partsTerms, ProductParts.unit])
     (fun y hy => by simpa [ProductParts.unit] using (mem_items_foldl ps _).1 hy)
 
@@ -254,10 +254,10 @@ private theorem productParts_bases {me : ℕ} {ts : List Term} {p : ProductParts
 public theorem productParts_poles {me : ℕ} {ts : List Term} {p : ProductParts}
     (h : productParts me ts = .value p) : (∀ x ∈ p.items, x.2 ≠ 0) ∧
       ∀ b, b ∈ Term.polesList (partsTerms p) ↔ b ∈ Term.polesList ts :=
-  ⟨(productParts_bases h).2.1, (productParts_bases h).1⟩
+  ⟨(productParts_partsOf h).2.1, (productParts_partsOf h).1⟩
 
-/-- Merging items keeps `N` of their powers and their bases; exponents 0 only over constants. -/
-private theorem mergeItems_bases (o : Orders) (items : List (Term × ℤ))
+/-- Merging keeps the open poles of the powers, and the bases; exponents 0 only over constants. -/
+private theorem mergeItems_poles (o : Orders) (items : List (Term × ℤ))
     (hn : ∀ x ∈ items, x.2 ≠ 0) :
     (∀ b, b ∈ Term.polesList ((mergeItems o items).map fun y => Term.power y.1 y.2) ↔
       b ∈ Term.polesList (items.map fun y => Term.power y.1 y.2)) ∧
@@ -292,7 +292,7 @@ private theorem mergeItems_bases (o : Orders) (items : List (Term × ℤ))
     · exact .inr rfl
 
 /-- The parts that the reduction of an item returns, all together, stand for its power. -/
-private theorem reduceItem_bases {me : ℕ} {x : Term × ℤ} {r : ProductParts × List (Term × ℤ)}
+private theorem reduceItem_partsOf {me : ℕ} {x : Term × ℤ} {r : ProductParts × List (Term × ℤ)}
     (hx : x.2 ≠ 0 ∨ x.1.isConstant = true) (h : reduceItem me x = .value r) :
     PartsOf [Term.power x.1 x.2] ⟨r.1.coefficient, r.1.items ++ r.2, r.1.ones⟩ := by
   obtain ⟨b, k⟩ := x
@@ -326,7 +326,7 @@ private theorem reduceItem_bases {me : ℕ} {x : Term × ℤ} {r : ProductParts 
     · rename_i hnk
       obtain ⟨p, hp, h⟩ := bind_eq_value.1 h
       simp only [pure_value, Result.value.injEq] at h; subst h
-      obtain ⟨hP1, hP2, hP3⟩ := factorParts_bases (Int.le_ediv_of_mul_le (by omega)
+      obtain ⟨hP1, hP2, hP3⟩ := factorParts_partsOf (Int.le_ediv_of_mul_le (by omega)
         (by simpa using hnk)) hp
       have hkn : 0 ≤ k % n := Int.emod_nonneg _ (by omega)
       have gen : ∀ L : List (Term × ℤ), (∀ y ∈ L, y.1 = b ∧ 0 < y.2) →
@@ -352,17 +352,17 @@ private theorem reduceItem_bases {me : ℕ} {x : Term × ℤ} {r : ProductParts 
     · simp only [Result.value.injEq] at h; subst h; exact one hk
 
 /-- A round of merging and reduction: its next state stands for the parts before it. -/
-private theorem round_bases {o : Orders} {me : ℕ} {p : ProductParts}
+private theorem round_partsOf {o : Orders} {me : ℕ} {p : ProductParts}
     {rs : List (ProductParts × List (Term × ℤ))} (hn : ∀ x ∈ p.items, x.2 ≠ 0)
     (hrs : (mergeItems o p.items).mapM (reduceItem me) = .value rs) :
     PartsOf (partsTerms p) ⟨p.coefficient * (rs.map fun r => r.1.coefficient).prod,
       (rs.map fun r => r.1.items).flatten ++ (rs.map Prod.snd).flatten,
       p.ones ++ (rs.map fun r => r.1.ones).flatten⟩ := by
-  obtain ⟨hm1, hm2⟩ := mergeItems_bases o p.items hn
+  obtain ⟨hm1, hm2⟩ := mergeItems_poles o p.items hn
   refine partsOf_trans (partsOf_union (g := fun x : Term × ℤ => Term.power x.1 x.2)
     (base := p.ones) (view := fun r : ProductParts × List (Term × ℤ) =>
       ⟨r.1.coefficient, r.1.items ++ r.2, r.1.ones⟩)
-    hrs (fun x hx r h => reduceItem_bases (hm2 x hx).1 h) (fun s => ?_) (fun y hy => ?_))
+    hrs (fun x hx r h => reduceItem_partsOf (hm2 x hx).1 h) (fun s => ?_) (fun y hy => ?_))
     (fun b => ?_) (fun t ht => ?_)
   · simp only [partsTerms, List.mem_append, List.mem_map, List.mem_flatten]; aesop
   · simp only [List.mem_append, List.mem_flatten, List.mem_map] at hy; aesop
@@ -374,25 +374,25 @@ private theorem round_bases {o : Orders} {me : ℕ} {p : ProductParts}
       have K := kept_openFrom (p.items.map (fun x => Term.power x.1 x.2) ++ p.ones)
       exact K.power.2 (e ▸ K.power.1 (.self (List.mem_append_left _ (List.mem_map.2 ⟨x, hx, rfl⟩))))
 
-/-- The rounds of merging and reduction keep `N` of the parts and build their terms from them. -/
-private theorem settleItems_bases {o : Orders} {me : ℕ} : ∀ (fuel : ℕ) (p p' : ProductParts),
+/-- The rounds of merging and reduction keep the open poles of the parts, and come from them. -/
+private theorem settleItems_partsOf {o : Orders} {me : ℕ} : ∀ (fuel : ℕ) (p p' : ProductParts),
     settleItems o me fuel p = .value p' → (∀ x ∈ p.items, x.2 ≠ 0) → PartsOf (partsTerms p) p'
   | 0, _, _, h, _ => by simp [settleItems] at h
   | fuel + 1, p, p', h, hn => by
     rw [settleItems] at h; obtain ⟨rs, hrs, h⟩ := bind_eq_value.1 h
-    have hR := round_bases hn hrs
+    have hR := round_partsOf hn hrs
     have hfold := foldl_append (rs.map Prod.fst) ⟨p.coefficient, [], p.ones⟩; rw [List.foldl_map] at hfold
     simp only [hfold, List.nil_append, List.map_map, Function.comp_def] at h
     split at h
     · simp only [pure_value, Result.value.injEq] at h; subst h
       simpa [List.isEmpty_iff.1 ‹_›] using hR
-    · exact partsOf_trans (settleItems_bases fuel _ _ h hR.2.1) hR.1 hR.2.2
+    · exact partsOf_trans (settleItems_partsOf fuel _ _ h hR.2.1) hR.1 hR.2.2
 
-/-- The rounds keep `N` of the terms of parts whose exponents are not 0. -/
+/-- The rounds keep the open poles of the terms of parts whose exponents are not 0. -/
 public theorem settleItems_poles {o : Orders} {me fuel : ℕ} {p p' : ProductParts}
     (h : settleItems o me fuel p = .value p') (hn : ∀ x ∈ p.items, x.2 ≠ 0) (b : Term) :
     b ∈ Term.polesList (partsTerms p') ↔ b ∈ Term.polesList (partsTerms p) :=
-  (settleItems_bases fuel p p' h hn).1 b
+  (settleItems_partsOf fuel p p' h hn).1 b
 
 /-- The assembly of a product keeps the open poles of its factors, and comes from them. -/
 private theorem assembleProduct_poles (c : ℚ) (fs : List Term) :
@@ -419,7 +419,7 @@ public theorem buildProduct_poles {o : Orders} {me : ℕ} {p : ProductParts} {u 
     (hp : ∀ x ∈ p.items, x.2 ≠ 0) (h : buildProduct o me p = .value u) :
     (∀ b, b ∈ Term.poles u ↔ b ∈ Term.polesList (partsTerms p)) ∧ OpenFrom (partsTerms p) u := by
   unfold buildProduct at h; obtain ⟨p', hs, h⟩ := bind_eq_value.1 h
-  obtain ⟨hN, -, hn⟩ := settleItems_bases _ p p' hs hp
+  obtain ⟨hN, -, hn⟩ := settleItems_partsOf _ p p' hs hp
   generalize hF : p'.items.map itemFactor = F at h
   have hFn : ∀ f ∈ F ++ p'.ones, OpenFrom (partsTerms p') f := fun f hf => by
     rcases List.mem_append.1 hf with hf | hf
@@ -458,7 +458,7 @@ public theorem mkProduct_poles {o : Orders} {me : ℕ} {ts : List Term} {u : Ter
     (∀ b, b ∈ Term.poles u ↔ b ∈ Term.polesList ts) ∧ OpenFrom ts u := by
   unfold mkProduct at h; split at h; · cases h
   obtain ⟨p, hp, h⟩ := bind_eq_value.1 h
-  obtain ⟨hN, hi, hn⟩ := productParts_bases hp
+  obtain ⟨hN, hi, hn⟩ := productParts_partsOf hp
   obtain ⟨h1, h2⟩ := buildProduct_poles hi h
   exact ⟨fun b => (h1 b).trans (hN b), h2.trans hn⟩
 /-- A product: `N` of the result is `N` of the operands; its nodes are built or of an operand. -/
@@ -469,7 +469,8 @@ public theorem mkProduct_bases {o : Orders} {me : ℕ} {ts : List Term} {u : Ter
 
 /-! ## Powers -/
 
-/-- `f ^ k` merges at most once, so it has `N(f)` and the bases it introduces; built from `f`. -/
+/-- `f ^ k` merges at most once: it has the open poles of `f` and the reciprocals of the bases
+that it introduces, and comes from `f`. -/
 public theorem mergedPower_poles {o : Orders} {me : ℕ} {f u : Term} {k : ℤ}
     (hf : f.factorOk = true) (hc : ∀ c i, f = .power c i → canonicalPower c i = true)
     (h : mergedPower o me f k = .value u) :

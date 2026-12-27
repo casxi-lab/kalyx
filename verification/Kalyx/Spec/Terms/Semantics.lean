@@ -21,7 +21,7 @@ interpretation, `Interp`:
   are, and the domain of the function is carried by the condition of a
   function value, outside the term core. `derivative` is such an atom too, of
   the values of all its arguments. `piecewise` and `substitute` are the
-  exceptions: `Term.denote` fixes their meanings (architecture, "Branches").
+  exceptions: `Term.denote` fixes their meanings (`Meaning.lean`).
 * `cond`, the truth of a condition, true, false or undefined, from its shape
   and the meanings of its operands. Of the conditions only the truth values
   are fixed (`Interp.CondLaw`); the decision of comparisons and properties

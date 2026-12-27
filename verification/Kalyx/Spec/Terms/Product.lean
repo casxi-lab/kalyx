@@ -54,7 +54,8 @@ so their depth is smaller, and one round more than the largest depth of the
 items ends the rounds; running out of rounds is `Internal`.
 
 A product takes values only: a condition among its operands fails with
-`Syntax`. A product never fails with `DivisionByZero`.
+`Syntax`. A product never fails with `DivisionByZero`. `mkProduct`, which
+follows these steps, is in `Constructors.lean`.
 -/
 
 @[expose] public section

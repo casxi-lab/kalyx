@@ -7,8 +7,9 @@ public import Kalyx.Spec.Terms.Algebraic
 
 This module holds what the canonical-form predicate (`Term.Canonical`, in
 `CanonicalForm.lean`) is built from: the nodes of a term, the terms that can be
-a factor or a core, the shape of a call, the validity of the constants, and the
-exponents that a limit admits.
+a factor or a core, the shape of a call, and the validity of the constants. It
+also holds the exponents that a limit admits (`Term.exponentsWithin`), which the
+predicate does not read; the statement about rebuilding does.
 
 The predicate (TRM-R02) says which trees are the terms that the
 constructors return: every node has the canonical shape of the terms contract

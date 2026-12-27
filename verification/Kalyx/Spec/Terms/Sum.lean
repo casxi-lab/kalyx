@@ -29,7 +29,8 @@ as well:
    anything else is a sum node.
 
 A sum takes values only: a condition among its operands fails with `Syntax`
-(TRM-R15). A sum never fails otherwise, and reads no limit.
+(TRM-R15). A sum never fails otherwise, and reads no limit. `mkSum`, which
+follows these steps, is in `Constructors.lean`.
 -/
 
 @[expose] public section

@@ -11,8 +11,7 @@ apart into bases, factors, cores, radicands and open poles, and by putting
 numbers, powers, products and sums together. `Kept Q` says that these steps
 keep the property `Q`, and `OpenFrom ts u` that the term `u` has every such
 property that the terms `ts` have. That the result of a constructor comes from
-its operands in this sense is not proved here; it is left to the proofs about
-the constructors.
+its operands in this sense is proved in `Bases.lean`.
 
 Two consequences of `OpenFrom ts u`: every node of `u` is built or a node of
 one of `ts` (`NodesFrom`); and where the terms `ts` are values with their

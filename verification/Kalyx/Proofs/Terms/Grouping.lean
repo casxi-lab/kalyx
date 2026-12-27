@@ -88,8 +88,8 @@ public theorem productsIgnoreGrouping (o : Orders) (me : ℕ) (R : RegistryRules
   obtain ⟨σ, hσ, rfl⟩ := map_eq_value.1 hu
   obtain ⟨σ', hσ', rfl⟩ := map_eq_value.1 hu'
   obtain ⟨e1, e2⟩ := hE.settle hK hσ hσ'
-  refine finish_eq ho e1 e2 fun b => (settled_N hP hσ b).trans (Iff.trans ?_
-    (settled_N hP' hσ' b).symm)
+  refine finish_eq ho e1 e2 fun b => (settled_poles hP hσ b).trans (Iff.trans ?_
+    (settled_poles hP' hσ' b).symm)
   have := (mkProduct_poles hs).1 b
   simp only [mem_polesList, List.mem_append, List.mem_cons, or_and_right, exists_or,
     exists_eq_left] at this ⊢
@@ -312,8 +312,8 @@ public theorem powersOfRoots (o : Orders) (me : ℕ) (R : RegistryRules) (ho : o
       (by simp [ProductParts.append, ProductParts.unit]))))
   rw [buildProduct_eq] at hw; obtain ⟨ρ', hρ', rfl⟩ := map_eq_value.1 hw
   obtain ⟨e1, e2⟩ := e.settle hK hρ hρ'
-  refine finish_eq ho e1 e2 fun x => (settle_N (by simp; omega) hρ x).trans
-    (Iff.trans ?_ (settled_N hPw hρ' x).symm)
+  refine finish_eq ho e1 e2 fun x => (settle_poles (by simp; omega) hρ x).trans
+    (Iff.trans ?_ (settled_poles hPw hρ' x).symm)
   have h1 := (mkPower_poles huc ha).1 x
   have h2 := (mkPower_poles hs hb).1 x
   have hsk : itemFactor (s, k) = .power s k := by simp [itemFactor]; omega
@@ -495,7 +495,7 @@ public theorem productsOfRootPowers (o : Orders) (me : Nat) (R : RegistryRules) 
   rw [hvr.symm, hwr.symm]
   have he := hAll.settle hK hrho hrho'
   refine finish_eq ho he.1 he.2 fun x =>
-    (settled_N hPv hrho x).trans (Iff.trans ?_ (settled_N hPw hrho' x).symm)
+    (settled_poles hPv hrho x).trans (Iff.trans ?_ (settled_poles hPw hrho' x).symm)
   have h1 := (mkPower_poles hs ha).1 x
   have h2 := (mkPower_poles hs hb).1 x
   have h3 := (mkPower_poles hur.1 hp).1 x
