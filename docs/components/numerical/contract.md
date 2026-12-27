@@ -1290,10 +1290,11 @@ The lists say nothing about two kinds of functions:
   [hypotheses about the cut functions](#hypotheses-about-the-cut-functions),
   which are not proved. One of them, `Integer::div_rem_rounded`, has the only
   guard of a `match` arm in the functions of the two targets, the test for a
-  power of two, so no edit of a guard is in the lists. `sum_series` and
-  `sum_series_steps` are in `unclosed` as well, but they are not cut: the
-  statements about them are those of `series-summer`, whose list has the six
-  edits.
+  power of two, so no edit of a guard is in the lists. Seven of the 46 are not
+  cut but translated: `sum_series`, `sum_series_steps`, `RealBall::lower`,
+  `RealBall::upper`, `Rational::numerator`, `Rational::denominator` and
+  `Halt::from`. The statements about the first two are those of `series-summer`,
+  whose list has the six edits. No list has an edit of the other five.
 
 Of the 7 methods of `Context` that `series-kernels` cuts, the formal target
 `context-budget-core` lists `charge`, `check`, `check_bound_at`,
@@ -1311,7 +1312,7 @@ the extracted code, and some statements cover more than a caller can reach. Six
 rejected edits of `series-kernels` change no result:
 
 - `exponent > 0` and `exponent >= 1` for `exponent >= 0` in `power_two`, since
-  the two branches agree at the exponent 0.
+  the two forms of the power at the exponent 0, $2^0$ and $1/2^0$, are both 1.
 - `true`, `false` and `>=` in place of the comparison
   `shift > usize::MAX as u64` in `power_two`. The shift is the magnitude of an
   `i64`, at most $2^{63}$, so the comparison never holds on a 64-bit target. The

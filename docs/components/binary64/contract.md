@@ -878,8 +878,9 @@ first three targets of the table, and the earlier `51445578337` on commit
 | `binary64-positive-normalization` | 21 | 21 | 0 | 0 |
 
 No edit survives, and no place was left out: `not_unique` is 0 in the four
-lists. The edit that was not translated puts `||` for `&&` in `less`. The Lean
-code generated from it does not type check, so no proof was tried on it.
+lists. The edit that was not translated puts `||` for the last `&&` in `less`.
+The Lean code generated from it does not type check, so no proof was tried on
+it.
 
 The list of `binary64-positive-normalization` comes from an earlier version of
 the tool, which took the text that an edit replaces from within one line, did
@@ -890,12 +891,13 @@ same 21 edits, all in `normalize_positive`.
 The lists say nothing about two kinds of functions:
 
 - **Functions in `unclosed`.** The tool does not edit them. Most are in the
-  `proves` of another target of this component, whose list covers them: those of
-  `src/binary64.rs`, and `add`, `sub`, `mul`, `div` and `sqrt` of
-  `src/binary64/directed.rs`, which `binary64-interval` cuts. In the `proves` of
-  no target are `Error::new`, which `binary64-interval` translates, and the
-  functions that a target cuts besides those five: `add`, `sub`, `mul` and `fma`
-  of `src/binary64/primitive.rs`, whose behaviour is an
+  `proves` of another target of this component, whose list has their edits where
+  the tool finds something to edit: those of `src/binary64.rs`, and `add`,
+  `sub`, `mul`, `div` and `sqrt` of `src/binary64/directed.rs`, which
+  `binary64-interval` cuts. In the `proves` of no target are `Error::new`, which
+  `binary64-interval` translates, and the functions that a target cuts besides
+  those five: `add`, `sub`, `mul` and `fma` of `src/binary64/primitive.rs`,
+  whose behaviour is an
   [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage), and
   the six at which `binary64-directed` is cut and `text` of
   `src/binary64/interval.rs`, of which the statements take
@@ -929,8 +931,8 @@ caller can observe. Four of them change no result:
   products and the larger of two upper ones, and these are the products of the
   lost case.
 
-The other three can change a result, but only for operands that no operation on
-valid intervals uses:
+Two more change a result, but only for operands that no operation on valid
+intervals uses:
 
 - `false` for the last `!less(c, ZERO)` in `Binary64Interval::multiply`, which
   takes away the case of a second operand without a negative member when the
@@ -942,12 +944,18 @@ valid intervals uses:
   the result can change.
 - `false` for `is_infinite(value)` in `div` of `src/binary64/directed.rs`. For a
   divisor that is not zero the residuals give the same two results, as in `mul`.
-  For a zero divisor, which `DivRefines` covers, they are NaNs, and the lower
-  result depends on a sign bit of which nothing is assumed.
-- `false` for `!is_finite(a)` in `sqrt` of `src/binary64/directed.rs`. It can
-  change only the lower result for positive infinity, and does so only when the
-  fused multiply-add gives a NaN whose sign bit is set, of which nothing is
-  assumed. No hypothesis of `SqrtRefines` excludes that case.
+  For a zero divisor, which `DivRefines` covers, they are NaNs, and one of the
+  two results, the lower one for a quotient of positive infinity and the upper
+  one for negative infinity, depends on a sign bit of which nothing is assumed.
+
+The seventh is `false` for `!is_finite(a)` in `sqrt` of
+`src/binary64/directed.rs`. It changes only the lower result for positive
+infinity, and only when the fused multiply-add gives a NaN whose sign bit is
+set, of which nothing is assumed. Positive infinity is in the domain of the
+function, and the square root of an interval without an upper bound takes it,
+but reads only the upper result. So no operation on intervals shows this edit,
+while a direct caller of `sqrt` may see it. No hypothesis of `SqrtRefines`
+excludes the case.
 
 ### Refinement targets for directed rounding and intervals
 

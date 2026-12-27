@@ -1636,12 +1636,13 @@ src/value/polynomial.rs
 The target `collection-tree-text` is formal: the proof gate extracts its
 functions, audits the theorems of its 14 statements and checks that each of its
 registered mutants is rejected. Its ten functions are the only ones of the
-collection values at tier A3. `same_keys` has a statement of its own and `copy_keys` has
-clauses in that of `copy_items`, which are proved too, but the target lists both
-functions as `unclosed`, so they do not count at tier A3. Which functions a target
-proves or leaves open is read from `verification/targets.json` and
-`verification/open.json`, and this contract keeps no list of them; the next
-section says what the statements of the target assume.
+collection values at tier A3. `same_keys` has a statement of its own and
+`copy_keys` has clauses in that of `copy_items`, which are proved too, but the
+target lists both functions as `unclosed`, so they do not count at tier A3.
+Which functions a target proves or leaves open is read from
+`verification/targets.json` and `verification/open.json`, and this contract
+keeps no list of them; the next section says what the statements of the target
+assume.
 
 ### Proof target of the tree and text core
 
@@ -1893,10 +1894,12 @@ the proofs.
   of an operation on values.
 - **`finish`.** Its body holds nothing that the tool edits. The registered
   mutant `finish-tuple-as-list` edits it.
-- **`copy_keys`.** The target lists it in `unclosed`, whose functions the tool
-  does not edit, and no registered mutant edits it. Its clauses in
-  `CopyItemsRefines` are proved, but no mutant shows that they reject a wrong
-  `copy_keys`.
+- **`copy_keys` and `same_keys`.** The target lists them in `unclosed`, whose
+  functions the tool does not edit, and no registered mutant edits them;
+  `same-key-prefix-only` edits `same_keys_walk`, which `same_keys` calls. The
+  clauses about `copy_keys` in `CopyItemsRefines` and the statement
+  `SameKeysRefines` are proved, but no mutant shows that they reject a wrong
+  body of either function.
 
 ## Current deviations
 
