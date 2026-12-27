@@ -961,8 +961,9 @@ bases without the variable that no coefficient shows. The [contract of function
 values](components/functions/contract.md#f-ask) states the rules. `ask` has no
 condition: its answer is about the points where the input has a value and does
 not say which these are. A condition gets longer with each layer of a nested
-value, and by a factor with each layer where an `and` or an `or` holds another
-one and functions with a domain, such as `log`, stand in them.
+value, and by a factor with each layer for the nests that
+[FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
+`and` or an `or`.
 
 **Committed lines.** The line of an outcome is a `committed` line if and
 only if `outcome.committed_context_version()` is `Some(new_version)` (a
