@@ -1172,9 +1172,12 @@ mod tests {
             )),
             "{error}"
         );
+        // The receipt names it relative to the checkout.
+        let root = format!("{}/", extracted.fixture.root().display());
+        let written = error.replace(&root, "");
         assert_eq!(
             extracted.done.failures(),
-            [format!("the phase qualification stopped: {error}")]
+            [format!("the phase qualification stopped: {written}")]
         );
         assert_eq!(extracted.done.receipt.status, Status::ToolFailure);
         assert!(!extracted.done.receipt.complete);

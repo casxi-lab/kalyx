@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use clap::{Arg, ArgMatches};
 use serde::Deserialize;
 
-use super::outcome::{self, Site::AxiomAudit, Site::BaseBuild};
+use super::outcome::{self, Class, Site, Site::AxiomAudit, Site::BaseBuild, Site::TargetBuild};
 use super::toolchain::environment::{self, RunDirs, Tool::LakeEnvLean};
 use super::{Layout, base::read, guard::statement_side, lean, process, qualify, run, toolchain};
 use crate::repo::Tree;
@@ -76,10 +76,12 @@ pub fn compare<'a>(vectors: &'a str, spec: &'a str, host: &'a str) -> Vec<String
     problems
 }
 
-/// Compares the vectors of `name` in `tree`: the replay module is built and
-/// run in a stage of a new run directory, with commands that end by `end`
-/// and fail as the gate's do or, the replay, by writing to standard error.
-pub fn vectors(root: &Path, layout: &Layout, tree: &Tree, name: &str, end: Instant) -> Found {
+/// The replay module, the vectors and the host results of a component, or
+/// why they cannot be read.
+type Inputs<'a> = Result<(String, &'a str, String), String>;
+
+/// The inputs of the component `name` in `tree`, read before a tool runs.
+fn inputs<'a>(root: &Path, layout: &Layout, tree: &'a Tree, name: &str) -> Inputs<'a> {
     let block = block(tree, name)?.ok_or("the contract has no vectors block")?;
     let module = (block.replay).ok_or("the vectors block names no replay module")?;
     let below = format!("{}/{}/", layout.project, layout.namespace);
@@ -90,49 +92,107 @@ pub fn vectors(root: &Path, layout: &Layout, tree: &Tree, name: &str, end: Insta
     (tree.text(&file).filter(|_| own)).ok_or(untracked)?;
     let vectors = (tree.text(&block.vectors)).ok_or("the vector file is not tracked text")?;
     let host_results = read(&root.join(format!("artifacts/formal/vectors/{name}.results")))?;
+    Ok((module, vectors, host_results))
+}
+
+/// Compares the vectors of each component of `names` in `tree`: one build of
+/// the replay modules, then each replay, in a stage of a new run directory,
+/// with commands that end by `end` and fail as the gate's do or, a replay,
+/// by writing to standard error. When Lake ends by itself without building
+/// several modules, each is built alone, which tells whose failure it is.
+/// Returns what it found for each and, for several, the line of a failure
+/// that no build alone repeats and the seconds of each command.
+pub fn vectors(
+    root: &Path,
+    layout: &Layout,
+    tree: &Tree,
+    names: &[String],
+    end: Instant,
+) -> Result<(Vec<Found>, Vec<String>), String> {
+    let read_inputs = Vec::from_iter(names.iter().map(|name| inputs(root, layout, tree, name)));
+    let ready = read_inputs.iter().flatten();
+    let targets = Vec::from_iter(ready.map(|(module, ..)| format!("+{module}")));
+    if targets.is_empty() {
+        let failed = read_inputs.into_iter().map(|read| read.map(|_| Vec::new()));
+        return Ok((failed.collect(), Vec::new()));
+    }
     let host = run::host().ok_or("the tools are pinned for linux-aarch64 and darwin-arm64")?;
     let manifest = toolchain::parse(&read(&root.join(layout.toolchain))?)?;
     let backend = environment::installation(&manifest, host, root)?.backend();
     let run = run::RunDir::create(root).map_err(|error| format!("no run directory: {error}"))?;
-    let [stage, input, output, home, tmp] =
-        ["stage", "vectors", "results", "home", "tmp"].map(|name| run.path.join("work").join(name));
+    let [stage, home, tmp] = ["stage", "home", "tmp"].map(|name| run.path.join("work").join(name));
     let project = root.join(layout.project);
     lean::create_stage(&project, &project, &stage, &backend)?;
+    let below = format!("{}/{}/", layout.project, layout.namespace);
     for (path, _) in (tree.entries()).filter(|(path, _)| path.starts_with(&below)) {
         lean::copy_into(root, &stage, path)?;
     }
     let (cwd, logs) = (&stage.join(layout.project), &run.path.join("logs"));
-    let driver = include_str!("vectors/Driver.lean").replace("KalyxVectorsReplay", &module);
     let write = |path: &Path, text: &str| std::fs::write(path, text).map_err(|e| e.to_string());
-    write(&cwd.join("Vectors.lean"), &driver).and(write(&input, vectors))?;
-    let mut replay = Vec::from(["env", "lean", "--run", "Vectors.lean"].map(String::from));
-    replay.extend([environment::text(&input)?, environment::text(&output)?]);
-    let build = lean::build_args(&[format!("+{module}")], true);
     let env = environment::environment(LakeEnvLean, &manifest, host, root, &RunDirs { home, tmp })?;
-    let commands = [("build", build, BaseBuild), ("replay", replay, AxiomAudit)];
-    for (sequence, (name, args, site)) in (1..).zip(commands) {
+    let mut times = Vec::new();
+    let mut lake = |name: &str, what: &str, args: &[String], site: Site| {
         let left = (end.checked_duration_since(Instant::now())).filter(|left| !left.is_zero());
-        let left = left.ok_or(format!("{name}: the budget was used up"))?;
+        let left = left.ok_or((Class::NotRun, format!("{name}: the budget was used up")))?;
         let ran = process::run(&process::Spec {
             name,
             program: "lake",
-            args: &args,
+            args,
             cwd,
             env: &env,
             stdin: None,
             logs,
-            sequence,
+            sequence: times.len() as u32 + 1,
             limit: run::limit(site.cap(), left, left),
             begin: Instant::now(),
         });
+        times.push(format!("{name} of {what}: {} s", ran.seconds.as_secs()));
         let spoke = (ran.stderr.as_ref()).is_some_and(|log| name == "replay" && log.bytes > 0);
-        let own = lean::proof_messages(&ran.output, std::slice::from_ref(&module)).len();
+        let modules = args.iter().filter_map(|arg| arg.strip_prefix('+'));
+        let modules = Vec::from_iter(modules.map(String::from));
+        let own = lean::proof_messages(&ran.output, &modules).len();
         let unread = spoke.then_some("it wrote to its standard error");
-        if let Some(why) = outcome::classify(site, &ran, own, unread).reason {
-            return Err(format!("{why}; its output is in {}", logs.display()));
-        }
+        let verdict = outcome::classify(site, &ran, own, unread);
+        let why = |why| format!("{why}; its output is in {}", logs.display());
+        (verdict.reason).map_or(Ok(()), |reason| Err((verdict.class, why(reason))))
+    };
+    let several = targets.len() > 1;
+    // A target build that Lake itself ends as failed is always a proof failure.
+    let site = if several { TargetBuild } else { BaseBuild };
+    let args = lean::build_args(&targets, true);
+    let built = lake("build", "the replays", &args, site);
+    let mut apart = several && matches!(built, Err((Class::ProofFailure, _)));
+    let (retry, mut found) = (apart, Vec::new());
+    for (at, (name, inputs)) in (1..).zip(names.iter().zip(&read_inputs)) {
+        let mut compared = || {
+            let (module, vectors, host_results) = inputs.as_ref().map_err(String::clone)?;
+            let built = if retry {
+                let args = lean::build_args(&[format!("+{module}")], true);
+                &lake("build", name, &args, BaseBuild)
+            } else {
+                &built
+            };
+            apart &= built.is_ok();
+            built.as_ref().map_err(|(_, why)| why.clone())?;
+            let tag = if several { at.to_string() } else { "".into() };
+            let [input, output] =
+                ["vectors", "results"].map(|file| run.path.join(format!("work/{file}{tag}")));
+            let file = format!("Vectors{tag}.lean");
+            let driver = include_str!("vectors/Driver.lean").replace("KalyxVectorsReplay", module);
+            write(&cwd.join(&file), &driver).and(write(&input, vectors))?;
+            let mut replay = Vec::from(["env", "lean", "--run", &file].map(String::from));
+            replay.extend([environment::text(&input)?, environment::text(&output)?]);
+            lake("replay", name, &replay, AxiomAudit).map_err(|(_, why)| why)?;
+            Ok(compare(vectors, &read(&output)?, host_results))
+        };
+        found.push(compared());
     }
-    Ok(compare(vectors, &read(&output)?, &host_results))
+    let mixed = built
+        .err()
+        .filter(|_| apart)
+        .map(|(_, why)| format!("FAILED the replays build one by one and not together: {why}"));
+    times.retain(|_| names.len() > 1);
+    Ok((found, mixed.into_iter().chain(times).collect()))
 }
 
 /// The command line of `cargo xtask formal vectors`, with `about`.
@@ -157,18 +217,23 @@ fn report(root: &Path, layout: &Layout, named: Option<&String>, budget: Duration
             found[usize::from(block.replay.is_none())].push(component.to_string());
         }
     }
-    for component in &found[0] {
+    let compared = vectors(root, layout, &tree, &found[0], end);
+    let all = |why| (vec![Err(why); found[0].len()], Vec::new());
+    let (results, others) = compared.unwrap_or_else(all);
+    for (component, result) in found[0].iter().zip(results) {
         lines.push(format!("compared {component}"));
-        let problems = vectors(root, layout, &tree, component, end).unwrap_or_else(|e| vec![e]);
+        let problems = result.unwrap_or_else(|e| vec![e]);
         lines.extend(problems.iter().map(|p| format!("FAILED {component}: {p}")));
     }
+    lines.extend(others);
     lines.extend((found[1].iter()).map(|c| format!("not compared {c}: it names no replay")));
     Ok(lines)
 }
 
 /// Entry point of `cargo xtask formal vectors` in `root`: it prints the host
 /// and the installation, each component compared or that names no replay, a
-/// `FAILED` line for each problem and the counts, and exits with 1 on one.
+/// `FAILED` line for each problem, the seconds of the commands of several
+/// components and the counts, and exits with 1 on a problem.
 pub fn command(root: &Path, layout: &Layout, matches: &ArgMatches) -> std::process::ExitCode {
     process::init();
     let lines = report(root, layout, matches.get_one("component"), BUDGET);
@@ -274,6 +339,14 @@ esac"#;
         );
     }
 
+    /// What [`vectors`] finds for the fixture component alone.
+    fn one(root: &Path, tree: &Tree, end: Instant) -> Found {
+        let names = ["sum".to_string()];
+        vectors(root, &Layout::PRODUCTION, tree, &names, end)?
+            .0
+            .remove(0)
+    }
+
     /// The run directories below `root`, in no order.
     fn runs(root: &Path) -> Vec<PathBuf> {
         let runs = fs::read_dir(root.join(run::RUNS)).into_iter().flatten();
@@ -319,6 +392,36 @@ esac"#;
             .lines()
             .filter(|line| !line.is_empty() && *line != "running 1 test");
         (output.status.code(), lines.map(String::from).collect())
+    }
+
+    /// The repository of [`repository`] with the component `other`
+    /// as well, which has files, a replay module and a vector of its own.
+    fn two(label: &str) -> Fixture {
+        let fixture = repository(label, &contract(BLOCK), SUM_RESULTS);
+        let other = |text: &str| text.replace("sum", "other").replace("Sum", "Other");
+        fixture.write(&other(CONTRACT), &contract(&other(BLOCK)));
+        fixture.write(&other(REPLAY), &other(SUM_REPLAY));
+        fixture.write(&other(VECTORS), "# Construction.\nw1\ta=1 b=2\t3\n");
+        fixture.commit_all();
+        fixture.write(&other(RESULTS), "w1\t3\n");
+        fixture
+    }
+
+    /// What `cargo xtask formal vectors` gives in `root` of [`two`], which it
+    /// compares: the exit status, the lines for the problems and the counts,
+    /// each up to a log directory, and the commands whose seconds it prints.
+    fn all_in(test: &str, root: &Path) -> (Option<i32>, Vec<String>, String) {
+        let (status, mut lines) = command_in(test, root, &[]);
+        let compared = Vec::from_iter(lines.extract_if(.., |l| l.starts_with("compared ")));
+        assert_eq!(compared, ["compared other", "compared sum"]);
+        let timed = |l: &mut String| l.contains(" of ") && l.ends_with(" s");
+        let times = Vec::from_iter(lines.extract_if(.., timed));
+        let part = |line: &String, end| line.split(end).next().unwrap_or_default().to_string();
+        let times = Vec::from_iter(times.iter().map(|line| part(line, ": ")));
+        let lines = lines[1..]
+            .iter()
+            .map(|line| part(line, "; its output is in "));
+        (status, lines.collect(), times.join(", "))
     }
 
     /// The first line of the output of `cargo xtask formal vectors` in `root`.
@@ -629,13 +732,8 @@ esac"#;
                     .into_iter()
                     .chain(files.iter().copied()),
             );
-            vectors(
-                Path::new("/nonexistent"),
-                &Layout::PRODUCTION,
-                &Tree::from_files(&files),
-                "sum",
-                Instant::now(),
-            )
+            let tree = Tree::from_files(&files);
+            one(Path::new("/nonexistent"), &tree, Instant::now())
         };
         let planned = BLOCK.replace("replay = \"Kalyx.SpecTests.Fixture.Sum\"\n", "");
         let tracked = [(VECTORS, SUM_VECTORS), (REPLAY, SUM_REPLAY)];
@@ -691,7 +789,7 @@ esac"#;
         let fixture = repository("vectors-failures", &contract(BLOCK), SUM_RESULTS);
         let root = fixture.root();
         let tree = Tree::load(root).expect("the tracked files");
-        let compared = |end| vectors(root, &Layout::PRODUCTION, &tree, "sum", end);
+        let compared = |end| one(root, &tree, end);
         let long = || Instant::now() + Duration::from_secs(3_600);
         for (case, reason) in [
             (
@@ -752,27 +850,113 @@ esac"#;
     }
 
     #[test]
-    fn the_components_of_one_command_share_its_budget() {
-        let fixture = repository("vectors-budget", &contract(BLOCK), SUM_RESULTS);
+    fn several_components_share_one_build() {
+        run_if_asked();
+        let test = "several_components_share_one_build";
+        let fixture = two("vectors-several");
         let root = fixture.root();
-        fixture.write("docs/components/other/contract.md", &contract(BLOCK));
-        fixture.commit_all();
-        fixture.write("artifacts/formal/vectors/other.results", SUM_RESULTS);
+        let (status, lines, times) = all_in(test, root);
+        let work = runs(root)[0].join("work");
+        let stage = fs::canonicalize(work.join("stage/verification")).expect("the stage");
+        let (at, work) = (stage.display(), work.display());
+        let calls = fs::read_to_string(root.join("artifacts/lake-calls")).expect("the calls");
+        let module = "+Kalyx.SpecTests.Fixture";
+        assert_eq!(
+            Vec::from_iter(calls.lines()),
+            [
+                format!("{at} build --no-cache --wfail {module}.Other {module}.Sum"),
+                format!("{at} env lean --run Vectors1.lean {work}/vectors1 {work}/results1"),
+                format!("{at} env lean --run Vectors2.lean {work}/vectors2 {work}/results2"),
+            ]
+        );
+        for (file, module) in [("Vectors1.lean", "Other"), ("Vectors2.lean", "Sum")] {
+            let driver = fs::read_to_string(stage.join(file)).expect("the driver");
+            assert!(driver.contains(&format!("\nimport Kalyx.SpecTests.Fixture.{module}\n")));
+        }
+        assert_eq!(status, Some(0), "{lines:?}");
+        assert_eq!(lines, ["2 components, 0 problems"]);
+        assert_eq!(
+            times,
+            "build of the replays, replay of other, replay of sum"
+        );
+        // A result that differs, and host results that cannot be read, fail
+        // their component alone.
+        fixture.write(RESULTS, &differing());
+        let (status, lines, _) = all_in(test, root);
+        assert_eq!((status, lines.len()), (Some(1), 2), "{lines:?}");
+        assert!(lines[0].starts_with("FAILED sum: v2: the replay gives "));
+        fs::remove_file(root.join(RESULTS)).expect("the host results");
+        let (status, lines, times) = all_in(test, root);
+        assert_eq!((status, lines.len()), (Some(1), 2), "{lines:?}");
+        assert!(lines[0].starts_with("FAILED sum: /"), "{lines:?}");
+        assert_eq!(times, "build of the replays, replay of other");
+    }
+
+    #[test]
+    fn a_failed_build_of_several_replays_is_told_apart() {
+        run_if_asked();
+        let test = "a_failed_build_of_several_replays_is_told_apart";
+        let fixture = two("vectors-apart");
+        for (case, failed, times) in [
+            (
+                "*build*Other*) echo 'error: Kalyx/SpecTests/Fixture/Other.lean:1:1: x'; exit 1",
+                "other: build exited with 1: 1 errors or warnings in kalyx's own modules",
+                "build of other, build of sum, replay of sum",
+            ),
+            (
+                "*Other*Sum*) exit 1",
+                "the replays build one by one and not together: build exited with 1",
+                "build of other, replay of other, build of sum, \
+                 replay of sum",
+            ),
+            // A build that a signal ended has no result and is not repeated.
+            (
+                "*Other*Sum*) kill -9 $$",
+                "other: build was ended by signal 9\n\
+                 sum: build was ended by signal 9",
+                "",
+            ),
+        ] {
+            lake(&fixture, &format!("case \"$*\" in {case} ;; esac"));
+            let (status, mut lines, timed) = all_in(test, fixture.root());
+            let count = format!("2 components, {} problems", failed.lines().count());
+            assert_eq!((status, lines.pop()), (Some(1), Some(count)), "{lines:?}");
+            assert_eq!(lines.join("\n").replace("FAILED ", ""), failed);
+            let after = timed.strip_prefix("build of the replays").expect("a build");
+            assert_eq!(after.trim_start_matches(", "), times);
+        }
+    }
+
+    #[test]
+    fn the_components_of_one_command_share_its_budget() {
+        let fixture = two("vectors-budget");
+        let root = fixture.root();
         let head = installation(root);
-        let compared = |budget| report(root, &Layout::PRODUCTION, None, budget);
+        let compared = |budget| report(root, &Layout::PRODUCTION, None, budget).expect("the lines");
         let both = [head.as_str(), "compared other", "compared sum"];
-        assert_eq!(compared(BUDGET), Ok(both.map(String::from).to_vec()));
-        // The build of the first component hangs until the end of the budget
-        // of the command, which leaves none for the second.
-        lake(&fixture, "[ $1 = build ] && exec sleep 30");
-        let lines = compared(Duration::from_secs(1)).expect("the lines");
-        let [head, first, stopped, second, none] = &lines[..] else {
-            panic!("{lines:?}");
-        };
-        assert_eq!([head, first, second], both);
-        let stopped = stopped.strip_prefix("FAILED other: build ran longer than its limit");
-        assert!(stopped.is_some(), "{lines:?}");
-        assert_eq!(none, "FAILED sum: build: the budget was used up");
+        assert_eq!(compared(BUDGET)[..3], both);
+        // The build, or the replay of the first component, hangs until the
+        // end of the budget of the command, which leaves none for the rest.
+        for (hangs, budget, first, second) in [
+            ("build", 1, "build ran longer", "build ran longer"),
+            (
+                "env",
+                5,
+                "replay ran longer",
+                "replay: the budget was used up",
+            ),
+        ] {
+            lake(&fixture, &format!("[ $1 = {hangs} ] && exec sleep 30"));
+            let lines = compared(Duration::from_secs(budget));
+            assert_eq!([&lines[0], &lines[1], &lines[3]], both, "{lines:?}");
+            let failed = [("other", first, &lines[2]), ("sum", second, &lines[4])];
+            for (component, why, line) in failed {
+                assert!(
+                    line.starts_with(&format!("FAILED {component}: {why}")),
+                    "{line}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -843,23 +1027,42 @@ esac"#;
                 .iter()
                 .map(|(path, text)| (path.as_str(), text.as_str())),
         ));
-        // The vector file with a blank line and lines of two and four fields
-        // after its vectors.
-        let malformed = format!("{SUM_VECTORS}\nv5\ta=1 b=2\nv6\ta=1 b=2\t3\tx\n");
-        let malformed = Vec::from_iter(files.iter().map(|(path, text)| {
-            let text = if path == VECTORS { &malformed } else { text };
+        // Vectors for several parts of the driver, with a blank line and lines
+        // of two and four fields where its first part of 64 lines ends.
+        let lines = |line: fn(u32) -> String| String::from_iter((1..=200).map(line));
+        let long = lines(|n| match n {
+            64 => "\n".to_string(),
+            65 => "n65\ta=1 b=2\n".to_string(),
+            66 => "n66\ta=1 b=2\t3\tx\n".to_string(),
+            _ => format!("n{n}\ta={n} b=1\t{}\n", n + 1),
+        });
+        let long = format!("# Construction: sums.\n{long}");
+        let long = Vec::from_iter(files.iter().map(|(path, text)| {
+            let text = if path == VECTORS { &long } else { text };
             (path.as_str(), text.as_str())
         }));
-        let malformed = Tree::from_files(&malformed);
+        let long = Tree::from_files(&long);
+        // Replays that panic and that Lean stops at an exponent, both in a task.
+        let replay = |body: &str| {
+            let name = "Kalyx.SpecTests.Fixture.Sum";
+            format!("module\n\nnamespace {name}\n\n{body}\n\nend {name}\n")
+        };
+        let panics = replay("public def replay (input : String) : String := panic! input");
+        let stops = replay(
+            "public def replay (input : String) : String := toString (2 ^ (2 ^ 64 + input.length))",
+        );
         let end = Instant::now() + Duration::from_secs(300);
         let mut found = Vec::new();
-        for (results, tree) in [
-            (SUM_RESULTS.to_string(), &tree),
-            (differing(), &tree),
-            (SUM_RESULTS.to_string(), &malformed),
+        for (module, results, tree) in [
+            (SUM_REPLAY, SUM_RESULTS.to_string(), &tree),
+            (SUM_REPLAY, differing(), &tree),
+            (SUM_REPLAY, lines(|n| format!("n{n}\t{}\n", n + 1)), &long),
+            (panics.as_str(), SUM_RESULTS.to_string(), &tree),
+            (stops.as_str(), SUM_RESULTS.to_string(), &tree),
         ] {
+            scratch.write(REPLAY, module);
             scratch.write(RESULTS, &results);
-            found.push(vectors(&scratch.0, &Layout::PRODUCTION, tree, "sum", end));
+            found.push(one(&scratch.0, tree, end));
         }
         for run in runs(&scratch.0) {
             for log in fs::read_dir(run.join("logs")).expect("the logs") {
@@ -874,7 +1077,13 @@ esac"#;
             println!("== {}\n{results}", run.join("work/results").display());
         }
         let differs = "v2: the replay gives \"v2\\t0\", the host tests \"v2\\t1\"".to_string();
-        let named = (4..=6).map(|at| format!("vector {at}: not an id, input and output"));
+        let named = (64..=66).map(|at| format!("vector {at}: not an id, input and output"));
+        let failed = found.split_off(3);
         assert_eq!(found, [Ok(vec![]), Ok(vec![differs]), Ok(named.collect())]);
+        for replay in failed {
+            let why = replay.expect_err("a failed replay");
+            let spoke = "replay: it wrote to its standard error";
+            assert!(why.starts_with(spoke), "{why}");
+        }
     }
 }

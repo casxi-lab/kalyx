@@ -3,8 +3,8 @@
 Code in kalyx that is to become a proof target is written in the subset of Rust
 that the pinned Charon and Aeneas tools translate into Lean 4. kalyx follows
 the
-[krepi provable Rust subset convention](https://github.com/casxi-lab/krepi/blob/d2d42f229ed197124d1d77c559520203ba2787a9/docs/conventions/provable-subset.md),
-pinned to commit `d2d42f229ed197124d1d77c559520203ba2787a9`, for the
+[krepi provable Rust subset convention](https://github.com/casxi-lab/krepi/blob/40e8b82ca22a3a18fa66c8bbf954d25ee79b2484/docs/conventions/provable-subset.md),
+pinned to commit `40e8b82ca22a3a18fa66c8bbf954d25ee79b2484`, for the
 translatable constructs, loop shapes, and design rules.
 
 See [formal verification](../formal-verification.md#provable-subset-and-design-rules)
@@ -14,7 +14,7 @@ contracts.
 
 ## Enumeration names across targets (R6)
 
-[Rule R6 of the krepi convention](https://github.com/casxi-lab/krepi/blob/d2d42f229ed197124d1d77c559520203ba2787a9/docs/conventions/provable-subset.md#r6-enumeration-names-across-targets)
+[Rule R6 of the krepi convention](https://github.com/casxi-lab/krepi/blob/40e8b82ca22a3a18fa66c8bbf954d25ee79b2484/docs/conventions/provable-subset.md#r6-enumeration-names-across-targets)
 states what several proof targets may have in common:
 
 - **Enumerations.** Two targets may each define an enumeration of the same
@@ -34,17 +34,30 @@ states what several proof targets may have in common:
   declarations fails, and the merge of the gate reports the two declarations
   even when no proof imports both.
 
+The qualification case `r6-same-enum-name` imports two modules that each define
+an enumeration of one name, and `enum-in-two-parts` two extractions of one
+enumeration.
+
 kalyx keeps one rule of its own, which is stricter than R6: two different
 enumerations that proof targets extract have different names, that is,
 different last components of their paths. The rule allows several targets to
 extract the same enumeration, and it does not cover enumerations that no proof
 target extracts. Review checks this rule; the `subset` step does not.
 
+## Names that Lean takes for its own (R8, R9)
+
+New code gives no variant of an enumeration the name `Bool` or `Result`
+([rule R8](https://github.com/casxi-lab/krepi/blob/40e8b82ca22a3a18fa66c8bbf954d25ee79b2484/docs/conventions/provable-subset.md#r8-variants-named-like-a-type-of-lean)),
+and no binding a keyword of Lean such as `at`, `end` or `open`
+([rule R9](https://github.com/casxi-lab/krepi/blob/40e8b82ca22a3a18fa66c8bbf954d25ee79b2484/docs/conventions/provable-subset.md#r9-bindings-named-like-a-keyword-of-lean)).
+Merged code that the tools translate keeps its names. No mechanical check looks
+for them; the gate rejects a target whose generated Lean does not type-check.
+
 ## Mechanical checks
 
 The `subset` step of `cargo xtask check` (implemented in `xtask/src/subset.rs`)
 enforces the mechanical checks defined in the
-[Mechanical checks section of the krepi convention](https://github.com/casxi-lab/krepi/blob/d2d42f229ed197124d1d77c559520203ba2787a9/docs/conventions/provable-subset.md#mechanical-checks)
+[Mechanical checks section of the krepi convention](https://github.com/casxi-lab/krepi/blob/40e8b82ca22a3a18fa66c8bbf954d25ee79b2484/docs/conventions/provable-subset.md#mechanical-checks)
 over the files listed in the kalyx [module list](../formal-verification.md#module-list):
 forbidding `static mut`, interior-mutability types (`Cell`, `RefCell`,
 `UnsafeCell`, `OnceCell`, `cell::*`, `atomic::*`), `cfg` attributes other than

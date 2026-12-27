@@ -88,6 +88,7 @@ impl Fixture {
         fixture.write("verification/toolchain.json", &local);
         fixture.write("xtask/README", "The repository tasks.\n");
         fixture.write(".github/workflows/check.yml", "name: check\n");
+        fixture.write(".github/scripts/deadline.sh", "exec \"$@\"\n");
         fixture.write(".cargo/config.toml", "# Cargo configuration.\n");
         fixture.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.99.0\"\n");
         let bin = Path::new("artifacts/formal/tools/cargo/bin");

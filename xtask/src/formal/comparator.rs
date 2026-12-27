@@ -227,7 +227,7 @@ fn record(path: &Path) -> Option<(String, Receipt)> {
 /// Runs `lake comparator` in `stage` as a command of `unit` on the challenge
 /// `module`, which declares each theorem of `pairs` with its statement after
 /// `imports`, with the `allowed` axioms. Its problems are none when it passed,
-/// else its `error:` lines or its reason.
+/// else the lines that report an error or its reason.
 fn judge(
     gate: &mut Gate,
     stage: &Path,
@@ -862,7 +862,6 @@ mod tests {
         lanes["lanes"].as_array_mut().expect("lanes").push(b);
         fixture.write(LAYOUT.lanes, &format!("{lanes:#}\n"));
         hashed(&mut fixture);
-        let runs_of = fixture.root().join(run::RUNS);
         let stopped = |done: &Done, problem: &str| {
             let message = format!("the phase comparator stopped: {problem}");
             assert_eq!(done.failures(), [message.as_str()]);
@@ -877,7 +876,7 @@ mod tests {
             assert!(runs(done).is_empty() && receipt.base_record.is_none());
         };
         let found = |count: usize| {
-            let runs = runs_of.display();
+            let runs = run::RUNS;
             format!("{runs} has {count} base records of the lane, not one")
         };
         let none = found(0);

@@ -1,0 +1,21 @@
+[
+  {"name": "p", "module": "P", "start_from": ["crate::f"], "proves": ["src/lib.rs#add"],
+   "proof_modules": ["Kalyx.Proofs.P"], "obligations": [{"id": "laws", "theorems": []}]},
+  {"name": "q", "module": "Q", "start_from": ["crate::f"], "unclosed": ["src/lib.rs#add"],
+   "proof_modules": ["Kalyx.Proofs.Q"], "premises": [
+    {"definition": "Kalyx.Statements.Q.Adds", "restates": "Kalyx.Proofs.P.Adds", "function": "src/lib.rs#add",
+     "copies": ["Kalyx.Statements.P.levelOf", "Kalyx.Statements.P.3\", \"", "Kalyx.Statements.P.Stands", "Kalyx.Statements.P.Agrees"],
+     "parameters": ["Kalyx.Statements.P.readings"]},
+    {"definition": "Kalyx.Statements.Q.typed", "restates": "Kalyx.Proofs.P.Indexed", "function": "src/lib.rs#add", "copies": [], "parameters": ["Kalyx.Statements.P.indices"]},
+    {"definition": "Kalyx.Statements.Q.opened", "restates": "Kalyx.Proofs.P.Opened", "function": "src/lib.rs#add", "copies": []},
+    {"definition": "Kalyx.Statements.Q.varied", "restates": "Kalyx.Proofs.P.Varied", "function": "src/lib.rs#add", "copies": []},
+    {"definition": "Kalyx.Statements.Q.notated", "restates": "Kalyx.Proofs.P.Summed", "function": "src/lib.rs#add", "copies": []},
+    {"definition": "Kalyx.Statements.Q.expanded", "restates": "Kalyx.Proofs.P.Summed", "function": "src/lib.rs#add", "copies": []},
+    {"definition": "Kalyx.Statements.Q.scaled", "restates": "Kalyx.Proofs.P.Summed", "function": "src/lib.rs#add", "copies": []},
+    {"definition": "Kalyx.Statements.Q.joined", "restates": "Kalyx.Proofs.P.Joined", "function": "src/lib.rs#add", "copies": []},
+    {"definition": "Kalyx.Statements.Q.staged", "restates": "Kalyx.Proofs.P.Staged", "function": "src/lib.rs#add", "copies": []},
+    {"definition": "Kalyx.Statements.Q.kept", "restates": "Kalyx.Proofs.P.Kept", "function": "src/lib.rs#add", "copies": ["Kalyx.Statements.P.Never"]},
+    {"definition": "Kalyx.Statements.Q.odd", "restates": "Kalyx.Proofs.P.Odd", "function": "src/lib.rs#add",
+     "copies": ["Kalyx.Statements.P.3\", \"", "Kalyx.Statements.P.hidden"]}],
+   "obligations": [{"id": "law", "theorems": ["Kalyx.Proofs.Q.law"]}]}
+]
