@@ -1832,11 +1832,14 @@ condition of an `if` and for the guard of a `match` arm, are in the table below,
 and the list `verification/mutants/collection-tree-text.json` is for those of
 the other eight.
 
-> **To be filled in when the list is there:** the hosted run of the eight
-> operators, its commit, its counts and the edits that a caller cannot observe.
-> Until then the file is the list of the earlier run `51638378830` on commit
-> `c446a0d401afcbc112c89f07aeb8b090c027fdb4`, which this section does not
-> describe.
+The list records the hosted run `52105670526` on commit
+`a3597289ce09dbaaca755829ff649faeb72fb465`, which took these eight operators. It
+has 64 edits: 64 rejected, 0 listed as survivors and 0 not translated. Its
+`not_unique`, the number of places left out, is 0.
+
+One of these edits changes nothing: `a <= b` for `a < b` in `smaller`, whose two
+branches agree when the two numbers are equal. The proofs reject it because they
+follow the text of the extracted code.
 
 The edits of `condition` are not in the list, because a run that takes them
 writes none: two of them have no verdict, and one such edit is enough. The
@@ -1885,7 +1888,9 @@ the proofs.
   them with different numbers of children have different numbers of keys.
   `same_keys` then returns `false` without a charge, and the walk answers
   `False` as before. `EqualWalkRefines` also covers trees in which the two
-  numbers differ.
+  numbers differ. No other edit in the table is like these two: each of the
+  others changes a result or the work charged, or leads to a panic, in some call
+  of an operation on values.
 - **`finish`.** Its body holds nothing that the tool edits. The registered
   mutant `finish-tuple-as-list` edits it.
 - **`copy_keys`.** The target lists it in `unclosed`, whose functions the tool
