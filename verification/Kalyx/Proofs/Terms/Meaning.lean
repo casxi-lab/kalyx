@@ -108,7 +108,7 @@ private def Other (h : Head) (args : List Term) : Prop :=
 /-- A call of a registered function is such a call. -/
 private theorem other_registered {h : Head} (hc : h.callClass = .registered) (args : List Term) :
     Other h args :=
-  ⟨fun _ _ _ e => by rw [e] at hc; cases hc, fun _ _ e => by rw [e] at hc; cases hc⟩
+  ⟨fun _ _ _ e _ => (by rw [e] at hc; cases hc), fun _ _ e _ => (by rw [e] at hc; cases hc)⟩
 
 /-- The meaning of such a call. -/
 private theorem denote_call_other {h : Head} {args : List Term} (hh : Other h args) :
@@ -337,7 +337,7 @@ private theorem op_powerBase {b : Term} {k : ℤ} (h : Term.Canonical o me R (.p
     Op o me R b := by
   have := nodeOk_of h (mem_nodes_self _)
   simp only [Term.nodeOk, canonicalPower, Bool.and_eq_true] at this
-  exact ⟨canonical_node h (by simp [Term.nodes, mem_nodes_self]), factorOk_value this.1.1.1.1⟩
+  exact ⟨canonical_node h (by simp [Term.nodes, mem_nodes_self]), factorOk_value this.1.1.1.1.1⟩
 
 /-- The values of a `mapM` of steps that keep values. -/
 private theorem mapM_prod {α β : Type} {f : α → Result β} {P : α → Prop} {Q : β → Prop}

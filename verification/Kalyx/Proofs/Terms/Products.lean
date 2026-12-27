@@ -750,10 +750,9 @@ private theorem uFactor_shape {o : Orders} {me : ℕ} {R : RegistryRules} {t : T
     simp only [uItem] at hy; split at hy; · simp at hy
     simp only [List.mem_singleton] at hy; subst hy
     simp only [Term.nodeOk, canonicalPower, Bool.and_eq_true] at hn
-    refine ⟨by simpa, hn.1.1.1.1, fun c i e => ?_⟩
+    refine ⟨by simpa, hn.1.1.1.1.1, fun c i e => ?_⟩
     subst e
-    have h2 : mergeCondition i j = false := by
-      have := hn.2; simp only [Bool.and_eq_true, Bool.not_eq_true'] at this; exact this.1
+    have h2 : mergeCondition i j = false := by simpa using hn.1.2
     have := mergeCondition_false.1 h2; dsimp only; omega
   | _ => simp only [uItem, List.mem_singleton] at hy; subst hy; simp_all [ItemShape, Term.factorOk]
 /-- The reduction of a merged item that is no root: dropped at 0, `i` modulo 4, or kept. -/

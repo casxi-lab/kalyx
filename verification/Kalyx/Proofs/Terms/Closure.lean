@@ -899,7 +899,7 @@ private theorem fItem_ok {f : Term} (hf : Term.Canonical o me R f) (h1 : isOne f
   cases f with
   | power b k =>
     obtain ⟨-, h2, h3, h4, -, -⟩ := canonicalPower_iff.1 (canon_power.1 hf).1
-    exact ⟨fun hk => (by rw [power_isOne.2 hk] at h1; cases h1), fun e => absurd e h2, h4,
+    exact ⟨fun hk => (by rw [power_isOne.2 (show k = 0 from hk)] at h1; cases h1), fun e => absurd e h2, h4,
       by simp [itemFactor, fItem, h3], rfl⟩
   | _ => exact ⟨one_ne_zero, fun _ => rfl, fun u n h => by
       have := (rootOf_some h).1; simp only [fItem]; omega, by simp [itemFactor, fItem], rfl⟩
@@ -1142,8 +1142,10 @@ private theorem cancel_fixed (ho : o.Total) {c : ℚ} {ms : List (ℚ × Term)} 
   rcases Z with _ | ⟨⟨x, w⟩, _ | ⟨_, _⟩⟩
   · have h0 : ∀ m ∈ ms, m.1 ≠ 0 := fun m hm e => by simpa using hZ m hm e
     refine ⟨fun m hm e => absurd e (h0 m hm), ?_⟩
-    rw [ite_eq_left ((maxPoles_eq_nil (by simp [Term.polesPairs, uncovered])).2 rfl)]
-    exact List.filter_eq_self.2 (by simpa using h0)
+    have e : maxPoles o (uncovered (Term.polesPairs [])
+        (Term.polesPairs (ms.filter fun m => decide (m.1 ≠ 0)))) = [] :=
+      (maxPoles_eq_nil (by simp [Term.polesPairs, uncovered])).2 (by simp [Term.polesPairs, uncovered])
+    rw [ite_eq_left e]; exact List.filter_eq_self.2 (by simpa using h0)
   · obtain ⟨hxm, hx0⟩ := List.mem_filter.1 (hZ' ▸ List.mem_singleton_self _ : (x, w) ∈ ms.filter _)
     obtain rfl : x = 0 := by simpa using hx0
     dsimp only at hz; split at hz; swap; · cases hz
@@ -1215,7 +1217,8 @@ private theorem rebuild_eq (ho : o.Total) (h1 : 0 < me) {t : Term} (ht : Term.Ca
     · have hP : buildProduct o me ⟨1, [(b, k)], []⟩ = .value (.power b k) := by
         have := (build_lim ho (d := 1) (fs := [.power b k]) (by simpa using ⟨ht, rfl⟩) rfl
           (fun h => absurd h one_ne_zero) fun _ => onesOk_single _).1 hB
-        simpa [fItems, fItem, power_isOne, k0, assembleProduct] using this
+        have hn : isOne (.power b k) = false := Bool.eq_false_iff.2 (mt power_isOne.1 k0)
+        simpa [fItems, fItem, hn, assembleProduct] using this
       cases b with
       | number | product | condition => simp [Term.factorOk] at hf
       | sum c ms =>
