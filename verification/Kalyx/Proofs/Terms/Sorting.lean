@@ -11,8 +11,7 @@ strictly increasing lists (`strictlyIncreasing`) are determined by their
 elements, and merging the adjacent elements of one key (`mergeAdjacent`)
 keeps the keys and the total weight of each key. Their instances are the
 merging of monomials by core (`mergeMonomials`), of the items of a product by
-key (`mergeItems`), and the sorted lists of terms (`sortedTerms`,
-`maxBases`).
+key (`mergeItems`), and the sorted lists of terms (`sortedTerms`).
 
 The orders are hypotheses (`TotalCmp`, `Std.TransCmp`), so that these lemmas
 do not depend on the proof that the order of terms is total.
@@ -543,10 +542,5 @@ public theorem sortedTerms_strictlyIncreasing {o : Orders} (hc : TotalCmp (Term.
     (fun _ => (0 : ℕ)) (fun a b => if a = b then some a else none) term_some term_none _
     (pairwise_sortBy (Term.cmp o) ts)).1
   rwa [List.map_id] at h
-
-/-- The maximal elements increase strictly in the order of terms. -/
-public theorem maxBases_strictlyIncreasing {o : Orders} (hc : TotalCmp (Term.cmp o))
-    (bs : List Term) : strictlyIncreasing (Term.cmp o) (maxBases o bs) = true :=
-  sortedTerms_strictlyIncreasing hc _
 
 end Kalyx.Proofs.Terms

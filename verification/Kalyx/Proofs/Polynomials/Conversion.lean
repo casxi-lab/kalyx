@@ -1,6 +1,7 @@
 module
 
 public import Kalyx.Proofs.Polynomials.Expansion
+public import Kalyx.Proofs.Terms.Definedness
 public import Kalyx.Proofs.Terms.Semantics
 public import Kalyx.Proofs.Terms.Normal
 
@@ -24,7 +25,7 @@ namespace Kalyx.Proofs.Polynomials.Conversion
 open Kalyx.Spec.Fields Kalyx.Spec.Polynomials Kalyx.Statements.Polynomials Polynomial
 open Kalyx.Spec.Terms (Term Interp Orders RegistryRules mkSymbol mkSum mkProduct mkPower
   zpowMeaning)
-open Kalyx.Statements.Terms (NoPiecewise CallsWithin)
+open Kalyx.Statements.Terms (CallsWithin PlainDefinedList)
 open Kalyx.Proofs.Polynomials.Expansion
 
 /-! ## The rules that keep every call -/
@@ -67,6 +68,11 @@ private theorem noCalls_symbol (s : String) : NoCalls (.symbol s) := by
   intro _ _ hm
   simp [Term.nodes] at hm
 
+/-- No `piecewise` that terms without calls read is undefined. -/
+private theorem plainDefined {ts : List Term} (hts : ∀ t ∈ ts, NoCalls t) (ρ : String → ℂ) :
+    PlainDefinedList I ρ ts := Kalyx.Proofs.Terms.plainDefinedList_iff.2 fun t ht =>
+  Kalyx.Proofs.Terms.plainDefinedAt_of_noPiecewise fun args => hts t ht _ args
+
 /-- A product of canonical operands without calls. -/
 private theorem product_meaning (ho : o.Total) (hI : I.Lawful) {ts : List Term} {u : Term}
     (hts : ∀ t ∈ ts, Canon o me t ∧ NoCalls t) (h : mkProduct o me ts = .value u) :
@@ -79,7 +85,7 @@ private theorem product_meaning (ho : o.Total) (hI : I.Lawful) {ts : List Term} 
     (empty_closed _ _)).2.1 ts u (fun t ht => (hts t ht).1) h
   rw [h] at hc
   exact ⟨hc, noCalls_of_within ha fun t ht => (hts t ht).2,
-    hm.1 fun t ht args => (hts t ht).2 _ args⟩
+    fun ρ => hm.2 ρ (plainDefined (fun t ht => (hts t ht).2) ρ)⟩
 
 /-- A power of a canonical base without calls. -/
 private theorem power_meaning (ho : o.Total) (hI : I.Lawful) {b u : Term} {k : ℤ}
@@ -92,19 +98,16 @@ private theorem power_meaning (ho : o.Total) (hI : I.Lawful) {b u : Term} {k : �
   have ha := (Kalyx.Proofs.Terms.callsAreAtoms o me RegistryRules.empty ho
     (empty_closed _ _)).2.2.1 b k u hb.1 h
   rw [h] at hc
-  refine ⟨hc, noCalls_of_within ha fun t ht => ?_, hm.1 fun t ht args => ?_⟩
-  · rw [List.mem_singleton] at ht
-    exact ht ▸ hb.2
-  · rw [List.mem_singleton] at ht
-    exact ht ▸ hb.2 _ args
+  have hbs : ∀ t ∈ [b], NoCalls t := by simpa using hb.2
+  exact ⟨hc, noCalls_of_within ha hbs, fun ρ => hm.2 ρ (plainDefined hbs ρ)⟩
 
 /-- A sum of canonical operands without calls. -/
 private theorem sum_meaning (ho : o.Total) (hI : I.Lawful) {ts : List Term} {u : Term}
     (hts : ∀ t ∈ ts, Canon o me t ∧ NoCalls t) (h : mkSum o ts = .value u) :
-    ∀ ρ, u.denote I ρ = (Term.denoteList I ρ ts).map List.sum :=
+    ∀ ρ, u.denote I ρ = (Term.denoteList I ρ ts).map List.sum := fun ρ =>
   ((Kalyx.Proofs.Terms.constructorsKeepMeanings o me RegistryRules.empty I ho
-    (empty_closed _ _) (empty_keeps _) hI).1 ts u (fun t ht => (hts t ht).1) h).1
-    fun t ht args => (hts t ht).2 _ args
+    (empty_closed _ _) (empty_keeps _) hI).1 ts u (fun t ht => (hts t ht).1) h).2
+    ρ (plainDefined (fun t ht => (hts t ht).2) ρ)
 
 end Constructors
 

@@ -25,7 +25,7 @@ are kept by a witness:
 
 @[expose] public section
 
-namespace Kalyx.Spec.Terms.OpenPoles
+namespace Kalyx.Spec.Terms
 
 open Kalyx.Spec.Fields (ratPowOp)
 
@@ -139,6 +139,6 @@ def mkDivide (o : Orders) (maxExponent : ℕ) (a b : Term) : Result Term := do
   let r ← mkPower o maxExponent b (-1)
   mkProduct o maxExponent [a, r]
 
-end Kalyx.Spec.Terms.OpenPoles
+end Kalyx.Spec.Terms
 
 end

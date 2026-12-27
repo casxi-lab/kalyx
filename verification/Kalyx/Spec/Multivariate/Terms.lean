@@ -2,7 +2,7 @@ module
 
 public import Kalyx.Spec.Multivariate.Arithmetic
 public import Kalyx.Spec.Fields.Rationals
-public import Kalyx.Spec.Terms.Call
+public import Kalyx.Spec.Terms.Constructors
 
 /-!
 # Multivariate polynomials: expansion and conversion back to terms

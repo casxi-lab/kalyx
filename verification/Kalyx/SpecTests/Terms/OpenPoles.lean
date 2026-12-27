@@ -29,8 +29,7 @@ of `1 + x`. The calls are built under the rules that keep every call
 
 namespace Kalyx.SpecTests.Terms.OpenPoles
 
-open Kalyx.Spec.Terms hiding mkSum mkProduct mkPower mkSubtract mkDivide Term.shapeOk Term.rebuild
-open Kalyx.Spec.Terms.OpenPoles
+open Kalyx.Spec.Terms
 
 /-! ## Inputs -/
 

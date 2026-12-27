@@ -88,10 +88,10 @@ public theorem productsIgnoreGrouping (o : Orders) (me : ℕ) (R : RegistryRules
   obtain ⟨σ, hσ, rfl⟩ := map_eq_value.1 hu
   obtain ⟨σ', hσ', rfl⟩ := map_eq_value.1 hu'
   obtain ⟨e1, e2⟩ := hE.settle hK hσ hσ'
-  refine finish_eq ho e1 e2 fun b => (settled_N hP hσ b).trans (Iff.trans ?_
-    (settled_N hP' hσ' b).symm)
-  have := (mkProduct_bases hs).1 b
-  simp only [mem_negBasesList, List.mem_append, List.mem_cons, or_and_right, exists_or,
+  refine finish_eq ho e1 e2 fun b => (settled_poles hP hσ b).trans (Iff.trans ?_
+    (settled_poles hP' hσ' b).symm)
+  have := (mkProduct_poles hs).1 b
+  simp only [mem_polesList, List.mem_append, List.mem_cons, or_and_right, exists_or,
     exists_eq_left] at this ⊢
   rw [this, or_assoc]
 
@@ -140,13 +140,9 @@ private theorem mergedPower_parts {f a : Term} {q : ℤ} {X : ProductParts} (hq 
     have hcb : canonicalPower b j = true := hc
     by_cases hj : j = 0
     · subst hj; simp only [itemParts, ite_true] at hX; cases hX
-      refine .inr ⟨rfl, rfl, ?_⟩
-      cases b with
-      | power c i =>
-        simp [canonicalPower] at hcb
-        simp [mergedPower, mergePowers, mergeCondition, checkExponent, hcb] at h
-        exact ⟨_, h.symm⟩
-      | _ => simp [canonicalPower] at hcb
+      simp only [canonicalPower, Bool.and_eq_true] at hcb
+      simp [mergedPower, mergePowers_one (by simpa using hcb.2 : Term.isKeeper b = true)] at h
+      exact .inr ⟨rfl, rfl, _, h.symm⟩
     · left
       simp only [itemParts, hj, ite_false, checkExponent] at hX; split at hX; · cases hX
       rename_i hb; cases hX
@@ -154,7 +150,8 @@ private theorem mergedPower_parts {f a : Term} {q : ℤ} {X : ProductParts} (hq 
       have hb' : mergePowers me b (j * q) = .value (b, j * q) := by
         cases b with
         | power c i =>
-          have hi := (by simpa [canonicalPower] using hcb : _ ∧ mergeCondition i j = false ∧ _).2.1
+          simp only [canonicalPower, Bool.and_eq_true] at hcb
+          have hi : mergeCondition i j = false := by simpa using hcb.1.2
           have : mergeCondition i (j * q) = false := by
             obtain ⟨h1, h2⟩ := mergeCondition_false.1 hi; exact mergeCondition_false.2 ⟨h1, by nlinarith⟩
           simp [mergePowers, this]
@@ -315,16 +312,14 @@ public theorem powersOfRoots (o : Orders) (me : ℕ) (R : RegistryRules) (ho : o
       (by simp [ProductParts.append, ProductParts.unit]))))
   rw [buildProduct_eq] at hw; obtain ⟨ρ', hρ', rfl⟩ := map_eq_value.1 hw
   obtain ⟨e1, e2⟩ := e.settle hK hρ hρ'
-  refine finish_eq ho e1 e2 fun x => (settle_N (by simp; omega) hρ x).trans
-    (Iff.trans ?_ (settled_N hPw hρ' x).symm)
-  have h1 := (mkPower_bases huc ha).1 x
-  have h2 := (mkPower_bases hs hb).1 x
+  refine finish_eq ho e1 e2 fun x => (settle_poles (by simp; omega) hρ x).trans
+    (Iff.trans ?_ (settled_poles hPw hρ' x).symm)
+  have h1 := (mkPower_poles huc ha).1 x
+  have h2 := (mkPower_poles hs hb).1 x
   have hsk : itemFactor (s, k) = .power s k := by simp [itemFactor]; omega
-  obtain ⟨-, hd, rest, rfl, -⟩ := rootOf_some hr
-  simp only [List.map_cons, List.map_nil, hsk, List.append_nil, Term.negBasesList, List.mem_append,
-    negBases_power_pos (show 0 ≤ k by omega), h1, h2, or_false,
-    show ¬ k / n < 0 by omega, show ¬ k % n < 0 by omega, false_and]
-  simp only [Term.negBases, Term.negBasesList, List.mem_append]; tauto
+  simp only [List.map_cons, List.map_nil, hsk, List.append_nil, Term.polesList, List.mem_append,
+    poles_power_nonneg (show 0 ≤ k by omega), h1, h2, poles_root hr, or_false,
+    show ¬ k / n < 0 by omega, show ¬ k % n < 0 by omega, false_and, or_self]
 
 /-- A nonnegative power of a root settles like its single item (or empty for 0). -/
 private theorem root_pow_settle (ho : o.Total) {s u x : Term} {n : Nat} {m : Int} {X : ProductParts}
@@ -500,23 +495,14 @@ public theorem productsOfRootPowers (o : Orders) (me : Nat) (R : RegistryRules) 
   rw [hvr.symm, hwr.symm]
   have he := hAll.settle hK hrho hrho'
   refine finish_eq ho he.1 he.2 fun x =>
-    (settled_N hPv hrho x).trans (Iff.trans ?_ (settled_N hPw hrho' x).symm)
-  have h1 := (mkPower_bases hs ha).1 x
-  have h2 := (mkPower_bases hs hb).1 x
-  have h3 := (mkPower_bases hur.1 hp).1 x
-  have h4 := (mkPower_bases hs hr').1 x
-  match rootOf_some hr with
-  | And.intro _ (Exists.intro _ (Exists.intro _ (And.intro hsr hrest))) =>
-  have hsu : Membership.mem s.negBases x <-> Membership.mem u.negBases x := by
-    rw [hsr]; simp only [Term.negBases, Term.negBasesList, List.mem_append]
-    refine Iff.intro (fun h => h.elim id fun h => ?_) Or.inl
-    match mem_negBasesList.1 h with
-    | Exists.intro t (And.intro ht hx) =>
-      match hrest t ht with
-      | Exists.intro q hq => rw [hq] at hx; cases hx
-  simp only [Term.negBasesList, List.mem_append, h1, h2, h3, h4,
+    (settled_poles hPv hrho x).trans (Iff.trans ?_ (settled_poles hPw hrho' x).symm)
+  have h1 := (mkPower_poles hs ha).1 x
+  have h2 := (mkPower_poles hs hb).1 x
+  have h3 := (mkPower_poles hur.1 hp).1 x
+  have h4 := (mkPower_poles hs hr').1 x
+  simp only [Term.polesList, List.mem_append, h1, h2, h3, h4,
     show Not (j < 0) by omega, show Not (k < 0) by omega,
     show Not ((j + k) / n < 0) by omega, show Not ((j + k) % n < 0) by omega,
-    false_and, or_false, hsu]
+    false_and, or_false, poles_root hr]
 
 end Kalyx.Proofs.Terms.Grouping

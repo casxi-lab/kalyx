@@ -31,7 +31,7 @@ specification do not import it.
 
 @[expose] public section
 
-namespace Kalyx.Spec.Terms.OpenPoles
+namespace Kalyx.Spec.Terms
 
 /-- The assignment `ρ` with each name of `xs` bound to its value, where `vs`
 holds the values of the tail `x1, v1, …, xk, vk` of a `substitute`. The value
@@ -117,6 +117,6 @@ noncomputable def Term.denotePairs (I : Interp) (ρ : Assignment) : List (ℚ ×
 
 end
 
-end Kalyx.Spec.Terms.OpenPoles
+end Kalyx.Spec.Terms
 
 end

@@ -2,8 +2,8 @@ module
 
 public import Kalyx.Spec.Multivariate.Terms
 public import Kalyx.Spec.Fields.PrimeField
-public import Kalyx.Spec.Terms.Canonical
-public import Kalyx.Spec.Terms.Semantics
+public import Kalyx.Spec.Terms.CanonicalForm
+public import Kalyx.Spec.Terms.Meaning
 public import Mathlib.RingTheory.MvPolynomial.MonomialOrder
 
 /-!

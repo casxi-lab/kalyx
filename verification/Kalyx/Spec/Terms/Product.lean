@@ -13,7 +13,7 @@ explicit `maxExponent`:
 1. **Flattening** (`factorParts`): a number multiplies into the
    coefficient, which starts at 1; a product multiplies its coefficient in
    and gives its factors; a sum `s = c · p` multiplies its content `c` in
-   and gives the item `(p, 1)` of its primitive part; a one `(b⁻¹)⁰` is set
+   and gives the item `(p, 1)` of its primitive part; a one `w⁰` is set
    aside; a power `b ^ k` with `k ≠ 0` gives the item `(b, k)`; any other
    term `t`, a constant, a symbol or a call, the item `(t, 1)`.
 2. **Merging by key** (`mergeItems`): items of one key add their exponents.
@@ -34,11 +34,12 @@ explicit `maxExponent`:
    so a root of the degree 1 is no root here: otherwise the factor
    `rootn(u, 1)` would become `u` in a product while a sum keeps it in the
    monomial `c · rootn(u, 1)`, under rules that keep the call.
-4. **Zero coefficient**: the product is the zero witness of the maximal
-   elements of `N` of the factors and of the ones set aside, or 0.
-5. **Ones**: otherwise the bases that the ones set aside hold with a
-   negative exponent and that the factors do not hold with one are kept by
-   the ones of their maximal elements, which join the factors.
+4. **Zero coefficient** (`buildProduct`, in `Constructors.lean`): the product
+   is the zero witness of the maximal open poles of the factors and of the
+   ones set aside, or 0.
+5. **Ones** (`buildProduct`): otherwise the open poles that the ones set aside
+   have and that the factors do not have are kept by the ones of their maximal
+   elements, which join the factors.
 6. **Order**: the factors are sorted by key (`Key.cmp`).
 7. **Assembly** (`assembleProduct`): no factor gives the coefficient; the
    coefficient 1 and one factor give that factor; another coefficient and
@@ -53,7 +54,8 @@ so their depth is smaller, and one round more than the largest depth of the
 items ends the rounds; running out of rounds is `Internal`.
 
 A product takes values only: a condition among its operands fails with
-`Syntax`. A product never fails with `DivisionByZero`.
+`Syntax`. A product never fails with `DivisionByZero`. `mkProduct`, which
+follows these steps, is in `Constructors.lean`.
 -/
 
 @[expose] public section
@@ -183,30 +185,6 @@ def assembleProduct (c : ℚ) : List Term → Term
       | .sum a ms => scaleSum c a ms
       | f => .product c [f]
   | fs => .product c fs
-
-/-- The canonical product of the parts `p`: the rounds of merging and
-reduction; then for the coefficient 0 the zero witness of the factors and
-the ones; and otherwise the ones that keep the bases the factors do not
-hold, the factors sorted by key, and the assembly. -/
-def buildProduct (o : Orders) (maxExponent : ℕ) (p : ProductParts) : Result Term := do
-  let p ← settleItems o maxExponent (Term.depthList (p.items.map Prod.fst) + 1) p
-  let factors := p.items.map itemFactor
-  if p.coefficient = 0 then
-    pure (zeroWitness (maxBases o (Term.negBasesList (factors ++ p.ones))))
-  else
-    let kept := maxBases o (uncovered (Term.negBasesList p.ones) (Term.negBasesList factors))
-    pure (assembleProduct p.coefficient
-      (sortBy (fun f g => Key.cmp o f.key g.key) (factors ++ kept.map Term.oneOf)))
-
-/-- The canonical product of the terms `ts` (`Term::product`), whose order
-is `o`, under `maxExponent`. A condition among the operands fails with
-`Syntax`; an exponent beyond the bound fails with `ResourceLimit` naming
-`max_exponent`. -/
-def mkProduct (o : Orders) (maxExponent : ℕ) (ts : List Term) : Result Term :=
-  if ts.any Term.isCondition then .fault (.syntax none)
-  else do
-    let p ← productParts maxExponent ts
-    buildProduct o maxExponent p
 
 end Kalyx.Spec.Terms
 

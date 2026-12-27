@@ -2,6 +2,7 @@ module
 
 public import Kalyx.Statements.Terms
 public import Kalyx.Proofs.Terms.Basics
+public import Kalyx.Proofs.Terms.OpenPoles
 
 /-!
 # The faults of strict evaluation
@@ -356,6 +357,6 @@ public theorem strictEvaluationFaults_holds : StrictEvaluationFaults := by
     simp only [Int.natAbs_zero, Nat.not_lt_zero, ↓reduceIte, ht, Bool.false_eq_true]
     split
     · simp [ratPowOp, ratPow, FieldError.lift, Result.ofOutcome, Result.map]
-    · simp [powerZero, hneg, maxBases, sortedTerms, sortBy, mergeAdjacent]
+    · simp [powerZero, poles_eq_nil.2 hneg, maxPoles, sortedTerms, sortBy, mergeAdjacent]
 
 end Kalyx.Proofs.Terms

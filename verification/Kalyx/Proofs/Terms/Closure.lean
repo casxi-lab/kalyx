@@ -1,6 +1,6 @@
 module
 
-public import Kalyx.Statements.Terms
+public import Kalyx.Statements.Terms.Constructors
 public import Kalyx.Proofs.Terms.Basics
 public import Kalyx.Proofs.Terms.Sorting
 public import Kalyx.Proofs.Terms.Order
@@ -14,7 +14,7 @@ public import Kalyx.Proofs.Terms.Bases
 
 Proves `CanonicalFormsAreClosedAndIdempotent` and `NegationReadsOpposite`. The canonical form
 is read node by node, so each constructor is checked only at the nodes it builds: the witnesses
-and the ones over bases of `N` of canonical terms, the cancelled monomials of a sum, the items
+and the ones of open poles of canonical terms, the cancelled monomials of a sum, the items
 of a product through its rounds (a canonical base that is no one, over a power with negative
 exponents), the assembly of the settled items with the ones kept, and the merged powers. For
 the rebuild, a canonical value is read as a coefficient and canonical factors whose items are
@@ -128,165 +128,140 @@ private theorem canon_condition {s : CondShape} {ops : List Term} :
 private theorem canonicalPower_iff {b : Term} {k : ℤ} : canonicalPower b k = true ↔
     b.factorOk = true ∧ b ≠ Term.imaginaryUnit ∧ k ≠ 1 ∧
       (∀ u n, rootOf b = some (u, n) → k < n) ∧
-      (∀ c j, b = .power c j → mergeCondition j k = false ∧
-        (k ≠ 0 ∨ (j = -1 ∧ c.isConstant = false))) ∧
-      ((∀ c j, b ≠ .power c j) → k ≠ 0) := by
+      (∀ c j, b = .power c j → mergeCondition j k = false) ∧ (k ≠ 0 ∨ Term.isKeeper b = true) := by
   unfold canonicalPower
   rcases hr : rootOf b with _ | ⟨u, n⟩ <;> cases b <;> simp_all [and_assoc]
 
 /-! ## Witnesses and ones -/
 
-/-- `unnested` by membership. -/
-private theorem unnested_iff {bs : List Term} :
-    unnested bs = true ↔ ∀ b ∈ bs, ∀ c ∈ bs, b ∉ c.negBases := by
-  simp [unnested, List.all_eq_true]
+/-- Whether a term is a one, a power with the exponent 0. -/
+private def isOne (t : Term) : Bool := !(Term.oneKeeper? t).isNone
 
-/-- The maximal elements are unnested. -/
-private theorem unnested_maxBases (L : List Term) : unnested (maxBases o L) = true :=
-  unnested_iff.2 fun _ hb c hc => (mem_maxBases'.1 hb).2 c (maxBases_subset hc)
+/-- A one is a power 0. -/
+private theorem isOne_eq {t : Term} (h : isOne t = true) : ∃ w : Term, t = .power w 0 := by
+  unfold isOne Term.oneKeeper? at h; split at h; exacts [⟨_, rfl⟩, by cases h]
 
-/-- No base holds itself with a negative exponent. -/
-private theorem not_mem_self (b : Term) : b ∉ b.negBases := fun h => lt_irrefl _ (negBases_size h)
+/-- The one of a keeper that `oneKeeper?` reads. -/
+private theorem oneKeeper_eq {t w : Term} (h : Term.oneKeeper? t = some w) : t = .power w 0 := by
+  unfold Term.oneKeeper? at h; split at h <;> simp_all
 
-/-- Sorted unnested bases are the maximal elements of a list of them and bases in their `N`. -/
-private theorem maxBases_closure (ho : o.Total) {bs L : List Term}
-    (hs : bs.Pairwise fun a b => Term.cmp o a b = .lt) (hu : unnested bs = true)
-    (hb : ∀ b ∈ bs, b ∈ L) (hL : ∀ x ∈ L, x ∈ bs ∨ ∃ b ∈ bs, x ∈ b.negBases) :
-    maxBases o L = bs := by
-  have hT := termCmp_total o ho; have := hT.1
-  refine eq_of_pairwise_lt (strictlyIncreasing_iff_pairwise.1 (maxBases_strictlyIncreasing hT L))
-    hs fun x => ?_
-  rw [mem_maxBases']; have hu' := unnested_iff.1 hu
-  refine ⟨fun ⟨hx, hn⟩ => ?_, fun hx => ⟨hb x hx, fun c hc hxc => ?_⟩⟩
-  · rcases hL x hx with h | ⟨b, hb', h⟩; exacts [h, absurd h (hn b (hb b hb'))]
-  · rcases hL c hc with h | ⟨b, hb', h⟩
-    exacts [hu' x hx c h hxc, hu' x hx b hb' (negBases_trans h hxc)]
+/-- A power is a one exactly for the exponent 0. -/
+private theorem power_isOne {b : Term} {k : ℤ} : isOne (.power b k) = true ↔ k = 0 := by
+  by_cases hk : k = 0
+  · subst hk; simp [isOne, Term.oneKeeper?]
+  · simp [isOne, Term.oneKeeper?, hk]
 
-/-- A base of `N` of a canonical term has a canonical reciprocal and is no constant. -/
-private theorem recip_canon {t b : Term} (ht : Term.Canonical o me R t) (hb : b ∈ t.negBases) :
-    Term.Canonical o me R b.reciprocal ∧ b.isConstant = false := by
-  obtain ⟨k, hk, hc, hn⟩ := mem_negBases.1 hb
-  obtain ⟨hp, hb'⟩ := canon_power.1 (canonical_node ht hn)
+/-- A term that is no one names no keeper. -/
+private theorem oneKeeper_none {t : Term} : isOne t = false ↔ Term.oneKeeper? t = none := by
+  simp [isOne]
+
+/-- A keeper is a factor and no one. -/
+private theorem keeper_factor {w : Term} (h : Term.isKeeper w = true) :
+    w.factorOk = true ∧ isOne w = false ∧ ∀ c ms, w ≠ .sum c ms := by
+  rcases isKeeper_iff.1 h with ⟨b, -, rfl⟩ | ⟨g, as, -, rfl⟩ <;> exact ⟨rfl, rfl, nofun⟩
+
+/-- A canonical keeper. -/
+private abbrev KeeperOk (o : Orders) (me : ℕ) (R : RegistryRules) (w : Term) : Prop :=
+  Term.Canonical o me R w ∧ Term.isKeeper w = true
+
+/-- An open pole of a canonical term is a canonical keeper. -/
+private theorem pole_canon {t w : Term} (ht : Term.Canonical o me R t) (hw : w ∈ Term.poles t) :
+    KeeperOk o me R w := by
+  refine ⟨?_, poles_isKeeper hw⟩
+  obtain ⟨s, hs, ⟨h, args, -, rfl, rfl⟩ | ⟨b, k, hk, -, rfl, rfl⟩⟩ := poles_node hw
+  · exact canonical_node ht hs
+  obtain ⟨hp, hb⟩ := canon_power.1 (canonical_node ht hs)
   obtain ⟨h1, h2, -, -, h5, -⟩ := canonicalPower_iff.1 hp
-  refine ⟨canon_power.2 ⟨canonicalPower_iff.2 ⟨h1, h2, by omega, fun u n _ => by omega,
-    fun c j e => ?_, fun _ => by omega⟩, hb'⟩, hc⟩
-  have := mergeCondition_false.1 (h5 c j e).1
-  exact ⟨mergeCondition_false.2 ⟨this.1, by omega⟩, .inl (by omega)⟩
+  exact canon_power.2 ⟨canonicalPower_iff.2 ⟨h1, h2, by omega, fun u n _ => by omega,
+    fun c j e => mergeCondition_false.2 ⟨(mergeCondition_false.1 (h5 c j e)).1, by omega⟩,
+    .inl (by omega)⟩, hb⟩
 
-/-- Powers with one exponent compare as their bases. -/
-private theorem cmp_power (b c : Term) (k : ℤ) :
-    Term.cmp o (.power b k) (.power c k) = Term.cmp o b c := by
-  simp only [Term.cmp, Term.firstDifference]
-  cases Term.firstDifference o b c <;> simp [Difference.andThen, Difference.ofOrdering]
+/-- An open pole of a list of canonical terms is a canonical keeper. -/
+private theorem poles_canon {ts : List Term} (ht : ∀ t ∈ ts, Term.Canonical o me R t) :
+    ∀ w ∈ Term.polesList ts, KeeperOk o me R w := fun _ hw =>
+  let ⟨t, h, hw⟩ := mem_polesList.1 hw; pole_canon (ht t h) hw
 
-/-- The reciprocal of a base that `reciprocalBase?` reads. -/
-private theorem recipBase_eq {f b : Term} (h : f.reciprocalBase? = some b) :
-    f = b.reciprocal ∧ b.isConstant = false := by
-  unfold Term.reciprocalBase? at h; split at h
-  · split_ifs at h with hc; cases h; exact ⟨rfl, by simpa using hc⟩
-  · cases h
-
-/-- The reciprocals that `mapM reciprocalBase?` reads. -/
-private theorem mapM_recip_eq : ∀ {fs bs : List Term}, fs.mapM Term.reciprocalBase? = some bs →
-    fs = bs.map Term.reciprocal ∧ ∀ b ∈ bs, b.isConstant = false
-  | [], bs, h => by simp at h; subst h; simp
-  | f :: fs, bs, h => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨b, hb, bs', hbs', rfl⟩ := h
-    obtain ⟨e, hc⟩ := mapM_recip_eq hbs'
-    obtain ⟨rfl, hcb⟩ := recipBase_eq hb
-    exact ⟨by rw [e]; rfl, List.forall_mem_cons.2 ⟨hcb, hc⟩⟩
-
-/-- `mapM reciprocalBase?` reads the bases of reciprocals of bases that are no constants. -/
-private theorem mapM_recip : ∀ {bs : List Term}, (∀ b ∈ bs, b.isConstant = false) →
-    (bs.map Term.reciprocal).mapM Term.reciprocalBase? = some bs
-  | [], _ => rfl
-  | b :: bs, h => by
-    simp [Term.reciprocal, Term.reciprocalBase?, h b (by simp),
-      mapM_recip (fun x hx => h x (.tail _ hx))]
-
-/-- Reciprocals of sorted unnested bases, no constants, with the coefficient 0 or 1. -/
-private theorem canon_recips (ho : o.Total) {bs : List Term} {c : ℚ} (hc : c = 0 ∨ c = 1)
-    (hs : bs.Pairwise fun a b => Term.cmp o a b = .lt) (hu : unnested bs = true)
-    (hb : ∀ b ∈ bs, Term.Canonical o me R b.reciprocal ∧ b.isConstant = false)
-    (hm : 2 ≤ bs.length ∨ (bs ≠ [] ∧ c ≠ 1)) :
-    Term.Canonical o me R (.product c (bs.map Term.reciprocal)) := by
-  refine canon_product.2 ⟨?_, by simpa using fun b hb' => (hb b hb').1⟩
-  have := (keyCmp_total o ho).1
-  have hk : strictlyIncreasing (Key.cmp o) ((bs.map Term.reciprocal).map Term.key) = true := by
-    rw [strictlyIncreasing_iff_pairwise, List.map_map, List.pairwise_map]
-    exact hs.imp_of_mem fun ha hb' h => by
-      simp [Term.reciprocal, Term.key, Key.of, Key.cmp, (hb _ ha).2, (hb _ hb').2, h]
+/-- Unnested canonical keepers with increasing keys, with the coefficient 0 or 1. -/
+private theorem canon_keepers {ws : List Term} {c : ℚ} (hw : ∀ w ∈ ws, KeeperOk o me R w)
+    (hk : strictlyIncreasing (Key.cmp o) (ws.map Term.key) = true) (hu : unnested ws = true)
+    (hm : c = 0 ∧ ws ≠ [] ∨ c = 1 ∧ 2 ≤ ws.length) : Term.Canonical o me R (.product c ws) := by
+  refine canon_product.2 ⟨?_, fun w h => (hw w h).1⟩
   unfold canonicalProduct
   simp only [Bool.and_eq_true, List.all_eq_true, hk]
-  refine ⟨⟨⟨fun f hf => ?_, trivial⟩, ?_⟩, ?_⟩
-  · obtain ⟨b, -, rfl⟩ := List.mem_map.1 hf; rfl
-  · rcases bs with _ | ⟨b, _ | ⟨b', bs⟩⟩
+  refine ⟨⟨⟨fun w h => (keeper_factor (hw w h).2).1, trivial⟩, ?_⟩, ?_⟩
+  · rcases ws with _ | ⟨w, _ | ⟨w', ws⟩⟩
     · simp at hm
-    · simp at hm; simp [hm, Term.reciprocal]
+    · have := (keeper_factor (hw w (by simp)).2).2.2
+      cases w <;> simp_all
     · rfl
-  · rcases hc with rfl | rfl
-    · simp [mapM_recip fun b h => (hb b h).2, hu]
-    · simp [List.filterMap_map, Term.reciprocal, Term.oneBase?, unnested]
+  · have h1 : ws.filterMap Term.oneKeeper? = [] := List.filterMap_eq_nil_iff.2 fun w h =>
+      oneKeeper_none.1 (keeper_factor (hw w h).2).2.1
+    rcases hm with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    · simpa [hu] using fun w h => (hw w h).2
+    · simp [h1, unnested]
 
-/-- The zero witness of the maximal elements of bases of `N` of canonical terms. -/
+/-- The maximal elements of canonical keepers, sorted by key. -/
+private theorem maxPoles_ok (ho : o.Total) {L : List Term} (hL : ∀ w ∈ L, KeeperOk o me R w) :
+    (∀ w ∈ sortFactors o (maxPoles o L), KeeperOk o me R w) ∧
+      strictlyIncreasing (Key.cmp o) ((sortFactors o (maxPoles o L)).map Term.key) = true ∧
+      unnested (sortFactors o (maxPoles o L)) = true :=
+  ⟨fun w hw => hL w (mem_maxPoles.1 (mem_sortFactors.1 hw)).1,
+    sortFactors_maxPoles_strictlyIncreasing ho fun w hw => (hL w hw).2,
+    unnested_iff.2 fun w hw c hc => unnested_iff.1 (unnested_maxPoles o L) w
+      (mem_sortFactors.1 hw) c (mem_sortFactors.1 hc)⟩
+
+/-- Sorting factors keeps their number. -/
+private theorem length_sortFactors (fs : List Term) : (sortFactors o fs).length = fs.length :=
+  (perm_sortBy _ _).length_eq
+
+/-- The zero witness of the maximal elements of canonical keepers. -/
 private theorem canon_zeroWitness (ho : o.Total) {L : List Term}
-    (hL : ∀ b ∈ L, Term.Canonical o me R b.reciprocal ∧ b.isConstant = false) :
-    Term.Canonical o me R (zeroWitness (maxBases o L)) := by
-  have := (termCmp_total o ho).1
+    (hL : ∀ w ∈ L, KeeperOk o me R w) :
+    Term.Canonical o me R (zeroWitness o (maxPoles o L)) := by
   unfold zeroWitness; split; · exact canonical_number 0
   rename_i hne
-  exact canon_recips ho (.inl rfl)
-    (strictlyIncreasing_iff_pairwise.1 (maxBases_strictlyIncreasing (termCmp_total o ho) L))
-    (unnested_maxBases L) (fun b hb => hL b (maxBases_subset hb))
-    (.inr ⟨fun e => hne (by rw [e]; rfl), zero_ne_one⟩)
+  obtain ⟨h1, h2, h3⟩ := maxPoles_ok ho hL
+  refine canon_keepers h1 h2 h3 (.inl ⟨rfl, fun e => hne ?_⟩)
+  have := length_sortFactors (o := o) (maxPoles o L)
+  rw [e] at this; simpa using this.symm
 
-/-- The core of a witness monomial: canonical, and it names its bases. -/
-private theorem canon_witnessCore (ho : o.Total) {bs : List Term} (hne : bs ≠ [])
-    (hs : bs.Pairwise fun a b => Term.cmp o a b = .lt) (hu : unnested bs = true)
-    (hb : ∀ b ∈ bs, Term.Canonical o me R b.reciprocal ∧ b.isConstant = false) :
-    Term.Canonical o me R (witnessCore bs) ∧ witnessBases? (witnessCore bs) = some bs ∧
-      (witnessCore bs).coreFactors = bs.map Term.reciprocal := by
-  rcases bs with _ | ⟨b, _ | ⟨b', bs⟩⟩
-  · exact absurd rfl hne
-  · refine ⟨(hb b (by simp)).1, ?_, rfl⟩
-    simp [witnessCore, witnessBases?, Term.reciprocal, Term.reciprocalBase?, (hb b (by simp)).2]
-  · refine ⟨canon_recips ho (.inr rfl) hs hu hb (.inl (by simp)), ?_, rfl⟩
-    show witnessBases? (.product 1 _) = _
-    rw [witnessBases?, ite_eq_left rfl]; exact mapM_recip fun b h => (hb b h).2
+/-- The core of the witness monomial of the maximal elements of canonical keepers. -/
+private theorem canon_witnessCore (ho : o.Total) {L : List Term} (hne : maxPoles o L ≠ [])
+    (hL : ∀ w ∈ L, KeeperOk o me R w) : Term.Canonical o me R (witnessCore o (maxPoles o L)) := by
+  obtain ⟨h1, h2, h3⟩ := maxPoles_ok ho hL
+  have hl := length_sortFactors (o := o) (maxPoles o L)
+  rw [witnessCore_eq]; generalize sortFactors o (maxPoles o L) = ws at h1 h2 h3 hl ⊢
+  rcases ws with _ | ⟨w, _ | ⟨w', ws⟩⟩
+  · exact absurd (List.length_eq_zero_iff.1 hl.symm) hne
+  · exact (h1 w (by simp)).1
+  · exact canon_keepers h1 h2 h3 (.inr ⟨rfl, by simp⟩)
 
-/-- The one of a base of `N` of a canonical term. -/
-private theorem canon_oneOf {b : Term} (h : Term.Canonical o me R b.reciprocal)
-    (hc : b.isConstant = false) : Term.Canonical o me R b.oneOf :=
-  canon_power.2 ⟨by simp [canonicalPower, Term.factorOk, Term.imaginaryUnit, rootOf,
-    mergeCondition, hc], h⟩
+/-- The one of a canonical keeper. -/
+private theorem canon_oneOf {w : Term} (h : KeeperOk o me R w) :
+    Term.Canonical o me R (.power w 0) := by
+  refine canon_power.2 ⟨canonicalPower_iff.2 ⟨(keeper_factor h.2).1, ?_, by norm_num,
+    fun u n hr => by have := (rootOf_some hr).1; omega, ?_, .inr h.2⟩, h.1⟩ <;>
+    rcases isKeeper_iff.1 h.2 with ⟨b, -, rfl⟩ | ⟨g, as, -, rfl⟩
+  exacts [nofun, nofun, fun c j e => by cases e; rfl, nofun]
 
 /-! ## The shape of products -/
 
 /-- The ones condition of a product with a coefficient other than 0. -/
 private def onesOk (fs : List Term) : Bool :=
-  unnested (fs.filterMap Term.oneBase?) && (fs.filterMap Term.oneBase?).all fun b =>
-    !(Term.negBasesList (fs.filter fun f => !f.isOne)).contains b
+  unnested (fs.filterMap Term.oneKeeper?) && (fs.filterMap Term.oneKeeper?).all fun w =>
+    !(Term.polesList (fs.filter fun f => (Term.oneKeeper? f).isNone)).contains w
 
 /-- The ones condition by membership. -/
 private theorem onesOk_iff {fs : List Term} : onesOk fs = true ↔
-    (∀ b ∈ fs.filterMap Term.oneBase?, ∀ c ∈ fs.filterMap Term.oneBase?, b ∉ c.negBases) ∧
-      ∀ b ∈ fs.filterMap Term.oneBase?, ∀ f ∈ fs, f.isOne = false → b ∉ f.negBases := by
-  simp only [onesOk, Bool.and_eq_true, unnested_iff, List.all_eq_true, List.contains_eq_mem,
-    Bool.not_eq_true', decide_eq_false_iff_not, mem_negBasesList, List.mem_filter, not_exists,
-    not_and, and_imp]
-
-/-- The one of a base. -/
-private theorem oneBase_eq {t b : Term} (h : t.oneBase? = some b) : t = b.oneOf := by
-  unfold Term.oneBase? at h; split at h <;> simp_all [Term.oneOf]
+    unnested (fs.filterMap Term.oneKeeper?) = true ∧
+      ∀ w ∈ fs.filterMap Term.oneKeeper?, ∀ f ∈ fs, isOne f = false → w ∉ Term.poles f := by
+  simp only [onesOk, Bool.and_eq_true, List.all_eq_true, List.contains_eq_mem, isOne,
+    Bool.not_eq_true', Bool.not_eq_false', decide_eq_false_iff_not, mem_polesList, List.mem_filter,
+    not_exists, not_and, and_imp]
 
 /-- One factor satisfies the ones condition. -/
 private theorem onesOk_single (t : Term) : onesOk [t] = true := by
-  rcases h : t.oneBase? with _ | b
-  · simp [onesOk, h, unnested]
-  · rw [oneBase_eq h]
-    simp [onesOk, Term.oneOf, Term.isOne, Term.negBasesList, unnested, Term.oneBase?, not_mem_self]
+  rcases h : Term.oneKeeper? t with _ | w <;> simp [onesOk, h, unnested, Term.polesList]
 
 /-- The shape of a product with a coefficient other than 0, from its parts. -/
 private theorem canonicalProduct_of {c : ℚ} {fs : List Term} (hc : c ≠ 0)
@@ -302,19 +277,17 @@ private theorem canonicalProduct_of {c : ℚ} {fs : List Term} (hc : c ≠ 0)
   · rcases fs with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> simp at h ⊢
   · cases f <;> simp_all
 
-/-- The ones condition of a canonical product; reciprocals over unnested bases for the coefficient 0. -/
+/-- The ones condition of a canonical product; unnested keepers for the coefficient 0. -/
 private theorem onesOk_of {c : ℚ} {fs : List Term} (h : canonicalProduct o c fs = true) :
-    (c = 0 → ∃ bs, fs.mapM Term.reciprocalBase? = some bs ∧ unnested bs = true) ∧ onesOk fs = true := by
+    (c = 0 → (∀ w ∈ fs, Term.isKeeper w = true) ∧ unnested fs = true) ∧ onesOk fs = true := by
   unfold canonicalProduct at h
   simp only [Bool.and_eq_true] at h
   split_ifs at h with hc
-  · have h2 := h.2; split at h2; swap; · simp at h2
-    rename_i bs hbs
-    have : fs.filterMap Term.oneBase? = [] := List.filterMap_eq_nil_iff.2 fun f hf => by
-      rw [(mapM_recip_eq hbs).1] at hf
-      obtain ⟨b, -, rfl⟩ := List.mem_map.1 hf; cases b <;> simp [Term.reciprocal, Term.oneBase?]
-    exact ⟨fun _ => ⟨bs, hbs, h2⟩, by simp [onesOk, this, unnested]⟩
-  · exact ⟨fun e => absurd e hc, h.2⟩
+  · have h2 := h.2; rw [Bool.and_eq_true, List.all_eq_true] at h2
+    have : fs.filterMap Term.oneKeeper? = [] := List.filterMap_eq_nil_iff.2 fun f hf =>
+      oneKeeper_none.1 (keeper_factor (h2.1 f hf)).2.1
+    exact ⟨fun _ => h2, by simp [onesOk, this, unnested]⟩
+  · exact ⟨fun e => absurd e hc, by simpa only [onesOk, Bool.and_eq_true] using h.2⟩
 
 /-- A product with two or more factors keeps its shape under any coefficient other than 0. -/
 private theorem canonicalProduct_coef {c d : ℚ} {fs : List Term} (h : canonicalProduct o c fs)
@@ -368,10 +341,9 @@ private theorem canon_coreProduct {a : ℚ} {t : Term} (ha : a ≠ 0) (h1 : a �
   | _ => exact canon_product.2 ⟨canonicalProduct_single ha h1 rfl nofun,
       by simpa [Term.coreFactors] using ht⟩
 
-/-- `N` of a term is `N` of its factors as a core. -/
-private theorem negBases_coreFactors (t x : Term) :
-    x ∈ t.negBases ↔ x ∈ Term.negBasesList t.coreFactors := by
-  cases t <;> simp [Term.coreFactors, Term.negBases, Term.negBasesList]
+/-- A term has the open poles of its factors as a core. -/
+private theorem poles_coreFactors (t : Term) : Term.poles t = Term.polesList t.coreFactors := by
+  cases t <;> simp [Term.coreFactors, Term.poles, Term.polesList]
 
 /-- The monomials of a cancelled merge of canonical cores, and its shape as a sum node. -/
 private theorem cancel_canon (ho : o.Total) {ms : List (ℚ × Term)}
@@ -388,12 +360,10 @@ private theorem cancel_canon (ho : o.Total) {ms : List (ℚ × Term)}
   have hs := mergeMonomials_strictlyIncreasing hT ms
   generalize mergeMonomials o ms = M at hz hM hs
   rw [Sums.cancelMonomials_eq] at hz ⊢
-  have hBb : ∀ b ∈ Sums.cancelBases o M, (Term.Canonical o me R b.reciprocal ∧
-      b.isConstant = false) ∧ b ∉ Term.negBasesPairs (M.filter fun m => decide (m.1 ≠ 0)) := by
-    intro b hb
-    obtain ⟨h1, h2⟩ := mem_uncovered.1 (maxBases_subset hb)
-    obtain ⟨m, hm, hbm⟩ := mem_negBasesPairs.1 h1
-    exact ⟨recip_canon (hM m (List.mem_filter.1 hm).1).1 hbm, h2⟩
+  have hL : ∀ w ∈ uncovered (Term.polesPairs (M.filter fun m => decide (m.1 = 0)))
+      (Term.polesPairs (M.filter fun m => decide (m.1 ≠ 0))), KeeperOk o me R w := fun w hw => by
+    obtain ⟨m, hm, hwm⟩ := mem_polesPairs.1 (mem_uncovered.1 hw).1
+    exact pole_canon (hM m (List.mem_filter.1 hm).1).1 hwm
   have hrest : ∀ m ∈ M.filter fun m => decide (m.1 ≠ 0), m ∈ M ∧ m.1 ≠ 0 :=
     fun m hm => by simpa using List.mem_filter.1 hm
   have hrs := strictlyIncreasing_filter_map hs fun m => decide (m.1 ≠ 0)
@@ -404,43 +374,41 @@ private theorem cancel_canon (ho : o.Total) {ms : List (ℚ × Term)}
   · refine ⟨hold, fun c hl => ?_⟩
     unfold canonicalSum; simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
     rw [hz]; exact ⟨⟨⟨hl, fun m hm => (hold m hm).2.1⟩, hrs⟩, rfl⟩
-  have hBs := strictlyIncreasing_iff_pairwise.1 (maxBases_strictlyIncreasing hT
-    (uncovered (Term.negBasesPairs (M.filter fun m => decide (m.1 = 0)))
-      (Term.negBasesPairs (M.filter fun m => decide (m.1 ≠ 0)))))
-  have hBu := unnested_maxBases (o := o) (uncovered (Term.negBasesPairs
-    (M.filter fun m => decide (m.1 = 0))) (Term.negBasesPairs (M.filter fun m => decide (m.1 ≠ 0))))
-  rw [← Sums.cancelBases] at hBs hBu
-  generalize Sums.cancelBases o M = B at hB0 hBb hz hBs hBu ⊢
-  generalize hR : M.filter (fun m => decide (m.1 ≠ 0)) = rest at hBb hrest hrs hold hz ⊢
-  obtain ⟨hw, hwb, hwf⟩ := canon_witnessCore ho hB0 hBs hBu fun b hb => (hBb b hb).1
-  have hmem : ∀ m, m ∈ insertBy (monomialCmp o) (0, witnessCore B) rest ↔
-      m = (0, witnessCore B) ∨ m ∈ rest := fun m => by
+  have hw : Term.Canonical o me R (witnessCore o (Sums.cancelPoles o M)) :=
+    canon_witnessCore ho hB0 hL
+  have h0 : Term.Canonical o me R (zeroWitness o (Sums.cancelPoles o M)) := canon_zeroWitness ho hL
+  have hBu : unnested (sortFactors o (Sums.cancelPoles o M)) = true := (maxPoles_ok ho hL).2.2
+  have hBn : ∀ w ∈ Sums.cancelPoles o M, Term.isKeeper w = true ∧
+      w ∉ Term.polesPairs (M.filter fun m => decide (m.1 ≠ 0)) := fun w hw =>
+    ⟨(hL w (mem_maxPoles.1 hw).1).2, (mem_uncovered.1 (mem_maxPoles.1 hw).1).2⟩
+  generalize Sums.cancelPoles o M = B at hB0 hz hw h0 hBu hBn ⊢
+  generalize hR : M.filter (fun m => decide (m.1 ≠ 0)) = rest at hBn hrest hrs hold hz ⊢
+  obtain ⟨hwc, hwf, hwk⟩ := witnessCore_read (o := o) fun w hw => (hBn w hw).1
+  rw [zeroWitness_eq (fun w hw => (hBn w hw).1) hB0] at h0
+  have hmem : ∀ m, m ∈ insertBy (monomialCmp o) (0, witnessCore o B) rest ↔
+      m = (0, witnessCore o B) ∨ m ∈ rest := fun m => by
     rw [(perm_insertBy _ _ _).mem_iff, List.mem_cons]
-  have hwr : witnessCore B ∉ rest.map Prod.snd := fun h => by
+  have hwr : witnessCore o B ∉ rest.map Prod.snd := fun h => by
     obtain ⟨m, hm, e⟩ := List.mem_map.1 h
     obtain ⟨b, hb⟩ := List.exists_mem_of_ne_nil B hB0
-    refine (hBb b hb).2 (mem_negBasesPairs.2 ⟨m, hm, ?_⟩)
-    rw [e, negBases_coreFactors, hwf, mem_negBases_reciprocals fun b h => (hBb b h).1.2]
-    exact ⟨b, hb, .inl rfl⟩
+    exact (hBn b hb).2 (mem_polesPairs.2 ⟨m, hm, e ▸ poles_witnessCore.2
+      (mem_polesList.2 ⟨b, hb, isKeeper_self (hBn b hb).1⟩)⟩)
   refine ⟨fun m hm => ?_, fun c hl => ?_⟩
   · rcases (hmem m).1 hm with rfl | hm
-    · refine ⟨hw, (Sums.coreShape_witnessCore B).1, fun _ => ?_⟩
-      rw [hwf]; exact canon_recips ho (.inl rfl) hBs hBu (fun b hb => (hBb b hb).1)
-        (.inr ⟨hB0, zero_ne_one⟩)
-    · exact hold m hm
+    exacts [⟨hw, hwc, fun _ => h0⟩, hold m hm]
   unfold canonicalSum; simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
   rw [hz]
   refine ⟨⟨⟨hl, fun m hm => ?_⟩, strictlyIncreasing_insertBy_map hT Prod.snd hrs hwr⟩, ?_⟩
   · rcases (hmem m).1 hm with rfl | hm
-    exacts [(Sums.coreShape_witnessCore B).1, (hold m hm).2.1]
-  simp only [hwb, Bool.and_eq_true, hBu, List.all_eq_true, List.contains_eq_mem,
+    exacts [hwc, (hold m hm).2.1]
+  simp only [hwk, Bool.and_eq_true, hBu, List.all_eq_true, List.contains_eq_mem,
     Bool.not_eq_true', decide_eq_false_iff_not, true_and]
   intro b hb hbh
-  obtain ⟨m, hm, hbm⟩ := mem_negBasesPairs.1 hbh
+  obtain ⟨m, hm, hbm⟩ := mem_polesPairs.1 hbh
   obtain ⟨hm, h0⟩ := List.mem_filter.1 hm
   rcases (hmem m).1 hm with rfl | hm
   · simp at h0
-  · exact (hBb b hb).2 (mem_negBasesPairs.2 ⟨m, hm, hbm⟩)
+  · exact (hBn b (mem_sortFactors.1 hb)).2 (mem_polesPairs.2 ⟨m, hm, hbm⟩)
 
 /-- A sum of canonical operands. -/
 private theorem mkSum_ok (ho : o.Total) {ts : List Term} (h : ∀ t ∈ ts, Term.Canonical o me R t) :
@@ -478,7 +446,7 @@ private theorem canon_scale {a c : ℚ} {ms : List (ℚ × Term)} (ha : a ≠ 0)
   refine ⟨hs.1, ?_⟩
   have := hs.2; revert this
   generalize ms.filter (fun m => decide (m.1 = 0)) = Z
-  rcases Z with _ | ⟨⟨x, w⟩, _ | ⟨_, _⟩⟩ <;> simp [negBasesPairs_map, ha]
+  rcases Z with _ | ⟨⟨x, w⟩, _ | ⟨_, _⟩⟩ <;> simp [polesPairs_map, ha]
 
 /-- The primitive part of a canonical sum: canonical, a factor, of content 1. -/
 private theorem canon_prim {c : ℚ} {ms : List (ℚ × Term)}
@@ -492,12 +460,12 @@ private theorem canon_prim {c : ℚ} {ms : List (ℚ × Term)}
 
 /-- An item for the rounds: a canonical factor that is no one, negative over a negative power. -/
 private def ItemOk (o : Orders) (me : ℕ) (R : RegistryRules) (x : Term × ℤ) : Prop :=
-  Term.Canonical o me R x.1 ∧ x.1.factorOk = true ∧ x.1.isOne = false ∧
+  Term.Canonical o me R x.1 ∧ x.1.factorOk = true ∧ isOne x.1 = false ∧
     ∀ c j, x.1 = .power c j → j < 0 ∧ x.2 < 0
 
 /-- Parts whose items can enter the rounds and whose ones are canonical. -/
 private def PartsOk (o : Orders) (me : ℕ) (R : RegistryRules) (p : ProductParts) : Prop :=
-  (∀ x ∈ p.items, ItemOk o me R x) ∧ ∀ t ∈ p.ones, Term.Canonical o me R t ∧ t.isOne = true
+  (∀ x ∈ p.items, ItemOk o me R x) ∧ ∀ t ∈ p.ones, Term.Canonical o me R t ∧ isOne t = true
 
 /-- `ItemOk` depends only on the key of the item. -/
 private theorem ItemOk.key {x y : Term × ℤ} (h : Key.of x.1 x.2 = Key.of y.1 y.2)
@@ -507,24 +475,6 @@ private theorem ItemOk.key {x y : Term × ℤ} (h : Key.of x.1 x.2 = Key.of y.1 
   refine ⟨hy.1, hy.2.1, hy.2.2.1, fun c j e => ?_⟩
   obtain ⟨h1, h2⟩ := hy.2.2.2 c j e; subst e
   exact ⟨h1, by simp_all [Term.isConstant]⟩
-
-/-- A one is a power 0 of a reciprocal. -/
-private theorem isOne_eq {t : Term} (h : t.isOne = true) : ∃ b : Term, t = b.oneOf := by
-  unfold Term.isOne at h; split at h; exacts [⟨_, rfl⟩, by cases h]
-
-/-- A power with an exponent other than 0 is no one. -/
-private theorem power_not_one {b : Term} {k : ℤ} (hk : k ≠ 0) :
-    (Term.power b k).isOne = false ∧ (Term.power b k).oneBase? = none := by
-  cases b <;> simp [Term.isOne, Term.oneBase?, hk]
-
-/-- A canonical power is a one exactly for the exponent 0. -/
-private theorem power_isOne {b : Term} {k : ℤ} (h : Term.Canonical o me R (.power b k)) :
-    (Term.power b k).isOne = true ↔ k = 0 := by
-  obtain ⟨-, -, -, -, h5, h6⟩ := canonicalPower_iff.1 (canon_power.1 h).1
-  refine ⟨fun e => (by by_contra hk; rw [(power_not_one hk).1] at e; cases e), fun hk => ?_⟩
-  subst hk; cases b with
-  | power c j => obtain ⟨-, h | ⟨rfl, -⟩⟩ := h5 c j rfl; exacts [absurd rfl h, rfl]
-  | _ => exact absurd rfl (h6 nofun)
 
 /-- The parts of a folded list of parts. -/
 private theorem PartsOk.foldl {ps : List ProductParts} {p : ProductParts}
@@ -548,15 +498,15 @@ private theorem itemParts_ok {t : Term} {q : ℤ} (hq : 0 < q) (ht : Term.Canoni
     obtain ⟨hcp, hb⟩ := canon_power.1 ht
     obtain ⟨h1, -, -, -, h5, -⟩ := canonicalPower_iff.1 hcp
     simp only [itemParts]; split
-    · rename_i hj; subst hj; exact ⟨by simp, by simpa using ⟨ht, (power_isOne ht).2 rfl⟩⟩
+    · rename_i hj; subst hj; exact ⟨by simp, by simpa using ⟨ht, power_isOne.2 rfl⟩⟩
     · rename_i hj
       refine OK.check ⟨fun x hx => ?_, by simp⟩
       obtain rfl : x = _ := by simpa using hx
       refine ⟨hb, h1, ?_, fun c i e => ?_⟩
-      · cases e : b.isOne; · rfl
+      · cases e : isOne b; · rfl
         obtain ⟨c, rfl⟩ := isOne_eq e
-        exact absurd (mergeCondition_false.1 (h5 _ 0 rfl).1).1 (lt_irrefl 0)
-      · have := mergeCondition_false.1 (h5 c i e).1
+        exact absurd (mergeCondition_false.1 (h5 _ 0 rfl)).1 (lt_irrefl 0)
+      · have := mergeCondition_false.1 (h5 c i e)
         exact ⟨this.1, mul_neg_of_neg_of_pos (by omega) hq⟩
   | number r => exact absurd rfl (hn r)
   | product c fs => exact absurd rfl (hp c fs)
@@ -673,32 +623,27 @@ private theorem canon_assemble {c : ℚ} {G : List Term} (hc : c ≠ 0)
 private theorem canon_powerZero (ho : o.Total) {t : Term} (ht : Term.Canonical o me R t) :
     Term.Canonical o me R (powerZero o t) := by
   have := (termCmp_total o ho).1; have := (keyCmp_total o ho).1
-  have hb : ∀ b ∈ maxBases o t.negBases, Term.Canonical o me R b.reciprocal ∧
-      b.isConstant = false := fun b hb => recip_canon ht (maxBases_subset hb)
+  have hb : ∀ w ∈ maxPoles o (Term.poles t), KeeperOk o me R w := fun w hw =>
+    pole_canon ht (mem_maxPoles.1 hw).1
   have hs := strictlyIncreasing_iff_pairwise.1
-    (maxBases_strictlyIncreasing (termCmp_total o ho) t.negBases)
-  have hu := unnested_maxBases (o := o) t.negBases
-  unfold powerZero; generalize maxBases o t.negBases = bs at hb hs hu
-  have e1 : ∀ l : List Term, (l.map Term.oneOf).filterMap Term.oneBase? = l := fun l => by
-    induction l <;> simp_all [Term.oneOf, Term.oneBase?]
-  have hA := canon_assemble (o := o) (me := me) (R := R) one_ne_zero (G := bs.map Term.oneOf)
-    (by simpa using fun b h => ⟨canon_oneOf (hb b h).1 (hb b h).2, rfl⟩) (by
+    (maxPoles_strictlyIncreasing (termCmp_total o ho) (Term.poles t))
+  have hu := unnested_maxPoles o (Term.poles t)
+  unfold powerZero; generalize maxPoles o (Term.poles t) = ws at hb hs hu
+  have e1 : ∀ l : List Term, (l.map Term.oneOf).filterMap Term.oneKeeper? = l := fun l => by
+    induction l <;> simp_all [Term.oneOf, Term.oneKeeper?]
+  have hA := canon_assemble (o := o) (me := me) (R := R) one_ne_zero (G := ws.map Term.oneOf)
+    (by simpa using fun w h => ⟨canon_oneOf (hb w h), rfl⟩) (by
       rw [strictlyIncreasing_iff_pairwise, List.map_map, List.pairwise_map]
-      exact hs.imp fun h => by simp [Term.oneOf, Term.key, Key.of, Key.cmp, cmp_power, h])
-    (by simp [onesOk, e1, hu, List.filter_map, Function.comp_def, Term.oneOf, Term.isOne,
-      Term.negBasesList])
-  rcases bs with _ | ⟨b, _ | ⟨b', bs⟩⟩ <;> simpa [assembleProduct] using hA
-
-/-- A term that is no one is no one's power 0. -/
-private theorem oneBase_none {t : Term} (h : t.isOne = false) : t.oneBase? = none := by
-  rcases e : t.oneBase? with _ | b; · rfl
-  rw [oneBase_eq e] at h; simp [Term.oneOf, Term.isOne] at h
+      exact hs.imp fun h => by simp [Term.oneOf, Term.key, Key.of, Key.cmp, h])
+    (by simp [onesOk, e1, hu, List.filter_map, Function.comp_def, Term.oneOf, Term.oneKeeper?,
+      Term.polesList])
+  rcases ws with _ | ⟨w, _ | ⟨w', ws⟩⟩ <;> simpa [assembleProduct] using hA
 
 /-- The factor of a settled item that can enter the rounds. -/
 private theorem itemFactor_ok {x : Term × ℤ} (hx : ItemOk o me R x) (h0 : x.2 ≠ 0)
     (hi : x.1 = Term.imaginaryUnit → x.2 = 1) (hr : ∀ u n, rootOf x.1 = some (u, n) → x.2 < n) :
     Term.Canonical o me R (itemFactor x) ∧ (itemFactor x).factorOk = true ∧
-      (itemFactor x).key = Key.of x.1 x.2 ∧ (itemFactor x).isOne = false := by
+      (itemFactor x).key = Key.of x.1 x.2 ∧ isOne (itemFactor x) = false := by
   obtain ⟨b, k⟩ := x
   obtain ⟨hb, hf, h1, hp⟩ := hx
   unfold itemFactor; dsimp only at *; split
@@ -708,8 +653,8 @@ private theorem itemFactor_ok {x : Term × ℤ} (hx : ItemOk o me R x) (h0 : x.2
     | _ => rfl
   · rename_i hk1
     refine ⟨canon_power.2 ⟨canonicalPower_iff.2 ⟨hf, fun e => hk1 (hi e), hk1, hr,
-      fun c j e => ?_, fun _ => h0⟩, hb⟩, rfl, rfl, (power_not_one h0).1⟩
-    obtain ⟨hj, hk⟩ := hp c j e; exact ⟨mergeCondition_false.2 ⟨hj, hk.le⟩, .inl h0⟩
+      fun c j e => mergeCondition_false.2 ⟨(hp c j e).1, (hp c j e).2.le⟩, .inl h0⟩, hb⟩, rfl, rfl,
+      Bool.eq_false_iff.2 fun h => h0 (power_isOne.1 h)⟩
 
 /-- The assembly of settled parts that can enter the rounds is canonical. -/
 private theorem finish_canon (ho : o.Total) {s : ProductParts} (hp : PartsOk o me R s)
@@ -720,28 +665,28 @@ private theorem finish_canon (ho : o.Total) {s : ProductParts} (hp : PartsOk o m
   have hT := termCmp_total o ho; have hK := keyCmp_total o ho; have := hT.1; have := hK.1
   have hF := fun x hx => itemFactor_ok (hp.1 x hx) (hst x hx).1 (hst x hx).2.1 (hst x hx).2.2
   have hFc : ∀ f ∈ s.items.map itemFactor, Term.Canonical o me R f ∧ f.factorOk = true ∧
-      f.isOne = false := fun f hf => by
+      isOne f = false := fun f hf => by
     obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hf; exact ⟨(hF x hx).1, (hF x hx).2.1, (hF x hx).2.2.2⟩
   unfold Products.finish; split
-  · refine canon_zeroWitness ho fun b hb => ?_
-    obtain ⟨t, ht, hbt⟩ := mem_negBasesList.1 hb
-    rcases List.mem_append.1 ht with ht | ht
-    exacts [recip_canon (hFc t ht).1 hbt, recip_canon (hp.2 t ht).1 hbt]
+  · exact canon_zeroWitness ho (poles_canon fun t ht => (List.mem_append.1 ht).elim
+      (fun h => (hFc t h).1) fun h => (hp.2 t h).1)
   rename_i hc
   have hkF : (s.items.map itemFactor).map Term.key = s.items.map fun x => Key.of x.1 x.2 := by
     rw [List.map_map]; exact List.map_congr_left fun x hx => (hF x hx).2.2.1
-  generalize s.items.map itemFactor = F at hFc hkF ⊢
-  have hkept : ∀ b ∈ maxBases o (uncovered (Term.negBasesList s.ones) (Term.negBasesList F)),
-      (Term.Canonical o me R b.reciprocal ∧ b.isConstant = false) ∧ b ∉ Term.negBasesList F :=
-    fun b hb => by
-      obtain ⟨h1, h2⟩ := mem_uncovered.1 (maxBases_subset hb)
-      obtain ⟨t, ht, hbt⟩ := mem_negBasesList.1 h1
-      exact ⟨recip_canon (hp.2 t ht).1 hbt, h2⟩
-  have hu := unnested_iff.1 (unnested_maxBases (o := o)
-    (uncovered (Term.negBasesList s.ones) (Term.negBasesList F)))
-  have hks := strictlyIncreasing_iff_pairwise.1 (maxBases_strictlyIncreasing hT
-    (uncovered (Term.negBasesList s.ones) (Term.negBasesList F)))
-  generalize maxBases o (uncovered (Term.negBasesList s.ones) (Term.negBasesList F)) = kept
+  have hbase : ∀ x ∈ s.items, Term.isKeeper x.1 = true →
+      x.1 ∈ Term.polesList (s.items.map itemFactor) := fun x hx hw =>
+    mem_polesList.2 ⟨itemFactor x, List.mem_map_of_mem hx, by
+      unfold itemFactor; split; exacts [isKeeper_self hw, mem_poles_power.2 (.inr (isKeeper_self hw))]⟩
+  generalize s.items.map itemFactor = F at hFc hkF hbase ⊢
+  have hkept : ∀ w ∈ maxPoles o (uncovered (Term.polesList s.ones) (Term.polesList F)),
+      KeeperOk o me R w ∧ w ∉ Term.polesList F := fun w hw =>
+    have h := mem_uncovered.1 (mem_maxPoles.1 hw).1
+    ⟨poles_canon (fun t ht => (hp.2 t ht).1) w h.1, h.2⟩
+  have hu := unnested_iff.1 (unnested_maxPoles o
+    (uncovered (Term.polesList s.ones) (Term.polesList F)))
+  have hks := strictlyIncreasing_iff_pairwise.1 (maxPoles_strictlyIncreasing hT
+    (uncovered (Term.polesList s.ones) (Term.polesList F)))
+  generalize maxPoles o (uncovered (Term.polesList s.ones) (Term.polesList F)) = kept
     at hkept hu hks ⊢
   have hnd : ((F ++ kept.map Term.oneOf).map Term.key).Nodup := by
     rw [List.map_append, List.nodup_append, hkF, List.map_map]
@@ -750,27 +695,26 @@ private theorem finish_canon (ho : o.Total) {s : ProductParts} (hp : PartsOk o m
       fun K hK K' hK' e => ?_⟩
     subst e
     obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hK
-    obtain ⟨b, -, e⟩ := List.mem_map.1 hK'
-    simp only [Function.comp_apply, Term.oneOf, Term.key, Key.of, Key.mk.injEq] at e
-    have := (hp.1 x hx).2.2.2 _ _ e.1.symm
-    simp [this.2, ← e.1, Term.isConstant] at e
+    obtain ⟨w, hw, e⟩ := List.mem_map.1 hK'
+    obtain rfl : w = x.1 := congrArg Key.base e
+    exact (hkept _ hw).2 (hbase x hx (hkept _ hw).1.2)
   have hG := perm_sortBy (fun f g => Key.cmp o f.key g.key) (F ++ kept.map Term.oneOf)
   have hGs := strictlyIncreasing_sortBy_map hK Term.key hnd
+  unfold sortFactors
   generalize sortBy (fun f g => Key.cmp o f.key g.key) (F ++ kept.map Term.oneOf) = G at hG hGs ⊢
-  have hob : ∀ b ∈ G.filterMap Term.oneBase?, b ∈ kept := fun b hb => by
-    obtain ⟨f, hf, e⟩ := List.mem_filterMap.1 hb
+  have hob : ∀ w ∈ G.filterMap Term.oneKeeper?, w ∈ kept := fun w hw => by
+    obtain ⟨f, hf, e⟩ := List.mem_filterMap.1 hw
     rcases List.mem_append.1 (hG.mem_iff.1 hf) with hf | hf
-    · rw [oneBase_none (hFc f hf).2.2] at e; cases e
-    · obtain ⟨b', hb', rfl⟩ := List.mem_map.1 hf; cases e; exact hb'
-  refine canon_assemble hc (fun f hf => ?_) hGs (onesOk_iff.2 ⟨fun b hb c hc' =>
-    hu b (hob b hb) c (hob c hc'), fun b hb f hf h1 hbf => ?_⟩)
+    · rw [oneKeeper_none.1 (hFc f hf).2.2] at e; cases e
+    · obtain ⟨w', hw', rfl⟩ := List.mem_map.1 hf; cases e; exact hw'
+  refine canon_assemble hc (fun f hf => ?_) hGs (onesOk_iff.2 ⟨unnested_iff.2 fun w hw c hc' =>
+    hu w (hob w hw) c (hob c hc'), fun w hw f hf h1 hwf => ?_⟩)
   · rcases List.mem_append.1 (hG.mem_iff.1 hf) with hf | hf
     · exact ⟨(hFc f hf).1, (hFc f hf).2.1⟩
-    · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 hf
-      exact ⟨canon_oneOf (hkept b hb).1.1 (hkept b hb).1.2, rfl⟩
+    · obtain ⟨w, hw, rfl⟩ := List.mem_map.1 hf; exact ⟨canon_oneOf (hkept w hw).1, rfl⟩
   · rcases List.mem_append.1 (hG.mem_iff.1 hf) with hf | hf
-    · exact (hkept b (hob b hb)).2 (mem_negBasesList.2 ⟨f, hf, hbf⟩)
-    · obtain ⟨b', -, rfl⟩ := List.mem_map.1 hf; simp [Term.oneOf, Term.isOne] at h1
+    · exact (hkept w (hob w hw)).2 (mem_polesList.2 ⟨f, hf, hwf⟩)
+    · obtain ⟨w', -, rfl⟩ := List.mem_map.1 hf; rw [Term.oneOf, power_isOne.2 rfl] at h1; cases h1
 
 /-- A product of parts that can enter the rounds is canonical, or reaches the limit. -/
 private theorem buildProduct_ok (ho : o.Total) {p : ProductParts} (hp : PartsOk o me R p) :
@@ -815,7 +759,7 @@ private theorem mergedPower_ok (ho : o.Total) {b : Term} (k : ℤ) (hb : Term.Ca
   refine buildProduct_ok ho ⟨fun x hx => ?_, by simp⟩
   obtain rfl : x = _ := by simpa using hx
   refine ⟨hc, hcf, ?_, fun c' j' e => ?_⟩
-  · cases e : c.isOne; · rfl
+  · cases e : isOne c; · rfl
     obtain ⟨c', rfl⟩ := isOne_eq e
     exact absurd (mergeCondition_false.1 (hcm _ 0 rfl)).1 (lt_irrefl 0)
   · have := mergeCondition_false.1 (hcm c' j' e); exact ⟨this.1, by omega⟩
@@ -930,32 +874,32 @@ private def fItem : Term → Term × ℤ
 
 /-- The parts of one factor: a one is set aside, any other factor gives its item. -/
 private def onePart (f : Term) : ProductParts :=
-  ⟨1, if f.isOne then [] else [fItem f], if f.isOne then [f] else []⟩
+  ⟨1, if isOne f then [] else [fItem f], if isOne f then [f] else []⟩
 
 /-- The items of the factors that are no ones. -/
-private abbrev fItems (fs : List Term) : List (Term × ℤ) := (fs.filter fun f => !f.isOne).map fItem
+private abbrev fItems (fs : List Term) : List (Term × ℤ) := (fs.filter fun f => !isOne f).map fItem
 
 /-- The exponents of the items of factors pass the check. -/
 private abbrev Bnd (me : ℕ) (fs : List Term) : Prop := ∀ f ∈ fs, (fItem f).2.natAbs ≤ exponentBound me
 
 /-- The parts of factors appended to `p`. -/
 private theorem foldl_onePart (fs : List Term) (p : ProductParts) : (fs.map onePart).foldl ProductParts.append p =
-    ⟨p.coefficient, p.items ++ fItems fs, p.ones ++ fs.filter Term.isOne⟩ := by
+    ⟨p.coefficient, p.items ++ fItems fs, p.ones ++ fs.filter isOne⟩ := by
   induction fs generalizing p with
   | nil => cases p; simp
   | cons f fs ih =>
     rw [List.map_cons, List.foldl_cons, ih]
-    cases h : f.isOne <;> simp [ProductParts.append, onePart, h, fItems]
+    cases h : isOne f <;> simp [ProductParts.append, onePart, h, fItems]
 
 /-- The item of a canonical factor that is no one: settled, and it gives the factor and its key. -/
-private theorem fItem_ok {f : Term} (hf : Term.Canonical o me R f) (h1 : f.isOne = false) :
+private theorem fItem_ok {f : Term} (hf : Term.Canonical o me R f) (h1 : isOne f = false) :
     (fItem f).2 ≠ 0 ∧ ((fItem f).1 = Term.imaginaryUnit → (fItem f).2 = 1) ∧
       (∀ u n, rootOf (fItem f).1 = some (u, n) → (fItem f).2 < n) ∧ itemFactor (fItem f) = f ∧
       Key.of (fItem f).1 (fItem f).2 = f.key := by
   cases f with
   | power b k =>
     obtain ⟨-, h2, h3, h4, -, -⟩ := canonicalPower_iff.1 (canon_power.1 hf).1
-    exact ⟨fun hk => (by rw [(power_isOne hf).2 hk] at h1; cases h1), fun e => absurd e h2, h4,
+    exact ⟨fun hk => (by rw [power_isOne.2 (show k = 0 from hk)] at h1; cases h1), fun e => absurd e h2, h4,
       by simp [itemFactor, fItem, h3], rfl⟩
   | _ => exact ⟨one_ne_zero, fun _ => rfl, fun u n h => by
       have := (rootOf_some h).1; simp only [fItem]; omega, by simp [itemFactor, fItem], rfl⟩
@@ -970,18 +914,18 @@ private theorem itemParts_lim {f : Term} (hf : Term.Canonical o me R f) (hfo : f
   cases f with
   | sum c ms =>
     have h1 : sumContent c ms = 1 := by simpa [Term.factorOk] using hfo
-    exact Lim.val.mono id (by simp [onePart, prim_self h1, h1, Term.isOne, fItem])
+    exact Lim.val.mono id (by simp [onePart, prim_self h1, h1, isOne, Term.oneKeeper?, fItem])
   | power b j =>
     by_cases hj : j = 0
-    · subst hj; simp [itemParts, onePart, (power_isOne hf).2 rfl]; exact Lim.val
+    · subst hj; simp [itemParts, onePart, power_isOne.2 rfl]; exact Lim.val
     · simp only [itemParts, hj, ↓reduceIte, mul_one]
-      exact Lim.mono (Lim.check Lim.val) (fun h => ⟨h, trivial⟩) (by simp [onePart, fItem, (power_not_one hj).1])
+      exact Lim.mono (Lim.check Lim.val) (fun h => ⟨h, trivial⟩) (by simp [onePart, fItem, power_isOne, hj])
   | _ => exact Lim.val
 
 /-- The parts of a number and canonical factors. -/
 private theorem productParts_lim {a : ℚ} {fs : List Term}
     (hfs : ∀ f ∈ fs, Term.Canonical o me R f ∧ f.factorOk = true) :
-    Lim (Bnd me fs) ⟨a, fItems fs, fs.filter Term.isOne⟩ (productParts me (.number a :: fs)) := by
+    Lim (Bnd me fs) ⟨a, fItems fs, fs.filter isOne⟩ (productParts me (.number a :: fs)) := by
   simp only [productParts, List.mapM_cons, factorParts, bind_value, bind_assoc, pure_bind]
   refine Lim.bindPure (Lim.mapM (g := onePart) fun f h => ?_)
     (by simp [foldl_onePart, ProductParts.unit, ProductParts.append])
@@ -1000,10 +944,10 @@ private def asProduct : Term → ℚ × List Term
 private theorem asProduct_ok {t : Term} (ht : Term.Canonical o me R t) (hv : t.isCondition = false) :
     (∀ f ∈ (asProduct t).2, Term.Canonical o me R f ∧ f.factorOk = true) ∧
       strictlyIncreasing (Key.cmp o) ((asProduct t).2.map Term.key) = true ∧
-      ((asProduct t).1 = 0 → ∃ bs, (asProduct t).2.mapM Term.reciprocalBase? = some bs ∧ unnested bs = true) ∧
+      ((asProduct t).1 = 0 → (∀ w ∈ (asProduct t).2, Term.isKeeper w = true) ∧ unnested (asProduct t).2 = true) ∧
       ((asProduct t).1 ≠ 0 → onesOk (asProduct t).2 = true) ∧ t = assembleProduct (asProduct t).1 (asProduct t).2 := by
   cases t with
-  | number q => exact ⟨by simp [asProduct], rfl, fun _ => ⟨[], rfl, rfl⟩, fun _ => rfl, rfl⟩
+  | number q => exact ⟨by simp [asProduct], rfl, fun _ => ⟨by simp [asProduct], rfl⟩, fun _ => rfl, rfl⟩
   | product c fs =>
     obtain ⟨hp, -⟩ := canon_product.1 ht
     refine ⟨factors_ok ht, by simp only [canonicalProduct, Bool.and_eq_true] at hp; exact hp.1.1.2,
@@ -1047,40 +991,25 @@ private theorem settle_fixed (ho : o.Total) {c : ℚ} {items : List (Term × ℤ
       ↓reduceIte]
     exact Lim.val
 
-/-- Unnested bases with increasing reciprocal keys are the maximal elements of a list in their `N`. -/
-private theorem maxBases_recips (ho : o.Total) {bs L : List Term} (hc : ∀ b ∈ bs, b.isConstant = false)
-    (hu : unnested bs = true) (hk : strictlyIncreasing (Key.cmp o) ((bs.map Term.reciprocal).map Term.key) = true)
-    (hb : ∀ b ∈ bs, b ∈ L) (hL : ∀ x ∈ L, x ∈ Term.negBasesList (bs.map Term.reciprocal)) : maxBases o L = bs := by
-  have := (keyCmp_total o ho).1
-  rw [List.map_map, strictlyIncreasing_iff_pairwise, List.pairwise_map] at hk
-  have hs : bs.Pairwise fun a b => Term.cmp o a b = .lt := hk.imp_of_mem fun ha hb h => by
-    simpa [Term.reciprocal, Term.key, Key.of, Key.cmp, hc _ ha, hc _ hb] using h
-  refine maxBases_closure ho hs hu hb fun x hx => ?_
-  obtain ⟨b, hb, h | h⟩ := (mem_negBases_reciprocals hc).1 (hL x hx)
-  exacts [.inl (h ▸ hb), .inr ⟨b, hb, h⟩]
-
-/-- The ones of factors are the ones of their bases. -/
-private theorem filter_isOne : ∀ fs : List Term, fs.filter Term.isOne = (fs.filterMap Term.oneBase?).map Term.oneOf
+/-- The ones of factors are the ones of their keepers. -/
+private theorem filter_isOne : ∀ fs : List Term,
+    fs.filter isOne = (fs.filterMap Term.oneKeeper?).map Term.oneOf
   | [] => rfl
   | f :: fs => by
-    cases h : f.isOne
-    · simp [h, oneBase_none h, filter_isOne fs]
-    · obtain ⟨b, rfl⟩ := isOne_eq h; simp [Term.oneOf, Term.oneBase?, Term.isOne, filter_isOne fs]
-
-/-- `N` of a one over a base that is no constant. -/
-private theorem mem_negBases_oneOf {b x : Term} (hb : b.isConstant = false) :
-    x ∈ b.oneOf.negBases ↔ x = b ∨ x ∈ b.negBases := by simp [Term.oneOf, Term.negBases, hb]
+    cases h : isOne f
+    · simp [h, oneKeeper_none.1 h, filter_isOne fs]
+    · obtain ⟨w, rfl⟩ := isOne_eq h; simp [Term.oneOf, Term.oneKeeper?, h, filter_isOne fs]
 
 /-- The rounds and the assembly of the parts of canonical factors give their product. -/
 private theorem build_lim (ho : o.Total) {d : ℚ} {fs : List Term}
     (hfs : ∀ f ∈ fs, Term.Canonical o me R f ∧ f.factorOk = true)
     (hk : strictlyIncreasing (Key.cmp o) (fs.map Term.key) = true)
-    (h0 : d = 0 → ∃ bs, fs.mapM Term.reciprocalBase? = some bs ∧ unnested bs = true) (h1 : d ≠ 0 → onesOk fs = true) :
-    Lim (Bnd me fs) (assembleProduct d fs) (buildProduct o me ⟨d, fItems fs, fs.filter Term.isOne⟩) := by
+    (h0 : d = 0 → (∀ w ∈ fs, Term.isKeeper w = true) ∧ unnested fs = true) (h1 : d ≠ 0 → onesOk fs = true) :
+    Lim (Bnd me fs) (assembleProduct d fs) (buildProduct o me ⟨d, fItems fs, fs.filter isOne⟩) := by
   have hT := termCmp_total o ho; have hK := keyCmp_total o ho; have := hT.1; have := hK.1
-  have hO : ∀ f ∈ fs.filter (fun f => !f.isOne), _ := fun f hf =>
+  have hO : ∀ f ∈ fs.filter (fun f => !isOne f), _ := fun f hf =>
     have := List.mem_filter.1 hf; fItem_ok (hfs f this.1).1 (by simpa using this.2)
-  have hF : (fItems fs).map itemFactor = fs.filter fun f => !f.isOne := by
+  have hF : (fItems fs).map itemFactor = fs.filter fun f => !isOne f := by
     rw [List.map_map]; exact (List.map_congr_left fun f hf => (hO f hf).2.2.2.1).trans (List.map_id _)
   have hkI : strictlyIncreasing (Key.cmp o) ((fItems fs).map fun x => Key.of x.1 x.2) = true := by
     simp only [List.map_map, Function.comp_def]
@@ -1089,43 +1018,49 @@ private theorem build_lim (ho : o.Total) {d : ℚ} {fs : List Term}
   refine (Lim.bindPure (settle_fixed ho _ (List.forall_mem_map.2 fun f hf => ⟨(hO f hf).1, (hO f hf).2.1,
     (hO f hf).2.2.1⟩) hkI) ?_).mono (fun h => List.forall_mem_map.2 fun f hf => h f (List.mem_filter.1 hf).1) rfl
   unfold Products.finish; dsimp only; rw [hF]; split
-  · rename_i hd; obtain ⟨bs, hbs, hu⟩ := h0 hd; subst hd
-    obtain ⟨rfl, hc⟩ := mapM_recip_eq hbs
-    have hn : ∀ f ∈ bs.map Term.reciprocal, f.isOne = false := fun f hf => by
-      obtain ⟨b, -, rfl⟩ := List.mem_map.1 hf; exact (power_not_one (by norm_num)).1
-    rw [List.filter_eq_self.2 (by simpa using hn), List.filter_eq_nil_iff.2 (by simpa using hn), List.append_nil,
-      maxBases_recips ho hc hu hk (fun b hb => (mem_negBases_reciprocals hc).2 ⟨b, hb, .inl rfl⟩) fun x hx => hx]
-    rcases bs with _ | ⟨b, _ | ⟨b', bs⟩⟩ <;> simp [zeroWitness, assembleProduct, Term.reciprocal]
+  · rename_i hd; obtain ⟨hw, hu⟩ := h0 hd; subst hd
+    have hn := fun f hf => (keeper_factor (hw f hf)).2.1
+    rw [List.filter_eq_self.2 (by simpa using hn), List.filter_eq_nil_iff.2 (by simpa using hn),
+      List.append_nil]
+    have e := sortFactors_maxPoles ho hk hw hu (L := Term.polesList fs)
+      (fun w h => mem_polesList.2 ⟨w, h, isKeeper_self (hw w h)⟩) fun x hx => hx
+    have hl := length_sortFactors (o := o) (maxPoles o (Term.polesList fs))
+    rw [e] at hl
+    rcases fs with _ | ⟨f, _ | ⟨g, fs⟩⟩
+    · rfl
+    · rw [zeroWitness, e, ite_eq_right (by simp [← List.length_eq_zero_iff, ← hl])]
+      have := (keeper_factor (hw f (by simp))).2.2
+      cases f <;> simp_all [assembleProduct]
+    · rw [zeroWitness, e, ite_eq_right (by simp [← List.length_eq_zero_iff, ← hl])]; rfl
   · rename_i hd
-    have hon := h1 hd
-    obtain ⟨-, hheld⟩ := onesOk_iff.1 hon
-    have hb : ∀ b ∈ fs.filterMap Term.oneBase?, b.isConstant = false := fun b hb => by
-      obtain ⟨f, hf, e⟩ := List.mem_filterMap.1 hb; obtain rfl := oneBase_eq e
-      obtain ⟨-, -, -, -, h5, -⟩ := canonicalPower_iff.1 (canon_power.1 (hfs _ hf).1).1
-      exact ((h5 _ _ rfl).2.resolve_left (by simp)).2
-    have hkept : maxBases o (uncovered (Term.negBasesList ((fs.filterMap Term.oneBase?).map Term.oneOf))
-        (Term.negBasesList (fs.filter fun f => !f.isOne))) = fs.filterMap Term.oneBase? := by
-      refine maxBases_closure ho (List.pairwise_filterMap.2 ((pairwise_of_strictlyIncreasing_map hk).imp
-        fun {f g} h b hb b' hb' => ?_)) (unnested_iff.2 (onesOk_iff.1 hon).1) (fun b hb' => mem_uncovered.2
-          ⟨mem_negBasesList.2 ⟨b.oneOf, List.mem_map_of_mem hb', (mem_negBases_oneOf (hb b hb')).2 (.inl rfl)⟩,
-            fun h => ?_⟩) fun x hx => ?_
-      · obtain rfl := oneBase_eq hb; obtain rfl := oneBase_eq hb'
-        simpa [Term.oneOf, Term.key, Key.of, Key.cmp, cmp_power] using h
-      · obtain ⟨f, hf, hbf⟩ := mem_negBasesList.1 h
-        have := List.mem_filter.1 hf; exact hheld b hb' f this.1 (by simpa using this.2) hbf
-      · obtain ⟨t, ht, hxt⟩ := mem_negBasesList.1 (mem_uncovered.1 hx).1
-        obtain ⟨b, hb', rfl⟩ := List.mem_map.1 ht
-        rcases (mem_negBases_oneOf (hb b hb')).1 hxt with rfl | h
-        exacts [.inl hb', .inr ⟨b, hb', h⟩]
-    have hp : (fs.filter (fun f => !f.isOne) ++ fs.filter Term.isOne).Perm fs := by
-      simpa using List.filter_append_perm (fun f : Term => !f.isOne) fs
+    obtain ⟨hon, hheld⟩ := onesOk_iff.1 (h1 hd)
+    have hb : ∀ w ∈ fs.filterMap Term.oneKeeper?, .power w 0 ∈ fs ∧ Term.isKeeper w = true :=
+      fun w hw => by
+        obtain ⟨f, hf, e⟩ := List.mem_filterMap.1 hw; obtain rfl := oneKeeper_eq e
+        exact ⟨hf, (canonicalPower_iff.1 (canon_power.1 (hfs _ hf).1).1).2.2.2.2.2.resolve_left
+          (by simp)⟩
+    have hkept : maxPoles o (uncovered (Term.polesList ((fs.filterMap Term.oneKeeper?).map Term.oneOf))
+        (Term.polesList (fs.filter fun f => !isOne f))) = fs.filterMap Term.oneKeeper? := by
+      rw [polesList_ones]
+      refine maxPoles_covered hT (strictlyIncreasing_iff_pairwise.2 (List.pairwise_filterMap.2
+        ((pairwise_of_strictlyIncreasing_map hk).imp fun {f g} h w hw w' hw' => ?_)))
+        (fun w hw => (hb w hw).2) hon (fun w hw => mem_uncovered.2
+          ⟨mem_polesList.2 ⟨w, hw, isKeeper_self (hb w hw).2⟩, fun h => ?_⟩)
+        fun x hx => (mem_uncovered.1 hx).1
+      · obtain rfl := oneKeeper_eq hw; obtain rfl := oneKeeper_eq hw'
+        simpa [Term.key, Key.of, Key.cmp] using h
+      · obtain ⟨f, hf, hwf⟩ := mem_polesList.1 h
+        have := List.mem_filter.1 hf; exact hheld w hw f this.1 (by simpa using this.2) hwf
+    have hp : (fs.filter (fun f => !isOne f) ++ fs.filter isOne).Perm fs := by
+      simpa using List.filter_append_perm (fun f : Term => !isOne f) fs
+    unfold sortFactors
     rw [filter_isOne, hkept, ← filter_isOne, eq_of_strictlyIncreasing_map Term.key (strictlyIncreasing_sortBy_map hK
       Term.key ((hp.map _).nodup_iff.2 (nodup_of_pairwise_lt (strictlyIncreasing_iff_pairwise.1 hk)))) hk
       fun x => (perm_sortBy _ _).mem_iff.trans hp.mem_iff]
 
 /-- The product of a number and a canonical value, read as a product. -/
 private theorem mk_lim (ho : o.Total) (a : ℚ) {t : Term} (ht : Term.Canonical o me R t) (hv : t.isCondition = false)
-    (hz : a * (asProduct t).1 = 0 → ∃ bs, (asProduct t).2.mapM Term.reciprocalBase? = some bs ∧ unnested bs = true) :
+    (hz : a * (asProduct t).1 = 0 → (∀ w ∈ (asProduct t).2, Term.isKeeper w = true) ∧ unnested (asProduct t).2 = true) :
     Lim (Bnd me (asProduct t).2) (assembleProduct (a * (asProduct t).1) (asProduct t).2)
       (mkProduct o me [.number a, t]) := by
   obtain ⟨hfs, hk, -, h1, -⟩ := asProduct_ok ht hv
@@ -1133,12 +1068,12 @@ private theorem mk_lim (ho : o.Total) (a : ℚ) {t : Term} (ht : Term.Canonical 
     simp [hv, show (Term.number a).isCondition = false from rfl]
   unfold mkProduct; rw [ite_eq_right hn]
   refine ((?_ : Lim (Bnd me (asProduct t).2) ⟨a * (asProduct t).1, fItems (asProduct t).2,
-    (asProduct t).2.filter Term.isOne⟩ (productParts me [.number a, t])).bind
+    (asProduct t).2.filter isOne⟩ (productParts me [.number a, t])).bind
       (build_lim ho hfs hk hz fun h => h1 (right_ne_zero_of_mul h))).mono (fun h => ⟨h, h⟩) rfl
   cases t with
   | number q => exact Lim.val.mono id (by simp [ProductParts.unit, ProductParts.append, asProduct])
   | sum c ms => exact Lim.val.mono id (by simp [ProductParts.unit, ProductParts.append, asProduct,
-      primitivePart, scaleSum, Term.isOne, fItems, fItem])
+      primitivePart, scaleSum, isOne, Term.oneKeeper?, fItems, fItem])
   | product c fs =>
     simp only [productParts, List.mapM_cons, List.mapM_nil, factorParts, bind_value, bind_assoc, pure_bind]
     exact Lim.bindPure (Lim.mapM (g := onePart) fun f h => itemParts_lim (hfs f h).1 (hfs f h).2)
@@ -1190,19 +1125,11 @@ private theorem bnd_of {t : Term} {fs : List Term} (h1 : 0 < me) (hw : t.exponen
 private theorem asProduct_core {t : Term} (h : t.coreOk = true) : asProduct t = (1, t.coreFactors) := by
   cases t <;> simp_all [Term.coreOk, asProduct, Term.coreFactors]
 
-/-- The bases of a witness core: the core is the product of their reciprocals. -/
-private theorem witnessBases_eq {w : Term} {bs : List Term} (h : witnessBases? w = some bs) :
-    w.coreFactors = bs.map Term.reciprocal ∧ ∀ b ∈ bs, b.isConstant = false := by
-  unfold witnessBases? at h; split at h
-  · split_ifs at h; exact mapM_recip_eq h
-  · obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 h
-    obtain ⟨rfl, hc⟩ := recipBase_eq hb
-    exact ⟨rfl, by simpa using hc⟩
-
 /-- A canonical sum is its own cancellation; a monomial of coefficient 0 is the witness. -/
 private theorem cancel_fixed (ho : o.Total) {c : ℚ} {ms : List (ℚ × Term)} (hcs : canonicalSum o c ms = true)
     (hms : ∀ m ∈ ms, Term.Canonical o me R m.2) (hCS : ∀ m ∈ ms, Sums.CoreShape m.2) :
-    (∀ m ∈ ms, m.1 = 0 → ∃ bs, witnessBases? m.2 = some bs ∧ unnested bs = true) ∧ cancelMonomials o ms = ms := by
+    (∀ m ∈ ms, m.1 = 0 → (∀ w ∈ m.2.coreFactors, Term.isKeeper w = true) ∧
+      unnested m.2.coreFactors = true) ∧ cancelMonomials o ms = ms := by
   have hT := termCmp_total o ho; have := hT.1
   have h := hcs; simp only [canonicalSum, Bool.and_eq_true] at h
   obtain ⟨⟨-, hs⟩, hz⟩ := h
@@ -1210,37 +1137,42 @@ private theorem cancel_fixed (ho : o.Total) {c : ℚ} {ms : List (ℚ × Term)} 
     simpa using List.filter_append_perm (fun m : ℚ × Term => decide (m.1 = 0)) ms
   have hZ : ∀ m ∈ ms, m.1 = 0 → m ∈ ms.filter fun m => decide (m.1 = 0) :=
     fun m hm h0 => List.mem_filter.2 ⟨hm, by simpa using h0⟩
-  rw [Sums.cancelMonomials_eq, Sums.cancelBases]
+  rw [Sums.cancelMonomials_eq, Sums.cancelPoles]
   generalize hZ' : ms.filter (fun m => decide (m.1 = 0)) = Z at hz hp hZ
   rcases Z with _ | ⟨⟨x, w⟩, _ | ⟨_, _⟩⟩
   · have h0 : ∀ m ∈ ms, m.1 ≠ 0 := fun m hm e => by simpa using hZ m hm e
-    exact ⟨fun m hm e => absurd e (h0 m hm), by simpa [Term.negBasesPairs, uncovered, maxBases_eq_nil] using h0⟩
+    refine ⟨fun m hm e => absurd e (h0 m hm), ?_⟩
+    have e : maxPoles o (uncovered (Term.polesPairs [])
+        (Term.polesPairs (ms.filter fun m => decide (m.1 ≠ 0)))) = [] :=
+      (maxPoles_eq_nil (by simp [Term.polesPairs, uncovered])).2 (by simp [Term.polesPairs, uncovered])
+    rw [ite_eq_left e]; exact List.filter_eq_self.2 (by simpa using h0)
   · obtain ⟨hxm, hx0⟩ := List.mem_filter.1 (hZ' ▸ List.mem_singleton_self _ : (x, w) ∈ ms.filter _)
     obtain rfl : x = 0 := by simpa using hx0
     dsimp only at hz; split at hz; swap; · cases hz
-    rename_i bs hbs
+    rename_i ws hws
     simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem,
       decide_eq_false_iff_not] at hz
     obtain ⟨hu, hheld⟩ := hz
+    obtain ⟨rfl, hw⟩ := witnessKeepers_eq hws
     refine ⟨fun m hm e => ?_, ?_⟩
     · obtain rfl : m = (0, w) := by simpa using hZ m hm e
-      exact ⟨bs, hbs, hu⟩
-    obtain ⟨hcf, hc⟩ := witnessBases_eq hbs
+      exact ⟨hw, hu⟩
     have hk := (asProduct_ok (hms _ hxm) (coreOk_value (hCS _ hxm).1)).2.1
-    rw [asProduct_core (hCS _ hxm).1, hcf] at hk
-    have hwc : w = witnessCore bs := by
-      have e : productCore w.coreFactors = w := (hCS _ hxm).2
-      rw [hcf] at e; rw [← e]; rcases bs with _ | ⟨b, _ | ⟨b', bs⟩⟩ <;> rfl
-    have hne : bs ≠ [] := by
-      rintro rfl; have := hms _ hxm; rw [hwc] at this; simp [witnessCore, canon_product, canonicalProduct] at this
-    have hN : ∀ x, x ∈ Term.negBasesPairs [(0, w)] ↔ x ∈ Term.negBasesList (bs.map Term.reciprocal) :=
-      fun x => by rw [← hcf, ← negBases_coreFactors]; simp [Term.negBasesPairs]
-    have hB : maxBases o (uncovered (Term.negBasesPairs [(0, w)])
-        (Term.negBasesPairs (ms.filter fun m => decide (m.1 ≠ 0)))) = bs :=
-      maxBases_recips ho hc hu hk (fun b hb => mem_uncovered.2 ⟨(hN b).2
-        ((mem_negBases_reciprocals hc).2 ⟨b, hb, .inl rfl⟩), hheld b hb⟩) fun y hy => (hN y).1 (mem_uncovered.1 hy).1
+    rw [asProduct_core (hCS _ hxm).1] at hk
+    have hN : Term.polesPairs [(0, w)] = Term.polesList w.coreFactors := by
+      simp [Term.polesPairs, ← poles_coreFactors]
+    have hB := sortFactors_maxPoles ho hk hw hu (L := uncovered (Term.polesPairs [(0, w)])
+      (Term.polesPairs (ms.filter fun m => decide (m.1 ≠ 0)))) (fun v hv => mem_uncovered.2
+        ⟨hN ▸ mem_polesList.2 ⟨v, hv, isKeeper_self (hw v hv)⟩, hheld v hv⟩)
+      fun y hy => hN ▸ (mem_uncovered.1 hy).1
+    generalize maxPoles o (uncovered (Term.polesPairs [(0, w)]) _) = B at hB
+    have hwc : witnessCore o B = w := by
+      rw [witnessCore_eq, hB]; exact (hCS _ hxm).2
+    have hne : B ≠ [] := by
+      rintro rfl; have := hms _ hxm; rw [← hwc] at this
+      simp [witnessCore, sortFactors, sortBy, canon_product, canonicalProduct] at this
     have hnd := (hp.map Prod.snd).nodup_iff.2 (nodup_of_pairwise_lt (strictlyIncreasing_iff_pairwise.1 hs))
-    rw [hB, ite_eq_right hne, ← hwc]
+    rw [ite_eq_right hne, hwc]
     exact eq_of_strictlyIncreasing_map Prod.snd (strictlyIncreasing_insertBy_map hT Prod.snd
       (strictlyIncreasing_filter_map hs _) (List.nodup_cons.1 hnd).1) hs
         fun m => (perm_insertBy _ _ _).mem_iff.trans hp.mem_iff
@@ -1278,25 +1210,22 @@ private theorem rebuild_eq (ho : o.Total) (h1 : 0 < me) {t : Term} (ht : Term.Ca
     have hk' : ¬ exponentBound me < k.natAbs := by simpa [fItem] using hB (.power b k) (by simp)
     simp only [Term.rebuild, mkPower, checkExponent, hk', factorOk_value hf, Bool.false_eq_true, ↓reduceIte]
     by_cases k0 : k = 0
-    · subst k0; cases b with
-      | power c j =>
-        obtain ⟨-, h | ⟨rfl, hc⟩⟩ := (h5 c j rfl); · exact absurd rfl h
-        have : maxBases o (Term.power c (-1)).negBases = [c] := maxBases_recips ho (by simpa)
-          (by simp [unnested, not_mem_self]) rfl (by simp [Term.negBases, hc])
-            fun x hx => by simpa [Term.negBasesList, Term.reciprocal] using hx
-        simp [powerZero, this, Term.oneOf]
-      | _ => exact absurd rfl (h6 nofun)
+    · subst k0; have hkb := h6.resolve_left (by simp)
+      have e := (powerZero_keeper (termCmp_total o ho) hkb).1
+      rcases isKeeper_iff.1 hkb with ⟨c, -, rfl⟩ | ⟨g, as, -, rfl⟩ <;>
+        simpa [Term.reciprocal] using e
     · have hP : buildProduct o me ⟨1, [(b, k)], []⟩ = .value (.power b k) := by
         have := (build_lim ho (d := 1) (fs := [.power b k]) (by simpa using ⟨ht, rfl⟩) rfl
           (fun h => absurd h one_ne_zero) fun _ => onesOk_single _).1 hB
-        simpa [fItems, fItem, (power_not_one k0).1, assembleProduct] using this
+        have hn : isOne (.power b k) = false := Bool.eq_false_iff.2 (mt power_isOne.1 k0)
+        simpa [fItems, fItem, hn, assembleProduct] using this
       cases b with
       | number | product | condition => simp [Term.factorOk] at hf
       | sum c ms =>
         have hc : sumContent c ms = 1 := by simpa [Term.factorOk] using hf
         simp [distributedPower, Kalyx.Spec.Fields.ratPowOp, Kalyx.Spec.Fields.ratPow,
           Kalyx.Spec.Fields.FieldError.lift, Result.ofOutcome, hc, prim_self hc, h1k, k0, hP]
-      | power c j => simp [distributedPower, mergedPower, mergePowers, (h5 c j rfl).1, h1k, k0, hP]
+      | power c j => simp [distributedPower, mergedPower, mergePowers, h5 c j rfl, h1k, k0, hP]
       | _ => simp [distributedPower, mergedPower, mergePowers, h1k, k0, hP]
   | product c fs =>
     obtain ⟨hfs, hk, h0, h1', he⟩ := asProduct_ok ht rfl
@@ -1318,9 +1247,7 @@ private theorem rebuild_eq (ho : o.Total) (h1 : 0 < me) {t : Term} (ht : Term.Ca
         have h := asProduct_ok (hms _ hm) (coreOk_value hc)
         have hl := mk_lim ho a (hms _ hm) (coreOk_value hc) fun h0 => by
           rw [asProduct_core hc] at h0 ⊢
-          obtain ⟨bs, hbs, hu⟩ := hW _ hm (by simpa using h0)
-          obtain ⟨hcf, hb⟩ := witnessBases_eq hbs
-          exact ⟨bs, hcf ▸ mapM_recip hb, hu⟩
+          exact hW _ hm (by simpa using h0)
         simp only [asProduct_core hc, mul_one] at h hl
         have e := Sums.sumParts_assembleSum 0 (ms := [(1, t)]) (by simpa using hCS _ hm)
         simp only [assembleSum, ↓reduceIte] at e
