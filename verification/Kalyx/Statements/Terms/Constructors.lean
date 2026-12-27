@@ -37,14 +37,9 @@ with the open pole `p`, does not have.
 
 @[expose] public section
 
-namespace Kalyx.Statements.Terms.OpenPoles
+namespace Kalyx.Statements.Terms
 
-open Kalyx.Spec.Terms hiding cancelMonomials mkSum buildProduct mkProduct mergedPower
-  distributedPower mkPower mkNegate mkSubtract mkDivide zeroWitness witnessCore powerZero
-  canonicalPower unnested canonicalProduct canonicalSum Term.oneOf Term.nodeOk Term.shapeOk
-  Term.Canonical Term.rebuild Term.denote Term.holds Term.denoteList Term.meanings
-  Term.denotePairs
-open Kalyx.Spec.Terms.OpenPoles
+open Kalyx.Spec.Terms
 
 /-! ## Notions of the statements -/
 
@@ -361,6 +356,6 @@ def ConstructorsKeepMeanings : Prop :=
       ∀ ρ, Term.denote I ρ u = Term.denote I ρ (.call h args)) ∧
     SpecialFormsRead I
 
-end Kalyx.Statements.Terms.OpenPoles
+end Kalyx.Statements.Terms
 
 end

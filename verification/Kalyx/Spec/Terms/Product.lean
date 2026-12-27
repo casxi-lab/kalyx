@@ -184,30 +184,6 @@ def assembleProduct (c : ℚ) : List Term → Term
       | f => .product c [f]
   | fs => .product c fs
 
-/-- The canonical product of the parts `p`: the rounds of merging and
-reduction; then for the coefficient 0 the zero witness of the factors and
-the ones; and otherwise the ones that keep the bases the factors do not
-hold, the factors sorted by key, and the assembly. -/
-def buildProduct (o : Orders) (maxExponent : ℕ) (p : ProductParts) : Result Term := do
-  let p ← settleItems o maxExponent (Term.depthList (p.items.map Prod.fst) + 1) p
-  let factors := p.items.map itemFactor
-  if p.coefficient = 0 then
-    pure (zeroWitness (maxBases o (Term.negBasesList (factors ++ p.ones))))
-  else
-    let kept := maxBases o (uncovered (Term.negBasesList p.ones) (Term.negBasesList factors))
-    pure (assembleProduct p.coefficient
-      (sortBy (fun f g => Key.cmp o f.key g.key) (factors ++ kept.map Term.oneOf)))
-
-/-- The canonical product of the terms `ts` (`Term::product`), whose order
-is `o`, under `maxExponent`. A condition among the operands fails with
-`Syntax`; an exponent beyond the bound fails with `ResourceLimit` naming
-`max_exponent`. -/
-def mkProduct (o : Orders) (maxExponent : ℕ) (ts : List Term) : Result Term :=
-  if ts.any Term.isCondition then .fault (.syntax none)
-  else do
-    let p ← productParts maxExponent ts
-    buildProduct o maxExponent p
-
 end Kalyx.Spec.Terms
 
 end

@@ -1,7 +1,7 @@
 module
 
 public import Kalyx.Spec.Polynomials.Arithmetic
-public import Kalyx.Spec.Terms.Call
+public import Kalyx.Spec.Terms.Constructors
 
 /-!
 # Polynomials: the ring of a variable, expansion and conversion back to terms

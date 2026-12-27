@@ -65,41 +65,6 @@ def mergePowers (maxExponent : ℕ) : Term → ℤ → Result (Term × ℤ)
   | b, k => .value (b, k)
   termination_by structural b _ => b
 
-/-- Rule 7: the power `b ^ k` of a base `b` other than a number or a
-product, with `k` already checked and other than 0 and 1, where a sum is a
-primitive factor of a product: after the merges, the base for the exponent
-1, `powerZero` for 0, and otherwise the item assembled as a product. -/
-def mergedPower (o : Orders) (maxExponent : ℕ) (b : Term) (k : ℤ) : Result Term := do
-  let (c, j) ← mergePowers maxExponent b k
-  if j = 1 then pure c
-  else if j = 0 then pure (powerZero o c)
-  else buildProduct o maxExponent ⟨1, [(c, j)], []⟩
-
-/-- Rules 5 to 7: the power `b ^ k` of a base that is not a number, with `k`
-already checked and other than 0 and 1. -/
-def distributedPower (o : Orders) (maxExponent : ℕ) : Term → ℤ → Result Term
-  | .product c fs, k => do
-    let ck ← Result.ofOutcome (ratPowOp c k)
-    let rs ← fs.mapM fun f => mergedPower o maxExponent f k
-    mkProduct o maxExponent (.number ck :: rs)
-  | .sum c ms, k => do
-    let ck ← Result.ofOutcome (ratPowOp (sumContent c ms) k)
-    buildProduct o maxExponent ⟨ck, [(primitivePart c ms, k)], []⟩
-  | b, k => mergedPower o maxExponent b k
-
-/-- The canonical power `b ^ k` (`Term::power`), whose order is `o`, under
-`maxExponent`: the exponent checked first, a condition rejected, then rules
-2 to 7. -/
-def mkPower (o : Orders) (maxExponent : ℕ) (b : Term) (k : ℤ) : Result Term :=
-  checkExponent maxExponent k fun _ =>
-    if b.isCondition then .fault (.syntax none)
-    else match b with
-      | .number r => (Result.ofOutcome (ratPowOp r k)).map .number
-      | b =>
-        if k = 1 then .value b
-        else if k = 0 then .value (powerZero o b)
-        else distributedPower o maxExponent b k
-
 /-- The bases that a negative power of a factor `b` holds in `N`: none for
 a number, a constant, a one or a condition; for a power `cʲ`, the power
 itself when `j < 0`, and `c` when `j > 0` unless `c` is a constant; for a
@@ -117,22 +82,6 @@ of each factor of a product, and otherwise those of `b` as a factor. -/
 def Term.introducedBases : Term → List Term
   | .product _ fs => fs.flatMap Term.introducedBase
   | b => b.introducedBase
-
-/-- The negation of `t` (`negate`): the product of `-1` and `t`. -/
-def mkNegate (o : Orders) (maxExponent : ℕ) (t : Term) : Result Term :=
-  mkProduct o maxExponent [.number (-1), t]
-
-/-- The difference `a - b` (`subtract`): the sum of `a` and the negation of
-`b`. -/
-def mkSubtract (o : Orders) (maxExponent : ℕ) (a b : Term) : Result Term := do
-  let nb ← mkNegate o maxExponent b
-  mkSum o [a, nb]
-
-/-- The quotient `a / b` (`divide`): the power `-1` of `b`, built first,
-and then the product of `a` and that power. -/
-def mkDivide (o : Orders) (maxExponent : ℕ) (a b : Term) : Result Term := do
-  let r ← mkPower o maxExponent b (-1)
-  mkProduct o maxExponent [a, r]
 
 end Kalyx.Spec.Terms
 

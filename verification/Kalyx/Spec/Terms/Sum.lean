@@ -114,18 +114,6 @@ def mergeMonomials (o : Orders) (ms : List (ℚ × Term)) : List (ℚ × Term) :
   mergeAdjacent (fun m n => if m.2 = n.2 then some (m.1 + n.1, m.2) else none)
     (sortBy (monomialCmp o) ms)
 
-/-- The merged monomials without those whose coefficient is 0, and with the
-witness monomial `(0, witnessCore bs)` at its place among the cores, where
-`bs` are the maximal elements of the bases that the removed monomials hold
-with a negative exponent and the remaining cores do not; no witness when
-there are none. -/
-def cancelMonomials (o : Orders) (ms : List (ℚ × Term)) : List (ℚ × Term) :=
-  let rest := ms.filter fun m => decide (m.1 ≠ 0)
-  let zero := ms.filter fun m => decide (m.1 = 0)
-  match maxBases o (uncovered (Term.negBasesPairs zero) (Term.negBasesPairs rest)) with
-  | [] => rest
-  | bs => insertBy (monomialCmp o) (0, witnessCore bs) rest
-
 /-- The sum of the constant `c` and the canonical monomials `ms`: the
 number `c` without monomials; with the constant 0 and one monomial, that
 monomial, its core for the coefficient 1 and otherwise the product of the
@@ -135,15 +123,6 @@ def assembleSum (c : ℚ) : List (ℚ × Term) → Term
   | [(a, t)] =>
     if c = 0 then (if a = 1 then t else .product a t.coreFactors) else .sum c [(a, t)]
   | ms => .sum c ms
-
-/-- The canonical sum of the terms `ts` (`Term::sum`), whose order is `o`:
-flattened, merged by core, cancelled and assembled. A condition among the
-operands fails with `Syntax`. -/
-def mkSum (o : Orders) (ts : List Term) : Result Term :=
-  if ts.any Term.isCondition then .fault (.syntax none)
-  else
-    let parts := sumParts ts
-    .value (assembleSum parts.1 (cancelMonomials o (mergeMonomials o parts.2)))
 
 end Kalyx.Spec.Terms
 

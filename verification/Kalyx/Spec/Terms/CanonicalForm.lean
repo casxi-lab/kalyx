@@ -23,7 +23,7 @@ rules of calls `R`, and the validity of the identities of algebraic constants
 
 @[expose] public section
 
-namespace Kalyx.Spec.Terms.OpenPoles
+namespace Kalyx.Spec.Terms
 
 /-! ## Powers and products -/
 
@@ -143,6 +143,6 @@ def Term.rebuild (o : Orders) (maxExponent : ℕ) (R : RegistryRules) : Term →
     mkSum o (.number c :: ts)
   | .condition s ops => if s.takes ops then .value (.condition s ops) else .fault (.syntax none)
 
-end Kalyx.Spec.Terms.OpenPoles
+end Kalyx.Spec.Terms
 
 end

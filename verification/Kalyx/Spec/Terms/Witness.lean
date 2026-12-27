@@ -78,13 +78,6 @@ def BasesKept (ts : List Term) (t : Term) : Prop := ∀ b ∈ Term.negBasesList 
 def sortedTerms (o : Orders) (ts : List Term) : List Term :=
   mergeAdjacent (fun a b => if a = b then some a else none) (sortBy (Term.cmp o) ts)
 
-/-- The maximal elements of a list of bases: those that do not occur with a
-negative exponent inside another element of the list, sorted in the order
-of terms and each once. Every element outside them occurs with a negative
-exponent inside a maximal one. -/
-def maxBases (o : Orders) (bs : List Term) : List Term :=
-  sortedTerms o (bs.filter fun b => !bs.any fun c => c.negBases.contains b)
-
 /-- The bases of `bs` that `covered` does not hold. -/
 def uncovered (bs covered : List Term) : List Term := bs.filter fun b => !covered.contains b
 
@@ -92,39 +85,6 @@ def uncovered (bs covered : List Term) : List Term := bs.filter fun b => !covere
 
 /-- The reciprocal `b⁻¹`, the power of `b` with the exponent `-1`. -/
 def Term.reciprocal (b : Term) : Term := .power b (-1)
-
-/-- The one `(b⁻¹)⁰`: the power 0 of the reciprocal of `b`, whose value is 1
-wherever `b` is not 0, and which keeps `b` in `N`. -/
-def Term.oneOf (b : Term) : Term := .power (.power b (-1)) 0
-
-/-- Whether a term is a one `(b⁻¹)⁰`. -/
-def Term.isOne : Term → Bool
-  | .power (.power _ (-1)) 0 => true
-  | _ => false
-
-/-- The zero witness of the bases `bs`, given as the maximal elements in
-order: `0 · ∏ b⁻¹`, a product with the coefficient 0 whose factors are the
-reciprocals, and the number 0 when there are no bases. -/
-def zeroWitness (bs : List Term) : Term :=
-  if bs.isEmpty then .number 0 else .product 0 (bs.map Term.reciprocal)
-
-/-- The core of the witness monomial of a sum over the bases `bs`, given as
-the maximal elements in order: the reciprocal `b⁻¹` for one base, and the
-product of the reciprocals with the coefficient 1 otherwise. -/
-def witnessCore : List Term → Term
-  | [b] => b.reciprocal
-  | bs => .product 1 (bs.map Term.reciprocal)
-
-/-- The power 0 of a term `t` that is not a number (rule 4 of powers): the
-number 1 when `N(t)` is empty, and otherwise the ones `(b⁻¹)⁰` of the maximal
-elements `b` of `N(t)`: the one itself for a single element, and the
-product of the ones with the coefficient 1 otherwise. A constant is not in
-`N`, so `c⁰ = 1` for a constant `c`. -/
-def powerZero (o : Orders) (t : Term) : Term :=
-  match maxBases o t.negBases with
-  | [] => .number 1
-  | [b] => b.oneOf
-  | bs => .product 1 (bs.map Term.oneOf)
 
 end Kalyx.Spec.Terms
 
