@@ -418,11 +418,12 @@ of the session.
   written out fails with `FaultKind::DivisionByZero`. So does a substitution in
   a stored condition after which a part of the condition is
   [found to have no value](../functions/contract.md#fex-r13), also where another
-  part decides it, but not inside `defined` or in a branch that is left out:
-  after `v` is bound to the result of `f-subs` of `y` with
-  `q = piecewise(y > 0, 1/(1 + 1/x), 2)`, whose condition names
-  `1 + x^(-1) != 0` where `y > 0`, `f-subs` of `v` with `x = 0` fails, also with
-  `scope=y: negative`. `approx` of `v` at `x = 0` and `y = -1` is -1.
+  part decides it, but not inside `defined`, in a branch that is left out, or in
+  one that these rules allow to be without a value: after `v` is bound to the
+  result of `f-subs` of `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)`, whose
+  condition names `1 + x^(-1) != 0` where `y > 0`, `f-subs` of `v` with `x = 0`
+  fails, also with `scope=y: negative`. `approx` of `v` at `x = 0` and `y = -1`
+  is -1.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds
   and its term is defined. For `k` bound to the function value of `0*log(x)`,
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where
@@ -479,22 +480,28 @@ of the session.
   `piecewise(x > 2, derivative(l, t, 0), 7)` at `x = 0` fails with
   `FaultKind::OutsideDomain`. The result differs from that of the text with the
   values written out in these ways:
-  - A branch that has no value with the stored values does not always fail. As
-    in `f-subs`, one in the first operand of a `substitute` or a `derivative`
-    does not, nor does one elsewhere where the condition of its `piecewise`
-    still holds such a call with another `piecewise` in it. Unlike in `f-subs`,
-    a `defined` in the condition without such a call does not have this effect:
-    after `n` is bound to `0`, `fexpr` of
-    `piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, 0)` fails with
-    `FaultKind::DivisionByZero`. After `n` is bound to `0`, `fexpr` of
-    `derivative(piecewise(y > 0, x, 1/n), x, 1)` is
+  - A branch that has no value with the stored values does not always fail. In
+    the whole operand, as in `f-subs`, one in the first operand of a
+    `substitute` or a `derivative` does not, nor does one elsewhere where the
+    condition of its `piecewise` still holds a `defined` or such a call with
+    another `piecewise` in it. An operand in which no name with a stored value
+    stands in the first operand of such a call is not read by this rule,
+    whatever its conditions hold. After `n` is bound to `0`, `fexpr` of
+    `derivative(n, x, 1) + piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, 0)`
+    has an answer, while its second summand alone fails with
+    `FaultKind::DivisionByZero`, and so does
+    `piecewise(derivative(piecewise(1/u == 0, 2*x, x), x, 1) == 2, 1/n, 7)`. The
+    `fexpr` of `derivative(piecewise(y > 0, x, 1/n), x, 1)` is
     `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)`, and `approx` of
     `piecewise(defined(derivative(piecewise(piecewise(1/u == 0, 0, 1) == 1, 1/n, x), x, 1)), 3, 4)`
-    at `u = 1` and `x = 1` is `MathState::Undecided`, where the text means 4. At
-    every other place the name fails as the text does: `fexpr` of
+    at `u = 1` and `x = 1` is `MathState::Undecided`, where the text means 4,
+    and so is that of
+    `piecewise(defined(substitute(piecewise(1/u == 0, s, 1/n), s = 1)), 3, 4)`
+    at `u = 1`. At every other place the name fails as the text does: `fexpr` of
     `piecewise(y > 0, x, 1/n)` fails with `FaultKind::DivisionByZero`, and so do
-    `simplify`, `eval`, `ineq` and `subs` of the first expression. These results
-    are still to change before release 0.3.
+    `simplify`, `eval`, `ineq` and `subs` of
+    `derivative(piecewise(y > 0, x, 1/n), x, 1)`. These results are still to
+    change before release 0.3.
   - Every name with a stored value, in the first operand of the call or not, must
     have a value of the kind `term`. Another kind fails with
     `FaultKind::Unsupported`, also where the name cancels and in a branch that is

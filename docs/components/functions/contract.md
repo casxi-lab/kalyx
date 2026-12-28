@@ -918,9 +918,9 @@ preserving `context.retained()` on every error or cancellation:
   `derivative`, and where the condition still holds another `piecewise` in such
   a place. The condition of the value is substituted in the same way: a part of
   it that is found to have no value fails the request, also where another part
-  decides the condition, but not inside `defined` or in a branch that is left
-  out. `f-subs` of `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)` returns `y`
-  with the condition
+  decides the condition, but not inside `defined`, in a branch that is left out,
+  or in one that the rules below allow to be without a value. `f-subs` of `y`
+  with `q = piecewise(y > 0, 1/(1 + 1/x), 2)` returns `y` with the condition
   `and(or(y > 0, not(y > 0)), or(not(y > 0), and(x != 0, 1 + x^(-1) != 0, y > 0)))`,
   and the substitution of `x = 0` in this value fails with
   `Fault(OutsideDomain)`, although the condition holds at $y = -1$. It fails for
@@ -996,17 +996,19 @@ preserving `context.retained()` on every error or cancellation:
   of the call, so it says at which points.
   - Where both branches are found to have no value, the substitution fails with
     `Fault(OutsideDomain)`, as with `log(t)` in place of `x` in this example.
-    Inside a branch that can be left out itself, it makes this branch one
-    without a value.
   - A decided condition selects its branch, and the substitution fails where
     this has no value: `derivative(piecewise(1 > 0, 1/t, x), x, 1)` fails with
     `t = 0`. It also fails where an operand of the condition has no value, as in
     `derivative(piecewise(1/t > 0, x, 2), x, 1)`, but not inside a `defined` in
     the condition.
-  - Where such a condition stands in a branch of the kind above, the
-    substitution does not fail, and this branch has no value. But inside an
-    `and` or an `or` the operand is written as a term without a value, and
-    another part can decide the condition, as inside `defined`. With `t = 0`,
+  - Where such a `piecewise` stands in a branch that can be left out itself,
+    none of these cases fails the substitution, and this branch has no value:
+    with `t = 0`,
+    `derivative(piecewise(w > 0, x, piecewise(1 > 0, 1/t, 2)), x, 1)` is
+    `derivative(piecewise(w > 0, x, acos(exp(1))^(-1)), x, 1)`. But inside an
+    `and` or an `or` the operand of a condition is written as a term without a
+    value, and another part can decide the condition, as inside `defined`. With
+    `t = 0`,
     `derivative(piecewise(w > 0, x, piecewise(or(1 > 0, 1/t > 0), x, 2)), x, 1)`
     is `derivative(piecewise(w > 0, x, x), x, 1)`. With `and` in place of this
     `or`, the branch has no value, which is not found: it is
@@ -1019,16 +1021,26 @@ preserving `context.retained()` on every error or cancellation:
     `FunctionValue::new` made, where more conditions stay undecided.
   - The exception is a `piecewise` whose condition, after the substitution and
     the simplification, still holds another `piecewise` inside a `defined`, a
-    `substitute` or a `derivative`. The inner condition can be one that is kept
-    there although it is decided where it has a truth value, and the outer one
-    can stay undecided for this reason alone. So one of the outer branches may
-    have no value, as above, and the condition of the result does not hold where
-    this branch is selected: `f-subs` of
+    `substitute` or a `derivative`, for a `substitute` also in a value that it
+    binds. The inner condition can be one that is kept there although it is
+    decided where it has a truth value, and the outer one can stay undecided for
+    this reason alone. So one of the outer branches may have no value, as above,
+    and the condition of the result does not hold where this branch is selected.
+    This is so also for every `piecewise` inside these branches, whatever its
+    condition is: `f-subs` of
     `piecewise(defined(piecewise(1/u == 0, 1, 1/t)), 1/t, 0)` with `t = 0` is
     `piecewise(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))), acos(exp(1))^(-1), 0)`
     with the condition
     `not(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))))`, which is 0 at
-    every `u`. A bound value can bring the inner `piecewise` in: with `t = 0`
+    every `u`. With `piecewise(y > 0, 1/t, 5)` for the second `1/t` and `7` for
+    the `0`, the result is
+    `piecewise(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))), piecewise(y > 0, acos(exp(1))^(-1), 5), 7)`,
+    which is 7 at every `u`, although `piecewise(y > 0, 1/t, 5)` alone fails.
+    The values that a `substitute` binds count as well, although a condition in
+    them is not kept:
+    `piecewise(substitute(w + 1, w = piecewise(y > 0, 1, 2)) == 2, 1/t, 6)` has
+    an answer, which is 6 where $y \le 0$ and has no value for $y \gt 0$. A
+    bound value of the request can bring the inner `piecewise` in: with `t = 0`
     and `x = piecewise(1/u == 0, 1, 2)`, `piecewise(defined(x), y, 1/t)` is
     `piecewise(defined(piecewise(u^(-1) == 0, 1, 2)), y, acos(exp(1))^(-1))`,
     while `piecewise(x > 0, y, 1/t)` fails with `Fault(OutsideDomain)`, since
