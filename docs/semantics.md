@@ -955,14 +955,15 @@ is true and the text has a value. So the condition of a `function-value` need
 not name a pole that the text shows: `fexpr` of `1/x` has the text `x^(-1)` and
 the condition `true`. A `query` does not show the value that was asked about,
 and a `series` that is not evaluated does not either, so their conditions also
-say that the base of each negative power in it is not 0, unless the condition
-covers the power already, as below an `and` or an `or`: `f-ask` of `1/x` has the
-condition `x != 0`. The condition of a `series` with coefficients names the
-bases without the variable that no coefficient shows. The
+say that the base of a negative power in it is not 0: `f-ask` of `1/x` has the
+condition `x != 0`. Some powers are left out, such as one below an `and` or an
+`or` in the condition of a `piecewise`. The condition of a `series` with
+coefficients names the bases without the variable that no coefficient shows. The
 [contract of function values](components/functions/contract.md#f-ask) states the
-rules. `ask` has no condition: its answer is about the points where the input
-has a value and does not say which these are. A condition gets longer with each
-layer of a nested value, and by a factor with each layer for the nests that
+rules and which powers these are. `ask` has no condition: its answer is about
+the points where the input has a value and does not say which these are. A
+condition gets longer with each layer of a nested value, and by a factor with
+each layer for the nests that
 [FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
 `and` or an `or`.
 

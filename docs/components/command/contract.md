@@ -53,7 +53,7 @@ this contract for:
   that repeat them, and, in those rules, because the display of a value fails;
   the checks of step 9 in the requirement on the order of a request; the
   conditions on the limits and on the session under which the same request
-  charges the same work; and the cases that CMD-R18 runs); and
+  charges the same work; and the cases that CMD-R18 runs);
 - release 0.3 on 2026-12-27 (results of released operations that change,
   because a part of an expression that cancels now keeps whole every
   `piecewise` that holds a negative power, every `substitute` whose first
@@ -71,7 +71,34 @@ this contract for:
   cancelled `derivative` of order 1 or more that holds neither of the two
   other calls, keep no domain, and the answers that the first change takes
   away are not given back in this release; all as listed in
-  [changed results of released operations](#changed-results-of-released-operations)).
+  [changed results of released operations](#changed-results-of-released-operations)); and
+- release 0.3 on 2026-12-28 (the second change as it is in the library, where
+  the item before this one does not say it or says something else: `subs` has an
+  answer where a part inside `defined` divides by 0 or a branch that such a
+  `defined` leaves out fails, and reports the error of another part, also
+  `OutsideDomain` or `ResourceLimit`, where it reported `DivisionByZero`; a call
+  outside its domain that release 0.2 wrote, such as `asin(pi)`, makes `defined`
+  false; some new answers of `subs` and `f-subs` are wrong, also where the error
+  of release 0.2 was not right either, and some right answers of release 0.2
+  become wrong or lose their value, where a cancelled part keeps no domain;
+  `f-subs` fails where the `scope` makes the condition of a bound value `false`
+  at its pole, also where the input does not hold the symbol or asks for it only
+  inside `defined`, and its condition also names a pole that the result shows;
+  an answer of `f-subs` can fail with `OutsideDomain`, or run out of a limit,
+  when a second substitution is made in it; `f-ask`, `f-series` and, for a bound
+  value, `f-subs` do not name a division below an `and` or an `or`; the
+  condition of `f-ask`, of a series without coefficients and, for a bound value,
+  of `f-subs` leaves out a point where a lost domain makes the value take
+  another branch; the places in which a condition without a truth value stays,
+  and the answers that a value of `FunctionValue::new` loses by it; what becomes
+  of a branch without a value in the first operand of a `substitute` or a
+  `derivative` and beside a condition that holds a `piecewise` inside such a
+  call or `defined`, and of a base or an argument that a `piecewise` hides, with
+  answers that have a value nowhere; the few answers of `f-subs` that the first
+  change takes away and that are given back; the answers of `f-subs`, `f-ask`,
+  `f-series` and, rarely, `subs` that run out of a default limit, right ones
+  among them, and the numbers of layers, which were those of a prototype; and a
+  weaker promise about the bytes of the lines of released operations).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -1065,7 +1092,10 @@ out of a limit earlier or later and those that the changes listed in
 affect, the number of fields, field order and bytes of each released kind do not
 change; new information comes as a new kind of line or as a trailing field
 added to a value kind that no tagged release has written yet, and that value
-kind always carries the trailing field thereafter. An `answer` line's number of fields is fixed
+kind always carries the trailing field thereafter. For the second of the listed
+changes, no rule says which lines of `f-subs` and `subs` keep their bytes; in
+`f-ask` and `f-series` it can change only the condition, unless a limit is
+reached. An `answer` line's number of fields is fixed
 jointly by the line kind and field 5 (the value kind), and a `committed`
 line's number of fields is fixed jointly by the line kind and field 6 (the
 value kind). The fixed rounding rules of field 9 of an `answer` line and
@@ -1292,11 +1322,11 @@ No operation of release 0.2 showed an answer that becomes the state `Undecided`.
   no value at the pole, also where the input reads the symbol only inside
   `defined` or not at all, and the request fails where the condition simplifies
   to `false` under the `scope` (the second change).
-- An error `DivisionByZero` of `subs` or `OutsideDomain` of `f-subs` that is
-  taken for a sign that the input has no value: inside `defined`, in a branch
-  that such a `defined` leaves out, and for `f-subs` in some branches of, or
-  around, a `piecewise` that stays undecided, this is no error now (the second
-  change).
+- An error `DivisionByZero` or `OutsideDomain` of `subs`, or `OutsideDomain` of
+  `f-subs`, that is taken for a sign that the input has no value: inside
+  `defined`, in a branch that such a `defined` leaves out, and for `f-subs` in
+  some branches of, or around, a `piecewise` that stays undecided, this is no
+  error now (the second change).
 - An answer of `f-subs` in which a second substitution is made: its condition
   names the poles of the values that were bound, so the second request fails
   with `OutsideDomain` where this makes the condition `false`, as with `t = 0`
@@ -1469,18 +1499,24 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   both releases. Outside `defined` it still fails where the part is built. A
   branch that such a `defined` leaves out is not built: `subs` of
   `piecewise(defined(1/x), 1/x, 2)` with `x = 0` was `DivisionByZero` and is
-  `2`. The other kinds of errors fail inside `defined` as well. Where another
-  part of the input fails too, the error of that part is reported now in place
-  of `DivisionByZero`: `OutsideDomain` for `subs` of
+  `2`. An `OutsideDomain` of such a branch goes in the same way: `subs` of
+  `piecewise(defined(asin(x)), log(z), 5)` with `x = pi` and `z = 0` was
+  `OutsideDomain` and is `5`. The other kinds of errors fail inside `defined` as
+  well. Where another part of the input fails too, the error of that part is
+  reported now in place of `DivisionByZero`: `OutsideDomain` for `subs` of
   `piecewise(defined(1/x), 3, 4) + 1/log(x)` with `x = 0`, or `ResourceLimit`
   where that part runs out of a limit. The domain of a cancelled function is
   lost here too, so an answer that `subs` gives now in place of `DivisionByZero`
   can be wrong: that of
   `piecewise(defined(0*log(piecewise(x > 1, 1/x, x))), 3, 4)` with `x = 0` is 3,
-  where the request means 4. An answer that was right can become wrong for the
-  same reason, in `f-subs` and in `subs`, where release 0.2 made a second error
-  that made up for the lost domain. In one such case the lost domain selects a
-  branch that has no value and that release 0.2 gave one: `f-subs` of
+  where the request means 4. It can be wrong also where the error was right:
+  `subs` of `piecewise(defined(1/t), 5, 0*log(t))` with `t = 0` was
+  `DivisionByZero` and is `0`, although `log(0)` has no value. An answer that
+  was right can become wrong for the same reason, or lose its value (the result
+  has no value, or its condition does not hold, also at every point), in
+  `f-subs` and in `subs`, where release 0.2 made a second error that made up for
+  the lost domain. In one such case the lost domain selects a branch that has no
+  value and that release 0.2 gave one: `f-subs` of
   `piecewise(defined(piecewise(defined(0*log(u)), 1/t, 5)), 3, 4)` with `t = 0`
   was `piecewise(defined(piecewise(defined(0), 0, 5)), 3, 4)`, which is 3, and
   is `piecewise(defined(piecewise(defined(0), acos(exp(1))^(-1), 5)), 3, 4)`
@@ -1498,7 +1534,12 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   (below): `f-subs` of
   `piecewise(defined(substitute(piecewise(x > 0, 1/z, 0*log(u)), x = y)), 3, 4)`
   with `scope=x: positive, u: zero`, `binding=z = 0` and `binding=y = -1` was
-  `4`, which is right, and is 3 now.
+  `4`, which is right, and is 3 now. An answer loses its value in `f-subs` of
+  `piecewise(defined(piecewise(defined(0*log(t)), 1/t, 5)), x, undefined)` with
+  `t = 0`, which means $x$: it was `x` with the condition
+  `defined(piecewise(defined(0), 0, 5))`, which holds, and has the condition
+  `defined(piecewise(defined(0), acos(exp(1))^(-1), 5))` now, which holds
+  nowhere.
 - Inside `defined` and in the first operand of a `substitute` or of a
   `derivative`, `f-subs` writes a truth value for a condition only where the
   condition has this truth value at every point that the `scope` allows, but for
@@ -1675,7 +1716,10 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   the condition then says nothing about a point where the input has a value: for
   `piecewise(defined(0*log(x)), 1/x, 5)` the condition was
   `or(defined(0), not(defined(0)))` in release 0.2, and now it is false at
-  $x = 0$, where the input is 5. No answer becomes wrong by this.
+  $x = 0$, where the input is 5. No answer becomes wrong by this. The same holds
+  for the condition of an `unevaluated` series and, for a bound value, of
+  `f-subs`: that of `y` with `x = piecewise(defined(0*log(t)), 1/t, 5)` is false
+  at $t = 0$ now, where the bound value is 5.
 - Where the answer of `f-series` is `unevaluated`, its condition says the same
   as that of `f-ask` about the negative powers that stay in the input, by the
   same rule. In `y` with `center=0` and `order=1`, `abs(y)/x` had the condition
@@ -1761,8 +1805,11 @@ around `x` and `binding=t = 0`, `f-subs` runs out from 3 layers on, instead of
 its own: `f-subs` of
 `piecewise(piecewise(defined(piecewise(1/u == 0, 1, 1/t)), 1, 2) == 1, 1/t, piecewise(1/w == 0, 0, y))`
 with `binding=t = 0` is `y` in release 0.2 and needs more than the default
-`max_nodes` now. Most such requests have an answer with a few times the default
-limits, but some need far more: `f-subs` of
+`max_nodes` now. An answer that is lost can have been right: `f-subs` of
+`derivative(piecewise(x > 0, x, t^3), x, 1)` with `scope=x: positive` and
+`binding=t = 2^2000` was `derivative(x, x, 1)`, and is a `ResourceLimit` of
+`max_integer_bits` now. Most such requests have an answer with a few times the
+default limits, but some need far more: `f-subs` of
 `piecewise(y > 0, piecewise(is_positive(piecewise(and(defined(piecewise(and(1/u == 0, y > 0), 1, 1/t)), defined(x)), 1, -1)), x/t, piecewise(1/w == 0, 0/u, x)), q)`
 with `binding=t = 0` and `binding=q = 2` took 6,632 units of work in release
 0.2, and now takes 5,914,929 and more than 128 times the default `max_nodes`. An

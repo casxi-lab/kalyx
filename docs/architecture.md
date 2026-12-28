@@ -958,7 +958,9 @@ that is removed with its witness is carried by its own domain.
   power that it hides: that of
   [`f-ask`](components/functions/contract.md#f-ask), a
   [series](components/functions/contract.md#fex-r12) and a coefficient of
-  `series-coeff`.
+  `series-coeff`. `f-subs` adds it for the powers of a value that it binds, by
+  the rule of `f-ask`, also where the result shows them: $x$ with $x = 1/t$
+  gives $t^{-1}$ with $t \ne 0$.
 - $\mathrm{piecewise}(x = 0, 1, x/x)$ is 1 everywhere, and `f-subs` with
   $x = 0$ gives 1.
 - $0 \cdot \mathrm{piecewise}(x = 0, 1, 1/x)$ gives 0 with the condition

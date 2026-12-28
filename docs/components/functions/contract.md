@@ -1098,7 +1098,7 @@ preserving `context.retained()` on every error or cancellation:
   simplified condition of `false`, whereas bare `substitute_term` preserves
   strict `Fault(DivisionByZero)` for $0^{-k}$ outside `defined`.
 - **Limits.** A substitution can give a value at a point where the input has
-  none or another one:
+  none or another one, or none where the input has one:
   - *A cancelled function call or derivative.* Inside `defined`, and in the
     first operand of a `substitute` or a `derivative`, a function call leaves no
     domain of its own where it cancels, and neither does a `derivative` of order
@@ -1118,7 +1118,10 @@ preserving `context.retained()` on every error or cancellation:
     comparison without a truth value count that another part of an `and` or an
     `or` decides in the input: that of
     `piecewise(defined(piecewise(and(1/u == 0, defined(0*log(u))), 1, 2)), 3, 4)`
-    with `z = 1` is 4 at $u = 0$, where the input is 3.
+    with `z = 1` is 4 at $u = 0$, where the input is 3. The result can also have
+    no value for this reason, or a condition that does not hold: `subs` of
+    `1/piecewise(defined(piecewise(defined(0*log(t)), log(t), 5)), 2, 0)` with
+    `t = 0` has none, where the input is 1/2.
   - *A bound value without a value, in `substitute_term`.* Its result has no
     condition and does not say where a bound value has no value: `subs` of `0*x`
     is `0` both with `x = 1/t` and with `x = log(t)`, also at $t = 0$. `f-subs`
