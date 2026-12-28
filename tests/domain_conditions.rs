@@ -279,12 +279,11 @@ fn work(request: &Request) -> u64 {
     c.work_used()
 }
 
-/// Asserts that the work of the request grows at most 16-fold, that of a fourth
-/// power, whenever the layers double.
-fn assert_growth(name: &str, layers: &[usize], request: impl Fn(usize) -> Request) {
-    let measured: Vec<(usize, u64)> = layers.iter().map(|&n| (n, work(&request(n)))).collect();
+/// Asserts that the work grows at most 16-fold, that of a fourth power, whenever
+/// the layers double, and returns the number of these pairs.
+fn assert_doublings(name: &str, measured: &[(usize, u64)]) -> usize {
     let mut pairs = 0;
-    for &(layers, before) in &measured {
+    for &(layers, before) in measured {
         for &(_, after) in measured.iter().filter(|(more, _)| *more == 2 * layers) {
             assert!(
                 after <= 16 * before,
@@ -294,6 +293,14 @@ fn assert_growth(name: &str, layers: &[usize], request: impl Fn(usize) -> Reques
             pairs += 1;
         }
     }
+    pairs
+}
+
+/// Asserts that the work of the request grows at most 16-fold when its layers
+/// double.
+fn assert_growth(name: &str, layers: &[usize], request: impl Fn(usize) -> Request) {
+    let measured: Vec<(usize, u64)> = layers.iter().map(|&n| (n, work(&request(n)))).collect();
+    let pairs = assert_doublings(name, &measured);
     assert!(pairs > 3, "{name}: {pairs}");
 }
 
@@ -631,10 +638,12 @@ fn the_work_of_f_series_on_nested_poles_grows_at_most_like_a_fourth_power() {
     }
 }
 
-// A coefficient reads the poles of all the others.
+// A coefficient reads the poles of all the others. Its work also grows at most
+// 16-fold whenever the layers double.
 #[test]
 fn the_work_of_a_coefficient_is_at_most_that_of_its_series() {
     for (name, shape) in poles() {
+        let mut measured = Vec::new();
         for layers in LAYERS {
             if layers > 4 && matches!(name, "log" | "asin") {
                 continue; // the condition of the series is too long
@@ -652,6 +661,9 @@ fn the_work_of_a_coefficient_is_at_most_that_of_its_series() {
             assert!(outcome.result().is_ok(), "{name}, {layers}: {outcome:?}");
             let bound = work(&request);
             assert!(c.work_used() <= bound, "{name}, {layers}: {bound}");
+            measured.push((layers, c.work_used()));
         }
+        let pairs = assert_doublings(name, &measured);
+        assert_eq!(pairs, measured.len() - 1, "{name}");
     }
 }
