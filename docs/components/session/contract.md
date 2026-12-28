@@ -484,9 +484,10 @@ of the session.
     the whole operand, as in `f-subs`, one in the first operand of a
     `substitute` or a `derivative` does not, nor does one elsewhere where the
     condition of its `piecewise` still holds a `defined` or such a call with
-    another `piecewise` in it. An operand in which no name with a stored value
-    stands in the first operand of such a call is not read by this rule,
-    whatever its conditions hold. After `n` is bound to `0`, `fexpr` of
+    another `piecewise` in it, or in a `piecewise` inside a branch of such a
+    one. An operand in which no name with a stored value stands in the first
+    operand of such a call is not read by this rule, whatever its conditions
+    hold. After `n` is bound to `0`, `fexpr` of
     `derivative(n, x, 1) + piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, 0)`
     has an answer, while its second summand alone fails with
     `FaultKind::DivisionByZero`, and so does

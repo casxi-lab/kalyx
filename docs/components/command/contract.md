@@ -1299,8 +1299,9 @@ No operation of release 0.2 showed an answer that becomes the state `Undecided`.
 - An answer of `f-subs` in which a second substitution is made: it can hold a
   condition that release 0.2 decided, or a term without a value, and the second
   request can run out of `max_nodes` or fail with `OutsideDomain`. Larger limits
-  help against the first only. All bindings in one request are cheaper and
-  mostly have the answer (the second change).
+  help against the first only. All bindings in one request are cheaper; they
+  mostly give the answer where the limit was the reason, but not where a
+  condition that stays holds a pole (the second change).
 
 | Class | Request | Release 0.2 | Release 0.3 |
 | --- | --- | --- | --- |
@@ -1552,9 +1553,10 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   place of `1/u == 0` the first of these requests was `OutsideDomain` and has an
   answer now, which has no value for $y \gt 0$, as the request. As in release
   0.2, the request still fails where the condition of the value names an operand
-  without a value in that branch, as it does with `log(x/t)` for the second
-  `1/t`. At every other place outside `defined`, and in `subs` in these operands
-  too, the second change does nothing to such a branch: `f-subs` of
+  without a value in that branch, or one of whose branches has none, as it does
+  with `log(x/t)` or `log(piecewise(y > 0, 1/t, 5))` for the second `1/t`. At
+  every other place outside `defined`, and in `subs` in these operands too, the
+  second change does nothing to such a branch: `f-subs` of
   `piecewise(y > 0, x, 1/t)` and `subs` of
   `derivative(piecewise(y > 0, x, 1/t), x, 1)` with `binding=t = 0` fail as in
   release 0.2.

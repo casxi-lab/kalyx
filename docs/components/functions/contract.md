@@ -1049,8 +1049,9 @@ preserving `context.retained()` on every error or cancellation:
     request, as in release 0.2: with `log(x/t)` for the second `1/t`, or with
     `piecewise(1/t > 0, x, 2)`, the substitution fails with
     `Fault(OutsideDomain)`, since this condition holds `x*t^(-1) != 0` or
-    `t^(-1) > 0`. `substitute_term` makes no exception for the first operand of
-    a `substitute` or a `derivative`, nor this one.
+    `t^(-1) > 0`. So it does with `log(piecewise(y > 0, 1/t, 5))`, where the
+    operand has no value in one branch. `substitute_term` makes no exception for
+    the first operand of a `substitute` or a `derivative`, nor this one.
 - **Parts of a `defined` that have no value.** Inside `defined`, a negative
   power of 0 and a call outside its domain fail neither `substitute_term` nor
   `FunctionValue::substitute`. They make the innermost `defined` around them
