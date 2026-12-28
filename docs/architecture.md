@@ -812,11 +812,11 @@ $C$ and a scope $S$, an explicit value that holds assumptions about names.
   \bigl( t[x := t_u],\ C[x := t_u] \land C_u \land P(t_u) \land F_M(t_u),\ S' \land S_u \bigr)
   ```
 
-  Here $P(t_u)$ says that the base of every negative power that $t_u$ still
-  holds is not 0: $C_u$ is `true` for $1/t$, and $P(t_u)$ is $t \ne 0$. So the
-  result has no value where $u$ has none, wherever $x$ stands in $t$ and also
-  when it is gone from the result: $0 \cdot x$ with $x = 1/t$ is 0 with the
-  condition $t \ne 0$, as it is with $x = \log t$.
+  Here $P(t_u)$ says, by the rule of `f-ask`, that the base of every negative
+  power that $t_u$ still holds is not 0: $C_u$ is `true` for $1/t$, and $P(t_u)$
+  is $t \ne 0$. So the result has no value where $u$ has none, wherever $x$
+  stands in $t$ and also when it is gone from the result: $0 \cdot x$ with
+  $x = 1/t$ is 0 with the condition $t \ne 0$, as it is with $x = \log t$.
 
   A part that the substitution finds to have no value makes the request fail,
   but inside `defined` it makes `defined` false. In the first operand of a

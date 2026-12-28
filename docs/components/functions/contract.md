@@ -1037,7 +1037,8 @@ preserving `context.retained()` on every error or cancellation:
     `piecewise(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))), piecewise(y > 0, acos(exp(1))^(-1), 5), 7)`,
     which is 7 at every `u`, although `piecewise(y > 0, 1/t, 5)` alone fails.
     The values that a `substitute` binds count as well, although a condition in
-    them is not kept:
+    them is not kept where the `substitute` itself stands outside `defined` and
+    outside such a first operand:
     `piecewise(substitute(w + 1, w = piecewise(y > 0, 1, 2)) == 2, 1/t, 6)` has
     an answer, which is 6 where $y \le 0$ and has no value for $y \gt 0$. A
     bound value of the request can bring the inner `piecewise` in: with `t = 0`
@@ -1103,7 +1104,11 @@ preserving `context.retained()` on every error or cancellation:
     select another branch, and a part without a value there makes a `defined`
     false that is true in the input: `f-subs` of
     `piecewise(defined(piecewise(defined(0*log(u)), 1/t, 5)), 3, 4)` with
-    `t = 0` is 4 for every `u`, where the input is 3 at $u = 0$.
+    `t = 0` is 4 for every `u`, where the input is 3 at $u = 0$. Or it makes a
+    comparison without a truth value count that another part of an `and` or an
+    `or` decides in the input: that of
+    `piecewise(defined(piecewise(and(1/u == 0, defined(0*log(u))), 1, 2)), 3, 4)`
+    with `z = 1` is 4 at $u = 0$, where the input is 3.
   - *A bound value without a value, in `substitute_term`.* Its result has no
     condition and does not say where a bound value has no value: `subs` of `0*x`
     is `0` both with `x = 1/t` and with `x = log(t)`, also at $t = 0$. `f-subs`
