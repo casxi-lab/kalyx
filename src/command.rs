@@ -53,7 +53,8 @@
 //!   [`Answer::Query`];
 //! - `f-ask` builds a [`FunctionValue`] from the input and optional
 //!   `scope` without rewriting and queries its canonical term against the
-//!   required `property`, returning [`Answer::Query`] with its domain condition;
+//!   required `property`, returning [`Answer::Query`] with its domain condition,
+//!   which also says where a negative power that the term writes has no value;
 //! - `poly-ring` constructs a multivariate polynomial ring over $\mathbb{Q}$
 //!   from required `variables` and `monomial_order`, returning
 //!   [`Answer::MultivariateRing`];
@@ -190,7 +191,8 @@
 //!   `scope` operands merged without those, as [`Answer::AssumptionScope`];
 //! - `series-coeff` returns the coefficient of the required `power` in the
 //!   series whose name in the session is the input, as
-//!   [`Answer::FunctionValue`].
+//!   [`Answer::FunctionValue`] with the poles of the other coefficients in its
+//!   condition.
 //!
 //! The last seven need a session and run only through
 //! [`Session::execute`](crate::session::Session::execute), which also reads
@@ -656,6 +658,9 @@ impl StorageCost for GcdexAnswer {
 /// condition [`Term`] (`None` for `ask`, `Some(condition)` for `f-ask`), and
 /// the explicit [`Assumptions`] scope under which the query was answered.
 ///
+/// The answer is about the points where the input has a value. That of `f-ask`
+/// says in its condition which these are; that of `ask` does not say it.
+///
 /// All fields are private so the invariant `evidence.truth() == truth` holds
 /// for every constructed value. Like [`Term`](crate::term::Term) and
 /// [`DivremAnswer`], this type does not implement `PartialEq` or `Eq` so an
@@ -756,8 +761,11 @@ impl QueryAnswer {
         self.evidence
     }
 
-    /// The preserved domain condition of the queried expression (`None` for
-    /// `ask`, `Some(condition)` for `f-ask`).
+    /// The domain condition of the queried expression (`None` for `ask`,
+    /// `Some(condition)` for `f-ask`): that of its function value, joined with
+    /// `b != 0` for the base `b` of every negative power that the term still
+    /// writes, by branch in a `piecewise`, unless the former covers the power
+    /// already, as below an `and` or in a `substitute`.
     #[must_use]
     pub const fn condition(&self) -> Option<&Term> {
         match &self.condition {

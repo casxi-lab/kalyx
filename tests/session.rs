@@ -31,10 +31,13 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use kalyx::algebra::RationalFunction;
+use kalyx::assumptions::Assumptions;
 use kalyx::command::{Answer, Operand, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
+use kalyx::functions::FunctionValue;
 use kalyx::session::Session;
-use kalyx::syntax::{parse_condition, parse_number_field, parse_real_set, parse_scope};
+use kalyx::syntax::{parse, parse_condition, parse_number_field, parse_real_set, parse_scope};
+use kalyx::term::Term;
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled,
 };
@@ -3093,9 +3096,27 @@ fn a_defined_around_random_names_loses_no_condition() {
     assert!(same > 1_900 && refused > 10, "{same}, {refused}");
 }
 
+/// `condition` joined with `-1 + x != 0`, simplified as every condition of a
+/// substitution is: here in the one of a name that does not occur.
+fn joined_with_the_pole(condition: &str, c: &mut Context) -> String {
+    let mut parts = vec![parse_condition("x - 1 != 0", c).unwrap()];
+    if condition != "true" {
+        parts.push(parse_condition(condition, c).unwrap());
+    }
+    let joined = Term::and(&parts, c).unwrap();
+    let one = parse("1", c).unwrap();
+    let value = FunctionValue::new(one.clone(), joined, Assumptions::new(), c).unwrap();
+    let unused = FunctionValue::from_term(&one, Assumptions::new(), c).unwrap();
+    let value = value.substitute(&[(String::from("unused"), unused)], c);
+    value.unwrap().condition().display(c).unwrap()
+}
+
 // With a name in the first operand of a `derivative` or a `substitute` an operand is
 // built from its text. Then the values replace the names that are left, as `subs` and
-// `f-subs` do outside a session.
+// `f-subs` do outside a session, but for one thing: the condition of `f-subs` also
+// says where a negative power of a value that is bound has no value, and a session
+// takes the values of its names as they are. So that condition is the one of the
+// session joined with `-1 + x != 0` for `y`.
 #[test]
 fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
     let mut session = with_names();
@@ -3132,6 +3153,7 @@ fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
                     Vec::new()
                 };
                 let mut request = Request::new(outside, "x", &input);
+                let mut has_pole = false;
                 for (name, value) in [("y", "y = 1/(x - 1)"), ("l", "l = log(x)")] {
                     let is_left = |column: &String| {
                         let mut words = column.split(|c: char| !c.is_ascii_alphanumeric());
@@ -3140,12 +3162,17 @@ fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
                     if left.iter().any(is_left) {
                         request = request.with_operand("binding", value);
                         expected = kalyx::execute(&request, &mut context(wide()));
+                        has_pole |= outside == "f-subs" && name == "y";
                     }
                 }
-                let [found, expected] = [&found, &expected].map(|outcome| match outcome.result() {
-                    Ok(_) => Ok(columns(outcome)),
-                    Err(error) => Err((error.kind(), error.span())),
-                });
+                let [mut found, expected] =
+                    [&found, &expected].map(|outcome| match outcome.result() {
+                        Ok(_) => Ok(columns(outcome)),
+                        Err(error) => Err((error.kind(), error.span())),
+                    });
+                if let (true, Ok(columns)) = (has_pole, &mut found) {
+                    columns[2] = joined_with_the_pole(&columns[2], &mut context(wide()));
+                }
                 assert_eq!(found, expected, "{operation} {index}: {input}");
                 values += usize::from(found.is_ok());
                 errors += usize::from(found.is_err());

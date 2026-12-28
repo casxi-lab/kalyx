@@ -11,7 +11,21 @@
 //! capture-free formal `derivative` wrapping, removes newly exposed
 //! negative-exponent witnesses, and simplifies only conditions via
 //! `refine::simplify_condition_only` (never invoking `FunctionValue::refine`).
+//!
+//! A part inside `defined` that has no value makes the `defined` false instead
+//! of failing, and in the first operand of a `substitute` or a `derivative` one
+//! branch of an undecided `piecewise` may be without a value: [`Place`] tells
+//! these places apart. Elsewhere one may be only where the condition holds a
+//! `piecewise` in such a place ([`holds_kept_condition`]). Where no condition
+//! of the result says at which points a condition in the term has a truth
+//! value, inside `defined` and in the first operand of a `substitute` or a
+//! `derivative`, `refine::simplify_condition_exactly` takes the place of
+//! `simplify_condition_only`. The facts about the symbols that such a call
+//! binds, or differentiates by, are not used in this operand. The condition of
+//! what `FunctionValue::substitute` returns covers the poles of every
+//! replacement, whether or not the result still holds it.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
@@ -31,14 +45,17 @@ const SUBS_CHARGE: u64 = 1;
 
 /// Mode of the shared iterative substitution engine.
 #[derive(Clone, Copy)]
-enum SubstMode<'a> {
+enum SubstMode {
     /// Pure `Term` substitution: preserves strict `DivisionByZero` on zero
-    /// negative powers and does not accumulate call domain conditions.
+    /// negative powers outside `defined`, simplifies no condition and does not
+    /// accumulate call domain conditions.
     TermOnly,
     /// `FunctionValue` substitution: checks registered call domains, maps
-    /// negative-power poles to `OutsideDomain`, evaluates `piecewise`
-    /// conditions under `target_scope`, and tracks condition definedness.
-    Function { target_scope: &'a Assumptions },
+    /// negative-power poles outside `defined` to `OutsideDomain`, evaluates
+    /// `piecewise` conditions under the scope of the active [`Frame`], and
+    /// tracks condition definedness. `exact` is whether the condition of the
+    /// value may leave out where a condition in it has no truth value.
+    Function { exact: bool },
 }
 
 /// One validated replacement entry in an active binding map.
@@ -51,7 +68,59 @@ struct SubstEntry {
 /// Active substitution bindings keyed by symbol name.
 type BindingMap = BTreeMap<String, SubstEntry>;
 
+/// What holds inside one operand: the active bindings, and the facts that decide
+/// its conditions. The facts about a symbol that a formal call around the operand
+/// binds, or differentiates by, are not among them.
+struct Frame<'s> {
+    bindings: BindingMap,
+    scope: Cow<'s, Assumptions>,
+}
+
+/// Where a part of the input stands. It says what its missing value means and
+/// whether the condition of the result says where the part has a value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The condition of the result holds the domain of the part.
+    Outside,
+    /// In the first operand of a `substitute` or of a `derivative`. The condition of
+    /// the result is `defined` of the call.
+    Operand,
+    /// In a branch of an undecided `piecewise` in such an operand. A part without a
+    /// value does not fail: the point can select the other branch.
+    Branch,
+    /// In a branch of an undecided `piecewise` outside such an operand. A part
+    /// without a value does not fail, and the condition of the result does not hold
+    /// where the branch is selected.
+    OutsideBranch,
+    /// Inside `defined`. A part without a value makes the `defined` false.
+    Defined,
+}
+
+impl Place {
+    /// The place of the first operand of a formal call that stands here.
+    fn operand(self) -> Self {
+        match self {
+            Place::Outside => Place::Operand,
+            Place::OutsideBranch => Place::Branch,
+            place => place,
+        }
+    }
+
+    /// Whether a part without a value is written as [`no_value`] instead of failing.
+    fn allows_no_value(self) -> bool {
+        matches!(self, Place::Branch | Place::OutsideBranch | Place::Defined)
+    }
+
+    /// Whether the condition of the result holds the domain of the part.
+    fn is_outside(self) -> bool {
+        matches!(self, Place::Outside | Place::OutsideBranch)
+    }
+}
+
 /// Bottom-up substitution output for a single node.
+///
+/// A `condition` that is the literal `false` says that the part has no value at any
+/// point. Inside `defined`, `condition` is always a truth literal.
 struct SubstResult {
     term: Term,
     condition: Term,
@@ -61,13 +130,12 @@ struct SubstResult {
 enum SubstStep<'a> {
     Visit {
         node: &'a Term,
-        opaque: bool,
-        in_defined: bool,
+        place: Place,
     },
-    PopBindings,
+    PopFrame,
     FinishPower {
         exponent: i64,
-        in_defined: bool,
+        place: Place,
     },
     FinishProduct {
         coeff: Rational,
@@ -82,25 +150,24 @@ enum SubstStep<'a> {
         record: FunctionRecord,
         name: &'a str,
         arity: usize,
-        in_defined: bool,
+        place: Place,
     },
     PiecewiseAfterCond {
         then_branch: &'a Term,
         else_branch: &'a Term,
-        opaque: bool,
-        in_defined: bool,
+        place: Place,
     },
     PiecewiseSelected,
     PiecewiseBoth {
-        opaque: bool,
+        place: Place,
     },
     FinishDerivative {
         variable: &'a str,
-        in_defined: bool,
+        place: Place,
     },
     FinishSubstitute {
         inner_names: Vec<&'a str>,
-        in_defined: bool,
+        place: Place,
     },
     FinishComparison(Relation),
     FinishPredicate(&'a str),
@@ -109,6 +176,7 @@ enum SubstStep<'a> {
     FinishConnective {
         is_and: bool,
         count: usize,
+        place: Place,
     },
 }
 
@@ -126,6 +194,13 @@ enum SubstStep<'a> {
 /// defer bindings targeting or capturing the differentiation variable by
 /// wrapping in a formal `substitute` node. On error or cancellation, `term`
 /// and `context.retained()` remain unchanged.
+///
+/// No condition of a `piecewise` is simplified: `0 == 0` stays undecided, and
+/// both branches are built then. Inside `defined`, a negative power of 0 or a
+/// call outside its domain makes the `defined` false instead of failing. The
+/// result has no condition, so it does not say where a binding value has no
+/// value: `0*x` with `1/t` for `x` is 0. [`FunctionValue::substitute`] returns
+/// these points.
 ///
 /// ```
 /// use kalyx::context::CancelFlag;
@@ -148,8 +223,9 @@ enum SubstStep<'a> {
 /// - `Fault(Syntax)` when `term` or any binding value is a condition;
 /// - `Fault(InvalidBinding)` when any binding name is empty, not a valid
 ///   identifier, a reserved name (`pi`, `i`, `undefined`), or repeated;
-/// - `Fault(DivisionByZero)`, `Fault(NonIntegerExponent)`, and
-///   `Fault(OutsideDomain)` from strict term reconstruction;
+/// - `Fault(DivisionByZero)` and `Fault(OutsideDomain)` from strict term
+///   reconstruction outside `defined`, and `Fault(NonIntegerExponent)` from it
+///   anywhere;
 /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and `Fault(Internal)`.
 pub fn substitute_term(
     term: &Term,
@@ -213,7 +289,8 @@ fn substitute_operand_inner(
         context.check_storage(term.storage(), LimitScope::Value)?;
         return Ok(term.clone());
     }
-    let out = substitute_tree(term, map, SubstMode::TermOnly, false, context)?;
+    let scope = Assumptions::new();
+    let out = substitute_tree(term, map, SubstMode::TermOnly, &scope, context)?;
     context.check_storage(out.term.storage(), LimitScope::Value)?;
     Ok(out.term)
 }
@@ -222,14 +299,16 @@ fn substitute_operand_inner(
 /// six-class assumption facts on replaced symbols into canonical conditions,
 /// dropping replaced symbols from the scope, merging replacement scopes,
 /// removing exposed negative-exponent witnesses, and simplifying conditions
-/// without invoking `FunctionValue::refine`.
+/// without invoking `FunctionValue::refine`. `poles` joins the condition with
+/// `b != 0` for the base `b` of every negative power that a replacement writes.
 pub(super) fn substitute_function(
     value: &FunctionValue,
     bindings: &[(String, FunctionValue)],
+    poles: bool,
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let mark = context.mark();
-    let result = substitute_function_inner(value, bindings, context);
+    let result = substitute_function_inner(value, bindings, poles, context);
     context.restore(mark);
     result
 }
@@ -237,6 +316,7 @@ pub(super) fn substitute_function(
 fn substitute_function_inner(
     value: &FunctionValue,
     bindings: &[(String, FunctionValue)],
+    poles: bool,
     context: &mut Context,
 ) -> Result<FunctionValue> {
     context.charge(SUBS_CHARGE)?;
@@ -291,7 +371,7 @@ fn substitute_function_inner(
     }
 
     let mode = SubstMode::Function {
-        target_scope: &target_scope,
+        exact: !value.separated,
     };
 
     // Substitute into the value term and into the accumulated domain condition.
@@ -301,7 +381,7 @@ fn substitute_function_inner(
             condition: Term::truth(true, context)?,
         }
     } else {
-        substitute_tree(value.term(), map.clone(), mode, false, context)?
+        substitute_tree(value.term(), map.clone(), mode, &target_scope, context)?
     };
     let sub_cond_res = if map.is_empty() {
         SubstResult {
@@ -309,7 +389,7 @@ fn substitute_function_inner(
             condition: Term::truth(true, context)?,
         }
     } else {
-        substitute_tree(value.condition(), map, mode, false, context)?
+        substitute_tree(value.condition(), map, mode, &target_scope, context)?
     };
 
     // Remove any newly exposed cancelled negative-exponent witnesses.
@@ -324,11 +404,22 @@ fn substitute_function_inner(
     }
 
     let combined_cond = domain::conjoin(&all_conds, context)?;
-    let simplified_cond = refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
+    let mut simplified_cond =
+        refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
+    if poles {
+        // The result need not hold a replacement, nor show its poles.
+        let bound = ordered_fvs.values().map(|fv| fv.term());
+        simplified_cond =
+            refine::with_simplified_poles(simplified_cond, bound, &target_scope, context)?;
+    }
 
     // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
     // `LimitScope::Value` storage.
-    FunctionValue::separated(clean_term, simplified_cond, target_scope, context)
+    let mut result = FunctionValue::separated(clean_term, simplified_cond, target_scope, context)?;
+    // Without a binding, the term was not walked: a given condition may still not
+    // say where a condition in the term has no truth value.
+    result.separated = value.separated || !ordered_fvs.is_empty();
+    Ok(result)
 }
 
 /// Validates a binding name against symbol rules and duplicate keys, mapping
@@ -361,31 +452,24 @@ fn validate_binding_name<V>(
 /// condition tree `root`.
 fn substitute_tree<'a>(
     root: &'a Term,
-    initial_bindings: BTreeMap<String, SubstEntry>,
-    mode: SubstMode<'_>,
-    initial_opaque: bool,
+    bindings: BindingMap,
+    mode: SubstMode,
+    scope: &Assumptions,
     context: &mut Context,
 ) -> Result<SubstResult> {
-    let mut binding_stack: Vec<BTreeMap<String, SubstEntry>> = vec![initial_bindings];
+    let scope = Cow::Borrowed(scope);
+    let mut frames = vec![Frame { bindings, scope }];
     let mut work: Vec<SubstStep<'a>> = vec![SubstStep::Visit {
         node: root,
-        opaque: initial_opaque,
-        in_defined: false,
+        place: Place::Outside,
     }];
     let mut results: Vec<SubstResult> = Vec::new();
 
     while let Some(step) = work.pop() {
-        run_step(
-            step,
-            mode,
-            &mut binding_stack,
-            &mut work,
-            &mut results,
-            context,
-        )?;
+        run_step(step, mode, &mut frames, &mut work, &mut results, context)?;
     }
 
-    if results.len() != 1 || binding_stack.len() != 1 {
+    if results.len() != 1 || frames.len() != 1 {
         return Err(domain::internal(
             "substitution stack ended with unbalanced frames",
         ));
@@ -398,41 +482,27 @@ fn substitute_tree<'a>(
 /// Executes one step on the explicit substitution stack.
 fn run_step<'a>(
     step: SubstStep<'a>,
-    mode: SubstMode<'_>,
-    binding_stack: &mut Vec<BTreeMap<String, SubstEntry>>,
+    mode: SubstMode,
+    frames: &mut Vec<Frame<'_>>,
     work: &mut Vec<SubstStep<'a>>,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
     match step {
-        SubstStep::Visit {
-            node,
-            opaque,
-            in_defined,
-        } => {
+        SubstStep::Visit { node, place } => {
             context.charge(SUBS_CHARGE)?;
-            visit_node(
-                node,
-                opaque,
-                in_defined,
-                mode,
-                binding_stack,
-                work,
-                results,
-                context,
-            )
+            visit_node(node, place, mode, frames, work, results, context)
         }
-        SubstStep::PopBindings => {
-            if binding_stack.len() <= 1 {
+        SubstStep::PopFrame => {
+            if frames.len() <= 1 {
                 return Err(domain::internal("binding stack underflow in substitution"));
             }
-            binding_stack.pop();
+            frames.pop();
             Ok(())
         }
-        SubstStep::FinishPower {
-            exponent,
-            in_defined,
-        } => finish_power(exponent, in_defined, mode, results, context),
+        SubstStep::FinishPower { exponent, place } => {
+            finish_power(exponent, place, mode, results, context)
+        }
         SubstStep::FinishProduct { coeff, count } => {
             finish_product(&coeff, count, results, context)
         }
@@ -444,19 +514,18 @@ fn run_step<'a>(
             record,
             name,
             arity,
-            in_defined,
-        } => finish_registered_call(id, &record, name, arity, in_defined, mode, results, context),
+            place,
+        } => finish_registered_call(id, &record, name, arity, place, mode, results, context),
         SubstStep::PiecewiseAfterCond {
             then_branch,
             else_branch,
-            opaque,
-            in_defined,
+            place,
         } => piecewise_after_cond(
             then_branch,
             else_branch,
-            opaque,
-            in_defined,
+            place,
             mode,
+            frames,
             work,
             results,
             context,
@@ -471,17 +540,13 @@ fn run_step<'a>(
             });
             Ok(())
         }
-        SubstStep::PiecewiseBoth { opaque } => {
-            finish_piecewise_both(opaque, mode, results, context)
+        SubstStep::PiecewiseBoth { place } => finish_piecewise_both(place, mode, results, context),
+        SubstStep::FinishDerivative { variable, place } => {
+            finish_derivative(variable, place, mode, results, context)
         }
-        SubstStep::FinishDerivative {
-            variable,
-            in_defined,
-        } => finish_derivative(variable, in_defined, mode, results, context),
-        SubstStep::FinishSubstitute {
-            inner_names,
-            in_defined,
-        } => finish_substitute(inner_names, in_defined, mode, results, context),
+        SubstStep::FinishSubstitute { inner_names, place } => {
+            finish_substitute(inner_names, place, mode, results, context)
+        }
         SubstStep::FinishComparison(relation) => {
             let right = pop_one(results)?;
             let left = pop_one(results)?;
@@ -522,9 +587,11 @@ fn run_step<'a>(
             });
             Ok(())
         }
-        SubstStep::FinishConnective { is_and, count } => {
-            finish_connective(is_and, count, results, context)
-        }
+        SubstStep::FinishConnective {
+            is_and,
+            count,
+            place,
+        } => finish_connective(is_and, count, place, results, context),
     }
 }
 
@@ -535,10 +602,9 @@ fn run_step<'a>(
 )]
 fn visit_node<'a>(
     node: &'a Term,
-    opaque: bool,
-    in_defined: bool,
-    mode: SubstMode<'_>,
-    binding_stack: &mut Vec<BTreeMap<String, SubstEntry>>,
+    place: Place,
+    mode: SubstMode,
+    frames: &mut Vec<Frame<'_>>,
     work: &mut Vec<SubstStep<'a>>,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
@@ -556,11 +622,16 @@ fn visit_node<'a>(
             let Some(name) = node.as_symbol() else {
                 return Err(domain::internal("symbol term without name"));
             };
-            let active = active_bindings(binding_stack)?;
+            let active = &active_frame(frames)?.bindings;
             if let Some(entry) = active.get(name) {
+                let condition = if place == Place::Defined {
+                    Term::truth(true, context)?
+                } else {
+                    entry.condition.clone()
+                };
                 results.push(SubstResult {
                     term: entry.term.clone(),
-                    condition: entry.condition.clone(),
+                    condition,
                 });
             } else {
                 let condition = Term::truth(true, context)?;
@@ -575,15 +646,8 @@ fn visit_node<'a>(
             let Some((base, exponent)) = node.as_power() else {
                 return Err(domain::internal("power term without base and exponent"));
             };
-            work.push(SubstStep::FinishPower {
-                exponent,
-                in_defined,
-            });
-            work.push(SubstStep::Visit {
-                node: base,
-                opaque,
-                in_defined,
-            });
+            work.push(SubstStep::FinishPower { exponent, place });
+            work.push(SubstStep::Visit { node: base, place });
             Ok(())
         }
         TermKind::Product => {
@@ -597,8 +661,7 @@ fn visit_node<'a>(
             for factor in factors.iter().rev() {
                 work.push(SubstStep::Visit {
                     node: factor,
-                    opaque,
-                    in_defined,
+                    place,
                 });
             }
             Ok(())
@@ -617,25 +680,12 @@ fn visit_node<'a>(
                 coeffs: coeffs.to_vec(),
             });
             for core in cores.iter().rev() {
-                work.push(SubstStep::Visit {
-                    node: core,
-                    opaque,
-                    in_defined,
-                });
+                work.push(SubstStep::Visit { node: core, place });
             }
             Ok(())
         }
-        TermKind::Call => visit_call(
-            node,
-            opaque,
-            in_defined,
-            mode,
-            binding_stack,
-            work,
-            results,
-            context,
-        ),
-        TermKind::Condition => visit_condition(node, opaque, in_defined, work, results, context),
+        TermKind::Call => visit_call(node, place, mode, frames, work, results, context),
+        TermKind::Condition => visit_condition(node, place, work, results, context),
     }
 }
 
@@ -646,10 +696,9 @@ fn visit_node<'a>(
 )]
 fn visit_call<'a>(
     node: &'a Term,
-    opaque: bool,
-    in_defined: bool,
-    mode: SubstMode<'_>,
-    binding_stack: &mut Vec<BTreeMap<String, SubstEntry>>,
+    place: Place,
+    mode: SubstMode,
+    frames: &mut Vec<Frame<'_>>,
     work: &mut Vec<SubstStep<'a>>,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
@@ -667,14 +716,10 @@ fn visit_call<'a>(
                 record,
                 name,
                 arity: args.len(),
-                in_defined,
+                place,
             });
             for arg in args.iter().rev() {
-                work.push(SubstStep::Visit {
-                    node: arg,
-                    opaque,
-                    in_defined,
-                });
+                work.push(SubstStep::Visit { node: arg, place });
             }
             Ok(())
         }
@@ -684,41 +729,31 @@ fn visit_call<'a>(
                 work.push(SubstStep::PiecewiseAfterCond {
                     then_branch: &children[1],
                     else_branch: &children[2],
-                    opaque,
-                    in_defined,
+                    place,
                 });
                 work.push(SubstStep::Visit {
                     node: &children[0],
-                    opaque,
-                    in_defined,
+                    place,
                 });
                 return Ok(());
             }
             if let Some((expr, variable, order)) = node.as_derivative() {
-                let active = active_bindings(binding_stack)?.clone();
+                let active = active_frame(frames)?.bindings.clone();
                 let Some(inner_bindings) =
                     classify_derivative_bindings(expr, variable, &active, context)?
                 else {
-                    return wrap_formal_node(node, &active, in_defined, mode, results, context);
+                    return wrap_formal_node(node, &active, place, mode, results, context);
                 };
-                work.push(SubstStep::FinishDerivative {
-                    variable,
-                    in_defined,
-                });
-                // Visit `order` under the outer bindings, and `expr` under the
-                // safe inner bindings (restored by `PopBindings`).
-                work.push(SubstStep::Visit {
-                    node: order,
-                    opaque,
-                    in_defined,
-                });
-                work.push(SubstStep::PopBindings);
+                work.push(SubstStep::FinishDerivative { variable, place });
+                // Visit `order` under the outer frame, and `expr` under the
+                // safe inner bindings (restored by `PopFrame`).
+                work.push(SubstStep::Visit { node: order, place });
+                work.push(SubstStep::PopFrame);
                 work.push(SubstStep::Visit {
                     node: expr,
-                    opaque: true,
-                    in_defined,
+                    place: place.operand(),
                 });
-                binding_stack.push(inner_bindings);
+                push_frame(frames, inner_bindings, &BTreeSet::from([variable]), context)?;
                 return Ok(());
             }
             if let Some(target) = node.as_substitute_target()
@@ -735,32 +770,24 @@ fn visit_call<'a>(
                     inner_bound_set.insert(name);
                     rhs_terms.push(val);
                 }
-                let active = active_bindings(binding_stack)?.clone();
+                let active = active_frame(frames)?.bindings.clone();
                 let Some(inner_bindings) =
                     classify_substitute_bindings(target, &inner_bound_set, &active, context)?
                 else {
-                    return wrap_formal_node(node, &active, in_defined, mode, results, context);
+                    return wrap_formal_node(node, &active, place, mode, results, context);
                 };
-                work.push(SubstStep::FinishSubstitute {
-                    inner_names,
-                    in_defined,
-                });
+                work.push(SubstStep::FinishSubstitute { inner_names, place });
                 // RHS values are evaluated under the outer bindings (after
-                // `PopBindings` restores them).
+                // `PopFrame` restores them).
                 for val in rhs_terms.into_iter().rev() {
-                    work.push(SubstStep::Visit {
-                        node: val,
-                        opaque,
-                        in_defined,
-                    });
+                    work.push(SubstStep::Visit { node: val, place });
                 }
-                work.push(SubstStep::PopBindings);
+                work.push(SubstStep::PopFrame);
                 work.push(SubstStep::Visit {
                     node: target,
-                    opaque: true,
-                    in_defined,
+                    place: place.operand(),
                 });
-                binding_stack.push(inner_bindings);
+                push_frame(frames, inner_bindings, &inner_bound_set, context)?;
                 return Ok(());
             }
             Err(domain::internal("unknown formal call shape"))
@@ -849,8 +876,8 @@ fn classify_substitute_bindings(
 fn wrap_formal_node(
     node: &Term,
     active: &BindingMap,
-    in_defined: bool,
-    mode: SubstMode<'_>,
+    place: Place,
+    mode: SubstMode,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
@@ -877,7 +904,7 @@ fn wrap_formal_node(
     let condition = match mode {
         SubstMode::TermOnly => Term::truth(true, context)?,
         SubstMode::Function { .. } => {
-            if in_defined {
+            if place == Place::Defined {
                 Term::truth(!any_false, context)?
             } else {
                 cond_parts.push(Term::defined(&term, context)?);
@@ -892,8 +919,7 @@ fn wrap_formal_node(
 /// Dispatches a canonical condition node onto `work` or `results`.
 fn visit_condition<'a>(
     node: &'a Term,
-    opaque: bool,
-    in_defined: bool,
+    place: Place,
     work: &mut Vec<SubstStep<'a>>,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
@@ -919,13 +945,11 @@ fn visit_condition<'a>(
             work.push(SubstStep::FinishComparison(*relation));
             work.push(SubstStep::Visit {
                 node: &children[1],
-                opaque,
-                in_defined,
+                place,
             });
             work.push(SubstStep::Visit {
                 node: &children[0],
-                opaque,
-                in_defined,
+                place,
             });
             Ok(())
         }
@@ -938,8 +962,7 @@ fn visit_condition<'a>(
             work.push(SubstStep::FinishPredicate(prop.as_str()));
             work.push(SubstStep::Visit {
                 node: &children[0],
-                opaque,
-                in_defined,
+                place,
             });
             Ok(())
         }
@@ -950,8 +973,7 @@ fn visit_condition<'a>(
             work.push(SubstStep::FinishDefined);
             work.push(SubstStep::Visit {
                 node: &children[0],
-                opaque: true,
-                in_defined: true,
+                place: Place::Defined,
             });
             Ok(())
         }
@@ -962,8 +984,7 @@ fn visit_condition<'a>(
             work.push(SubstStep::FinishNot);
             work.push(SubstStep::Visit {
                 node: &children[0],
-                opaque,
-                in_defined,
+                place,
             });
             Ok(())
         }
@@ -971,13 +992,10 @@ fn visit_condition<'a>(
             work.push(SubstStep::FinishConnective {
                 is_and: true,
                 count: children.len(),
+                place,
             });
             for child in children.iter().rev() {
-                work.push(SubstStep::Visit {
-                    node: child,
-                    opaque,
-                    in_defined,
-                });
+                work.push(SubstStep::Visit { node: child, place });
             }
             Ok(())
         }
@@ -985,13 +1003,10 @@ fn visit_condition<'a>(
             work.push(SubstStep::FinishConnective {
                 is_and: false,
                 count: children.len(),
+                place,
             });
             for child in children.iter().rev() {
-                work.push(SubstStep::Visit {
-                    node: child,
-                    opaque,
-                    in_defined,
-                });
+                work.push(SubstStep::Visit { node: child, place });
             }
             Ok(())
         }
@@ -1000,8 +1015,8 @@ fn visit_condition<'a>(
 
 fn finish_power(
     exponent: i64,
-    in_defined: bool,
-    mode: SubstMode<'_>,
+    place: Place,
+    mode: SubstMode,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
@@ -1018,28 +1033,36 @@ fn finish_power(
             if exponent < 0
                 && matches!(error.kind(), ErrorKind::Fault(FaultKind::DivisionByZero)) =>
         {
+            if place.allows_no_value() {
+                results.push(no_value(context)?);
+                return Ok(());
+            }
             match mode {
                 SubstMode::TermOnly => Err(error),
-                SubstMode::Function { .. } => {
-                    if in_defined {
-                        let false_cond = Term::truth(false, context)?;
-                        results.push(SubstResult {
-                            term: base.term,
-                            condition: false_cond,
-                        });
-                        Ok(())
-                    } else {
-                        Err(Error::new(
-                            FaultKind::OutsideDomain,
-                            None,
-                            "substitution evaluates a negative power at zero",
-                        ))
-                    }
-                }
+                SubstMode::Function { .. } => Err(Error::new(
+                    FaultKind::OutsideDomain,
+                    None,
+                    "substitution evaluates a negative power at zero",
+                )),
             }
         }
         Err(error) => Err(error),
     }
+}
+
+/// A part that has no value at any point, written `acos(exp(1))^(-1)`: every
+/// operation keeps this power, also beside a factor 0, and `approx` finds that
+/// `exp(1)` is outside the domain of `acos`. Its condition `false` holds for every
+/// part around it, up to a `defined`, which is false then, or to a `piecewise` or
+/// a connective that can leave the part out.
+fn no_value(context: &mut Context) -> Result<SubstResult> {
+    let one = Term::number(Rational::from(1_i64), context)?;
+    let argument = Term::call("exp", &[one], context)?;
+    let undefined = Term::call("acos", &[argument], context)?;
+    Ok(SubstResult {
+        term: undefined.power(-1, context)?,
+        condition: Term::truth(false, context)?,
+    })
 }
 
 fn finish_product(
@@ -1104,8 +1127,8 @@ fn finish_registered_call(
     record: &FunctionRecord,
     name: &str,
     arity: usize,
-    in_defined: bool,
-    mode: SubstMode<'_>,
+    place: Place,
+    mode: SubstMode,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
@@ -1119,30 +1142,23 @@ fn finish_registered_call(
     let term = match Term::call(name, &args, context) {
         Ok(term) => term,
         Err(error)
-            if in_defined
+            if place.allows_no_value()
                 && matches!(
                     error.kind(),
                     ErrorKind::Fault(FaultKind::OutsideDomain | FaultKind::DivisionByZero)
                 ) =>
         {
-            let zero = Term::number(Rational::from(0_i64), context)?;
-            let false_cond = Term::truth(false, context)?;
-            results.push(SubstResult {
-                term: zero,
-                condition: false_cond,
-            });
+            results.push(no_value(context)?);
             return Ok(());
         }
         Err(error) => return Err(error),
     };
-    if let SubstMode::Function { .. } = mode {
+    if matches!(mode, SubstMode::Function { .. }) || place == Place::Defined {
         let call_cond = domain::call_domain(id, record, &args, context)?;
         if domain::is_truth(&call_cond) == Some(false) {
-            if in_defined {
-                results.push(SubstResult {
-                    term,
-                    condition: call_cond,
-                });
+            if place.allows_no_value() {
+                // The term can cancel, so it does not say that it has no value.
+                results.push(no_value(context)?);
                 return Ok(());
             }
             return Err(Error::new(
@@ -1151,7 +1167,9 @@ fn finish_registered_call(
                 "substituted function call is outside its domain",
             ));
         }
-        conds.push(call_cond);
+        if place != Place::Defined {
+            conds.push(call_cond);
+        }
     }
     let condition = domain::conjoin(&conds, context)?;
     results.push(SubstResult { term, condition });
@@ -1165,9 +1183,9 @@ fn finish_registered_call(
 fn piecewise_after_cond<'a>(
     then_branch: &'a Term,
     else_branch: &'a Term,
-    opaque: bool,
-    in_defined: bool,
-    mode: SubstMode<'_>,
+    place: Place,
+    mode: SubstMode,
+    frames: &[Frame<'_>],
     work: &mut Vec<SubstStep<'a>>,
     results: &mut [SubstResult],
     context: &mut Context,
@@ -1177,64 +1195,115 @@ fn piecewise_after_cond<'a>(
             "missing piecewise condition on substitution stack",
         ));
     };
-    if let SubstMode::Function { target_scope } = mode {
-        cond_res.term = refine::simplify_condition_only(&cond_res.term, target_scope, context)?;
+    if let SubstMode::Function { exact } = mode {
+        let [outer, ..] = frames else {
+            return Err(domain::internal("empty binding stack in substitution"));
+        };
+        if exact || !place.is_outside() {
+            // No condition of the result says where this one has no truth value.
+            let scope = &active_frame(frames)?.scope;
+            cond_res.term = refine::simplify_condition_exactly(&cond_res.term, scope, context)?;
+        } else {
+            cond_res.term = refine::simplify_condition_only(&cond_res.term, &outer.scope, context)?;
+        }
     }
     match domain::is_truth(&cond_res.term) {
         Some(true) => {
             work.push(SubstStep::PiecewiseSelected);
             work.push(SubstStep::Visit {
                 node: then_branch,
-                opaque,
-                in_defined,
+                place,
             });
         }
         Some(false) => {
             work.push(SubstStep::PiecewiseSelected);
             work.push(SubstStep::Visit {
                 node: else_branch,
-                opaque,
-                in_defined,
+                place,
             });
         }
         None => {
-            work.push(SubstStep::PiecewiseBoth { opaque });
+            let branch = match (mode, place) {
+                (SubstMode::Function { .. }, Place::Operand) => Place::Branch,
+                (SubstMode::Function { .. }, Place::Outside)
+                    if holds_kept_condition(&cond_res.term, context)? =>
+                {
+                    Place::OutsideBranch
+                }
+                _ => place,
+            };
+            work.push(SubstStep::PiecewiseBoth { place });
             work.push(SubstStep::Visit {
                 node: else_branch,
-                opaque,
-                in_defined,
+                place: branch,
             });
             work.push(SubstStep::Visit {
                 node: then_branch,
-                opaque,
-                in_defined,
+                place: branch,
             });
         }
     }
     Ok(())
 }
 
+/// Whether `cond` holds a `piecewise` inside a `defined`, a `substitute` or a
+/// `derivative`. A condition that has no truth value at some point is kept there, so
+/// `cond` can be undecided for this reason alone.
+fn holds_kept_condition(cond: &Term, context: &mut Context) -> Result<bool> {
+    let mut nodes = vec![(cond, false)];
+    while let Some((node, inside)) = nodes.pop() {
+        context.charge(SUBS_CHARGE)?;
+        if inside && node.as_call() == Some("piecewise") {
+            return Ok(true);
+        }
+        let inside = inside
+            || matches!(node.as_call(), Some("substitute" | "derivative"))
+            || matches!(node.as_condition(), Some((CondShape::Defined, _)));
+        nodes.extend(node.children().iter().map(|child| (child, inside)));
+    }
+    Ok(false)
+}
+
 fn finish_piecewise_both(
-    opaque: bool,
-    mode: SubstMode<'_>,
+    place: Place,
+    mode: SubstMode,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
-    let else_res = pop_one(results)?;
-    let then_res = pop_one(results)?;
+    let mut else_res = pop_one(results)?;
+    let mut then_res = pop_one(results)?;
     let cond_res = pop_one(results)?;
-    let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
-        SubstMode::Function { .. } => domain::combine_piecewise_condition(
+    let [cond, then, other] = [&cond_res, &then_res, &else_res].map(can_have_value);
+    if place.allows_no_value() && !(cond && (then || other)) {
+        results.push(no_value(context)?);
+        return Ok(());
+    }
+    if !then && !other {
+        return Err(Error::new(
+            FaultKind::OutsideDomain,
+            None,
+            "no branch of a `piecewise` has a value after the substitution",
+        ));
+    }
+    // The term of such a branch can cancel, so it is not kept.
+    for branch in [&mut then_res, &mut else_res] {
+        if !can_have_value(branch) {
+            *branch = no_value(context)?;
+        }
+    }
+    let condition = if place == Place::Defined || matches!(mode, SubstMode::TermOnly) {
+        Term::truth(true, context)?
+    } else {
+        domain::combine_piecewise_condition(
             &cond_res.condition,
             &cond_res.term,
             &then_res.condition,
             &else_res.condition,
             context,
-        )?,
+        )?
     };
     let term = if matches!(mode, SubstMode::Function { .. })
-        && !opaque
+        && place.is_outside()
         && then_res.term.equals(&else_res.term, context)?
     {
         then_res.term
@@ -1245,35 +1314,37 @@ fn finish_piecewise_both(
     Ok(())
 }
 
+/// Whether the part can have a value: its condition is not `false`.
+fn can_have_value(part: &SubstResult) -> bool {
+    domain::is_truth(&part.condition) != Some(false)
+}
+
 fn finish_derivative(
     variable: &str,
-    in_defined: bool,
-    mode: SubstMode<'_>,
+    place: Place,
+    mode: SubstMode,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
     let order_res = pop_one(results)?;
     let expr_res = pop_one(results)?;
+    if place.allows_no_value() && !(can_have_value(&order_res) && can_have_value(&expr_res)) {
+        results.push(no_value(context)?);
+        return Ok(());
+    }
     let term = Term::derivative(&expr_res.term, variable, &order_res.term, context)?;
-    let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
-        SubstMode::Function { .. } => {
-            if in_defined {
-                let any_false = domain::is_truth(&order_res.condition) == Some(false)
-                    || domain::is_truth(&expr_res.condition) == Some(false);
-                Term::truth(!any_false, context)?
-            } else {
-                let is_zero_order = order_res.term.as_number().is_some_and(Rational::is_zero);
-                let mut parts = Vec::with_capacity(2);
-                if is_zero_order {
-                    parts.push(expr_res.condition);
-                } else {
-                    parts.push(Term::defined(&term, context)?);
-                }
-                parts.push(order_res.condition);
-                domain::conjoin(&parts, context)?
-            }
+    let condition = if place == Place::Defined || matches!(mode, SubstMode::TermOnly) {
+        Term::truth(true, context)?
+    } else {
+        let is_zero_order = order_res.term.as_number().is_some_and(Rational::is_zero);
+        let mut parts = Vec::with_capacity(2);
+        if is_zero_order {
+            parts.push(expr_res.condition);
+        } else {
+            parts.push(Term::defined(&term, context)?);
         }
+        parts.push(order_res.condition);
+        domain::conjoin(&parts, context)?
     };
     results.push(SubstResult { term, condition });
     Ok(())
@@ -1281,13 +1352,18 @@ fn finish_derivative(
 
 fn finish_substitute(
     inner_names: Vec<&str>,
-    in_defined: bool,
-    mode: SubstMode<'_>,
+    place: Place,
+    mode: SubstMode,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
     let rhs_results = pop_n(results, inner_names.len())?;
     let target_res = pop_one(results)?;
+    let value = can_have_value(&target_res) && rhs_results.iter().all(can_have_value);
+    if place.allows_no_value() && !value {
+        results.push(no_value(context)?);
+        return Ok(());
+    }
     let mut inner_pairs = Vec::with_capacity(inner_names.len());
     let mut cond_parts = Vec::with_capacity(inner_names.len().saturating_add(1));
     for (name, res) in inner_names.into_iter().zip(rhs_results) {
@@ -1295,20 +1371,11 @@ fn finish_substitute(
         cond_parts.push(res.condition);
     }
     let term = Term::substitute(&target_res.term, &inner_pairs, context)?;
-    let condition = match mode {
-        SubstMode::TermOnly => Term::truth(true, context)?,
-        SubstMode::Function { .. } => {
-            if in_defined {
-                let any_false = domain::is_truth(&target_res.condition) == Some(false)
-                    || cond_parts
-                        .iter()
-                        .any(|c| domain::is_truth(c) == Some(false));
-                Term::truth(!any_false, context)?
-            } else {
-                cond_parts.push(Term::defined(&term, context)?);
-                domain::conjoin(&cond_parts, context)?
-            }
-        }
+    let condition = if place == Place::Defined || matches!(mode, SubstMode::TermOnly) {
+        Term::truth(true, context)?
+    } else {
+        cond_parts.push(Term::defined(&term, context)?);
+        domain::conjoin(&cond_parts, context)?
     };
     results.push(SubstResult { term, condition });
     Ok(())
@@ -1317,6 +1384,7 @@ fn finish_substitute(
 fn finish_connective(
     is_and: bool,
     count: usize,
+    place: Place,
     results: &mut Vec<SubstResult>,
     context: &mut Context,
 ) -> Result<()> {
@@ -1351,6 +1419,17 @@ fn finish_connective(
         });
         return Ok(());
     }
+    if place == Place::Defined {
+        // An operand with a value can still decide the connective unless it is the
+        // literal that decides nothing.
+        let decides = |item| can_have_value(item) && domain::is_truth(&item.term) != Some(is_and);
+        let condition = Term::truth(items.iter().any(decides), context)?;
+        results.push(SubstResult {
+            term: combined,
+            condition,
+        });
+        return Ok(());
+    }
     let mut disjuncts = Vec::with_capacity(items.len().saturating_add(1));
     let mut all_conds = Vec::with_capacity(items.len());
     for item in items {
@@ -1371,12 +1450,30 @@ fn finish_connective(
     Ok(())
 }
 
-fn active_bindings(
-    binding_stack: &[BTreeMap<String, SubstEntry>],
-) -> Result<&BTreeMap<String, SubstEntry>> {
-    binding_stack
+fn active_frame<'a, 's>(frames: &'a [Frame<'s>]) -> Result<&'a Frame<'s>> {
+    frames
         .last()
         .ok_or_else(|| domain::internal("empty binding stack in substitution"))
+}
+
+/// Pushes the frame of the first operand of a formal call that binds, or
+/// differentiates by, the symbols `bound`.
+fn push_frame(
+    frames: &mut Vec<Frame<'_>>,
+    bindings: BindingMap,
+    bound: &BTreeSet<&str>,
+    context: &mut Context,
+) -> Result<()> {
+    let outer = &active_frame(frames)?.scope;
+    let scope = if outer.is_empty() {
+        Assumptions::new()
+    } else {
+        let bound = bound.iter().copied().map(String::from).collect();
+        outer.without(&bound, context)?
+    };
+    let scope = Cow::Owned(scope);
+    frames.push(Frame { bindings, scope });
+    Ok(())
 }
 
 fn pop_one(results: &mut Vec<SubstResult>) -> Result<SubstResult> {

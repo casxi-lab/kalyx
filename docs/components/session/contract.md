@@ -346,18 +346,27 @@ and are never registered in the dispatch table.
   entry comes before a contradiction between the first two. The operation reads
   neither the input nor the variable and commits nothing.
 - **What `series-coeff` returns.** The coefficient of one power of a series that
-  the session binds, as a value of the kind `function-value` with the condition
-  and all the assumptions of the series. The input is the name of the series, as
-  [below](#bound-names-in-operands), and `power` an expression. A `power` that
-  is no integer fails with `FaultKind::OutsideDomain`, and one whose absolute
-  value exceeds the bound on the `order` of
-  [`f-series`](../functions/contract.md#f-series) with
+  the session binds, as a value of the kind `function-value` with all the
+  assumptions of the series. Its condition is that of the series, joined with
+  `b != 0` for the base `b` of every negative power that another coefficient
+  writes and this one does not, since the series has no value where `b` is 0 and
+  the coefficient does not show it. After `s` is bound to the series of
+  `x/z + x^2` in `x` with the `center` `0` and the `order` `4`, whose condition
+  is `true`, the coefficient of the power 2 is `1` with the condition `z != 0`,
+  and that of the power 1 is `z^(-1)` with the condition `true`. What is joined
+  is not simplified under the assumptions of the series, so no request fails for
+  it. The input is the name of the series, as [below](#bound-names-in-operands),
+  and `power` an expression. A `power` that is no integer fails with
+  `FaultKind::OutsideDomain`, and one whose absolute value exceeds the bound on
+  the `order` of [`f-series`](../functions/contract.md#f-series) with
   `ErrorKind::ResourceLimit` naming `max_exponent`, both at the operand index of
   `power` and without a span. A power at or above the order of the series fails
   with `FaultKind::Unsupported`, since the series does not say what its
   coefficient is, and so does every power of a series that is not evaluated,
   both at the operand index 0. The coefficient of a lower power that has no term
-  is 0, that of a negative power below the first term included.
+  is 0, that of a negative power below the first term included. It shows no
+  base, so its condition names those of all the coefficients: for `s` as above,
+  the coefficient of the power 0 is `0` with the condition `z != 0`.
 
 ### Bound names in operands
 
@@ -385,18 +394,20 @@ of the session.
   `x - 1 != 0`, `at` of `0*f` at the `point` `1` fails with
   `FaultKind::OutsideDomain`. In a branch of a `piecewise` that is not decided,
   the condition is one of that branch alone. A branch that is not selected and a
-  part that `or(true, ...)` or `and(false, ...)` absorbs leave none.
+  part that `or(true, ...)` or `and(false, ...)` absorbs leave none. The
+  condition is the one that the value had when it was stored: reading it back
+  and naming it in an operand do not compute it again.
 - **Function values and values of other kinds.** A `function-value` enters with
   its condition beside its term, since in general no text says both. The term
   can be simpler than the text that was stored, and the rules below are about
   the term. A value of another kind enters as the text that writes it, partial
   fractions as the one quotient that they add up to, with its poles in its
-  negative powers, and the rules of [these
-  poles](../terms/contract.md#negative-exponents-and-witnesses) hold as for a
-  written text, as they do for the poles that the term of a `function-value`
-  still has. A pole in a branch of a `piecewise` counts only where that branch
-  is selected, also when the `piecewise` cancels: with `f` as above, `f-subs` of
-  `0*piecewise(x > 0, 0, f)` at `x = 1` is `0`, and that of
+  negative powers, and the rules of
+  [these poles](../terms/contract.md#negative-exponents-and-witnesses) hold as
+  for a written text, as they do for the poles that the term of a
+  `function-value` still has. A pole in a branch of a `piecewise` counts only
+  where that branch is selected, also when the `piecewise` cancels: with `f` as
+  above, `f-subs` of `0*piecewise(x > 0, 0, f)` at `x = 1` is `0`, and that of
   `0*piecewise(x > 0, f, 0)` fails with `FaultKind::OutsideDomain`. It is the
   same for the function value of `x + 1 + 0/(x - 1)` in the place of `f`. A pole
   beside a `piecewise` counts on its own, also when a branch or the condition
@@ -404,11 +415,22 @@ of the session.
   `piecewise(defined(0*y), 10, 20) + y` at `x = 2` fails with
   `FaultKind::OutsideDomain`, since `y` has no value there. A condition that
   does not hold fails with `FaultKind::OutsideDomain`, also where the text
-  written out fails with `FaultKind::DivisionByZero`.
+  written out fails with `FaultKind::DivisionByZero`. So does a substitution in
+  a stored condition after which a part of the condition is
+  [found to have no value](../functions/contract.md#fex-r13), also where another
+  part decides it, but not inside `defined`, in a branch that is left out, or in
+  one that these rules allow to be without a value: after `v` is bound to the
+  result of `f-subs` of `y` with `q = piecewise(y > 0, 1/(1 + 1/x), 2)`, whose
+  condition names `1 + x^(-1) != 0` where `y > 0`, `f-subs` of `v` with `x = 0`
+  fails, also with `scope=y: negative`. `approx` of `v` at `x = 0` and `y = -1`
+  is -1.
 - **`defined`.** `defined(k)` is true where the condition stored with `k` holds
   and its term is defined. For `k` bound to the function value of `0*log(x)`,
   whose term is `0` and whose condition is `x != 0`, `defined(k)` is true where
-  `x` is not 0, while `defined(0*log(x))` is true everywhere. The rules around a
+  `x` is not 0, while `defined(0*log(x))` is true everywhere. A `derivative` of
+  order 1 or more that cancels keeps no domain either, unless it is a [scoped
+  call](../terms/contract.md#negative-exponents-and-witnesses):
+  `defined(0*derivative(abs(x), x, 1))` is true everywhere. The rules around a
   `piecewise` hold when a value is stored as well: for `h` bound to the function
   value of `0*piecewise(x > 2, 1/(x - 1), 7)`, `defined(h)` is true at `x = 1`,
   where the branch with the pole is not selected. Such a `defined` has a value
@@ -417,20 +439,20 @@ of the session.
   In a larger operand of `defined` the condition of a stored function value
   counts in the same way, in the branch of its name: that of a branch which the
   point does not select does not matter, also where it has no value. The
-  condition of that `piecewise` then has to have a value. A function that is
-  written beside it, also in the condition of another `piecewise`, or that the
-  term of another value has, counts only while the term still has it: for this
-  `k`, `defined(0*log(y) + k)` is true where `x` is not 0, whatever `y` is. A
-  function or a quotient around the name takes its term. When that is a number
-  for which it has no value, it can fail where it is built: after `n` is bound
-  to the function value of `5 + 0/(x - 1)`, `defined(asin(n))` fails with
-  `FaultKind::OutsideDomain`, as `defined(asin(5))` does. A stored condition
-  that `approx` cannot decide stays undecided where the `piecewise` around it
-  cancels, as in the text written out: after `g` is bound to the function value
-  of `substitute(1/(x - 1), x = 3)`, `approx` of
-  `piecewise(defined(0*piecewise(defined(g), 1, 2)), 10, 20)` at `x = 1` is
-  `MathState::Undecided`, since a cancelled `piecewise` that holds a negative
-  power is kept whole.
+  condition of that `piecewise` then has to have a value. A function or such a
+  `derivative` that is written beside it, also in the condition of another
+  `piecewise`, or that the term of another value has, counts only while the term
+  still has it: for this `k`, `defined(0*log(y) + k)` is true where `x` is not
+  0, whatever `y` is. A function or a quotient around the name takes its term.
+  When that is a number for which it has no value, it can fail where it is
+  built: after `n` is bound to the function value of `5 + 0/(x - 1)`,
+  `defined(asin(n))` fails with `FaultKind::OutsideDomain`, as
+  `defined(asin(5))` does. A stored condition that `approx` cannot decide stays
+  undecided where the `piecewise` around it cancels, as in the text written out:
+  after `g` is bound to the function value of `substitute(1/(x - 1), x = 3)`,
+  `approx` of `piecewise(defined(0*piecewise(defined(g), 1, 2)), 10, 20)` at
+  `x = 1` is `MathState::Undecided`, since a cancelled `piecewise` that holds a
+  negative power is kept whole.
 - **Exponents.** A name in an exponent, in an order or in the index of a `root`
   or a `croot` stands for its value when that is a number: after `k` is bound to
   `2`, `x^k` is `x^2`.
@@ -438,9 +460,49 @@ of the session.
   two changes how the whole operand is read, so that neither captures a symbol
   of a stored value. Such an operand is built from its text, with all its names
   as symbols. Then the stored values replace the symbols that are left, all at
-  the same time, as [`subs`](../functions/contract.md#subs) replaces them, and as
-  [`f-subs`](../functions/contract.md#fex-r13) does in a function expression.
-  This differs from the text with the values written out:
+  the same time, as [`subs`](../functions/contract.md#subs) replaces them, and
+  in a function expression as [`f-subs`](../functions/contract.md#fex-r13) does,
+  with two differences. The first is that the replacement uses no assumptions:
+  after `z` is bound to `0`, `fexpr` of
+  `derivative(piecewise(x > 0, t, 1/z), t, 0)` with `scope=x: positive` fails
+  with `FaultKind::OutsideDomain`, while `f-subs` of this text with this scope
+  and `z = 0` is `t`. The second is that the condition of `f-subs` says where a
+  value that the request binds has none, and here a negative power of a stored
+  value adds nothing to the condition as long as the term holds it, as in a
+  written text.
+  After `y` is bound to `1/(x - 1)`, `fexpr` of `derivative(y*t, t, 0)` is
+  `t*(-1 + x)^(-1)` with the condition `true`, while `f-subs` of
+  `derivative(z*t, t, 0)` with `z = 1/(x - 1)` is the same term with the
+  condition `-1 + x != 0`. So the pole does not count in a branch that is not
+  selected: `approx` of `piecewise(x > 2, derivative(y, t, 0), 7)` gives 7 at
+  `x = 1`. The domain of a function in a stored value does count there: after
+  `l` is bound to `log(x)`, `approx` of
+  `piecewise(x > 2, derivative(l, t, 0), 7)` at `x = 0` fails with
+  `FaultKind::OutsideDomain`. The result differs from that of the text with the
+  values written out in these ways:
+  - A branch that has no value with the stored values does not always fail. In
+    the whole operand, as in `f-subs`, one in the first operand of a
+    `substitute` or a `derivative` does not, nor does one elsewhere where the
+    condition of its `piecewise` still holds a `defined` or such a call with
+    another `piecewise` in it, or in a `piecewise` inside a branch of such a
+    one. An operand in which no name with a stored value stands in the first
+    operand of such a call is not read by this rule, whatever its conditions
+    hold. After `n` is bound to `0`, `fexpr` of
+    `derivative(n, x, 1) + piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, 0)`
+    has an answer, while its second summand alone fails with
+    `FaultKind::DivisionByZero`, and so does
+    `piecewise(derivative(piecewise(1/u == 0, 2*x, x), x, 1) == 2, 1/n, 7)`. The
+    `fexpr` of `derivative(piecewise(y > 0, x, 1/n), x, 1)` is
+    `derivative(piecewise(y > 0, x, acos(exp(1))^(-1)), x, 1)`, and `approx` of
+    `piecewise(defined(derivative(piecewise(piecewise(1/u == 0, 0, 1) == 1, 1/n, x), x, 1)), 3, 4)`
+    at `u = 1` and `x = 1` is `MathState::Undecided`, where the text means 4,
+    and so is that of
+    `piecewise(defined(substitute(piecewise(1/u == 0, s, 1/n), s = 1)), 3, 4)`
+    at `u = 1`. At every other place the name fails as the text does: `fexpr` of
+    `piecewise(y > 0, x, 1/n)` fails with `FaultKind::DivisionByZero`, and so do
+    `simplify`, `eval`, `ineq` and `subs` of
+    `derivative(piecewise(y > 0, x, 1/n), x, 1)`. These results are still to
+    change before release 0.3.
   - Every name with a stored value, in the first operand of the call or not, must
     have a value of the kind `term`. Another kind fails with
     `FaultKind::Unsupported`, also where the name cancels and in a branch that is
@@ -465,7 +527,12 @@ of the session.
     `FaultKind::NonIntegerExponent`, and one that is the order of a `derivative`
     or the index of a root with `FaultKind::OutsideDomain`. A value that makes a
     divisor 0 fails with `FaultKind::DivisionByZero`, and in a function
-    expression with `FaultKind::OutsideDomain`.
+    expression with `FaultKind::OutsideDomain`. Inside `defined` such a value,
+    and one outside the domain of a function, makes the `defined` false instead
+    ([FEX-R13](../functions/contract.md#fex-r13)): after `n` is bound to `0`,
+    `simplify` of `piecewise(defined(derivative(1/n, t, 0)), 3, 4)` is `4`,
+    while that of `piecewise(defined(1/n), 3, 4)`, where no name stands in a
+    `derivative` or a `substitute`, fails with `FaultKind::DivisionByZero`.
   - An error of building the text has its span, also at a name, and one of the
     replacement has none.
 
@@ -583,7 +650,10 @@ text, or in parentheses, it stands for its terms.
   `defined` around a stored function value the terms that ask for its condition.
   An operand with a name in a `derivative` or a `substitute` charges what its
   text and one request of `subs` or `f-subs` with its values do, and the bytes
-  and one unit only for each symbol that is left.
+  and one unit only for each symbol that is left. What these charge can change
+  between releases, and with it the amount that `Required` names when a request
+  runs out of `max_work`: [work is not compared across
+  releases](../command/contract.md#the-request-and-its-order).
   `approx` copies a ball, which checks its storage and charges its nodes and
   bytes, makes a complex ball of a real one, and then walks the values of the
   names of that text for their symbols and makes a symbol for each ball. Outside
@@ -597,11 +667,12 @@ text, or in parentheses, it stands for its terms.
   are, and of a list of roots that `complex-root` reads only the root that it
   selects. `refine`, `alg-root` and `series-coeff` read the stored list or
   series in place, but for the assumptions of a series, which the coefficient
-  takes and which are copied in the same way. The input of `series-coeff`
-  charges the bytes of its text without the whitespace around it and one unit
-  even when it is no name. `approx` charges the whole text of its `precision`
-  and of its `scope` and one unit before it looks at it, so for a name it makes
-  both charges.
+  takes and which are copied in the same way. `series-coeff` also charges the
+  reading of the coefficients for their negative powers, as [the
+  table](#complexity) says. The input of `series-coeff` charges the bytes of its
+  text without the whitespace around it and one unit even when it is no name.
+  `approx` charges the whole text of its `precision` and of its `scope` and one
+  unit before it looks at it, so for a name it makes both charges.
 - **No facts.** `-`, with or without ASCII whitespace around it, is a scope
   without facts in the input of `assume` and in the `scope` of `assumptions` and
   of `approx`. The first two charge 2 units for it, the price of a name of one
@@ -823,7 +894,7 @@ for each distinct symbol of the two.
 | The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also the walks of the term and of its condition for their free symbols, one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
 | `assume` | reading the input, the bytes of a `mode` that is given with one unit, one merge unless the session has no assumptions or `mode` is `replace`, and one copy of the new scope | no |
 | `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and one merge for each entry after the first | no |
-| `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, one copy of the assumptions of the series, and one unit for the function value; without a term of that power also one for the term 0 | $O(\log n)$ comparisons |
+| `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, the reading of all coefficients for the bases of their negative powers, with their sorting and comparison and the condition that names them, one copy of the assumptions of the series, and one unit for the function value; without a term of that power also one for the term 0. The reading grows with the size of the series, so taking all its coefficients one after another reads each of them every time; in the measured series, one coefficient took at most the work of the `f-series` that gave the series | $O(\log n)$ comparisons |
 
 A read looks at no binding that it does not name and checks none of them again:
 a value that was admitted under the limits of one request stays bound under the
@@ -852,7 +923,12 @@ that name stored values, and
 expressions that hold names with the same expressions written out, but for those
 with a name in a `derivative` or a `substitute`, which
 `an_operand_with_a_name_in_a_call_is_one_of_subs` compares with `subs` and
-`f-subs`.
+`f-subs`, without a scope: the value, the assumptions and the error are the
+same, and so is the condition, once the poles of the values that the request
+binds are joined with that of the session. The rows of
+`tests/fixtures/domain_conditions.tsv` that store a value first, which
+`tests/domain_conditions.rs` runs, are requests of `series-coeff` and operands
+in which a stored value has a pole or leaves a part without a value.
 `requests_of_earlier_forms_are_unchanged` compares requests of the forms that
 hold no stored value with their recorded lines, but for the messages of the
 errors, and with their recorded work, and
@@ -913,7 +989,8 @@ planned:
    `FaultKind::VariableMismatch`, a relation that stands for a set may be in any
    variable, and one that is not solved completely is no set. The coefficients
    of `series-coeff` include a negative power, a missing term, a power at the
-   order and a series that is not evaluated.
+   order, a series that is not evaluated and, in a series with poles of its
+   parameters, a coefficient that writes such a pole and one that does not.
 7. **What `session-set` runs.** `session-vars`, `assumptions` and `series-coeff`
    are run and their values stored, also through `Session::define`; every
    session-only operation that commits, and `session-get`, fails at the operand
@@ -925,7 +1002,9 @@ planned:
    a name in a branch of an undecided `piecewise` puts its condition on that
    branch alone, and a `defined` asks only the branch that is taken; an operand
    with a name in the first operand of a `derivative` or a `substitute` gives
-   what `subs` or `f-subs` gives for its text and takes terms only; an error of
+   what `subs`, or `f-subs` without a scope, gives for its text, but for the
+   poles of the values, which only the condition of `f-subs` holds, and takes
+   terms only; an error of
    building the operand at a part of the
    text that holds a name with a stored value has no span; and random requests
    are compared with those that write the values out. A stored function value

@@ -77,7 +77,9 @@ errors today, so that later releases can give them a meaning. An input that
 reads the same can still run out of a limit in one release and not in another,
 after a correction of a charge or of a check,
 as the [contract of the command entry](components/command/contract.md#command-entry)
-states.
+states. The term core can also give such an input another canonical form, as
+[changed results of released operations](components/command/contract.md#changed-results-of-released-operations)
+lists for release 0.3.
 
 The rule covers the text of operands. The arguments of the command-line
 program and the tab-separated fields and limits of its input lines frame a
@@ -342,11 +344,11 @@ these return.
 
 Release 0.3 extends the input grammar additively. Of the release 0.1 and 0.2
 productions, it extends only `scope_input` and `fact`, and `value_call` for the
-readers that take a `UserCallTable`; the other productions, the entry-point
-signatures and the canonical forms are unchanged. The
-extensions change neither the behavior nor the error spans nor the work charges
-of the six non-scope entry points (`parse`, `parse_condition`, `parse_binding`,
-`parse_real_set`, `parse_number_field`, and `parse_field_element`).
+readers that take a `UserCallTable`; the other productions and the entry-point
+signatures are unchanged. The extensions change neither the canonical forms nor
+the behavior nor the error spans nor the work charges of the six non-scope entry
+points (`parse`, `parse_condition`, `parse_binding`, `parse_real_set`,
+`parse_number_field`, and `parse_field_element`).
 `parse_scope` accepts conjunction (`&`) and negation (`!`) of property masks as
 well, and `kalyx::syntax` has five new strongly typed entry points (with
 `source` first and `context` last, and no new crate-root re-exports):
@@ -892,16 +894,16 @@ frame, has an `error` line, and every other error an `error-at` line. For
 every line written by a released request, apart from the lines of the requests
 that a
 [correction of a charge or a check](components/command/contract.md#command-entry)
-makes run out of a limit earlier or later and those whose result is listed in
-[changed results of released operations](components/command/contract.md#changed-results-of-released-operations),
-the fields and bytes of the released kinds (`value`, `state`, and `error` from
-release 0.1, `answer` and `error-at` from release 0.2, and `committed` from
-release 0.3) do not change; new information comes as a new kind of line or as a trailing field
-added to a value kind that no tagged release has written yet, which always
-carries that trailing field thereafter. An `answer` line's number of fields
-is fixed jointly by the line kind and field 5 (the value kind), and a
-`committed` line's number of fields is fixed jointly by the line kind and
-field 6 (the value kind).
+makes run out of a limit earlier or later and those that the changes listed in
+[changed results of released operations](components/command/contract.md#changed-results-of-released-operations)
+affect, the fields and bytes of the released kinds (`value`, `state`, and
+`error` from release 0.1, `answer` and `error-at` from release 0.2, and
+`committed` from release 0.3) do not change; new information comes as a new kind
+of line or as a trailing field added to a value kind that no tagged release has
+written yet, which always carries that trailing field thereafter. An `answer`
+line's number of fields is fixed jointly by the line kind and field 5 (the value
+kind), and a `committed` line's number of fields is fixed jointly by the line
+kind and field 6 (the value kind).
 
 Fields 2, 3 and 4 are the input version, the context version and the
 settings version of the request, which the outcome echoes; on a `committed`
@@ -942,11 +944,28 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 | --- | --- |
 | Kind | the name of the kind of the value in the [table of value kinds](#value-kinds): lowercase ASCII letters and `-`, never renamed and never reused |
 | Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads; for `real-ball` and `complex-ball`, the rational-endpoint enclosure followed by `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (where `guarantee_keyword` is `exact`, `certified`, `estimated` or `heuristic`, and `ball` results use `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`) |
-| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`, and `real-ball` and `complex-ball`) |
+| Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`, and `real-ball` and `complex-ball`); what it says is stated below |
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
 | Decimal approximation (field 9 of `answer`, field 10 of `committed`) | present unconditionally on `real-ball` and `complex-ball` `answer` lines (field 9) and `committed` lines (field 10), for both `ball` and `approx`, and absent on every other kind; display-only and exempt from the read-back rule, specified below |
 
 These fields are printable ASCII, so none is escaped.
+
+The condition and the text belong together: the value holds where the condition
+is true and the text has a value. So the condition of a `function-value` need
+not name a pole that the text shows: `fexpr` of `1/x` has the text `x^(-1)` and
+the condition `true`. A `query` does not show the value that was asked about,
+and a `series` that is not evaluated does not either, so their conditions also
+say that the base of a negative power in it is not 0: `f-ask` of `1/x` has the
+condition `x != 0`. Some powers are left out, such as one below an `and` or an
+`or` in the condition of a `piecewise`. The condition of a `series` with
+coefficients names the bases without the variable that no coefficient shows. The
+[contract of function values](components/functions/contract.md#f-ask) states the
+rules and which powers these are. `ask` has no condition: its answer is about
+the points where the input has a value and does not say which these are. A
+condition gets longer with each layer of a nested value, and by a factor with
+each layer for the nests that
+[FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
+`and` or an `or`.
 
 **Committed lines.** The line of an outcome is a `committed` line if and
 only if `outcome.committed_context_version()` is `Some(new_version)` (a
@@ -1268,7 +1287,7 @@ the table.
 | `factorization` | the answer `Answer::Factorization` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `partial-fractions` | the answer `Answer::PartialFractions` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `rational-function` | the answer `Answer::RationalFunction` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
-| `query` | the answer `Answer::Query` | [function values](components/functions/contract.md) / [real root isolation and algebraic numbers](components/real-roots/contract.md) / [real sets and univariate rational inequalities](components/real-sets/contract.md) | `answer` | yes (`-` for `ask`, `complex-equal`, and `contains`, condition $C$ for `f-ask`) | yes (`-` when empty) | [display](components/functions/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
+| `query` | the answer `Answer::Query` | [function values](components/functions/contract.md) / [real root isolation and algebraic numbers](components/real-roots/contract.md) / [real sets and univariate rational inequalities](components/real-sets/contract.md) | `answer` | yes (`-` for `ask`, `complex-equal`, and `contains`, for `f-ask` the condition $C$, joined with $b \ne 0$ for the base $b$ of each negative power that stays in the input, by the rule of [`f-ask`](components/functions/contract.md#f-ask)) | yes (`-` when empty) | [display](components/functions/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `multivariate-ring` | the answer `Answer::MultivariateRing` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `multivariate-polynomial` | the answer `Answer::MultivariatePolynomial` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `multivariate-division` | the answer `Answer::MultivariateDivision` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |

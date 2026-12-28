@@ -195,7 +195,10 @@ pub(super) fn refine(
 
     // `FunctionValue::separated` rejects literal `false` with
     // `Fault(OutsideDomain)` and checks combined `LimitScope::Value` storage.
-    FunctionValue::separated(current_term, current_cond, scope, context)
+    let mut result = FunctionValue::separated(current_term, current_cond, scope, context)?;
+    // A condition that stays in the term adds nothing to a given condition.
+    result.separated = value.separated;
+    Ok(result)
 }
 
 /// Refines `condition` under `scope` until the conditions that its operands
@@ -251,7 +254,8 @@ pub(super) fn simplify_condition_only(
     let mut current_cond = cond.clone();
     loop {
         context.charge(REFINE_CHARGE)?;
-        let simplified = simplify_condition_tree_only(&current_cond, scope, context)?;
+        let simplified =
+            simplify_condition_tree_only(&current_cond, scope, OnDecided::Collect, context)?;
         if simplified.extra_conds.is_empty() {
             current_cond = simplified.term;
             break;
@@ -269,11 +273,76 @@ pub(super) fn simplify_condition_only(
     Ok(current_cond)
 }
 
+/// Simplifies `cond` as [`simplify_condition_only`] does, but keeps every atomic
+/// condition that has no truth value at some point that `scope` allows. The
+/// result is true, false and without a truth value at the same points as `cond`,
+/// not only true at the same ones.
+pub(super) fn simplify_condition_exactly(
+    cond: &Term,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<Term> {
+    context.charge(REFINE_CHARGE)?;
+    Ok(simplify_condition_tree_only(cond, scope, OnDecided::Keep, context)?.term)
+}
+
+/// What becomes of the domain of the operands of a decided atomic condition, which
+/// the truth literal does not show.
+#[derive(Clone, Copy)]
+enum OnDecided {
+    /// It is collected as a further condition.
+    Collect,
+    /// The condition is kept unless `scope` implies the domain.
+    Keep,
+    /// It is lost.
+    Forget,
+}
+
+/// The atomic condition `node`, decided as `decided`, whose operands are `erased`.
+fn decided_atom(
+    node: Term,
+    decided: bool,
+    erased: &[Term],
+    scope: &Assumptions,
+    on_decided: OnDecided,
+    context: &mut Context,
+) -> Result<RefinedNode> {
+    let mut extra_conds = Vec::new();
+    match on_decided {
+        OnDecided::Collect => extra_conds = erased_term_domain(erased, context)?,
+        OnDecided::Keep if !defined_everywhere(erased, scope, context)? => {
+            return Ok(RefinedNode {
+                term: node,
+                extra_conds,
+            });
+        }
+        OnDecided::Keep | OnDecided::Forget => {}
+    }
+    let term = Term::truth(decided, context)?;
+    Ok(RefinedNode { term, extra_conds })
+}
+
+/// Whether `scope` shows that every one of `terms` has a value at every point that
+/// it allows. A `piecewise`, `substitute` or `derivative` counts as one that may
+/// have none: the domain of nested ones can be exponentially longer than they are.
+fn defined_everywhere(terms: &[Term], scope: &Assumptions, context: &mut Context) -> Result<bool> {
+    for term in terms {
+        if super::series::contains_formal(term, context)? {
+            return Ok(false);
+        }
+    }
+    let conds = erased_term_domain(terms, context)?;
+    let domain = domain::conjoin(&conds, context)?;
+    let implied = simplify_condition_tree_only(&domain, scope, OnDecided::Forget, context)?;
+    Ok(domain::is_truth(&implied.term) == Some(true))
+}
+
 /// Runs one iterative explicit-stack condition-only simplification pass over
 /// condition tree `root`.
 fn simplify_condition_tree_only(
     root: &Term,
     scope: &Assumptions,
+    on_decided: OnDecided,
     context: &mut Context,
 ) -> Result<RefinedNode> {
     let mut steps = vec![CondOnlyStep::Visit(root.clone())];
@@ -306,13 +375,10 @@ fn simplify_condition_tree_only(
                         if let Some(decided) =
                             decide_comparison_tracked(scope, *relation, lhs, rhs, false, context)?
                         {
-                            let preserved =
-                                erased_term_domain(&[lhs.clone(), rhs.clone()], context)?;
-                            let term = Term::truth(decided, context)?;
-                            results.push(RefinedNode {
-                                term,
-                                extra_conds: preserved,
-                            });
+                            let operands = [lhs.clone(), rhs.clone()];
+                            results.push(decided_atom(
+                                node, decided, &operands, scope, on_decided, context,
+                            )?);
                         } else {
                             results.push(RefinedNode {
                                 term: node,
@@ -333,13 +399,10 @@ fn simplify_condition_tree_only(
                         let (truth, _) =
                             query_property_tracked(scope, operand, prop, false, context)?;
                         if let Some(decided) = truth_to_bool(truth) {
-                            let preserved =
-                                erased_term_domain(std::slice::from_ref(operand), context)?;
-                            let term = Term::truth(decided, context)?;
-                            results.push(RefinedNode {
-                                term,
-                                extra_conds: preserved,
-                            });
+                            let operands = [operand.clone()];
+                            results.push(decided_atom(
+                                node, decided, &operands, scope, on_decided, context,
+                            )?);
                         } else {
                             results.push(RefinedNode {
                                 term: node,
@@ -1274,7 +1337,7 @@ enum DomainStep {
 pub(super) fn erased_term_domain(roots: &[Term], context: &mut Context) -> Result<Vec<Term>> {
     let mut out = Vec::new();
     for root in roots {
-        let cond = single_erased_domain(root, context)?;
+        let cond = domain_conditions(root, false, context)?;
         if domain::is_truth(&cond) != Some(true) {
             out.push(cond);
         }
@@ -1282,9 +1345,53 @@ pub(super) fn erased_term_domain(roots: &[Term], context: &mut Context) -> Resul
     Ok(out)
 }
 
-/// Computes the combined domain condition of one erased value or condition
-/// `root` using an explicit heap stack.
-fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
+/// `condition`, the condition of a value whose term is `term`, joined with
+/// `b != 0` for the base `b` of every negative power that `term` writes, by branch
+/// where the power stands in a `piecewise`.
+///
+/// A power in a `substitute`, a `derivative` or a `defined`, or in an `and` or an
+/// `or` of a condition, adds nothing: `condition` has the domain of such a call
+/// already, and it is not true where a condition in `term` has no truth value.
+pub(super) fn with_written_poles(
+    condition: &Term,
+    term: &Term,
+    context: &mut Context,
+) -> Result<Term> {
+    if !term.has_negative_power() {
+        return Ok(condition.clone());
+    }
+    let poles = domain_conditions(term, true, context)?;
+    if domain::is_truth(&poles) == Some(true) {
+        return Ok(condition.clone());
+    }
+    domain::conjoin(&[condition.clone(), poles], context)
+}
+
+/// `condition`, which is simplified, joined with the written poles of `terms`, as
+/// [`with_written_poles`] writes them, those of each term simplified under `scope`
+/// by themselves. With the poles in it, the simplification of `condition` can take
+/// ten times the work and leave it longer.
+pub(super) fn with_simplified_poles<'a>(
+    condition: Term,
+    terms: impl Iterator<Item = &'a Term>,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<Term> {
+    let mut conditions = vec![condition];
+    for term in terms.filter(|term| term.has_negative_power()) {
+        let poles = domain_conditions(term, true, context)?;
+        conditions.push(simplify_condition_only(&poles, scope, context)?);
+    }
+    if conditions.len() == 1 {
+        return Ok(conditions.remove(0));
+    }
+    absorb_and_or(domain::conjoin(&conditions, context)?, context)
+}
+
+/// Computes the combined domain condition of one value or condition `root` using
+/// an explicit heap stack: the whole domain of an erased operand, or, with
+/// `written_poles`, what [`with_written_poles`] joins.
+fn domain_conditions(root: &Term, written_poles: bool, context: &mut Context) -> Result<Term> {
     let mut steps = vec![DomainStep::Visit(root.clone())];
     let mut vals: Vec<Term> = Vec::new();
 
@@ -1292,6 +1399,17 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
         match step {
             DomainStep::Visit(node) => {
                 context.charge(REFINE_CHARGE)?;
+                if written_poles
+                    && (!node.has_negative_power()
+                        || matches!(
+                            node.as_condition(),
+                            Some((CondShape::And | CondShape::Or, _))
+                        )
+                        || matches!(node.as_call(), Some("derivative" | "substitute")))
+                {
+                    vals.push(Term::truth(true, context)?);
+                    continue;
+                }
                 match node.kind() {
                     TermKind::Number | TermKind::Constant | TermKind::Symbol => {
                         vals.push(Term::truth(true, context)?);
@@ -1337,13 +1455,12 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                                     "registered call head missing from registry",
                                 ));
                             };
-                            let record = registry::record(id);
                             let children = node.children();
-                            let call_dom = domain::call_domain(id, &record, children, context)?;
-                            let extra = if domain::is_truth(&call_dom) == Some(true) {
+                            let extra = if written_poles {
                                 None
                             } else {
-                                Some(call_dom)
+                                let record = registry::record(id);
+                                Some(domain::call_domain(id, &record, children, context)?)
                             };
                             steps.push(DomainStep::FinishCombine {
                                 extra,
@@ -1463,10 +1580,15 @@ fn single_erased_domain(root: &Term, context: &mut Context) -> Result<Term> {
                         "missing condition domain on erased_term_domain stack",
                     ));
                 };
-                let combined = domain::combine_piecewise_condition(
-                    &cond_dom, &cond, &then_dom, &else_dom, context,
-                )?;
-                vals.push(combined);
+                let no_branch = domain::is_truth(&then_dom) == Some(true)
+                    && domain::is_truth(&else_dom) == Some(true);
+                if written_poles && no_branch {
+                    vals.push(cond_dom);
+                } else {
+                    vals.push(domain::combine_piecewise_condition(
+                        &cond_dom, &cond, &then_dom, &else_dom, context,
+                    )?);
+                }
             }
             DomainStep::FinishConnective { is_and, children } => {
                 context.charge(REFINE_CHARGE)?;

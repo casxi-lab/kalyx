@@ -414,9 +414,9 @@ fn assumptions(
 }
 
 /// `series-coeff`: the coefficient of the power of the role `power` in the
-/// series that the session binds to the name of the input, with the condition
-/// and the assumptions of the series. The series is read in place and not
-/// copied.
+/// series that the session binds to the name of the input, with the assumptions of
+/// the series and its condition, joined with that of the negative powers that only
+/// the other coefficients write. The series is read in place and not copied.
 fn series_coeff(
     name: &'static str,
     table: &Table<'_>,

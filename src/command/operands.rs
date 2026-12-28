@@ -857,9 +857,11 @@ impl<'a> FunctionText<'a> {
 
 /// `value` with every free symbol of its term and its condition that `bindings` binds
 /// replaced by its stored term, all at the same time. A part of the text that cancels
-/// keeps its condition, which the stored terms also enter. The assumptions are about
+/// keeps its condition, which the stored terms also enter. A negative power that a
+/// stored term writes adds nothing to the condition: this is not a binding of the
+/// request, whose poles `f-subs` reports. The assumptions are about
 /// the symbols of the value after the replacement and stay as they are. The errors are
-/// those of [`bound_terms`] and [`FunctionValue::substitute`], without a span.
+/// those of [`bound_terms`] and [`FunctionValue::substitute_names`], without a span.
 fn replace_bound_in(
     bindings: &Bindings,
     value: FunctionValue,
@@ -880,7 +882,7 @@ fn replace_bound_in(
         replacements.push((name, replacement));
     }
     let unscoped = value.with_assumptions(Assumptions::new(), context)?;
-    let replaced = unscoped.substitute(&replacements, context)?;
+    let replaced = unscoped.substitute_names(&replacements, context)?;
     replaced.with_assumptions(value.assumptions().clone(), context)
 }
 
