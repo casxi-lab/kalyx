@@ -955,13 +955,14 @@ is true and the text has a value. So the condition of a `function-value` need
 not name a pole that the text shows: `fexpr` of `1/x` has the text `x^(-1)` and
 the condition `true`. A `query` does not show the value that was asked about,
 and a `series` that is not evaluated does not either, so their conditions also
-say that the base of each negative power in it is not 0: `f-ask` of `1/x` has
-the condition `x != 0`. The condition of a `series` with coefficients names the
-bases without the variable that no coefficient shows. The [contract of function
-values](components/functions/contract.md#f-ask) states the rules. `ask` has no
-condition: its answer is about the points where the input has a value and does
-not say which these are. A condition gets longer with each layer of a nested
-value, and by a factor with each layer for the nests that
+say that the base of each negative power in it is not 0, unless the condition
+covers the power already, as below an `and` or an `or`: `f-ask` of `1/x` has the
+condition `x != 0`. The condition of a `series` with coefficients names the
+bases without the variable that no coefficient shows. The
+[contract of function values](components/functions/contract.md#f-ask) states the
+rules. `ask` has no condition: its answer is about the points where the input
+has a value and does not say which these are. A condition gets longer with each
+layer of a nested value, and by a factor with each layer for the nests that
 [FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
 `and` or an `or`.
 
@@ -1285,7 +1286,7 @@ the table.
 | `factorization` | the answer `Answer::Factorization` | [rational univariate algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `partial-fractions` | the answer `Answer::PartialFractions` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `rational-function` | the answer `Answer::RationalFunction` | [rational univariate algebra](components/algebra/contract.md) | `answer` | yes (`true` when empty) | none | [display](components/algebra/contract.md#display) | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::factorization_and_rational_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
-| `query` | the answer `Answer::Query` | [function values](components/functions/contract.md) / [real root isolation and algebraic numbers](components/real-roots/contract.md) / [real sets and univariate rational inequalities](components/real-sets/contract.md) | `answer` | yes (`-` for `ask`, `complex-equal`, and `contains`, for `f-ask` the condition $C$, joined with $b \ne 0$ for the base $b$ of each negative power that stays in the input) | yes (`-` when empty) | [display](components/functions/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
+| `query` | the answer `Answer::Query` | [function values](components/functions/contract.md) / [real root isolation and algebraic numbers](components/real-roots/contract.md) / [real sets and univariate rational inequalities](components/real-sets/contract.md) | `answer` | yes (`-` for `ask`, `complex-equal`, and `contains`, for `f-ask` the condition $C$, joined with $b \ne 0$ for the base $b$ of each negative power that stays in the input, by the rule of [`f-ask`](components/functions/contract.md#f-ask)) | yes (`-` when empty) | [display](components/functions/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `multivariate-ring` | the answer `Answer::MultivariateRing` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `multivariate-polynomial` | the answer `Answer::MultivariatePolynomial` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `multivariate-division` | the answer `Answer::MultivariateDivision` | [rational polynomial algebra](components/algebra/contract.md) | `answer` | none | none | [display](components/algebra/contract.md#display) | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::multivariate_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |

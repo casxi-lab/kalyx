@@ -1296,12 +1296,15 @@ No operation of release 0.2 showed an answer that becomes the state `Undecided`.
   taken for a sign that the input has no value: inside `defined`, in a branch
   that such a `defined` leaves out, and for `f-subs` in some branches of a
   `piecewise` that stays undecided, this is no error now (the second change).
-- An answer of `f-subs` in which a second substitution is made: it can hold a
-  condition that release 0.2 decided, or a term without a value, and the second
-  request can run out of `max_nodes` or fail with `OutsideDomain`. Larger limits
-  help against the first only. All bindings in one request are cheaper; they
-  mostly give the answer where the limit was the reason, but not where a
-  condition that stays holds a pole (the second change).
+- An answer of `f-subs` in which a second substitution is made: its condition
+  names the poles of the values that were bound, so the second request fails
+  with `OutsideDomain` where it meets one, as with `t = 0` in the answer for `z`
+  with `x = 1/t`. The answer can also hold a condition that release 0.2 decided,
+  or a term without a value, and the second request can run out of `max_nodes`
+  or fail with `OutsideDomain`. Larger limits help against the first only. All
+  bindings in one request are cheaper; they mostly give the answer where the
+  limit was the reason, but not where a condition that stays holds a pole (the
+  second change).
 
 | Class | Request | Release 0.2 | Release 0.3 |
 | --- | --- | --- | --- |
@@ -1474,22 +1477,27 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   can be wrong: that of
   `piecewise(defined(0*log(piecewise(x > 1, 1/x, x))), 3, 4)` with `x = 0` is 3,
   where the request means 4. An answer that was right can become wrong for the
-  same reason, in `f-subs` and in `subs`, since release 0.2 made two errors in
-  it that cancelled each other: a cancelled part made a `defined` in a condition
-  true, and another part had a value or a truth value although it has none. This
-  other part can be the branch that is selected then: `f-subs` of
+  same reason, in `f-subs` and in `subs`, where release 0.2 made a second error
+  that made up for the lost domain. In one such case the lost domain selects a
+  branch that has no value and that release 0.2 gave one: `f-subs` of
   `piecewise(defined(piecewise(defined(0*log(u)), 1/t, 5)), 3, 4)` with `t = 0`
   was `piecewise(defined(piecewise(defined(0), 0, 5)), 3, 4)`, which is 3, and
   is `piecewise(defined(piecewise(defined(0), acos(exp(1))^(-1), 5)), 3, 4)`
   now, which is 4. At $u = 0$ the request means 3, since `log(0)` has no value.
   At every other $u$ it means 4, and the answer of release 0.2 was the wrong
-  one. Or it is a comparison beside the `defined` in an `and` or an `or`, and
-  then the answer of release 0.2 can be right at every point: that of
+  one. In another one a comparison beside the lost domain has no truth value and
+  had one in release 0.2, and then its answer can be right at every point: that
+  of
   `piecewise(defined(piecewise(and(1/u == 0, defined(0*log(u))), 1, 2)), 3, 4)`
   with `z = 1` was `piecewise(defined(2), 3, 4)`, which is 3, as the request at
   every $u$, and is
   `piecewise(defined(piecewise(and(u^(-1) == 0, defined(0)), 1, 2)), 3, 4)` now,
-  which is 4 at $u = 0$.
+  which is 4 at $u = 0$. The second error can also be another one that this
+  change corrects, such as the use of a fact of `scope` about a bound symbol
+  (below): `f-subs` of
+  `piecewise(defined(substitute(piecewise(x > 0, 1/z, 0*log(u)), x = y)), 3, 4)`
+  with `scope=x: positive, u: zero`, `binding=z = 0` and `binding=y = -1` was
+  `4`, which is right, and is 3 now.
 - Inside `defined` and in the first operand of a `substitute` or of a
   `derivative`, `f-subs` writes a truth value for a condition only where the
   condition has this truth value at every point that the `scope` allows, but for
@@ -1504,23 +1512,23 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   `piecewise(1/t == 0, 1, 2)` with `z = 1` is `2` with the condition `t != 0` in
   both releases. Such a result still changes where a condition inside one of
   these places stays that release 0.2 decided. A condition in a value that a
-  `substitute` binds is decided in the text, but it stays in the condition of
-  the result, which holds `defined` of the whole call: `f-subs` of
-  `substitute(x, x = piecewise(1/u == 0, 1, 2))` with `z = 1` is
+  `substitute` outside these places binds is decided in the text, but it stays
+  in the condition of the result, which holds `defined` of the whole call:
+  `f-subs` of `substitute(x, x = piecewise(1/u == 0, 1, 2))` with `z = 1` is
   `substitute(x, x = 2)` in both, and its condition now also holds
   `defined(substitute(x, x = piecewise(u^(-1) == 0, 1, 2)))`, which makes it
   longer and means the same. In the library, `FunctionValue::substitute` keeps
   such a condition in the whole term of a value that `FunctionValue::new` made,
-  whose condition need not cover the term. So it can lose an answer there: with
-  the condition `true`, the value of `piecewise(1/u == 0, 1/t, x)` gave `x` for
-  `t = 0` in release 0.2, which is right at every $u$ but 0, and fails with
-  `OutsideDomain` now. A value that `FunctionValue::from_term` or
-  `FunctionValue::parse` made is not concerned. A comparison or a property
-  predicate that still has a `piecewise`, a `substitute` or a `derivative` in an
-  operand is not decided by itself in these places, also where the `scope` gives
-  the operand a value everywhere; another part of an `and` or an `or` around it
-  can decide the whole. `subs` decides no comparison and no property predicate
-  in either.
+  whose condition need not cover the term. So it can lose an answer there, also
+  where the given condition covers the term: with the condition `u != 0`, the
+  value of `piecewise(1/u == 0, 1/t, x)` gave `x` for `t = 0` in release 0.2,
+  which is right, and fails with `OutsideDomain` now. A decoded value counts as
+  such a value; one that `FunctionValue::from_term` or `FunctionValue::parse`
+  made does not. A comparison or a property predicate that still has a
+  `piecewise`, a `substitute` or a `derivative` in an operand is not decided by
+  itself in these places, also where the `scope` gives the operand a value
+  everywhere; another part of an `and` or an `or` around it can decide the
+  whole. `subs` decides no comparison and no property predicate in either.
 - In `f-subs`, a fact of `scope` about a symbol decides no condition in the
   first operand of a `substitute` that binds this symbol, or of a `derivative`
   by it. `f-subs` of `substitute(piecewise(x > 0, 1, 2), x = y)` with
@@ -1544,12 +1552,13 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   `derivative(piecewise(x > 0, x, acos(exp(1))^(-1)), x, 1)`. As in release 0.2,
   the request fails where both branches are found to have no value, where the
   condition is decided and the branch that it selects has none, and where an
-  operand of the condition has none, unless the operand stands inside a
-  `defined`. In none of these cases does it fail where the `piecewise` stands in
-  a branch of another one that can be left out itself. That branch then has no
-  value, unless another part of an `and` or an `or` can decide the condition:
-  `f-subs` of `derivative(piecewise(w > 0, x, piecewise(1 > 0, 1/t, 2)), x, 1)`
-  with `binding=t = 0` was `OutsideDomain` and is
+  operand of the condition has none, unless the `piecewise`, or in the last case
+  the operand, stands inside a `defined`. In none of these cases does it fail
+  where the `piecewise` stands in a branch of another one that can be left out
+  itself. That branch then has no value, unless another part of an `and` or an
+  `or` can decide the condition: `f-subs` of
+  `derivative(piecewise(w > 0, x, piecewise(1 > 0, 1/t, 2)), x, 1)` with
+  `binding=t = 0` was `OutsideDomain` and is
   `derivative(piecewise(w > 0, x, acos(exp(1))^(-1)), x, 1)`. Nor does it fail
   there, as in release 0.2, where the bindings are not written into the call but
   stand around it in a `substitute`; the domain of a value that the call itself
@@ -1564,12 +1573,21 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   `derivative(piecewise(y > 0, 0*log(u), 1/t), x, 1)` with `binding=t = 0` was
   `OutsideDomain` and is
   `derivative(piecewise(y > 0, 0, acos(exp(1))^(-1)), x, 1)` now, which is 0 at
-  $u = 0$ and $y = 1$, where the request has no value. The same rule holds
-  outside these operands for a `piecewise` whose condition still holds another
-  `piecewise` inside a `defined`, a `substitute` (its bound values included) or
-  a `derivative` after the substitution, and for every `piecewise` in the
-  branches of such a one, since its condition can stay undecided now where
-  release 0.2 decided it: `f-subs` of
+  $u = 0$ and $y = 1$, where the request has no value. A `piecewise` that stays
+  now can also hide a base that is 0, or an argument outside a domain, that
+  release 0.2 found after it had chosen the branch. Then the request has an
+  answer although no branch is without a value: `f-subs` of
+  `derivative(x/piecewise(1/u == 0, 1, t), x, 1)` with `binding=t = 0` was
+  `OutsideDomain` and is `derivative(x*piecewise(u^(-1) == 0, 1, 0)^(-1), x, 1)`
+  now, which has a value nowhere, as the request. The old error can also have
+  been wrong: `substitute(1/piecewise(x > 0, t, 1), x = -1)` with
+  `scope=x: positive` and `binding=t = 0` means 1, was `OutsideDomain` and is
+  `substitute(piecewise(x > 0, 0, 1)^(-1), x = -1)` now, which is 1. The same
+  rule holds outside these operands for a `piecewise` whose condition still
+  holds another `piecewise` inside a `defined`, a `substitute` (its bound values
+  included) or a `derivative` after the substitution, and for every `piecewise`
+  in the branches of such a one, since its condition can stay undecided now
+  where release 0.2 decided it: `f-subs` of
   `piecewise(defined(piecewise(1/u == 0, 1, 1/t)), 1/t, 0)` with `binding=t = 0`
   was `0` and is
   `piecewise(defined(piecewise(u^(-1) == 0, 1, acos(exp(1))^(-1))), acos(exp(1))^(-1), 0)`
@@ -1578,13 +1596,12 @@ of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
   place of `1/u == 0` the first of these requests was `OutsideDomain` and has an
   answer now, which has no value for $y \gt 0$, as the request. As in release
   0.2, the request still fails where the condition of the value names an operand
-  without a value in that branch, or one of whose branches has none, as it does
-  with `log(x/t)` or `log(piecewise(y > 0, 1/t, 5))` for the second `1/t`. At
-  every other place outside `defined`, and in `subs` in these operands too, the
-  second change does nothing to such a branch: `f-subs` of
-  `piecewise(y > 0, x, 1/t)` and `subs` of
-  `derivative(piecewise(y > 0, x, 1/t), x, 1)` with `binding=t = 0` fail as in
-  release 0.2.
+  without a value in that branch, or one with such a branch that this rule does
+  not allow in the operand itself, as it does with `log(x/t)` or
+  `log(piecewise(y > 0, 1/t, 5))` for the second `1/t`. At every other place
+  outside `defined`, and in `subs` in these operands too, such a branch fails
+  the request as in release 0.2: `f-subs` of `piecewise(y > 0, x, 1/t)` and
+  `subs` of `derivative(piecewise(y > 0, x, 1/t), x, 1)` with `binding=t = 0`.
 - Where `f-series` has coefficients, its condition holds the poles of the
   parameters that no coefficient shows. For every negative power in the
   expression that it expands whose base does not hold the variable, the
@@ -1674,15 +1691,15 @@ since its condition is longer now or since `f-ask` and `f-series` read the
 expression, and `f-series` the coefficients, once more, even where the condition
 stays the same: `f-ask` of the sum of `piecewise(and(1/x > k, y > k), k, z)` for
 `k` from 1 on runs out of `max_work` from 148 terms on, instead of 151 in
-release 0.2, without the writing of the line. The table gives the least number
-of layers from which a nested request runs out of a default limit, in release
-0.2 and now, with the writing of the line included. The layer `q` inside the
-first one is `1/x`, and `i` counts the layers from 0; the last two rows count
-the terms and the factors, with `k` from 1 on. `f-ask` has `property=real` and
-`scope=x: real, y: real`. The nest is expanded in `z` with `center=0` and
-`order=1`, for `unevaluated` after a multiplication by `abs(z)`. For `f-subs` it
-is the value that is bound to `x` in the input `x`, with `t` in place of its own
-`x`:
+release 0.2, without the writing of the line (with it, from 129 on in both). The
+table gives the least number of layers from which a nested request runs out of a
+default limit, in release 0.2 and now, with the writing of the line included.
+The layer `q` inside the first one is `1/x`, and `i` counts the layers from 0;
+the last two rows count the terms and the factors, with `k` from 1 on. `f-ask`
+has `property=real` and `scope=x: real, y: real`. The nest is expanded in `z`
+with `center=0` and `order=1`, for `unevaluated` after a multiplication by
+`abs(z)`. For `f-subs` it is the value that is bound to `x` in the input `x`,
+with `t` in place of its own `x`:
 
 | Layer | `f-ask` | `f-series`, `unevaluated` | `f-series`, coefficients | `f-subs` |
 | --- | --- | --- | --- | --- |

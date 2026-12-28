@@ -943,7 +943,9 @@ preserving `context.retained()` on every error or cancellation:
   `false`, as for `atan(x)` with `x = 1 + i`. Nothing is found in a call whose
   bindings are deferred to a `substitute` around it, since they are not written
   into it; all bindings of a call are deferred where one has to be. The
-  condition `defined` of the call then says where it has no value: `f-subs` of
+  condition `defined` of the call then says where it has no value. (The domain
+  of a value that the call itself binds, such as `log(t)`, still stands in the
+  condition of the value and can fail the request.) `f-subs` of
   `derivative(piecewise(1/t > 0, x, 2), x, 1)` fails with `t = 0`, and with
   `t = 0` and `x = 3` it is
   `substitute(derivative(piecewise(t^(-1) > 0, x, 2), x, 1), t = 0, x = 3)`.
@@ -973,8 +975,8 @@ preserving `context.retained()` on every error or cancellation:
     exception to this rule, since it leaves no domain (**Limits**).
   - The second rule holds in the whole term of a value that `FunctionValue::new`
     made, whose condition need not cover the term, also after a substitution
-    without a binding and after `FunctionValue::refine`. A decoded value and one
-    that `SeriesExpansion::coefficient` returns count as such values.
+    without a binding and after `FunctionValue::refine`. A decoded value counts
+    as such a value.
 - **Facts about bound symbols.** In the first operand of a `substitute`, the
   names that it binds are other symbols than those outside, and in the first
   operand of a `derivative`, the symbol that it differentiates by also takes the
@@ -999,8 +1001,9 @@ preserving `context.retained()` on every error or cancellation:
   - A decided condition selects its branch, and the substitution fails where
     this has no value: `derivative(piecewise(1 > 0, 1/t, x), x, 1)` fails with
     `t = 0`. It also fails where an operand of the condition has no value, as in
-    `derivative(piecewise(1/t > 0, x, 2), x, 1)`, but not inside a `defined` in
-    the condition.
+    `derivative(piecewise(1/t > 0, x, 2), x, 1)`.
+  - Inside a `defined`, also one in the condition, none of these cases fails the
+    substitution, as the rule for `defined` below states.
   - Where such a `piecewise` stands in a branch that can be left out itself,
     none of these cases fails the substitution, and this branch has no value:
     with `t = 0`,
@@ -1013,6 +1016,12 @@ preserving `context.retained()` on every error or cancellation:
     is `derivative(piecewise(w > 0, x, x), x, 1)`. With `and` in place of this
     `or`, the branch has no value, which is not found: it is
     `piecewise(acos(exp(1))^(-1) > 0, x, 2)`.
+  - A base that is 0, or an argument outside a domain, is not found where a
+    `piecewise` whose condition stays hides it: with `t = 0`,
+    `derivative(x/piecewise(1/u == 0, 1, t), x, 1)` is
+    `derivative(x*piecewise(u^(-1) == 0, 1, 0)^(-1), x, 1)`, which has a value
+    nowhere, while `x/piecewise(1/u == 0, 1, t)`, whose condition is decided,
+    fails with `Fault(OutsideDomain)`.
   - At every other place outside `defined`, but for the next item, such a branch
     fails the substitution, unless it is left out or its `piecewise` has
     cancelled before the substitution, as in `0*piecewise(y > 0, x, 1/t)`. The
@@ -1051,8 +1060,9 @@ preserving `context.retained()` on every error or cancellation:
     `piecewise(1/t > 0, x, 2)`, the substitution fails with
     `Fault(OutsideDomain)`, since this condition holds `x*t^(-1) != 0` or
     `t^(-1) > 0`. So it does with `log(piecewise(y > 0, 1/t, 5))`, where the
-    operand has no value in one branch. `substitute_term` makes no exception for
-    the first operand of a `substitute` or a `derivative`, nor this one.
+    operand has no value in one branch and its own condition does not allow
+    this. `substitute_term` makes no exception for the first operand of a
+    `substitute` or a `derivative`, nor this one.
 - **Parts of a `defined` that have no value.** Inside `defined`, a negative
   power of 0 and a call outside its domain fail neither `substitute_term` nor
   `FunctionValue::substitute`. They make the innermost `defined` around them
@@ -1100,9 +1110,9 @@ preserving `context.retained()` on every error or cancellation:
     $x = 0$. The same holds for a call that has no value and is not found:
     `subs` of `piecewise(defined((a - b)*asin(x)), 3, 4)` with `a = 1`, `b = 1`
     and `x = 1 + pi` is `piecewise(defined(0), 3, 4)`, which is 3, where the
-    input is 4. In the same way a call that cancels when the input is read can
-    select another branch, and a part without a value there makes a `defined`
-    false that is true in the input: `f-subs` of
+    input is 4. In the same way a call that cancels when the input is read can,
+    for example, select another branch, and a part without a value there makes a
+    `defined` false that is true in the input: `f-subs` of
     `piecewise(defined(piecewise(defined(0*log(u)), 1/t, 5)), 3, 4)` with
     `t = 0` is 4 for every `u`, where the input is 3 at $u = 0$. Or it makes a
     comparison without a truth value count that another part of an `and` or an
