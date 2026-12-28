@@ -1294,17 +1294,18 @@ No operation of release 0.2 showed an answer that becomes the state `Undecided`.
   to `false` under the `scope` (the second change).
 - An error `DivisionByZero` of `subs` or `OutsideDomain` of `f-subs` that is
   taken for a sign that the input has no value: inside `defined`, in a branch
-  that such a `defined` leaves out, and for `f-subs` in some branches of a
-  `piecewise` that stays undecided, this is no error now (the second change).
+  that such a `defined` leaves out, and for `f-subs` in some branches of, or
+  around, a `piecewise` that stays undecided, this is no error now (the second
+  change).
 - An answer of `f-subs` in which a second substitution is made: its condition
   names the poles of the values that were bound, so the second request fails
-  with `OutsideDomain` where it meets one, as with `t = 0` in the answer for `z`
-  with `x = 1/t`. The answer can also hold a condition that release 0.2 decided,
-  or a term without a value, and the second request can run out of `max_nodes`
-  or fail with `OutsideDomain`. Larger limits help against the first only. All
-  bindings in one request are cheaper; they mostly give the answer where the
-  limit was the reason, but not where a condition that stays holds a pole (the
-  second change).
+  with `OutsideDomain` where this makes the condition `false`, as with `t = 0`
+  in the answer for `z` with `x = 1/t`. The answer can also hold a condition
+  that release 0.2 decided, or a term without a value, and the second request
+  can run out of `max_nodes` or fail with `OutsideDomain`. Larger limits help
+  against the first only. All bindings in one request are cheaper; they mostly
+  give the answer where the limit was the reason, but not where a condition that
+  stays holds a pole (the second change).
 
 | Class | Request | Release 0.2 | Release 0.3 |
 | --- | --- | --- | --- |
