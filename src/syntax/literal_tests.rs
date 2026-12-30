@@ -17,9 +17,10 @@ use super::tests::{check_postorder, context, tokens};
 use super::tree::{
     SyntaxEntry, SyntaxLiteral, SyntaxNode, SyntaxOperator, SyntaxShape, SyntaxTree, text_at,
 };
+use super::{UserCallTable, parse_literal, read_literal_tree};
 use crate::context::{CancelFlag, CancelProbe, MonotonicClock};
 use crate::test_support::Sequence;
-use crate::value::MapKey;
+use crate::value::{MapKey, Value};
 use crate::{Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Span};
 
 // ---------------------------------------------------------------------------
@@ -1947,4 +1948,145 @@ fn seeded_15000_written_literals_use_every_production() {
     }
     let outcomes = [changed, repeated, reserved, bound_twice];
     assert!(outcomes.iter().all(|count| *count >= 100), "{outcomes:?}");
+}
+
+// ---------------------------------------------------------------------------
+// `read_literal_tree`
+
+// Reading a tree without a table or with an empty one and building a value from
+// it matches `parse_literal` in value, error kind and span, and work charged.
+#[test]
+fn a_literal_built_from_its_tree_is_the_parsed_one() {
+    let empty = UserCallTable::new();
+    for source in [
+        "true",
+        r#""hello\n""#,
+        "[1, 2 + x, true]",
+        "(1,)",
+        "()",
+        r#"{a: [1, 2], b: "ok"}"#,
+        r#"{1: "one", true: 2}"#,
+        "sin(x) + 1",
+        "[1, 1/0]",
+        "[1, 2] + 1",
+        "{a: 1, a: 2}",
+        "[1,",
+        "f(1)",
+        r#""a"#,
+        "",
+        "[f(1)]",
+        "piecewise(f(x) == 1, 1, 2)",
+        r#"["a"#,
+    ] {
+        for limits in [
+            Limits::new(),
+            Limits::new().with_max_work(5),
+            Limits::new().with_max_nodes(2),
+            Limits::new().with_max_depth(1),
+        ] {
+            let mut whole = Context::new(limits, CancelFlag::new());
+            let expected = parse_literal(source, &mut whole);
+            for calls in [None, Some(&empty)] {
+                let mut staged = Context::new(limits, CancelFlag::new());
+                let built = match read_literal_tree(source, calls, &mut staged) {
+                    Ok(tree) => {
+                        check_postorder(source, &tree.nodes);
+                        Value::from_literal(source, tree, &mut staged)
+                    }
+                    Err(error) => Err(error),
+                };
+                assert_eq!(staged.work_used(), whole.work_used(), "{source}");
+                match (&expected, &built) {
+                    (Ok(left), Ok(right)) => {
+                        assert!(left.stored_eq(right, &mut context()).unwrap(), "{source}");
+                    }
+                    (Err(left), Err(right)) => {
+                        assert_eq!(left.kind(), right.kind(), "{source}");
+                        assert_eq!(left.span(), right.span(), "{source}");
+                    }
+                    _ => panic!("{source}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn read_literal_tree_recognizes_user_calls_and_checks_arity() {
+    let mut calls = UserCallTable::new();
+    calls.insert("f", 2);
+
+    let direct_source = "f(1, 2)";
+    let mut direct_ctx = context();
+    let direct_tree = read_literal_tree(direct_source, Some(&calls), &mut direct_ctx).unwrap();
+    check_postorder(direct_source, &direct_tree.nodes);
+    assert_eq!(
+        shown(direct_source, &direct_tree),
+        "user f 0..7 [number 1 2..3, number 2 5..6]"
+    );
+
+    let container_source = r#"[f(1, "a"), record(k: f(x, true))]"#;
+    let mut ctx = context();
+    let container_tree = read_literal_tree(container_source, Some(&calls), &mut ctx).unwrap();
+    check_postorder(container_source, &container_tree.nodes);
+    assert_eq!(
+        shown(container_source, &container_tree),
+        r#"list 0..34 [user f 1..10 [number 1 3..4, text "a" 6..9], record 12..33 [{19..32 k 19..20: user f 22..32 [symbol x 24..25, truth true 27..31]}]]"#
+    );
+
+    let expr_source = "f(1, x) + 1";
+    let mut expr_ctx = context();
+    let expr_tree = read_literal_tree(expr_source, Some(&calls), &mut expr_ctx).unwrap();
+    check_postorder(expr_source, &expr_tree.nodes);
+    assert_eq!(
+        shown(expr_source, &expr_tree),
+        "sum 0..11 [user f 0..7 [number 1 2..3, symbol x 5..6], + number 1 10..11]"
+    );
+
+    // Without a call table, or with an empty one, `f(...)` is an unknown call head.
+    let err_none = read_literal_tree("f(1, 2)", None, &mut context()).unwrap_err();
+    assert_eq!(place(&err_none), syntax(0, 1));
+    let empty = UserCallTable::new();
+    let err_empty = read_literal_tree("f(1, 2)", Some(&empty), &mut context()).unwrap_err();
+    assert_eq!(place(&err_empty), syntax(0, 1));
+
+    // Wrong arity against the call table fails with Syntax over the call span.
+    let err_arity = read_literal_tree("[f(1)]", Some(&calls), &mut context()).unwrap_err();
+    assert_eq!(place(&err_arity), syntax(1, 5));
+
+    // Built-in collection constructors remain constructors even if the table holds a name.
+    let mut built_in = UserCallTable::new();
+    built_in.insert("list", 1);
+    let list_source = "list(1, 2)";
+    let list_tree = read_literal_tree(list_source, Some(&built_in), &mut context()).unwrap();
+    check_postorder(list_source, &list_tree.nodes);
+    assert_eq!(
+        shown(list_source, &list_tree),
+        "list 0..10 [number 1 5..6, number 2 8..9]"
+    );
+}
+
+#[test]
+fn read_literal_tree_malformed_string_fails_before_first_charge() {
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let mut ctx = Context::new(Limits::new(), flag.clone());
+    let err = read_literal_tree("\"a", None, &mut ctx).unwrap_err();
+    assert_eq!(place(&err), syntax(0, 2));
+    assert_eq!(ctx.work_used(), 0);
+
+    // The length and level 1 are checked before any token is charged.
+    for limits in [
+        Limits::new().with_max_input_bytes(1),
+        Limits::new().with_max_depth(0),
+    ] {
+        let mut ctx = Context::new(limits, flag.clone());
+        let err = read_literal_tree("[]", None, &mut ctx).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+        assert_eq!(ctx.work_used(), 0);
+    }
+
+    let mut ctx_open = Context::new(Limits::new(), flag);
+    let err_open = read_literal_tree("[\"a", None, &mut ctx_open).unwrap_err();
+    assert_eq!(err_open.kind(), ErrorKind::Cancelled);
 }

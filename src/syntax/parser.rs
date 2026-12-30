@@ -387,7 +387,8 @@ pub(super) fn read_literal(source: &str, context: &mut Context) -> Result<Syntax
 }
 
 /// Reads `source` as a literal (`literal_input`), optionally recognizing calls
-/// of the user functions of `calls`, into its syntax tree.
+/// of the user functions of `calls`, into its syntax tree. With no table or an
+/// empty one, it is read as [`read_literal`] does.
 pub(super) fn read_literal_with_calls(
     source: &str,
     calls: Option<&UserCallTable>,

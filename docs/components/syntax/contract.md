@@ -298,10 +298,14 @@ points that take a table, compiles a unit:
 ### Terms in the place of syntax nodes
 
 A caller inside the crate can read an input, and then have a term of its own
-used where the input has a name or another part. `read_tree` and
-`read_condition_tree`, crate-internal, read an `input` and a `condition_input`
-into their syntax tree and build nothing. `SyntaxTerms`, which holds such a tree
-and builds the term of a node by its index, has two methods for this:
+used where the input has a name or another part. `read_tree`,
+`read_condition_tree` and `read_literal_tree`, crate-internal, read an
+`input`, a `condition_input` and a `literal_input` into their syntax tree and
+build nothing. `read_literal_tree` also takes an optional `UserCallTable`:
+without one, or with an empty one, it reads as `parse_literal` does, and with
+one the input may also call the functions of the table. `SyntaxTerms`, which
+holds such a tree and builds the term of a node by its index, has two methods
+for this:
 
 - `place(index, value)` puts `value`, a term or an error, in the place of the
   node, which may be of any kind. When the building reaches the node, it charges
@@ -902,16 +906,16 @@ map_key         = truth_lit | [ "-" ] , integer_lit | string_lit ;
 - **Calls.** A name before `(` is, in this order, a registered function, a
   special form, `root` or `croot`, and one of the constructors `list`,
   `tuple`, `record` and `map`; any other fails with `Syntax` at the name,
-  unless it is a [user function](#calls-of-user-functions) of a program. A
-  constructor's name that no `(` follows is a symbol. The production
-  `lit_call` writes every argument as an expression, but the special forms
-  keep the roles of their arguments from `input`: the first argument of
-  `piecewise` is a condition, the second of `derivative` a variable, and
-  those of `substitute` from the second on are bindings. Every operand in
-  them may be a literal, as in `piecewise([1] == [1], 1, 2)` and
-  `substitute(x, x = "a")`. At the start of a condition, `true` and `false`
-  are its truth literals, as in `condition_input`, so
-  `piecewise(true == x, 1, 2)` fails at `==`.
+  unless it is a [user function](#calls-of-user-functions) of a program or of
+  the table that `read_literal_tree` is given. A constructor's name that no
+  `(` follows is a symbol. The production `lit_call` writes every argument as
+  an expression, but the special forms keep the roles of their arguments from
+  `input`: the first argument of `piecewise` is a condition, the second of
+  `derivative` a variable, and those of `substitute` from the second on are
+  bindings. Every operand in them may be a literal, as in
+  `piecewise([1] == [1], 1, 2)` and `substitute(x, x = "a")`. At the start of
+  a condition, `true` and `false` are its truth literals, as in
+  `condition_input`, so `piecewise(true == x, 1, 2)` fails at `==`.
 - **Parentheses.** `(e)` groups `e`, whatever `e` is, `()` is the empty tuple
   and `(e,)` the tuple of one element.
 - **Braces.** `{}` is the empty map, and the empty record is `record()`. The
@@ -1285,10 +1289,10 @@ with how many arguments. The parser resolves the name of a call by these rules:
   only when it is none of them, so a function may be called `is_prime`. One
   function of the parser, `value_head`, decides on the heads in value position.
   The arguments are expressions as in the place of the call: `expression` in
-  `input` and in the body of an immediate function, and `lit_expr` in the rest
-  of a program. Their number is that of the table, 0 included, as in `c()`; any
-  other fails with `Syntax` over the whole call. A name that the table does not
-  hold fails with `Syntax` at the name.
+  `input` and in the body of an immediate function, and `lit_expr` in a
+  `literal_input` and in the rest of a program. Their number is that of the
+  table, 0 included, as in `c()`; any other fails with `Syntax` over the whole
+  call. A name that the table does not hold fails with `Syntax` at the name.
 - **Built-in names in the table.** An entry with a
   [built-in name](#names-of-functions-and-parameters) changes nothing, at every
   place: `sin(1)` is the registered function, `if is_real(x)` the predicate,
@@ -1685,7 +1689,8 @@ and the returned term does not name the grammar.
 [collection and string literals](#collection-and-string-literals) and returns
 [the value](#the-values-of-literals) of the literal.
 
-- **Implemented here.** `read_literal` and `value_head` in
+- **Implemented here.** `read_literal_tree` in `src/syntax.rs`,
+  `read_literal`, `read_literal_with_calls` and `value_head` in
   `src/syntax/parser.rs`, `src/syntax/parser/collection.rs`,
   `src/syntax/string.rs`, the tokens of `LexMode::Extended` in
   `src/syntax/lexer.rs`, `SyntaxTerms` in `src/syntax/build.rs`, and
@@ -1713,11 +1718,14 @@ and the returned term does not name the grammar.
   `reading_charges_tokens_digits_nodes_and_keys`,
   `keys_and_entries_are_checked_as_they_are_completed`,
   `every_open_literal_is_one_level` and
-  `deep_literals_are_read_on_a_2_mib_stack`; and the terms in
+  `deep_literals_are_read_on_a_2_mib_stack`; the terms in
   `the_terms_of_the_elements_are_those_of_their_text`,
   `a_literal_is_no_operand_of_a_term` and
-  `a_node_is_taken_out_of_the_tree_once`. For the values, in
-  `tests/literals.rs`: the values of the examples in
+  `a_node_is_taken_out_of_the_tree_once`; and `read_literal_tree` in
+  `a_literal_built_from_its_tree_is_the_parsed_one`,
+  `read_literal_tree_recognizes_user_calls_and_checks_arity` and
+  `read_literal_tree_malformed_string_fails_before_first_charge`. For the
+  values, in `tests/literals.rs`: the values of the examples in
   `the_examples_of_the_contract_have_their_values` and
   `literals_build_the_values_they_display`; the two ways of writing a
   container in `both_ways_of_writing_a_container_give_the_same_value`; names,
@@ -2374,10 +2382,9 @@ a rewrite; none of its code has been extracted. The compiler,
   `UserCallTable`, has a private field and no invariant, since every map from
   names to numbers is a table, so no compile-time guard is needed (6). There is
   no `cfg` other than the test modules and the
-  `#[cfg_attr(not(test), expect(dead_code, ..))]` of `read_condition_tree`,
-  `SyntaxTerms::place` and `SyntaxTerms::is_built`, which changes a lint and not
-  the code (7). There is no `Cell` and no `RefCell` (8), and the library forbids
-  `unsafe` code (9).
+  `#[cfg_attr(not(test), expect(dead_code, ..))]` of `read_literal_tree` and
+  `SyntaxTerms::is_built`, which changes a lint and not the code (7). There is
+  no `Cell` and no `RefCell` (8), and the library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
   the records that the [term core](../terms/contract.md#extractability) cites.
   Recorded as external: `Vec::pop`, `Vec::is_empty`, `str::len`, `String::len`,
