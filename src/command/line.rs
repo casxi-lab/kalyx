@@ -454,7 +454,8 @@ fn write_precharged_conditioned_answer_line(
 /// `-` when the value has none, after the versions of `outcome`: the line of
 /// every value kind but a term. The kind is a name of the table of value
 /// kinds, and the display of the kind gives the other three fields as
-/// printable ASCII, so none is escaped.
+/// UTF-8 text without control characters, and the line adds no escapes to
+/// them.
 ///
 /// # Errors
 ///

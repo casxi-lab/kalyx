@@ -1025,7 +1025,8 @@ fn framed(error: Error, frames: &[(&'static str, u64)]) -> Error {
 // versions, the kind, the text, the condition and the assumptions, `-` for a
 // part that the value does not have. Each field with its tab is charged and
 // written, so the output charged is the length of the line, and the three
-// texts are printable ASCII. This test constructs a representative
+// texts are UTF-8 without control characters (printable ASCII for kinds
+// whose display writes no string). This test constructs a representative
 // eight-field answer line directly from its parts to cover condition and
 // assumptions fields.
 #[test]

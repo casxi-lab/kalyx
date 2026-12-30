@@ -383,8 +383,24 @@ pub(super) fn read_field_element(
 /// nodes are those of an expression and, for the truth values, strings and
 /// collections in it, literals.
 pub(super) fn read_literal(source: &str, context: &mut Context) -> Result<SyntaxTree> {
+    read_literal_with_calls(source, None, context)
+}
+
+/// Reads `source` as a literal (`literal_input`), optionally recognizing calls
+/// of the user functions of `calls`, into its syntax tree.
+pub(super) fn read_literal_with_calls(
+    source: &str,
+    calls: Option<&UserCallTable>,
+    context: &mut Context,
+) -> Result<SyntaxTree> {
     check_entry(source, context)?;
-    let parser = read_tokens_from(source, LexMode::Extended, SyntaxStep::Operand(1), context)?;
+    let parser = read_tokens_with(
+        source,
+        LexMode::Extended,
+        SyntaxStep::Operand(1),
+        calls,
+        context,
+    )?;
     Ok(SyntaxTree {
         nodes: parser.nodes,
     })

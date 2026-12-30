@@ -71,7 +71,7 @@ this contract for:
   cancelled `derivative` of order 1 or more that holds neither of the two
   other calls, keep no domain, and the answers that the first change takes
   away are not given back in this release; all as listed in
-  [changed results of released operations](#changed-results-of-released-operations)); and
+  [changed results of released operations](#changed-results-of-released-operations));
 - release 0.3 on 2026-12-28 (the second change as it is in the library, where
   the item before this one does not say it or says something else: `subs` has an
   answer where a part inside `defined` divides by 0 or a branch that such a
@@ -98,7 +98,19 @@ this contract for:
   change takes away and that are given back; the answers of `f-subs`, `f-ask`,
   `f-series` and, rarely, `subs` that run out of a default limit, right ones
   among them, and the numbers of layers, which were those of a prototype; and a
-  weaker promise about the bytes of the lines of released operations).
+  weaker promise about the bytes of the lines of released operations); and
+- release 0.3 on 2026-12-30 (the characters of the fields of an `answer`
+  and a `committed` line: the text is no longer always printable ASCII, how a
+  display writes a string in it, and that the escapes of a message do not
+  apply to it; the bytes at which a reader ends a line and a field; the
+  requests that fail before their first charge point: an input of `eval` that
+  release 0.1 failed without a charge and that is now charged first, a
+  malformed string at the start of an input whose start symbol has string
+  literals, and a row of its own for an operation that reads neither the
+  variable nor `input` and has no required role; and, in the order of a
+  request and in the rule below that repeats it, that such an operation,
+  unless it is session-only, goes from step 2 to step 8 when `execute` runs
+  it with an empty operand table).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -700,7 +712,8 @@ signature has no required role of the table, every case of
 `vectors/r02.tsv` and every request of the three operations of release 0.1
 among them, takes the steps of release 0.1 in their order with their
 charges, as in release 0.2, except that a session-only operation fails at
-step 2. Whether the whole work of
+step 2, and that any other operation that reads neither the variable nor
+`input` goes from step 2 to step 8. Whether the whole work of
 such a request is that of release 0.1 once the parser looks up a table of
 calls is not part of this rule: work is not compared across releases, and
 the replay of the answer vectors does not compare it; what a changed charge
@@ -2079,17 +2092,24 @@ clock.
   between two requests itself. Which requests those are depends on the
   request:
 
-  The first four rows below apply to stateless `execute`, and the fifth row
+  The first five rows below apply to stateless `execute`, and the sixth row
   applies to `Session::execute`. The first two rows are those of an empty
-  operand table and a signature without a required role of the table, such
-  as every case of `vectors/r02.tsv` and every request of the three
-  operations of release 0.1, whose first charge point and the failures
-  before it are those of release 0.1:
+  operand table, a signature without a required role of the table, and an
+  operation that reads `input`. Every case of `vectors/r02.tsv` and every
+  request of the three operations of release 0.1 that `execute` runs with an
+  empty operand table is in one of these two rows, and its first charge point
+  and the failures before it are those of release 0.1, except that an input of
+  `eval` whose first token is `,`, `=`, `==`, `!=`, `<`, `<=`, `>` or `>=`,
+  which release 0.1 failed without a charge, is now charged for that token
+  before it fails. The third row is that of the same table and signature and
+  an operation that reads neither the variable nor `input`; no request of
+  release 0.1 is in it:
 
   | Request | First charge point | Fails before it with its own error |
   | --- | --- | --- |
   | An empty operand table, a signature without a required role of the table, and an operation that reads the variable, such as `expand` and `diff` | the charge of the variable in step 5 | settings other than the default, an unknown operation, and a malformed or reserved variable, read once by the rule of symbol names before its charge; every failure of the parser, that of an input over `max_input_bytes` and that of an empty input included, comes after this charge, so cancellation comes first |
-  | An empty operand table, a signature without a required role of the table, and an operation that does not read the variable, such as `eval` | the first token of the input, or its end when it is empty, which the parser reads and then charges | settings other than the default, an unknown operation, an input over `max_input_bytes` and a `max_depth` of 0, also for an empty input, both of which the parser checks before it reads the input and neither of which is a charge point, and an input whose first character after the whitespace starts no token, such as `@`; otherwise an empty input fails after the parser charges its end, so cancellation comes first |
+  | An empty operand table, a signature without a required role of the table, and an operation that does not read the variable and reads `input`, such as `eval` | the first token of the input, or its end when it is empty, which the parser reads and then charges | settings other than the default, an unknown operation, an input over `max_input_bytes` and a `max_depth` of 0, also for an empty input, both of which the parser checks before it reads the input and neither of which is a charge point, an input whose first character after the whitespace starts no token, such as `@`, and, for an operation that reads `input` with a start symbol that has string literals, such as `literal_input`, an input whose first token is a malformed [string literal](../../semantics.md#extended-scope-masks-literals-strings-and-programs), such as `"a`, which the parser checks as a whole before it charges it; otherwise an empty input fails after the parser charges its end, so cancellation comes first |
+  | An empty operand table, a signature without a required role of the table, and an operation that reads neither the variable nor `input` | the first charge of the operation in step 8 | only settings other than the default and an unknown operation |
   | A nonempty operand table | its first entry | only settings other than the default and an unknown operation |
   | An empty operand table and a signature with a required role of the table | the first charge of step 4 | only settings other than the default and an unknown operation |
   | Every request through `Session::execute` | the charge of step 2b | only settings other than the default and an unknown operation |
@@ -2565,7 +2585,9 @@ that gives a value in `Session::execute`, the version overflow and then the
 session storage pool of step 9. The first failure ends the request. A request
 run through `execute` with an empty table and a signature
 without a required role of the table takes the steps of release 0.1 with
-their charges, except that a session-only operation fails at step 2.
+their charges, except that a session-only operation fails at step 2, and that
+any other operation that reads neither the variable nor `input` goes from
+step 2 to step 8.
 
 - **Implemented here.** `result_of` in `src/command.rs`, `run` and the
   operations in `src/command/dispatch.rs`, `src/command/multivariate.rs` and
