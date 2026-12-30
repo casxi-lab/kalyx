@@ -1025,7 +1025,8 @@ fn framed(error: Error, frames: &[(&'static str, u64)]) -> Error {
 // versions, the kind, the text, the condition and the assumptions, `-` for a
 // part that the value does not have. Each field with its tab is charged and
 // written, so the output charged is the length of the line, and the three
-// texts are printable ASCII. This test constructs a representative
+// texts are UTF-8 without control characters (printable ASCII for kinds
+// whose display writes no string). This test constructs a representative
 // eight-field answer line directly from its parts to cover condition and
 // assumptions fields.
 #[test]
@@ -1915,7 +1916,7 @@ fn library_literals() -> Vec<String> {
 }
 
 /// The functions of the library that read a text by the grammar.
-const READERS: [&str; 19] = [
+const READERS: [&str; 20] = [
     "parse",
     "parse_binding",
     "parse_call",
@@ -1930,6 +1931,7 @@ const READERS: [&str; 19] = [
     "parse_with_calls",
     "read_call_tree",
     "read_condition_tree",
+    "read_literal_tree",
     "read_program_tree",
     "read_tree",
     "read_tree_with_calls",
@@ -2023,6 +2025,7 @@ fn operands_are_read_in_one_place() {
                 | "parse_user_function"
                 | "parse_with_calls"
                 | "read_call_tree"
+                | "read_literal_tree"
                 | "read_program_tree"
                 | "read_tree_with_calls"
                 | "read_user_function_tree"

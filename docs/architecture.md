@@ -1763,7 +1763,9 @@ commits the change of a mutating operation that gives a value. The stateless
 - **Requests of the form of 0.1.** A request that the stateless `execute` runs,
   with an empty table and a signature that has no required table role, takes
   the steps of the command entry in the order and with the charges of 0.1,
-  except that an operation that needs a session fails at step 2. Such are the
+  except that an operation that needs a session fails at step 2, and that any
+  other operation that reads neither the variable nor `input` goes from step 2
+  to step 8. Of this form are the
   requests of the three operations of 0.1 with an empty table, and so every
   request of `vectors/r02.tsv`. Whether all the work of such a request stays
   that of 0.1 once the parser reads the call table is not part of this: work
@@ -1771,11 +1773,14 @@ commits the change of a mutating operation that gives a value. The stateless
 - **The first charge.** Every entry of the table and every required role is
   charged before it is checked, so an error of a role comes after a charge
   point, and with cancellation set the request fails with `Cancelled`. A
-  request whose table is not empty, or whose signature has a required table
-  role, fails before its first charge only for settings other than the
-  default and for an unknown operation; every other request keeps the list of
-  0.1. In the stateless `execute`, an operation that needs a session also fails
-  before the first charge, whatever its table and its signature.
+  request whose table is not empty, whose signature has a required table role,
+  or whose operation reads neither the variable nor `input` fails before its
+  first charge only for settings other than the default and for an unknown
+  operation. Every other request fails before its first charge only where 0.1
+  does, except that an operation that reads its input with a start symbol that
+  has string literals also fails there for a malformed string at the start of
+  that input. In the stateless `execute`, an operation that needs a session
+  also fails before the first charge, whatever its table and its signature.
   In `Session::execute` the first charge of every request is that of the
   version of the session, so only the settings and an unknown operation fail
   before it.
@@ -1841,7 +1846,9 @@ fields is fixed jointly by the line kind and field 5 (the value kind), and a
   condition is true, and `-` for a kind that has no condition part.
   ASSUMPTIONS is the scope of the value in the spelling of the role
   `scope`, and `-` for a kind that has no scope part or for a scope
-  without facts. The three fields hold printable ASCII. TEXT parses by the
+  without facts. CONDITION and ASSUMPTIONS hold printable ASCII, and so does
+  TEXT unless the display of the value writes a string, which it writes as a
+  string literal; no field holds a control character. TEXT parses by the
   input grammar or by the display grammar that the table of value kinds
   names for its kind; CONDITION and ASSUMPTIONS read back with
   `condition_input` and `scope_input`. The condition and the scope of a

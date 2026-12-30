@@ -918,9 +918,9 @@ of any size, such as `-2/3`.
 **Value lines.** The fifth field is the display text of the term of the
 result, as the [term core](components/terms/contract.md#display) writes it:
 input of this grammar that [reads back](#reading-display-text-back) as the
-same term. Display text holds only printable ASCII characters, so it is
-written as it is. Results are compared with expected answers by their
-canonical terms, never by this text.
+same term. The display text of a term holds only printable ASCII characters,
+so it is written as it is. Results are compared with expected answers by
+their canonical terms, never by this text.
 
 **State lines.** The fifth field is the name of the mathematical state:
 `NotConverged`, `Unevaluated`, `NotApplicable`, `Undecided` or
@@ -948,7 +948,18 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
 | Decimal approximation (field 9 of `answer`, field 10 of `committed`) | present unconditionally on `real-ball` and `complex-ball` `answer` lines (field 9) and `committed` lines (field 10), for both `ball` and `approx`, and absent on every other kind; display-only and exempt from the read-back rule, specified below |
 
-These fields are printable ASCII, so none is escaped.
+These fields are UTF-8 text without control characters, and the line adds no
+escapes to them: a reader takes each field as it is, and does not undo in it
+the escapes of a message (**Escaping** below). The kind, the condition, the
+assumptions and the decimal approximation are printable ASCII. The text is
+printable ASCII too, unless the display of the value writes a string, such as
+that of a `text` or of a `list` that holds a `text`. A display writes a string
+as a [string literal](#extended-scope-masks-literals-strings-and-programs): it
+escapes the quotation mark, the backslash and every control character
+(`char::is_control`, so U+0080 to U+009F as well), and keeps every other
+character as it is, bidirectional controls such as U+202E and the separators
+U+2028 and U+2029 included. A reader ends a line at the byte `0x0A` and a
+field at the byte `0x09`, and at no other character.
 
 The condition and the text belong together: the value holds where the condition
 is true and the text has a value. So the condition of a `function-value` need
@@ -988,7 +999,12 @@ When the committed value is `real-ball` or `complex-ball`, field 10 is
 present unconditionally with the exact bytes, pure-integer computation,
 `max_work` and `charge_output` charging, fixed rounding exception and
 read-back exemption of field 9 of an `answer` line. All fields of a
-`committed` line are printable ASCII, so none is escaped.
+`committed` line are UTF-8 text without control characters, and the line adds
+no escapes to them. All but field 7, the text, are printable ASCII. Field 7
+follows the rule of field 6 of an `answer` line above, so it is printable
+ASCII unless the display of the value writes a string, and always for the
+kind `term`. The line and its fields end at the same bytes as those of an
+`answer` line.
 
 **Trailing decimal approximation of `real-ball` and `complex-ball` lines
 (`answer` field 9, `committed` field 10).** This trailing field (field 9 on
@@ -1180,8 +1196,11 @@ frame, is written as an `error` line, with the fields of release 0.1.
 written `\\`, a tab `\t`, a line feed `\n`, a carriage return `\r`, and every
 other byte from `0x00` to `0x1F` and the byte `0x7F` as `\x` and two
 lowercase hexadecimal digits, such as `\x1b`. Every other byte is written as
-it is, so UTF-8 text stays UTF-8. No other field holds a byte that needs
-escaping.
+it is, so UTF-8 text stays UTF-8. This rule applies to no other field. The
+display text of a value can hold a backslash, since a display writes a string
+as a [string literal](#extended-scope-masks-literals-strings-and-programs),
+with `\u{<hex>}` where a message has `\xHH`; those escapes are part of the
+text, and a reader of the line leaves them as they are.
 
 **Examples.** In these lines `⇥` stands for a tab, and the line feed at the
 end of each line is not shown:
