@@ -1,0 +1,11 @@
+# The std paths that only the program, src/main.rs, may use, besides those
+# of guard/std-paths.txt, checked by the guard step of `cargo xtask check`.
+# With them `kalyx repl` will start the program `kalyx-repl` in its place.
+#
+# One entry per line, in the form of the `std::` entries of
+# guard/std-paths.txt; blank lines and lines that start with `#` are skipped.
+# An entry may not also be permitted by guard/std-paths.txt, which holds for
+# the library. Extending this list is a reviewed change of its own.
+std::env::current_exe
+std::os::unix::process::CommandExt
+std::process::Command

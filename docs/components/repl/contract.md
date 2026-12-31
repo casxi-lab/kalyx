@@ -6,7 +6,7 @@ independent Cargo workspace topology, exact-pinned signal-handling dependency
 and safe `CancelProbe` bridge, repository guard allowlist and library-isolation
 invariants, interactive line syntax, Ctrl-C behavior, unified exit-code
 compliance, and the boundary with external UI hosts ahead of the implementation
-crate.
+of the session.
 
 The [architecture](../../architecture.md#later-foundations) places the
 standalone interactive REPL at the outer front-end layer for release 0.3.
@@ -19,8 +19,10 @@ one-shot CLI option syntax and `kalyx repl` subcommand dispatch to
 to [context](../context/contract.md), and user functions and program blocks to
 [user functions and programs](../program/contract.md).
 
-**Status.** Planned for release 0.3; no standalone REPL crate (`repl/`) exists
-in this repository yet.
+**Status.** Planned for release 0.3. The crate `repl/` exists with its lock
+file, its package list and its
+[guard rules](#guard-allowlist-and-repository-check-policy); the session is
+not implemented yet, and `kalyx-repl` says so and exits with status 2.
 
 ## Scope and external UI-host boundary
 
@@ -57,8 +59,9 @@ in this repository yet.
     `rust-version = "1.99"`, `[lints.rust] unsafe_code = "forbid"`, and
     `[profile.release] overflow-checks = true`, matching the repository
     precedent of `xtask/` and `checks/allocation/`.
-  - Root `Cargo.toml` lists `"repl"` in `[workspace] exclude` and `"repl/"` in
-    package `exclude`.
+  - Root `Cargo.toml` lists `"repl"` in `[workspace] exclude` and `"/repl/"` in
+    package `exclude`; without the leading `/`, the published package would
+    also lack this page.
   - `repl/Cargo.toml` depends on `kalyx = { path = ".." }` through the public
     `kalyx` API only (`kalyx::session::Session`, `kalyx::command::operations`,
     `kalyx::command::serialize`, `kalyx::context::CancelProbe`, and related
@@ -114,22 +117,46 @@ in this repository yet.
     `kalyx-repl` or any signal crate.
   - `guard/repl-crates.txt` lists the exact set of registry packages permitted
     in `repl/Cargo.lock`.
-- **Guard rules (`check_repl_crate` in `xtask/src/guard.rs`).** `"repl/"` is
-  added to `NOT_PACKAGE`, and a dedicated guard check enforces every invariant
-  mechanically on every CI run:
-  1. `repl/Cargo.toml` sets `publish = false`, `license = "MIT"`,
-     `unsafe_code = "forbid"`, `overflow-checks = true`, and an exact `=`
-     version pin on `signal-hook`.
-  2. `repl/Cargo.lock` holds only `kalyx`, `kalyx-repl`, and the exact set of
-     packages listed in `guard/repl-crates.txt`, with zero denied crates.
-  3. Root `Cargo.lock` and root `guard/crates.txt` hold zero occurrences of
-     `kalyx-repl` and zero occurrences of REPL-only signal crates
-     (`signal-hook`, `signal-hook-registry`, `ctrlc`, `errno`).
-  4. `repl/src/` contains no `#[path]` or `include!` directives bypassing crate
-     visibility and references `kalyx` exclusively through its public API.
-  5. Binary-only process-dispatch `std` paths (`std::process::Command`,
-     `std::env::current_exe`, `std::os::unix::process::CommandExt`) are allowed
-     exclusively in `src/main.rs` and remain forbidden in `src/lib.rs`.
+- **Guard rules (`check_repl_crate` in `xtask/src/guard/repl.rs`).** The
+  source scan of the library skips `repl/`, and a check of its own holds the
+  crate to these rules on every CI run:
+  1. **Manifest.** `repl/Cargo.toml` is valid TOML. It sets
+     `name = "kalyx-repl"`, `publish = false`, `license = "MIT"` and
+     `unsafe_code = "forbid"`, and an empty `[workspace]`. Its only profile is
+     `[profile.release]` with `overflow-checks = true` alone, so that the
+     manifest turns the checks off for no package, `kalyx` included. It depends
+     on `kalyx = { path = ".." }` and on `signal-hook`, given as
+     `{ version = "=X.Y.Z", default-features = false }`, and on nothing else.
+     It has no table besides `package`, `workspace`, `dependencies`, `lints`
+     and `profile`, and in `[package]` no key besides `name`, `version`,
+     `description`, `edition`, `license`, `publish` and `rust-version`: no key
+     names another source file, replaces a package or leaves out a target.
+  2. **Lock file.** `repl/Cargo.lock` holds only `kalyx` and `kalyx-repl`,
+     each once and from the repository, and the exact set of packages listed
+     in `guard/repl-crates.txt`, by name, all from crates.io, with zero denied
+     crates. The lock file itself fixes their versions.
+  3. **Library.** Root `Cargo.lock` and root `guard/crates.txt` hold zero
+     occurrences of `kalyx-repl` and zero occurrences of REPL-only signal
+     crates (`signal-hook`, `signal-hook-registry`, `ctrlc`, `errno`), and
+     root `Cargo.toml` excludes `repl` from its workspace and `/repl/` from the
+     published package.
+  4. **Sources.** `repl/` holds the manifest, the lock file and, below
+     `repl/src/` and `repl/tests/`, regular files that are not the manifest or
+     the lock file of another crate: no build script, no Cargo configuration,
+     no symbolic link and no submodule. `repl/src/` contains no `include!` and
+     no `#[path]`, nor a macro metavariable in an attribute, which could stand
+     for one. So no source file of the library is compiled into the session,
+     and the compiler gives it the public API of `kalyx` alone.
+  5. **Program paths.** The `std` paths with which the program starts another
+     (`std::process::Command`, `std::env::current_exe`,
+     `std::os::unix::process::CommandExt`) are listed in
+     `guard/bin-std-paths.txt`, which holds for `src/main.rs` alone. An entry
+     of `guard/std-paths.txt` may not permit one of them, or a part of one,
+     and the package may not compile `src/main.rs` as a module, as
+     [the guard](../../../CONTRIBUTING.md#guard) states.
+
+  The rules see names and tokens, not types, and stop what a change could
+  bring in unnoticed. A macro written to deceive them is left to review.
 
 ## Interactive line syntax, Ctrl-C handling, and exit codes
 
@@ -186,9 +213,11 @@ returning the highest status observed across processed lines (`0 < 1 < 2 < 3`)
 and stopping immediately with `3` on any stdin/stdout stream failure. This
 contract links that table rather than duplicating it.
 
-## Testing obligations (planned)
+## Testing obligations
 
-When `repl/` lands, its test suites and repository checks must cover:
+The guard rules of the first item are implemented, with a test for each; the
+rest is planned with the session. Its test suites and the repository checks
+must cover:
 
 1. **Isolation and guard verification.** `cargo tree --manifest-path Cargo.toml --locked --edges normal,build`
    reports 0 signal crates and 0 references to `kalyx-repl`; `check_repl_crate`
@@ -221,7 +250,8 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 ## Current deviations
 
-The REPL is not implemented yet: there is no crate `repl/`, no allowlist
-`guard/repl-crates.txt` and no check `check_repl_crate`. The
+The session is not implemented yet: the crate `repl/`, its package list and
+its guard rules are there, and the program `kalyx-repl` only says that the
+session is missing. The
 [session environment](../session/contract.md) that the REPL will use is
 implemented in part, as the Status of its contract says.

@@ -743,6 +743,11 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_repl_failure_stops_the_check() {
+        assert_fails_at("kalyx-repl");
+    }
+
+    #[test]
     fn a_docs_failure_stops_the_check() {
         assert_fails_at("docs");
     }

@@ -12,7 +12,8 @@
 //! variant or a match arm does not exempt it. A module declared as
 //! `#[cfg(test)] mod name;` is reported in [`Scanned::test_modules`] and one
 //! declared as non-test code in [`Scanned::modules`], so that the caller
-//! skips the file of a module that only test code declares.
+//! skips the file of a module that only test code declares, unless it is the
+//! root of a crate.
 //!
 //! The bodies of macro invocations and definitions, the arguments of
 //! attributes and syntax that `syn` keeps as raw tokens are scanned token by
@@ -24,7 +25,13 @@
 //!
 //! - a path below `std::thread`, or an identifier named in [`NAMES`]
 //!   (`HashMap`, `HashSet`, `RandomState`, `SystemTime`, `thread_local`,
-//!   `catch_unwind`), or a `static mut` item;
+//!   `catch_unwind`, `include`), or a `static mut` item;
+//! - what could compile the program `src/main.rs`, or a file that is not
+//!   scanned, as a part of the library: a `#[path]` attribute, also inside a
+//!   non-test `cfg_attr` or a macro, a macro metavariable `$` in an
+//!   attribute, a file module named `main`, or a macro that names a file
+//!   module by a metavariable. `include!` is among the names above for the
+//!   same reason;
 //! - a method call `.name(` or a path `f32::name` or `f64::name` (also
 //!   `<f64>::name`), where `name` is one of the transcendental functions in
 //!   [`LIBM`], or `.abs_sub(` / `f32|f64|Float|FloatCore|Real::abs_sub`.
@@ -75,7 +82,7 @@
 
 use std::collections::BTreeSet;
 
-use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, LexError, Span, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{
@@ -87,13 +94,14 @@ use crate::guard;
 
 /// The identifiers that non-test code must not use, with how a finding
 /// shows them.
-pub const NAMES: [(&str, &str); 6] = [
+pub const NAMES: [(&str, &str); 7] = [
     ("HashMap", "HashMap"),
     ("HashSet", "HashSet"),
     ("RandomState", "RandomState"),
     ("SystemTime", "SystemTime"),
     ("thread_local", "thread_local!"),
     ("catch_unwind", "catch_unwind"),
+    ("include", "include!"),
 ];
 
 /// The transcendental functions of the platform math library, as methods
@@ -249,6 +257,7 @@ pub fn scan(
         sha2_allowed: may_use_sha2(path),
         is_primitive_module: path == PRIMITIVE_FMA_MODULE,
         is_crate_root: path == "src/lib.rs",
+        is_program: path == guard::PROGRAM,
         in_primitive_fma: false,
         under_primitive_fma: false,
         external_imports: BTreeSet::new(),
@@ -262,6 +271,80 @@ pub fn scan(
     scanned.findings.sort();
     scanned.findings.dedup();
     Ok(scanned)
+}
+
+/// Every place in the source `text`, test code included, that could compile a
+/// source file from outside the directory of its crate: `include!`, a
+/// `#[path]` attribute, also inside `cfg_attr` or a macro, and a macro
+/// metavariable in an attribute, which could stand for one. Each finding only
+/// names what is there. Fails when the file is not a sequence of tokens.
+pub fn outside_sources(text: &str) -> Result<Vec<Finding>, Finding> {
+    fn walk(tokens: &TokenStream, found: &mut Vec<Finding>) {
+        let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
+        for (at, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Group(group) => {
+                    if is_attribute(&tokens, at) {
+                        moving_attribute(&group.stream(), found);
+                    }
+                    walk(&group.stream(), found);
+                }
+                TokenTree::Ident(word) if plain(word) == "include" => found.push(Finding {
+                    line: line(word.span()),
+                    message: "`include!`".to_string(),
+                }),
+                _ => {}
+            }
+        }
+    }
+    let tokens: TokenStream = text.parse().map_err(|error: LexError| Finding {
+        line: line(error.span()),
+        message: format!("cannot parse: {error}"),
+    })?;
+    let mut found = Vec::new();
+    walk(&tokens, &mut found);
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+/// Whether the token at `at` is the bracketed part of an attribute, `#[...]`
+/// or `#![...]`.
+fn is_attribute(tokens: &[TokenTree], at: usize) -> bool {
+    let punct = |at: Option<usize>, c: char| {
+        at.is_some_and(
+            |at| matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == c),
+        )
+    };
+    matches!(&tokens[at], TokenTree::Group(group) if group.delimiter() == Delimiter::Bracket)
+        && (punct(at.checked_sub(1), '#')
+            || punct(at.checked_sub(1), '!') && punct(at.checked_sub(2), '#'))
+}
+
+/// Adds what in `tokens`, a part of an attribute, moves a module to another
+/// source file: `path = ...`, or a macro metavariable, which can stand for
+/// it.
+fn moving_attribute(tokens: &TokenStream, found: &mut Vec<Finding>) {
+    let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    for (at, token) in tokens.iter().enumerate() {
+        match token {
+            TokenTree::Group(group) => moving_attribute(&group.stream(), found),
+            TokenTree::Ident(word)
+                if plain(word) == "path"
+                    && matches!(tokens.get(at + 1), Some(TokenTree::Punct(p)) if p.as_char() == '=') =>
+            {
+                found.push(Finding {
+                    line: line(word.span()),
+                    message: "`#[path]`".to_string(),
+                });
+            }
+            TokenTree::Punct(punct) if punct.as_char() == '$' => found.push(Finding {
+                line: line(punct.span()),
+                message: "a macro metavariable in an attribute".to_string(),
+            }),
+            _ => {}
+        }
+    }
 }
 
 /// The directory that holds the files of the modules that `path` declares:
@@ -532,6 +615,8 @@ struct Scanner<'a> {
     sha2_allowed: bool,
     is_primitive_module: bool,
     is_crate_root: bool,
+    /// Whether the file is the program, which has a std list of its own.
+    is_program: bool,
     /// True only directly inside top-level `fn fma` of `src/binary64/primitive.rs`
     /// (reset inside nested `fn`/`impl`/`trait`/`mod`). Gates `mul_add` and
     /// `allow(clippy::disallowed_methods)`.
@@ -559,6 +644,28 @@ impl Scanner<'_> {
         self.scanned.findings.push(Finding { line, message });
     }
 
+    /// The rule for the arguments `tokens` of an attribute.
+    fn check_moving_attribute(&mut self, tokens: &TokenStream) {
+        let mut found = Vec::new();
+        moving_attribute(tokens, &mut found);
+        for Finding { line, message } in found {
+            self.find(line, format!("{message} is not allowed in non-test code"));
+        }
+    }
+
+    /// The rule for a module `name` declared with `mod name;`.
+    fn check_file_module(&mut self, name: &str, at: usize) {
+        if name == "main" {
+            self.find(
+                at,
+                format!(
+                    "a file module named `main` is not allowed: {} is the program",
+                    guard::PROGRAM
+                ),
+            );
+        }
+    }
+
     fn check_name(&mut self, name: &str, at: usize) {
         if let Some((_, shown)) = NAMES.iter().find(|(denied, _)| *denied == name) {
             self.find(at, format!("`{shown}` is not allowed in non-test code"));
@@ -579,10 +686,12 @@ impl Scanner<'_> {
             );
         }
         if !(self.std_allowed)(&full) {
-            self.find(
-                at,
-                format!("std path `{full}` is not in {}", guard::STD_PATHS),
-            );
+            let lists = if self.is_program {
+                format!("{} or {}", guard::STD_PATHS, guard::BIN_STD_PATHS)
+            } else {
+                guard::STD_PATHS.to_string()
+            };
+            self.find(at, format!("std path `{full}` is not in {lists}"));
         }
     }
 
@@ -903,6 +1012,9 @@ impl Scanner<'_> {
                         && ident(at - 1)
                             .as_deref()
                             .is_some_and(|prev| matches!(prev, "deny" | "warn" | "forbid"));
+                    if is_attribute(&tokens, at) {
+                        self.check_moving_attribute(&group.stream());
+                    }
                     self.scan_tokens_inner(
                         &group.stream(),
                         in_macro,
@@ -924,6 +1036,17 @@ impl Scanner<'_> {
                     let name = plain(word);
                     let at_line = line(word.span());
                     self.check_name(&name, at_line);
+                    if name == "mod" {
+                        if let Some(module) = ident(at + 1).filter(|_| punct(at + 2, ';')) {
+                            self.check_file_module(&module, at_line);
+                        } else if punct(at + 1, '$') && punct(at + 3, ';') {
+                            self.find(
+                                at_line,
+                                "a file module named by a macro metavariable is not allowed in non-test code"
+                                    .into(),
+                            );
+                        }
+                    }
                     if name == "static" && ident(at + 1).as_deref() == Some("mut") {
                         self.find(
                             at_line,
@@ -1118,6 +1241,18 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 "`#[path]` may not reference `binary64` from exact-path modules".into(),
             );
         }
+        match &attr.meta {
+            Meta::NameValue(value)
+                if value.path.get_ident().map(plain).as_deref() == Some("path") =>
+            {
+                self.find(
+                    line(attr.pound_token.span),
+                    "`#[path]` is not allowed in non-test code".into(),
+                );
+            }
+            Meta::List(list) => self.check_moving_attribute(&list.tokens),
+            _ => {}
+        }
         self.check_lint_meta(&attr.meta);
         visit::visit_attribute(self, attr);
     }
@@ -1175,6 +1310,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             }
         }
         if module.content.is_none() {
+            self.check_file_module(&plain(&module.ident), line(module.ident.span()));
             if self.usual_place(&module.attrs) {
                 let path = self.module_path(&module.ident);
                 self.scanned.modules.push(path);
@@ -1433,6 +1569,7 @@ mod tests {
         rejects_catch_unwind:
             "pub fn run() {\n    let _ = std::panic::catch_unwind(|| ());\n}\n"
             => "2: `catch_unwind` is not allowed";
+        rejects_include: "include!(\"other.rs\");\n" => "1: `include!` is not allowed";
         rejects_static_mut: "pub static mut COUNT: u8 = 0;\n" => "1: `static mut` is not allowed";
         rejects_constructing_context_outside_the_entry:
             "pub fn run() {\n    let _context = Context::new();\n}\n"
@@ -1498,7 +1635,7 @@ mod tests {
     #[test]
     fn the_lists_have_their_frozen_size_and_every_item_has_a_test() {
         // std::thread and static mut, and the names.
-        assert_eq!(NAMES.len() + 2, 8);
+        assert_eq!(NAMES.len() + 2, 9);
         assert_eq!(LIBM.len(), 25);
         assert_eq!(COVERED, LIBM);
         let mut unique = LIBM.to_vec();
