@@ -29,7 +29,7 @@ use toml::{Table, Value};
 use super::{
     CRATES, LICENSE, REPL_CRATES, check_lock, crate_entries, entries, locked_packages, read_list,
 };
-use crate::repo::{Entry, Tree};
+use crate::repo::{Entry, Tree, is_within};
 use crate::scan;
 
 /// The package of the interactive session, and the one of the library.
@@ -249,7 +249,7 @@ fn check_library(tree: &Tree, problems: &mut Vec<String>) {
 /// Reports the entries below `repl/` that the crate may not have, and what
 /// its sources could take in from elsewhere.
 fn check_files(tree: &Tree, problems: &mut Vec<String>) {
-    for (path, entry) in tree.entries().filter(|(path, _)| path.starts_with("repl/")) {
+    for (path, entry) in tree.entries().filter(|(path, _)| is_within(path, "repl")) {
         let file = path.rsplit('/').next().unwrap_or_default();
         let below = path.starts_with(SOURCES) || path.starts_with(TESTS);
         if ![MANIFEST, LOCK].contains(&path)
@@ -553,6 +553,7 @@ pub(super) mod tests {
     #[test]
     fn rejects_a_lock_file_in_another_form() {
         let entry = registry("ctrlc");
+        let source = format!("\"{CRATES_IO}\"");
         for (path, lock) in [(LOCK, REPL_LOCK), ("Cargo.lock", ROOT_LOCK)] {
             for other in [
                 entry.replace("[[package]]", "[[ package ]]"),
@@ -561,6 +562,8 @@ pub(super) mod tests {
                 entry
                     .replace("source =", "\"source\" =")
                     .replace("ctrlc", "kalyx"),
+                entry.replace(&source, &format!("'{CRATES_IO}'")),
+                entry.replace(&source, &format!("{source} # x")),
             ] {
                 assert_eq!(
                     problems(&[(path, &format!("{lock}{other}"))]),
@@ -577,6 +580,38 @@ pub(super) mod tests {
                 )]
             );
         }
+    }
+
+    // Cargo writes no source for a package from a directory, so a package of
+    // a list has one, also beside another version of the same name.
+    #[test]
+    fn rejects_a_listed_package_without_a_source() {
+        let local = |name: &str| format!("\n[[package]]\nname = \"{name}\"\nversion = \"9.0.0\"\n");
+        for (path, lock, name, list) in [
+            (LOCK, REPL_LOCK, "signal-hook", REPL_CRATES),
+            ("Cargo.lock", ROOT_LOCK, "num-traits", CRATES),
+        ] {
+            let line = lock.lines().count() + 2;
+            assert_eq!(
+                problems(&[(path, &format!("{lock}{}", local(name)))]),
+                [format!(
+                    "{path}:{line}: package `{name}` has no source, so it is not the package that {list} names"
+                )]
+            );
+            assert_eq!(
+                problems(&[(path, &format!("{lock}{}", local("kalyx")))]),
+                [format!(
+                    "{path}:{line}: package `kalyx` of this repository is listed twice"
+                )]
+            );
+        }
+        assert_eq!(
+            problems(&[(LOCK, "version = 4\n"), (REPL_CRATES, "")]),
+            [
+                "repl/Cargo.lock: package `kalyx` of this repository is not in it",
+                "repl/Cargo.lock: package `kalyx-repl` of this repository is not in it",
+            ]
+        );
     }
 
     #[test]
@@ -684,6 +719,12 @@ pub(super) mod tests {
                 );
             }
         }
+        let mut linked = tree(&[]);
+        linked.insert("repl", Entry::Symlink("src".to_string()));
+        assert_eq!(
+            check(&linked).problems,
+            ["repl: not a file that repl/ may hold"]
+        );
         let mut tree = tree(&[]);
         tree.insert("repl/src/x.rs", Entry::File(vec![b'/', b'/', 0xe9, b'\n']));
         assert_eq!(

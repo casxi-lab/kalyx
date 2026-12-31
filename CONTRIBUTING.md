@@ -331,8 +331,12 @@ lists: `repl/Cargo.lock` holds kalyx, the session and exactly the packages of
 [guard/repl-crates.txt](guard/repl-crates.txt); the manifest has only the
 keys and the dependencies that the guard knows; no Rust source file from
 elsewhere is compiled into the session; and none of the packages that handle a
-signal is in the library. The guard reads the lock files line by line, so one
-that is not in the form that Cargo writes is a finding.
+signal is in the library.
+
+In each of these lock files, the packages of the repository appear once, and
+every other package has a source, which Cargo leaves out for a package from a
+directory. The guard reads the lock files line by line, so one that is not in
+the form that Cargo writes is a finding.
 
 `cargo xtask check --receipt <path>` also writes a format-3 JSON receipt of
 the run to `<path>`, whether the check passes, fails or is interrupted. It

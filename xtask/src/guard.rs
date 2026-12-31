@@ -291,18 +291,34 @@ fn is_identifier(text: &str) -> bool {
 /// The valid entries of the std allow list at `list`; the others become
 /// problems.
 fn std_entries(list: &str, text: &str, problems: &mut Vec<String>) -> Vec<String> {
+    path_entries(list, text, true, problems)
+}
+
+/// The valid entries of the allow list of the program at `list`: those of a
+/// std allow list that start with `std::`.
+fn bin_std_entries(list: &str, text: &str, problems: &mut Vec<String>) -> Vec<String> {
+    path_entries(list, text, false, problems)
+}
+
+/// The valid entries of the std allow list at `list`, which may hold `f64::`
+/// entries only when `with_f64` is true; the others become problems.
+fn path_entries(list: &str, text: &str, with_f64: bool, problems: &mut Vec<String>) -> Vec<String> {
     let mut valid: Vec<String> = Vec::new();
     for (line, entry) in entries(text) {
         let segments: Vec<&str> = entry.split("::").collect();
-        let problem = if !matches!(segments[0], "std" | "f64")
+        let problem = if !(segments[0] == "std" || (with_f64 && segments[0] == "f64"))
             || segments.len() < 2
             || (segments[0] == "f64" && segments.len() != 2)
             || !segments.iter().all(|segment| is_identifier(segment))
         {
-            Some(
-                "is not a path `std::...` (at least two segments) or `f64::...` (two segments)"
-                    .to_string(),
-            )
+            let or_f64 = if with_f64 {
+                " or `f64::...` (two segments)"
+            } else {
+                ""
+            };
+            Some(format!(
+                "is not a path `std::...` (at least two segments){or_f64}"
+            ))
         } else if valid.iter().any(|seen| seen == entry) {
             Some("is listed twice".to_string())
         } else if segments[0] == "f64" && scan::LIBM.contains(&segments[1]) {
@@ -333,21 +349,6 @@ fn std_entries(list: &str, text: &str, problems: &mut Vec<String>) -> Vec<String
             None => valid.push(entry.to_string()),
         }
     }
-    valid
-}
-
-/// The valid entries of the allow list of the program at `list`: those of a
-/// std allow list that start with `std::`.
-fn bin_std_entries(list: &str, text: &str, problems: &mut Vec<String>) -> Vec<String> {
-    for (line, entry) in entries(text) {
-        if entry.starts_with("f64::") {
-            problems.push(format!(
-                "{list}:{line}: `{entry}` is not a path `std::...`, the only kind of this list"
-            ));
-        }
-    }
-    let mut valid = std_entries(list, text, problems);
-    valid.retain(|entry| !entry.starts_with("f64::"));
     valid
 }
 
@@ -530,9 +531,11 @@ fn is_read_whole(lock: &str) -> bool {
 /// Checks the packages of the lock file `lock` at `path` against the list
 /// `crates`, given with its path. The packages named in `own`, without a
 /// source, are the packages of the repository: the package itself and, in the
-/// lock file of another crate, that crate. When `exact` is true (the root lock
-/// file and that of the interactive session), every entry of `crates` must
-/// also appear as a registry/sourced package in `lock`.
+/// lock file of another crate, that crate. Each must appear once, and no other
+/// package may be without a source, which is what Cargo writes for a package
+/// from a directory. When `exact` is true (the root lock file and that of the
+/// interactive session), every entry of `crates` must also appear as a
+/// registry/sourced package in `lock`.
 fn check_lock(
     path: &str,
     lock: &str,
@@ -548,6 +551,7 @@ fn check_lock(
         return;
     }
     let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen_own: BTreeSet<String> = BTreeSet::new();
     for package in locked_packages(lock) {
         let Some(name) = package.name else {
             problems.push(format!("{path}:{}: a package without a name", package.line));
@@ -561,12 +565,29 @@ fn check_lock(
                 "{path}:{}: package `{name}` is never allowed, even when {list} names it",
                 package.line
             ));
-        } else if !(own.contains(&name.as_str()) && package.source.is_none())
-            && !crates.contains(&name)
-        {
+        } else if package.source.is_none() && own.contains(&name.as_str()) {
+            if !seen_own.insert(name.clone()) {
+                problems.push(format!(
+                    "{path}:{}: package `{name}` of this repository is listed twice",
+                    package.line
+                ));
+            }
+        } else if !crates.contains(&name) {
             problems.push(format!(
                 "{path}:{}: package `{name}` is not in {list}",
                 package.line
+            ));
+        } else if package.source.is_none() {
+            problems.push(format!(
+                "{path}:{}: package `{name}` has no source, so it is not the package that {list} names",
+                package.line
+            ));
+        }
+    }
+    for name in own {
+        if !seen_own.contains(*name) {
+            problems.push(format!(
+                "{path}: package `{name}` of this repository is not in it"
             ));
         }
     }
@@ -895,7 +916,7 @@ mod tests {
         assert_eq!(
             with("f64::sqrt"),
             [
-                "guard/bin-std-paths.txt:4: `f64::sqrt` is not a path `std::...`, the only kind of this list"
+                "guard/bin-std-paths.txt:4: `f64::sqrt` is not a path `std::...` (at least two segments)"
             ]
         );
         assert_eq!(

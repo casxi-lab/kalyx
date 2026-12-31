@@ -131,10 +131,10 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
      and `profile`, and in `[package]` no key besides `name`, `version`,
      `description`, `edition`, `license`, `publish` and `rust-version`: no key
      names another source file, replaces a package or leaves out a target.
-  2. **Lock file.** `repl/Cargo.lock` holds only `kalyx`, `kalyx-repl`, and
-     the exact set of packages listed in `guard/repl-crates.txt`, by name, all
-     from crates.io, with zero denied crates. The lock file itself fixes their
-     versions.
+  2. **Lock file.** `repl/Cargo.lock` holds only `kalyx` and `kalyx-repl`,
+     each once and from the repository, and the exact set of packages listed
+     in `guard/repl-crates.txt`, by name, all from crates.io, with zero denied
+     crates. The lock file itself fixes their versions.
   3. **Library.** Root `Cargo.lock` and root `guard/crates.txt` hold zero
      occurrences of `kalyx-repl` and zero occurrences of REPL-only signal
      crates (`signal-hook`, `signal-hook-registry`, `ctrlc`, `errno`), and
