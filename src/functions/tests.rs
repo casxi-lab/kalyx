@@ -1517,6 +1517,12 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
         ),
         (
             &real,
+            "and(1/x != 3, or(y <= 1, 1/x != 1))",
+            "or(x^(-1) != 1, and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
             "and(x != 0, or(y <= 1, 1/x != 1))",
             "or(x^(-1) != 1, and(y < 1, y <= 1))",
             "-1 + y != 0",
@@ -1557,6 +1563,29 @@ fn a_step_uses_what_holds_around_a_piecewise() {
             1,
             "piecewise(x > 1, 1, 0)",
             "or(x > 1, not(x > 1))",
+        ),
+        (
+            &empty,
+            "piecewise(x > 1, piecewise(or(x > 1, t > 1), y, 5), 2)",
+            1,
+            "piecewise(x > 1, 1, 0)",
+            "or(x > 1, not(x > 1))",
+        ),
+        // Only one of the two operands is known.
+        (
+            &empty,
+            "piecewise(x > 1, piecewise(and(x > 1, t > 1), y, 5), 2)",
+            1,
+            "piecewise(x > 1, piecewise(and(t > 1, x > 1), 1, 0), 0)",
+            "or(not(x > 1), and(x > 1, or(not(and(t > 1, x > 1)), and(t > 1, x > 1))))",
+        ),
+        // At `y = 3` the branch has no derivative, which nothing around it says.
+        (
+            &y_real,
+            "piecewise(y > 1, abs(y - 3), 2)",
+            1,
+            "piecewise(-1 + y != 0, piecewise(y > 1, piecewise(-3 + y > 0, 1, piecewise(-3 + y < 0, -1, derivative(abs(-3 + y), y, 1))), 0), derivative(piecewise(y > 1, abs(-3 + y), 2), y, 1))",
+            "or(and(-1 + y != 0, or(not(y > 1), and(y > 1, or(-3 + y > 0, and(not(-3 + y > 0), or(-3 + y < 0, and(defined(derivative(abs(-3 + y), y, 1)), not(-3 + y < 0)))))))), and(defined(derivative(piecewise(y > 1, abs(-3 + y), 2), y, 1)), not(-1 + y != 0)))",
         ),
         (
             &y_real,
