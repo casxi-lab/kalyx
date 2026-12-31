@@ -889,3 +889,27 @@ fn the_work_of_f_diff_on_nested_conditions_stays_near_what_it_was() {
 fn the_work_of_f_diff_on_many_operands_stays_near_what_it_was() {
     assert_work_of_f_diff(&joined_derivatives(), &[2, 4, 8, 16, 32], |_, _| 4);
 }
+
+/// Operands that always have a value, and operands that share one, need no condition: to
+/// find that out must not take a comparison of each two of them.
+#[test]
+fn the_work_of_f_diff_does_not_grow_with_each_two_operands() {
+    for (part, measured) in [
+        ("y <= N", [(16, 18_975), (64, 91_569)]),
+        ("1/y <= N", [(16, 25_330), (64, 123_020)]),
+    ] {
+        for (count, before) in measured {
+            let parts = (1..=count).map(|i| part.replace('N', &i.to_string()));
+            let parts: Vec<String> = parts.collect();
+            let input = format!("piecewise(or({}), y, 5)", parts.join(", "));
+            let request = Request::new("f-diff", "y", &input)
+                .with_operand("order", "1")
+                .with_operand("scope", "y: real");
+            let after = work(&request);
+            assert!(
+                after * 5 <= before * 6,
+                "{part}, {count}: {before}, {after}"
+            );
+        }
+    }
+}

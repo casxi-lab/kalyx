@@ -945,9 +945,9 @@ fn can_be_undecided(
         let Some(known) = known.as_ref().filter(|_| at != index) else {
             continue;
         };
-        if !holds_operands(known, &needed, context)?
-            && !refutes(other, branch, context)?
+        if !refutes(other, branch, context)?
             && !refutes(branch, other, context)?
+            && !holds_operands(known, &needed, context)?
         {
             return Ok(true);
         }
@@ -983,16 +983,16 @@ fn operands(cond: &Term, when_true: bool, context: &mut Context) -> Result<Vec<O
     Ok(found)
 }
 
-/// The operands of the first of `known` that each of the others holds, too, so that the
-/// work of branches that share their operands does not grow with the square of their
-/// number; none for a few branches, where comparing each two of them is less work.
+/// The operands of the shortest of `known` that each of the others holds, too, so that
+/// the work of branches that share their operands does not grow with the square of their
+/// number; none for a few of them, where comparing each two is less work.
 fn given_by_each(known: &[Option<Vec<Operand>>], context: &mut Context) -> Result<Vec<Operand>> {
-    if known.len() < 5 {
+    if known.iter().flatten().count() < 5 {
         return Ok(Vec::new());
     }
-    let mut known = known.iter().flatten();
-    let mut given = known.next().cloned().unwrap_or_default();
-    for other in known {
+    let shortest = known.iter().flatten().min_by_key(|operands| operands.len());
+    let mut given = shortest.cloned().unwrap_or_default();
+    for other in known.iter().flatten() {
         let mut held = Vec::new();
         for operand in given {
             if holds_operands(other, std::slice::from_ref(&operand), context)? {
