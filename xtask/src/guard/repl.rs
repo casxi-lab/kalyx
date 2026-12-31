@@ -195,9 +195,10 @@ fn is_exact(version: &str) -> bool {
 }
 
 /// Reports the packages of the lock file `lock` of the session that come
-/// from elsewhere than crates.io.
+/// from elsewhere than crates.io. [`check_lock`] reports a lock file that
+/// cannot be read.
 fn check_origins(lock: &str, problems: &mut Vec<String>) {
-    for package in locked_packages(lock) {
+    for package in locked_packages(lock).into_iter().flatten() {
         if let (Some(name), Some(source)) = (package.name, package.source)
             && source != CRATES_IO
         {
@@ -220,7 +221,8 @@ fn check_library(tree: &Tree, problems: &mut Vec<String>) {
             ));
         }
     };
-    for package in locked_packages(tree.text("Cargo.lock").unwrap_or_default()) {
+    let lock = tree.text("Cargo.lock").unwrap_or_default();
+    for package in locked_packages(lock).into_iter().flatten() {
         only(
             "Cargo.lock",
             package.line,

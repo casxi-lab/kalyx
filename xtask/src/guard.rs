@@ -475,7 +475,9 @@ struct Locked {
     line: usize,
 }
 
-fn locked_packages(lock: &str) -> Vec<Locked> {
+/// The packages of the lock file `lock`, read line by line in the form that
+/// Cargo writes.
+fn packages_by_line(lock: &str) -> Vec<Locked> {
     let mut packages: Vec<Locked> = Vec::new();
     let mut current = false;
     for (index, line) in lock.lines().enumerate() {
@@ -506,26 +508,28 @@ fn locked_packages(lock: &str) -> Vec<Locked> {
     packages
 }
 
-/// Whether [`locked_packages`] reads every package of the lock file `lock` as
-/// Cargo does, which also reads forms that Cargo itself never writes.
-fn is_read_whole(lock: &str) -> bool {
-    let Ok(table) = lock.parse::<toml::Table>() else {
-        return false;
-    };
+/// The packages of the lock file `lock`, or `None` when [`packages_by_line`]
+/// does not read each of them as Cargo does, which also reads forms that Cargo
+/// itself never writes.
+fn locked_packages(lock: &str) -> Option<Vec<Locked>> {
+    let table = lock.parse::<toml::Table>().ok()?;
     let field = |package: &toml::Value, key: &str| {
         package
             .get(key)
             .and_then(toml::Value::as_str)
             .map(str::to_string)
     };
-    let packages = table.get("package").and_then(toml::Value::as_array);
-    packages
+    let packages = packages_by_line(lock);
+    table
+        .get("package")
+        .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
         .map(|package| (field(package, "name"), field(package, "source")))
-        .eq(locked_packages(lock)
-            .into_iter()
-            .map(|package| (package.name, package.source)))
+        .eq(packages
+            .iter()
+            .map(|package| (package.name.clone(), package.source.clone())))
+        .then_some(packages)
 }
 
 /// Checks the packages of the lock file `lock` at `path` against the list
@@ -544,15 +548,15 @@ fn check_lock(
     exact: bool,
     problems: &mut Vec<String>,
 ) {
-    if !is_read_whole(lock) {
+    let Some(packages) = locked_packages(lock) else {
         problems.push(format!(
             "{path}: not in the form that Cargo writes, so the guard cannot read it"
         ));
         return;
-    }
+    };
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut seen_own: BTreeSet<String> = BTreeSet::new();
-    for package in locked_packages(lock) {
+    for package in packages {
         let Some(name) = package.name else {
             problems.push(format!("{path}:{}: a package without a name", package.line));
             continue;
