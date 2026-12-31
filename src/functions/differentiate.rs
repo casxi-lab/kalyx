@@ -8,9 +8,7 @@
 //! differentiation never invokes [`FunctionValue::refine`]'s value-rewriting
 //! rules.
 
-use std::cell::OnceCell;
 use std::cmp::Ordering;
-use std::rc::Rc;
 
 use crate::assumptions::{Assumptions, Property};
 use crate::number::{Integer, Rational};
@@ -389,8 +387,10 @@ pub(super) fn differentiate(
             let formal_cond = Term::defined(&formal, context)?;
             (formal, formal_cond)
         } else {
-            let known = Known::with(&current_cond, false, None);
-            let known = Known::with(&interior_guard, false, Some(known));
+            let mut levels = Levels::default();
+            let known = levels.add(&current_cond, false, None);
+            let known = levels.add(&interior_guard, false, known);
+            let known = (&mut levels, known);
             let diff = diff_term(&current_term, known, variable, &var_term, scope, context)?;
             if domain::is_truth(&interior_guard) == Some(true) {
                 (diff.term, diff.cond)
@@ -755,14 +755,14 @@ enum InteriorStep {
     Visit {
         cond: Term,
         negated: bool,
-        known: Option<Rc<Known>>,
+        known: Option<usize>,
     },
     FinishAnd {
         count: usize,
     },
     FinishOr {
         branches: Vec<Term>,
-        known: Option<Rc<Known>>,
+        known: Option<usize>,
     },
 }
 
@@ -785,6 +785,7 @@ pub(super) fn domain_interior(
     }];
     let mut vals: Vec<Term> = Vec::new();
     let mut memo = ValueMemo::default();
+    let mut levels = Levels::default();
 
     while let Some(step) = steps.pop() {
         context.charge(DIFF_CHARGE)?;
@@ -822,12 +823,12 @@ pub(super) fn domain_interior(
                     }
                     CondShape::And | CondShape::Or => {
                         let effective_is_and = matches!(shape, CondShape::And) ^ negated;
-                        let mut inner = known.clone();
+                        let mut inner = known;
                         if effective_is_and {
                             steps.push(InteriorStep::FinishAnd {
                                 count: children.len(),
                             });
-                            inner = Some(Known::with(&cond, negated, known));
+                            inner = levels.add(&cond, negated, known);
                         } else {
                             let mut branches = Vec::with_capacity(children.len());
                             for child in children {
@@ -843,7 +844,7 @@ pub(super) fn domain_interior(
                             steps.push(InteriorStep::Visit {
                                 cond: child.clone(),
                                 negated,
-                                known: inner.clone(),
+                                known: inner,
                             });
                         }
                     }
@@ -922,12 +923,12 @@ pub(super) fn domain_interior(
                             &branches,
                             &known,
                             &given,
-                            outer.as_ref(),
+                            (&mut levels, outer),
                             scope,
                             context,
                         )?
                     {
-                        branch = decided(&branch, outer.as_ref(), &mut memo, scope, context)?;
+                        branch = decided(&branch, (&mut levels, outer), &mut memo, scope, context)?;
                         if refutes(&branch, &branch, context)? {
                             continue; // It is true nowhere.
                         }
@@ -960,7 +961,7 @@ fn can_be_undecided(
     branches: &[Term],
     known: &[Option<Vec<Operand>>],
     given: &[Operand],
-    outer: Option<&Rc<Known>>,
+    (levels, outer): (&mut Levels, Option<usize>),
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<bool> {
@@ -971,7 +972,7 @@ fn can_be_undecided(
             && (!operand.1 || is_proved_real(&operand.0, scope, context)?);
         if !total
             && !holds_operands(given, std::slice::from_ref(&operand), context)?
-            && !Known::has_value(outer, &operand.0, operand.1, context)?
+            && !levels.has_value(outer, &operand.0, operand.1, context)?
         {
             needed.push(operand);
         }
@@ -1164,7 +1165,7 @@ enum DecidedStep {
 /// be true share its operands: where one of these has no value, the whole is false.
 fn decided(
     cond: &Term,
-    outer: Option<&Rc<Known>>,
+    (levels, outer): (&mut Levels, Option<usize>),
     memo: &mut ValueMemo,
     scope: &Assumptions,
     context: &mut Context,
@@ -1209,7 +1210,8 @@ fn decided(
                     if !in_or
                         || !holds_operands(&known, &operands(&cond, false, context)?, context)?
                     {
-                        parts = truth_conditions(&cond, outer, memo, scope, context)?;
+                        parts =
+                            truth_conditions(&cond, (&mut *levels, outer), memo, scope, context)?;
                     }
                     joined |= !parts.is_empty();
                     parts.push(if negated {
@@ -1244,7 +1246,7 @@ fn decided(
 fn with_truth_conditions(
     cond: Term,
     atom: &Term,
-    known: Option<&Rc<Known>>,
+    known: (&mut Levels, Option<usize>),
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Term> {
@@ -1261,7 +1263,7 @@ fn with_truth_conditions(
 /// they are. An order comparison also needs real operands.
 fn truth_conditions(
     atom: &Term,
-    known: Option<&Rc<Known>>,
+    (levels, known): (&mut Levels, Option<usize>),
     memo: &mut ValueMemo,
     scope: &Assumptions,
     context: &mut Context,
@@ -1272,11 +1274,11 @@ fn truth_conditions(
     let mut unknown = Vec::new();
     for operand in operands {
         context.charge(DIFF_CHARGE)?;
-        if operand.as_number().is_some() || Known::has_value(known, operand, ordered, context)? {
+        if operand.as_number().is_some() || levels.has_value(known, operand, ordered, context)? {
             continue;
         }
         for part in value_conditions(operand, ordered, memo, scope, context)? {
-            if !Known::implies(known, part, false, context)? {
+            if !levels.implies(known, part, false, context)? {
                 unknown.push(part.clone());
             }
         }
@@ -1321,13 +1323,18 @@ fn value_conditions<'a>(
 }
 
 /// What is true around a point wherever a guard is asked for a truth value, since the
-/// conditions around it have to be true there: where each of `conds` is true, or false if
-/// `negated`, and where all of `outer` is.
-pub(super) struct Known {
+/// conditions around it have to be true there: each level names the one around it by its
+/// place.
+#[derive(Default)]
+pub(super) struct Levels(Vec<Known>);
+
+/// Where each of `conds` is true, or false if `negated`, and where all of `outer` is.
+struct Known {
     conds: Vec<Term>,
     negated: bool,
-    facts: OnceCell<Facts>,
-    outer: Option<Rc<Known>>,
+    /// Collected when they are asked for first.
+    facts: Option<Facts>,
+    outer: Option<usize>,
 }
 
 /// Sorted: the conditions that are true and those that are false, and the operands that
@@ -1340,28 +1347,11 @@ struct Facts {
     reals: Vec<Term>,
 }
 
-impl Known {
-    fn with(cond: &Term, negated: bool, outer: Option<Rc<Known>>) -> Rc<Known> {
-        Known::with_all(vec![cond.clone()], negated, outer)
-    }
-
-    fn with_all(conds: Vec<Term>, negated: bool, outer: Option<Rc<Known>>) -> Rc<Known> {
-        Rc::new(Known {
-            conds,
-            negated,
-            facts: OnceCell::new(),
-            outer,
-        })
-    }
-
-    /// The facts of this level, collected when they are asked for first.
-    fn facts(&self, context: &mut Context) -> Result<&Facts> {
-        if let Some(facts) = self.facts.get() {
-            return Ok(facts);
-        }
+impl Facts {
+    /// What follows where each of `conds` is true, or false if `negated`.
+    fn of(conds: &[Term], negated: bool, context: &mut Context) -> Result<Facts> {
         let mut facts = Facts::default();
-        let conds = self.conds.iter();
-        let mut steps: Vec<_> = conds.map(|cond| (cond.clone(), self.negated)).collect();
+        let mut steps: Vec<_> = conds.iter().map(|cond| (cond.clone(), negated)).collect();
         while let Some((cond, negated)) = steps.pop() {
             context.charge(DIFF_CHARGE)?;
             match cond.as_condition() {
@@ -1395,29 +1385,53 @@ impl Known {
         ] {
             *terms = witness::sort_and_dedup_terms(terms, context)?;
         }
-        Ok(self.facts.get_or_init(|| facts))
+        Ok(facts)
+    }
+}
+
+impl Levels {
+    /// The place of a new level within `outer`.
+    fn add(&mut self, cond: &Term, negated: bool, outer: Option<usize>) -> Option<usize> {
+        self.add_all(vec![cond.clone()], negated, outer)
     }
 
-    /// Whether one of the levels holds `term` in the list that `list` takes.
+    fn add_all(&mut self, conds: Vec<Term>, negated: bool, outer: Option<usize>) -> Option<usize> {
+        self.0.push(Known {
+            conds,
+            negated,
+            facts: None,
+            outer,
+        });
+        Some(self.0.len() - 1)
+    }
+
+    /// Whether `known` or a level around it holds `term` in the list that `list` takes.
     fn holds(
-        known: Option<&Rc<Known>>,
+        &mut self,
+        known: Option<usize>,
         list: fn(&Facts) -> &[Term],
         term: &Term,
         context: &mut Context,
     ) -> Result<bool> {
         let mut next = known;
         while let Some(known) = next {
-            if holds(list(known.facts(context)?), term, context)? {
+            let known = &mut self.0[known];
+            let facts = match &mut known.facts {
+                Some(facts) => facts,
+                none => none.insert(Facts::of(&known.conds, known.negated, context)?),
+            };
+            if holds(list(facts), term, context)? {
                 return Ok(true);
             }
-            next = known.outer.as_ref();
+            next = known.outer;
         }
         Ok(false)
     }
 
     /// Whether the operand has a value, and a real one if it has to be `real`.
     fn has_value(
-        known: Option<&Rc<Known>>,
+        &mut self,
+        known: Option<usize>,
         operand: &Term,
         real: bool,
         context: &mut Context,
@@ -1426,13 +1440,14 @@ impl Known {
             true => |facts| &facts.reals,
             false => |facts| &facts.values,
         };
-        Known::holds(known, list, operand, context)
+        self.holds(known, list, operand, context)
     }
 
     /// Whether what is known makes `cond` true, or false if `negated`. Each `and` and
     /// `or` is left at the first operand that decides this.
     fn implies(
-        known: Option<&Rc<Known>>,
+        &mut self,
+        known: Option<usize>,
         cond: &Term,
         negated: bool,
         context: &mut Context,
@@ -1452,7 +1467,7 @@ impl Known {
                     next = (inner.clone(), !negated);
                     continue;
                 }
-                _ if Known::holds(known, list, &cond, context)? => true,
+                _ if self.holds(known, list, &cond, context)? => true,
                 Some((CondShape::And | CondShape::Or, [first, ..])) => {
                     next = (first.clone(), negated);
                     open.push((cond, negated, 1));
@@ -1484,15 +1499,16 @@ fn without_known(guard: Term, cond: &Term, context: &mut Context) -> Result<Term
     if domain::is_truth(&guard).is_some() {
         return Ok(guard);
     }
-    let around = Known::with(cond, false, None);
+    let mut levels = Levels::default();
+    let around = levels.add(cond, false, None);
     let is_or = |part: &&Term| matches!(part.as_condition(), Some((CondShape::Or, _)));
     let parts = conjuncts(&guard);
     let atoms = parts.iter().filter(|part| !is_or(part)).cloned().collect();
-    let beside = Known::with_all(atoms, false, Some(around.clone()));
+    let beside = levels.add_all(atoms, false, around);
     let mut kept = Vec::new();
     for part in parts {
-        let known = if is_or(&part) { &beside } else { &around };
-        if !Known::implies(Some(known), part, false, context)? {
+        let known = if is_or(&part) { beside } else { around };
+        if !levels.implies(known, part, false, context)? {
             kept.push(part.clone());
         }
     }
@@ -1704,7 +1720,7 @@ enum StabilityStep {
 /// or none, beside the point, and for `is_complex`, which is never false.
 pub(super) fn stability(
     cond: &Term,
-    known: Option<&Rc<Known>>,
+    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
@@ -1785,8 +1801,9 @@ pub(super) fn stability(
                             let diff = lhs.subtract(rhs, context)?;
                             let zero = Term::number(Rational::from(0_i64), context)?;
                             let stab = Term::comparison(Relation::Ne, &diff, &zero, context)?;
+                            let around = (&mut *levels, known);
                             vals.push(if joined {
-                                with_truth_conditions(stab, &node, known, scope, context)?
+                                with_truth_conditions(stab, &node, around, scope, context)?
                             } else {
                                 stab
                             });
@@ -1828,8 +1845,9 @@ pub(super) fn stability(
                             "integer" | "real" => Term::truth(false, context)?,
                             _ => Term::truth(false, context)?,
                         };
+                        let around = (&mut *levels, known);
                         vals.push(if joined && domain::is_truth(&stab).is_none() {
-                            with_truth_conditions(stab, &node, known, scope, context)?
+                            with_truth_conditions(stab, &node, around, scope, context)?
                         } else {
                             stab
                         });
@@ -1870,7 +1888,7 @@ struct DiffResult {
 
 /// One step on the explicit heap stack of [`diff_term`].
 enum DiffStep {
-    Visit(Term, Rc<Known>),
+    Visit(Term, Option<usize>),
     FinishSum {
         coeffs: Vec<Rational>,
         cores: Vec<Term>,
@@ -1898,7 +1916,7 @@ enum DiffStep {
     /// The conditions around the `piecewise` give its `guard` the truth value that
     /// selects `orig_branch`.
     FinishKnownBranch {
-        known: Rc<Known>,
+        known: Option<usize>,
         orig_node: Term,
         guard: Term,
         orig_branch: Term,
@@ -1909,7 +1927,7 @@ enum DiffStep {
         orig_else: Term,
     },
     FinishPiecewiseDependent {
-        known: Rc<Known>,
+        known: Option<usize>,
         orig_node: Term,
         guard: Term,
         stab: Term,
@@ -1922,7 +1940,7 @@ enum DiffStep {
 /// returning `(derivative_term, derivative_condition)`.
 fn diff_term(
     root: &Term,
-    known: Rc<Known>,
+    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
@@ -1937,7 +1955,7 @@ fn diff_term(
             DiffStep::Visit(node, known) => {
                 visit_diff_node(
                     node,
-                    known,
+                    (&mut *levels, known),
                     variable,
                     var_term,
                     scope,
@@ -1999,14 +2017,15 @@ fn diff_term(
             } => {
                 let mut res = pop_diff_one(&mut results)?;
                 preserve_dropped_bases(&orig_branch, &mut res, context)?;
-                if Known::implies(Some(&known), &res.cond, false, context)? {
+                if levels.implies(known, &res.cond, false, context)? {
                     res.cond = Term::truth(true, context)?;
                     results.push(res);
                     continue;
                 }
                 // The condition of the branch can be too strong where a factor has no
                 // derivative: the formal derivative stays where the guard can switch.
-                let stab = stability(&guard, Some(&known), variable, var_term, scope, context)?;
+                let around = (&mut *levels, known);
+                let stab = stability(&guard, around, variable, var_term, scope, context)?;
                 let stab = refine::simplify_condition_only(&stab, scope, context)?;
                 results.push(match domain::is_truth(&stab) {
                     Some(true) => res,
@@ -2050,7 +2069,7 @@ fn diff_term(
                 let mut inner_cond = domain::combine_piecewise_condition(
                     &true_c, &guard, &da.cond, &db.cond, context,
                 )?;
-                if Known::implies(Some(&known), &inner_cond, false, context)? {
+                if levels.implies(known, &inner_cond, false, context)? {
                     inner_cond = true_c.clone();
                 }
                 if domain::is_truth(&stab) == Some(true) {
@@ -2088,7 +2107,7 @@ fn diff_term(
 )]
 fn visit_diff_node(
     node: Term,
-    known: Rc<Known>,
+    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
@@ -2188,7 +2207,14 @@ fn visit_diff_node(
             Ok(())
         }
         TermKind::Call => visit_diff_call(
-            node, known, variable, var_term, scope, steps, results, context,
+            node,
+            (levels, known),
+            variable,
+            var_term,
+            scope,
+            steps,
+            results,
+            context,
         ),
         TermKind::Number | TermKind::Constant | TermKind::Symbol | TermKind::Condition => {
             Err(domain::internal("unreachable leaf kind in visit_diff_node"))
@@ -2203,7 +2229,7 @@ fn visit_diff_node(
 )]
 fn visit_diff_call(
     node: Term,
-    known: Rc<Known>,
+    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
@@ -2366,9 +2392,9 @@ fn visit_diff_call(
                 let g_simp = refine::simplify_condition_only(g, scope, context)?;
                 let truth = if domain::is_truth(&g_simp).is_some() {
                     None
-                } else if Known::implies(Some(&known), &g_simp, false, context)? {
+                } else if levels.implies(known, &g_simp, false, context)? {
                     Some(true)
-                } else if Known::implies(Some(&known), &g_simp, true, context)? {
+                } else if levels.implies(known, &g_simp, true, context)? {
                     Some(false)
                 } else {
                     None
@@ -2378,7 +2404,7 @@ fn visit_diff_call(
                 {
                     let branch = if truth { a } else { b }.clone();
                     steps.push(DiffStep::FinishKnownBranch {
-                        known: known.clone(),
+                        known,
                         orig_node: node.clone(),
                         guard: g_simp,
                         orig_branch: branch.clone(),
@@ -2403,8 +2429,8 @@ fn visit_diff_call(
                     }
                     None => {
                         if !cond_depends(&g_simp, variable, context)? {
-                            let then = Known::with(&g_simp, false, Some(known.clone()));
-                            let or_else = Known::with(&g_simp, true, Some(known.clone()));
+                            let then = levels.add(&g_simp, false, known);
+                            let or_else = levels.add(&g_simp, true, known);
                             steps.push(DiffStep::FinishPiecewiseIndependent {
                                 guard: g_simp,
                                 orig_then: a.clone(),
@@ -2416,7 +2442,7 @@ fn visit_diff_call(
                         } else {
                             let raw_stab = stability(
                                 &g_simp,
-                                Some(&known),
+                                (&mut *levels, known),
                                 variable,
                                 var_term,
                                 scope,
@@ -2429,9 +2455,9 @@ fn visit_diff_call(
                                 results.push(DiffResult { term: formal, cond });
                                 Ok(())
                             } else {
-                                let known = Known::with(&stab, false, Some(known));
-                                let then = Known::with(&g_simp, false, Some(known.clone()));
-                                let or_else = Known::with(&g_simp, true, Some(known.clone()));
+                                let known = levels.add(&stab, false, known);
+                                let then = levels.add(&g_simp, false, known);
+                                let or_else = levels.add(&g_simp, true, known);
                                 steps.push(DiffStep::FinishPiecewiseDependent {
                                     known,
                                     orig_node: node.clone(),
