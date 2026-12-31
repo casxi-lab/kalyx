@@ -335,8 +335,9 @@ signal is in the library.
 
 In each of these lock files, the packages of the repository appear once, and
 every other package has a source, which Cargo leaves out for a package from a
-directory. The guard reads the lock files line by line, so one that is not in
-the form that Cargo writes is a finding.
+directory. The guard reads the lock files line by line, so one whose packages
+it would read otherwise than Cargo, as in a form that Cargo reads but does not
+write, is a finding.
 
 `cargo xtask check --receipt <path>` also writes a format-3 JSON receipt of
 the run to `<path>`, whether the check passes, fails or is interrupted. It

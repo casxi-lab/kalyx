@@ -561,6 +561,7 @@ pub(super) mod tests {
                 entry.replace("[[package]]", "[[ package ]]"),
                 entry.replace("[[package]]", "[[package]] # x"),
                 entry.replace("[[package]]", "[[\"package\"]]"),
+                entry.replace("[[package]]", "[root]"),
                 entry
                     .replace("source =", "\"source\" =")
                     .replace("ctrlc", "kalyx"),

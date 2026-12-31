@@ -12,7 +12,8 @@
 //! variant or a match arm does not exempt it. A module declared as
 //! `#[cfg(test)] mod name;` is reported in [`Scanned::test_modules`] and one
 //! declared as non-test code in [`Scanned::modules`], so that the caller
-//! skips the file of a module that only test code declares.
+//! skips the file of a module that only test code declares, unless it is the
+//! root of a crate.
 //!
 //! The bodies of macro invocations and definitions, the arguments of
 //! attributes and syntax that `syn` keeps as raw tokens are scanned token by

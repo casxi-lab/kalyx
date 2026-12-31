@@ -20,7 +20,8 @@
 //!   `src/main.rs`, may also use the paths of [`BIN_STD_PATHS`].
 //!   The file of a module that only test code declares, as
 //!   `#[cfg(test)] mod name;`, and the files of its submodules are skipped;
-//!   a file that a scanned file declares as non-test code is scanned. Such a
+//!   a file that a scanned file declares as non-test code is scanned, and so
+//!   is the root of a crate of the package, whatever declares it. Such a
 //!   `.rs` entry that is a symbolic link, a submodule or not UTF-8 is a
 //!   finding, since it cannot be scanned;
 //! - `Cargo.lock` holds the package itself and exactly the registry packages
@@ -28,7 +29,9 @@
 //!   lock file of each check crate of [`CHECK_CRATES`] holds only the package,
 //!   the check crate itself and packages that [`CRATES`] names (never one of
 //!   [`DENIED_CRATES`]), and a manifest or lock file under `checks/` outside
-//!   those crates is a finding;
+//!   those crates is a finding. In these lock files and that of `repl/`, only
+//!   the packages of the repository are without a source, each once, and one
+//!   whose packages the guard would read otherwise than Cargo is a finding;
 //! - the `license` field of the package in `Cargo.toml` is exactly
 //!   [`LICENSE`], and its `[profile.release]` table sets
 //!   `overflow-checks = true`;
@@ -113,9 +116,9 @@ pub const DENIED_STD: [&str; 10] = [
     "std::panic::catch_unwind",
 ];
 
-/// Packages that no lock file may ever hold, even when [`CRATES`] or
-/// [`REPL_CRATES`] names them: each name, and for a family every name that
-/// starts with it and `-` or `_`.
+/// Packages that no lock file that the guard reads may hold, even when
+/// [`CRATES`] or [`REPL_CRATES`] names them: each name, and for a family every
+/// name that starts with it and `-` or `_`.
 pub const DENIED_CRATES: [(&str, bool); 4] = [
     ("getrandom", false),
     ("rand", true),
@@ -510,9 +513,12 @@ fn packages_by_line(lock: &str) -> Vec<Locked> {
 
 /// The packages of the lock file `lock`, or `None` when [`packages_by_line`]
 /// does not read each of them as Cargo does, which also reads forms that Cargo
-/// itself never writes.
+/// itself no longer or never writes, such as a package in a table `[root]`.
 fn locked_packages(lock: &str) -> Option<Vec<Locked>> {
     let table = lock.parse::<toml::Table>().ok()?;
+    if table.contains_key("root") {
+        return None;
+    }
     let field = |package: &toml::Value, key: &str| {
         package
             .get(key)
@@ -1208,28 +1214,29 @@ mod tests {
         );
     }
 
-    // A `cfg` that only looks like test code, on a module that a crate root
-    // or a whole directory can stand for, hides nothing.
+    // A `cfg` that only looks like test code, on a module that stands for a
+    // crate root or for a whole directory, hides no crate root.
     #[test]
     fn scans_the_crate_roots_even_when_test_code_declares_them() {
         let denied = "pub type Map = HashMap<u8, u8>;\n";
+        let build = format!("#[cfg(test)]\nmod src;\n#[cfg(test)]\nmod build;\n{denied}");
         let library = format!("#[cfg(all(test, windows))]\nmod lib;\nmod inner;\n{denied}");
+        let program = format!("#[cfg(test)]\nmod main;\n#[cfg(test)]\nmod bin;\n{denied}");
         let report = check(&tree(&[
-            ("build.rs", "#[cfg(test)]\nmod src;\n\nfn main() {}\n"),
+            ("build.rs", &build),
             ("src/lib.rs", &library),
             ("src/inner.rs", denied),
-            (
-                "src/main.rs",
-                "#[cfg(test)]\nmod main;\n#[cfg(test)]\nmod bin;\n",
-            ),
+            ("src/main.rs", &program),
             ("src/bin/tool.rs", denied),
         ]));
         assert_eq!(
             report.problems,
             [
+                "build.rs:5: `HashMap` is not allowed in non-test code",
                 "src/bin/tool.rs:1: `HashMap` is not allowed in non-test code",
                 "src/inner.rs:1: `HashMap` is not allowed in non-test code",
                 "src/lib.rs:4: `HashMap` is not allowed in non-test code",
+                "src/main.rs:5: `HashMap` is not allowed in non-test code",
             ]
         );
     }
