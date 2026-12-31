@@ -2168,7 +2168,7 @@ fn visit_diff_node(
                 cores: cores.to_vec(),
             });
             for core in cores.iter().rev() {
-                steps.push(DiffStep::Visit(core.clone(), known.clone()));
+                steps.push(DiffStep::Visit(core.clone(), known));
             }
             Ok(())
         }
@@ -2181,7 +2181,7 @@ fn visit_diff_node(
                 factors: factors.to_vec(),
             });
             for factor in factors.iter().rev() {
-                steps.push(DiffStep::Visit(factor.clone(), known.clone()));
+                steps.push(DiffStep::Visit(factor.clone(), known));
             }
             Ok(())
         }
@@ -2203,7 +2203,7 @@ fn visit_diff_node(
                 base: base.clone(),
                 exponent: exp,
             });
-            steps.push(DiffStep::Visit(base.clone(), known.clone()));
+            steps.push(DiffStep::Visit(base.clone(), known));
             Ok(())
         }
         TermKind::Call => visit_diff_call(
