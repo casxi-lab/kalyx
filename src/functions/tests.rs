@@ -1286,7 +1286,7 @@ fn assumption_interior_domain_interior_and_piecewise_stability_rules() {
     // piecewise stability cases
     let g_gt = parse_condition("x > 0", &mut context).unwrap();
     assert_eq!(
-        super::differentiate::stability(&g_gt, "x", &x, &x_real, &mut context)
+        super::differentiate::stability(&g_gt, None, "x", &x, &x_real, &mut context)
             .unwrap()
             .display(&mut context)
             .unwrap(),
@@ -1294,7 +1294,7 @@ fn assumption_interior_domain_interior_and_piecewise_stability_rules() {
     );
     let g_le = parse_condition("x <= 1", &mut context).unwrap();
     assert_eq!(
-        super::differentiate::stability(&g_le, "x", &x, &x_real, &mut context)
+        super::differentiate::stability(&g_le, None, "x", &x, &x_real, &mut context)
             .unwrap()
             .display(&mut context)
             .unwrap(),
@@ -1302,13 +1302,16 @@ fn assumption_interior_domain_interior_and_piecewise_stability_rules() {
     );
     let g_int = parse_condition("is_integer(x)", &mut context).unwrap();
     assert_eq!(
-        is_truth(&super::differentiate::stability(&g_int, "x", &x, &x_real, &mut context).unwrap()),
+        is_truth(
+            &super::differentiate::stability(&g_int, None, "x", &x, &x_real, &mut context).unwrap()
+        ),
         Some(false)
     );
     let g_indep = parse_condition("y > 0", &mut context).unwrap();
     assert_eq!(
         is_truth(
-            &super::differentiate::stability(&g_indep, "x", &x, &x_real, &mut context).unwrap()
+            &super::differentiate::stability(&g_indep, None, "x", &x, &x_real, &mut context)
+                .unwrap()
         ),
         Some(true)
     );
@@ -1502,7 +1505,7 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
         let parsed = parse_condition(condition, c).unwrap();
         let guard = domain_interior(&parsed, "y", &y, scope, c).unwrap();
         assert_eq!(guard.display(c).unwrap(), interior, "{condition}");
-        let guard = stability(&parsed, "y", &y, scope, c).unwrap();
+        let guard = stability(&parsed, None, "y", &y, scope, c).unwrap();
         assert_eq!(guard.display(c).unwrap(), constant, "{condition}");
     }
 }
