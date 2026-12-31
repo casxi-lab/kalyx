@@ -1650,6 +1650,48 @@ fn a_step_uses_what_holds_around_a_piecewise() {
     }
 }
 
+// Without `y: real` the guard `y > 0` can switch anywhere, so only the part with `x <= 0`
+// has a derivative that is written out. The formal derivative of the whole term stands
+// for that part, too: each further step would write both of them again.
+#[test]
+fn a_step_keeps_the_formal_derivative_of_a_whole_term() {
+    let c = &mut ctx();
+    for (input, order, term, condition) in [
+        (
+            "piecewise(and(x > 0, y > 0), x*y, 0)",
+            2,
+            "derivative(piecewise(and(x > 0, y > 0), x*y, 0), y, 2)",
+            "and(defined(derivative(piecewise(and(x > 0, y > 0), x*y, 0), y, 1)), defined(derivative(piecewise(and(x > 0, y > 0), x*y, 0), y, 2)), or(not(and(x > 0, y > 0)), and(x > 0, y > 0)))",
+        ),
+        // Only of the whole term: the sum or the product around an inner one is written out.
+        (
+            "2*piecewise(and(x > 0, y > 0), x*y, 0)",
+            1,
+            "piecewise(and(is_real(x), not(x > 0), not(and(x > 0, y > 0))), 0, derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1))",
+            "and(or(not(and(x > 0, y > 0)), and(x > 0, y > 0)), or(and(is_real(x), not(x > 0), not(and(x > 0, y > 0))), and(defined(derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1)), not(and(is_real(x), not(x > 0), not(and(x > 0, y > 0)))))))",
+        ),
+        // Nothing is left out where the condition of the value decides the guard.
+        (
+            "piecewise(x > 0, piecewise(or(x > 0, y > 1), y, 5), undefined)",
+            1,
+            "1",
+            "x > 0",
+        ),
+        // The guard can only switch at `y = 2`.
+        (
+            "piecewise(or(x > 1, y != 2), y, 5)",
+            1,
+            "piecewise(or(y != 2, x > 1), 1, derivative(piecewise(or(y != 2, x > 1), y, 5), y, 1))",
+            "and(or(y != 2, x > 1, not(or(y != 2, x > 1))), or(y != 2, x > 1, and(defined(derivative(piecewise(or(y != 2, x > 1), y, 5), y, 1)), not(or(y != 2, x > 1)))))",
+        ),
+    ] {
+        let value = FunctionValue::parse(input, Assumptions::new(), c).unwrap();
+        let value = value.differentiate("y", order, c).unwrap();
+        assert_eq!(value.term().display(c).unwrap(), term, "{input}");
+        assert_eq!(value.condition().display(c).unwrap(), condition, "{input}");
+    }
+}
+
 #[test]
 fn jet_order_propagation_for_inverse_multiply_and_composition() {
     use std::collections::BTreeMap;

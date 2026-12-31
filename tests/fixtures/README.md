@@ -877,4 +877,4 @@ and the same two programs found that each condition holds exactly where the
 input has the derivative, and that the text then has its value. The text of 32
 answers holds a formal `derivative`, which `approx` does not evaluate, so no
 test of this repository checks the value. The SHA-256 of the file is
-`9ea830319fbc0cac5b2b1396e06af8e26b0a31a7bc4b5a034602fb9f1dcdb936`.
+`f18b40ce8b9cb5b2a53997572b3b62b2eaf73ab372ae6f967e68632b93e83334`.

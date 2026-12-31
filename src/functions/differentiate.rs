@@ -1405,6 +1405,12 @@ impl Levels {
         Some(self.0.len() - 1)
     }
 
+    /// Whether the conditions of the level can be false.
+    fn leaves_a_part(&self, known: Option<usize>) -> bool {
+        let conds = known.map_or(&[][..], |known| &self.0[known].conds);
+        conds.iter().any(|cond| domain::is_truth(cond).is_none())
+    }
+
     /// Whether `known` or a level around it holds `term` in the list that `list` takes.
     fn holds(
         &mut self,
@@ -2402,6 +2408,20 @@ fn visit_diff_call(
                 if let Some(truth) = truth
                     && cond_depends(&g_simp, variable, context)?
                 {
+                    // Outside this part the value is the formal derivative of the whole term.
+                    // Where `g` can switch anywhere, that stands for the part, too: each
+                    // further step would repeat both.
+                    if steps.is_empty() && levels.leaves_a_part(known) {
+                        let around = (&mut *levels, known);
+                        let stab = stability(&g_simp, around, variable, var_term, scope, context)?;
+                        let stab = refine::simplify_condition_only(&stab, scope, context)?;
+                        if domain::is_truth(&stab) == Some(false) {
+                            let formal = formal_derivative(&node, variable, context)?;
+                            let cond = Term::defined(&formal, context)?;
+                            results.push(DiffResult { term: formal, cond });
+                            return Ok(());
+                        }
+                    }
                     let branch = if truth { a } else { b }.clone();
                     steps.push(DiffStep::FinishKnownBranch {
                         known,
