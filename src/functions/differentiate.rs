@@ -784,6 +784,7 @@ pub(super) fn domain_interior(
         known: None,
     }];
     let mut vals: Vec<Term> = Vec::new();
+    let mut memo = ValueMemo::default();
 
     while let Some(step) = steps.pop() {
         context.charge(DIFF_CHARGE)?;
@@ -926,7 +927,7 @@ pub(super) fn domain_interior(
                             context,
                         )?
                     {
-                        branch = decided(&branch, outer.as_ref(), scope, context)?;
+                        branch = decided(&branch, outer.as_ref(), &mut memo, scope, context)?;
                         if refutes(&branch, &branch, context)? {
                             continue; // It is true nowhere.
                         }
@@ -1154,6 +1155,7 @@ enum DecidedStep {
 fn decided(
     cond: &Term,
     outer: Option<&Rc<Known>>,
+    memo: &mut ValueMemo,
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Term> {
@@ -1197,7 +1199,7 @@ fn decided(
                     if !in_or
                         || !holds_operands(&known, &operands(&cond, false, context)?, context)?
                     {
-                        parts = truth_conditions(&cond, outer, scope, context)?;
+                        parts = truth_conditions(&cond, outer, memo, scope, context)?;
                     }
                     joined |= !parts.is_empty();
                     parts.push(if negated {
@@ -1236,7 +1238,7 @@ fn with_truth_conditions(
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Term> {
-    let mut parts = truth_conditions(atom, known, scope, context)?;
+    let mut parts = truth_conditions(atom, known, &mut ValueMemo::default(), scope, context)?;
     parts.push(cond);
     domain::conjoin(&parts, context)
 }
@@ -1250,42 +1252,74 @@ fn with_truth_conditions(
 fn truth_conditions(
     atom: &Term,
     known: Option<&Rc<Known>>,
+    memo: &mut ValueMemo,
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Vec<Term>> {
     let Some((operands, ordered)) = operands_with_a_value(atom) else {
         return Ok(Vec::new());
     };
-    let mut parts = Vec::new();
+    let mut unknown = Vec::new();
     for operand in operands {
         context.charge(DIFF_CHARGE)?;
-        if Known::has_value(known, &(operand.clone(), ordered), context)? {
+        let needed = (operand.clone(), ordered);
+        if operand.as_number().is_some() || Known::has_value(known, &needed, context)? {
             continue;
         }
-        if super::series::contains_formal(operand, context)? {
-            parts.push(Term::defined(operand, context)?);
-        } else {
-            parts.extend(refine::erased_term_domain(
-                std::slice::from_ref(operand),
-                context,
-            )?);
-        }
-        if ordered && !is_proved_real(operand, scope, context)? {
-            parts.push(Term::property("real", operand, context)?);
-        }
-    }
-    let domain = domain::conjoin(&parts, context)?;
-    let domain = refine::simplify_condition_only(&domain, scope, context)?;
-    if domain::is_truth(&domain) == Some(true) {
-        return Ok(Vec::new());
-    }
-    let mut unknown = Vec::new();
-    for part in conjuncts(&domain) {
-        if !(Known::truth(known, part, true, context)? == Some(true)) {
-            unknown.push(part.clone());
+        for part in memo.conditions(needed, scope, context)? {
+            if Known::truth(known, part, true, context)? != Some(true) {
+                unknown.push(part.clone());
+            }
         }
     }
     Ok(unknown)
+}
+
+/// Where an operand has a value, and a real one if it has to: the conjuncts of that
+/// condition, by the sorted operands that it was asked for. The condition of an answer
+/// holds the same operands many times.
+#[derive(Default)]
+struct ValueMemo(Vec<(Operand, Vec<Term>)>);
+
+impl ValueMemo {
+    fn conditions(
+        &mut self,
+        operand: Operand,
+        scope: &Assumptions,
+        context: &mut Context,
+    ) -> Result<&[Term]> {
+        let (mut low, mut high) = (0, self.0.len());
+        while low < high {
+            context.charge(DIFF_CHARGE)?;
+            let middle = low + (high - low) / 2;
+            let (term, real) = &self.0[middle].0;
+            match term
+                .compare(&operand.0, context)?
+                .then(real.cmp(&operand.1))
+            {
+                Ordering::Equal => return Ok(&self.0[middle].1),
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+            }
+        }
+        let (term, real) = &operand;
+        let mut parts = if super::series::contains_formal(term, context)? {
+            vec![Term::defined(term, context)?]
+        } else {
+            refine::erased_term_domain(std::slice::from_ref(term), context)?
+        };
+        if *real && !is_proved_real(term, scope, context)? {
+            parts.push(Term::property("real", term, context)?);
+        }
+        let domain = domain::conjoin(&parts, context)?;
+        let domain = refine::simplify_condition_only(&domain, scope, context)?;
+        let conditions = match domain::is_truth(&domain) {
+            Some(true) => Vec::new(),
+            _ => conjuncts(&domain).to_vec(),
+        };
+        self.0.insert(low, (operand, conditions));
+        Ok(&self.0[low].1)
+    }
 }
 
 /// What is true around a point wherever a guard is asked for a truth value, since the
