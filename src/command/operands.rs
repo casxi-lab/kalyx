@@ -22,9 +22,10 @@
 //! [`Table`], which carries the bindings, read an expression or a condition into
 //! its syntax tree, give each name in it that the session binds its stored value,
 //! all at the same time, and only then build the operand. The module `terms` says
-//! what a value of each kind is in an expression. An operand with such a name in
-//! the first operand of a `derivative` or a `substitute` is built with its names
-//! as symbols, which [`replace_bound`] then replaces by the stored terms.
+//! what a value of each kind is in an expression, and the module `places` where the
+//! names are written. Where a `derivative` or a `substitute` around a name would bind
+//! a symbol of its value, `places` writes the operand again with another symbol, and
+//! this text is read instead.
 //! [`read_scope`] and the module `stored` take a whole text that is one name as
 //! the name of a stored value; no binding enters what the others read. Outside a
 //! session they do and charge what the parser does and charges.
@@ -36,15 +37,17 @@
 //! a scope once the operands are read. What else a session brings to an operand,
 //! such as its user functions, belongs here and in the table.
 
+mod places;
 pub(super) mod stored;
 mod terms;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
 use crate::coefficient::{NumberField, Rationals};
 use crate::context::{Context, StorageCost};
-use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax, substitute_operand};
+use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
 use crate::real_sets::RealSet;
@@ -59,7 +62,8 @@ use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
 use super::{Operand, Request};
-use terms::{Takes, ball_of, named_value};
+use places::Places;
+use terms::{Takes, ball_of};
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
@@ -376,10 +380,8 @@ type Grammar = (
 ///
 /// The errors of `parse` for the text with the values written out, with a span
 /// into `text` unless such a name is written there, and `Fault(Unsupported)`,
-/// without a span, for a value that no expression has. In a text with such a name
-/// in a `derivative` or a `substitute`, `Fault(Unsupported)` for every value that is
-/// no `term`, those of `parse` for the text itself, with their spans, and those of
-/// the replacement without one.
+/// without a span, for a value that no expression has. No error has a span when
+/// another text is read instead of `text`, as [`Names::read`] says.
 pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
     let grammar: Grammar = (syntax::parse, syntax::read_tree);
     read_named(table, text, grammar, Takes::Term, context)
@@ -419,113 +421,35 @@ fn read_named(
         return parse(text, context);
     };
     let tree = read(text, context)?;
-    let root = tree.nodes.len().saturating_sub(1);
-    let Some(names) = Names::find(bindings, text, &tree, takes, context)? else {
-        let term = SyntaxTerms::new(tree).term(text, root, context)?;
-        return replace_bound(bindings, term, context);
-    };
+    let places = Places::find(text, &tree.nodes, 0)?;
+    let (names, apart) = Names::read(bindings, places, read, takes, context)?;
+    let (text, tree) = apart.unwrap_or((Cow::Borrowed(text), tree));
     let mark = context.mark();
-    let result = names.build(text, tree, context);
+    let result = names.build(&text, tree, context);
     context.restore(mark);
     result.map_err(|error| names.locate(error))
 }
 
 impl<'a> Names<'a> {
-    /// The names of `text` with the syntax tree `tree` that `bindings` binds,
-    /// without those in the polynomial of a `root` or a `croot` and those that a
-    /// `substitute` replaces in its first operand.
-    ///
-    /// Charges for each distinct name, from the left to the right, its bytes and
-    /// one unit, bound or not, and what the term of its value costs. Only a
-    /// request failure is an error.
-    ///
-    /// When one of the names is in the first operand of a `derivative` or a
-    /// `substitute`, this charges nothing and returns `None`, or
-    /// `Fault(Unsupported)`, without a span, when a value is no term.
-    fn find(
-        bindings: &'a Bindings,
-        text: &str,
-        tree: &SyntaxTree,
-        takes: Takes<'_>,
-        context: &mut Context,
-    ) -> Result<Option<Self>> {
-        // The first operands around a node, from the outermost: where the call starts
-        // and the names that it hides, `None` for every name. A node comes after those
-        // below it, so backwards a call comes first.
-        let mut around: Vec<(usize, Option<BTreeSet<&str>>)> = Vec::new();
-        let mut ahead = Vec::new();
-        let mut found = Vec::new();
-        let mut in_call = false;
-        for (index, node) in tree.nodes.iter().enumerate().rev() {
-            let start = node.range.start;
-            while around.pop_if(|(call, _)| start < *call).is_some() {}
-            if let Some((_, call)) = ahead.pop_if(|(operand, _)| *operand == index) {
-                around.push(call);
-            }
-            match &node.shape {
-                SyntaxShape::Derivative { expr, .. } => {
-                    ahead.push((*expr, (start, Some(BTreeSet::new()))));
-                }
-                SyntaxShape::Substitute { target, bindings } => {
-                    let hides = bindings.iter().map(|left| text_at(text, left.name));
-                    ahead.push((*target, (start, Some(hides.collect::<Result<_>>()?))));
-                }
-                SyntaxShape::RealRoot { polynomial, .. }
-                | SyntaxShape::ComplexRoot { polynomial, .. } => {
-                    ahead.push((*polynomial, (start, None)));
-                }
-                SyntaxShape::Symbol => {
-                    let name = text_at(text, node.range)?;
-                    let mut hides = around.iter().map(|(_, hides)| hides.as_ref());
-                    if hides.all(|hides| hides.is_some_and(|hides| !hides.contains(name))) {
-                        in_call |= !around.is_empty() && bindings.get(name).is_some();
-                        found.push((index, node.range, name));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if in_call {
-            let mut values = found.iter().filter_map(|(.., name)| bindings.get(name));
-            if values.any(|value| value.as_term().is_none()) {
-                return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
-            }
-            return Ok(None);
-        }
-        let mut names = Self::default();
-        let mut known = BTreeMap::new();
-        for (index, range, name) in found.into_iter().rev() {
-            if !known.contains_key(name) {
-                // `usize` is 64 bits wide on every target of the library.
-                context.charge((name.len() as u64).saturating_add(1))?;
-                let value = bindings.get(name);
-                known.insert(name, value.map(|_| names.values.len()));
-                if let Some(value) = value {
-                    let value = fault_apart(named_value(name, value, takes, context))?;
-                    names.values.push((String::from(name), value));
-                }
-            }
-            if let Some(&Some(position)) = known.get(name) {
-                names.ranges.push(range);
-                names.nodes.insert(index, position);
-            }
-        }
-        Ok(Some(names))
-    }
-
     /// The term of `text` with these names, whose values stand in its syntax tree
     /// `tree` as if they were written there.
     fn build(&self, text: &str, tree: SyntaxTree, context: &mut Context) -> Result<Term> {
         let root = tree.nodes.len().saturating_sub(1);
         let mut terms = SyntaxTerms::new(tree);
+        self.place(&mut terms)?;
+        let term = terms.term(text, root, context)?;
+        context.check_storage(term.storage(), LimitScope::Value)?;
+        Ok(term)
+    }
+
+    /// Puts the values of these names into the places of `terms` where they are written.
+    fn place(&self, terms: &mut SyntaxTerms) -> Result<()> {
         for (&node, &position) in &self.nodes {
             let value = self.values[position].1.as_ref();
             let value = value.map(|value| value.term.clone());
             terms.place(node, value.map_err(Error::clone))?;
         }
-        let term = terms.term(text, root, context)?;
-        context.check_storage(term.storage(), LimitScope::Value)?;
-        Ok(term)
+        Ok(())
     }
 
     /// The symbols of these values, also those that a call in one binds.
@@ -585,46 +509,12 @@ impl<'a> Names<'a> {
             let mut ranges = self.ranges.iter();
             ranges.any(|name| span.start() < name.end && name.start < span.end())
         });
-        if named { error.without_span() } else { error }
+        if named || self.is_rewritten {
+            error.without_span()
+        } else {
+            error
+        }
     }
-}
-
-/// `term`, a value or a condition, with every free symbol that `bindings` binds
-/// replaced by its stored term, all at the same time: a symbol of a stored term is
-/// not looked up again.
-fn replace_bound(bindings: &Bindings, term: Term, context: &mut Context) -> Result<Term> {
-    let terms = bound_terms(bindings, &term, context)?;
-    if terms.is_empty() {
-        return Ok(term);
-    }
-    substitute_operand(&term, &terms, context)
-}
-
-/// The free symbols of `term` that `bindings` binds, with their stored terms, in the
-/// byte order of the names; `Fault(Unsupported)` for a name bound to a value that is
-/// no term. Charges the walk of `term` and, for each free symbol, its bytes and one
-/// unit before it is looked up.
-fn bound_terms(
-    bindings: &Bindings,
-    term: &Term,
-    context: &mut Context,
-) -> Result<Vec<(String, Term)>> {
-    let mut terms = Vec::new();
-    if term.as_number().is_some() {
-        return Ok(terms);
-    }
-    for symbol in term.free_symbols(context)? {
-        // `usize` is 64 bits wide on every target of the library.
-        context.charge((symbol.len() as u64).saturating_add(1))?;
-        let Some(value) = bindings.get(&symbol) else {
-            continue;
-        };
-        let Some(stored) = value.as_term() else {
-            return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
-        };
-        terms.push((symbol, stored.clone()));
-    }
-    Ok(terms)
 }
 
 /// The words of `text`, among which are all its names.
@@ -846,15 +736,14 @@ impl<'a> FunctionText<'a> {
             return Ok((value, balls, facts));
         };
         let takes = taken.map_or(Takes::Function, |_| Takes::Numeric);
-        let Some(mut names) = Names::find(bindings, text, &tree, takes, context)? else {
-            let value = FunctionValue::build_from_syntax_tree(text, tree, scope, context)?;
-            return Ok((replace_bound_in(bindings, value, context)?, balls, facts));
-        };
+        let places = Places::find(text, &tree.nodes, 0)?;
+        let (mut names, apart) = Names::read(bindings, places, syntax::read_tree, takes, context)?;
+        let (text, tree) = apart.unwrap_or((Cow::Borrowed(text), tree));
         if let Some(taken) = taken {
-            balls = names.name_balls(bindings, text, taken, context)?;
+            balls = names.name_balls(bindings, &text, taken, context)?;
         }
         let mark = context.mark();
-        let value = build_from_syntax(text, tree, &mut names, scope, context);
+        let value = build_from_syntax(&text, tree, &mut names, scope, context);
         context.restore(mark);
         let value = value.map_err(|error| names.locate(error))?;
         for stored in names.reached {
@@ -862,37 +751,6 @@ impl<'a> FunctionText<'a> {
         }
         Ok((value, balls, facts))
     }
-}
-
-/// `value` with every free symbol of its term and its condition that `bindings` binds
-/// replaced by its stored term, all at the same time. A part of the text that cancels
-/// keeps its condition, which the stored terms also enter. A negative power that a
-/// stored term writes adds nothing to the condition: this is not a binding of the
-/// request, whose poles `f-subs` reports. The assumptions are about
-/// the symbols of the value after the replacement and stay as they are. The errors are
-/// those of [`bound_terms`] and [`FunctionValue::substitute_names`], without a span.
-fn replace_bound_in(
-    bindings: &Bindings,
-    value: FunctionValue,
-    context: &mut Context,
-) -> Result<FunctionValue> {
-    let mut terms = bound_terms(bindings, value.term(), context)?;
-    for (name, term) in bound_terms(bindings, value.condition(), context)? {
-        if terms.iter().all(|(known, _)| *known != name) {
-            terms.push((name, term));
-        }
-    }
-    if terms.is_empty() {
-        return Ok(value);
-    }
-    let mut replacements = Vec::with_capacity(terms.len());
-    for (name, term) in terms {
-        let replacement = FunctionValue::from_term(&term, Assumptions::new(), context)?;
-        replacements.push((name, replacement));
-    }
-    let unscoped = value.with_assumptions(Assumptions::new(), context)?;
-    let replaced = unscoped.substitute_names(&replacements, context)?;
-    replaced.with_assumptions(value.assumptions().clone(), context)
 }
 
 /// The function value of a text of `approx`, the balls by the symbols that stand
@@ -1039,28 +897,23 @@ fn read_literal_operand_inner(
         return Value::from_literal(text, tree, context);
     };
     let root = tree.nodes.len().saturating_sub(1);
-    let (whole_slots, expr_plans) = scan_literal_tree(text, &tree, bindings)?;
+    let (whole_slots, expressions) = scan_literal_tree(text, &tree)?;
     // Every place of a bound name, so that an error of a container that opens
-    // before its elements are built has no span over one of them. The names of
-    // a plan with `in_call` join when their values take their places.
+    // before its elements are built has no span over one of them.
     let mut bound_ranges = Vec::new();
     for &range in whole_slots.values() {
         if bindings.get(text_at(text, range)?).is_some() {
             bound_ranges.push(range);
         }
     }
-    for plan in expr_plans.values().filter(|plan| !plan.in_call) {
-        for &(_, range, name) in &plan.symbols {
-            if bindings.get(name).is_some() {
-                bound_ranges.push(range);
-            }
-        }
+    for places in expressions.values() {
+        bound_ranges.extend(places.bound_ranges(bindings));
     }
     let mut source = SessionLiteral {
         terms: SyntaxTerms::new(tree),
         bindings,
         whole_slots,
-        expr_plans,
+        expressions,
         bound_ranges,
     };
     Value::from_literal_with(text, root, &mut source, context)
@@ -1079,24 +932,16 @@ fn is_parenthesized_symbol(source: &str, range: SyntaxRange, enclosing_end: usiz
         .is_some_and(|byte| *byte == b')')
 }
 
-/// Planned symbol resolution for an expression subtree inside a literal.
-struct ExprPlan<'a> {
-    range: SyntaxRange,
-    in_call: bool,
-    symbols: Vec<(usize, SyntaxRange, &'a str)>,
-}
-
-/// Pre-scans `tree` iteratively into whole-value symbol slots and expression
-/// subtree resolution plans without charging work.
-fn scan_literal_tree<'a>(
-    text: &'a str,
+/// Pre-scans `tree` iteratively into whole-value symbol slots and the places of the
+/// names in each expression, without charging work.
+fn scan_literal_tree<'t>(
+    text: &'t str,
     tree: &SyntaxTree,
-    bindings: &Bindings,
-) -> Result<(BTreeMap<usize, SyntaxRange>, BTreeMap<usize, ExprPlan<'a>>)> {
+) -> Result<(BTreeMap<usize, SyntaxRange>, BTreeMap<usize, Places<'t>>)> {
     let mut whole_slots = BTreeMap::new();
-    let mut expr_plans = BTreeMap::new();
+    let mut expressions = BTreeMap::new();
     if tree.nodes.is_empty() {
-        return Ok((whole_slots, expr_plans));
+        return Ok((whole_slots, expressions));
     }
     let root = tree.nodes.len() - 1;
     let mut stack = vec![(root, text.len())];
@@ -1124,165 +969,31 @@ fn scan_literal_tree<'a>(
                 whole_slots.insert(index, node.range);
             }
             _ => {
-                let plan = scan_expr_subtree(text, tree, index, bindings)?;
-                if plan.in_call || !plan.symbols.is_empty() {
-                    expr_plans.insert(index, plan);
+                // The nodes below one come right before it, in its range.
+                let above = tree.nodes[..index].iter().rev();
+                let below = above.take_while(|below| below.range.start >= node.range.start);
+                let first = index - below.count();
+                let places = Places::find(text, &tree.nodes[first..=index], first)?;
+                if !places.is_empty() {
+                    expressions.insert(index, places);
                 }
             }
         }
     }
-    Ok((whole_slots, expr_plans))
-}
-
-/// Step of the iterative expression-subtree scanner.
-enum ExprScanStep<'a> {
-    Visit(usize),
-    PushScope(Option<BTreeSet<&'a str>>),
-    PopScope,
-}
-
-/// Iteratively collects visible symbols in left-to-right source order inside
-/// the expression rooted at `expr_root`, descending into collection literals
-/// and tracking `Derivative`, `Substitute`, `RealRoot`, and `ComplexRoot`
-/// hiding scopes identically to `Names::find`.
-fn scan_expr_subtree<'a>(
-    text: &'a str,
-    tree: &SyntaxTree,
-    expr_root: usize,
-    bindings: &Bindings,
-) -> Result<ExprPlan<'a>> {
-    let range = tree
-        .nodes
-        .get(expr_root)
-        .map_or(SyntaxRange::new(0, text.len()), |node| node.range);
-    let mut hiding: Vec<Option<BTreeSet<&'a str>>> = Vec::new();
-    let mut symbols = Vec::new();
-    let mut in_call = false;
-    let mut stack = vec![ExprScanStep::Visit(expr_root)];
-    while let Some(step) = stack.pop() {
-        match step {
-            ExprScanStep::PushScope(scope) => hiding.push(scope),
-            ExprScanStep::PopScope => {
-                hiding.pop();
-            }
-            ExprScanStep::Visit(index) => {
-                let Some(node) = tree.nodes.get(index) else {
-                    continue;
-                };
-                match &node.shape {
-                    SyntaxShape::Number(_)
-                    | SyntaxShape::Constant
-                    | SyntaxShape::Undefined
-                    | SyntaxShape::Truth(_)
-                    | SyntaxShape::Literal(SyntaxLiteral::Truth(_) | SyntaxLiteral::Text(_)) => {}
-                    SyntaxShape::Literal(
-                        SyntaxLiteral::List(elements) | SyntaxLiteral::Tuple(elements),
-                    ) => {
-                        for &element in elements.iter().rev() {
-                            stack.push(ExprScanStep::Visit(element));
-                        }
-                    }
-                    SyntaxShape::Literal(
-                        SyntaxLiteral::Record(entries) | SyntaxLiteral::Map(entries),
-                    ) => {
-                        for entry in entries.iter().rev() {
-                            stack.push(ExprScanStep::Visit(entry.value));
-                        }
-                    }
-                    SyntaxShape::Symbol => {
-                        let name = text_at(text, node.range)?;
-                        let visible = hiding
-                            .iter()
-                            .all(|scope| scope.as_ref().is_some_and(|set| !set.contains(name)));
-                        if visible {
-                            in_call |= !hiding.is_empty() && bindings.get(name).is_some();
-                            symbols.push((index, node.range, name));
-                        }
-                    }
-                    SyntaxShape::Negate(child)
-                    | SyntaxShape::Reciprocal(child)
-                    | SyntaxShape::Defined(child)
-                    | SyntaxShape::Not(child) => stack.push(ExprScanStep::Visit(*child)),
-                    SyntaxShape::Power { base, exponent, .. } => {
-                        stack.push(ExprScanStep::Visit(*exponent));
-                        stack.push(ExprScanStep::Visit(*base));
-                    }
-                    SyntaxShape::Sum(operands) | SyntaxShape::Product(operands) => {
-                        for operand in operands.iter().rev() {
-                            stack.push(ExprScanStep::Visit(operand.node));
-                        }
-                    }
-                    SyntaxShape::Call { arguments, .. }
-                    | SyntaxShape::UserCall { arguments, .. }
-                    | SyntaxShape::And(arguments)
-                    | SyntaxShape::Or(arguments) => {
-                        for &arg in arguments.iter().rev() {
-                            stack.push(ExprScanStep::Visit(arg));
-                        }
-                    }
-                    SyntaxShape::Piecewise {
-                        condition,
-                        then_branch,
-                        else_branch,
-                    } => {
-                        stack.push(ExprScanStep::Visit(*else_branch));
-                        stack.push(ExprScanStep::Visit(*then_branch));
-                        stack.push(ExprScanStep::Visit(*condition));
-                    }
-                    SyntaxShape::Derivative { expr, order, .. } => {
-                        stack.push(ExprScanStep::Visit(*order));
-                        stack.push(ExprScanStep::PopScope);
-                        stack.push(ExprScanStep::Visit(*expr));
-                        stack.push(ExprScanStep::PushScope(Some(BTreeSet::new())));
-                    }
-                    SyntaxShape::Substitute { target, bindings } => {
-                        let mut hides = BTreeSet::new();
-                        for binding in bindings {
-                            hides.insert(text_at(text, binding.name)?);
-                        }
-                        for binding in bindings.iter().rev() {
-                            stack.push(ExprScanStep::Visit(binding.value));
-                        }
-                        stack.push(ExprScanStep::PopScope);
-                        stack.push(ExprScanStep::Visit(*target));
-                        stack.push(ExprScanStep::PushScope(Some(hides)));
-                    }
-                    SyntaxShape::RealRoot { polynomial, index }
-                    | SyntaxShape::ComplexRoot { polynomial, index } => {
-                        stack.push(ExprScanStep::Visit(*index));
-                        stack.push(ExprScanStep::PopScope);
-                        stack.push(ExprScanStep::Visit(*polynomial));
-                        stack.push(ExprScanStep::PushScope(None));
-                    }
-                    SyntaxShape::Comparison { left, right, .. } => {
-                        stack.push(ExprScanStep::Visit(*right));
-                        stack.push(ExprScanStep::Visit(*left));
-                    }
-                    SyntaxShape::Predicate { operand, .. } => {
-                        stack.push(ExprScanStep::Visit(*operand));
-                    }
-                }
-            }
-        }
-    }
-    Ok(ExprPlan {
-        range,
-        in_call,
-        symbols,
-    })
+    Ok((whole_slots, expressions))
 }
 
 /// Session-aware [`LiteralSource`] resolving whole-value container slots and
 /// expression subtrees against the active session's bindings.
-struct SessionLiteral<'a> {
+struct SessionLiteral<'a, 't> {
     terms: SyntaxTerms,
     bindings: &'a Bindings,
     whole_slots: BTreeMap<usize, SyntaxRange>,
-    expr_plans: BTreeMap<usize, ExprPlan<'a>>,
+    expressions: BTreeMap<usize, Places<'t>>,
     bound_ranges: Vec<SyntaxRange>,
 }
 
-impl LiteralSource for &mut SessionLiteral<'_> {
+impl LiteralSource for &mut SessionLiteral<'_, '_> {
     fn item(&mut self, source: &str, index: usize, context: &mut Context) -> Result<LiteralItem> {
         if let Some(range) = self.whole_slots.remove(&index) {
             let name = text_at(source, range)?;
@@ -1291,48 +1002,23 @@ impl LiteralSource for &mut SessionLiteral<'_> {
             if let Some(stored) = self.bindings.get(name) {
                 return Ok(LiteralItem::Bound(stored.clone(), range));
             }
-            return Ok(element_to_item(self.terms.element(source, index, context)?));
-        }
-        if let Some(plan) = self.expr_plans.remove(&index) {
-            if plan.in_call {
-                if plan
-                    .symbols
-                    .iter()
-                    .filter_map(|(.., name)| self.bindings.get(name))
-                    .any(|value| value.as_term().is_none())
-                {
-                    return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
-                }
-                let term = self.terms.term(source, index, context)?;
-                for (_, sym_range, name) in plan.symbols {
-                    if self.bindings.get(name).is_some() {
-                        self.bound_ranges.push(sym_range);
-                    }
-                }
-                let replaced = replace_bound(self.bindings, term, context)?;
-                return Ok(LiteralItem::Term(replaced, plan.range));
-            }
-            let mut known: BTreeMap<&str, Option<Result<Term>>> = BTreeMap::new();
-            for (sym_index, _, name) in plan.symbols {
-                if !known.contains_key(name) {
-                    // `usize` is 64 bits wide on every target of the library.
-                    context.charge((name.len() as u64).saturating_add(1))?;
-                    let resolved = match self.bindings.get(name) {
-                        Some(value) => {
-                            let named =
-                                fault_apart(named_value(name, value, Takes::Term, context))?;
-                            Some(named.map(|v| v.term))
-                        }
-                        None => None,
-                    };
-                    known.insert(name, resolved);
-                }
-                if let Some(Some(term_result)) = known.get(name) {
-                    self.terms.place(sym_index, term_result.clone())?;
-                }
-            }
-            let term = self.terms.term(source, index, context)?;
-            return Ok(LiteralItem::Term(term, plan.range));
+        } else if let Some(places) = self.expressions.remove(&index) {
+            let range = places.range();
+            let read =
+                |text: &str, context: &mut Context| syntax::read_literal_tree(text, None, context);
+            let (names, apart) = Names::read(self.bindings, places, read, Takes::Term, context)?;
+            let term = if let Some((text, tree)) = apart {
+                let root = tree.nodes.len().saturating_sub(1);
+                let mut terms = SyntaxTerms::new(tree);
+                names.place(&mut terms)?;
+                terms
+                    .term(&text, root, context)
+                    .map_err(Error::without_span)?
+            } else {
+                names.place(&mut self.terms)?;
+                self.terms.term(source, index, context)?
+            };
+            return Ok(LiteralItem::Term(term, range));
         }
         Ok(element_to_item(self.terms.element(source, index, context)?))
     }

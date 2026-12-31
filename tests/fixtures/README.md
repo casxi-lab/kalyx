@@ -4,9 +4,10 @@ The fixtures hold exact answers that were computed independently of kalyx and
 taken over from the earlier implementation without running any of its code (see
 [Sources](#sources)). There are two exceptions. kalyx itself wrote
 `stored_names_regression.tsv` at a fixed commit, so its rows show that an answer
-changed, not that it is right. The rows of `domain_conditions.tsv` were written
-for kalyx after the rules of its contracts: the answers are those of kalyx, and
-the values that are given for them were derived by hand:
+changed, not that it is right. The rows of `domain_conditions.tsv` and
+`names_in_calls.tsv` were written for kalyx after the rules of its contracts:
+the answers are those of kalyx, and the values that are given for them were
+derived from these rules:
 
 - `integer_paths.tsv` holds 518 exact answers for the integer and mixed
   paths of rational arithmetic at word boundaries of 31 to 1024 bits. The
@@ -132,17 +133,28 @@ the values that are given for them were derived by hand:
   the rest are truth values and generators of number fields. The test
   `requests_of_earlier_forms_are_unchanged` in `tests/session.rs` runs every row
   through `kalyx::execute` and in a session that holds nothing.
-- `domain_conditions.tsv` holds 267 requests with their answers, about the
+- `domain_conditions.tsv` holds 281 requests with their answers, about the
   points where a part of an expression has no value: what a substitution does
   with such a part inside `defined` and in the first operand of a `substitute`
   or a `derivative`, and which poles the conditions of `f-subs`, `f-ask`,
-  `f-series` and `series-coeff` name. For 136 of the answers it also has their
-  values at 244 points. The test
+  `f-series` and `series-coeff` name. For 133 of the answers it also has their
+  values at 238 points. The test
   `the_requests_of_the_fixture_have_their_answers` in
   `tests/domain_conditions.rs` runs every row, in a session where the row stores
   a value first, and compares the answer byte for byte.
   `the_answers_of_the_fixture_have_the_derived_values` evaluates the answers at
   the points with `approx`, which decides 127 of them, and compares the values.
+- `names_in_calls.tsv` holds 365 requests with a name of a session in the first
+  operand of a `derivative` or a `substitute`, or beside one: every kind of value
+  that can stand there and every kind that cannot, values that leave a part
+  without a value, names in an order and an exponent, calls that would bind a
+  symbol of a value, and the poles and the conditions of values. For 211 of them
+  it also has the text with the values written out. In `tests/names_in_calls.rs`
+  the test `the_requests_of_the_fixture_have_their_answers` runs every row in a
+  session, `the_answers_are_those_of_the_texts_with_the_values_written_out` runs
+  the texts without one and compares the answers, and
+  `the_answers_of_the_fixture_have_the_derived_values` evaluates 80 of the
+  answers at 106 points with `approx`, which decides 63 of them.
 
 ## Format
 
@@ -543,14 +555,37 @@ case	stored	operation	variable	input	operands	answer	values
 
 | Column | Content |
 | --- | --- |
-| `case` | A unique name of the row: what it is about and a number. `defined` (69 rows) and `no value` (18) are parts without a value inside `defined` and outside it, `bound symbol` (16) facts of the scope about a symbol that a call binds, `condition` (7) conditions without a truth value at some points, `bound value` (19) values with a pole that `f-subs` and `subs` bind, `question` (31) conditions of `f-ask`, `series` (24) and `unevaluated` (11) those of `f-series` with and without coefficients, `coefficient` (11) those of `series-coeff` and, in the last row, that of a stored value that cancels, and `out of reach` (61) a `piecewise` with a branch that has no value after the substitution, in the first operand of a `substitute` or a `derivative`, beside a condition that still holds another `piecewise` inside such a call or `defined`, and at other places, where the request fails. |
-| `stored` | What a session stores before the request: a name and the request that gives its value, as `name\|operation\|variable\|input` and a further `\|role=text` for each operand. `-` in the 229 rows that need no session. |
+| `case` | A unique name of the row: what it is about and a number. `defined` (75 rows) and `no value` (22) are parts without a value inside `defined` and outside it, `bound symbol` (16) facts of the scope about a symbol that a call binds, `condition` (7) conditions without a truth value at some points, `bound value` (19) values with a pole that `f-subs` and `subs` bind, `question` (31) conditions of `f-ask`, `series` (24) and `unevaluated` (11) those of `f-series` with and without coefficients, `coefficient` (11) those of `series-coeff` and, in the last row, that of a stored value that cancels, and `out of reach` (65) a `piecewise` with a branch that has no value after the substitution, in the first operand of a `substitute` or a `derivative`, beside a condition that still holds another `piecewise` inside such a call or `defined`, and at other places, where the request fails. In 17 rows a session has the name of the value that leaves the part without one, and the request fails as the text with this value does; the last 14 rows have the same parts and values, in a `binding` of the request or in a stored result of `f-subs` or `subs`, which have an answer. |
+| `stored` | What a session stores before the request: a name and the request that gives its value, as `name\|operation\|variable\|input` and a further `\|role=text` for each operand. `-` in the 237 rows that need no session. |
 | `operation`, `variable`, `input` | These fields of the request; `-` for a `variable` that is empty. |
 | `operands` | The operand table of the request, `role=text` with ` ; ` between two entries; `-` without operands. |
 | `answer` | What the [output line](../../docs/semantics.md#output-lines) says of the result, with ` \| ` between the parts: for an `answer` line the kind, the text, the condition and the assumptions; for a `value` line `term` and the text; for an error `error` and its kind. |
-| `values` | Points and the value of the answer there, with `; ` between two of them. A point gives the symbols their values, as in `x = 2,y = 1: 4`, and is empty where the answer has the same value everywhere. `none` says that the answer has no value there: the condition is not true, or the text has no value. `-` in the 131 rows without points. |
+| `values` | Points and the value of the answer there, with `; ` between two of them. A point gives the symbols their values, as in `x = 2,y = 1: 4`, and is empty where the answer has the same value everywhere. `none` says that the answer has no value there: the condition is not true, or the text has no value. `-` in the 148 rows without points. |
 
 The test rejects another header row and a row without exactly eight columns.
+
+### `names_in_calls.tsv`
+
+```text
+case	stored	operation	variable	input	operands	written	answer	values
+```
+
+The columns are those of `domain_conditions.tsv`, with these differences:
+
+| Column | Content |
+| --- | --- |
+| `case` | A unique name of the row: what it is about and a number. `kind` (77 rows) are the kinds of values that an operand takes, `refused` (151) those that it does not take, `no value` (40) values that leave a part without one, `order` (31) and `exponent` (8) names in an order of a `derivative` and in an exponent or the index of a root, `symbol` (12) variables that are a symbol or the name of a value, `pole` (28) poles of a value where it cancels or stands in a branch, `branch` (7) values in a branch that is not selected, and `condition` (11) conditions of stored function values. |
+| `stored` | What a session stores before the request, as in `domain_conditions.tsv`, with ` ; ` between two names. No row has `-`. |
+| `written` | The input with the values of the names written out, which means the same without a session, with the further operands that it needs after ` ; `. A name that is a ball stands there as the symbol `ball_n` with a `binding`, since no text writes a ball. The condition of a stored function value is written as a summand `0/b` for its part `b != 0`. `-` in 154 rows: a value of the 151 rows of `refused` has no text in an expression, and neither has the list of roots in `no value 37`, `branch 5` and `branch 7`, where the text fails before it comes to the name or does not select its branch. |
+| `answer` | As in `domain_conditions.tsv`; an error also has its span, `11..14` or `-`. |
+| `values` | As in `domain_conditions.tsv`. `-` in the 285 rows without points. |
+
+The answer of `written` has the same fields, but for the span of an error, except
+in `kind 70` and `symbol 9`. There the condition of the stored function value is
+beside the term of the answer, and in the text it is in the term. The test
+compares the two at the points of these rows instead.
+
+The test rejects another header row and a row without exactly nine columns.
 
 ## Sources
 
@@ -771,7 +806,7 @@ REGRESSION_FIXTURE=target/stored_names_regression.tsv \
 The file has the messages of the errors for this comparison only. The test that
 always runs leaves them out, so a new wording of a message needs no new fixture.
 
-The 267 rows of `domain_conditions.tsv` come from no other implementation
+The 281 rows of `domain_conditions.tsv` come from no other implementation
 either. The requests are examples that were written after the rules of the
 [contract of function values](../../docs/components/functions/contract.md) and
 of the [session contract](../../docs/components/session/contract.md). The column
@@ -779,8 +814,19 @@ of the [session contract](../../docs/components/session/contract.md). The column
 kalyx wrote the column `answer`. When it was written, a separate program that
 shares no code with kalyx evaluated the condition and the text of each answer at
 each point of `values`, with exact numbers or, where a logarithm or an
-exponential is a value, with 50 digits, and found the derived value. For the 117
+exponential is a value, with 50 digits, and found the derived value. For the 111
 points that `approx` does not decide this is the only check of the value: it
 evaluates no `substitute` and no `derivative`, and it cannot tell that
 `log(4) - 2*log(2)` is 0. The answers of the rows without points are compared as
-text only. The SHA-256 of the file is `c7e29849e111655633938af223d26f5c837d15d4f5bd86d20c31cf8163e2a8be`.
+text only. The SHA-256 of the file is `08f5f2dd513fce10cc15ff91e34902bf8f5bb7e338073e1970251481f31b89f4`.
+
+The 365 rows of `names_in_calls.tsv` come from no other implementation either.
+The requests are examples that were written after the rules of the
+[session contract](../../docs/components/session/contract.md#bound-names-in-operands).
+A script that shares no code with kalyx wrote the column `written` after these
+rules, and four of the texts were written by hand. kalyx wrote the column
+`answer`. The column `values` was derived from the texts and not from an answer
+of kalyx, and the separate program that is named above found the derived value at
+each of the 106 points. For the 43 points that `approx` does not decide this is
+the only check of the value. The SHA-256 of the file is
+`1318542b7aadc3f1dd6cc694d24566d7542decff0ad89c0518ee052f37659c3a`.

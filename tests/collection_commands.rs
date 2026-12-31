@@ -1349,10 +1349,12 @@ fn ported_collection_binding_and_position_rules() {
 #[test]
 fn call_expression_literal_depth_error_after_replacement_has_no_span() {
     let mut session = Session::new();
-    // `sin(sin(sin(y)))` has term depth 4; substituting it into
-    // `derivative(t, y, 1)` produces a term of depth 5, so wrapping that call
-    // in `[...]` reaches total depth 6. Under `max_depth = 5`, replacement
-    // succeeds and literal building reports Depth without a source span.
+    // `sin(sin(sin(y)))` has term depth 4; written in the place of `t` in
+    // `derivative(t, y, 1)` it gives a term of depth 5. The call then binds
+    // `y_`, since the value has the symbol `y`, and needs no `substitute`,
+    // since the text writes no `y` there. Wrapping the call in `[...]` reaches
+    // total depth 6. Under `max_depth = 5` the call is built, and literal
+    // building reports Depth without a source span.
     define_in(
         &mut session,
         "t",
@@ -1368,7 +1370,7 @@ fn call_expression_literal_depth_error_after_replacement_has_no_span() {
     assert_limit(err, LimitField::Depth);
     assert!(
         err.span().is_none(),
-        "depth error after bound-name replacement must not keep a source span: {:?}",
+        "depth error of a value with a bound name must not have a source span: {:?}",
         err.span()
     );
     assert_eq!(frames(err), [("literal", 0)]);
@@ -2254,9 +2256,9 @@ fn an_error_of_a_part_with_a_bound_name_has_no_span() {
     );
     assert_fault(error(&out), FaultKind::Unsupported, Span::new(1, 4));
 
-    // Inside `derivative`, building-the-text errors keep their span even at a
-    // bound term name, while a non-term binding is rejected without a span
-    // before building.
+    // It is the same inside `derivative`: the part with the error has no bound
+    // name in the first of these texts, and one in the others, where the list
+    // is what cannot stand in an expression, whatever its element is.
     let (out, _) = session_run(
         &mut session,
         Request::new("literal", "", "[derivative(n*(1/0), y, 1)]"),
@@ -2269,7 +2271,7 @@ fn an_error_of_a_part_with_a_bound_name_has_no_span() {
         Request::new("literal", "", "derivative([n], x, 1)"),
         Limits::new(),
     );
-    assert_fault(error(&out), FaultKind::Unsupported, Span::new(11, 14));
+    assert_fault(error(&out), FaultKind::Unsupported, None);
 
     let (out, _) = session_run(
         &mut session,

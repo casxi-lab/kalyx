@@ -61,7 +61,6 @@ mod witness;
 pub(crate) use build::{NamedValue, Names, build_from_syntax};
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
-pub(crate) use substitute::substitute_operand;
 pub use substitute::substitute_term;
 
 #[cfg(test)]
@@ -548,18 +547,7 @@ impl FunctionValue {
     /// - `ResourceLimit`, `Cancelled`, `DeadlineExceeded`, and
     ///   `Fault(Internal)`.
     pub fn substitute(&self, bindings: &[(String, Self)], context: &mut Context) -> Result<Self> {
-        substitute::substitute_function(self, bindings, true, context)
-    }
-
-    /// [`Self::substitute`] for the names of stored values, of which only those
-    /// that a text comes to are read: the condition does not say where a negative
-    /// power that a replacement writes has no value.
-    pub(crate) fn substitute_names(
-        &self,
-        bindings: &[(String, Self)],
-        context: &mut Context,
-    ) -> Result<Self> {
-        substitute::substitute_function(self, bindings, false, context)
+        substitute::substitute_function(self, bindings, context)
     }
 
     /// Structural equality of `self` and `other` across `term`, `condition`,
