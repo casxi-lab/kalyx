@@ -1501,12 +1501,92 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
             "y < 1",
             "and(y != 0, -1 + y != 0, -1 + y^(-1) != 0)",
         ),
+        // The operand of the `and` around an `or` gives the value of `1/x`, a real one if
+        // it is an order comparison, or the condition that there is one.
+        (
+            &real,
+            "and(1/x < 3, or(y <= 1, 1/x < 2))",
+            "or(x^(-1) < 2, and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "and(1/x != 3, or(y <= 1, 1/x < 2))",
+            "or(and(x != 0, x^(-1) < 2, is_real(x^(-1))), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "and(x != 0, or(y <= 1, 1/x != 1))",
+            "or(x^(-1) != 1, and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "not(or(1/x >= 3, and(y > 1, 1/x != 2)))",
+            "or(not(x^(-1) != 2), and(y < 1, not(y > 1)))",
+            "-1 + y != 0",
+        ),
+        // What one operand of an `or` gives does not hold in another one.
+        (
+            &real,
+            "or(and(1/x < 3, y <= 2), and(t > 1, or(y <= 1, 1/x < 2)))",
+            "or(and(x != 0, y < 2, x^(-1) < 3, y <= 2, is_real(x^(-1))), and(t > 1, is_real(t), or(y <= 1, and(x != 0, x^(-1) < 2, is_real(x^(-1)))), or(and(x != 0, x^(-1) < 2, is_real(x^(-1))), and(y < 1, y <= 1))))",
+            "and(-2 + y != 0, -1 + y != 0)",
+        ),
     ] {
         let parsed = parse_condition(condition, c).unwrap();
         let guard = domain_interior(&parsed, "y", &y, scope, c).unwrap();
         assert_eq!(guard.display(c).unwrap(), interior, "{condition}");
         let guard = stability(&parsed, None, "y", &y, scope, c).unwrap();
         assert_eq!(guard.display(c).unwrap(), constant, "{condition}");
+    }
+}
+
+// A step does not write again what its own guards already ask for.
+#[test]
+fn a_step_uses_what_holds_around_a_piecewise() {
+    let c = &mut ctx();
+    let empty = Assumptions::new();
+    let y_real = empty.with("y", Property::Real, true, c).unwrap();
+    let x_real = empty.with("x", Property::Real, true, c).unwrap();
+    for (scope, input, order, term, condition) in [
+        (
+            &empty,
+            "piecewise(x > 1, piecewise(x > 1, y, 5), 2)",
+            1,
+            "piecewise(x > 1, 1, 0)",
+            "or(x > 1, not(x > 1))",
+        ),
+        (
+            &y_real,
+            "piecewise(y > 1, 2, piecewise(y > 1, 5, y))",
+            1,
+            "piecewise(-1 + y != 0, piecewise(y > 1, 0, 1), derivative(piecewise(y > 1, 2, piecewise(y > 1, 5, y)), y, 1))",
+            "or(-1 + y != 0, and(defined(derivative(piecewise(y > 1, 2, piecewise(y > 1, 5, y)), y, 1)), not(-1 + y != 0)))",
+        ),
+        // The guards of the first derivative hold around the second one.
+        (
+            &y_real,
+            "piecewise(or(x > 1, 1/(y - 1) != 1), y, 5)",
+            2,
+            "piecewise(or((-1 + y)^(-1) != 1, x > 1), 0, derivative(piecewise(or((-1 + y)^(-1) != 1, x > 1), 1, derivative(piecewise(or((-1 + y)^(-1) != 1, x > 1), y, 5), y, 1)), y, 1))",
+            "and(or((-1 + y)^(-1) != 1, x > 1, not(or((-1 + y)^(-1) != 1, x > 1))), or((-1 + y)^(-1) != 1, x > 1, and(defined(derivative(piecewise(or((-1 + y)^(-1) != 1, x > 1), 1, derivative(piecewise(or((-1 + y)^(-1) != 1, x > 1), y, 5), y, 1)), y, 1)), not(or((-1 + y)^(-1) != 1, x > 1)))), or((-1 + y)^(-1) != 1, x > 1, and(defined(derivative(piecewise(or((-1 + y)^(-1) != 1, x > 1), y, 5), y, 1)), not(or((-1 + y)^(-1) != 1, x > 1)))))",
+        ),
+        // At `y = 0` the guard is known, too, and the derivative is 0. `abs(y)` has none
+        // there, so that only the formal derivative of the whole says so.
+        (
+            &x_real,
+            "piecewise(or(-x < 2, 1/(y^2) != 0), y^2*abs(y), -1)",
+            1,
+            "piecewise(y != 0, 2*y*abs(y) + y^2*derivative(abs(y), y, 1), derivative(piecewise(or(y^(-2) != 0, -x < 2), y^2*abs(y), -1), y, 1))",
+            "and(or(y != 0, -x < 2), or(and(y != 0, defined(derivative(abs(y), y, 1))), and(defined(derivative(piecewise(or(y^(-2) != 0, -x < 2), y^2*abs(y), -1), y, 1)), not(y != 0))))",
+        ),
+    ] {
+        let value = FunctionValue::parse(input, scope.clone(), c).unwrap();
+        let value = value.differentiate("y", order, c).unwrap();
+        assert_eq!(value.term().display(c).unwrap(), term, "{input}");
+        assert_eq!(value.condition().display(c).unwrap(), condition, "{input}");
     }
 }
 

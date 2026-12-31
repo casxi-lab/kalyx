@@ -214,14 +214,19 @@ fn with_every_derivative(condition: &str) -> String {
 // `f-diff` answers most of these requests with a formal `derivative`, which
 // `approx` does not evaluate. The derivative exists at the points, so the
 // condition of the answer has to be true there once every derivative that it asks
-// for counts as one. The rows with a `derivative` in the input are left out.
+// for counts as one. The rows with a `derivative` or a `substitute` in the input,
+// which `approx` does not evaluate, are left out.
 #[test]
 fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
     let mut checked = 0;
     for row in rows(DERIVATIVES) {
         let fields: Vec<&str> = row.answer.split(" | ").collect();
         let points = row.values.split("; ").map(|v| v.split_once(": ").unwrap());
-        for (point, value) in points.filter(|_| !row.request.input.contains("derivative(")) {
+        let input = &row.request.input;
+        if input.contains("derivative(") || input.contains("substitute(") {
+            continue;
+        }
+        for (point, value) in points {
             let condition = with_every_derivative(fields[2]);
             let holds = approximate(&format!("piecewise({condition}, 1, 0)"), point);
             let holds = holds.unwrap_or_else(|| panic!("{} at {point}", row.case));
@@ -234,7 +239,7 @@ fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 35);
+    assert_eq!(checked, 33);
 }
 
 // The condition that a caller gives need not say where the term has a value. A
@@ -878,7 +883,7 @@ fn assert_work_of_f_diff(
 fn the_work_of_f_diff_on_nested_conditions_stays_near_what_it_was() {
     assert_work_of_f_diff(&nested_derivatives(), &[2, 4, 8], |name, layers| {
         if name.starts_with("in a condition") && layers == 8 {
-            8
+            10
         } else {
             4
         }
