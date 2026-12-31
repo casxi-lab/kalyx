@@ -663,11 +663,13 @@ state; and an error needs the same kind and, for a `ResourceLimit` under
 `max_work=0`, the field `max_work`. An expected answer splits as an answer
 line holds it: a trailing ` assuming {...}` is its scope, written as the role
 `scope` is, and the text before the first ` where ` is the text of its value
-and the rest its condition. The replay compares the parsed value together with
-its split condition and scope where the answer kind carries them; an answer of
-a kind that has no comparison yet is a difference, and a row whose outcome
-kalyx does not define is a difference. A negative test corrupts, each in a
-copy of its file, the answer of a library observation, the kind of a
+and the rest its condition. An answer that is a string, a list, a tuple, a
+record or a map is instead read whole with `parse_literal` and compared by its
+stored form, and a truth value by its keyword. The replay compares the parsed
+value together with its split condition and scope where the answer kind carries
+them; an answer of a kind that has no comparison yet is a difference, and a row
+whose outcome kalyx does not define is a difference. A negative test corrupts,
+each in a copy of its file, the answer of a library observation, the kind of a
 command-line case and the outcome of a cancelled request, and shows that each
 gives exactly one difference, at its row; another checks the requests that a
 scope, a property and an order give, and the difference of each while its
@@ -677,11 +679,11 @@ a scope.
 
 #### Rows that run through the program
 
-29 command-line cases run through the program: 24 test the command line
+30 command-line cases run through the program: 25 test the command line
 itself, and five are requests with an answer and `--work 1000000`.
 `PROGRAM_CASES` in `tests/slices.rs` names them, and the replay runs the
 program `kalyx` on each, with an empty standard input, and checks its exit
-status and what it writes. 14 of them are usage errors with the same
+status and what it writes. 15 of them are usage errors with the same
 arguments in both programs. The other 15 differ, for one of three reasons,
 and the file keeps them as they are:
 
@@ -728,22 +730,28 @@ above.
 | `numerical_rounding` | `round` | | | 1, 0, 0 | enabled: 0 compared, 1 under other budgets |
 | `numerical_evaluation` | `approx` | `approximate 2`, `approximate -8` | | 3, 0, 324 | enabled: 326 compared, 1 under other budgets |
 | `binary64_scalar_fixtures` | | | | 0, 0, 0 | enabled: 0 compared (6 external fixture files, 1,053 rows) |
-| `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | pending |
+| `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | enabled: 14 compared, 1 through the program |
 | `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | enabled: 4 compared |
 | `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | enabled: 0 compared, 8 through the program |
 | `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
 | `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The 20 enabled slices hold 176 command-line cases, 9,853 library observations
-and 1,296 root calls in `vectors/` (11,325 rows total, plus 6 external scalar
+The 21 enabled slices hold 191 command-line cases, 9,853 library observations
+and 1,296 root calls in `vectors/` (11,340 rows total, plus 6 external scalar
 fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
 bit-exact on host in `tests/binary64.rs`), and replay with all specification
-differences accounted for in `tests/slices.rs`. The 3 pending slices hold 32
-command-line cases, 0 library observations and 0 root calls in `vectors/` (32
-rows total; the pending slices also cover 141 integration test inventory rows,
+differences accounted for in `tests/slices.rs`. The 2 pending slices hold 17
+command-line cases, 0 library observations and 0 root calls in `vectors/` (17
+rows total; the pending slices also cover 61 integration test inventory rows,
 222 rows of `terminal_session.tsv` and 28 rows of `terminal_collections.tsv`).
 The slice `session_environment` also covers the 21 rows `environment::sessions`
 of `integration_tests.tsv`: 20 have a test of the same name in
 `tests/session.rs`, and the one that `LATER` names there needs an operation that
-is planned for a later release. A test in `tests/slices.rs` parses the table
+is planned for a later release. The slice `collections` also covers 80 rows of
+`integration_tests.tsv` (`environment::collections` 51,
+`environment::iterators_commands` 12, `environment::arrays_commands` 10 and
+`environment::data_commands` 7): 56 have a test of the same name in
+`tests/collections_slice.rs`, 7 need user functions or programs, planned later
+in release 0.3, 10 (`arrays_commands`) are deferred to release 0.5 and 7
+(`data_commands`) to release 0.6. A test in `tests/slices.rs` parses the table
 above and asserts that it matches `SLICES` row for row.
