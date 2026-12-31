@@ -46,9 +46,8 @@ that argument mode has every required operand. In `src/main.rs`,
 `the_span_of_an_error_becomes_a_place_in_the_line` test the fifth field and the
 places; in `tests/cli.rs`, `every_operation_can_be_written_in_both_modes` runs
 one request of every operation of the dispatch table in argument mode and in
-line mode. The `kalyx repl` subcommand has no implementation yet and is planned
-for release 0.3; [current deviations](#current-deviations) says what the
-program does today.
+line mode. `kalyx repl` is implemented as well; the tests of
+`tests/cli.rs` start it with a script in the place of `kalyx-repl`.
 
 ## Scope
 
@@ -59,13 +58,13 @@ program does today.
     diagnostic.
   - The `kalyx [OPTS] repl` subcommand dispatching to the companion
     `kalyx-repl` binary via Unix `exec` image replacement (with non-Unix
-    fallback; planned).
+    fallback).
   - Backward-compatible stateless line mode extending the four tab-separated
     fields of release 0.2 with an optional fifth field `OPERANDS` carrying
     escaped `ROLE=TEXT` entries.
   - Three-entry byte-identical stdout output through `kalyx::command::serialize`
     and missing-operand usage error rules for argument mode and the REPL.
-  - Whole-line diagnostic spans confined to stderr and, planned, REPL prompts.
+  - Whole-line diagnostic spans confined to stderr.
   - Public, static, zero-allocation read-only dispatch-table metadata API in
     `kalyx::command` (`OperationMeta`, `RoleMeta`, `RolePresence`,
     `operations`, `operation`).
@@ -131,17 +130,21 @@ an error in stateless argument and line modes.
 
 When the command word is `repl`, `src/main.rs` validates that only `--limits`,
 `--work`, and `--deadline` were provided and forwards those normalized startup
-options to the companion `kalyx-repl` executable:
+options to the companion `kalyx-repl` executable. The normal form is
+`--limits` with the nine fields of `Limits` in their order, `--work` among them,
+and, when a deadline is given, `--deadline` with its value in `ns`:
 
 1. Locate `kalyx-repl` in the same directory as `std::env::current_exe()`
-   first, falling back to searching `PATH`.
+   first, falling back to searching `PATH` when there is none. One that is
+   there but does not execute is an error, not a reason to search on.
 2. On Unix targets, invoke `kalyx-repl` via
    `std::os::unix::process::CommandExt::exec()` so `kalyx-repl` replaces the
    `kalyx` process image in place. This ensures foreground terminal `SIGINT`
    (Ctrl-C) is handled exclusively by `kalyx-repl` without a parent `kalyx`
    process being terminated by default `SIGINT` disposition.
 3. On non-Unix targets, spawn `kalyx-repl` with `Command::status()` and
-   propagate its exit status.
+   propagate its exit status. CI runs on Linux and neither compiles nor tests
+   this branch.
 4. If `kalyx-repl` cannot be located or fails to execute, write an actionable
    diagnostic to standard error (noting how to build or install `kalyx-repl`
    from source or release archives) and exit immediately with status `3`
@@ -261,12 +264,12 @@ Argument mode has no line, and its diagnostics have no span.
   [command entry](../command/contract.md#the-fallback-line) applies identically
   across CLI and REPL when an `Err` outcome's line does not fit the request's
   context.
-- **Whole-line spans strictly in diagnostics and prompts.** `Error::span()`
+- **Whole-line spans strictly in diagnostics.** `Error::span()`
   keeps its operand-relative byte range unchanged. Whole-line byte spans (such
-  as source-line caret diagnostics) appear strictly on stderr or in interactive
-  REPL prompts and never modify `serialize` result-line bytes, `Request`, or
-  `Outcome`. [Places in the whole line](#places-in-the-whole-line) states how
-  line mode writes them and which diagnostics have none.
+  as source-line caret diagnostics) appear strictly on stderr and never modify
+  `serialize` result-line bytes, `Request`, or `Outcome`.
+  [Places in the whole line](#places-in-the-whole-line) states how line mode
+  writes them and which diagnostics have none.
 - **Missing-operand usage error scope.** Starting argument mode or a REPL line
   with a recognized command (an operation present in
   `kalyx::command::operations()`) while omitting a required operand (positional
@@ -388,8 +391,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
 ## Testing obligations
 
 The unit tests of `src/main.rs`, `tests/cli.rs`, `tests/root_names.rs`,
-`tests/slices.rs` and `src/command/tests.rs` cover the items below, but for the
-part marked planned, which the change that implements `kalyx repl` covers:
+`tests/slices.rs` and `src/command/tests.rs` cover the items below:
 
 1. **Single option parser and conflict matrix.** Mechanical check that
    `src/main.rs` has exactly one option-parsing function; tests for negative
@@ -419,10 +421,13 @@ part marked planned, which the change that implements `kalyx repl` covers:
    index of the command entry, `compile_fail,E0004` on `RolePresence`, and a
    help that lists every operation, with a negative test for each that is left
    out.
-5. **`kalyx repl` dispatch (planned).** Forwarding `--limits`, `--work`, and
-   `--deadline` to `kalyx-repl`, rejecting `--var`/`--operand`/extra arguments
-   (exit `2`), and missing `kalyx-repl` returning exit `3` with actionable
-   stderr guidance.
+5. **`kalyx repl` dispatch.** Forwarding `--limits`, `--work`, and
+   `--deadline` to `kalyx-repl` in the normal form, in the same process and
+   with its exit status, rejecting `--var`/`--operand`/extra arguments
+   (exit `2`), the companion beside the program before the one of `PATH`, and a
+   missing or barred `kalyx-repl` returning exit `3` with actionable stderr
+   guidance. The cases of `tests/fixtures/startup_options.tsv` read alike in
+   both programs.
 6. **The rows of the earlier program.** The command-line cases of the
    [full vectors](../../../vectors/README.md#rows-that-run-through-the-program)
    about usage errors, options and the help, with the reason of each
@@ -437,10 +442,4 @@ contract has no `paths` block.
 
 ## Current deviations
 
-One part of this contract is not implemented yet:
-
-- **`kalyx repl`.** The dispatch table holds no operation `repl`, so
-  `kalyx repl` is an operation without an input, a usage error with status `2`,
-  and `kalyx repl INPUT` a request that fails with `Fault(Unsupported)`. The
-  help does not list it. There is no REPL yet, so no program follows what this
-  contract states for it.
+None: the code and the tests follow every rule above.

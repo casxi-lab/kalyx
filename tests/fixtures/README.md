@@ -2,12 +2,13 @@
 
 The fixtures hold exact answers that were computed independently of kalyx and
 taken over from the earlier implementation without running any of its code (see
-[Sources](#sources)). There are two exceptions. kalyx itself wrote
-`stored_names_regression.tsv` at a fixed commit, so its rows show that an answer
-changed, not that it is right. The rows of `domain_conditions.tsv`,
-`f_diff_conditions.tsv` and `names_in_calls.tsv` were written for kalyx after the
-rules of its contracts: the answers are those of kalyx, and the values that are
-given for them were derived without it:
+[Sources](#sources)). There are three exceptions. `startup_options.tsv` was
+written for kalyx and holds options of its programs, no answers of requests.
+kalyx itself wrote `stored_names_regression.tsv` at a fixed commit, so its rows
+show that an answer changed, not that it is right. The rows of
+`domain_conditions.tsv`, `f_diff_conditions.tsv` and `names_in_calls.tsv` were
+written for kalyx after the rules of its contracts: the answers are those of
+kalyx, and the values that are given for them were derived without it:
 
 - `integer_paths.tsv` holds 518 exact answers for the integer and mixed
   paths of rational arithmetic at word boundaries of 31 to 1024 bits. The
@@ -164,6 +165,10 @@ given for them were derived without it:
   the texts without one and compares the answers, and
   `the_answers_of_the_fixture_have_the_derived_values` evaluates 107 of the
   answers at 155 points with `approx`, which decides 88 of them.
+- `startup_options.tsv` holds 44 lists of options with which `kalyx repl` starts
+  the interactive session, or does not. Both programs read them, each with code
+  of its own, so a test `the_startup_options_read_as_the_fixture_says` in
+  `src/main.rs` and one in `repl/src/options.rs` run every row.
 
 ## Format
 
@@ -605,6 +610,18 @@ beside the term of the answer, and in the text it is in the term. The test
 compares the two at the points of these rows instead.
 
 The test rejects another header row and a row without exactly nine columns.
+
+### `startup_options.tsv`
+
+```text
+arguments	limits	nanoseconds
+```
+
+| Column | Content |
+| --- | --- |
+| `arguments` | The arguments before `repl`, each after a `\|`, so that a row can hold an empty one; empty without arguments. |
+| `limits` | The limits of every request of the session, all nine as `field=value` with `;` between two, which is also the form in which `kalyx` hands them on; `usage` when the arguments are a usage error (23 rows). |
+| `nanoseconds` | The time that a request may take; `-` without a deadline and for a usage error. |
 
 ## Sources
 

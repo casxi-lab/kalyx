@@ -6,11 +6,10 @@
   which CI runs as `cargo xtask check`, and the proof tooling of
   `cargo xtask formal`; one of the checks, the allocation check in
   `checks/allocation/`, is a workspace of its own, and so is the crate `repl/`
-  of the interactive session, which is not implemented yet. The counting
-  allocator of the allocation check and the libc calls of the checks and proof
-  tooling, in `xtask/src/formal/process.rs` and in the tests of
-  `xtask/src/check.rs` and `xtask/src/formal/run.rs`, are the only `unsafe`
-  code that the checks build.
+  of the interactive session. The counting allocator of the allocation check and
+  the libc calls of the checks and proof tooling, in
+  `xtask/src/formal/process.rs` and in the tests of `xtask/src/check.rs` and
+  `xtask/src/formal/run.rs`, are the only `unsafe` code that the checks build.
 - The library is an ordinary Rust `std` library for 64-bit targets. Keep exact
   values exact. Pass a request-local context through parsing and computation,
   and check limits, the deadline and cancellation before potentially expensive
