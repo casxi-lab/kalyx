@@ -239,28 +239,13 @@ pub fn substitute_term(
             "the target of `substitute_term` must be a value",
         ));
     }
-    substitute_operand(term, bindings, context)
-}
-
-/// [`substitute_term`] for an operand of a request, which may also be a
-/// condition: the comparisons and connectives of a condition are built again
-/// from the replaced operands as the parser builds them.
-///
-/// # Errors
-///
-/// As [`substitute_term`], but a condition `term` is not an error.
-pub(crate) fn substitute_operand(
-    term: &Term,
-    bindings: &[(String, Term)],
-    context: &mut Context,
-) -> Result<Term> {
     let mark = context.mark();
-    let result = substitute_operand_inner(term, bindings, context);
+    let result = substitute_term_inner(term, bindings, context);
     context.restore(mark);
     result
 }
 
-fn substitute_operand_inner(
+fn substitute_term_inner(
     term: &Term,
     bindings: &[(String, Term)],
     context: &mut Context,
@@ -299,16 +284,15 @@ fn substitute_operand_inner(
 /// six-class assumption facts on replaced symbols into canonical conditions,
 /// dropping replaced symbols from the scope, merging replacement scopes,
 /// removing exposed negative-exponent witnesses, and simplifying conditions
-/// without invoking `FunctionValue::refine`. `poles` joins the condition with
-/// `b != 0` for the base `b` of every negative power that a replacement writes.
+/// without invoking `FunctionValue::refine`. The condition has `b != 0` for the
+/// base `b` of every negative power that a replacement writes.
 pub(super) fn substitute_function(
     value: &FunctionValue,
     bindings: &[(String, FunctionValue)],
-    poles: bool,
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let mark = context.mark();
-    let result = substitute_function_inner(value, bindings, poles, context);
+    let result = substitute_function_inner(value, bindings, context);
     context.restore(mark);
     result
 }
@@ -316,7 +300,6 @@ pub(super) fn substitute_function(
 fn substitute_function_inner(
     value: &FunctionValue,
     bindings: &[(String, FunctionValue)],
-    poles: bool,
     context: &mut Context,
 ) -> Result<FunctionValue> {
     context.charge(SUBS_CHARGE)?;
@@ -404,14 +387,11 @@ fn substitute_function_inner(
     }
 
     let combined_cond = domain::conjoin(&all_conds, context)?;
-    let mut simplified_cond =
-        refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
-    if poles {
-        // The result need not hold a replacement, nor show its poles.
-        let bound = ordered_fvs.values().map(|fv| fv.term());
-        simplified_cond =
-            refine::with_simplified_poles(simplified_cond, bound, &target_scope, context)?;
-    }
+    let simplified_cond = refine::simplify_condition_only(&combined_cond, &target_scope, context)?;
+    // The result need not hold a replacement, nor show its poles.
+    let bound = ordered_fvs.values().map(|fv| fv.term());
+    let simplified_cond =
+        refine::with_simplified_poles(simplified_cond, bound, &target_scope, context)?;
 
     // Rejects literal `false` with `Fault(OutsideDomain)` and checks combined
     // `LimitScope::Value` storage.

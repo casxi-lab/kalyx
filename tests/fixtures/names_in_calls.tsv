@@ -1,0 +1,411 @@
+case	stored	operation	variable	input	operands	written	answer	values
+kind 1	n|simplify||1/(x - 1)	simplify	-	derivative(n*t, t, 1)	-	derivative((1/(x - 1))*t, t, 1)	term | derivative(t*(-1 + x)^(-1), t, 1)	-
+kind 2	n|simplify||1/(x - 1)	simplify	-	substitute(n*t, t = 2)	-	substitute((1/(x - 1))*t, t = 2)	term | substitute(t*(-1 + x)^(-1), t = 2)	-
+kind 3	n|alg||sqrt(2)	simplify	-	derivative(n*t, t, 1)	-	derivative(sqrt(2)*t, t, 1)	term | derivative(t*sqrt(2), t, 1)	-
+kind 4	n|alg||sqrt(2)	simplify	-	substitute(n*t, t = 2)	-	substitute(sqrt(2)*t, t = 2)	term | substitute(t*sqrt(2), t = 2)	-
+kind 5	n|complex||1 + i	simplify	-	derivative(n*t, t, 1)	-	derivative((1 + i)*t, t, 1)	term | derivative(t*(1 + i), t, 1)	-
+kind 6	n|complex||1 + i	simplify	-	substitute(n*t, t = 2)	-	substitute((1 + i)*t, t = 2)	term | substitute(t*(1 + i), t = 2)	-
+kind 7	n|rat-diff|x|((x^2 - 1)/(x - 1))^2/2	simplify	-	derivative(n*t, t, 1)	-	derivative((x + 1 + 0/(x - 1))*t, t, 1)	term | derivative(t*(1 + x + 0*(-1 + x)^(-1)), t, 1)	-
+kind 8	n|rat-diff|x|((x^2 - 1)/(x - 1))^2/2	simplify	-	substitute(n*t, t = 2)	-	substitute((x + 1 + 0/(x - 1))*t, t = 2)	term | substitute(t*(1 + x + 0*(-1 + x)^(-1)), t = 2)	-
+kind 9	n|apart|x|1/(x^2 - 1)	simplify	-	derivative(n*t, t, 1)	-	derivative((1/(x^2 - 1))*t, t, 1)	term | derivative(t*(-1 + x^2)^(-1), t, 1)	-
+kind 10	n|apart|x|1/(x^2 - 1)	simplify	-	substitute(n*t, t = 2)	-	substitute((1/(x^2 - 1))*t, t = 2)	term | substitute(t*(-1 + x^2)^(-1), t = 2)	-
+kind 11	n|factor|x|2*x^3 - 2*x^2	simplify	-	derivative(n*t, t, 1)	-	derivative((2*(x - 1)*x^2)*t, t, 1)	term | derivative(2*t*x^2*(-1 + x), t, 1)	-
+kind 12	n|factor|x|2*x^3 - 2*x^2	simplify	-	substitute(n*t, t = 2)	-	substitute((2*(x - 1)*x^2)*t, t = 2)	term | substitute(2*t*x^2*(-1 + x), t = 2)	-
+kind 13	n|squarefree|x|x^3 - x^2	simplify	-	derivative(n*t, t, 1)	-	derivative(((x - 1)*x^2)*t, t, 1)	term | derivative(t*x^2*(-1 + x), t, 1)	-
+kind 14	n|squarefree|x|x^3 - x^2	simplify	-	substitute(n*t, t = 2)	-	substitute(((x - 1)*x^2)*t, t = 2)	term | substitute(t*x^2*(-1 + x), t = 2)	-
+kind 15	n|simplify||1/(x - 1)	simplify	-	derivative(n*x, x, 1)	-	substitute(derivative((1/(x - 1))*x_, x_, 1), x_ = x)	term | substitute(derivative(x_*(-1 + x)^(-1), x_, 1), x_ = x)	-
+kind 16	n|simplify||1/(x - 1)	simplify	-	substitute(n*x, x = 3)	-	substitute((1/(x - 1))*x_, x_ = 3)	term | substitute(x_*(-1 + x)^(-1), x_ = 3)	-
+kind 17	n|rat-diff|x|((x^2 - 1)/(x - 1))^2/2	simplify	-	derivative(n*x, x, 1)	-	substitute(derivative((x + 1 + 0/(x - 1))*x_, x_, 1), x_ = x)	term | substitute(derivative(x_*(1 + x + 0*(-1 + x)^(-1)), x_, 1), x_ = x)	-
+kind 18	n|rat-diff|x|((x^2 - 1)/(x - 1))^2/2	simplify	-	substitute(n*x, x = 3)	-	substitute((x + 1 + 0/(x - 1))*x_, x_ = 3)	term | substitute(x_*(1 + x + 0*(-1 + x)^(-1)), x_ = 3)	-
+kind 19	n|apart|x|1/(x^2 - 1)	simplify	-	derivative(n*x, x, 1)	-	substitute(derivative((1/(x^2 - 1))*x_, x_, 1), x_ = x)	term | substitute(derivative(x_*(-1 + x^2)^(-1), x_, 1), x_ = x)	-
+kind 20	n|apart|x|1/(x^2 - 1)	simplify	-	substitute(n*x, x = 3)	-	substitute((1/(x^2 - 1))*x_, x_ = 3)	term | substitute(x_*(-1 + x^2)^(-1), x_ = 3)	-
+kind 21	n|factor|x|2*x^3 - 2*x^2	simplify	-	derivative(n*x, x, 1)	-	substitute(derivative((2*(x - 1)*x^2)*x_, x_, 1), x_ = x)	term | substitute(derivative(2*x^2*x_*(-1 + x), x_, 1), x_ = x)	-
+kind 22	n|factor|x|2*x^3 - 2*x^2	simplify	-	substitute(n*x, x = 3)	-	substitute((2*(x - 1)*x^2)*x_, x_ = 3)	term | substitute(2*x^2*x_*(-1 + x), x_ = 3)	-
+kind 23	n|squarefree|x|x^3 - x^2	simplify	-	derivative(n*x, x, 1)	-	substitute(derivative(((x - 1)*x^2)*x_, x_, 1), x_ = x)	term | substitute(derivative(x^2*x_*(-1 + x), x_, 1), x_ = x)	-
+kind 24	n|squarefree|x|x^3 - x^2	simplify	-	substitute(n*x, x = 3)	-	substitute(((x - 1)*x^2)*x_, x_ = 3)	term | substitute(x^2*x_*(-1 + x), x_ = 3)	-
+kind 25	n|fexpr||0*log(x)	fexpr	-	derivative(n*t, t, 1)	-	derivative((0/x)*t, t, 1)	function-value | derivative(0*x^(-1), t, 1) | defined(derivative(0*x^(-1), t, 1)) | -	-
+kind 26	n|fexpr||0*log(x)	fexpr	-	substitute(n*t, t = 2)	-	substitute((0/x)*t, t = 2)	function-value | substitute(0*x^(-1), t = 2) | defined(substitute(0*x^(-1), t = 2)) | -	-
+kind 27	n|mpoly||x + y|variables=x, y|monomial_order=lex	fexpr	-	derivative(n*t, t, 1)	-	derivative((x + y)*t, t, 1)	function-value | derivative(t*(x + y), t, 1) | defined(derivative(t*(x + y), t, 1)) | -	-
+kind 28	n|mpoly||x + y|variables=x, y|monomial_order=lex	fexpr	-	substitute(n*t, t = 2)	-	substitute((x + y)*t, t = 2)	function-value | substitute(t*(x + y), t = 2) | defined(substitute(t*(x + y), t = 2)) | -	-
+kind 29	n|field-element||1 + a|field=field(x^2 - 2, 1)	fexpr	-	derivative(n*t, t, 1)	-	derivative((1 + sqrt(2))*t, t, 1)	function-value | derivative(t*(1 + sqrt(2)), t, 1) | defined(derivative(t*(1 + sqrt(2)), t, 1)) | -	-
+kind 30	n|field-element||1 + a|field=field(x^2 - 2, 1)	fexpr	-	substitute(n*t, t = 2)	-	substitute((1 + sqrt(2))*t, t = 2)	function-value | substitute(t*(1 + sqrt(2)), t = 2) | defined(substitute(t*(1 + sqrt(2)), t = 2)) | -	-
+kind 31	n|fexpr||0*log(x)	fexpr	-	derivative(n*x, x, 1)	-	substitute(derivative((0/x)*x_, x_, 1), x_ = x)	function-value | substitute(derivative(0*x^(-1), x_, 1), x_ = x) | defined(substitute(derivative(0*x^(-1), x_, 1), x_ = x)) | -	-
+kind 32	n|fexpr||0*log(x)	fexpr	-	substitute(n*x, x = 3)	-	substitute((0/x)*x_, x_ = 3)	function-value | substitute(0*x^(-1), x_ = 3) | defined(substitute(0*x^(-1), x_ = 3)) | -	-
+kind 33	n|mpoly||x + y|variables=x, y|monomial_order=lex	fexpr	-	derivative(n*x, x, 1)	-	substitute(derivative((x + y)*x_, x_, 1), x_ = x)	function-value | substitute(derivative(x_*(x + y), x_, 1), x_ = x) | defined(substitute(derivative(x_*(x + y), x_, 1), x_ = x)) | -	-
+kind 34	n|mpoly||x + y|variables=x, y|monomial_order=lex	fexpr	-	substitute(n*x, x = 3)	-	substitute((x + y)*x_, x_ = 3)	function-value | substitute(x_*(x + y), x_ = 3) | defined(substitute(x_*(x + y), x_ = 3)) | -	-
+kind 35	n|fexpr||0*log(x)	fexpr	-	derivative(n + t, t, 0)	-	derivative((0/x) + t, t, 0)	function-value | t | x != 0 | -	-
+kind 36	n|fexpr||sqrt(x^2)|scope=x: real	fexpr	-	derivative(n*t, t, 1)	-	derivative(sqrt(x^2)*t, t, 1) ; scope=x: real	function-value | derivative(t*sqrt(x^2), t, 1) | defined(derivative(t*sqrt(x^2), t, 1)) | x: real	-
+kind 37	n|fexpr||piecewise(x > 0, log(x), 1)	fexpr	-	derivative(n*t, t, 1)	-	derivative((piecewise(x > 0, log(x), 1))*t, t, 1)	function-value | derivative(t*piecewise(x > 0, log(x), 1), t, 1) | defined(derivative(t*piecewise(x > 0, log(x), 1), t, 1)) | -	-
+kind 38	n|fexpr||piecewise(x > 0, log(x), 1)	fexpr	-	derivative(n, t, 0)	-	derivative((piecewise(x > 0, log(x), 1)), t, 0)	function-value | piecewise(x > 0, log(x), 1) | or(not(x > 0), and(x != 0, x > 0)) | -	-
+kind 39	n|ball||16|real_lower=1|real_upper=2	approx	-	derivative(n*t, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=t = 3	derivative(ball_n*t, t, 0) ; binding=ball_n = [1, 2]	real-ball | [3, 6]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 40	n|ball||16|real_lower=1|real_upper=2	approx	-	piecewise(x > 0, n, substitute(n*t, t = 2))	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=x = 1	piecewise(x > 0, ball_n, substitute(ball_n*t, t = 2)) ; binding=ball_n = [1, 2]	real-ball | [1, 2]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 41	n|ball||16|real_lower=1|real_upper=2	approx	-	derivative(n - n, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	derivative(ball_n - ball_n, t, 0) ; binding=ball_n = [1, 2]	real-ball | [0, 0]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 42	n|ball||16|real_lower=1|real_upper=2	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	substitute(ball_n*t, t = 2) ; binding=ball_n = [1, 2]	state | Undecided	-
+kind 43	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	approx	-	derivative(n*t, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=t = 3	derivative(ball_n*t, t, 0) ; binding=ball_n = ([1, 2], [0, 1])	complex-ball | ([3, 6], [0, 3]); guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 44	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	approx	-	piecewise(x > 0, n, substitute(n*t, t = 2))	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=x = 1	piecewise(x > 0, ball_n, substitute(ball_n*t, t = 2)) ; binding=ball_n = ([1, 2], [0, 1])	complex-ball | ([1, 2], [0, 1]); guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 45	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	approx	-	derivative(n - n, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	derivative(ball_n - ball_n, t, 0) ; binding=ball_n = ([1, 2], [0, 1])	real-ball | [0, 0]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 46	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	substitute(ball_n*t, t = 2) ; binding=ball_n = ([1, 2], [0, 1])	state | Undecided	-
+kind 47	n|round||1/3|bits=8|rounding=nearest	approx	-	derivative(n*t, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=t = 3	derivative((171/512)*t, t, 0)	real-ball | [513/512, 513/512]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 48	n|round||1/3|bits=8|rounding=nearest	approx	-	piecewise(x > 0, n, substitute(n*t, t = 2))	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=x = 1	piecewise(x > 0, (171/512), substitute((171/512)*t, t = 2))	real-ball | [171/512, 171/512]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 49	n|round||1/3|bits=8|rounding=nearest	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	substitute((171/512)*t, t = 2)	state | Undecided	-
+kind 50	n|fexpr||0*log(x)	approx	-	derivative(n + t, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=t = 3 ; binding=x = 2 ; binding=y = 1	derivative((0/x) + t, t, 0)	real-ball | [3, 3]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 51	n|mpoly||x + y|variables=x, y|monomial_order=lex	approx	-	derivative(n + t, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=t = 3 ; binding=x = 2 ; binding=y = 1	derivative((x + y) + t, t, 0)	real-ball | [6, 6]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 52	n|field-element||1 + a|field=field(x^2 - 2, 1)	approx	-	derivative(n + t, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=t = 3 ; binding=x = 2 ; binding=y = 1	derivative((1 + sqrt(2)) + t, t, 0)	real-ball | [726683443/134217728, 2906733773/536870912]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 53	n|mpoly||x + y|variables=x, y|monomial_order=lex	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	derivative((x + y), t, 0)	multivariate-polynomial | x + y | - | -	-
+kind 54	n|mpoly||x + y|variables=x, y|monomial_order=lex	mpoly	-	0*substitute(n*t, t = 2) + n	variables=x, y ; monomial_order=lex	0*substitute((x + y)*t, t = 2) + (x + y)	multivariate-polynomial | x + y | - | -	-
+kind 55	n|mpoly||x + y|variables=x, y|monomial_order=lex	mpoly	-	substitute(n*t, t = 2)	variables=x, y ; monomial_order=lex	substitute((x + y)*t, t = 2)	error | NotPolynomial | -	-
+kind 56	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	derivative(((x + y)*(x - y)), t, 0)	multivariate-polynomial | x^2 - y^2 | - | -	-
+kind 57	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	mpoly	-	0*substitute(n*t, t = 2) + n	variables=x, y ; monomial_order=lex	0*substitute(((x + y)*(x - y))*t, t = 2) + ((x + y)*(x - y))	multivariate-polynomial | x^2 - y^2 | - | -	-
+kind 58	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	mpoly	-	substitute(n*t, t = 2)	variables=x, y ; monomial_order=lex	substitute(((x + y)*(x - y))*t, t = 2)	error | NotPolynomial | -	-
+kind 59	n|simplify||1/(x - 1)	ineq	x	derivative(n, t, 0) > 0	-	derivative((1/(x - 1)), t, 0) > 0	relation | completeness=complete; solutions=Ioi(1); domain=union(Iio(1), Ioi(1)) | - | -	-
+kind 60	n|rat-diff|x|((x^2 - 1)/(x - 1))^2/2	ineq	x	derivative(n, t, 0) > 0	-	derivative((x + 1 + 0/(x - 1)), t, 0) > 0	relation | completeness=complete; solutions=union(Ioo(-1, 1), Ioi(1)); domain=union(Iio(1), Ioi(1)) | - | -	-
+kind 61	n|factor|x|2*x^3 - 2*x^2	literal	-	[derivative(n, t, 1)]	-	[derivative((2*(x - 1)*x^2), t, 1)]	list | list(derivative(2*x^2*(-1 + x), t, 1)) | - | -	-
+kind 62	n|factor|x|2*x^3 - 2*x^2	literal	-	substitute(n*t, t = 2)	-	substitute((2*(x - 1)*x^2)*t, t = 2)	term | substitute(2*t*x^2*(-1 + x), t = 2)	-
+kind 63	n|simplify||1/(x - 1)	simplify	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = 1/(x - 1))	term | substitute(derivative(n^2, n, 1), n = (-1 + x)^(-1))	-
+kind 64	n|alg||sqrt(2)	simplify	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = sqrt(2))	term | substitute(derivative(n^2, n, 1), n = sqrt(2))	-
+kind 65	n|complex||1 + i	simplify	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = 1 + i)	term | substitute(derivative(n^2, n, 1), n = 1 + i)	-
+kind 66	n|rat-diff|x|((x^2 - 1)/(x - 1))^2/2	simplify	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = x + 1 + 0/(x - 1))	term | substitute(derivative(n^2, n, 1), n = 1 + x + 0*(-1 + x)^(-1))	-
+kind 67	n|apart|x|1/(x^2 - 1)	simplify	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = 1/(x^2 - 1))	term | substitute(derivative(n^2, n, 1), n = (-1 + x^2)^(-1))	-
+kind 68	n|factor|x|2*x^3 - 2*x^2	simplify	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = 2*(x - 1)*x^2)	term | substitute(derivative(n^2, n, 1), n = 2*x^2*(-1 + x))	-
+kind 69	n|squarefree|x|x^3 - x^2	simplify	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = (x - 1)*x^2)	term | substitute(derivative(n^2, n, 1), n = x^2*(-1 + x))	-
+kind 70	n|fexpr||0*log(x)	fexpr	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = 0/x)	function-value | substitute(derivative(n^2, n, 1), n = 0) | and(x != 0, defined(substitute(derivative(n^2, n, 1), n = 0))) | -	x = 3: 0; x = 0: none
+kind 71	n|mpoly||x + y|variables=x, y|monomial_order=lex	fexpr	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = x + y)	function-value | substitute(derivative(n^2, n, 1), n = x + y) | defined(substitute(derivative(n^2, n, 1), n = x + y)) | -	-
+kind 72	n|field-element||1 + a|field=field(x^2 - 2, 1)	fexpr	-	derivative(n^2, n, 1)	-	substitute(derivative(n^2, n, 1), n = 1 + sqrt(2))	function-value | substitute(derivative(n^2, n, 1), n = 1 + sqrt(2)) | defined(substitute(derivative(n^2, n, 1), n = 1 + sqrt(2))) | -	-
+kind 73	n|round||1/3|bits=8|rounding=nearest	approx	-	piecewise(x > 0, 1, derivative(n^2, n, 1))	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=x = 1	piecewise(x > 0, 1, substitute(derivative(n^2, n, 1), n = 171/512))	real-ball | [1, 1]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 74	n|ball||16|real_lower=1|real_upper=2	approx	-	piecewise(x > 0, 1, derivative(n^2, n, 1))	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=x = 1	piecewise(x > 0, 1, substitute(derivative(n^2, n, 1), n = ball_n)) ; binding=ball_n = [1, 2]	real-ball | [1, 1]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 75	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	approx	-	piecewise(x > 0, 1, derivative(n^2, n, 1))	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=x = 1	piecewise(x > 0, 1, substitute(derivative(n^2, n, 1), n = ball_n)) ; binding=ball_n = ([1, 2], [0, 1])	real-ball | [1, 1]; guarantee: certified; bits: 24; working_bits: 32; method: evaluation | - | -	-
+kind 76	a|alg||sqrt(2)	simplify	-	derivative(a^2*t, t, 1)	-	derivative(sqrt(2)^2*t, t, 1)	term | derivative(2*t, t, 1)	t = 1: 2
+kind 77	B|approx||sqrt(2)|precision=24|scope=-	approx	-	derivative(B - B, v, 0)	precision=24 ; scope=-	derivative(ball_n - ball_n, v, 0) ; binding=ball_n = [777472127993/549755813888, 388736063997/274877906944]	real-ball | [0, 0]; guarantee: certified; bits: 24; working_bits: 40; method: evaluation | - | -	: 0
+refused 1	n|divrem|x|x|divisor=x	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 2	n|divrem|x|x|divisor=x	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 3	n|divrem|x|x|divisor=x	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 4	n|divrem|x|x|divisor=x	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 5	n|divrem|x|x|divisor=x	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 6	n|gcdex|x|x|right=x	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 7	n|gcdex|x|x|right=x	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 8	n|gcdex|x|x|right=x	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 9	n|gcdex|x|x|right=x	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 10	n|gcdex|x|x|right=x	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 11	n|roots|x|x	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 12	n|roots|x|x	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 13	n|roots|x|x	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 14	n|roots|x|x	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 15	n|roots|x|x	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 16	n|count-roots|x|x	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 17	n|count-roots|x|x	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 18	n|count-roots|x|x	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 19	n|count-roots|x|x	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 20	n|count-roots|x|x	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 21	n|ask||x|property=real	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 22	n|ask||x|property=real	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 23	n|ask||x|property=real	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 24	n|ask||x|property=real	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 25	n|ask||x|property=real	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 26	n|poly-ring|||variables=x, y|monomial_order=lex	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 27	n|poly-ring|||variables=x, y|monomial_order=lex	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 28	n|poly-ring|||variables=x, y|monomial_order=lex	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 29	n|poly-ring|||variables=x, y|monomial_order=lex	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 30	n|poly-ring|||variables=x, y|monomial_order=lex	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 31	n|mdiv||x|variables=x, y|monomial_order=lex|divisor=x	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 32	n|mdiv||x|variables=x, y|monomial_order=lex|divisor=x	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 33	n|mdiv||x|variables=x, y|monomial_order=lex|divisor=x	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 34	n|mdiv||x|variables=x, y|monomial_order=lex|divisor=x	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 35	n|mdiv||x|variables=x, y|monomial_order=lex|divisor=x	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 36	n|f-series|x|x|center=0|order=2	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 37	n|f-series|x|x|center=0|order=2	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 38	n|f-series|x|x|center=0|order=2	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 39	n|f-series|x|x|center=0|order=2	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 40	n|f-series|x|x|center=0|order=2	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 41	n|complex-roots|x|x	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 42	n|complex-roots|x|x	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 43	n|complex-roots|x|x	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 44	n|complex-roots|x|x	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 45	n|complex-roots|x|x	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 46	n|set||reals()	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 47	n|set||reals()	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 48	n|set||reals()	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 49	n|set||reals()	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 50	n|set||reals()	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 51	n|ineq|x|x > 0	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 52	n|ineq|x|x > 0	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 53	n|ineq|x|x > 0	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 54	n|ineq|x|x > 0	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 55	n|ineq|x|x > 0	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 56	n|number-field|x|x^2 - 2|embedding=root(x^2 - 2, 1)	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 57	n|number-field|x|x^2 - 2|embedding=root(x^2 - 2, 1)	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 58	n|number-field|x|x^2 - 2|embedding=root(x^2 - 2, 1)	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 59	n|number-field|x|x^2 - 2|embedding=root(x^2 - 2, 1)	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 60	n|number-field|x|x^2 - 2|embedding=root(x^2 - 2, 1)	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 61	n|precision||53|rounding=nearest	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 62	n|precision||53|rounding=nearest	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 63	n|precision||53|rounding=nearest	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 64	n|precision||53|rounding=nearest	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 65	n|precision||53|rounding=nearest	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 66	n|assumptions|||scope=x: real	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 67	n|assumptions|||scope=x: real	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 68	n|assumptions|||scope=x: real	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 69	n|assumptions|||scope=x: real	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 70	n|assumptions|||scope=x: real	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 71	n|literal||true	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 72	n|literal||true	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 73	n|literal||true	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 74	n|literal||true	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 75	n|literal||true	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 76	n|literal||"a"	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 77	n|literal||"a"	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 78	n|literal||"a"	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 79	n|literal||"a"	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 80	n|literal||"a"	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 81	n|literal||[]	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 82	n|literal||[]	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 83	n|literal||[]	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 84	n|literal||[]	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 85	n|literal||[]	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 86	n|literal||(1,)	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 87	n|literal||(1,)	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 88	n|literal||(1,)	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 89	n|literal||(1,)	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 90	n|literal||(1,)	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 91	n|literal||record(a: 1)	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 92	n|literal||record(a: 1)	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 93	n|literal||record(a: 1)	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 94	n|literal||record(a: 1)	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 95	n|literal||record(a: 1)	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 96	n|literal||map(1: 2)	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 97	n|literal||map(1: 2)	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 98	n|literal||map(1: 2)	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 99	n|literal||map(1: 2)	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 100	n|literal||map(1: 2)	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 101	n|iter-range||1|end=2	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 102	n|iter-range||1|end=2	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 103	n|iter-range||1|end=2	fexpr	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 104	n|iter-range||1|end=2	approx	-	substitute(n*t, t = 2)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 105	n|iter-range||1|end=2	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 106	n|fexpr||0*log(x)	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 107	n|fexpr||0*log(x)	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 108	n|fexpr||0*log(x)	ineq	x	derivative(n, t, 0) > 0	-	-	error | Unsupported | -	-
+refused 109	n|fexpr||0*log(x)	literal	-	[derivative(n, t, 1)]	-	-	error | Unsupported | -	-
+refused 110	n|mpoly||x + y|variables=x, y|monomial_order=lex	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 111	n|mpoly||x + y|variables=x, y|monomial_order=lex	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 112	n|mpoly||x + y|variables=x, y|monomial_order=lex	ineq	x	derivative(n, t, 0) > 0	-	-	error | Unsupported | -	-
+refused 113	n|mpoly||x + y|variables=x, y|monomial_order=lex	literal	-	[derivative(n, t, 1)]	-	-	error | Unsupported | -	-
+refused 114	n|field-element||1 + a|field=field(x^2 - 2, 1)	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 115	n|field-element||1 + a|field=field(x^2 - 2, 1)	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 116	n|field-element||1 + a|field=field(x^2 - 2, 1)	ineq	x	derivative(n, t, 0) > 0	-	-	error | Unsupported | -	-
+refused 117	n|field-element||1 + a|field=field(x^2 - 2, 1)	literal	-	[derivative(n, t, 1)]	-	-	error | Unsupported | -	-
+refused 118	n|ball||16|real_lower=1|real_upper=2	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 119	n|ball||16|real_lower=1|real_upper=2	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 120	n|ball||16|real_lower=1|real_upper=2	ineq	x	derivative(n, t, 0) > 0	-	-	error | Unsupported | -	-
+refused 121	n|ball||16|real_lower=1|real_upper=2	literal	-	[derivative(n, t, 1)]	-	-	error | Unsupported | -	-
+refused 122	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 123	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 124	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	ineq	x	derivative(n, t, 0) > 0	-	-	error | Unsupported | -	-
+refused 125	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	literal	-	[derivative(n, t, 1)]	-	-	error | Unsupported | -	-
+refused 126	n|round||1/3|bits=8|rounding=nearest	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 127	n|round||1/3|bits=8|rounding=nearest	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 128	n|round||1/3|bits=8|rounding=nearest	ineq	x	derivative(n, t, 0) > 0	-	-	error | Unsupported | -	-
+refused 129	n|round||1/3|bits=8|rounding=nearest	literal	-	[derivative(n, t, 1)]	-	-	error | Unsupported | -	-
+refused 130	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	simplify	-	derivative(n, t, 1)	-	-	error | Unsupported | -	-
+refused 131	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	simplify	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 132	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	ineq	x	derivative(n, t, 0) > 0	-	-	error | Unsupported | -	-
+refused 133	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	literal	-	[derivative(n, t, 1)]	-	-	error | Unsupported | -	-
+refused 134	n|ball||16|real_lower=1|real_upper=2	fexpr	-	derivative(n*t, t, 1)	-	-	error | Unsupported | -	-
+refused 135	n|ball||16|real_lower=1|real_upper=2	fexpr	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 136	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	fexpr	-	derivative(n*t, t, 1)	-	-	error | Unsupported | -	-
+refused 137	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	fexpr	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 138	n|round||1/3|bits=8|rounding=nearest	fexpr	-	derivative(n*t, t, 1)	-	-	error | Unsupported | -	-
+refused 139	n|round||1/3|bits=8|rounding=nearest	fexpr	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 140	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	fexpr	-	derivative(n*t, t, 1)	-	-	error | Unsupported | -	-
+refused 141	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	fexpr	-	substitute(n*t, t = 2)	-	-	error | Unsupported | -	-
+refused 142	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	approx	-	derivative(n, t, 0)	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=- ; binding=x = 1 ; binding=y = 1	-	error | Unsupported | -	-
+refused 143	n|mfactor||x^2 - y^2|variables=x, y|monomial_order=lex	approx	-	0*substitute(n*t, t = 2) + 1	precision=bits: 24; rounding: nearest; abs: 4; rel: 1; guards: 8..64; iterations: 99 ; scope=-	-	error | Unsupported | -	-
+refused 144	n|fexpr||0*log(x)	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 145	n|field-element||1 + a|field=field(x^2 - 2, 1)	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 146	n|ball||16|real_lower=1|real_upper=2	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 147	n|ball||16|real_lower=1|real_upper=2|imag_lower=0|imag_upper=1	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 148	n|round||1/3|bits=8|rounding=nearest	mpoly	-	derivative(n, t, 0)	variables=x, y ; monomial_order=lex	-	error | Unsupported | -	-
+refused 149	n|fexpr||5 + 0/(x - 1)	simplify	-	derivative(n, t, 0)	-	-	error | Unsupported | -	-
+refused 150	r|roots|x|x^2 - 2	simplify	-	derivative(r*t, t, 0)	-	-	error | Unsupported | -	-
+refused 151	r|roots|x|x^2 - 2	simplify	-	derivative(0*r, t, 0)	-	-	error | Unsupported | -	-
+no value 1	n|simplify||0	fexpr	-	derivative(piecewise(y > 0, x, 1/n), x, 1)	-	derivative(piecewise(y > 0, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 2	n|simplify||0	simplify	-	piecewise(defined(derivative(1/n, t, 0)), 3, 4)	-	piecewise(defined(derivative(1/0, t, 0)), 3, 4)	error | DivisionByZero | -	-
+no value 3	n|simplify||0	approx	-	piecewise(defined(derivative(piecewise(piecewise(1/u == 0, 0, 1) == 1, 1/n, x), x, 1)), 3, 4)	binding=u = 1 ; binding=x = 1 ; precision=53 ; scope=-	piecewise(defined(derivative(piecewise(piecewise(1/u == 0, 0, 1) == 1, 1/0, x), x, 1)), 3, 4)	error | DivisionByZero | -	-
+no value 4	n|simplify||0	f-subs	-	piecewise(defined(substitute(piecewise(1/u == 0, s, 1/n), s = 1)), 1/w, 5)	binding=u = 1 ; binding=w = 0	piecewise(defined(substitute(piecewise(1/u == 0, s, 1/0), s = 1)), 1/w, 5)	error | DivisionByZero | -	-
+no value 5	n|simplify||0 ; k|simplify||2	simplify	-	0*(1/n) + derivative(k, t, 0)	-	0*(1/0) + derivative(2, t, 0)	error | DivisionByZero | -	-
+no value 6	p|simplify||1 + pi	simplify	-	piecewise(defined(derivative(asin(p), t, 0)), 3, 4)	-	piecewise(defined(derivative(asin((1 + pi)), t, 0)), 3, 4)	term | piecewise(defined(asin(1 + pi)), 3, 4)	: 4
+no value 7	s5|simplify||sqrt(5)	simplify	-	piecewise(defined(derivative(asin(s5), t, 0)), 3, 4)	-	piecewise(defined(derivative(asin(sqrt(5)), t, 0)), 3, 4)	term | piecewise(defined(asin(sqrt(5))), 3, 4)	: 4
+no value 8	z|simplify||0	fexpr	-	derivative(piecewise(x > 0, t, 1/z), t, 0)	scope=x: positive	derivative(piecewise(x > 0, t, 1/0), t, 0)	error | DivisionByZero | -	-
+no value 9	n|simplify||0	fexpr	-	derivative(n, x, 1) + piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, 0)	-	derivative(0, x, 1) + piecewise(defined(piecewise(1/u == 0, 1, 1/0)), 1/0, 0)	error | DivisionByZero | -	-
+no value 10	n|simplify||0	approx	-	piecewise(defined(substitute(piecewise(1/u == 0, s, 1/n), s = 1)), 3, 4)	binding=u = 1 ; precision=53 ; scope=-	piecewise(defined(substitute(piecewise(1/u == 0, s, 1/0), s = 1)), 3, 4)	error | DivisionByZero | -	-
+no value 11	n|simplify||0	simplify	-	derivative(piecewise(y > 0, x, 1/n), x, 1)	-	derivative(piecewise(y > 0, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 12	n|simplify||0	eval	-	derivative(piecewise(y > 0, x, 1/n), x, 1)	-	derivative(piecewise(y > 0, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 13	n|simplify||0	ineq	x	derivative(piecewise(y > 0, x, 1/n), x, 1) > 0	-	derivative(piecewise(y > 0, x, 1/0), x, 1) > 0	error | DivisionByZero | -	-
+no value 14	n|simplify||0	subs	-	derivative(piecewise(y > 0, x, 1/n), x, 1)	binding=z = 1	derivative(piecewise(y > 0, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 15	n|simplify||0	simplify	-	derivative(1/n, t, 0)	-	derivative(1/0, t, 0)	error | DivisionByZero | -	-
+no value 16	n|simplify||0	fexpr	-	derivative(1/n, t, 0)	-	derivative(1/0, t, 0)	error | DivisionByZero | -	-
+no value 17	n|simplify||0	simplify	-	piecewise(defined(derivative(log(n), t, 0)), 3, 4)	-	piecewise(defined(derivative(log(0), t, 0)), 3, 4)	error | OutsideDomain | -	-
+no value 18	n|simplify||0	simplify	-	derivative(1/0 + n, t, 0)	-	derivative(1/0 + 0, t, 0)	error | DivisionByZero | 11..14	-
+no value 19	n|simplify||0 ; k|simplify||2	fexpr	-	piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, 0) + derivative(k*x, x, 1)	-	piecewise(defined(piecewise(1/u == 0, 1, 1/0)), 1/0, 0) + derivative(2*x, x, 1)	error | DivisionByZero | -	-
+no value 20	n|simplify||0	fexpr	-	derivative(n, x, 1) + piecewise(defined(piecewise(1/u == 0, 1, 1/n)), piecewise(y > 0, 1/n, 5), 7)	-	derivative(0, x, 1) + piecewise(defined(piecewise(1/u == 0, 1, 1/0)), piecewise(y > 0, 1/0, 5), 7)	error | DivisionByZero | -	-
+no value 21	n|simplify||0	fexpr	-	piecewise(substitute(piecewise(1/u == 0, 1, n + 2), x = y) == 2, 7, 1/n)	-	piecewise(substitute(piecewise(1/u == 0, 1, 0 + 2), x = y) == 2, 7, 1/0)	error | DivisionByZero | -	-
+no value 22	n|simplify||0	fexpr	-	piecewise(defined(piecewise(1/u == 0, 1, 1/n)), 1/n, derivative(n, x, 1))	-	piecewise(defined(piecewise(1/u == 0, 1, 1/0)), 1/0, derivative(0, x, 1))	error | DivisionByZero | -	-
+no value 23	w|simplify||3	approx	-	piecewise(defined(derivative(w, x, 0)*piecewise(x > 0, acos(w), 1)), 3, 4)	binding=x = 1 ; precision=53 ; scope=-	piecewise(defined(derivative(3, x, 0)*piecewise(x > 0, acos(3), 1)), 3, 4)	error | OutsideDomain | -	-
+no value 24	n|simplify||0	subs	-	piecewise(defined(derivative(1/n, t, 0)), 3, 4)	binding=s = 1	piecewise(defined(derivative(1/0, t, 0)), 3, 4)	error | DivisionByZero | -	-
+no value 25	n|simplify||0	subs	-	piecewise(defined(substitute(1/n, t = 2)), 3, 4)	binding=s = 1	piecewise(defined(substitute(1/0, t = 2)), 3, 4)	error | DivisionByZero | -	-
+no value 26	n|simplify||0	fexpr	-	derivative(piecewise(piecewise(1/u == 0, 1, 2) == 2, x, 1/n), x, 1)	-	derivative(piecewise(piecewise(1/u == 0, 1, 2) == 2, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 27	n|simplify||0	fexpr	-	derivative(piecewise(y > 0, x, 1/n), x, 1)	scope=y: positive	derivative(piecewise(y > 0, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 28	n|simplify||0	fexpr	-	derivative(piecewise(y > 0, x, 1/n), x, 0)	-	derivative(piecewise(y > 0, x, 1/0), x, 0)	error | DivisionByZero | -	-
+no value 29	p|simplify||pi	fexpr	-	derivative(piecewise(y > 0, x, asin(p)), x, 1)	-	derivative(piecewise(y > 0, x, asin(pi)), x, 1)	error | OutsideDomain | -	-
+no value 30	p|simplify||pi ; q|simplify||pi	fexpr	-	substitute(piecewise(y > 0, z, asin(p) - asin(q)), z = 2)	-	substitute(piecewise(y > 0, z, asin(pi) - asin(pi)), z = 2)	error | OutsideDomain | -	-
+no value 31	n|simplify||0	f-subs	-	derivative(piecewise(y > 0, x, 1/n), x, 1)	binding=z = 1	derivative(piecewise(y > 0, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 32	n|simplify||0	f-subs	-	derivative(piecewise(y > 0, x, 1/n), x, 1)	scope=y: positive ; binding=z = 1	derivative(piecewise(y > 0, x, 1/0), x, 1)	error | DivisionByZero | -	-
+no value 33	n|simplify||0	fexpr	-	derivative(piecewise(w > 0, 1/n, piecewise(and(1 > 0, 1/n > 0), x, 2)), x, 1)	-	derivative(piecewise(w > 0, 1/0, piecewise(and(1 > 0, 1/0 > 0), x, 2)), x, 1)	error | DivisionByZero | -	-
+no value 34	n|simplify||0	fexpr	-	piecewise(derivative(piecewise(y > 0, x, 1/n), x, 1) == 1, 1/n, 0)	-	piecewise(derivative(piecewise(y > 0, x, 1/0), x, 1) == 1, 1/0, 0)	error | DivisionByZero | -	-
+no value 35	b|simplify||1/x	approx	-	derivative(piecewise(b <= b, 1, 2), v, 0)	binding=x = 0 ; binding=v = 1 ; precision=53 ; scope=-	derivative(piecewise((1/x) <= (1/x), 1, 2), v, 0)	error | DivisionByZero | -	-
+no value 36	w|simplify||3	approx	-	piecewise(defined(derivative(1/(w - 3), t, 0)), 10, 20)	precision=53 ; scope=-	piecewise(defined(derivative(1/(3 - 3), t, 0)), 10, 20)	error | DivisionByZero | -	-
+no value 37	r|roots|x|x^2 - 2	simplify	-	derivative(1/0 + r, t, 0)	-	-	error | DivisionByZero | 11..14	-
+no value 38	n|simplify||0 ; y|simplify||1/(x - 1)	simplify	-	derivative(t/n + y, x, 1)	-	derivative(t/0 + (1/(x - 1)), x_, 1)	error | DivisionByZero | -	-
+no value 39	n|simplify||0	at	x	derivative(0*log(n), q, 0)	point=3	derivative(0*log(0), q, 0)	error | OutsideDomain | -	-
+no value 40	y|simplify||1/(x - 1)	fexpr	-	derivative(1/0 + y, x, 1)	-	derivative(1/0 + (1/(x - 1)), x_, 1)	error | DivisionByZero | -	-
+order 1	k|simplify||2	simplify	-	derivative(k^3, k, k)	-	substitute(derivative(k^3, k, 2), k = 2)	term | substitute(derivative(k^3, k, 2), k = 2)	: 12
+order 2	k|simplify||2	simplify	-	derivative(k^3, k, 2)	-	substitute(derivative(k^3, k, 2), k = 2)	term | substitute(derivative(k^3, k, 2), k = 2)	: 12
+order 3	k|simplify||2	eval	-	derivative(k^3, k, k)	-	substitute(derivative(k^3, k, 2), k = 2)	term | substitute(derivative(k^3, k, 2), k = 2)	: 12
+order 4	k|simplify||2	approx	-	derivative(k^3, k, k)	precision=53 ; scope=-	substitute(derivative(k^3, k, 2), k = 2)	state | Undecided	-
+order 5	z|simplify||0 ; y|simplify||1/(x - 1)	fexpr	-	derivative(x*y, x, z)	-	derivative(x*(1/(x - 1)), x, 0)	function-value | x*(-1 + x)^(-1) | true | -	x = 3: 3/2
+order 6	z|simplify||0 ; y|simplify||1/(x - 1)	fexpr	-	derivative(x*y, x, 0)	-	derivative(x*(1/(x - 1)), x, 0)	function-value | x*(-1 + x)^(-1) | true | -	x = 3: 3/2
+order 7	z|simplify||0 ; y|simplify||1/(x - 1)	approx	-	derivative(x*y, x, z)	binding=x = 3 ; precision=53 ; scope=-	derivative(x*(1/(x - 1)), x, 0)	real-ball | [3/2, 3/2]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 3/2
+order 8	z|simplify||0 ; y|simplify||1/(x - 1)	approx	-	derivative(x*y, x, 0)	binding=x = 3 ; precision=53 ; scope=-	derivative(x*(1/(x - 1)), x, 0)	real-ball | [3/2, 3/2]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 3/2
+order 9	z|simplify||0 ; y|simplify||1/(x - 1)	at	x	derivative(x*y, x, z)	point=3	derivative(x*(1/(x - 1)), x, 0)	term | 3/2	: 3/2
+order 10	z|simplify||0 ; y|simplify||1/(x - 1)	at	x	derivative(x*y, x, 0)	point=3	derivative(x*(1/(x - 1)), x, 0)	term | 3/2	: 3/2
+order 11	z|simplify||0 ; y|simplify||1/(x - 1)	ineq	x	derivative(x*y, x, z) > 0	-	derivative(x*(1/(x - 1)), x, 0) > 0	relation | completeness=complete; solutions=union(Iio(0), Ioi(1)); domain=union(Iio(1), Ioi(1)) | - | -	-
+order 12	z|simplify||0 ; y|simplify||1/(x - 1)	ineq	x	derivative(x*y, x, 0) > 0	-	derivative(x*(1/(x - 1)), x, 0) > 0	relation | completeness=complete; solutions=union(Iio(0), Ioi(1)); domain=union(Iio(1), Ioi(1)) | - | -	-
+order 13	z|simplify||0 ; y|simplify||1/(x - 1)	simplify	-	derivative(x*y, x, z)	-	derivative(x*(1/(x - 1)), x, 0)	term | x*(-1 + x)^(-1)	x = 3: 3/2
+order 14	z|simplify||0 ; y|simplify||1/(x - 1)	simplify	-	derivative(x*y, x, 0)	-	derivative(x*(1/(x - 1)), x, 0)	term | x*(-1 + x)^(-1)	x = 3: 3/2
+order 15	g|fexpr||2 + 0/(x - 1)	fexpr	-	derivative(v^2*y, v, g)	-	derivative(v^2*y, v, 2) + 0/(x - 1)	function-value | derivative(v^2*y, v, 2) | and(-1 + x != 0, defined(derivative(v^2*y, v, 2))) | -	v = 1,x = 3,y = 5: 10; v = 1,x = 1,y = 5: none
+order 16	g|fexpr||2 + 0/(x - 1)	fexpr	-	derivative(x^2, x, g)	-	derivative(x^2, x, 2) + 0/(x - 1)	function-value | derivative(x^2, x, 2) | and(-1 + x != 0, defined(derivative(x^2, x, 2))) | -	x = 3: 2; x = 1: none
+order 17	g|fexpr||2 + 0/(x - 1) ; y|simplify||1/(x - 1)	fexpr	-	derivative(x^2*y, x, g)	-	substitute(derivative(x_^2*(1/(x - 1)), x_, 2) + 0/(x - 1), x_ = x)	function-value | substitute(derivative(x_^2*(-1 + x)^(-1), x_, 2), x_ = x) | defined(substitute(derivative(x_^2*(-1 + x)^(-1), x_, 2), x_ = x)) | -	x = 3: 1; x = 1: none
+order 18	g|fexpr||2 + 0/(x - 1) ; u|simplify||w + 1	fexpr	-	derivative(v^2*u, v, g)	-	derivative(v^2*(w + 1), v, 2) + 0/(x - 1)	function-value | derivative(v^2*(1 + w), v, 2) | and(-1 + x != 0, defined(derivative(v^2*(1 + w), v, 2))) | -	v = 1,w = 2,x = 3: 6; v = 1,w = 2,x = 1: none
+order 19	g|fexpr||2 + 0/(x - 5) ; y|simplify||1/(x - 1)	fexpr	-	derivative(x^2*y, x, g)	-	substitute(derivative(x_^2*(1/(x - 1)), x_, 2) + 0/(x - 5), x_ = x)	function-value | substitute(derivative(x_^2*(-1 + x)^(-1), x_, 2) + 0*(-5 + x)^(-1), x_ = x) | defined(substitute(derivative(x_^2*(-1 + x)^(-1), x_, 2) + 0*(-5 + x)^(-1), x_ = x)) | -	x = 3: 1; x = 1: none; x = 5: none
+order 20	g|simplify||2 + 0/(x - 1) ; y|simplify||1/(x - 1)	fexpr	-	derivative(x^2*y, x, g)	-	substitute(derivative(x_^2*(1/(x - 1)), x_, 2 + 0/(x - 1)), x_ = x)	error | OutsideDomain | -	-
+order 21	k|simplify||2	simplify	-	derivative(k*x, x, k)	-	derivative(2*x, x, 2)	term | derivative(2*x, x, 2)	x = 3: 0
+order 22	v|simplify||x	approx	-	derivative(v, v, 1 - 1)	binding=x = 2 ; precision=53 ; scope=-	derivative(x, v, 1 - 1)	real-ball | [2, 2]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 2
+order 23	z|simplify||0	simplify	-	derivative(z, z, z)	-	derivative(0, z, 0)	term | 0	: 0
+order 24	n|simplify||2	fexpr	-	derivative(w^n, w, n)	-	derivative(w^2, w, 2)	function-value | derivative(w^2, w, 2) | defined(derivative(w^2, w, 2)) | -	w = 3: 2
+order 25	k|simplify||0	approx	-	derivative(derivative(k + 1, k, k), k, k)	precision=53 ; scope=-	derivative(derivative(0 + 1, k, 0), k, 0)	real-ball | [1, 1]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 1
+order 26	k|simplify||0 ; y|simplify||1/(x - 1)	at	x	derivative(derivative(x*y, x, k), k, k)	point=3	derivative(derivative(x*(1/(x - 1)), x, 0), k, 0)	term | 3/2	: 3/2
+order 27	k|simplify||2 ; n|fexpr||5 + 0/(x - 1)	fexpr	-	piecewise(defined(derivative(asin(n), t, k - 2)), 3, 4)	-	piecewise(defined(derivative(asin(5) + 0/(x - 1), t, 2 - 2)), 3, 4)	error | OutsideDomain | -	-
+order 28	y|simplify||x	approx	-	derivative(x*y, x, derivative(0, t, 0))	binding=x = 3 ; precision=53 ; scope=-	derivative(x*x, x, derivative(0, t, 0))	real-ball | [9, 9]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 9
+order 29	y|simplify||x	approx	-	derivative(x*y, x, 0*root(q^2 - 2, 1))	binding=x = 3 ; precision=53 ; scope=-	derivative(x*x, x, 0*root(q^2 - 2, 1))	real-ball | [9, 9]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 9
+order 30	k|simplify||2	simplify	-	derivative(derivative(k, k, k - 2), k, 1 - 1)	-	derivative(derivative(2, k, 2 - 2), k, 1 - 1)	term | 2	: 2
+order 31	k|fexpr||2 + 0/(x - 5)	fexpr	-	derivative(x^2, x, k - 2)	-	derivative(x^2, x, 2 - 2) + 0/(x - 5)	function-value | x^2 | -5 + x != 0 | -	x = 3: 9; x = 5: none
+order 32	y|simplify||1/(x - 1)	fexpr	-	derivative(x*y, x, piecewise(q > 0, 0, undefined))	-	derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, undefined))	function-value | x*(-1 + x)^(-1) | q > 0 | -	x = 3,q = 1: 3/2; x = 3,q = -1: none
+order 33	y|simplify||1/(x - 1)	fexpr	-	derivative(x*y, x, piecewise(q > 0, 0, 0))	-	derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, 0))	function-value | x*(-1 + x)^(-1) | or(q > 0, not(q > 0)) | -	x = 3,q = 1: 3/2; x = 3,q = -1: 3/2
+order 34	y|simplify||1/(x - 1)	f-subs	-	derivative(x*y, x, piecewise(q > 0, 1, undefined) - 1)	binding=x = 3	derivative(x*(1/(x - 1)), x, piecewise(q > 0, 1, undefined) - 1)	function-value | 3/2 | q > 0 | -	q = 1: 3/2; q = -1: none
+order 35	y|simplify||1/(x - 1)	f-diff	x	derivative(x*y, x, piecewise(q > 0, 0, undefined))	order=1	derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, undefined))	function-value | (-1 + x)^(-1) - x*(-1 + x)^(-2) | q > 0 | -	x = 3,q = 1: -1/4; x = 3,q = -1: none
+order 36	y|simplify||1/(x - 1)	approx	-	derivative(x*y, x, piecewise(q > 0, 0, undefined))	binding=x = 3 ; binding=q = 1 ; precision=53 ; scope=-	derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, undefined))	real-ball | [3/2, 3/2]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 3/2
+order 37	y|simplify||1/(x - 1)	simplify	-	derivative(x*y, x, piecewise(q > 0, 0, 0))	-	derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, 0))	error | OutsideDomain | -	-
+order 38	z|simplify||piecewise(q > 0, 0, 0) ; y|simplify||1/(x - 1)	fexpr	-	derivative(x*y, x, z)	-	derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, 0))	function-value | x*(-1 + x)^(-1) | or(q > 0, not(q > 0)) | -	x = 3,q = 1: 3/2; x = 3,q = -1: 3/2
+order 39	x|simplify||5	fexpr	-	derivative(x*t, x, piecewise(q > 0, 0, undefined))	-	derivative(5*t, x, piecewise(q > 0, 0, undefined))	function-value | 5*t | q > 0 | -	t = 2,q = 1: 10; t = 2,q = -1: none
+order 40	n|fexpr||5 + 0/(p - 1)	fexpr	-	derivative(piecewise(n > 3, t, 2), t, piecewise(q > 0, 0, undefined))	-	derivative(piecewise(5 > 3, t, 2), t, piecewise(q > 0, 0, undefined)) + 0/(p - 1)	function-value | piecewise(5 > 3, t, 2) | and(-1 + p != 0, q > 0, or(5 > 3, not(5 > 3))) | -	t = 7,p = 3,q = 1: 7; t = 7,p = 1,q = 1: none; t = 7,p = 3,q = -1: none
+order 41	y|simplify||1/(x - 1)	fexpr	-	piecewise(defined(derivative(x*y, x, piecewise(q > 0, 0, 0))), 3, 4)	-	piecewise(defined(derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, 0))), 3, 4)	error | OutsideDomain | -	-
+order 42	y|simplify||1/(x - 1)	fexpr	-	derivative(t*derivative(x*y, x, piecewise(q > 0, 0, 0)), t, 0)	-	derivative(t*derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, 0)), t, 0)	error | OutsideDomain | -	-
+order 43	y|simplify||1/(x - 1)	fexpr	-	derivative(x*y, x, piecewise(q > 0, 1, undefined))	-	substitute(derivative(x_*(1/(x - 1)), x_, piecewise(q > 0, 1, undefined)), x_ = x)	error | OutsideDomain | -	-
+order 44	y|simplify||1/(x - 1)	simplify	-	piecewise(true, 7, derivative(x*y, x, 2^5000))	-	piecewise(true, 7, derivative(x*(1/(x - 1)), x, 2^5000))	term | 7	: 7
+order 45	y|simplify||1/(x - 1)	simplify	-	piecewise(true, 7, derivative(x*y, x, 2^4096))	-	piecewise(true, 7, derivative(x*(1/(x - 1)), x, 2^4096))	term | 7	: 7
+order 46	y|simplify||1/(x - 1)	simplify	-	1/0 + derivative(x*y, x, 2^5000)	-	1/0 + derivative(x*(1/(x - 1)), x, 2^5000)	error | DivisionByZero | -	-
+order 47	y|simplify||1/(x - 1)	simplify	-	derivative(x*y, x, 2^5000)	-	substitute(derivative(x_*(1/(x - 1)), x_, 2^5000), x_ = x)	error | ResourceLimit | -	-
+order 48	y|simplify||1/(x - 1)	literal	-	[piecewise(true, 7, derivative(x*y, x, [1]))]	-	[piecewise(true, 7, derivative(x*(1/(x - 1)), x, [1]))]	list | list(7) | - | -	-
+order 49	y|simplify||1/(x - 1)	literal	-	[1/0 + derivative(x*y, x, [1])]	-	[1/0 + derivative(x*(1/(x - 1)), x, [1])]	error | DivisionByZero | -	-
+order 50	y|simplify||1/(x - 1)	literal	-	[derivative(x*y, x, "a")]	-	[derivative(x*(1/(x - 1)), x, "a")]	error | Unsupported | -	-
+order 51	y|simplify||1/(x - 1)	literal	-	[derivative(x*y, x, piecewise(true, 0, [1]))]	-	[derivative(x*(1/(x - 1)), x, piecewise(true, 0, [1]))]	list | list(x*(-1 + x)^(-1)) | - | -	-
+order 52	g|fexpr||2 + 0/(x - 1) ; x|simplify||5	fexpr	-	derivative(x^2, x, g)	-	substitute(derivative(x_^2, x_, 2) + 0/(x - 1), x_ = 5)	function-value | substitute(derivative(x_^2, x_, 2) + 0*(-1 + x)^(-1), x_ = 5) | defined(substitute(derivative(x_^2, x_, 2) + 0*(-1 + x)^(-1), x_ = 5)) | -	x = 3: 2; x = 1: none
+order 53	g|fexpr||2 + 0/(x - 1) ; x|simplify||5	f-subs	-	derivative(x^2, x, g)	binding=x = 1	substitute(derivative(x_^2, x_, 2) + 0/(x - 1), x_ = 5)	error | OutsideDomain | -	-
+order 54	y|simplify||1/(x - 1) ; g|fexpr||0/(p - 1)	fexpr	-	derivative(x*y, x, derivative(g, t, 1 - 1))	-	x*(1/(x - 1)) + 0/(p - 1)	function-value | x*(-1 + x)^(-1) | -1 + p != 0 | -	x = 3,p = 3: 3/2; x = 3,p = 1: none
+order 55	y|simplify||1/(x - 1) ; g|fexpr||0/(p - 1)	fexpr	-	derivative(x*y, x, derivative(g, t, piecewise(q > 0, 0, undefined)))	-	x*(1/(x - 1)) + 0/(p - 1) + piecewise(q > 0, 0, undefined)	function-value | x*(-1 + x)^(-1) | and(-1 + p != 0, q > 0) | -	x = 3,p = 3,q = 1: 3/2; x = 3,p = 1,q = 1: none; x = 3,p = 3,q = -1: none
+order 56	y|simplify||1/(x - 1)	fexpr	-	derivative(x*y, x, piecewise(q > 0, 1, 1))	-	substitute(derivative(x_*(1/(x - 1)), x_, piecewise(q > 0, 1, 1)), x_ = x)	error | OutsideDomain | -	-
+order 57	y|simplify||1/(x - 1)	fexpr	-	derivative(t*y, t, piecewise(q > 0, 1, undefined))	-	derivative(t*(1/(x - 1)), t, piecewise(q > 0, 1, undefined))	function-value | derivative(t*(-1 + x)^(-1), t, 1) | and(q > 0, defined(derivative(t*(-1 + x)^(-1), t, 1))) | -	t = 2,x = 3,q = 1: 1/2; t = 2,x = 1,q = 1: none; t = 2,x = 3,q = -1: none
+order 58	y|simplify||1/(x - 1)	fexpr	-	derivative(t*y, t, piecewise(q > 0, 1, 1))	-	derivative(t*(1/(x - 1)), t, piecewise(q > 0, 1, 1))	function-value | derivative(t*(-1 + x)^(-1), t, 1) | and(defined(derivative(t*(-1 + x)^(-1), t, 1)), or(q > 0, not(q > 0))) | -	t = 2,x = 3,q = 1: 1/2; t = 2,x = 1,q = 1: none; t = 2,x = 3,q = -1: 1/2
+order 59	y|simplify||1/(x - 1)	f-subs	-	derivative(x*y, x, 2 + 0*log(q))	binding=q = 0	substitute(derivative(x_*(1/(x - 1)), x_, 2 + 0*log(q)), x_ = x)	function-value | substitute(derivative(x_*(-1 + x)^(-1), x_, 2), x_ = x) | defined(substitute(derivative(x_*(-1 + x)^(-1), x_, 2), x_ = x)) | -	-
+order 60	y|simplify||1/(x - 1)	f-subs	-	derivative(t*y, t, 2 + 0*log(q))	binding=q = 0	derivative(t*(1/(x - 1)), t, 2 + 0*log(q))	error | OutsideDomain | -	-
+order 61	y|simplify||1/(x - 1)	fexpr	-	derivative(t*derivative(u*y, u, piecewise(q > 0, 1, undefined)), t, 0)	-	derivative(t*derivative(u*(1/(x - 1)), u, piecewise(q > 0, 1, undefined)), t, 0)	function-value | t*derivative(u*(-1 + x)^(-1), u, 1) | and(q > 0, defined(derivative(u*(-1 + x)^(-1), u, 1))) | -	t = 2,u = 5,x = 3,q = 1: 1; t = 2,u = 5,x = 1,q = 1: none; t = 2,u = 5,x = 3,q = -1: none
+order 62	y|simplify||1/(x - 1)	f-subs	-	derivative(t*derivative(u*y, u, 2 + 0*log(q)), t, 0)	binding=q = 0	derivative(t*derivative(u*(1/(x - 1)), u, 2 + 0*log(q)), t, 0)	error | OutsideDomain | -	-
+exponent 1	k|simplify||2	simplify	-	0*x^k + derivative(k, t, 0)	-	0*x^2 + derivative(2, t, 0)	term | 2	x = 3: 2; x = 0: 2
+exponent 2	k|simplify||2	simplify	-	derivative(piecewise(true, t, x^k), t, 0)	-	derivative(piecewise(true, t, x^2), t, 0)	term | t	t = 3,x = 2: 3
+exponent 3	k|simplify||2	simplify	-	derivative(x^k, t, 0)	-	derivative(x^2, t, 0)	term | x^2	x = 3: 9
+exponent 4	k|simplify||2	simplify	-	piecewise(defined(derivative(x^k, t, 0)), 3, 4)	-	piecewise(defined(derivative(x^2, t, 0)), 3, 4)	term | piecewise(defined(x^2), 3, 4)	x = 3: 3
+exponent 5	k|simplify||2	simplify	-	derivative(k*root(x^3 - 3*x + 1, k), t, 0)	-	derivative(2*root(x^3 - 3*x + 1, 2), t, 0)	term | 2*root(1 - 3*x + x^3, 2)	-
+exponent 6	k|simplify||2	simplify	-	derivative(k*croot(x^4 + 1, k), t, 0)	-	derivative(2*croot(x^4 + 1, 2), t, 0)	term | 2*croot(1 + x^4, 2)	-
+exponent 7	k|simplify||2	simplify	-	derivative(k*rootn(k, x), t, 0)	-	derivative(2*rootn(2, x), t, 0)	term | 2*rootn(2, x)	-
+exponent 8	one|simplify||1	simplify	-	derivative(root(z^2 - 2, one)*x, x, 1)	-	derivative(root(z^2 - 2, 1)*x, x, 1)	term | derivative(x*sqrt(2), x, 1)	-
+symbol 1	m|simplify||x	fexpr	-	derivative(m*x, x, 1)	-	substitute(derivative(x*x_, x_, 1), x_ = x)	function-value | substitute(derivative(x*x_, x_, 1), x_ = x) | defined(substitute(derivative(x*x_, x_, 1), x_ = x)) | -	x = 3: 3
+symbol 2	m|simplify||x	simplify	-	derivative(m*x, x, 1)	-	substitute(derivative(x*x_, x_, 1), x_ = x)	term | substitute(derivative(x*x_, x_, 1), x_ = x)	x = 3: 3
+symbol 3	y|simplify||1/(x - 1)	simplify	-	derivative(x*y, x, 1)	-	substitute(derivative(x_*(1/(x - 1)), x_, 1), x_ = x)	term | substitute(derivative(x_*(-1 + x)^(-1), x_, 1), x_ = x)	x = 3: 1/2
+symbol 4	x|simplify||5	simplify	-	derivative(x^2, x, 1)	-	substitute(derivative(x^2, x, 1), x = 5)	term | substitute(derivative(x^2, x, 1), x = 5)	: 10
+symbol 5	y|simplify||1/(z - 1)	fexpr	-	derivative(substitute(z*u*y, z = y*u), z, 1)	-	derivative(substitute(z_*u*(1/(z - 1)), z_ = (1/(z - 1))*u), z_, 1)	function-value | derivative(substitute(u*z_*(-1 + z)^(-1), z_ = u*(-1 + z)^(-1)), z_, 1) | defined(derivative(substitute(u*z_*(-1 + z)^(-1), z_ = u*(-1 + z)^(-1)), z_, 1)) | -	z = 3,u = 2: 0
+symbol 6	y|simplify||1/(x - 1) ; x_|simplify||7	simplify	-	derivative(x*y*x_, x, 1)	-	substitute(derivative(x__*(1/(x - 1))*7, x__, 1), x__ = x)	term | substitute(derivative(7*x__*(-1 + x)^(-1), x__, 1), x__ = x)	x = -1: -7/2; x = 0: -7; x = 1: none; x = 2: 7; x = 3: 7/2
+symbol 7	x|simplify||log(w)	fexpr	-	derivative(0*x, x, 0)	-	derivative(0*log(w), x, 0)	function-value | 0 | w != 0 | -	w = 0: none; w = 2: 0
+symbol 8	z|simplify||u	fexpr	-	derivative(derivative(z^2*u, z, 1), u, 1)	-	substitute(derivative(substitute(derivative(z^2*u_, z, 1), z = u), u_, 1), u_ = u)	function-value | substitute(derivative(substitute(derivative(u_*z^2, z, 1), z = u), u_, 1), u_ = u) | defined(substitute(derivative(substitute(derivative(u_*z^2, z, 1), z = u), u_, 1), u_ = u)) | -	u = 3: 6
+symbol 9	x|fexpr||x + 0/x	fexpr	-	derivative(x^2, x, 1)	-	substitute(derivative(x^2, x, 1), x = x + 0/x)	function-value | substitute(derivative(x^2, x, 1), x = x) | and(x != 0, defined(substitute(derivative(x^2, x, 1), x = x))) | -	x = 0: none; x = 3: 6
+symbol 10	w|simplify||1/(v - 1) ; v|simplify||1/(x - y)	approx	-	piecewise(defined(0*derivative(v*y, v, 1)), 10, 20)	binding=x = 2 ; binding=y = 2 ; precision=53 ; scope=-	piecewise(defined(0*substitute(derivative(v*y, v, 1), v = 1/(x - y))), 10, 20)	real-ball | [20, 20]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 20
+symbol 11	y|simplify||1/(x - 1)	simplify	-	derivative(substitute(x*y, x = 2), x, 1)	-	derivative(substitute(x_*(1/(x - 1)), x_ = 2), x_, 1)	term | derivative(substitute(x_*(-1 + x)^(-1), x_ = 2), x_, 1)	x = 3: 0
+symbol 12	y|simplify||1/(x - 1)	simplify	-	substitute(derivative(x*y, x, 1), x = 5)	-	substitute(derivative(x_*(1/(x - 1)), x_, 1), x_ = 5)	term | substitute(derivative(x_*(-1 + x)^(-1), x_, 1), x_ = 5)	x = 3: 1/2
+symbol 13	m|simplify||x + x_	simplify	-	derivative(m*x, x, 1)	-	substitute(derivative((x + x_)*x__, x__, 1), x__ = x)	term | substitute(derivative(x__*(x + x_), x__, 1), x__ = x)	x = 3,x_ = 5: 8
+symbol 14	k|fexpr||1 + 0/(x - x_)	fexpr	-	derivative(k*x, x, 1)	-	substitute(derivative((1 + 0/(x - x_))*x__, x__, 1), x__ = x)	function-value | substitute(derivative(x__*(1 + 0*(x - x_)^(-1)), x__, 1), x__ = x) | defined(substitute(derivative(x__*(1 + 0*(x - x_)^(-1)), x__, 1), x__ = x)) | -	x = 3,x_ = 5: 1; x = 3,x_ = 3: none
+symbol 15	a|fexpr||x|scope=x_: positive	fexpr	-	derivative(a*x, x, 1)	-	substitute(derivative(x*x__, x__, 1), x__ = x) ; scope=x_: positive	function-value | substitute(derivative(x*x__, x__, 1), x__ = x) | defined(substitute(derivative(x*x__, x__, 1), x__ = x)) | x_: positive	x = 3: 3
+symbol 16	y|simplify||1/(x - 1)	literal	-	[derivative(x*y, x, 1), x_]	-	[substitute(derivative(x_*(1/(x - 1)), x_, 1), x_ = x), x_]	list | list(substitute(derivative(x_*(-1 + x)^(-1), x_, 1), x_ = x), x_) | - | -	-
+symbol 17	y|simplify||1/(x - 1)	simplify	-	piecewise(true, derivative(x^2, x, 1), derivative(x*y, x, 1 - 1))	-	piecewise(true, derivative(x^2, x, 1), derivative(x*(1/(x - 1)), x, 1 - 1))	term | derivative(x^2, x, 1)	x = 3: 6
+symbol 18	y|simplify||1/(x - 1)	fexpr	-	piecewise(true, derivative(x^2, x, 1), derivative(x*y, x, piecewise(q > 0, 0, 0)))	-	piecewise(true, derivative(x^2, x, 1), derivative(x*(1/(x - 1)), x, piecewise(q > 0, 0, 0)))	function-value | derivative(x^2, x, 1) | defined(derivative(x^2, x, 1)) | -	x = 3: 6
+symbol 19	y|simplify||1/(x - 1)	fexpr	-	piecewise(true, derivative(x^2, x, 1), substitute(derivative(x*y, x, piecewise(q > 0, 0, 0)), t = 1))	-	piecewise(true, substitute(derivative(x_^2, x_, 1), x_ = x), substitute(derivative(x_*(1/(x - 1)), x_, piecewise(q > 0, 0, 0)), t = 1))	function-value | substitute(derivative(x_^2, x_, 1), x_ = x) | defined(substitute(derivative(x_^2, x_, 1), x_ = x)) | -	x = 3: 6
+symbol 20	y|simplify||1/(x - 1)	fexpr	-	piecewise(true, derivative(x^2, x, 1), piecewise(defined(derivative(x*y, x, piecewise(q > 0, 0, 0))), 3, 4))	-	piecewise(true, substitute(derivative(x_^2, x_, 1), x_ = x), piecewise(defined(substitute(derivative(x_*(1/(x - 1)), x_, piecewise(q > 0, 0, 0)), x_ = x)), 3, 4))	function-value | substitute(derivative(x_^2, x_, 1), x_ = x) | defined(substitute(derivative(x_^2, x_, 1), x_ = x)) | -	x = 3: 6
+pole 1	w|simplify||0/(x - y)	approx	-	piecewise(defined(derivative(piecewise(1/x == 0, 0/(y - 2), w*w), y, 2)^0*(0/x)), 3, 4)	binding=x = 1 ; binding=y = 1/2 ; precision=53 ; scope=-	piecewise(defined(substitute(derivative(piecewise(1/x == 0, 0/(y_ - 2), (0/(x - y))*(0/(x - y))), y_, 2), y_ = y)^0*(0/x)), 3, 4)	state | Undecided	-
+pole 2	w|simplify||piecewise(y == 0, 1/(y - 1), 1) ; p|simplify||x ; u|simplify||1/x	f-subs	-	piecewise(defined(piecewise(defined(y*x), substitute(1/y + derivative(x - u, y, 1), x = 0/(x - 1)*x*piecewise(y >= 1, y, w))^0, 1/(y - 2))), 3, 4)	binding=y = log(y - 2)	piecewise(defined(piecewise(defined(y*x), substitute(1/y + derivative(x_ - (1/x), y, 1), x_ = 0/(x - 1)*x*piecewise(y >= 1, y, (piecewise(y == 0, 1/(y - 1), 1))))^0, 1/(y - 2))), 3, 4)	function-value | piecewise(defined(piecewise(defined(x*log(-2 + y)), substitute(derivative(x_ - x^(-1), y, 1) + log(-2 + y)^(-1), x_ = 0*piecewise(log(-2 + y) >= 1, log(-2 + y), piecewise(log(-2 + y) == 0, (-1 + log(-2 + y))^(-1), 1))*(-1 + x)^(-1))^0, (-2 + log(-2 + y))^(-1))), 3, 4) | and(-2 + y != 0, or(defined(piecewise(defined(x*log(-2 + y)), substitute(derivative(x_ - x^(-1), y, 1) + log(-2 + y)^(-1), x_ = 0*piecewise(log(-2 + y) >= 1, log(-2 + y), piecewise(log(-2 + y) == 0, (-1 + log(-2 + y))^(-1), 1))*(-1 + x)^(-1))^0, (-2 + log(-2 + y))^(-1))), not(defined(piecewise(defined(x*log(-2 + y)), substitute(derivative(x_ - x^(-1), y, 1) + log(-2 + y)^(-1), x_ = 0*piecewise(log(-2 + y) >= 1, log(-2 + y), piecewise(log(-2 + y) == 0, (-1 + log(-2 + y))^(-1), 1))*(-1 + x)^(-1))^0, (-2 + log(-2 + y))^(-1)))))) | -	x = 1/2,y = 1/2: 4; x = -1,y = 1/2: 4
+pole 3	y|simplify||1/(x - 1) ; k|simplify||2	simplify	-	0/y + derivative(k, t, 0)	-	0/(1/(x - 1)) + derivative(2, t, 0)	term | 2 + 0*((-1 + x)^(-1))^(-1)	x = 3: 2; x = 1: none
+pole 4	w|simplify||1/(x - 1)	f-subs	-	piecewise(defined(0*derivative(piecewise(x != 0, 1/x, w), x, 2)), 3, 4)	binding=x = 1	piecewise(defined(0*substitute(derivative(piecewise(x_ != 0, 1/x_, (1/(x - 1))), x_, 2), x_ = x)), 3, 4)	function-value | piecewise(defined(0*substitute(derivative(piecewise(x_ != 0, x_^(-1), acos(exp(1))^(-1)), x_, 2), x_ = 1)), 3, 4) | or(defined(0*substitute(derivative(piecewise(x_ != 0, x_^(-1), acos(exp(1))^(-1)), x_, 2), x_ = 1)), not(defined(0*substitute(derivative(piecewise(x_ != 0, x_^(-1), acos(exp(1))^(-1)), x_, 2), x_ = 1)))) | -	: 3
+pole 5	p|simplify||0/y	f-subs	-	piecewise(defined(derivative(piecewise(y < 1, 0/(y - 1), p), y, 1) - derivative(piecewise(y < 1, 0/(y - 1), p), y, 1)), 3, 4)	binding=y = 0	piecewise(defined(substitute(derivative(piecewise(y_ < 1, 0/(y_ - 1), (0/y)), y_, 1), y_ = y) - substitute(derivative(piecewise(y_ < 1, 0/(y_ - 1), (0/y)), y_, 1), y_ = y)), 3, 4)	function-value | piecewise(defined(0*substitute(derivative(piecewise(y_ < 1, 0*(-1 + y_)^(-1), acos(exp(1))^(-1)), y_, 1), y_ = 0)), 3, 4) | or(defined(0*substitute(derivative(piecewise(y_ < 1, 0*(-1 + y_)^(-1), acos(exp(1))^(-1)), y_, 1), y_ = 0)), not(defined(0*substitute(derivative(piecewise(y_ < 1, 0*(-1 + y_)^(-1), acos(exp(1))^(-1)), y_, 1), y_ = 0)))) | -	: 3
+pole 6	f|simplify||1/(x - 1)	approx	-	derivative(0*f + y, y, 0)	binding=x = 1 ; binding=y = 2 ; precision=53 ; scope=-	derivative(0*(1/(x - 1)) + y, y, 0)	error | OutsideDomain | -	-
+pole 7	g|simplify||1/x ; y1|simplify||2	approx	-	piecewise(defined(derivative(y*y1, y, 0) + 0*g), 3, 4)	binding=x = 0 ; binding=y = 1 ; precision=53 ; scope=-	piecewise(defined(derivative(y*2, y, 0) + 0*(1/x)), 3, 4)	real-ball | [4, 4]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 4
+pole 8	f|rat-diff|x|((x^2 - 1)/(x - 1))^2/2	fexpr	-	derivative(0*f, x, 1)	-	derivative(0*(x + 1 + 0/(x - 1)), x_, 1)	function-value | derivative(0*(-1 + x)^(-1), x_, 1) | defined(derivative(0*(-1 + x)^(-1), x_, 1)) | -	x = 1: none; x = 3: 0
+pole 9	f|fexpr||x + 1 + 0/(x - 1)	fexpr	-	derivative(0*f, x, 1)	-	derivative(0*(x + 1 + 0/(x - 1)), x_, 1)	function-value | derivative(0*(-1 + x)^(-1), x_, 1) | defined(derivative(0*(-1 + x)^(-1), x_, 1)) | -	x = 1: none; x = 3: 0
+pole 10	y|simplify||1/(x - 1)	fexpr	-	derivative(0*y, x, 1)	-	derivative(0*(1/(x - 1)), x_, 1)	function-value | derivative(0*(-1 + x)^(-1), x_, 1) | defined(derivative(0*(-1 + x)^(-1), x_, 1)) | -	x = 1: none; x = 3: 0
+pole 11	y|simplify||1/(x - 1)	fexpr	-	derivative(y*t, t, 0)	-	derivative((1/(x - 1))*t, t, 0)	function-value | t*(-1 + x)^(-1) | true | -	t = 5,x = 3: 5/2; t = 5,x = 1: none
+pole 12	y|simplify||1/(x - 1) ; k|simplify||2	simplify	-	0*y + derivative(k, t, 0)	-	0*(1/(x - 1)) + derivative(2, t, 0)	term | 2 + 0*(-1 + x)^(-1)	x = 3: 2; x = 1: none
+pole 13	y|simplify||1/(x - 1)	fexpr	-	derivative(0*log(y), t, 0)	-	derivative(0*log((1/(x - 1))), t, 0)	function-value | 0 | and((-1 + x)^(-1) != 0, -1 + x != 0) | -	x = 3: 0; x = 1: none
+pole 14	w|simplify||1/(x - 1)	f-subs	-	piecewise(x == 0, 0/(x - 1), derivative(w, x, 0))^0 + x	binding=x = 1	piecewise(x == 0, 0/(x - 1), derivative((1/(x - 1)), x, 0))^0 + x	error | OutsideDomain | -	-
+pole 15	w|simplify||x + 0/(y + 1)	subs	-	piecewise(defined(0*derivative(piecewise(y == 1, w, 1/(y - 2)), y, 1)), 3, 4)	binding=y = -1	piecewise(defined(0*substitute(derivative(piecewise(y_ == 1, (x + 0/(y + 1)), 1/(y_ - 2)), y_, 1), y_ = y)), 3, 4)	term | piecewise(defined(0*substitute(derivative(piecewise(y_ == 1, acos(exp(1))^(-1), (-2 + y_)^(-1)), y_, 1), y_ = -1)), 3, 4)	x = 1: 3
+pole 16	z|simplify||1/(x - 1)	ineq	x	0*derivative(z*x, x, 1) + x > 0	-	0*substitute(derivative((1/(x - 1))*x_, x_, 1), x_ = x) + x > 0	relation | completeness=unsolved; solutions=union(); domain=reals(); residual=x + 0*substitute(derivative(x_*(-1 + x)^(-1), x_, 1), x_ = x) > 0 | - | -	-
+pole 17	w|simplify||1/(v - 1)	approx	-	substitute(w^0, v = x)	binding=v = 1 ; binding=x = 2 ; precision=53 ; scope=-	substitute((1/(v - 1))^0, v_ = x)	state | Undecided	-
+pole 18	y|simplify||1/(x - 1)	ask	-	derivative(0*y, x, 1) - derivative(0*y, x, 1)	property=zero	derivative(0*(1/(x - 1)), x_, 1) - derivative(0*(1/(x - 1)), x_, 1)	query | true; evidence: proved | - | -	-
+pole 19	y|simplify||1/(x - 1)	approx	-	derivative((0*y + 1)*piecewise(x > 2, y, 1), v, 0)	precision=24 ; scope=- ; binding=x = 1	derivative((0*(1/(x - 1)) + 1)*piecewise(x > 2, (1/(x - 1)), 1), v, 0)	error | OutsideDomain | -	-
+pole 20	a|simplify||x + 0/(x + 2)	approx	-	derivative(piecewise(t > 0, 1/a, 3), v, 0) + 0/x	precision=24 ; scope=- ; binding=x = 0 ; binding=t = -1	derivative(piecewise(t > 0, 1/(x + 0/(x + 2)), 3), v, 0) + 0/x	error | OutsideDomain | -	-
+pole 21	b|simplify||0/(x - 2)	f-subs	-	piecewise(defined(piecewise(t > 0, b, derivative(b, v, 0))), 10, 20)	binding=x = 2 ; binding=t = 1	piecewise(defined(piecewise(t > 0, (0/(x - 2)), derivative((0/(x - 2)), v, 0))), 10, 20)	function-value | 20 | true | -	x = 2,t = 1: 20
+pole 22	d|simplify||derivative(1/x, x, 1) ; x|simplify||5	at	x	0*d + derivative(x, v, 0)	point=0	0*derivative(1/x, x, 1) + derivative(5, v, 0)	error | OutsideDomain | -	-
+pole 23	w|simplify||piecewise(x > 2, derivative(1/(x - 1), x, 1), 7) ; x|simplify||5 ; g|fexpr||w + derivative(x, v, 0)	approx	-	piecewise(defined(g), 1, 2)	precision=24 ; scope=- ; binding=x = 1	piecewise(defined((piecewise(x > 2, derivative(1/(x - 1), x, 1), 7) + 5)), 1, 2)	real-ball | [1, 1]; guarantee: certified; bits: 24; working_bits: 40; method: evaluation | - | -	: 1
+pole 24	a|simplify||substitute(1/(x - 1), x = t) ; b|simplify||substitute(1/(t - 1), t = 3)	simplify	-	0*a + derivative(b, v, 0)	-	0*(substitute(1/(x - 1), x = t)) + derivative((substitute(1/(t - 1), t = 3)), v, 0)	term | substitute((-1 + t)^(-1), t = 3) + 0*substitute((-1 + x)^(-1), x = t)	t = 1: none; t = 2: 1/2
+pole 25	b|simplify||1/(1/x)	approx	-	piecewise(defined(derivative(piecewise(t > 0, x, 0*b), x, 1)), 10, 20)	precision=24 ; scope=- ; binding=x = 0 ; binding=t = 1	piecewise(defined(substitute(derivative(piecewise(t > 0, x_, 0*(1/(1/x))), x_, 1), x_ = x)), 10, 20)	state | Undecided	-
+pole 26	y|simplify||1/(x - 1) ; w|simplify||derivative(0*y, x, 1)	approx	-	piecewise(defined(0*w), 10, 20) + y_	precision=24 ; scope=- ; binding=x = 1 ; binding=y_ = 5	piecewise(defined(0*(derivative(0/(x - 1), x_, 1))), 10, 20) + y_	real-ball | [25, 25]; guarantee: certified; bits: 24; working_bits: 40; method: evaluation | - | -	: 25
+pole 27	y|simplify||1/(x - 1) ; l|simplify||0*derivative(0*y, x, 1)	f-subs	-	l	binding=x = 1	(0*derivative(0/(x - 1), x_, 1))	error | OutsideDomain | -	-
+pole 28	k|simplify||2	approx	-	derivative(piecewise(defined(piecewise(1/(x - 1) != 0, 3, t)), 5, 6)*k, v, 0)	precision=24 ; scope=- ; binding=x = 1 ; binding=t = 5	derivative(piecewise(defined(piecewise(1/(x - 1) != 0, 3, t)), 5, 6)*2, v, 0)	real-ball | [12, 12]; guarantee: certified; bits: 24; working_bits: 40; method: evaluation | - | -	: 12
+branch 1	y|simplify||1/(x - 1)	approx	-	piecewise(x > 2, derivative(y, t, 0), 7)	binding=x = 1 ; precision=53 ; scope=-	piecewise(x > 2, derivative((1/(x - 1)), t, 0), 7)	real-ball | [7, 7]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 7
+branch 2	l|simplify||log(x)	approx	-	piecewise(x > 2, derivative(l, t, 0), 7)	binding=x = 0 ; precision=53 ; scope=-	piecewise(x > 2, derivative(log(x), t, 0), 7)	real-ball | [7, 7]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 7
+branch 3	g|fexpr||x + 0/(x - 1)	approx	-	piecewise(x > 2, derivative(g, t, 0), 7)	binding=x = 1 ; precision=53 ; scope=-	piecewise(x > 2, derivative((x + 0/(x - 1)), t, 0), 7)	real-ball | [7, 7]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 7
+branch 4	h|fexpr||x + 0/(x + 1)	approx	-	derivative(piecewise(x > 0, h, 1), y, 0)	binding=x = -1 ; binding=y = 1 ; precision=53 ; scope=-	derivative(piecewise(x > 0, (x + 0/(x + 1)), 1), y, 0)	real-ball | [1, 1]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 1
+branch 5	r|roots|x|x^2 - 2	simplify	-	derivative(piecewise(true, t, r), t, 0)	-	-	term | t	-
+branch 6	l|simplify||log(x)	approx	-	piecewise(defined(derivative(piecewise(x > 0, l, 1), v, 0)), derivative(piecewise(x > 0, l, 1), v, 0), 0)	precision=24 ; scope=- ; binding=x = 0	piecewise(defined(derivative(piecewise(x > 0, log(x), 1), v, 0)), derivative(piecewise(x > 0, log(x), 1), v, 0), 0)	real-ball | [1, 1]; guarantee: certified; bits: 24; working_bits: 40; method: evaluation | - | -	: 1
+branch 7	r|roots|x|x^2 - 2	simplify	-	derivative(piecewise(true, 1, r), v, 0)	-	-	term | 1	: 1
+condition 1	t|apart|x|1/((x - 2)*(x - 3)) ; c|fexpr||t + 1	approx	-	piecewise(defined(c), 10, 20)	binding=x = 2 ; precision=53 ; scope=-	piecewise(defined((1/((x - 2)*(x - 3)) + 1)), 10, 20)	real-ball | [20, 20]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 20
+condition 2	t|apart|x|1/((x - 2)*(x - 3)) ; c|fexpr||t + 1	approx	-	piecewise(defined(derivative(c, v, 0)), 10, 20)	binding=x = 2 ; precision=53 ; scope=-	piecewise(defined(derivative((1/((x - 2)*(x - 3)) + 1), v, 0)), 10, 20)	real-ball | [20, 20]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 20
+condition 3	k|simplify||2 ; g|fexpr||x + 0/(x - 1)	fexpr	-	derivative(k, t, 0) + 0*g	-	derivative(2, t, 0) + 0*(x + 0/(x - 1))	function-value | 2 | -1 + x != 0 | -	x = 3: 2; x = 1: none
+condition 4	p|fexpr||v*(1/(x - 1))	approx	-	piecewise(defined(derivative(piecewise(not(or(defined(3), p > 1)), 3, 1), t, 0)), 10, 20)	binding=x = 1 ; binding=v = 5 ; precision=53 ; scope=-	piecewise(defined(derivative(piecewise(not(or(defined(3), (v*(1/(x - 1))) > 1)), 3, 1), t, 0)), 10, 20)	real-ball | [10, 10]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 10
+condition 5	n|fexpr||5 + 0/(x - 1)	fexpr	-	piecewise(defined(derivative(asin(n), t, 0)), 3, 4)	-	piecewise(defined(derivative(asin(5) + 0/(x - 1), t, 0)), 3, 4)	error | OutsideDomain | -	-
+condition 6	k|fexpr||0*log(x)	approx	-	piecewise(defined(derivative(k, t, 0)), 3, 4)	binding=x = 0 ; precision=53 ; scope=-	piecewise(defined(derivative((0/x), t, 0)), 3, 4)	real-ball | [4, 4]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 4
+condition 7	k|fexpr||x + 0/(x + 1)	approx	-	derivative(piecewise(defined(k), 1, 2), y, 0)	precision=24 ; scope=- ; binding=x = -1	derivative(piecewise(defined((x + 0/(x + 1))), 1, 2), y, 0)	real-ball | [2, 2]; guarantee: certified; bits: 24; working_bits: 40; method: evaluation | - | -	: 2
+condition 8	p|fexpr||v/(x - 1)	approx	-	piecewise(defined(derivative(piecewise(not(or(defined(3), p > 1)), 3, 1), q, 0)), 10, 20)	precision=24 ; scope=- ; binding=x = 1 ; binding=v = 5	piecewise(defined(derivative(piecewise(not(or(defined(3), (v/(x - 1)) > 1)), 3, 1), q, 0)), 10, 20)	real-ball | [10, 10]; guarantee: certified; bits: 24; working_bits: 40; method: evaluation | - | -	: 10
+condition 9	g|fexpr||log(x) ; k|simplify||2	fexpr	-	derivative(k, t, 0) + 0*g	-	derivative(2, t, 0) + 0*log(x)	function-value | 2 | x != 0 | -	x = 0: none; x = 2: 2
+condition 10	l|fexpr||log(x)	f-subs	-	substitute(piecewise(defined(0*l), 3, 4)*t, t = 2)	binding=x = 0	substitute(piecewise(defined(0*(log(x) + 0/x)), 3, 4)*t, t = 2)	function-value | substitute(4*t, t = 2) | defined(substitute(4*t, t = 2)) | -	: 8
+condition 11	l|fexpr||log(x)	approx	-	piecewise(defined(derivative(0*l, t, 0)), 3, 4)	precision=53 ; scope=- ; binding=x = 0	piecewise(defined(derivative(0*(log(x) + 0/x), t, 0)), 3, 4)	real-ball | [4, 4]; guarantee: certified; bits: 53; working_bits: 69; method: evaluation | - | -	: 4
+condition 12	n|fexpr||0*piecewise(x > 0, 1/(x - 1), 7)	fexpr	-	derivative(n + t, t, 1)	-	derivative(0/piecewise(or(x > 0, not(x > 0)), 1, 0) + 0/piecewise(or(not(x > 0), and(x - 1 != 0, x > 0)), 1, 0) + t, t, 1)	function-value | derivative(t + 0*piecewise(or(x > 0, not(x > 0)), 1, 0)^(-1)*piecewise(or(not(x > 0), and(-1 + x != 0, x > 0)), 1, 0)^(-1), t, 1) | defined(derivative(t + 0*piecewise(or(x > 0, not(x > 0)), 1, 0)^(-1)*piecewise(or(not(x > 0), and(-1 + x != 0, x > 0)), 1, 0)^(-1), t, 1)) | -	x = 3,t = 2: 1; x = -1,t = 2: 1; x = 1,t = 2: none
+condition 13	n|fexpr||0*piecewise(x > 0, 1/(x - 1), 7)	f-subs	-	derivative(n + t, t, 1)	binding=x = 1	derivative(0*piecewise(x > 0, 1/(x - 1), 7) + t, t, 1)	error | OutsideDomain | -	-
+condition 14	n|fexpr||0*piecewise(x > 0, 1/(x - 1), 7)	f-subs	-	derivative(n + t, t, 1)	binding=x = 3	derivative(0*piecewise(x > 0, 1/(x - 1), 7) + t, t, 1)	function-value | derivative(t, t, 1) | defined(derivative(t, t, 1)) | -	t = 2: 1
+condition 15	n|fexpr||0*piecewise(x > 0, 1/(x - 1), 7)	f-subs	-	derivative(n + t, t, 1)	binding=x = -1	derivative(0*piecewise(x > 0, 1/(x - 1), 7) + t, t, 1)	function-value | derivative(t, t, 1) | defined(derivative(t, t, 1)) | -	t = 2: 1
+condition 16	w|simplify||1/(y - 1)/(x - y) - 1/(y - 1)/(x - y)	approx	-	piecewise(defined(0*piecewise(1/y*(0/(y - 1)) != 1, derivative(w, y, 1)*piecewise(y <= 1, 1/x, y - 1), 1/x) + y), 3, 4)	binding=x = 0 ; binding=y = i ; precision=53 ; scope=-	-	error | ResourceLimit | -	-
+condition 17	f|fexpr||log(u) + 0*log(v) + log(w)	fexpr	-	derivative(f*t, t, 1)	-	derivative((log(u) + 0/v + log(w))*t, t, 1)	function-value | derivative(t*(log(u) + log(w) + 0*v^(-1)), t, 1) | defined(derivative(t*(log(u) + log(w) + 0*v^(-1)), t, 1)) | -	u = 1,v = 1,w = 1,t = 2: 0; u = 1,v = 0,w = 1,t = 2: none

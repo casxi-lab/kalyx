@@ -2038,19 +2038,25 @@ fn entry_sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The files of `sources` other than `command/operands.rs` that read a text
-/// by the grammar.
+/// The files that read operands: the module and the part of it that writes an
+/// operand again and builds an order of it, which reads by what the module gives it.
+const OPERANDS: [&str; 2] = ["command/operands.rs", "command/operands/places.rs"];
+
+/// The files of `sources` other than those of [`OPERANDS`] that read a text by
+/// the grammar.
 fn other_readers(sources: &[(String, String)]) -> Vec<&str> {
     sources
         .iter()
-        .filter(|(file, source)| file != "command/operands.rs" && !grammar_uses(source).is_empty())
+        .filter(|(file, source)| {
+            !OPERANDS.contains(&file.as_str()) && !grammar_uses(source).is_empty()
+        })
         .map(|(file, _)| file.as_str())
         .collect()
 }
 
 // Every operand is read in `src/command/operands.rs`, which gives the names
 // that a session binds their values, so no operation can read an operand past
-// them.
+// them. Its module `places` has the types of a syntax tree and names no reader.
 #[test]
 fn operands_are_read_in_one_place() {
     let sources = entry_sources();
@@ -2078,6 +2084,13 @@ fn operands_are_read_in_one_place() {
         );
         assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
     }
+    let (_, places) = sources
+        .iter()
+        .find(|(file, _)| file == "command/operands/places.rs")
+        .unwrap();
+    let mut readers = grammar_uses(places);
+    readers.retain(|word| word != "syntax");
+    assert_eq!(readers, Vec::<String>::new());
 }
 
 // The check finds a second place, however it names the reader.

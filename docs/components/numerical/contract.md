@@ -574,10 +574,10 @@ the start of that operand.
   - An error of the parser, such as `FaultKind::Syntax` or
     `FaultKind::DivisionByZero`, keeps its kind and its span. An empty text
     fails with `FaultKind::Syntax` and the empty span at its end.
-  - An error of building the term at a part of the text that holds a name with a
-    stored value has no span, with the
-    [exception](../session/contract.md#bound-names-in-operands) of the session
-    contract. A name bound to a value that no expression takes fails with
+  - An error of building the term has no span at a part of the text that holds a
+    name with a stored value, nor anywhere in a text that is read a second time,
+    as the [session contract](../session/contract.md#bound-names-in-operands)
+    states. A name bound to a value that no expression takes fails with
     `FaultKind::Unsupported`.
   - A term that is not a number fails with `FaultKind::UnknownSymbol`, without
     a span: one that holds a symbol, and also a closed one that does not reduce

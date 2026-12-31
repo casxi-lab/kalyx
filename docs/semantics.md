@@ -1149,11 +1149,11 @@ and in fields 5 to 11 of an `error-at` line:
   `fexpr`, `f-refine`, `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx` do,
   have [spans](components/functions/contract.md#fex-r08) as well. In a session
   an error of building an operand, once its text is read, has none at a part of
-  the text that holds a name with a stored value, as
+  the text that holds a name with a stored value, nor anywhere in an operand that
+  is read a second time, as
   [the session contract](components/session/contract.md#bound-names-in-operands)
-  states, with an exception for names in a `derivative` or a `substitute`. An
-  error that has no single range of an operand has the span `-`. The table groups
-  these errors by the part of the request; the
+  states. An error that has no single range of an operand has the span `-`. The
+  table groups these errors by the part of the request; the
   [order of a request](components/command/contract.md#the-request-and-its-order)
   decides which of several is reported:
 
@@ -1164,7 +1164,7 @@ and in fields 5 to 11 of an `error-at` line:
   | Operand table | an entry with an unknown role; a second entry of a role that is not repeatable; an operation that `session-set` does not run; a missing required role |
   | Variable | a variable that is not a symbol name or is reserved |
   | Byte sum | with a nonempty operand table, a sum over `max_input_bytes` |
-  | Operands | a name that a session cannot bind; an operand that is read with `literal_input` and whose whole text is one symbol without a binding, also outside a session, unless the operand takes every value; for `session-get`, and for an operand that takes a stored value and no expression, such as a scope, a set or a series, a name that the session does not bind, and for the latter and for an element of a number field also a name bound to a value of another kind; a stored value in another variable, monomial order or number field than the operand must have; a stored relation that is not solved completely, where a set is read; a scope that contradicts the assumptions of the session or, in `assumptions`, a scope before it; a stored function value whose assumptions contradict these or those of another one; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; in an expression, a name bound to a value that cannot stand there, and every other error of building the operand at a part of the text that holds a name with a stored value |
+  | Operands | a name that a session cannot bind; an operand that is read with `literal_input` and whose whole text is one symbol without a binding, also outside a session, unless the operand takes every value; for `session-get`, and for an operand that takes a stored value and no expression, such as a scope, a set or a series, a name that the session does not bind, and for the latter and for an element of a number field also a name bound to a value of another kind; a stored value in another variable, monomial order or number field than the operand must have; a stored relation that is not solved completely, where a set is read; a scope that contradicts the assumptions of the session or, in `assumptions`, a scope before it; a stored function value whose assumptions contradict these or those of another one; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; in an expression, a name bound to a value that cannot stand there, and every other error of building the operand at a part of the text that holds a name with a stored value, or of building one that is read a second time |
   | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value, or the answer of `session-vars`, `session-clear`, `assume` or `assumptions`, exceeds |
   | Commit, in a session | a version that cannot advance; bindings and session-scoped assumptions that exceed `max_nodes` or `max_storage_bytes` |
 

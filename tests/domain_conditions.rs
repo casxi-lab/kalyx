@@ -120,7 +120,7 @@ fn answer_of(row: &Row) -> String {
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
     let rows = rows();
-    assert_eq!(rows.len(), 267);
+    assert_eq!(rows.len(), 281);
     for row in rows {
         assert_eq!(answer_of(&row), row.answer, "{}", row.case);
     }
@@ -186,7 +186,7 @@ fn the_answers_of_the_fixture_have_the_derived_values() {
             }
         }
     }
-    assert_eq!((checked, undecided), (127, 117));
+    assert_eq!((checked, undecided), (127, 111));
 }
 
 // The condition that a caller gives need not say where the term has a value. A
