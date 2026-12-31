@@ -673,9 +673,10 @@ each in a copy of its file, the answer of a library observation, the kind of a
 command-line case and the outcome of a cancelled request, and shows that each
 gives exactly one difference, at its row; another checks the requests that a
 scope, a property and an order give, and the difference of each while its
-command is pending; and another checks the requests of a ring and of a scope
+command is pending; another checks the requests of a ring and of a scope
 argument, a case that stays a difference, and the split of a condition and of
-a scope.
+a scope; and another corrupts the answer of a string, a truth value and a list
+of the slice `collections`.
 
 #### Rows that run through the program
 

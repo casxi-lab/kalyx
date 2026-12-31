@@ -1179,6 +1179,7 @@ fn bound_names_are_copied_whole_with_their_types() {
         exec_shown(&mut session, col_equal("list(k)", "list(2)")),
         "true"
     );
+    assert_eq!(exec_shown(&mut session, col_equal("k", "2")), "true");
     assert_eq!(
         exec_shown(&mut session, col_equal("list(j)", "list(2)")),
         "true"
@@ -1230,10 +1231,9 @@ fn positions_are_evaluated_as_closed_scalar_expressions() {
         exec_fail(&mut session, col_elem("L", "missing")).kind(),
         ErrorKind::Fault(FaultKind::UnknownSymbol)
     );
-    assert_eq!(
-        exec_fail(&mut session, col_slice("L", "0", "L")).kind(),
-        ErrorKind::Fault(FaultKind::Unsupported)
-    );
+    let err = exec_fail(&mut session, col_slice("L", "0", "L"));
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    assert_eq!(err.frames()[0].operand_index(), 2);
     assert_eq!(
         exec_fail(&mut session, col_elem("L", "1+")).kind(),
         ErrorKind::Fault(FaultKind::Syntax)
@@ -1244,10 +1244,10 @@ fn positions_are_evaluated_as_closed_scalar_expressions() {
 fn errors_follow_their_priorities() {
     let mut session = Session::new();
     define_ok(&mut session, "L", literal_req(WITNESS));
-    assert_eq!(
-        exec_fail(&mut session, col_elem("1", "99")).kind(),
-        ErrorKind::Fault(FaultKind::Unsupported)
-    );
+    // The kind of the input is judged before the position.
+    let err = exec_fail(&mut session, col_elem("1", "99"));
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    assert_eq!(err.frames()[0].operand_index(), 0);
     assert_eq!(
         exec_fail(&mut session, col_slice("L", "5", "4")).kind(),
         ErrorKind::Fault(FaultKind::Unsupported)
@@ -1337,6 +1337,7 @@ fn displays_determine_the_kind() {
     // Bracket syntax parses as nested lists.
     let nested_list = exec_val(&mut session, literal_req("list(list(1, 2), list(3, 4))"));
     let bracket_list = exec_val(&mut session, literal_req("[[1, 2], [3, 4]]"));
+    assert_eq!(value_display(&nested_list), "list(list(1, 2), list(3, 4))");
     assert_eq!(value_display(&nested_list), value_display(&bracket_list));
     assert!(same_value(&nested_list, &bracket_list));
     assert_eq!(
@@ -1350,12 +1351,14 @@ fn displays_determine_the_kind() {
     // Distinct value kinds have distinct displays and compare false.
     let l = define_ok(&mut session, "L", literal_req("list(1, 2)"));
     let s = define_ok(&mut session, "S", Request::new("set", "", "Icc(1, 2)"));
+    assert_eq!(value_display(&l), "list(1, 2)");
     assert_ne!(value_display(&l), value_display(&s));
     assert!(!same_value(&l, &s));
     assert_eq!(exec_shown(&mut session, col_equal("L", "S")), "false");
 
     let t = define_ok(&mut session, "T", literal_req("tuple(5)"));
     let n = define_ok(&mut session, "N", Request::new("eval", "", "(5)"));
+    assert_eq!(value_display(&t), "tuple(5)");
     assert_ne!(value_display(&t), value_display(&n));
     assert!(!same_value(&t, &n));
     assert_eq!(exec_shown(&mut session, col_equal("T", "N")), "false");
@@ -1564,19 +1567,40 @@ fn session_rules_apply_to_collection_values() {
     let err = define_fail(&mut session, &long_name, literal_req(WITNESS));
     assert_limit(&err, LimitField::InputBytes);
 
-    // Capacity and replacement bounded by `max_nodes`: `WITNESS` costs 4 nodes,
-    // so under `max_nodes = 11`, two bindings (8 nodes) fit, a third (12) fails,
-    // and replacing `a` with `list()` (1 node; 8 + 1 = 9) succeeds.
-    let eleven = generous().with_max_nodes(11);
+    // `a` and `b` hold 64 bytes; `WITNESS` needs 31 more while it is computed.
+    // A new name adds one byte at commit, while replacement releases the old value:
+    // 94 rejects both `c` and replacing `a`; 95 rejects `c` (`Required(96)`) while
+    // admitting replacement of `a`; 96 admits `c`.
+    let room_tight = generous().with_max_storage_bytes(94);
+    let room = generous().with_max_storage_bytes(95);
+    let room_wide = generous().with_max_storage_bytes(96);
     for name in ["a", "b"] {
-        let (out, _) = define_with(&mut session, name, literal_req(WITNESS), eleven);
+        let (out, _) = define_with(&mut session, name, literal_req(WITNESS), room);
         assert!(out.result().is_ok());
     }
-    let (out, _) = define_with(&mut session, "c", literal_req(WITNESS), eleven);
-    assert_limit(out.result().as_ref().unwrap_err(), LimitField::Nodes);
-    let (out, _) = define_with(&mut session, "a", literal_req("list()"), eleven);
+    let before_c = snapshot(&session);
+    for name in ["c", "a"] {
+        let (out, _) = define_with(&mut session, name, literal_req(WITNESS), room_tight);
+        assert_limit(out.result().as_ref().unwrap_err(), LimitField::StorageBytes);
+        assert_eq!(session.version(), 2);
+        assert!(same_snapshot(&before_c, &snapshot(&session)));
+    }
+    let (out, _) = define_with(&mut session, "c", literal_req(WITNESS), room);
+    let err = out.result().as_ref().unwrap_err();
+    assert_limit(err, LimitField::StorageBytes);
+    assert_eq!(
+        err.exceeded().unwrap().amount(),
+        LimitAmount::Required(96),
+        "{err:?}"
+    );
+    assert_eq!(session.version(), 2);
+    assert!(same_snapshot(&before_c, &snapshot(&session)));
+    let (out, _) = define_with(&mut session, "a", literal_req(WITNESS), room);
     assert!(out.result().is_ok());
     assert_eq!((session.len(), session.version()), (2, 3));
+    let (out, _) = define_with(&mut session, "c", literal_req(WITNESS), room_wide);
+    assert!(out.result().is_ok());
+    assert_eq!((session.len(), session.version()), (3, 4));
 }
 
 // ---------------------------------------------------------------------------
@@ -2182,6 +2206,7 @@ fn repeated_definitions_nest_lists_to_the_default_node_budget() {
             assert!(out.result().is_ok(), "unexpected failure at level {level}");
         }
         assert_eq!(session.version(), 4_096);
+        let before_overflow = snapshot(&session);
         let (overflow_out, _) =
             define_with(&mut session, "a", literal_req("list(a)"), default_limits);
         assert_limit(
@@ -2189,6 +2214,7 @@ fn repeated_definitions_nest_lists_to_the_default_node_budget() {
             LimitField::Nodes,
         );
         assert_eq!(session.version(), 4_096);
+        assert!(same_snapshot(&before_overflow, &snapshot(&session)));
         drop(session);
 
         // With raised limits, repeated definitions reach 8,191 levels on the
@@ -3304,8 +3330,8 @@ fn single_command_dispatch_uses_one_operand_per_argument_and_work_options() {
     }
 
     // Options precede the operation; `--work 0` fails the request (exit 1),
-    // invalid `--work` or trailing options or missing required operands are
-    // usage errors (exit 2).
+    // invalid `--work`, trailing options, unroled operands, or missing
+    // required operands are usage errors (exit 2).
     assert_eq!(
         run_cli(&["--work", "0", "--operand", "end=3", "iter-range", "0"])
             .status
@@ -3318,12 +3344,15 @@ fn single_command_dispatch_uses_one_operand_per_argument_and_work_options() {
             .code(),
         Some(2)
     );
+    // A trailing option is not read as an option.
     assert_eq!(
-        run_cli(&["iter-range", "0", "3", "--work", "0"])
+        run_cli(&["--operand", "end=3", "iter-range", "0", "--work", "0"])
             .status
             .code(),
         Some(2)
     );
+    // The second operand requires its `--operand` role.
+    assert_eq!(run_cli(&["iter-range", "0", "3"]).status.code(), Some(2));
     assert_eq!(run_cli(&["iter-range"]).status.code(), Some(2));
 }
 
@@ -3346,6 +3375,7 @@ const NEED_USER_FUNCTIONS: [&str; 7] = [
 fn every_inventory_row_of_the_collections_slice_has_its_disposition() {
     let source = include_str!("collections_slice.rs");
     assert!(!source.contains(concat!("#[", "ignore")));
+    assert!(!source.contains(concat!("#[", "cfg")));
 
     let rows: Vec<&str> = include_str!("../vectors/integration_tests.tsv")
         .lines()
