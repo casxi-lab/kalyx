@@ -868,8 +868,11 @@ the line is charged and when it is written; this section states its bytes.
 
 **Lines and fields.** A line is UTF-8 text: fields separated by one tab, the
 byte `0x09`, and ended by one line feed, the byte `0x0A`. A line holds no
-other tab, line feed or control character, since the text of a field that
-could hold one is escaped. The first field names the kind of the line, and
+other tab, line feed or control character: the line escapes a message and the
+name of a parameter (**Escaping** below), and the display of a value writes a
+string as a
+[string literal](#extended-scope-masks-literals-strings-and-programs), with
+escapes of its own. The first field names the kind of the line, and
 the kind fixes the number of fields, except that an `answer` line's number
 of fields is fixed jointly by the line kind and field 5 (the kind of the
 value), and a `committed` line's number of fields is fixed jointly by the
@@ -943,7 +946,7 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 | Field | Bytes |
 | --- | --- |
 | Kind | the name of the kind of the value in the [table of value kinds](#value-kinds): lowercase ASCII letters and `-`, never renamed and never reused |
-| Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads; for `real-ball` and `complex-ball`, the rational-endpoint enclosure followed by `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (where `guarantee_keyword` is `exact`, `certified`, `estimated` or `heuristic`, and `ball` results use `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`) |
+| Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads, with the exceptions that the section [value kinds](#value-kinds) states; for `real-ball` and `complex-ball`, the rational-endpoint enclosure followed by `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (where `guarantee_keyword` is `exact`, `certified`, `estimated` or `heuristic`, and `ball` results use `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`) |
 | Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`, and `real-ball` and `complex-ball`); what it says is stated below |
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
 | Decimal approximation (field 9 of `answer`, field 10 of `committed`) | present unconditionally on `real-ball` and `complex-ball` `answer` lines (field 9) and `committed` lines (field 10), for both `ball` and `approx`, and absent on every other kind; display-only and exempt from the read-back rule, specified below |
@@ -977,6 +980,11 @@ condition gets longer with each layer of a nested value, and by a factor with
 each layer for the nests that
 [FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
 `and` or an `or`.
+
+For a `list`, a `tuple`, a `record`, a `map` and an `iterator` the condition
+and the assumptions are `-`, whatever values they hold: the line shows neither
+the conditions nor the assumptions of these values. To see those of a value in
+a collection, take it out with `col-elem`, `col-field` or `col-lookup`.
 
 **Committed lines.** The line of an outcome is a `committed` line if and
 only if `outcome.committed_context_version()` is `Some(new_version)` (a
@@ -1274,7 +1282,11 @@ its parse test; field 9 of `real-ball` and `complex-ball` `answer` lines
 and field 10 of `real-ball` and `complex-ball` `committed` lines are
 display-only and exempt from this read-back rule. The text `-` of an
 `assumption-scope` without facts is no text of the grammar: the input of
-`assume` and the role `scope` of `assumptions` and `approx` read it back.
+`assume` and the role `scope` of `assumptions` and `approx` read it back. The
+text of a `list`, a `tuple`, a `record` or a `map` is read back as the same
+value only when a literal without the name of a binding can have every value
+in it. The text of an `iterator` can leave out the values that it holds, so
+different iterators can have the same text.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the

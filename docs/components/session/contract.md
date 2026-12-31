@@ -208,8 +208,8 @@ and stops at the first failure:
    1. **Version overflow.** If `session.version() == u64::MAX`, fail with
       `FaultKind::Internal`, without a span and without a cause frame.
    2. **Session storage pool.** Check the post-commit retained `(nodes, bytes)`
-      of all session bindings and session-scoped assumptions (crediting the
-      replaced storage when overwriting an existing binding) against `max_nodes`
+      of all session bindings and session-scoped assumptions (crediting a
+      replaced or removed binding and replaced assumptions) against `max_nodes`
       and `max_storage_bytes` via `Context::check_storage` at
       `LimitScope::Value`. On excess, fail with `ErrorKind::ResourceLimit`
       naming `Field(max_nodes)` or `Field(max_storage_bytes)` at scope `Value`,
