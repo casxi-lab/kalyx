@@ -99,8 +99,9 @@ tar = { version = "=0.4.46", default-features = false }
 # the core are used, so the standard-library support of the default feature
 # is left out.
 time = { version = "=0.3.55", default-features = false }
-# The manifests and the lock file that `cargo xtask formal run` reads are
-# parsed into tables, which `serde` defines, and the extraction
+# The manifests and the lock file that `cargo xtask formal run` reads, and the
+# manifests that the guard step reads for the rules of `repl/`, are parsed
+# into tables, which `serde` defines, and the extraction
 # configuration of `cargo xtask formal run`, the compile-fail cases of the
 # `subset` step of `cargo xtask check` and the `vectors` blocks of the
 # contracts that `cargo xtask formal vectors` reads into types that derive

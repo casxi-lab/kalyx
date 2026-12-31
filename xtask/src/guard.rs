@@ -15,7 +15,9 @@
 //!   from the frozen 0.1-0.2 exact-path modules, calling `mul_add` or
 //!   suppressing `clippy::disallowed_methods` outside top-level `fn fma` of
 //!   `src/binary64/primitive.rs`, referencing `sha2` outside `src/digest.rs`,
-//!   and `std` or `f64` primitive paths that [`STD_PATHS`] does not permit.
+//!   declaring a module with `#[path]` or as `main`, `include!`, and `std` or
+//!   `f64` primitive paths that [`STD_PATHS`] does not permit. The program,
+//!   `src/main.rs`, may also use the paths of [`BIN_STD_PATHS`].
 //!   The file of a module that only test code declares, as
 //!   `#[cfg(test)] mod name;`, and the files of its submodules are skipped;
 //!   a file that a scanned file declares as non-test code is scanned. Such a
@@ -29,7 +31,10 @@
 //!   those crates is a finding;
 //! - the `license` field of the package in `Cargo.toml` is exactly
 //!   [`LICENSE`], and its `[profile.release]` table sets
-//!   `overflow-checks = true`.
+//!   `overflow-checks = true`;
+//! - the crate of the interactive session, in `repl/`, keeps to the rules of
+//!   [`repl`], and none of the packages that only it may use is in the
+//!   library.
 //!
 //! # Allow lists
 //!
@@ -40,8 +45,9 @@
 //! `std::fmt` permits `std::fmt::Display`, and `std::io::Write` permits
 //! `std::io::Write::flush` but not `std::io::WriteFmt`. An entry may not name,
 //! contain or lie below a path of [`DENIED_STD`], and an `f64::` entry may not
-//! name a transcendental function of [`scan::LIBM`]. An entry of [`CRATES`] is
-//! a package name.
+//! name a transcendental function of [`scan::LIBM`]. [`BIN_STD_PATHS`] holds
+//! only `std::` entries, and none that [`STD_PATHS`] permits in part or whole.
+//! An entry of [`CRATES`] and of [`REPL_CRATES`] is a package name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -50,21 +56,35 @@ use crate::check::Facts;
 use crate::repo::{Entry, Tree};
 use crate::scan;
 
+mod repl;
+
 /// The allow list of `std` paths, relative to the repository root.
 pub const STD_PATHS: &str = "guard/std-paths.txt";
 
+/// The allow list of the `std` paths that only [`PROGRAM`] may use besides
+/// those of [`STD_PATHS`].
+pub const BIN_STD_PATHS: &str = "guard/bin-std-paths.txt";
+
+/// The source file of the command-line program.
+pub const PROGRAM: &str = "src/main.rs";
+
 /// The allow list of packages in `Cargo.lock`.
 pub const CRATES: &str = "guard/crates.txt";
+
+/// The list of the packages in the lock file of the interactive session.
+pub const REPL_CRATES: &str = "guard/repl-crates.txt";
 
 /// The license that the package must state.
 pub const LICENSE: &str = "MIT";
 
 /// The directories whose Rust files are not code of the package and are not
-/// read: the repository checks, in `xtask/` and the check crate of
+/// read: the interactive session in `repl/`, which has rules of its own
+/// ([`repl`]), the repository checks, in `xtask/` and the check crate of
 /// [`CHECK_CRATES`], the proof tooling in `verification/`, and the
 /// integration tests, benchmarks and examples, which are test code. Any
 /// other file under `checks/` is read.
-pub const NOT_PACKAGE: [&str; 6] = [
+pub const NOT_PACKAGE: [&str; 7] = [
+    "repl/",
     "xtask/",
     "checks/allocation/",
     "verification/",
@@ -136,21 +156,16 @@ pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
 /// Every guard problem in `tree`.
 pub fn check(tree: &Tree) -> Report {
     let mut report = Report::default();
-    let std_paths = match tree.text(STD_PATHS) {
-        Some(text) => std_entries(text, &mut report.problems),
-        None => {
-            report.problems.push(format!("{STD_PATHS} is missing"));
-            Vec::new()
-        }
-    };
+    let std_paths = read_list(tree, STD_PATHS, std_entries, &mut report.problems);
     report.std_paths = std_paths.len();
-    let crates = match tree.text(CRATES) {
-        Some(text) => crate_entries(text, &mut report.problems),
-        None => {
-            report.problems.push(format!("{CRATES} is missing"));
-            Vec::new()
-        }
-    };
+    let bin_std_paths = read_list(tree, BIN_STD_PATHS, bin_std_entries, &mut report.problems);
+    check_std_lists(
+        tree.text(STD_PATHS).unwrap_or_default(),
+        &std_paths,
+        &bin_std_paths,
+        &mut report.problems,
+    );
+    let crates = read_list(tree, CRATES, crate_entries, &mut report.problems);
     report.crates = crates.len();
     let manifest = tree.text("Cargo.toml").unwrap_or_default();
     check_license(manifest, &mut report.problems);
@@ -163,7 +178,7 @@ pub fn check(tree: &Tree) -> Report {
                 "Cargo.lock",
                 lock,
                 &own,
-                &crates,
+                (CRATES, &crates),
                 true,
                 &mut report.problems,
             );
@@ -174,8 +189,26 @@ pub fn check(tree: &Tree) -> Report {
         check_crate_lock(tree, dir, package.as_deref(), &crates, &mut report.problems);
     }
     check_unlisted_crates(tree, &mut report.problems);
-    check_sources(tree, &std_paths, &mut report);
+    repl::check_repl_crate(tree, &mut report.problems);
+    check_sources(tree, &std_paths, &bin_std_paths, &mut report);
     report
+}
+
+/// The valid entries of the list at `path`, read by `entries`, which adds
+/// the problems of the others. A missing list is a problem.
+fn read_list(
+    tree: &Tree,
+    path: &str,
+    entries: fn(&str, &str, &mut Vec<String>) -> Vec<String>,
+    problems: &mut Vec<String>,
+) -> Vec<String> {
+    match tree.text(path) {
+        Some(text) => entries(path, text, problems),
+        None => {
+            problems.push(format!("{path} is missing"));
+            Vec::new()
+        }
+    }
 }
 
 /// Reports a manifest or a lock file under `checks/` that is not one of a
@@ -215,7 +248,7 @@ fn check_crate_lock(
     let manifest = tree.text(&format!("{dir}/Cargo.toml")).unwrap_or_default();
     let name = package_field(manifest, "name");
     let own: Vec<&str> = name.as_deref().into_iter().chain(package).collect();
-    check_lock(&path, lock, &own, crates, false, problems);
+    check_lock(&path, lock, &own, (CRATES, crates), false, problems);
 }
 
 /// Whether the allow list `entries` permits the `std` path `path`.
@@ -243,8 +276,9 @@ fn is_identifier(text: &str) -> bool {
         && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
-/// The valid entries of the std allow list; the others become problems.
-fn std_entries(text: &str, problems: &mut Vec<String>) -> Vec<String> {
+/// The valid entries of the std allow list at `list`; the others become
+/// problems.
+fn std_entries(list: &str, text: &str, problems: &mut Vec<String>) -> Vec<String> {
     let mut valid: Vec<String> = Vec::new();
     for (line, entry) in entries(text) {
         let segments: Vec<&str> = entry.split("::").collect();
@@ -283,25 +317,60 @@ fn std_entries(text: &str, problems: &mut Vec<String>) -> Vec<String> {
                 .map(|denied| format!("would permit `{denied}`, which is never allowed"))
         };
         match problem {
-            Some(problem) => problems.push(format!("{STD_PATHS}:{line}: `{entry}` {problem}")),
+            Some(problem) => problems.push(format!("{list}:{line}: `{entry}` {problem}")),
             None => valid.push(entry.to_string()),
         }
     }
     valid
 }
 
-/// The valid entries of the package allow list; the others become
+/// The valid entries of the allow list of the program at `list`: those of a
+/// std allow list that start with `std::`.
+fn bin_std_entries(list: &str, text: &str, problems: &mut Vec<String>) -> Vec<String> {
+    for (line, entry) in entries(text) {
+        if entry.starts_with("f64::") {
+            problems.push(format!(
+                "{list}:{line}: `{entry}` is not a path `std::...`, the only kind of this list"
+            ));
+        }
+    }
+    let mut valid = std_entries(list, text, problems);
+    valid.retain(|entry| !entry.starts_with("f64::"));
+    valid
+}
+
+/// Reports every entry of the std allow list `text`, of those that are
+/// `valid`, that permits a path of the program, one of `program`, to the
+/// library, or lies below one.
+fn check_std_lists(text: &str, valid: &[String], program: &[String], problems: &mut Vec<String>) {
+    for (line, entry) in entries(text) {
+        if !valid.iter().any(|path| path == entry) {
+            continue;
+        }
+        for path in program {
+            if std_allows(&[entry.to_string()], path)
+                || std_allows(std::slice::from_ref(path), entry)
+            {
+                problems.push(format!(
+                    "{STD_PATHS}:{line}: `{entry}` permits a part of `{path}`, which {BIN_STD_PATHS} gives to {PROGRAM} alone"
+                ));
+            }
+        }
+    }
+}
+
+/// The valid entries of the package list at `list`; the others become
 /// problems.
-fn crate_entries(text: &str, problems: &mut Vec<String>) -> Vec<String> {
+fn crate_entries(list: &str, text: &str, problems: &mut Vec<String>) -> Vec<String> {
     let mut valid: Vec<String> = Vec::new();
     for (line, entry) in entries(text) {
         if !entry
             .chars()
             .all(|c| c == '-' || c == '_' || c.is_ascii_alphanumeric())
         {
-            problems.push(format!("{CRATES}:{line}: `{entry}` is not a package name"));
+            problems.push(format!("{list}:{line}: `{entry}` is not a package name"));
         } else if valid.iter().any(|seen| seen == entry) {
-            problems.push(format!("{CRATES}:{line}: `{entry}` is listed twice"));
+            problems.push(format!("{list}:{line}: `{entry}` is listed twice"));
         } else {
             valid.push(entry.to_string());
         }
@@ -384,12 +453,12 @@ fn check_license(manifest: &str, problems: &mut Vec<String>) {
     }
 }
 
-/// A package of `Cargo.lock`: its name, whether it has a `source` (a
-/// registry or Git package) and the line of its `[[package]]` header.
+/// A package of a lock file: its name, its `source` (of a registry or Git
+/// package) and the line of its `[[package]]` header.
 #[derive(Debug)]
 struct Locked {
     name: Option<String>,
-    source: bool,
+    source: Option<String>,
     line: usize,
 }
 
@@ -403,7 +472,7 @@ fn locked_packages(lock: &str) -> Vec<Locked> {
             if current {
                 packages.push(Locked {
                     name: None,
-                    source: false,
+                    source: None,
                     line: index + 1,
                 });
             }
@@ -413,9 +482,10 @@ fn locked_packages(lock: &str) -> Vec<Locked> {
             continue;
         };
         if let Some((key, value)) = line.split_once('=') {
+            let value = || Some(value.trim().trim_matches('"').to_string());
             match key.trim() {
-                "name" => package.name = Some(value.trim().trim_matches('"').to_string()),
-                "source" => package.source = true,
+                "name" => package.name = value(),
+                "source" => package.source = value(),
                 _ => {}
             }
         }
@@ -423,17 +493,17 @@ fn locked_packages(lock: &str) -> Vec<Locked> {
     packages
 }
 
-/// Checks the packages of the lock file `lock` at `path` against the allow
-/// list `crates`. The packages named in `own`, without a source, are the
-/// packages of the repository: the package itself and, in the lock file of a
-/// check crate, the check crate. When `exact` is true (the root lock file),
-/// every entry of `crates` must also appear as a registry/sourced package in
-/// `lock`.
+/// Checks the packages of the lock file `lock` at `path` against the list
+/// `crates`, given with its path. The packages named in `own`, without a
+/// source, are the packages of the repository: the package itself and, in the
+/// lock file of another crate, that crate. When `exact` is true (the root lock
+/// file and that of the interactive session), every entry of `crates` must
+/// also appear as a registry/sourced package in `lock`.
 fn check_lock(
     path: &str,
     lock: &str,
     own: &[&str],
-    crates: &[String],
+    (list, crates): (&str, &[String]),
     exact: bool,
     problems: &mut Vec<String>,
 ) {
@@ -443,17 +513,19 @@ fn check_lock(
             problems.push(format!("{path}:{}: a package without a name", package.line));
             continue;
         };
-        if package.source {
+        if package.source.is_some() {
             seen.insert(name.clone());
         }
         if denied_crate(&name) {
             problems.push(format!(
-                "{path}:{}: package `{name}` is never allowed, even when {CRATES} names it",
+                "{path}:{}: package `{name}` is never allowed, even when {list} names it",
                 package.line
             ));
-        } else if !(own.contains(&name.as_str()) && !package.source) && !crates.contains(&name) {
+        } else if !(own.contains(&name.as_str()) && package.source.is_none())
+            && !crates.contains(&name)
+        {
             problems.push(format!(
-                "{path}:{}: package `{name}` is not in {CRATES}",
+                "{path}:{}: package `{name}` is not in {list}",
                 package.line
             ));
         }
@@ -461,7 +533,7 @@ fn check_lock(
     if exact {
         for name in crates {
             if !seen.contains(name) {
-                problems.push(format!("{CRATES}: package `{name}` is not in {path}"));
+                problems.push(format!("{list}: package `{name}` is not in {path}"));
             }
         }
     }
@@ -475,9 +547,9 @@ fn module_holds(module: &str, path: &str) -> bool {
 }
 
 /// Scans the tracked Rust files of the package, except the files that only
-/// test code declares.
-fn check_sources(tree: &Tree, std_paths: &[String], report: &mut Report) {
-    let allowed = |path: &str| std_allows(std_paths, path);
+/// test code declares. The paths `bin_std_paths` are permitted in [`PROGRAM`]
+/// alone.
+fn check_sources(tree: &Tree, std_paths: &[String], bin_std_paths: &[String], report: &mut Report) {
     let mut results = BTreeMap::new();
     let mut test_modules = BTreeSet::new();
     for (path, entry) in tree.entries() {
@@ -493,6 +565,9 @@ fn check_sources(tree: &Tree, std_paths: &[String], report: &mut Report) {
                 "{path}: a symbolic link, a submodule or not UTF-8, so the guard cannot scan it"
             ));
             continue;
+        };
+        let allowed = |used: &str| {
+            std_allows(std_paths, used) || (path == PROGRAM && std_allows(bin_std_paths, used))
         };
         let result = scan::scan(path, text, &allowed);
         if let Ok(scanned) = &result {
@@ -547,20 +622,23 @@ mod tests {
     use super::*;
     use crate::repo;
 
-    const MANIFEST: &str = "[package]\nname = \"kalyx\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n\n[profile.release]\noverflow-checks = true\n";
-    const LOCK: &str = "version = 4\n\n[[package]]\nname = \"kalyx\"\nversion = \"0.1.0\"\ndependencies = [\n \"num-traits\",\n]\n\n[[package]]\nname = \"num-traits\"\nversion = \"0.2.19\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    pub(super) const MANIFEST: &str = "[package]\nname = \"kalyx\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nexclude = [\"repl/\"]\n\n[profile.release]\noverflow-checks = true\n\n[workspace]\nexclude = [\"repl\"]\n";
+    pub(super) const LOCK: &str = "version = 4\n\n[[package]]\nname = \"kalyx\"\nversion = \"0.1.0\"\ndependencies = [\n \"num-traits\",\n]\n\n[[package]]\nname = \"num-traits\"\nversion = \"0.2.19\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
     const CHECK_MANIFEST: &str = "[package]\nname = \"kalyx-allocation-check\"\nversion = \"0.0.0\"\n\n[workspace]\n\n[dependencies]\nkalyx = { path = \"../..\" }\n";
     const CHECK_LOCK_PATH: &str = "checks/allocation/Cargo.lock";
     const CHECK_LOCK: &str = "version = 4\n\n[[package]]\nname = \"kalyx\"\nversion = \"0.1.0\"\ndependencies = [\n \"num-traits\",\n]\n\n[[package]]\nname = \"kalyx-allocation-check\"\nversion = \"0.0.0\"\ndependencies = [\n \"kalyx\",\n]\n\n[[package]]\nname = \"num-traits\"\nversion = \"0.2.19\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
     const STD: &str = "# The list.\n\nstd::fmt\nstd::io::stdin\nstd::process::ExitCode\n";
+    const BIN_STD: &str = "# The list.\nstd::env::current_exe\nstd::process::Command\n";
     const LIB: &str = "use std::fmt;\n\npub fn f() -> fmt::Result {\n    Ok(())\n}\n";
 
-    /// A valid package, with `changes` replacing or adding files.
-    fn tree(changes: &[(&str, &str)]) -> Tree {
+    /// The files of a valid package, with `changes` replacing or adding
+    /// files.
+    pub(super) fn files<'a>(changes: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
         let mut files = vec![
             ("Cargo.toml", MANIFEST),
             ("Cargo.lock", LOCK),
             (STD_PATHS, STD),
+            (BIN_STD_PATHS, BIN_STD),
             (CRATES, "# Packages.\nnum-traits\n"),
             ("src/lib.rs", LIB),
             (
@@ -570,14 +648,19 @@ mod tests {
             ("checks/allocation/Cargo.toml", CHECK_MANIFEST),
             (CHECK_LOCK_PATH, CHECK_LOCK),
         ];
+        files.extend(repl::tests::FILES);
         for (path, text) in changes {
             files.retain(|(existing, _)| existing != path);
             files.push((path, text));
         }
-        Tree::from_files(&files)
+        files
     }
 
-    fn problems(changes: &[(&str, &str)]) -> Vec<String> {
+    pub(super) fn tree(changes: &[(&str, &str)]) -> Tree {
+        Tree::from_files(&files(changes))
+    }
+
+    pub(super) fn problems(changes: &[(&str, &str)]) -> Vec<String> {
         check(&tree(changes)).problems
     }
 
@@ -649,6 +732,123 @@ mod tests {
             assert!(problem.starts_with(start), "{problem} / {start}");
         }
         assert_eq!(check(&tree(&[(STD_PATHS, list)])).std_paths, 2);
+    }
+
+    #[test]
+    fn the_std_paths_of_the_program_are_allowed_only_in_src_main_rs() {
+        let list = format!("{BIN_STD}std::os::unix::process::CommandExt\n");
+        let text = "use std::os::unix::process::CommandExt;\nuse std::process::Command;\n\npub fn f() {\n    let _ = std::env::current_exe();\n}\n";
+        for path in [PROGRAM, "src/lib.rs", "src/command.rs", "src/main/start.rs"] {
+            let expected: Vec<String> = [
+                (1, "std::os::unix::process::CommandExt"),
+                (2, "std::process::Command"),
+                (5, "std::env::current_exe"),
+            ]
+            .iter()
+            .filter(|_| path != PROGRAM)
+            .map(|(line, used)| {
+                format!("{path}:{line}: std path `{used}` is not in guard/std-paths.txt")
+            })
+            .collect();
+            assert_eq!(
+                problems(&[(BIN_STD_PATHS, &list), (path, text)]),
+                expected,
+                "{path}"
+            );
+        }
+    }
+
+    // The list of the program holds for src/main.rs alone, so no other file
+    // may compile it as a module, not even in a test build, where the guard
+    // would take it for test code and not scan it.
+    #[test]
+    fn the_library_does_not_compile_the_source_of_the_program() {
+        let main = "a file module named `main` is not allowed: src/main.rs is the program";
+        let path = "`#[path]` is not allowed in non-test code";
+        for (text, line, expected) in [
+            ("mod main;\n", 1, main),
+            ("#[cfg(test)]\nmod main;\n", 2, main),
+            ("macro_rules! m {\n    () => { mod main; };\n}\n", 2, main),
+            ("#[path = \"main.rs\"]\nmod program;\n", 1, path),
+            ("#[r#path = \"main.rs\"]\nmod program;\n", 1, path),
+            (
+                "#[cfg_attr(unix, path = \"main.rs\")]\nmod program;\n",
+                1,
+                path,
+            ),
+            (
+                "macro_rules! m {\n    () => {\n        #[path = \"main.rs\"]\n        mod program;\n    };\n}\n",
+                3,
+                path,
+            ),
+            (
+                "macro_rules! m {\n    ($m:meta) => {\n        #[$m]\n        mod program;\n    };\n}\n",
+                3,
+                "a macro metavariable in an attribute is not allowed in non-test code",
+            ),
+            (
+                "macro_rules! m {\n    ($name:ident) => { mod $name; };\n}\n",
+                2,
+                "a file module named by a macro metavariable is not allowed in non-test code",
+            ),
+            (
+                "include!(\"main.rs\");\n",
+                1,
+                "`include!` is not allowed in non-test code",
+            ),
+        ] {
+            assert_eq!(
+                problems(&[("src/lib.rs", text)]),
+                [format!("src/lib.rs:{line}: {expected}")],
+                "{text}"
+            );
+        }
+        let allowed = "mod main {}\nmod domain;\nmacro_rules! m {\n    ($name:ident) => { mod $name {} };\n}\n#[cfg(test)]\n#[path = \"x.rs\"]\nmod tests;\n#[cfg_attr(test, path = \"x.rs\")]\nmod y;\nfn f(mut path: u8) -> u8 {\n    path = 1;\n    path\n}\n";
+        assert_eq!(problems(&[("src/lib.rs", allowed)]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn rejects_a_library_list_that_permits_a_std_path_of_the_program() {
+        for (entry, path) in [
+            ("std::process::Command", "std::process::Command"),
+            ("std::process::Command::new", "std::process::Command"),
+            ("std::env", "std::env::current_exe"),
+        ] {
+            assert_eq!(
+                problems(&[(STD_PATHS, &format!("{STD}{entry}\n"))]),
+                [format!(
+                    "guard/std-paths.txt:6: `{entry}` permits a part of `{path}`, which guard/bin-std-paths.txt gives to src/main.rs alone"
+                )]
+            );
+        }
+        // Everything below `std::process`, the exit code included.
+        assert_eq!(
+            problems(&[(STD_PATHS, "std::fmt\nstd::process\n")]),
+            [
+                "guard/std-paths.txt:2: `std::process` permits a part of `std::process::Command`, which guard/bin-std-paths.txt gives to src/main.rs alone"
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_entries_of_the_program_list() {
+        let with = |entry: &str| problems(&[(BIN_STD_PATHS, &format!("{BIN_STD}{entry}\n"))]);
+        assert_eq!(
+            with("std::thread"),
+            [
+                "guard/bin-std-paths.txt:4: `std::thread` would permit `std::thread`, which is never allowed"
+            ]
+        );
+        assert_eq!(
+            with("f64::sqrt"),
+            [
+                "guard/bin-std-paths.txt:4: `f64::sqrt` is not a path `std::...`, the only kind of this list"
+            ]
+        );
+        assert_eq!(
+            with("std::process::Command"),
+            ["guard/bin-std-paths.txt:4: `std::process::Command` is listed twice"]
+        );
     }
 
     #[test]
@@ -767,15 +967,8 @@ mod tests {
 
     #[test]
     fn a_check_crate_without_its_lock_file_is_a_finding() {
-        let mut files: Vec<(&str, &str)> = vec![
-            ("Cargo.toml", MANIFEST),
-            ("Cargo.lock", LOCK),
-            (STD_PATHS, STD),
-            (CRATES, "num-traits\n"),
-            ("src/lib.rs", LIB),
-            ("checks/allocation/Cargo.toml", CHECK_MANIFEST),
-        ];
-        files.sort();
+        let mut files = files(&[]);
+        files.retain(|(path, _)| *path != CHECK_LOCK_PATH);
         assert_eq!(
             check(&Tree::from_files(&files)).problems,
             ["checks/allocation/Cargo.lock is missing"]
@@ -832,7 +1025,7 @@ mod tests {
             "[profile.release]\noverflow-checks = \"true\"\n",
             "[profile.dev]\noverflow-checks = true\n",
             "[profile.release.package.kalyx]\noverflow-checks = true\n",
-            "[profile.release]\ndebug = true\n[workspace]\noverflow-checks = true\n",
+            "[profile.release]\ndebug = true\n[profile.dev]\noverflow-checks = true\n",
         ] {
             assert_eq!(
                 problems(&[("Cargo.toml", &with(profile))]),
@@ -861,9 +1054,13 @@ mod tests {
             report.problems,
             [
                 "guard/std-paths.txt is missing",
+                "guard/bin-std-paths.txt is missing",
                 "guard/crates.txt is missing",
                 "Cargo.lock is missing",
                 "checks/allocation/Cargo.lock is missing",
+                "repl/Cargo.toml is missing",
+                "guard/repl-crates.txt is missing",
+                "repl/Cargo.lock is missing",
             ]
         );
     }
@@ -959,6 +1156,7 @@ mod tests {
             [
                 "build.rs:2: `HashSet` is not allowed in non-test code",
                 "extra/outside.rs:1: `HashMap` is not allowed in non-test code",
+                "src/lib.rs:1: `#[path]` is not allowed in non-test code",
             ]
         );
         assert_eq!(
@@ -995,6 +1193,7 @@ mod tests {
                 "checks/other/Cargo.lock: a crate under checks/ that is not a listed check crate",
                 "checks/other/Cargo.toml: a crate under checks/ that is not a listed check crate",
                 "checks/shared/inner.rs:1: `HashMap` is not allowed in non-test code",
+                "src/lib.rs:1: `#[path]` is not allowed in non-test code",
             ]
         );
         assert_eq!(
@@ -1036,15 +1235,30 @@ mod tests {
         let root = repo::root();
         let mut problems = Vec::new();
         let std = std_entries(
+            STD_PATHS,
             &fs::read_to_string(root.join(STD_PATHS)).unwrap(),
             &mut problems,
         );
         let crates = crate_entries(
+            CRATES,
             &fs::read_to_string(root.join(CRATES)).unwrap(),
+            &mut problems,
+        );
+        let program = bin_std_entries(
+            BIN_STD_PATHS,
+            &fs::read_to_string(root.join(BIN_STD_PATHS)).unwrap(),
             &mut problems,
         );
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(std.len(), 40);
+        assert_eq!(
+            program,
+            [
+                "std::env::current_exe",
+                "std::os::unix::process::CommandExt",
+                "std::process::Command",
+            ]
+        );
         assert!(std.contains(&"f64::mul_add".to_string()));
         assert!(std.contains(&"f64::sqrt".to_string()));
         assert_eq!(

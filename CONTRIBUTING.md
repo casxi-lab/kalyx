@@ -4,12 +4,13 @@ kalyx is built from its foundations in this repository. The Rust package
 `kalyx` at the repository root holds the library and the command-line
 program. The Rust workspace `xtask/` holds the repository checks, with the
 `xtask` alias in `.cargo/config.toml`, `rust-toolchain.toml`, the allow lists
-of the guard in `guard/` and the CI workflow `.github/workflows/check.yml`;
-the package `checks/allocation/`, a workspace of its own, holds the
-[allocation check](#allocation-check) that the checks run. The proof tooling
-in `xtask/src/formal/` and `verification/`, with its CI workflow
-`.github/workflows/formal.yml`, is described in
-[formal verification](docs/formal-verification.md).
+of the guard in `guard/` and the CI workflow `.github/workflows/check.yml`; the
+package `checks/allocation/`, a workspace of its own, holds the [allocation
+check](#allocation-check) that the checks run, and `repl/`, another, the crate
+of the [interactive session](#interactive-session). The proof tooling in
+`xtask/src/formal/` and `verification/`, with its CI workflow
+`.github/workflows/formal.yml`, is described in [formal
+verification](docs/formal-verification.md).
 These are the commands that apply today, run from the repository root:
 
 ```sh
@@ -99,6 +100,9 @@ which CI does not accept; `--help` lists all options):
      which tests the verdict of the check on the runs that it rejects, and
      `cargo run --locked` on the [allocation check](#allocation-check) in
      `checks/allocation/`;
+   - `kalyx-repl`: `cargo fmt --all --check`, `cargo clippy --all-targets
+     --locked` with warnings as errors and `cargo test --locked` on the crate
+     of the [interactive session](#interactive-session) in `repl/`;
    - `docs`: every relative link, image source and anchor in a Markdown file
      resolves to a tracked file or directory and, in a Markdown file, to a
      heading;
@@ -189,9 +193,29 @@ it is run by hand with
 `cargo run --locked --release --manifest-path checks/allocation/Cargo.toml -- profile`;
 `cargo xtask check` does not run the profile.
 
+### Interactive session
+
+The program `kalyx-repl` will be the
+[interactive session](docs/components/repl/contract.md) of kalyx; today it
+only says that the session is not implemented. Its crate, `repl/`, is a
+workspace of its own that depends on kalyx by path, because the handler of
+Ctrl-C comes from packages that the library must not have. Its lock file is
+its own too, and holds the version and the packages of kalyx: when
+`Cargo.lock` changes, so must `repl/Cargo.lock`. To keep the versions that the
+root lock file has, start from it:
+
+```sh
+cp Cargo.lock repl/Cargo.lock
+cargo metadata --format-version 1 --manifest-path repl/Cargo.toml > /dev/null
+git diff repl/Cargo.lock
+```
+
+The second command adds the session and the packages that only it uses, each
+at the newest version that its dependents admit, so review the difference.
+
 ### Guard
 
-The guard reads every tracked `.rs` file outside `xtask/`,
+The guard reads every tracked `.rs` file outside `repl/`, `xtask/`,
 `checks/allocation/`, `verification/`, `tests/`, `benches/` and `examples/`,
 such as the files
 below `src/`, a build script and any other file under `checks/`; such a file that is a symbolic link, a submodule or not UTF-8
@@ -207,9 +231,14 @@ fails, listing every finding with its file and line, when non-test code
 holds:
 
 - `std::thread` or a path below it; the identifiers `HashMap`, `HashSet`,
-  `RandomState`, `SystemTime`, `thread_local` and `catch_unwind` wherever
-  they appear, including names that the package defines; or a `static mut`
-  item;
+  `RandomState`, `SystemTime`, `thread_local`, `catch_unwind` and `include`
+  wherever they appear, including names that the package defines; or a
+  `static mut` item;
+- a `#[path]` attribute, also inside a non-test `cfg_attr` or a macro; a macro
+  metavariable `$` in an attribute; a macro that names a file module by a
+  metavariable; or, in test code too, a file module named `main`. Like
+  `include!`, each could compile `src/main.rs`, which has a list of `std`
+  paths of its own, as a part of the library;
 - a call `.name(` or a path `f32::name` or `f64::name`, where `name` is a
   transcendental function of the platform math library: `sin`, `cos`, `tan`,
   `sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`,
@@ -229,7 +258,9 @@ holds:
   the program;
 - a path that starts with `std`, or a `std`-only `f64` primitive method
   (`f64::sqrt`, `f64::mul_add`), that
-  [guard/std-paths.txt](guard/std-paths.txt) does not permit;
+  [guard/std-paths.txt](guard/std-paths.txt) does not permit, except that
+  `src/main.rs` may also use the paths of
+  [guard/bin-std-paths.txt](guard/bin-std-paths.txt);
 - outside `src/binary64/primitive.rs`, any non-test `allow` or `expect`
   attribute (directly, inside a non-test `cfg_attr`, or inside a macro body)
   suppressing `clippy::float_arithmetic` or `float_arithmetic`; anywhere in
@@ -274,7 +305,10 @@ of core and alloc, and the two permitted `std`-only `f64` primitive methods
 entry that would permit, `std::thread`, `std::thread_local`, `HashMap`,
 `HashSet`, the rest of `hash_map` and `hash_set`, `RandomState`, `SystemTime`,
 `UNIX_EPOCH`, `catch_unwind`, or any other `f64` method (including all
-transcendental and disallowed `f64` methods).
+transcendental and disallowed `f64` methods). `guard/bin-std-paths.txt` has
+the same form without `f64::` entries. It holds the paths with which the
+program will start `kalyx-repl`, and an entry of `guard/std-paths.txt` that
+permits one of them, or a part of one, is a finding.
 
 `Cargo.lock` may hold only the package itself and the packages named in
 [guard/crates.txt](guard/crates.txt), one name per line: today the `num-*`
@@ -287,8 +321,16 @@ packages, the package itself and the check crate, and a `Cargo.toml` or
 `rand`, `rayon` and `crossbeam` families (`rand_core`, `crossbeam-utils` and
 the like) are rejected even if listed. The `license` field of the package in
 `Cargo.toml` must be exactly `MIT`, and its `[profile.release]` table must
-set `overflow-checks = true`. Extending either list is a reviewed change of
-its own.
+set `overflow-checks = true`. Extending any of the lists is a reviewed change
+of its own.
+
+The crate of the interactive session has rules of its own, which its
+[contract](docs/components/repl/contract.md#guard-allowlist-and-repository-check-policy)
+lists: `repl/Cargo.lock` holds kalyx, the session and exactly the packages of
+[guard/repl-crates.txt](guard/repl-crates.txt); the manifest has only the
+keys and the dependencies that the guard knows; the sources take in no file
+from elsewhere; and none of the packages that handle a signal is in the
+library.
 
 `cargo xtask check --receipt <path>` also writes a format-3 JSON receipt of
 the run to `<path>`, whether the check passes, fails or is interrupted. It

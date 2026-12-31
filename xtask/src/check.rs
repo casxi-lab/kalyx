@@ -5,11 +5,12 @@
 //! and of the kalyx package, one after another. Once it has passed, the
 //! second segment starts its lanes at once, and each lane runs its steps one
 //! after another: the debug lane holds the tests of xtask, the allocation
-//! check, and the documentation, commit message, workflow, Lean source,
-//! provable-subset and guard checks; the package lane holds the tests of the
-//! kalyx package and the symbol check, which build into the same `target/`;
-//! the formal lane holds the formal step ([`formal`]), which runs
-//! `cargo xtask formal check` and the fixture replay in the pinned image.
+//! check, the checks of the interactive session, and the documentation, commit
+//! message, workflow, Lean source, provable-subset and guard checks; the
+//! package lane holds the tests of the kalyx package and the symbol check,
+//! which build into the same `target/`; the formal lane holds the formal step
+//! ([`formal`]), which runs `cargo xtask formal check` and the fixture replay
+//! in the pinned image.
 //! `--sequential` runs every step in one lane instead, in the order of
 //! [`steps`], which is also the order of the summary and of the receipt; each
 //! step keeps its lane there.
@@ -62,6 +63,10 @@ pub const PACKAGE_MANIFEST: &str = "Cargo.toml";
 /// The manifest of the allocation check, a workspace of its own outside the
 /// package, which the `kalyx-allocation` step covers and runs.
 pub const ALLOCATION_MANIFEST: &str = "checks/allocation/Cargo.toml";
+
+/// The manifest of the interactive session, a workspace of its own outside
+/// the package, which the `kalyx-repl` step covers.
+pub const REPL_MANIFEST: &str = "repl/Cargo.toml";
 
 /// The directory below the repository root in which each run creates the
 /// directory of its step logs.
@@ -409,6 +414,19 @@ pub fn steps(skip_formal: bool) -> Vec<Step> {
                 ),
                 cargo_on(ALLOCATION_MANIFEST, &["test", "--locked"], &[]),
                 cargo_on(ALLOCATION_MANIFEST, &["run", "--locked"], &[]),
+            ],
+        ),
+        commands(
+            "kalyx-repl",
+            Lane::Debug,
+            vec![
+                cargo_on(REPL_MANIFEST, &["fmt", "--all", "--check"], &[]),
+                cargo_on(
+                    REPL_MANIFEST,
+                    &["clippy", "--all-targets", "--locked"],
+                    &["--", "-D", "warnings"],
+                ),
+                cargo_on(REPL_MANIFEST, &["test", "--locked"], &[]),
             ],
         ),
         internal("docs", Lane::Debug, Box::new(|root, _| docs::run(root))),
@@ -893,7 +911,7 @@ mod tests {
     use crate::scratch::Scratch;
 
     /// The steps in the order in which `--sequential` runs them.
-    pub(super) const ORDER: [&str; 15] = [
+    pub(super) const ORDER: [&str; 16] = [
         "fmt",
         "clippy",
         "kalyx-fmt",
@@ -902,6 +920,7 @@ mod tests {
         "kalyx-test",
         "kalyx-symbols",
         "kalyx-allocation",
+        "kalyx-repl",
         "docs",
         "commits",
         "workflows",
@@ -1147,6 +1166,7 @@ mod tests {
                 vec![
                     "test",
                     "kalyx-allocation",
+                    "kalyx-repl",
                     "docs",
                     "commits",
                     "workflows",
@@ -1502,7 +1522,7 @@ jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
     }
 
     #[test]
-    fn command_steps_cover_the_xtask_workspace_the_package_and_the_allocation_check() {
+    fn command_steps_cover_the_xtask_workspace_the_package_the_allocation_check_and_the_session() {
         let mut seen = Vec::new();
         for step in steps(false) {
             if let Action::Commands(commands) = step.action {
@@ -1526,6 +1546,9 @@ jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
                 ("kalyx-allocation", ALLOCATION_MANIFEST.to_string()),
                 ("kalyx-allocation", ALLOCATION_MANIFEST.to_string()),
                 ("kalyx-allocation", ALLOCATION_MANIFEST.to_string()),
+                ("kalyx-repl", REPL_MANIFEST.to_string()),
+                ("kalyx-repl", REPL_MANIFEST.to_string()),
+                ("kalyx-repl", REPL_MANIFEST.to_string()),
             ]
         );
     }
@@ -1577,6 +1600,21 @@ jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"#;
         assert!(commands[1].contains(&"--locked".to_string()));
         assert!(commands[2].contains(&"--locked".to_string()));
         assert!(commands[3].contains(&"--locked".to_string()));
+    }
+
+    // The step of the interactive session format-checks its crate, lints it
+    // with warnings as errors and runs its tests, each with its own lock file.
+    #[test]
+    fn the_repl_step_checks_the_repl_crate() {
+        let commands = commands_of("kalyx-repl");
+        let subcommands: Vec<&str> = commands.iter().map(|args| args[0].as_str()).collect();
+        assert_eq!(subcommands, ["fmt", "clippy", "test"]);
+        assert!(commands[0].contains(&"--check".to_string()));
+        let warnings = ["--".to_string(), "-D".to_string(), "warnings".to_string()];
+        assert!(commands[1].ends_with(&warnings));
+        assert!(commands[1].contains(&"--all-targets".to_string()));
+        assert!(commands[1].contains(&"--locked".to_string()));
+        assert!(commands[2].contains(&"--locked".to_string()));
     }
 
     #[test]

@@ -5,11 +5,12 @@
   its foundations. The Rust workspace `xtask/` holds the repository checks,
   which CI runs as `cargo xtask check`, and the proof tooling of
   `cargo xtask formal`; one of the checks, the allocation check in
-  `checks/allocation/`, is a workspace of its own. Its counting allocator and
-  the libc calls of the checks and proof tooling, in
-  `xtask/src/formal/process.rs` and in the tests of `xtask/src/check.rs` and
-  `xtask/src/formal/run.rs`, are the only `unsafe` code that the checks
-  build.
+  `checks/allocation/`, is a workspace of its own, and so is the crate of the
+  interactive session, `repl/`, which is not implemented yet. The counting
+  allocator of the allocation check and the libc calls of the checks and proof
+  tooling, in `xtask/src/formal/process.rs` and in the tests of
+  `xtask/src/check.rs` and `xtask/src/formal/run.rs`, are the only `unsafe`
+  code that the checks build.
 - The library is an ordinary Rust `std` library for 64-bit targets. Keep exact
   values exact. Pass a request-local context through parsing and computation,
   and check limits, the deadline and cancellation before potentially expensive
@@ -33,23 +34,27 @@
   `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`), and every
   `#[allow]` states its reason. Non-test code uses only the `std` paths and
   `std`-only `f64` primitive methods listed in
-  [guard/std-paths.txt](guard/std-paths.txt). The library's only direct
-  third-party dependencies are num-bigint, num-rational and num-traits (wrapped
-  by the `number` module) and `sha2` (exact-pinned to `=0.11.1` with
-  `default-features = false` and compiled with the software backend via
-  `.cargo/config.toml`, wrapped solely by `src/digest.rs`);
+  [guard/std-paths.txt](guard/std-paths.txt), and `src/main.rs` alone also
+  those of [guard/bin-std-paths.txt](guard/bin-std-paths.txt). The library's
+  only direct third-party dependencies are num-bigint, num-rational and
+  num-traits (wrapped by the `number` module) and `sha2` (exact-pinned to
+  `=0.11.1` with `default-features = false` and compiled with the software
+  backend via `.cargo/config.toml`, wrapped solely by `src/digest.rs`);
   `Cargo.lock` may hold only the packages listed in
   [guard/crates.txt](guard/crates.txt), and adding a dependency is a reviewed
-  change of its own. `cargo xtask check` enforces these rules, within the
-  limits that [CONTRIBUTING](CONTRIBUTING.md#guard) states: the compiler and
-  Clippy check the attributes and lints in `Cargo.toml`, `src/lib.rs` and
-  `clippy.toml` (where the 15 `f64` entries resolve inherent `f64` methods),
-  the `kalyx-symbols` step checks compiled `kalyx` and `sha2` library artifacts
-  for `libm`, compiler-rt `powi`, library `fma`, and runtime CPU-probing /
-  hardware SHA-256 backend symbols, and the guard step checks trait-path forms,
-  exact-path isolation, single-caller `sha2` isolation, lint suppressions, and
-  the rest, including the release profile and the license. Extending either list
-  is a reviewed change of its own.
+  change of its own. The packages that handle a signal belong to `repl/` alone,
+  whose lock file holds the packages of
+  [guard/repl-crates.txt](guard/repl-crates.txt). `cargo xtask check` enforces
+  these rules, within the limits that [CONTRIBUTING](CONTRIBUTING.md#guard)
+  states: the compiler and Clippy check the attributes and lints in
+  `Cargo.toml`, `src/lib.rs` and `clippy.toml` (where the 15 `f64` entries
+  resolve inherent `f64` methods), the `kalyx-symbols` step checks compiled
+  `kalyx` and `sha2` library artifacts for `libm`, compiler-rt `powi`, library
+  `fma`, and runtime CPU-probing / hardware SHA-256 backend symbols, and the
+  guard step checks trait-path forms, exact-path isolation, single-caller
+  `sha2` isolation, lint suppressions, and the rest, including the release
+  profile, the license and the rules of `repl/`. Extending any of the lists is
+  a reviewed change of its own.
 - Public interfaces follow the
   [public API conventions](docs/conventions/public-api.md). Components follow
   the tiers and design rules of the [architecture](docs/architecture.md);
@@ -98,7 +103,8 @@
   and review the staged diff. Continuous integration runs the lanes of
   `cargo xtask check` on every pull request, and that run decides: its checks
   must pass on the head of the pull request before it merges, and a local run
-  does not replace them. They format-check, lint and test both the package
-  and the checks, check the Lean sources and the provable subset, run the
-  guard and run the formal step; [CONTRIBUTING](CONTRIBUTING.md#checks)
-  describes the lanes and steps, and lists every required check.
+  does not replace them. They format-check, lint and test the package, the
+  interactive session and the checks, check the Lean sources and the provable
+  subset, run the guard and run the formal step;
+  [CONTRIBUTING](CONTRIBUTING.md#checks) describes the lanes and steps, and
+  lists every required check.
