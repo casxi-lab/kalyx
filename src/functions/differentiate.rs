@@ -904,7 +904,9 @@ pub(super) fn domain_interior(
 }
 
 /// Whether the branch at `index` can have no truth value where another one is true and
-/// has another interior than `true`. It cannot where one of the two refutes the other.
+/// has another interior than `true`. It cannot where one of the two refutes the other,
+/// or where the other one, being true, has the operands of each comparison and predicate
+/// of the branch in some that have a truth value.
 fn can_be_undecided(
     index: usize,
     branches: &[Term],
@@ -918,11 +920,72 @@ fn can_be_undecided(
             && domain::is_truth(interior) != Some(true)
             && !refutes(other, branch, context)?
             && !refutes(branch, other, context)?
+            && !shares_operands(
+                &atoms(branch, false, context)?,
+                &atoms(other, true, context)?,
+                context,
+            )?
         {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// The comparisons and predicates of `cond`; with `when_true`, only those that have a
+/// truth value wherever `cond` is true.
+fn atoms(cond: &Term, when_true: bool, context: &mut Context) -> Result<Vec<Term>> {
+    let mut steps = vec![(cond.clone(), false)];
+    let mut found = Vec::new();
+    while let Some((cond, negated)) = steps.pop() {
+        context.charge(DIFF_CHARGE)?;
+        match cond.as_condition() {
+            Some((CondShape::Not, [inner])) => steps.push((inner.clone(), !negated)),
+            Some((shape @ (CondShape::And | CondShape::Or), children)) => {
+                if !when_true || matches!(shape, CondShape::And) ^ negated {
+                    steps.extend(children.iter().map(|child| (child.clone(), negated)));
+                }
+            }
+            _ => found.push(cond),
+        }
+    }
+    Ok(found)
+}
+
+/// Whether each operand of `atoms` that is no number is an operand of `known` as well, and
+/// one of an order comparison where it has to be real: `atoms` then have a truth value
+/// where `known` have one.
+fn shares_operands(atoms: &[Term], known: &[Term], context: &mut Context) -> Result<bool> {
+    for atom in atoms {
+        let Some((operands, ordered)) = operands_with_a_value(atom) else {
+            continue;
+        };
+        for operand in operands {
+            let mut shared = operand.as_number().is_some();
+            for (others, real) in known.iter().filter_map(operands_with_a_value) {
+                for other in others {
+                    context.charge(DIFF_CHARGE)?;
+                    shared = shared || (real || !ordered) && other.equals(operand, context)?;
+                }
+            }
+            if !shared {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// The operands of the comparison or the predicate `atom`, which need a value for it to
+/// have a truth value, and whether they also have to be real.
+fn operands_with_a_value(atom: &Term) -> Option<(&[Term], bool)> {
+    match atom.as_condition() {
+        Some((CondShape::Comparison(relation), operands)) => {
+            Some((operands, !matches!(relation, Relation::Eq | Relation::Ne)))
+        }
+        Some((CondShape::Predicate(_), operands)) => Some((operands, false)),
+        _ => None,
+    }
 }
 
 /// The operands of an `and`, or `cond` itself: sorted, as every connective holds them.
@@ -1065,12 +1128,8 @@ fn with_truth_conditions(
 /// `defined(...)`, since the domain of nested ones can be exponentially longer than
 /// they are. An order comparison also needs real operands.
 fn truth_conditions(atom: &Term, scope: &Assumptions, context: &mut Context) -> Result<Vec<Term>> {
-    let (operands, ordered) = match atom.as_condition() {
-        Some((CondShape::Comparison(relation), operands)) => {
-            (operands, !matches!(relation, Relation::Eq | Relation::Ne))
-        }
-        Some((CondShape::Predicate(_), operands)) => (operands, false),
-        _ => return Ok(Vec::new()),
+    let Some((operands, ordered)) = operands_with_a_value(atom) else {
+        return Ok(Vec::new());
     };
     let mut parts = Vec::new();
     for operand in operands {

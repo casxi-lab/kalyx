@@ -1368,6 +1368,26 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
         ),
         (&real, "and(y > 1, 1/y != 1)", "true", undecided),
         (&real, "not(or(y < 1, 1/y != 1))", "false", undecided),
+        // The second operand is only true where `1/x` has a real value.
+        (
+            &real,
+            "or(1/x <= 1, and(y <= 1, 1/x < 2))",
+            "or(x^(-1) <= 1, and(y < 1, x^(-1) < 2, y <= 1))",
+            "-1 + y != 0",
+        ),
+        // It is also true where the value is not real, or where there is none.
+        (
+            &real,
+            "or(1/x <= 1, and(y <= 1, 1/x != 3))",
+            "or(and(x != 0, x^(-1) <= 1, is_real(x^(-1))), and(x^(-1) != 3, y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(1/x != 1, and(y <= 1, or(1/x != 2, x > 3)))",
+            "or(and(x != 0, x^(-1) != 1), and(y < 1, y <= 1, or(x^(-1) != 2, x > 3)))",
+            "-1 + y != 0",
+        ),
         // Of operands that refute each other, only one can be true.
         (
             &real,

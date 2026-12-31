@@ -144,15 +144,15 @@ derived without it:
   a value first, and compares the answer byte for byte.
   `the_answers_of_the_fixture_have_the_derived_values` evaluates the answers at
   the points with `approx`, which decides 127 of them, and compares the values.
-- `f_diff_conditions.tsv` holds 34 requests of `f-diff` with their answers and the
-  derivative at 46 points. In 32 of them an operand of an `and` or an `or` has no
-  truth value at the point and another one decides the condition, so that the
-  input has a derivative there; the other two are of the kind whose answers do not
-  depend on this. `the_requests_of_the_fixture_have_their_answers` compares these
-  answers too, and
-  `a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one` checks with
-  `approx`, at the 35 points of the rows without a `derivative` in the input, that
-  the condition holds exactly where the input has a derivative.
+- `f_diff_conditions.tsv` holds 34 requests of `f-diff` with their answers and
+  the derivative at 46 points. In 32 of them an operand of an `and` or an `or`
+  has no truth value at the point and another one decides the condition, so that
+  the input has a derivative there; the other two are of the kind whose answers
+  do not depend on this. `the_requests_of_the_fixture_have_their_answers`
+  compares these answers too, and
+  `a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one` checks
+  with `approx`, at the 35 points of the rows without a `derivative` in the
+  input, that the condition holds exactly where the input has a derivative.
 
 ## Format
 
@@ -806,11 +806,11 @@ evaluates no `substitute` and no `derivative`, and it cannot tell that
 text only. The SHA-256 of the file is `c7e29849e111655633938af223d26f5c837d15d4f5bd86d20c31cf8163e2a8be`.
 
 The 34 rows of `f_diff_conditions.tsv` come from no other implementation either.
-The derivatives in the column `values` were computed by two programs that share no
-code with kalyx or with each other, from the text of the input and with exact
-numbers: at the point and on both sides of it. kalyx wrote the column `answer`, and
-the same two programs found that each condition holds exactly where the input has
-the derivative, and that the text then has its value. The text of 32 answers holds a
-formal `derivative`, which `approx` does not evaluate, so no test of this
-repository checks the value. The SHA-256 of the file is
+The derivatives in the column `values` were computed by two programs that share
+no code with kalyx or with each other, from the text of the input and with exact
+numbers: at the point and on both sides of it. kalyx wrote the column `answer`,
+and the same two programs found that each condition holds exactly where the
+input has the derivative, and that the text then has its value. The text of 32
+answers holds a formal `derivative`, which `approx` does not evaluate, so no
+test of this repository checks the value. The SHA-256 of the file is
 `9ea830319fbc0cac5b2b1396e06af8e26b0a31a7bc4b5a034602fb9f1dcdb936`.

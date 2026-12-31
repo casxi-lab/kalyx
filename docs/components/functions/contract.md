@@ -421,8 +421,8 @@ operands have a domain, such as `1/x > 0` with `x: positive`. Their work then
 grows by a larger factor with each layer. It also grows faster than any fixed
 power of the number of layers for calls with a domain that are nested without an
 `and` or an `or`, as in `log(1/(q - 1))` with the inner layer `q`. `f-diff` also
-computes the domain of the comparisons and predicates in an `and` or an `or` that
-can have no truth value beside a true one ([FEX-R11](#fex-r11)).
+computes the domain of the comparisons and predicates in an `and` or an `or`
+that can have no truth value beside a true one ([FEX-R11](#fex-r11)).
 [Deep nesting of scoped calls](../terms/contract.md#charges) names some depths
 at which the default limits are reached.
 
@@ -687,10 +687,10 @@ differentiates `self` with respect to `variable` `order` times under
   not say that the input is defined near the point: `f-diff` in `x` of
   `piecewise(x == 0, 5*x, undefined)` is `derivative(5*x, x, 1)` with the
   condition `and(x == 0, defined(derivative(5*x, x, 1)))`, which is true at
-  $x = 0$, although the input has a value at no other point. The same holds where a
-  condition of the input has no truth value beside the point: `f-diff` in `y` of
-  `piecewise(and(y < 2, 1/x != 1), y, y)` is 1 at $x = 0$, $y = 2$, although the
-  input has no value there for $y \lt 2$.
+  $x = 0$, although the input has a value at no other point. The same holds
+  where a condition of the input has no truth value beside the point: `f-diff`
+  in `y` of `piecewise(and(y < 2, 1/x != 1), y, y)` is 1 at $x = 0$, $y = 2$,
+  although the input has no value there for $y \lt 2$.
 - **Assumption interior, domain interior, and `piecewise` stability.** Each
   differentiation step simplifies the active condition via
   `simplify_condition_only` (rejecting `false` with `Fault(OutsideDomain)`),
@@ -707,30 +707,33 @@ differentiates `self` with respect to `variable` `order` times under
   `stability(g)` guards the differentiated branches and falls back to formal
   `derivative(...)` where `g` may switch. No `interior_guard` is written where
   `dt` is the formal derivative of the whole term, which is then on both sides.
-- **The guards of a step have a truth value.** One operand can decide an `and` or
-  an `or` while another one has no truth value: `or(y < 1, 1/x != 1)` is true at
-  $x = 0$, $y = -1$. A guard without a truth value there would leave the result
-  without a value at a point where the input has a derivative. Therefore a
-  comparison or a predicate that can have no truth value is joined, by `and`, with
-  the condition that it has one, so that the guard is false or true wherever the
-  condition that it guards has a truth value:
-  - in the domain interior, in an operand of an `or` that can have no truth value
-    where another operand is true and has another interior than `true`. The operand
-    stays as it is where one of the two holds the negation of the other or of a
-    part of it, as in `or(c, not(c))`;
+- **The guards of a step have a truth value.** One operand can decide an `and`
+  or an `or` while another one has no truth value: `or(y < 1, 1/x != 1)` is true
+  at $x = 0$, $y = -1$. A guard without a truth value there would leave the
+  result without a value at a point where the input has a derivative. Therefore
+  a comparison or a predicate that can have no truth value is joined, by `and`,
+  with the condition that it has one, so that the guard is false or true
+  wherever the condition that it guards has a truth value:
+  - in the domain interior, in an operand of an `or` that can have no truth
+    value where another operand is true and has another interior than `true`.
+    The operand stays as it is where one of the two holds the negation of the
+    other or of a part of it, as in `or(c, not(c))`, and where the other one,
+    being true, gives a value to every operand of its comparisons and
+    predicates, a real one for an order: `1/x < 2` does so for `1/x <= 1`;
   - in `stability(g)`, for each comparison and predicate with the variable in an
-    `and` or an `or` of `g`. A `g` that is one comparison or predicate, or the `not`
-    of one, needs nothing: where it has no truth value, the `piecewise` has no value.
+    `and` or an `or` of `g`. A `g` that is one comparison or predicate, or the
+    `not` of one, needs nothing: where it has no truth value, the `piecewise`
+    has no value.
 
   A comparison or a predicate has a truth value where its operands have a value
   and, for an order, are real: the condition is the domain of each operand and
-  `is_real(u)` where the `scope` does not prove `u` real. For an operand that holds
-  a `piecewise`, a `substitute` or a `derivative`, `defined(u)` takes the place of
-  its domain, which can be exponentially longer than nested ones are. The guards
-  make a condition longer, above all where a `piecewise` stands in the condition of
-  another one: [changed results of released
-  operations](../command/contract.md#changed-results-of-released-operations) names
-  the numbers of layers from which a default limit is reached.
+  `is_real(u)` where the `scope` does not prove `u` real. For an operand that
+  holds a `piecewise`, a `substitute` or a `derivative`, `defined(u)` takes the
+  place of its domain, which can be exponentially longer than nested ones are.
+  The guards make a condition longer, above all where a `piecewise` stands in
+  the condition of another one:
+  [changed results of released operations](../command/contract.md#changed-results-of-released-operations)
+  names the numbers of layers from which a default limit is reached.
 - **Formal order accumulation and post-step witness removal.** Any formal
   fallback increments the order $k \to k + 1$ (checked against
   `LimitField::Exponent`) when differentiating an existing
@@ -926,9 +929,9 @@ preserving `context.retained()` on every error or cancellation:
   are simplified under the target scope with all the others: for `0*x` with
   `x = 1/t`, `scope=t: positive` gives the condition `true`, and `scope=t: zero`
   makes the request fail with `Fault(OutsideDomain)`. For the names that a
-  session replaces in an operand, [the session
-  contract](../session/contract.md#bound-names-in-operands) states what is
-  recorded.
+  session replaces in an operand,
+  [the session contract](../session/contract.md#bound-names-in-operands) states
+  what is recorded.
 - **Formal nodes, capture avoidance, and lazy `piecewise`.** Formal `substitute`
   nodes shadow their bound variables inside their target while substituting
   outer bindings into their right-hand sides; any unshadowed outer binding whose
