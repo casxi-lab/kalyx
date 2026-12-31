@@ -13,7 +13,8 @@ pub(crate) const LIMITS: &str = "--limits needs settings `field=value`";
 
 /// The problem of every invalid value of `--deadline`, a missing one
 /// included.
-pub(crate) const DEADLINE: &str = "--deadline needs a whole number and a unit, ns, us, ms or s";
+pub(crate) const DEADLINE: &str = "--deadline needs a whole number and a unit, ns, us, ms or s, \
+                                    such as 500ms, of at most 2^64 - 1 nanoseconds";
 
 /// The problem of `--work` beside a `--limits` that sets the same limit.
 pub(crate) const BOTH: &str = "--work and --limits both set max_work";

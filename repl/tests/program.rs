@@ -107,24 +107,26 @@ fn the_reading_commands_run_the_session_operations() {
     let get = |name: &str| request("session-get", "").with_operand("name", name);
     let vars = || request("session-vars", "");
     let ran = answers(
-        ":vars\nlet b = 2\nlet a = {1; 2}\n:vars\n:get a\n:get absent\n:get pi\n:vars\n",
+        ":vars\nlet b = 2\nlet a = [1, 2]\n:vars\n:get a\n:get b\n:get absent\n:get pi\n:vars\n",
         &[
             vars(),
             set("b", request("literal", "2")),
-            set("a", request("literal", "{1; 2}")),
+            set("a", request("literal", "[1, 2]")),
             vars(),
             get("a"),
+            get("b"),
             get("absent"),
             get("pi"),
             vars(),
         ],
     );
-    let names = &ran.out[3];
-    assert!(
-        names.find('a').is_some_and(|a| names[a..].contains('b')),
-        "{names}"
-    );
-    assert_eq!(ran.out[3], ran.out[7]);
+    assert_eq!(ran.kinds()[1..3], ["committed", "committed"]);
+    // Both names are bound, and stand in ascending order.
+    let shown = |line: usize| ran.out[line].split('\t').nth(5);
+    assert_eq!(shown(3), Some(r#"list("a", "b")"#));
+    assert_eq!(shown(4), Some("list(1, 2)"));
+    assert_eq!(ran.out[5], value(2, "2"));
+    assert_eq!(ran.out[3], ran.out[8]);
     assert_eq!(ran.status, 1);
 }
 
@@ -178,6 +180,13 @@ fn the_help_lists_every_operation_and_every_command() {
         // summary, and the whole help has both.
         let mut words = one.out[0].split_whitespace();
         assert_eq!(words.next(), Some(name));
+        for (word, read) in [
+            ("VARIABLE", operation.reads_variable()),
+            ("INPUT", operation.reads_input()),
+        ] {
+            let written = words.clone().any(|other| other == word);
+            assert_eq!(written, read, "{name}: {word}");
+        }
         for role in operation.roles() {
             let bare = |word: &str| word.trim_matches(['[', ']', '.']) == role.name();
             assert!(words.clone().any(bare), "{name}: {}", role.name());
@@ -254,10 +263,11 @@ fn let_binds_what_session_set_binds() {
 fn the_startup_options_hold_for_every_line() {
     let ran = run(
         &["--work", "1"],
-        "eval 1+1\n--work 1000 eval 1+1\neval 1+1\n",
+        "eval 1+1\n--work 1000 eval 1+1\n--limits max_nodes=9 eval 1+1\neval 1+1\n",
     );
+    // An option of a line changes the limits of the start, not the default ones.
     let limit = "error ResourceLimit";
-    assert_eq!(ran.kinds(), [limit, "value", limit]);
+    assert_eq!(ran.kinds(), [limit, "value", limit, limit]);
     let ran = run(
         &["--deadline", "0s"],
         "eval 1\n--deadline 1000s eval 1\neval 1\n",

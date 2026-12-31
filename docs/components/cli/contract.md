@@ -264,12 +264,12 @@ Argument mode has no line, and its diagnostics have no span.
   [command entry](../command/contract.md#the-fallback-line) applies identically
   across CLI and REPL when an `Err` outcome's line does not fit the request's
   context.
-- **Whole-line spans strictly in diagnostics and prompts.** `Error::span()`
+- **Whole-line spans strictly in diagnostics.** `Error::span()`
   keeps its operand-relative byte range unchanged. Whole-line byte spans (such
-  as source-line caret diagnostics) appear strictly on stderr or in interactive
-  REPL prompts and never modify `serialize` result-line bytes, `Request`, or
-  `Outcome`. [Places in the whole line](#places-in-the-whole-line) states how
-  line mode writes them and which diagnostics have none.
+  as source-line caret diagnostics) appear strictly on stderr and never modify
+  `serialize` result-line bytes, `Request`, or `Outcome`.
+  [Places in the whole line](#places-in-the-whole-line) states how line mode
+  writes them and which diagnostics have none.
 - **Missing-operand usage error scope.** Starting argument mode or a REPL line
   with a recognized command (an operation present in
   `kalyx::command::operations()`) while omitting a required operand (positional

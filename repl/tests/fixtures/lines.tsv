@@ -69,8 +69,8 @@ L067	--work 5	usage	an option needs an operation	2	-	0..8
 L068	--work 5 --work 6 eval 1	usage	--work may not be repeated	2	-	9..15
 L069	--work 5 --limits work=6 eval 1	usage	--work and --limits both set max_work	2	-	9..17
 L070	--limits nope=1 eval 1	usage	--limits needs settings `field=value`	2	-	9..15
-L071	--deadline 5 eval 1	usage	--deadline needs a whole number and a unit, ns, us, ms or s	2	-	11..12
-L072	--deadline	usage	--deadline needs a whole number and a unit, ns, us, ms or s	2	-	0..10
+L071	--deadline 5 eval 1	usage	--deadline needs a whole number and a unit, ns, us, ms or s, such as 500ms, of at most 2^64 - 1 nanoseconds	2	-	11..12
+L072	--deadline	usage	--deadline needs a whole number and a unit, ns, us, ms or s, such as 500ms, of at most 2^64 - 1 nanoseconds	2	-	0..10
 L073	--operand right=x gcd x	usage	unknown option	2	-	0..9
 L074	--nope 1 eval 1	usage	unknown option	2	-	0..6
 L075	eval 1 --work 5	request	eval |  | 1 --work 5	1	error Syntax	-

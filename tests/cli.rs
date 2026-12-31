@@ -1566,7 +1566,7 @@ mod session {
             let advice = err[1..].join(" ");
             assert!(advice.contains("beside kalyx or on PATH"), "{advice}");
             assert!(
-                advice.contains("cargo build --release --locked"),
+                advice.contains("cargo install --locked --path repl installs it"),
                 "{advice}"
             );
         }

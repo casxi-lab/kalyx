@@ -10,7 +10,7 @@
 
 mod common;
 
-use std::io::ErrorKind;
+use std::io::{self, BufRead, ErrorKind, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -119,6 +119,35 @@ fn every_line_reads_as_the_fixture_says() {
         rows += 1;
     }
     assert_eq!(rows, 147);
+}
+
+#[test]
+fn a_problem_that_the_fixture_does_not_show_has_its_place() {
+    let both = "--work and --limits both set max_work";
+    let roles = "missing operand bits, rounding";
+    let encoding = "the line is not UTF-8";
+    for (line, problem, start, end) in [
+        // Of two options in conflict the later one has the place.
+        (&b"--limits work=6 --work 5 eval 1"[..], both, 16, 22),
+        // All the missing roles are named.
+        (b"round 7/4", roles, 0, 9),
+        // A sequence that the line cuts short goes to its end, an invalid one
+        // to the byte that cannot follow.
+        (b"eval \xe2\x82", encoding, 5, 7),
+        (b"eval \xe2\x82 1", encoding, 5, 7),
+        (b"eval \xff\xff", encoding, 5, 6),
+    ] {
+        let found = read(line);
+        let expected = Usage {
+            problem: problem.to_string(),
+            start,
+            end,
+        };
+        assert_eq!(found, Err(expected), "{}", line.escape_ascii());
+    }
+    // A vertical tab is no white space of a line, so it is for the library.
+    let ran = session("\u{b}eval 1\n");
+    assert_eq!((ran.kinds(), ran.status), (vec!["error Syntax".into()], 1));
 }
 
 /// A sequence of numbers that is the same in every run.
@@ -408,6 +437,71 @@ fn a_signal_drops_the_line_that_it_interrupts() {
         run(vec![bytes("1+1\n2+2\n"), signal(), bytes("3+3\n")]).len(),
         3
     );
+    // A dropped line has a number, as every other line.
+    let steps = [bytes("1+"), signal(), bytes("1\n:nope\n")];
+    let ran = converse(Startup::default(), &interrupt, Script::new(steps));
+    assert_eq!((ran.status, ran.out.len(), ran.err.len()), (2, 0, 1));
+    assert!(ran.err[0].starts_with("kalyx-repl: line 2: "), "{ran:?}");
+}
+
+/// An input of whole lines that sets the flag when the session has taken the
+/// line `last` from it, counted from 1: after the flag was cleared for this
+/// line, and before its request starts.
+struct Late<'a> {
+    bytes: &'a [u8],
+    taken: u32,
+    last: u32,
+    interrupt: Interrupt,
+}
+
+impl Read for Late<'_> {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        panic!("the session reads with fill_buf and consume")
+    }
+}
+
+impl BufRead for Late<'_> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        Ok(self.bytes)
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.bytes = &self.bytes[amount..];
+        self.taken += 1;
+        if self.taken == self.last {
+            self.interrupt.set();
+        }
+    }
+}
+
+#[test]
+fn a_signal_between_reading_a_line_and_its_request_cancels_the_request() {
+    let signalled = |last: u32| {
+        let interrupt = Interrupt::new();
+        let input = Late {
+            bytes: b"let a = 1/3\na + 1/6\n\n:nope\n:help eval\na + 1/6\n",
+            taken: 0,
+            last,
+            interrupt: interrupt.clone(),
+        };
+        converse(Startup::default(), &interrupt, input)
+    };
+    let whole = signalled(0);
+    let half = "value\t0\t1\t0\t1/2";
+    assert_eq!(whole.kinds()[..2], ["committed", "value"]);
+    assert_eq!((whole.out[1].as_str(), whole.status), (half, 2));
+    // The binding is not made, and the next request runs.
+    let first = signalled(1);
+    assert_eq!(first.kinds()[..2], ["error Cancelled", "value"]);
+    assert_eq!(first.out[1], "value\t0\t0\t0\t1/6 + a");
+    // The binding of the line before stays.
+    let second = signalled(2);
+    assert_eq!(second.kinds()[..2], ["committed", "error Cancelled"]);
+    assert_eq!(second.out.last().unwrap(), half);
+    // On a line that asks for no request it cancels none.
+    for last in 3..=5 {
+        assert_eq!(signalled(last), whole, "{last}");
+    }
 }
 
 #[test]

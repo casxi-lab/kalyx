@@ -214,11 +214,12 @@ same cases, `tests/fixtures/startup_options.tsv`.
   `INPUT; ROLE=TEXT; ...`, or `ROLE=TEXT; ...` for an operation that reads no
   input. Every operand but the input is written with the name of its role, so
   `at f; 1` is a usage error. When the first word names no operation, the
-  whole calculation is the input of the operation `literal`: `1/3 + 1/6` is
-  a line, and so are the texts of sets, matrices, intervals and the other
-  literals. A misspelled operation is therefore read as an expression: alone it
-  is a symbol, with more after it it is most often a syntax error, and with an
-  entry `ROLE=TEXT` an error about an unknown role.
+  whole calculation is the input of the operation `literal`, which reads an
+  expression, a string, a truth value, a list, a tuple, a record or a map:
+  `1/3 + 1/6` is a line, and so is `[1, 2]`. A set or an interval is written
+  with its operation, such as `set Icc(0, 1)`. A misspelled operation is read
+  as an expression: alone it is a symbol, with more after it it is most often a
+  syntax error, and with an entry `ROLE=TEXT` an error about an unknown role.
 - **Text.** An input or a `TEXT` ends at a `;` or at the end of the line. A `;`
   inside brackets is text: `(`, `[` and `{` open a level and `)`, `]` and `}`
   close one, without regard to their kind, and a closing one without an open
@@ -231,9 +232,11 @@ same cases, `tests/fixtures/startup_options.tsv`.
 - **Role.** A role goes up to the first `=` of its entry. It may not be empty or
   hold a `;` or a `\`; whether the operation has it is for the library to say.
 
-Three requests cannot be written: one whose operation reads an input that is
-empty, one with a form feed at an end of a text, and one whose variable is empty
-though given, or holds white space.
+Of the requests whose operation is in the dispatch table, whose roles have the
+form above without white space at their ends, and which have an input only when
+the operation reads one, three cannot be written: one whose operation reads an
+input that is empty, one with a form feed at an end of a text, and one whose
+variable is empty though given, or holds white space.
 
 ### Front-end line forms
 
@@ -278,10 +281,12 @@ holds here for what both have. The other spans are:
 | More than a command takes, or a `:help` of no operation | all that follows the command |
 
 An end leaves out the white space before it. Of several problems the first is
-reported: the options from left to right, then `--work` beside `--limits`, then
-the texts and entries from left to right, then a missing input, then the missing
-roles, all in one diagnostic. A request that ends with an error has its result
-line and no diagnostic.
+reported, in this order: a line that is not UTF-8; an invalid command; the
+options from left to right; `--work` beside a `--limits` that sets `max_work`;
+options without a calculation or before a command; the form of a `let`; the
+texts and entries from left to right; a missing input; the missing roles, all in
+one diagnostic. A request that ends with an error has its result line and no
+diagnostic.
 
 The prompt `kalyx> ` goes to standard error, before each line, and only when
 standard input and standard error are both terminals.
@@ -293,14 +298,16 @@ The signal sets a flag, which every `Context` reads through its
 standard input has given bytes or its end, also when the next line was read
 together with the one before. The request before is over then, and the request
 of the line has not started. So a request that has seen the flag set sees it
-set until its end, and a Ctrl-C cancels at most one request.
+set until its end, and a Ctrl-C cancels at most one request. One that comes
+after the end of a line was read and before the request of the line starts
+cancels that request; on a line that asks for no request it cancels none.
 
-- **At an idle prompt.** A Ctrl-C that comes while no request runs cancels none.
-  When a part of the line has been read already, the line is dropped up to its
-  line feed. `Session` bindings, assumptions, and version stay unchanged, and no
-  failure is recorded. The terminal itself drops what was typed on the line and
-  not yet sent. The program goes on waiting for a line and does not write the
-  prompt again.
+- **At an idle prompt.** A Ctrl-C that comes while the program waits for a line,
+  or for the rest of one, cancels no request. When a part of the line has been
+  read already, the line is dropped up to its line feed. `Session` bindings,
+  assumptions, and version stay unchanged, and no failure is recorded. The
+  terminal itself drops what was typed on the line and not yet sent. The program
+  goes on waiting for a line and does not write the prompt again.
 - **During an in-flight request.** The running request stops cooperatively at
   the next `Context` charge point with `ErrorKind::Cancelled`. Because mutating
   requests never enter step 9 on error, `Session` bindings, assumptions, and
@@ -325,10 +332,10 @@ returning the highest status observed across processed lines (`0 < 1 < 2 < 3`)
 and stopping immediately with `3` on any stdin/stdout stream failure. This
 contract links that table rather than duplicating it. It reads the table so:
 
-- Every line that asks for no request and is not blank, a command or dropped by
-  Ctrl-C is a usage error, status `2`: one over the bound, one that is not
-  UTF-8, one with invalid options or a malformed text or entry, and a command
-  that is unknown or does not take what follows it.
+- Every line that asks for no request and is not blank, a valid command or
+  dropped by Ctrl-C is a usage error, status `2`: one over the bound, one that
+  is not UTF-8, one with invalid options or a malformed text or entry, and a
+  command that is unknown or does not take what follows it.
 - An invalid argument of the program is a usage error, status `2`.
 - When the handler of the signal cannot be registered, no session starts, and
   the program exits with status `3`.

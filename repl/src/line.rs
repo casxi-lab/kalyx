@@ -85,11 +85,13 @@ impl Usage {
 ///
 /// # Errors
 ///
-/// The first problem of the line: it is not UTF-8; an option is unknown, is
-/// repeated or has no valid value, from left to right, or none comes before a
-/// request; an entry of the operands is malformed, from left to right; an
-/// operation lacks its input or an operand that it requires; or a command is
-/// unknown or does not take what follows it.
+/// The first problem of the line, in this order: it is not UTF-8; it is a
+/// command that is unknown or does not take what follows it; an option is
+/// unknown, is repeated or has no valid value, from left to right; `--work`
+/// stands beside a `--limits` that sets the same limit; no calculation follows
+/// the options, or a command does; a `let` has no name, no `=` or no
+/// calculation; a text or an entry is malformed, from left to right; or the
+/// operation lacks its input, or operands that it requires.
 pub fn read(bytes: &[u8]) -> Result<Line, Usage> {
     let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
     let line = std::str::from_utf8(bytes).map_err(|error| {

@@ -273,7 +273,7 @@ A line is an operation with its operands, an expression, a binding or a command:
 | Line | What it does |
 | --- | --- |
 | `--var x gcd x^2 - 1; right=x - 1` | Runs an operation, here in the variable `x`. The input comes first, and every other operand after it with the name of its role, separated by `;`. |
-| `1/3 + 1/6`, `{1; 2}` | A line that starts with no operation is an expression or another literal. |
+| `1/3 + 1/6`, `[1, 2]` | A line that starts with no operation is an expression or another literal, such as a list. |
 | `let a = 1/3` | Binds a name to the value of an operation or an expression. |
 | `:get a`, `:vars` | Writes the value of a name; writes the names that are bound. |
 | `:clear a`, `:clear` | Removes one binding; removes all of them. |
@@ -281,7 +281,7 @@ A line is an operation with its operands, an expression, a binding or a command:
 | `:quit`, `:exit` | Ends the session. |
 
 Options come first on the line and hold for its request alone, such as
-`--var x --deadline 500ms factor x^20 - 1`; `--limits`, `--work` and
+`--var x --deadline 500ms factor x^4 - 1`; `--limits`, `--work` and
 `--deadline` before `repl` hold for the whole session. Ctrl-C stops the request
 that is running, and the session goes on. The exit status is the highest one of
 the lines, with the meanings above. The

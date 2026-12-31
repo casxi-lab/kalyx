@@ -20,7 +20,7 @@ use kalyx::session::Session;
 use kalyx::{Context, Limits, Outcome};
 
 mod help;
-pub mod input;
+mod input;
 pub mod line;
 pub mod options;
 pub mod signal;
@@ -31,18 +31,18 @@ use options::Startup;
 use signal::{Interrupt, SignalCancelProbe};
 
 /// The exit status when every line was answered.
-pub const SUCCESS: u8 = 0;
+const SUCCESS: u8 = 0;
 
 /// The exit status when some request ended with an error, or has no line.
-pub const REQUEST_FAILED: u8 = 1;
+const REQUEST_FAILED: u8 = 1;
 
 /// The exit status of a usage error: an argument that the program does not
 /// accept, or a line that is no request.
-pub const USAGE: u8 = 2;
+const USAGE: u8 = 2;
 
 /// The exit status when reading standard input or writing standard output
 /// fails, or when Ctrl-C cannot be handled.
-pub const STREAM_FAILED: u8 = 3;
+const STREAM_FAILED: u8 = 3;
 
 /// The prompt, which standard error gets when it and the input are terminals.
 const PROMPT: &str = "kalyx> ";

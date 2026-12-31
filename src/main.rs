@@ -530,9 +530,9 @@ fn run_session(arguments: &[String]) -> u8 {
     let program = command.get_program().to_string_lossy();
     report(&format!(
         "cannot start {program}: {error}\n\
-         The interactive session is a program of its own. Put {SESSION} beside kalyx or on\n\
-         PATH; in the source of kalyx, cargo build --release --locked in the directory\n\
-         repl builds it."
+         The interactive session is a program of its own, {SESSION}, which belongs beside\n\
+         kalyx or on PATH. In the repository of kalyx, cargo install --locked --path repl\n\
+         installs it."
     ));
     STREAM_FAILED
 }
