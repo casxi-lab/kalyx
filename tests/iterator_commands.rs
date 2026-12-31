@@ -1171,6 +1171,11 @@ fn every_operand_is_read_before_kinds_are_checked_in_order() {
             1,
         ),
         (
+            request("iter-range", "1/2", &[("end", "1"), ("step", "1 +")]),
+            FaultKind::Syntax,
+            2,
+        ),
+        (
             request("iter-range", "0", &[("end", "\"a\""), ("step", "1 +")]),
             FaultKind::Syntax,
             2,

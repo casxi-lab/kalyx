@@ -362,15 +362,13 @@ and the table of value kinds are stated in
 **Status.** Implemented in `src/command.rs` and `src/command/`, with `Session`
 in `src/session.rs` and `src/session/`, at tier A1 (tested with a written
 contract). The command entry is written anew for kalyx after the design rules
-of the architecture: almost all of it is written anew from the earlier
-implementation as a reference (the one exception is the three-outcome match of
-`step_record` in `src/command/iterator.rs`, noted in
-[PORTING](../../../PORTING.md)); the cases of four of its tests are, as the
-rows of
-`tests/collection_commands.rs` and `tests/iterator_commands.rs` in
-[PORTING](../../../PORTING.md) say. Its
-first callers are the command-line program, `src/main.rs`, and the calculator
-job of krepi, built from a pinned commit of the library.
+of the architecture, with the earlier implementation as a reference. No code of
+it is taken over but the name and the three-outcome match of `step_record` in
+`src/command/iterator.rs`; the cases of four of its tests are taken over too,
+as the rows of `tests/collection_commands.rs` and `tests/iterator_commands.rs`
+in [PORTING](../../../PORTING.md) say. Its first callers are the command-line
+program, `src/main.rs`, and the calculator job of krepi, built from a pinned
+commit of the library.
 
 The dispatch table holds 95 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
@@ -2573,11 +2571,12 @@ baseline after every run.
   assumptions does not fit its limits, one whose requests name stored
   values as whole operands and inside expressions, one that binds and queries
   collection and literal values by bound name, exceeds `max_nodes` while a
-  `col-concat` builds its list and `max_work` when the list is committed, and
-  clears them, and one that binds iterators from all eight constructors, steps
-  a range and a zip, materializes finite iterators, refuses infinite ones,
-  exceeds `max_work` in the middle of an `iter-collect` and again when its list
-  is committed, and clears them. It then tests its own
+  `col-concat` builds its list and `max_work` at the last charge before the
+  commit, the unit for binding the finished list, and clears them, and one that
+  binds iterators from all eight constructors, steps a range and a zip,
+  materializes finite iterators, refuses infinite ones, exceeds `max_work` in
+  the middle of an `iter-collect` and again at the unit for binding its
+  finished list, and clears them. It then tests its own
   measurement and allocates the room in which it records the runs, and the live
   bytes after that are the baseline. Each case then runs 100 times. A run of a
   case with one request creates a context with the limits of the case, executes

@@ -483,8 +483,9 @@ lines of the first and 177 of the second. The submodule
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/enumeration.rs`
 has no such line. The submodule
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/operation.rs`,
-252 lines, is the layer that resolves operands by name and is not taken over
-at all. A range includes both of its ends.
+252 lines, is the layer that resolves operands by name; only the name and the
+three-outcome match of its `step_record` are taken over, as the row of
+`tests/iterator_commands.rs` above says. A range includes both of its ends.
 
 | Cut references | Lines of `mod.rs` | Lines of `graph.rs` | Goes to |
 | --- | --- | --- | --- |

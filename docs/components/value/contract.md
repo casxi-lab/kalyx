@@ -1566,9 +1566,10 @@ name such parts on 223 and 177 lines, each in one group below, and
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/enumeration.rs`
 names none. The 252 lines of
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/operation.rs`,
-which take the operands of the commands of iterators by name, are not taken over
-at all and go to the [iterator commands](#iterator-commands) (implemented), and
-those of `iter-map` and `iter-filter` to user functions, 0.3. The
+which take the operands of the commands of iterators by name, go to the
+[iterator commands](#iterator-commands) (implemented), which are written anew
+but for the name and the three-outcome match of `step_record`, and those of
+`iter-map` and `iter-filter` to user functions, 0.3. The
 [porting record](../../../PORTING.md#lines-cut-from-the-reference-iteration-modules)
 lists the lines.
 
