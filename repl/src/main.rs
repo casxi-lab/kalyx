@@ -1,19 +1,11 @@
 //! `kalyx-repl`, the interactive session of kalyx.
 //!
-//! The session is not implemented yet: the program says so on standard error
-//! and exits with status 2.
+//! The session is in the library target of this crate, so that its tests run
+//! the code of the program; `docs/components/repl/contract.md` states what it
+//! does.
 
-#![forbid(unsafe_code)]
-
-use std::io::Write;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    // A standard error that cannot be written to changes nothing: the status
-    // says the same.
-    let _ = writeln!(
-        std::io::stderr(),
-        "kalyx-repl: the interactive session is not implemented yet"
-    );
-    ExitCode::from(2)
+    ExitCode::from(kalyx_repl::run(std::env::args_os().skip(1).collect()))
 }

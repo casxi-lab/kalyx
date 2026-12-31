@@ -7,8 +7,10 @@
 //! further ones, with operands by role in the fifth field of a line, in
 //! argument mode, in line mode and in the library, all compared byte for byte
 //! with the lines of the command entry; and the diagnostics of line mode with
-//! their places in the whole line, which change no result line. The forms, the
-//! line format and the exit statuses are those of `docs/semantics.md`.
+//! their places in the whole line, which change no result line; and `kalyx
+//! repl`, with a script in the place of the program `kalyx-repl`, whose own
+//! tests are in `repl/`. The forms, the line format and the exit statuses are
+//! those of `docs/semantics.md`.
 
 #![allow(
     clippy::expect_used,
@@ -1431,5 +1433,177 @@ fn argument_mode_runs_approx_and_matches_library_byte_for_byte() {
         assert!(output.stdout.starts_with(prefix), "{label}");
         let expected = entry_line(&req, Limits::new()).expect("library line");
         assert_eq!(output.stdout, expected, "{label}");
+    }
+}
+
+/// `kalyx repl` with a script in the place of `kalyx-repl`.
+#[cfg(unix)]
+mod session {
+    use std::fs::{OpenOptions, create_dir_all, hard_link, remove_dir_all};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    /// The most that a limit can be.
+    const MOST: &str = "18446744073709551615";
+
+    /// A new directory for the test `test`, with nothing in it.
+    fn directory(test: &str) -> PathBuf {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+        // The directory is there when the test has run before.
+        let _ = remove_dir_all(&path);
+        create_dir_all(&path).unwrap();
+        path
+    }
+
+    /// Writes the script `script` as `kalyx-repl` in `directory`, with the
+    /// permissions `mode`. No child starts meanwhile, since one that held the
+    /// open file for a moment would keep the script from being executed.
+    fn put_session(directory: &Path, script: &str, mode: u32) {
+        let _starting = starting();
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(directory.join("kalyx-repl"))
+            .unwrap();
+        writeln!(file, "#!/bin/sh\n{script}").unwrap();
+    }
+
+    /// The program, linked into `directory`, with `arguments` and no other
+    /// directory than `path` in `PATH`.
+    fn program(directory: &Path, path: &Path, arguments: &[&str]) -> Command {
+        let program = directory.join("kalyx");
+        if !program.exists() {
+            hard_link(PROGRAM, &program).unwrap();
+        }
+        let mut command = Command::new(program);
+        command.args(arguments).env("PATH", path);
+        command
+    }
+
+    /// Runs `command` with `input` on its standard input; its number, its
+    /// status and the lines of standard output and of standard error.
+    fn finish(command: &mut Command, input: &str) -> (u32, i32, Vec<String>, Vec<String>) {
+        let mut child = start(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
+        let number = child.id();
+        // A program that does not start the session reads no input.
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        let output = child.wait_with_output().unwrap();
+        let lines = |bytes: &[u8]| {
+            let text = std::str::from_utf8(bytes).unwrap();
+            text.lines().map(str::to_string).collect()
+        };
+        (
+            number,
+            status(&output),
+            lines(&output.stdout),
+            lines(&output.stderr),
+        )
+    }
+
+    #[test]
+    fn the_repl_replaces_the_process_and_gets_the_normal_options() {
+        let here = directory("repl-options");
+        // The script writes its own number and its arguments, reads a line,
+        // writes it to both outputs, and ends with a status of its own.
+        let script = "echo $$\nfor text; do echo \"$text\"; done\nread line\n\
+                      echo \"$line\"\necho \"$line\" >&2\nexit 7";
+        put_session(&here, script, 0o755);
+        let defaults = "max_input_bytes=65536;max_output_bytes=65536;max_depth=128;\
+                        max_nodes=8192;max_storage_bytes=262144;max_integer_bits=4096;\
+                        max_exponent=4096";
+        for (options, limits, deadline) in [
+            (
+                &[][..],
+                format!("max_work=100000;{defaults};max_frames=32"),
+                None,
+            ),
+            (
+                &[
+                    "--work",
+                    MOST,
+                    "--deadline",
+                    "3ms",
+                    "--limits",
+                    "max_frames=5",
+                ],
+                format!("max_work={MOST};{defaults};max_frames=5"),
+                Some("3000000ns"),
+            ),
+        ] {
+            let arguments = [options, &["repl"]].concat();
+            let run = finish(&mut program(&here, &here, &arguments), "a line\n");
+            let mut out = vec![run.0.to_string(), "--limits".to_string(), limits];
+            if let Some(deadline) = deadline {
+                out.extend(["--deadline".to_string(), deadline.to_string()]);
+            }
+            out.push("a line".to_string());
+            assert_eq!(run, (run.0, 7, out, vec!["a line".to_string()]));
+        }
+    }
+
+    #[test]
+    fn a_missing_companion_exits_with_3() {
+        let here = directory("repl-missing");
+        let missing = finish(&mut program(&here, &here, &["repl"]), "");
+        // One that is there but cannot be executed is not passed over for the
+        // one that `PATH` finds.
+        let path = directory("repl-missing-path");
+        put_session(&path, "echo path", 0o755);
+        put_session(&here, "echo beside", 0o644);
+        let barred = finish(&mut program(&here, &path, &["repl"]), "");
+        for (_, status, out, err) in [missing, barred] {
+            assert_eq!((status, out.len()), (3, 0), "{err:?}");
+            assert!(err[0].starts_with("kalyx: cannot start "), "{err:?}");
+            assert!(err[0].contains("kalyx-repl: "), "{err:?}");
+            let advice = err[1..].join(" ");
+            assert!(advice.contains("beside kalyx or on PATH"), "{advice}");
+            assert!(
+                advice.contains("cargo install --locked --path repl installs it"),
+                "{advice}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_companion_beside_the_program_comes_first() {
+        let here = directory("repl-beside");
+        let path = directory("repl-path");
+        put_session(&path, "echo path", 0o755);
+        let run = finish(&mut program(&here, &path, &["repl"]), "");
+        assert_eq!((run.1, run.2), (0, vec!["path".to_string()]));
+        put_session(&here, "echo beside", 0o755);
+        let run = finish(&mut program(&here, &path, &["repl"]), "");
+        assert_eq!((run.1, run.2), (0, vec!["beside".to_string()]));
+    }
+
+    #[test]
+    fn the_repl_command_rejects_other_arguments() {
+        let here = directory("repl-rejects");
+        put_session(&here, "echo started", 0o755);
+        for arguments in [
+            &["--var", "x", "repl"][..],
+            &["--operand", "a=b", "repl"],
+            &["repl", "extra"],
+            &["repl", ""],
+            &["repl", "--work", "5"],
+            &["--work", "5", "--limits", "work=5", "repl"],
+            &["--deadline", "5", "repl"],
+        ] {
+            let (_, status, out, err) = finish(&mut program(&here, &here, arguments), "");
+            assert_eq!((status, out.len()), (2, 0), "{arguments:?}");
+            assert!(err[0].starts_with("kalyx: "), "{err:?}");
+        }
+        // In line mode `repl` is the name of no operation, as before.
+        let (_, status, out, _) = finish(&mut program(&here, &here, &[]), "repl\t\t1\n");
+        assert_eq!(status, 1);
+        assert!(out[0].contains("\tUnsupported\t"), "{out:?}");
     }
 }

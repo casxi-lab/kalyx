@@ -397,9 +397,8 @@ The dispatch table holds 95 operations, and its
 - `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
   `assumptions` and `series-coeff` run only through `Session::execute`.
 
-User functions and the interactive REPL are not implemented yet, and sessions
-only in part; [current deviations](#current-deviations) states what the code
-does today.
+User functions are not implemented yet, and sessions only in part;
+[current deviations](#current-deviations) states what the code does today.
 
 ## Scope
 
@@ -3230,7 +3229,7 @@ registered, and none of its code has been extracted.
 The group below changes what a caller sees: the parts that are not
 implemented yet.
 
-Three parts of this contract are planned for release 0.3 and not implemented
+Two parts of this contract are planned for release 0.3 and not implemented
 yet, the first of them only in part:
 
 - **Sessions.** `kalyx::session::Session` has all its methods, and steps 2b and
@@ -3246,11 +3245,6 @@ yet, the first of them only in part:
 - **User functions.** [The fallback line](#the-fallback-line) and
   [Table 2](#table-2-the-limits-and-who-enforces-them) state how their calls
   use `max_frames`. No operation defines or calls one.
-- **The interactive REPL.** [Unified exit codes](#unified-exit-codes) states
-  the statuses of the REPL and of a `kalyx repl` that does not find
-  `kalyx-repl`. Neither exists yet: `kalyx repl` is an operation without
-  an input, a usage error with the status `2`, and `kalyx repl INPUT` a
-  request for an unknown operation, with the status `1`.
 
 The deviations that [the fallback line](#the-fallback-line) asks for here are
 the examples and the generated requests that an operation entering a listed

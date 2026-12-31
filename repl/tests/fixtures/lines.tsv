@@ -1,0 +1,148 @@
+case	line	reading	translation	status	output	span
+L001	eval 1/3 + 1/6	request	eval |  | 1/3 + 1/6	0	value	-
+L002	   eval   1+1   	request	eval |  | 1+1	0	value	-
+L003	eval -2	request	eval |  | -2	0	value	-
+L004	eval\t1	request	eval |  | 1	0	value	-
+L005	--var x diff x^2	request	diff | x | x^2	0	value	-
+L006	diff x^2	request	diff |  | x^2	1	error Syntax	-
+L007	diff x x^2	request	diff |  | x x^2	1	error Syntax	-
+L008	--var x gcd x^2 - 1; right=x - 1	request	gcd | x | x^2 - 1 | right=x - 1	0	value	-
+L009	--var x gcd x^2 - 1 ;  right = x - 1	request	gcd | x | x^2 - 1 | right=x - 1	0	value	-
+L010	round 7/4; bits=2; rounding=nearest	request	round |  | 7/4 | bits=2 | rounding=nearest	0	answer	-
+L011	subs x - y; binding=x = y; binding=y = x	request	subs |  | x - y | binding=x = y | binding=y = x	0	value	-
+L012	--var x rel-and 1/x > 0; right=x <= 2	request	rel-and | x | 1/x > 0 | right=x <= 2	0	answer	-
+L013	poly-ring variables=x, y; monomial_order=lex	request	poly-ring |  |  | variables=x, y | monomial_order=lex	0	answer	-
+L014	iter-product	request	iter-product |  | 	0	answer	-
+L015	iter-product source=[0, 1]; source=[2, 3]	request	iter-product |  |  | source=[0, 1] | source=[2, 3]	0	answer	-
+L016	at x	usage	missing operand point	2	-	0..4
+L017	--var x gcd x^2 - 1	usage	missing operand right	2	-	8..19
+L018	--var x gcd	usage	missing INPUT	2	-	8..11
+L019	eval	usage	missing INPUT	2	-	0..4
+L020	set	usage	missing INPUT	2	-	0..3
+L021	round 7/4; bits=2	usage	missing operand rounding	2	-	0..17
+L022	subs x	usage	missing operand binding	2	-	0..6
+L023	--var x gcd ; right=x	usage	missing INPUT	2	-	8..21
+L024	  --var x gcd x^2 - 1 	usage	missing operand right	2	-	10..21
+L025	let a = gcd x^2 - 1	usage	missing operand right	2	-	8..19
+L026	let a = set	usage	missing INPUT	2	-	8..11
+L027	session-set name=a; operation=session-vars	usage	missing operand name	2	-	0..42
+L028	session-set x; name=a; operation=gcd	request	session-set |  | x | name=a | operation=gcd	1	error Syntax	-
+L029	--var x gcd x^2 - 1; x - 1	usage	an operand has no `=`	2	-	21..26
+L030	eval ;	usage	an operand is empty	2	-	6..6
+L031	--var x gcd x; right=x;	usage	an operand is empty	2	-	23..23
+L032	--var x gcd x; =3	usage	an operand has an empty role	2	-	15..15
+L033	--var x gcd x; ri\\ght=3	usage	the role of an operand holds a backslash	2	-	17..18
+L034	--var x gcd x; right=	request	gcd | x | x | right=	1	error-at Syntax	-
+L035	--var x gcd x; right=x; bogus=1	request	gcd | x | x | right=x | bogus=1	1	error-at Unsupported	-
+L036	eval 1;2	usage	an operand has no `=`	2	-	7..8
+L037	eval 1\\;2	request	eval |  | 1;2	1	error Syntax	-
+L038	eval 1 \\\\ 2	request	eval |  | 1 \\ 2	1	error Syntax	-
+L039	eval 1\\2	usage	an unknown escape	2	-	6..8
+L040	eval 1\\	usage	a backslash ends the line	2	-	6..7
+L041	eval 1\\\r	usage	a backslash ends the line	2	-	6..7
+L042	eval 1\\ 	request	eval |  | 1 	0	value	-
+L043	literal \\(1; 2\\]	usage	the role of an operand holds a backslash	2	-	14..15
+L044	literal (1; 2]	request	literal |  | (1; 2]	1	error Syntax	-
+L045	literal \\"a	request	literal |  | "a	1	error Syntax	-
+L046	literal "é"; x	usage	an operand has no `=`	2	-	14..15
+L047	--var x gcd (x + 1; right=x	usage	missing operand right	2	-	8..27
+L048	--var x gcd (x+1); right=x + (1	request	gcd | x | (x+1) | right=x + (1	1	error-at Syntax	-
+L049	col-concat "a;b=\\"c"; right="|;"	request	col-concat |  | "a;b=\\"c" | right="|;"	0	answer	-
+L050	literal "a\\nb"	request	literal |  | "a\\nb"	0	answer	-
+L051	col-len "abc; right=2	request	col-len |  | "abc; right=2	1	error Syntax	-
+L052	col-equal {a: 1}; right=record(a: 1)	request	col-equal |  | {a: 1} | right=record(a: 1)	0	answer	-
+L053	approx x; precision=bits: 30\\; rounding: nearest\\; abs: 1/1000000\\; rel: 1/1000000\\; guards: 0..16\\; iterations: 100; scope=-; binding=x=[1, 2]	request	approx |  | x | precision=bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..16; iterations: 100 | scope=- | binding=x=[1, 2]	0	state	-
+L054	poly-ring x, y; monomial_order=lex	usage	an operand has no `=`	2	-	10..14
+L055	session-vars x	usage	an operand has no `=`	2	-	13..14
+L056	member D; quotient	usage	an operand has no `=`	2	-	10..18
+L057	--work 100 eval 1	request	eval |  | 1	0	value	-
+L058	--work 0 eval 1	request	eval |  | 1	1	error ResourceLimit	-
+L059	--limits max_nodes=1 eval x + y	request	eval |  | x + y	1	error ResourceLimit	-
+L060	--limits max_nodes=9;max_work=5 eval 1	request	eval |  | 1	1	error ResourceLimit	-
+L061	--limits max_nodes=9; eval 1	usage	--limits needs settings `field=value`	2	-	9..21
+L062	--limits max_output_bytes=4 eval 1	request	eval |  | 1	1	-	-
+L063	--limits - eval 1	request	eval |  | 1	0	value	-
+L064	--deadline 0s eval 1	request	eval |  | 1	1	error DeadlineExceeded	-
+L065	--work x eval 1	usage	--work needs a whole number of 64 bits, in decimal digits only	2	-	7..8
+L066	--work	usage	--work needs a whole number of 64 bits, in decimal digits only	2	-	0..6
+L067	--work 5	usage	an option needs an operation	2	-	0..8
+L068	--work 5 --work 6 eval 1	usage	--work may not be repeated	2	-	9..15
+L069	--work 5 --limits work=6 eval 1	usage	--work and --limits both set max_work	2	-	9..17
+L070	--limits nope=1 eval 1	usage	--limits needs settings `field=value`	2	-	9..15
+L071	--deadline 5 eval 1	usage	--deadline needs a whole number and a unit, ns, us, ms or s, such as 500ms, of at most 2^64 - 1 nanoseconds	2	-	11..12
+L072	--deadline	usage	--deadline needs a whole number and a unit, ns, us, ms or s, such as 500ms, of at most 2^64 - 1 nanoseconds	2	-	0..10
+L073	--operand right=x gcd x	usage	unknown option	2	-	0..9
+L074	--nope 1 eval 1	usage	unknown option	2	-	0..6
+L075	eval 1 --work 5	request	eval |  | 1 --work 5	1	error Syntax	-
+L076	--work 5 :vars	usage	a command that starts with `:` takes no option	2	-	9..14
+L077	1+1	request	literal |  | 1+1	0	value	-
+L078	-2 + 3	request	literal |  | -2 + 3	0	value	-
+L079	--2	request	literal |  | --2	0	value	-
+L080	--x + 1	usage	unknown option	2	-	0..3
+L081	"a;b"	request	literal |  | "a;b"	0	answer	-
+L082	[1, 2]	request	literal |  | [1, 2]	0	answer	-
+L083	x	request	literal |  | x	0	value	-
+L084	nosuch	request	literal |  | nosuch	0	value	-
+L085	nosuch -2	request	literal |  | nosuch -2	0	value	-
+L086	nosuch x	request	literal |  | nosuch x	1	error Syntax	-
+L087	nosuch x; y	usage	an operand has no `=`	2	-	10..11
+L088	nosuch x y z	request	literal |  | nosuch x y z	1	error Syntax	-
+L089	eval(1+2)	request	literal |  | eval(1+2)	1	error Syntax	-
+L090	1+	request	literal |  | 1+	1	error Syntax	-
+L091	# comment	request	literal |  | # comment	1	error Syntax	-
+L092	eval\u1	request	literal |  | eval\u1	1	error Syntax	-
+L093	eval 1\0	request	eval |  | 1\0	1	error Syntax	-
+L094	gdc x^2; right=x	request	literal |  | gdc x^2 | right=x	1	error-at Unsupported	-
+L095	quit	request	literal |  | quit	0	value	-
+L096	let a = 1/3	let a	literal |  | 1/3	0	committed	-
+L097	let a=2	let a	literal |  | 2	0	committed	-
+L098	let a = eval 1/3	let a	eval |  | 1/3	0	committed	-
+L099	let a = nosuch	let a	literal |  | nosuch	0	committed	-
+L100	--var x let p = expand (x+1)^2	let p	expand | x | (x+1)^2	0	committed	-
+L101	let p = --var x expand (x+1)^2	let p	literal |  | --var x expand (x+1)^2	1	error Syntax	-
+L102	--work 0 let a = eval 1	let a	eval |  | 1	1	error ResourceLimit	-
+L103	let	usage	expected let NAME = CALCULATION	2	-	0..3
+L104	let a	usage	expected let NAME = CALCULATION	2	-	0..5
+L105	let = 1	usage	expected let NAME = CALCULATION	2	-	0..7
+L106	let a =	usage	expected let NAME = CALCULATION	2	-	0..7
+L107	let bad name=2	let bad name	literal |  | 2	1	error-at InvalidBinding	-
+L108	let pi = 3	let pi	literal |  | 3	1	error-at Unsupported	-
+L109	let a == 1	let a	literal |  | = 1	1	error Syntax	-
+L110	let a = b = c	let a	literal |  | b = c	1	error Syntax	-
+L111	LET a = 1	request	literal |  | LET a = 1	1	error Syntax	-
+L112	let=1	request	literal |  | let=1	1	error Syntax	-
+L113	--limits max_output_bytes=4 let a = 1	let a	literal |  | 1	1	-	-
+L114	let a = approx x; precision=bits: 30\\; rounding: nearest\\; abs: 1/1000000\\; rel: 1/1000000\\; guards: 0..16\\; iterations: 100; scope=-; binding=x=[1, 2]	let a	approx |  | x | precision=bits: 30; rounding: nearest; abs: 1/1000000; rel: 1/1000000; guards: 0..16; iterations: 100 | scope=- | binding=x=[1, 2]	0	state	-
+L115	let a = session-get name=b	let a	session-get |  |  | name=b	1	error-at Unsupported	-
+L116	let a = assumptions	let a	assumptions |  | 	0	committed	-
+L117	session-get name=a	request	session-get |  |  | name=a	1	error-at UnknownSymbol	-
+L118	session-get name=	request	session-get |  |  | name=	1	error-at InvalidBinding	-
+L119	session-clear	request	session-clear |  | 	0	committed	-
+L120	assume x: positive; mode=replace	request	assume |  | x: positive | mode=replace	0	committed	-
+L121	assumptions scope=x: real; scope=y: real	request	assumptions |  |  | scope=x: real | scope=y: real	0	answer	-
+L122	session-set 1/3; name=a; operation=eval	request	session-set |  | 1/3 | name=a | operation=eval	0	committed	-
+L123	:get a	request	session-get |  |  | name=a	1	error-at UnknownSymbol	-
+L124	:get	usage	:get needs a name	2	-	0..4
+L125	:get a b	usage	:get takes one name	2	-	5..8
+L126	:get pi	request	session-get |  |  | name=pi	1	error-at Unsupported	-
+L127	:vars	request	session-vars |  | 	0	answer	-
+L128	:vars x	usage	:vars takes nothing after it	2	-	6..7
+L129	:clear	request	session-clear |  | 	0	committed	-
+L130	:clear a	request	session-clear |  |  | name=a	0	committed	-
+L131	:clear a b	usage	:clear takes one name	2	-	7..10
+L132	:help	help	-	0	-	-
+L133	:help gcd	help	gcd	0	-	-
+L134	:help nosuch	usage	no such operation	2	-	6..12
+L135	:help :get	usage	no such operation	2	-	6..10
+L136	:help let	usage	no such operation	2	-	6..9
+L137	:quit	quit	-	0	-	-
+L138	:exit	quit	-	0	-	-
+L139	:quit extra	usage	:quit takes nothing after it	2	-	6..11
+L140	:QUIT	usage	unknown command	2	-	0..5
+L141	:nope	usage	unknown command	2	-	0..5
+L142	:	usage	unknown command	2	-	0..1
+L143	: get a	usage	unknown command	2	-	0..1
+L144		blank	-	0	-	-
+L145	  \t 	blank	-	0	-	-
+L146	eval 1\r	request	eval |  | 1	0	value	-
+L147	:quit\r	quit	-	0	-	-

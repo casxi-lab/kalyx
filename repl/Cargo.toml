@@ -15,9 +15,9 @@ rust-version = "1.99"
 
 [dependencies]
 kalyx = { path = ".." }
-# For Ctrl-C, which will set a flag that the running request reads, through a
-# handler that is safe to register. Only the flag will be used, so the iterator
-# and the channel of the default features are left out.
+# For Ctrl-C, which sets a flag that the running request reads, through a
+# handler that is safe to register. Only the flag is used, so the iterator and
+# the channel of the default features are left out.
 signal-hook = { version = "=0.4.6", default-features = false }
 
 # The lints of the kalyx package hold here too. Explicit panics are denied in
