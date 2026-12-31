@@ -1314,6 +1314,88 @@ fn assumption_interior_domain_interior_and_piecewise_stability_rules() {
     );
 }
 
+// An operand of an `and` or an `or` can have no truth value where the whole has one.
+// The two guards of a differentiation step have a truth value there all the same.
+#[test]
+fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
+    use super::differentiate::{domain_interior, stability};
+
+    let c = &mut ctx();
+    let y = Term::symbol("y", c).unwrap();
+    let empty = Assumptions::new();
+    let real = empty.with("y", Property::Real, true, c).unwrap();
+    let undecided = "and(y != 0, -1 + y != 0, -1 + y^(-1) != 0)";
+    for (scope, condition, interior, constant) in [
+        // One comparison has a truth value wherever the condition has one.
+        (&real, "1/y != 1", "true", "-1 + y^(-1) != 0"),
+        // At `x = 0` and at `y = 0`, the first operand alone decides.
+        (
+            &real,
+            "or(y <= 1, 1/x != 1)",
+            "or(and(x != 0, x^(-1) != 1), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &empty,
+            "or(y <= 1, 1/x < 1)",
+            "and(x != 0, x^(-1) < 1, is_real(x^(-1)))",
+            "false",
+        ),
+        (
+            &real,
+            "or(y <= 1, not(and(1/x != 1, x > 1)))",
+            "or(and(x != 0, not(x^(-1) != 1)), and(y < 1, y <= 1), and(is_real(x), not(x > 1)))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(y <= 1, is_zero(1/x - 1))",
+            "or(and(x != 0, is_zero(-1 + x^(-1))), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(y <= 1, piecewise(x > 1, 1/x, 2) != 1)",
+            "or(and(piecewise(x > 1, x^(-1), 2) != 1, defined(piecewise(x > 1, x^(-1), 2))), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        // Either operand is true on an open set, and the guard is, too.
+        (
+            &real,
+            "or(y < 1, 1/y != 1)",
+            "or(y^(-1) != 1, y < 1)",
+            undecided,
+        ),
+        (&real, "and(y > 1, 1/y != 1)", "true", undecided),
+        (&real, "not(or(y < 1, 1/y != 1))", "false", undecided),
+        // Of operands that refute each other, only one can be true.
+        (
+            &real,
+            "or(and(y <= 1, 1/x != 1), not(1/x != 1))",
+            "or(not(x^(-1) != 1), and(x^(-1) != 1, y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(y <= 1, 1/x != 1, not(or(y <= 1, 1/x != 1)))",
+            "or(not(or(x^(-1) != 1, y <= 1)), and(x != 0, x^(-1) != 1), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(and(y <= 1, 1/x != 1), not(and(y <= 1, 1/x != 1)))",
+            "or(and(x^(-1) != 1, y < 1, y <= 1), and(not(and(x^(-1) != 1, y <= 1)), or(not(x^(-1) != 1), not(y <= 1))))",
+            "-1 + y != 0",
+        ),
+    ] {
+        let parsed = parse_condition(condition, c).unwrap();
+        let guard = domain_interior(&parsed, "y", &y, scope, c).unwrap();
+        assert_eq!(guard.display(c).unwrap(), interior, "{condition}");
+        let guard = stability(&parsed, "y", &y, scope, c).unwrap();
+        assert_eq!(guard.display(c).unwrap(), constant, "{condition}");
+    }
+}
+
 #[test]
 fn jet_order_propagation_for_inverse_multiply_and_composition() {
     use std::collections::BTreeMap;

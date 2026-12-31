@@ -4,9 +4,10 @@ The fixtures hold exact answers that were computed independently of kalyx and
 taken over from the earlier implementation without running any of its code (see
 [Sources](#sources)). There are two exceptions. kalyx itself wrote
 `stored_names_regression.tsv` at a fixed commit, so its rows show that an answer
-changed, not that it is right. The rows of `domain_conditions.tsv` were written
-for kalyx after the rules of its contracts: the answers are those of kalyx, and
-the values that are given for them were derived by hand:
+changed, not that it is right. The rows of `domain_conditions.tsv` and of
+`f_diff_conditions.tsv` were written for kalyx after the rules of its contracts:
+the answers are those of kalyx, and the values that are given for them were
+derived without it:
 
 - `integer_paths.tsv` holds 518 exact answers for the integer and mixed
   paths of rational arithmetic at word boundaries of 31 to 1024 bits. The
@@ -143,6 +144,15 @@ the values that are given for them were derived by hand:
   a value first, and compares the answer byte for byte.
   `the_answers_of_the_fixture_have_the_derived_values` evaluates the answers at
   the points with `approx`, which decides 127 of them, and compares the values.
+- `f_diff_conditions.tsv` holds 34 requests of `f-diff` with their answers and the
+  derivative at 46 points. In 32 of them an operand of an `and` or an `or` has no
+  truth value at the point and another one decides the condition, so that the
+  input has a derivative there; the other two are of the kind whose answers do not
+  depend on this. `the_requests_of_the_fixture_have_their_answers` compares these
+  answers too, and
+  `a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one` checks with
+  `approx`, at the 35 points of the rows without a `derivative` in the input, that
+  the condition holds exactly where the input has a derivative.
 
 ## Format
 
@@ -552,6 +562,16 @@ case	stored	operation	variable	input	operands	answer	values
 
 The test rejects another header row and a row without exactly eight columns.
 
+### `f_diff_conditions.tsv`
+
+The columns are those of [`domain_conditions.tsv`](#domain_conditionstsv).
+
+| Column | Content |
+| --- | --- |
+| `case` | What the row is about and a number: `found` (5 rows) are requests as a random comparison found them and `found, shorter` (4) the same in short; `false operand`, `not` and `closed intervals` (2 each) are other conditions; `real variable` (3), `second derivative` (3) and `third derivative` (1) have another `scope` or `order`; in `nonreal parameter` (3) and `nonreal operand` (1) an order has an operand that is not real; `predicate` (2) and `call` (1) are other operands without a value; `nested branch`, `nested condition` and `factor` (1 each) are places of the `piecewise`; the answers of `unchanged` (2) are those of release 0.2. |
+| `stored` | `-`: no row needs a session. |
+| `values` | The derivative at each point, of the order that the row asks for, or `none` where the input has none. |
+
 ## Sources
 
 The 518 rows of `integer_paths.tsv` come from
@@ -784,3 +804,13 @@ points that `approx` does not decide this is the only check of the value: it
 evaluates no `substitute` and no `derivative`, and it cannot tell that
 `log(4) - 2*log(2)` is 0. The answers of the rows without points are compared as
 text only. The SHA-256 of the file is `c7e29849e111655633938af223d26f5c837d15d4f5bd86d20c31cf8163e2a8be`.
+
+The 34 rows of `f_diff_conditions.tsv` come from no other implementation either.
+The derivatives in the column `values` were computed by two programs that share no
+code with kalyx or with each other, from the text of the input and with exact
+numbers: at the point and on both sides of it. kalyx wrote the column `answer`, and
+the same two programs found that each condition holds exactly where the input has
+the derivative, and that the text then has its value. The text of 32 answers holds a
+formal `derivative`, which `approx` does not evaluate, so no test of this
+repository checks the value. The SHA-256 of the file is
+`9ea830319fbc0cac5b2b1396e06af8e26b0a31a7bc4b5a034602fb9f1dcdb936`.
