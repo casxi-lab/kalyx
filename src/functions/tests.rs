@@ -1359,6 +1359,12 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
             "or(and(piecewise(x > 1, x^(-1), 2) != 1, defined(piecewise(x > 1, x^(-1), 2))), and(y < 1, y <= 1))",
             "-1 + y != 0",
         ),
+        (
+            &real,
+            "or(y <= 1, x < 1)",
+            "or(and(x < 1, is_real(x)), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
         // Either operand is true on an open set, and the guard is, too.
         (
             &real,
@@ -1406,6 +1412,70 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
             "or(and(y <= 1, 1/x != 1), not(and(y <= 1, 1/x != 1)))",
             "or(and(x^(-1) != 1, y < 1, y <= 1), and(not(and(x^(-1) != 1, y <= 1)), or(not(x^(-1) != 1), not(y <= 1))))",
             "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(y <= 1, not(and(y <= 1, 1/x != 1)))",
+            "or(and(y < 1, y <= 1), and(or(not(x^(-1) != 1), not(y <= 1)), or(not(y <= 1), and(x != 0, not(x^(-1) != 1)))))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(1/x <= 1, and(y <= 1, 1/x < 2), not(or(1/x <= 1, and(y <= 1, 1/x < 2))))",
+            "or(x^(-1) <= 1, and(y < 1, x^(-1) < 2, y <= 1), and(not(or(x^(-1) <= 1, and(x^(-1) < 2, y <= 1))), or(not(x^(-1) < 2), not(y <= 1))))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(1/t != 3, and(y <= 1, 1/x != 1), not(or(1/t != 3, and(y <= 1, 1/x != 1))))",
+            "or(and(t != 0, t^(-1) != 3), and(x^(-1) != 1, y < 1, y <= 1), and(not(or(t^(-1) != 3, and(x^(-1) != 1, y <= 1))), or(not(x^(-1) != 1), not(y <= 1))))",
+            "-1 + y != 0",
+        ),
+        // An operand that contradicts itself is true nowhere.
+        (
+            &real,
+            "or(y <= 1, and(1/x != 1, not(1/x != 1)))",
+            "and(y < 1, y <= 1)",
+            "-1 + y != 0",
+        ),
+        // The part that has to be true asks for the value of the operand in the other.
+        (
+            &real,
+            "or(y <= 1, and(1/x != 1, or(1/x != 2, 1/t != 3)))",
+            "or(and(x != 0, x^(-1) != 1, or(x^(-1) != 2, and(t != 0, t^(-1) != 3))), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        (
+            &real,
+            "or(y <= 1, and(1/x != 1, or(1/x < 2, y != 3)))",
+            "or(and(x != 0, x^(-1) != 1, or(y != 3, x^(-1) < 2), or(y != 3, and(x != 0, x^(-1) < 2, is_real(x^(-1))))), and(y < 1, y <= 1))",
+            "and(-3 + y != 0, -1 + y != 0)",
+        ),
+        // Each of many operands gives the value of `1/y`.
+        (
+            &real,
+            "or(1/y <= 1, 1/y <= 2, 1/y <= 3, 1/y <= 4, 1/y <= 5)",
+            "or(and(y^(-1) < 1, y^(-1) <= 1), and(y^(-1) < 2, y^(-1) <= 2), and(y^(-1) < 3, y^(-1) <= 3), and(y^(-1) < 4, y^(-1) <= 4), and(y^(-1) < 5, y^(-1) <= 5))",
+            "and(y != 0, -5 + y^(-1) != 0, -4 + y^(-1) != 0, -3 + y^(-1) != 0, -2 + y^(-1) != 0, -1 + y^(-1) != 0)",
+        ),
+        (
+            &real,
+            "or(and(y <= 1, 1/x <= 1), and(y <= 2, 1/x <= 2), and(y <= 3, 1/x <= 3), and(y <= 4, 1/x <= 4), and(y <= 5, 1/x != 5))",
+            "or(and(x != 0, y < 1, y <= 1, x^(-1) <= 1, is_real(x^(-1))), and(x != 0, y < 2, y <= 2, x^(-1) <= 2, is_real(x^(-1))), and(x != 0, y < 3, y <= 3, x^(-1) <= 3, is_real(x^(-1))), and(x != 0, y < 4, y <= 4, x^(-1) <= 4, is_real(x^(-1))), and(x^(-1) != 5, y < 5, y <= 5))",
+            "and(-5 + y != 0, -4 + y != 0, -3 + y != 0, -2 + y != 0, -1 + y != 0)",
+        ),
+        (
+            &real,
+            "or(and(y <= 1, 1/x != 1), and(y <= 2, 1/x != 2), and(y <= 3, 1/x != 3), and(y <= 4, 1/x != 4), and(y <= 5, 1/t != 5))",
+            "or(and(t != 0, t^(-1) != 5, y < 5, y <= 5), and(x != 0, x^(-1) != 1, y < 1, y <= 1), and(x != 0, x^(-1) != 2, y < 2, y <= 2), and(x != 0, x^(-1) != 3, y < 3, y <= 3), and(x != 0, x^(-1) != 4, y < 4, y <= 4))",
+            "and(-5 + y != 0, -4 + y != 0, -3 + y != 0, -2 + y != 0, -1 + y != 0)",
+        ),
+        // The part of a negation can have no truth value, either.
+        (
+            &real,
+            "or(y < 1, not(1/y != 1))",
+            "y < 1",
+            "and(y != 0, -1 + y != 0, -1 + y^(-1) != 0)",
         ),
     ] {
         let parsed = parse_condition(condition, c).unwrap();
