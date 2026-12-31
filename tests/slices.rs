@@ -21,11 +21,14 @@
 //! replays the rows of an enabled slice, each row that it runs as one request
 //! through `execute`, but for the cases of `assume` and `assumptions`, which
 //! run in a session. It compares only the answer, read with `parse` and
-//! compared by canonical form, the result state and the error kind, never
-//! display text or work, and reports a row that no request can express yet as a
-//! difference. A scope, a ring and the operands of a command become entries of
-//! the operand table of the request, and a condition and a scope of an answer
-//! are split from its text. The rows of the pending slices are counted.
+//! compared by canonical form (except that a string, list, tuple, record or
+//! map answer is read whole with `parse_literal` without splitting ` where `
+//! or ` assuming ` and compared by `stored_eq`, and a truth value is compared
+//! by its keyword), the result state and the error kind, never display text or
+//! work, and reports a row that no request can express yet as a difference. A
+//! scope, a ring and the operands of a command become entries of the operand
+//! table of the request, and a condition and a scope of an answer are split
+//! from its text. The rows of the pending slices are counted.
 //!
 //! A case of `assume` or `assumptions` runs through `Session::execute` in a new
 //! session, a case of `assume` as up to two requests. Its answer is a scope,
@@ -72,7 +75,7 @@ use kalyx::real_roots::{
     number_field_from_embedding,
 };
 use kalyx::session::Session;
-use kalyx::syntax::{parse_condition, parse_real_set, parse_scope};
+use kalyx::syntax::{parse_condition, parse_literal, parse_real_set, parse_scope};
 use kalyx::term::Term;
 use kalyx::{
     Completeness, Context, ErrorKind, Evidence, FaultKind, Guarantee, LimitExceeded, LimitField,
@@ -414,7 +417,7 @@ static SLICES: [Slice; 23] = [
     },
     Slice {
         name: "collections",
-        state: SliceState::Pending,
+        state: SliceState::Enabled,
         cli: CliSelector::Commands(&[
             "col-concat",
             "col-contains",
@@ -949,6 +952,25 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                 }
                 ((*input).to_owned(), ops)
             }
+            ("col-len", [input]) => ((*input).to_owned(), Vec::new()),
+            ("col-elem", [input, position]) => (
+                (*input).to_owned(),
+                vec![("position", (*position).to_owned())],
+            ),
+            ("col-elem", [input]) => ((*input).to_owned(), Vec::new()),
+            ("col-slice", [input, start, end]) => (
+                (*input).to_owned(),
+                vec![("start", (*start).to_owned()), ("end", (*end).to_owned())],
+            ),
+            ("col-concat" | "col-equal", [input, right]) => {
+                ((*input).to_owned(), vec![("right", (*right).to_owned())])
+            }
+            ("col-field", [input, field]) => {
+                ((*input).to_owned(), vec![("field", (*field).to_owned())])
+            }
+            ("col-lookup" | "col-contains", [input, key]) => {
+                ((*input).to_owned(), vec![("key", (*key).to_owned())])
+            }
             (
                 "divrem" | "gcd" | "gcdex" | "resultant" | "compose" | "refine" | "count-roots"
                 | "ask" | "f-ask" | "poly-ring" | "mdiv" | "mgcd" | "mp-at" | "msubs" | "mdiff"
@@ -956,7 +978,9 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                 | "subs" | "f-subs" | "complex-root" | "principal-root" | "complex-equal"
                 | "complex-at" | "ineq" | "interval" | "set" | "set-union" | "set-intersect"
                 | "set-difference" | "set-complement" | "contains" | "rel-and" | "rel-or"
-                | "rel-not" | "number-field" | "field-element" | "field-value" | "round" | "approx",
+                | "rel-not" | "number-field" | "field-element" | "field-value" | "round" | "approx"
+                | "col-len" | "col-elem" | "col-slice" | "col-concat" | "col-equal" | "col-field"
+                | "col-lookup" | "col-contains",
                 _,
             ) => {
                 return Err(Disposition::Compared(Err(format!(
@@ -1687,7 +1711,7 @@ const MFACTOR_ARGUMENTS: &[&str] = &[
 /// errors of the earlier program, five answers under a budget, which kalyx
 /// counts in its own units but which these rows stay far below, and the rows
 /// of the slice `command_line`.
-static PROGRAM_CASES: [ProgramCase; 29] = [
+static PROGRAM_CASES: [ProgramCase; 30] = [
     usage_error("core/eval-variable-option-is-a-usage-error"),
     usage_error("core/eval-without-expression-is-a-usage-error"),
     usage_error("symbolic/simplify-variable-option-is-a-usage-error"),
@@ -1781,6 +1805,7 @@ static PROGRAM_CASES: [ProgramCase; 29] = [
         ProgramOutcome::Error("Unsupported"),
         ProgramDifference::Contract,
     ),
+    usage_error("environment/collections-invalid-work-is-a-usage-error"),
 ];
 
 /// The case of `PROGRAM_CASES` for the row `id`.
@@ -2111,6 +2136,18 @@ fn observed(outcome: &Outcome) -> String {
             Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
         },
         Ok(Settled::Value(Answer::RoundedReal(rounded))) => format!("ok {rounded}"),
+        Ok(Settled::Value(Answer::Truth(truth))) => format!("ok {}", truth_name(*truth)),
+        Ok(Settled::Value(
+            Answer::Text(value)
+            | Answer::List(value)
+            | Answer::Tuple(value)
+            | Answer::Record(value)
+            | Answer::Map(value)
+            | Answer::Iterator(value),
+        )) => match value.display(&mut wide()) {
+            Ok(text) => format!("ok {text}"),
+            Err(error) => format!("ok, whose display failed with {:?}", error.kind()),
+        },
         Ok(Settled::State(state)) => format!("{state:?}"),
         Ok(_) => "ok (unhandled settled variant)".to_owned(),
         Err(error) => match (error.kind(), error.exceeded()) {
@@ -2164,9 +2201,12 @@ fn split_answer(answer: &str) -> Expected<'_> {
 /// Compares `outcome` with the expectation of a row: `result` names an
 /// answer, a result state or an error kind; `answer` is the expected
 /// answer, whose text is read with `parse` and compared with the value by
-/// canonical form; and `field`, when the row sets one, is the field of
-/// `Limits` that a `ResourceLimit` must name. Never compares display text
-/// or work. Returns how they differ.
+/// canonical form (except that a string, list, tuple, record or map answer is
+/// read whole with `parse_literal` without splitting ` where ` or
+/// ` assuming ` and compared by `stored_eq`, and a truth value is compared by
+/// its keyword); and `field`, when the row sets one, is the field of `Limits`
+/// that a `ResourceLimit` must name. Never compares display text or work.
+/// Returns how they differ.
 fn compare_outcome(
     result: &str,
     answer: Option<&str>,
@@ -2880,6 +2920,53 @@ fn compare_outcome(
                     Ok(())
                 }
                 _ => Err(differ("")),
+            }
+        }
+        (Named::Answer, Ok(Settled::Value(Answer::Truth(found)))) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let exp_truth = match answer {
+                "true" | "True" => Truth::True,
+                "false" | "False" => Truth::False,
+                "unknown" | "Unknown" => Truth::Unknown,
+                other => {
+                    return Err(differ(&format!(", and `{other}` is not a truth keyword")));
+                }
+            };
+            if *found == exp_truth {
+                Ok(())
+            } else {
+                Err(differ(""))
+            }
+        }
+        (
+            Named::Answer,
+            Ok(Settled::Value(
+                Answer::Text(value)
+                | Answer::List(value)
+                | Answer::Tuple(value)
+                | Answer::Record(value)
+                | Answer::Map(value),
+            )),
+        ) => {
+            let Some(answer) = answer else {
+                return Err(differ(", and the row has no answer"));
+            };
+            let c = &mut wide();
+            let expected = parse_literal(answer, c).map_err(|error| {
+                differ(&format!(
+                    ", and the expected collection fails to parse with {:?}",
+                    error.kind()
+                ))
+            })?;
+            match value.stored_eq(&expected, c) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(differ("")),
+                Err(error) => Err(differ(&format!(
+                    ", and the collection comparison failed with {:?}",
+                    error.kind()
+                ))),
             }
         }
         (Named::Answer, Ok(Settled::Value(_))) => Err(differ(
@@ -4160,6 +4247,14 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "precision",
         "ball",
         "round",
+        "col-concat",
+        "col-contains",
+        "col-elem",
+        "col-equal",
+        "col-field",
+        "col-len",
+        "col-lookup",
+        "col-slice",
         "assume",
         "assumptions",
     ] {
@@ -5232,9 +5327,9 @@ fn assert_known_numerical_evaluation_differences(replay: &Replay) {
     );
 }
 
-/// The `(slice, compared, program, budget)` replay counts of the 20 enabled
+/// The `(slice, compared, program, budget)` replay counts of the 21 enabled
 /// slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 20] = [
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 21] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -5253,6 +5348,7 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 20] = [
     ("numerical_rounding", 0, 0, 1),
     ("numerical_evaluation", 326, 0, 1),
     ("binary64_scalar_fixtures", 0, 0, 0),
+    ("collections", 14, 1, 0),
     ("session_environment", 4, 0, 0),
     ("command_line", 0, 8, 0),
 ];
@@ -5313,6 +5409,52 @@ fn real_sets_and_inequalities_slice_replays_19_rows_without_pending() {
     let replay = replay(&selection);
     assert_eq!((replay.compared, replay.program, replay.budget), (19, 0, 0));
     assert_known_real_sets_differences(&replay);
+}
+
+#[test]
+fn collections_slice_replays_15_cli_cases_without_pending() {
+    let collections = slice("collections");
+    assert!(enabled(collections));
+    assert!(
+        SLICES
+            .iter()
+            .filter(|s| !enabled(s))
+            .all(|s| s.name != "collections")
+    );
+    let selection = select(collections, vectors());
+    assert_eq!(selection.rows(), [15, 0, 0]);
+    let replay = replay(&selection);
+    assert_eq!((replay.compared, replay.program, replay.budget), (14, 1, 0));
+    assert!(
+        replay.differences.is_empty(),
+        "unexpected differences:\n{}",
+        replay.differences.join("\n")
+    );
+}
+
+#[test]
+fn corrupted_collections_expectations_fail_the_replay() {
+    let collections = slice("collections");
+    for (id, stdout) in [
+        (
+            "environment/collections-concat-joins-strings",
+            r#""wrong"\n"#,
+        ),
+        (
+            "environment/collections-equal-list-and-tuple-is-false",
+            r"true\n",
+        ),
+        ("environment/collections-record-field", r"tuple(1, 2)\n"),
+    ] {
+        let vectors = Vectors::read(
+            &corrupted(&CLI_CASES, id, "stdout", stdout),
+            LIBRARY.bytes,
+            ROOT_CALLS.bytes,
+        );
+        let replay = replay(&select(collections, &vectors));
+        assert_eq!(replay.differences.len(), 1, "{id}");
+        assert_eq!(replay.differing_ids, [(CLI_CASES.name, id.to_owned())]);
+    }
 }
 
 #[test]
@@ -5874,7 +6016,7 @@ fn numerical_evaluation_slice_replays_327_rows_with_accounted_differences() {
     );
 }
 
-// `PROGRAM_CASES` holds 29 rows of the enabled slices, each once. A case
+// `PROGRAM_CASES` holds 30 rows of the enabled slices, each once. A case
 // without a difference is a usage error for the arguments of its row, as in
 // the row; a case with one gives another status than its row, takes other
 // arguments for the same answer, or lacks in the help what the row finds
@@ -6019,9 +6161,9 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 20);
-    assert_eq!(pending, ["collections", "programs", "terminal_session"]);
-    assert_eq!(rows, [32, 0, 0]);
+    assert_eq!(enabled_count, 21);
+    assert_eq!(pending, ["programs", "terminal_session"]);
+    assert_eq!(rows, [17, 0, 0]);
     assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)
