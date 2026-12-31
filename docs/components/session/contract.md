@@ -589,8 +589,8 @@ stored value then is the operand:
 | the `precision` of `approx` | `precision` | an error |
 | the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` | an error |
 | the input of `series-coeff`, which can be nothing else | `series` | an error |
-| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup` and `col-contains`, and the input of `col-field` | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
-| the input of `literal`, and the input and `right` of `col-equal` | any bound value; `true` and `false` are truth values | is a symbol term |
+| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`, `iter-list`, `iter-zip`, `iter-permutations`, `iter-combinations`, `iter-collect` and `iter-step`, the input of `col-field`, and each `source` operand of `iter-product` (which ignores `input`) | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
+| the input of `literal` and `iter-repeat`, and the input and `right` of `col-equal` | any bound value; `true` and `false` are truth values | is a symbol term |
 
 The operands of `mpoly` and of the operations like it, in the last row of the
 table of kinds, are expressions also when they are one name. A
@@ -618,13 +618,17 @@ text, or in parentheses, it stands for its terms.
   value of another kind, an expression included, with `FaultKind::Unsupported`.
   For an operand read with `literal_input` whose row says "an error" (every
   `literal_input` operand of `col-len`, `col-elem`, `col-slice`, `col-concat`,
-  `col-field`, `col-lookup` and `col-contains`), this `FaultKind::UnknownSymbol`
+  `col-field`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`,
+  `iter-list`, `iter-zip`, `iter-permutations`, `iter-combinations`,
+  `iter-collect` and `iter-step`, and each `source` operand of
+  `iter-product`), this `FaultKind::UnknownSymbol`
   for a bare unbound symbol happens as soon as the operand is read in step 7,
   without a span, at that operand's index — in both `Session::execute` and
   stateless `execute` (where no symbol has a binding); a name bound to a value
   of a wrong kind (including a bound symbol term) succeeds step 7 and fails in
   step 8 with `FaultKind::Unsupported`. Where the table says "is a symbol term"
-  (`literal` and `col-equal`), an unbound bare symbol is kept as a symbol term.
+  (`literal`, `col-equal` and `iter-repeat`), an unbound bare symbol is kept as
+  a symbol term.
   A value in another variable, monomial order or number field than the operand
   must have fails with `FaultKind::VariableMismatch`, and a relation that is not
   solved completely, where a set is read, with `FaultKind::Unsupported`. None of
@@ -699,8 +703,9 @@ text, or in parentheses, it stands for its terms.
   its nodes and bytes; an operand read with `literal_input` instead checks the
   storage and shares the stored value for one unit, without copying its
   payload. When returning a whole bound value as the answer, `simplify` and
-  `literal` share a `term` (in `literal`), `text`, `list`, `tuple`, `record` or
-  `map` and copy a `truth` directly, each for that one unit alone, and for any
+  `literal` share a `term` (in `literal`), `text`, `list`, `tuple`, `record`,
+  `map` or `iterator` and copy a `truth` directly, each for that one unit
+  alone, and for any
   other kind also copy its payload for the answer, charging its nodes and bytes
   — so on such a kind `simplify` and `literal` charge one unit more than an
   operation such as `set` that copies the payload directly from the binding. Of
@@ -873,9 +878,10 @@ against it.
   `name`, `remove` and `clear` remove bindings only: the session-scoped
   assumptions are not bindings, so they stay and still count against the
   storage, and the number of removed bindings counts bindings only.
-- **Binding a value and reading it back.** A `term` and the collection values
-  (`text`, `list`, `tuple`, `record` and `map`) are reference-counted, so the
-  answer of a request and the binding share them, and a `truth` value is copied
+- **Binding a value and reading it back.** A `term`, the collection values
+  (`text`, `list`, `tuple`, `record` and `map`) and an `iterator` are
+  reference-counted, so the answer of a request and the binding share them, and
+  a `truth` value is copied
   directly; binding or reading back any of these charges one unit without
   copying a payload. The payload of every other kind is copied once when
   `session-set` binds it and once when `session-get` reads it back. So as long
@@ -931,8 +937,8 @@ for each distinct symbol of the two.
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name, each place of a bare name in a collection literal) | $m + 1$ units | $O(\log n)$ comparisons |
 | Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, and a `defined` around a stored function value builds the terms that ask for its condition; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
-| Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record` and `map` also the nodes and bytes of the value, before its payload is copied | no |
-| Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record` or `map`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
+| Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record`, `map` and `iterator` also the nodes and bytes of the value, before its payload is copied | no |
+| Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map` or `iterator`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |

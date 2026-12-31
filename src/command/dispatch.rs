@@ -207,10 +207,30 @@ pub(super) enum CommandOperation {
     ColContains,
     /// `literal`: value of a literal, collection, string, truth or expression.
     Literal,
+    /// `iter-range`: lazy sequence of integers in a half-open range.
+    IterRange,
+    /// `iter-counter`: unbounded lazy sequence of integers from a start and step.
+    IterCounter,
+    /// `iter-repeat`: unbounded lazy sequence repeating one value.
+    IterRepeat,
+    /// `iter-list`: lazy sequence of the elements of a list.
+    IterList,
+    /// `iter-zip`: lazy sequence of pairs from two iterators.
+    IterZip,
+    /// `iter-product`: lazy Cartesian product of zero or more lists.
+    IterProduct,
+    /// `iter-permutations`: lazy sequence of ordered choices of positions from a list.
+    IterPermutations,
+    /// `iter-combinations`: lazy sequence of increasing choices of positions from a list.
+    IterCombinations,
+    /// `iter-collect`: list of all elements of a finite iterator.
+    IterCollect,
+    /// `iter-step`: one step of an iterator, as a record with next, status and optional value.
+    IterStep,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 85] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 95] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -296,6 +316,16 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 85] = [
     ("col-lookup", CommandOperation::ColLookup),
     ("col-contains", CommandOperation::ColContains),
     ("literal", CommandOperation::Literal),
+    ("iter-range", CommandOperation::IterRange),
+    ("iter-counter", CommandOperation::IterCounter),
+    ("iter-repeat", CommandOperation::IterRepeat),
+    ("iter-list", CommandOperation::IterList),
+    ("iter-zip", CommandOperation::IterZip),
+    ("iter-product", CommandOperation::IterProduct),
+    ("iter-permutations", CommandOperation::IterPermutations),
+    ("iter-combinations", CommandOperation::IterCombinations),
+    ("iter-collect", CommandOperation::IterCollect),
+    ("iter-step", CommandOperation::IterStep),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -534,8 +564,8 @@ const COL_SLICE_SIGNATURE: Signature = Signature {
     ],
 };
 
-/// The signature of `col-concat` and `col-equal`: required `"right"`, a literal
-/// input.
+/// The signature of `col-concat`, `col-equal` and `iter-zip`: required
+/// `"right"`, a literal input.
 const COL_RIGHT_SIGNATURE: Signature = Signature {
     roles: &[RoleMeta::new(
         "right",
@@ -554,6 +584,43 @@ const COL_FIELD_SIGNATURE: Signature = Signature {
 const COL_KEY_SIGNATURE: Signature = Signature {
     roles: &[RoleMeta::new(
         "key",
+        RolePresence::Required,
+        "literal_input",
+    )],
+};
+
+/// The signature of `iter-range`: required `"end"` and optional `"step"`,
+/// literal inputs.
+const ITER_RANGE_SIGNATURE: Signature = Signature {
+    roles: &[
+        RoleMeta::new("end", RolePresence::Required, "literal_input"),
+        RoleMeta::new("step", RolePresence::Optional, "literal_input"),
+    ],
+};
+
+/// The signature of `iter-counter`: optional `"step"`, a literal input.
+const ITER_STEP_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "step",
+        RolePresence::Optional,
+        "literal_input",
+    )],
+};
+
+/// The signature of `iter-product`: repeatable `"source"`, literal inputs.
+const ITER_PRODUCT_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "source",
+        RolePresence::Repeatable,
+        "literal_input",
+    )],
+};
+
+/// The signature of `iter-permutations` and `iter-combinations`: required
+/// `"count"`, a literal input.
+const ITER_COUNT_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "count",
         RolePresence::Required,
         "literal_input",
     )],
@@ -596,7 +663,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains and literal",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect and iter-step",
     ))
 }
 
@@ -628,7 +695,11 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::SetComplement
         | CommandOperation::RelNot
         | CommandOperation::ColLen
-        | CommandOperation::Literal => Signature::INPUT_ONLY,
+        | CommandOperation::Literal
+        | CommandOperation::IterRepeat
+        | CommandOperation::IterList
+        | CommandOperation::IterCollect
+        | CommandOperation::IterStep => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd
         | CommandOperation::Gcdex
@@ -675,9 +746,17 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::SeriesCoeff => super::session::SERIES_COEFF_SIGNATURE,
         CommandOperation::ColElem => COL_POSITION_SIGNATURE,
         CommandOperation::ColSlice => COL_SLICE_SIGNATURE,
-        CommandOperation::ColConcat | CommandOperation::ColEqual => COL_RIGHT_SIGNATURE,
+        CommandOperation::ColConcat | CommandOperation::ColEqual | CommandOperation::IterZip => {
+            COL_RIGHT_SIGNATURE
+        }
         CommandOperation::ColField => COL_FIELD_SIGNATURE,
         CommandOperation::ColLookup | CommandOperation::ColContains => COL_KEY_SIGNATURE,
+        CommandOperation::IterRange => ITER_RANGE_SIGNATURE,
+        CommandOperation::IterCounter => ITER_STEP_SIGNATURE,
+        CommandOperation::IterProduct => ITER_PRODUCT_SIGNATURE,
+        CommandOperation::IterPermutations | CommandOperation::IterCombinations => {
+            ITER_COUNT_SIGNATURE
+        }
     }
 }
 
@@ -824,6 +903,28 @@ pub(super) fn run_checked(
             super::collection::col_contains(name, &table, request, context)
         }
         CommandOperation::Literal => super::collection::literal(name, &table, request, context),
+        CommandOperation::IterRange => super::iterator::iter_range(name, &table, request, context),
+        CommandOperation::IterCounter => {
+            super::iterator::iter_counter(name, &table, request, context)
+        }
+        CommandOperation::IterRepeat => {
+            super::iterator::iter_repeat(name, &table, request, context)
+        }
+        CommandOperation::IterList => super::iterator::iter_list(name, &table, request, context),
+        CommandOperation::IterZip => super::iterator::iter_zip(name, &table, request, context),
+        CommandOperation::IterProduct => {
+            super::iterator::iter_product(name, &table, request, context)
+        }
+        CommandOperation::IterPermutations => {
+            super::iterator::iter_permutations(name, &table, request, context)
+        }
+        CommandOperation::IterCombinations => {
+            super::iterator::iter_combinations(name, &table, request, context)
+        }
+        CommandOperation::IterCollect => {
+            super::iterator::iter_collect(name, &table, request, context)
+        }
+        CommandOperation::IterStep => super::iterator::iter_step(name, &table, request, context),
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars

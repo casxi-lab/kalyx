@@ -116,7 +116,7 @@ fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
     use crate::Truth;
     use crate::number::{Integer, Rational};
     use crate::term::Term;
-    use crate::value::{Map, MapKey, Record, Text, Tuple, Value};
+    use crate::value::{IteratorValue, Map, MapKey, Record, Text, Tuple, Value};
 
     let c = &mut Context::new(Limits::new(), CancelFlag::new());
     for truth in [Truth::True, Truth::False, Truth::Unknown] {
@@ -149,12 +149,24 @@ fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
         c,
     )
     .unwrap();
+    let iter_val = Value::from_iterator(
+        IteratorValue::range(
+            Integer::from(0_u64),
+            Integer::from(3_u64),
+            Integer::from(1_u64),
+            c,
+        )
+        .unwrap(),
+        c,
+    )
+    .unwrap();
 
     for (kind, original, answer) in [
         ("text", text_val.clone(), Answer::Text(text_val)),
         ("tuple", tuple_val.clone(), Answer::Tuple(tuple_val)),
         ("record", record_val.clone(), Answer::Record(record_val)),
         ("map", map_val.clone(), Answer::Map(map_val)),
+        ("iterator", iter_val.clone(), Answer::Iterator(iter_val)),
     ] {
         let expected_cost = original.storage();
         let value = value_of(&answer, c).unwrap();
@@ -165,6 +177,7 @@ fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
             Answer::Tuple(v) if kind == "tuple" => v,
             Answer::Record(v) if kind == "record" => v,
             Answer::Map(v) if kind == "map" => v,
+            Answer::Iterator(v) if kind == "iterator" => v,
             other => panic!("{kind}: unexpected {other:?}"),
         };
         assert_eq!(round_tripped.storage(), expected_cost);

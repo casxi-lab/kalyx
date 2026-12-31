@@ -363,19 +363,20 @@ and the table of value kinds are stated in
 in `src/session.rs` and `src/session/`, at tier A1 (tested with a written
 contract). The command entry is written anew for kalyx after the design rules
 of the architecture: no code is taken over from the earlier implementation,
-which served as a reference; the cases of three of its tests are, as the row of
-`tests/collection_commands.rs` in [PORTING](../../../PORTING.md) says. Its
+which served as a reference; the cases of four of its tests are, as the rows of
+`tests/collection_commands.rs` and `tests/iterator_commands.rs` in
+[PORTING](../../../PORTING.md) say. Its
 first callers are the command-line program, `src/main.rs`, and the calculator
 job of krepi, built from a pinned commit of the library.
 
-The dispatch table holds 85 operations, and its
+The dispatch table holds 95 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 58 operations read roles of the operand table. 50 of them require at least
+- 64 operations read roles of the operand table. 54 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
-  `session-clear`, `assume` and `assumptions` read only roles that a request
-  may leave out. The other 27 operations read no role, so every entry of their
-  table is an unknown role.
+  `session-clear`, `assume`, `assumptions`, `iter-counter` and `iter-product`
+  read only roles that a request may leave out. The other 31 operations read no
+  role, so every entry of their table is an unknown role.
 - 15 operations return only terms, written as `value` lines, and so does
   `simplify` outside a session. In a session, `simplify` returns a term or, for
   an input that is the
@@ -383,7 +384,7 @@ The dispatch table holds 85 operations, and its
   value of another kind. `session-set` returns the value of the operation that
   it runs, and `session-get` the bound value, each a term or a value of another
   kind. `col-elem`, `col-field`, `col-lookup` and `literal` return a term or a
-  value of another kind, whichever the value that they give is. The other 63
+  value of another kind, whichever the value that they give is. The other 73
   return values of other kinds, written as `answer` lines.
   The value of a request that commits, of whatever kind, is written as a
   `committed` line instead. `factor`, `apart` and `approx` may also return a
@@ -535,8 +536,9 @@ re-exports.
   `kalyx::assumptions::Assumptions`, `Answer::Truth` of a `kalyx::Truth`,
   `Answer::Text` of a `kalyx::value::Value` of the kind `text`, `Answer::Tuple`
   of a `kalyx::value::Value` of the kind `tuple`, `Answer::Record` of a
-  `kalyx::value::Value` of the kind `record`, and `Answer::Map` of a
-  `kalyx::value::Value` of the kind `map`.
+  `kalyx::value::Value` of the kind `record`, `Answer::Map` of a
+  `kalyx::value::Value` of the kind `map`, and `Answer::Iterator` of a
+  `kalyx::value::Value` of the kind `iterator`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
   `complex-equal`, and `contains`),
@@ -884,7 +886,7 @@ contract of its component, its signature, which gives its roles and so its
 number of operands, the `Answer` that it returns and the version
 in which it first appears. What the operation reads, its steps, its result
 and the order of its errors are stated in the contract that the row links,
-and the test `the_dispatch_table_holds_all_eighty_five_operations` in
+and the test `the_dispatch_table_holds_all_ninety_five_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -975,6 +977,16 @@ message of an unknown operation are those of the table.
 | `col-lookup` | [value model](../value/contract.md#collection-commands) | role `key`, required, read with `literal_input`; `input`, required, read with `literal_input` | the `Answer` of the entry value | `v0.3.0` |
 | `col-contains` | [value model](../value/contract.md#collection-commands) | role `key`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Truth` | `v0.3.0` |
 | `literal` | [value model](../value/contract.md#collection-commands) | roles of the table: none; `input`, required, read with `literal_input` | the `Answer` of the value | `v0.3.0` |
+| `iter-range` | [value model](../value/contract.md#iterator-commands) | role `end`, required, read with `literal_input`; role `step`, optional (defaulting to `1`), read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-counter` | [value model](../value/contract.md#iterator-commands) | role `step`, optional (defaulting to `1`), read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-repeat` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-list` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-zip` | [value model](../value/contract.md#iterator-commands) | role `right`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-product` | [value model](../value/contract.md#iterator-commands) | role `source`, repeatable (`0+`), read with `literal_input`; `input` and `variable` ignored | `Answer::Iterator` | `v0.3.0` |
+| `iter-permutations` | [value model](../value/contract.md#iterator-commands) | role `count`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-combinations` | [value model](../value/contract.md#iterator-commands) | role `count`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-collect` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::List` | `v0.3.0` |
+| `iter-step` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -1020,7 +1032,7 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::NumberField`, `Answer::FieldElement`, `Answer::Precision`,
 `Answer::RealBall`, `Answer::ComplexBall`, `Answer::RoundedReal`,
 `Answer::List`, `Answer::AssumptionScope`, `Answer::Truth`, `Answer::Text`,
-`Answer::Tuple`, `Answer::Record` or `Answer::Map`;
+`Answer::Tuple`, `Answer::Record`, `Answer::Map` or `Answer::Iterator`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,
@@ -2053,9 +2065,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 905$, the message of an unknown operation; $d = 1$;
+   $M = 1042$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1196$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1333$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -2549,14 +2561,19 @@ baseline after every run.
   the role `scope` and the text `x: real`, a role that `eval` does not read, so
   that the request fails with `Unsupported` with the entry frame of the index 1
   and publishes an `error-at` line. It also builds cases of the number fields,
-  the numerical operations, the numerical kernel and the value model, and six
+  the numerical operations, the numerical kernel and the value model, and eight
   sequences of requests, each run in a new session with a context for every
   request: one that assigns, replaces and reads values, lists their names,
   exceeds a limit and clears them, one whose `committed` line does not fit its
   limits, one whose first commit does not, one that adds to and replaces the
   assumptions of the session and reads them, one whose change of the
-  assumptions does not fit its limits, and one whose requests name stored
-  values as whole operands and inside expressions. It then tests its own
+  assumptions does not fit its limits, one whose requests name stored
+  values as whole operands and inside expressions, one that binds and queries
+  collection and literal values by bound name, rolls back a failed commit on
+  `max_nodes` and clears them, and one that binds iterators from all eight
+  constructors, steps a range and a zip, materializes finite iterators, refuses
+  infinite ones, rolls back a failed `iter-collect` commit on `max_work` and
+  clears them. It then tests its own
   measurement and allocates the room in which it records the runs, and the live
   bytes after that are the baseline. Each case then runs 100 times. A run of a
   case with one request creates a context with the limits of the case, executes
@@ -2644,7 +2661,8 @@ to step 8.
 
 - **Implemented here.** `result_of` in `src/command.rs`, `run` and the
   operations in `src/command/dispatch.rs`, `src/command/multivariate.rs`,
-  `src/command/numerical.rs` and `src/command/collection.rs`, `check_set_table`
+  `src/command/numerical.rs`, `src/command/collection.rs` and
+  `src/command/iterator.rs`, `check_set_table`
   in `src/command/session.rs`, and `check_table`, `start` and `read` in
   `src/command/operands.rs`; steps 2b and 9 in `src/session.rs`.
 - **Evidence.** `operands_are_read_in_the_order_of_the_signature` in
@@ -2697,7 +2715,8 @@ with `Unsupported` before any work.
 
 - **Implemented here.** The table in `src/command/dispatch.rs`, and the
   operations in that file, in `src/command/multivariate.rs`, in
-  `src/command/numerical.rs`, in `src/command/collection.rs` and, with the
+  `src/command/numerical.rs`, in `src/command/collection.rs`, in
+  `src/command/iterator.rs` and, with the
   conversions of `src/command/values.rs`, in `src/command/session.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
   `expand_gives_the_polynomial_of_the_input_as_a_term`,
@@ -2710,7 +2729,7 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_eighty_five_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_ninety_five_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
   operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and
@@ -2768,7 +2787,7 @@ it requires or falls back to another operation.
   `input` and needs no session, and the second also without the roles that an
   operation requires; `an_operation_that_reads_no_input_takes_none` in
   `tests/cli.rs`,
-  for `poly-ring`; and
+  for `poly-ring` and `iter-product`; and
   `a_missing_required_role_is_a_syntax_error_without_a_location` in
   `src/command/tests.rs`, with a signature of that test.
 
@@ -2796,8 +2815,8 @@ and the table of value kinds has a row for every variant of `Answer`.
   `a_committed_term_has_nine_fields`, `a_committed_ball_has_ten_fields` and
   `typed_values_are_stored_at_their_own_cost`, which compares the fields after
   the versions with those of the `answer` line of the same value for every kind
-  but `term` and `list` (including `truth`, `text`, `tuple`, `record` and
-  `map`).
+  but `term` and `list` (including `truth`, `text`, `tuple`, `record`, `map`
+  and `iterator`).
 
 ### CMD-R08
 
@@ -2851,8 +2870,9 @@ names, and an `error-at` line writes the frames as its location.
 
 - **Implemented here.** `at_operand` and `in_operand` in
   `src/command/operands.rs`, the operations in `src/command/dispatch.rs`,
-  `src/command/collection.rs`, `src/command/multivariate.rs`,
-  `src/command/numerical.rs` and `src/command/session.rs`, the reading of a `binding` in
+  `src/command/collection.rs`, `src/command/iterator.rs`,
+  `src/command/multivariate.rs`, `src/command/numerical.rs` and
+  `src/command/session.rs`, the reading of a `binding` in
   `src/command/bindings.rs`, and the location in `src/command/line.rs`; the
   frames themselves in the
   [errors](../errors/contract.md#cause-frames).
@@ -2905,7 +2925,13 @@ gives no bytes.
   `collection_and_literal_commands_observe_limits_and_cancellation_at_every_charge_point`,
   `session_set_rolls_back_collection_and_literal_commands_on_limit_and_cancellation`
   and
-  `collection_and_literal_commands_observe_a_deadline_on_an_injected_clock`.
+  `collection_and_literal_commands_observe_a_deadline_on_an_injected_clock`;
+  and, for the iterator commands, in `tests/iterator_commands.rs`
+  `empty_table_iter_product_stops_at_first_charge_on_cancellation_and_deadline`,
+  `iterator_commands_observe_limits_and_cancellation_at_every_charge_point`,
+  `session_set_rolls_back_iter_collect_on_limit_and_cancellation`,
+  `deep_nested_zips_stay_within_two_mib_stack_and_default_limits` and
+  `iter_collect_observes_a_deadline_on_an_injected_clock`.
 
 ### CMD-R12
 
@@ -3054,7 +3080,10 @@ $d$ nested frames.
   `tests/session.rs`, 256 sessions of 40 requests each with session-scoped
   assumptions, and, in
   `seeded_10240_requests_follow_a_model_of_the_stored_names` of the same file,
-  as many with operands that name stored values; each error
+  as many with operands that name stored values, and, in
+  `seeded_random_requests_across_all_collection_and_iterator_operations_never_panic`
+  of `tests/iterator_commands.rs`, 2,048 seeded random requests across all 19
+  collection, literal and iterator operations; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
   a failing request is reported with its index and the seed, and a panic in one
   of the random sessions with the index and the seed of that session.

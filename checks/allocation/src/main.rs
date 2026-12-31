@@ -1214,7 +1214,175 @@ fn value_assumption_scope(context: &mut Context) -> (&'static str, Option<Vec<u8
     })
 }
 
-fn value_model_cases() -> [NumericCase; 13] {
+/// Runs stateless collection, literal and iterator command requests, including
+/// error and fallback-line paths and a tight `max_output_bytes` path that
+/// writes no line, verifying each result kind and publishing every line into
+/// one deterministic byte summary.
+fn value_collection_and_iterator_commands(
+    context: &mut Context,
+) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let steps: [(Request, Limits, &str, bool); 23] = [
+        (
+            Request::new("literal", "", "list(1, \"a\", true)"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-len", "", "list(1, 2, 3)"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-elem", "", "list(5, 7, \"a\")").with_operand("position", "1"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-slice", "", "\"abcde\"")
+                .with_operand("start", "1")
+                .with_operand("end", "4"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-concat", "", "list(1)").with_operand("right", "list(2)"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-equal", "", "list(5)").with_operand("right", "list(5)"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-field", "", "record(z: 7, a: list(1, 2))").with_operand("field", "a"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-lookup", "", "map(\"k\": 3, 2: \"two\", true: 9)")
+                .with_operand("key", "2"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("col-contains", "", "map(false: 0, -3: 1)").with_operand("key", "false"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("iter-range", "", "0")
+                .with_operand("end", "7")
+                .with_operand("step", "3"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("iter-counter", "", "-2").with_operand("step", "3"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("iter-repeat", "", "tuple(1, \"a\")"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("iter-list", "", "list(1, \"x\", true)"),
+            limits,
+            "ok",
+            true,
+        ),
+        (Request::new("iter-product", "", ""), limits, "ok", true),
+        (
+            Request::new("iter-product", "", "")
+                .with_operand("source", "[0, 1]")
+                .with_operand("source", "[2, 3]"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("iter-permutations", "", "list(1, 2, 3)").with_operand("count", "2"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("iter-combinations", "", "list(1, 2, 3)").with_operand("count", "2"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("iter-zip", "", "list(1)").with_operand("right", "list(2)"),
+            limits,
+            "Unsupported",
+            true,
+        ),
+        (
+            Request::new("iter-collect", "", "list(1)"),
+            limits,
+            "Unsupported",
+            true,
+        ),
+        (
+            Request::new("iter-step", "", "list(1)"),
+            limits,
+            "Unsupported",
+            true,
+        ),
+        (
+            Request::new("iter-range", "", "0")
+                .with_operand("end", "2")
+                .with_operand("step", "0"),
+            limits,
+            "InvalidInterval",
+            true,
+        ),
+        (
+            Request::new("col-len", "", "missing"),
+            limits,
+            "UnknownSymbol",
+            true,
+        ),
+        (
+            Request::new("literal", "", "[1, 2, 3]"),
+            limits.with_max_output_bytes(8),
+            "ok",
+            false,
+        ),
+    ];
+    let mut lines = Vec::new();
+    for (request, step_limits, expected, expect_line) in &steps {
+        let mut step_context = Context::new(*step_limits, CancelFlag::new());
+        let outcome = execute(request, &mut step_context);
+        if result_kind(&outcome) != *expected {
+            return ("mismatch", None);
+        }
+        match (publish(&outcome, &mut step_context), *expect_line) {
+            (Some(line), true) => lines.extend_from_slice(&line),
+            (None, false) => lines.extend_from_slice(b"no line\n"),
+            _ => return ("mismatch", None),
+        }
+    }
+    ("ok", Some(lines))
+}
+
+fn value_model_cases() -> [NumericCase; 14] {
     let limits = Limits::new().with_max_work(5_000_000);
     [
         NumericCase {
@@ -1295,6 +1463,12 @@ fn value_model_cases() -> [NumericCase; 13] {
             expected: "ok",
             limits,
             job: value_assumption_scope,
+        },
+        NumericCase {
+            id: "value_collection_and_iterator_commands",
+            expected: "ok",
+            limits,
+            job: value_collection_and_iterator_commands,
         },
     ]
 }
@@ -1552,9 +1726,205 @@ fn session_stored_names(context: &mut Context) -> (&'static str, Option<Vec<u8>>
     session_case(&steps, 0)
 }
 
+/// A session that binds every collection kind, calls all nine collection and
+/// literal commands by bound name, rolls back a failed `session-set` on
+/// `max_nodes`, and clears its bindings.
+fn session_collection_commands(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    session_case(
+        &[
+            (assign("lst", "literal", "list(5, 7, \"a\")"), limits, "ok"),
+            (assign("tup", "literal", "tuple(1, 2)"), limits, "ok"),
+            (
+                assign("rec", "literal", "record(z: 7, a: lst)"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("mp", "literal", "map(\"k\": 3, 2: \"two\", true: 9)"),
+                limits,
+                "ok",
+            ),
+            (assign("txt", "literal", "\"abcde\""), limits, "ok"),
+            (
+                assign("tr", "col-contains", "mp").with_operand("key", "true"),
+                limits,
+                "ok",
+            ),
+            (Request::new("col-len", "", "lst"), limits, "ok"),
+            (
+                Request::new("col-elem", "", "lst").with_operand("position", "1"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("col-slice", "", "txt")
+                    .with_operand("start", "1")
+                    .with_operand("end", "4"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("joined", "col-concat", "tup").with_operand("right", "tuple(3)"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("col-equal", "", "joined").with_operand("right", "tuple(1, 2, 3)"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("col-field", "", "rec").with_operand("field", "a"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("col-lookup", "", "mp").with_operand("key", "2"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("col-contains", "", "mp").with_operand("key", "99"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("col-equal", "", "tr").with_operand("right", "true"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("fail_rb", "col-concat", "lst").with_operand("right", "list(9)"),
+                limits.with_max_nodes(2),
+                "ResourceLimit",
+            ),
+            (Request::new("session-clear", "", ""), limits, "ok"),
+        ],
+        0,
+    )
+}
+
+/// A session that binds iterators from all eight iterator constructors, steps
+/// a range (`yield`, `done`) and a zip (`skip`, `yield`, `done`), materializes
+/// finite iterators, refuses infinite ones, rolls back a failed `session-set`
+/// `iter-collect` under tight `max_work`, and clears its bindings.
+fn session_iterator_commands(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    session_case(
+        &[
+            (
+                assign("r", "iter-range", "0")
+                    .with_operand("end", "5")
+                    .with_operand("step", "2"),
+                limits,
+                "ok",
+            ),
+            (assign("c", "iter-counter", "1"), limits, "ok"),
+            (assign("rp", "iter-repeat", "\"a\""), limits, "ok"),
+            (assign("l", "iter-list", "[10, 20]"), limits, "ok"),
+            (
+                assign("z", "iter-zip", "r").with_operand("right", "l"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("p", "iter-product", "")
+                    .with_operand("source", "[0, 1]")
+                    .with_operand("source", "[2, 3]"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("pm", "iter-permutations", "[1, 2, 3]").with_operand("count", "2"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("cb", "iter-combinations", "[1, 2, 3]").with_operand("count", "2"),
+                limits,
+                "ok",
+            ),
+            (assign("rs0", "iter-step", "r"), limits, "ok"),
+            (
+                assign("r1", "col-field", "rs0").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (assign("rs1", "iter-step", "r1"), limits, "ok"),
+            (
+                assign("r2", "col-field", "rs1").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (assign("rs2", "iter-step", "r2"), limits, "ok"),
+            (
+                assign("r3", "col-field", "rs2").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (Request::new("iter-step", "", "r3"), limits, "ok"),
+            (assign("zs0", "iter-step", "z"), limits, "ok"),
+            (
+                assign("z1", "col-field", "zs0").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (assign("zs1", "iter-step", "z1"), limits, "ok"),
+            (
+                assign("z2", "col-field", "zs1").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (assign("zs2", "iter-step", "z2"), limits, "ok"),
+            (
+                assign("z3", "col-field", "zs2").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (assign("zs3", "iter-step", "z3"), limits, "ok"),
+            (
+                assign("z4", "col-field", "zs3").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (assign("zs4", "iter-step", "z4"), limits, "ok"),
+            (
+                assign("z5", "col-field", "zs4").with_operand("field", "next"),
+                limits,
+                "ok",
+            ),
+            (Request::new("iter-step", "", "z5"), limits, "ok"),
+            (Request::new("iter-collect", "", "r"), limits, "ok"),
+            (Request::new("iter-collect", "", "l"), limits, "ok"),
+            (Request::new("iter-collect", "", "z"), limits, "ok"),
+            (Request::new("iter-collect", "", "p"), limits, "ok"),
+            (Request::new("iter-collect", "", "pm"), limits, "ok"),
+            (Request::new("iter-collect", "", "cb"), limits, "ok"),
+            (
+                Request::new("iter-collect", "", "c"),
+                limits,
+                "ResourceLimit",
+            ),
+            (
+                Request::new("iter-collect", "", "rp"),
+                limits,
+                "ResourceLimit",
+            ),
+            (
+                assign("rolled", "iter-collect", "p"),
+                limits.with_max_work(5),
+                "ResourceLimit",
+            ),
+            (Request::new("session-clear", "", ""), limits, "ok"),
+        ],
+        0,
+    )
+}
+
 /// The session cases checked for zero leaked bytes across `RUNS` repeated
 /// runs.
-fn session_cases() -> [NumericCase; 6] {
+fn session_cases() -> [NumericCase; 8] {
     let limits = Limits::new();
     [
         NumericCase {
@@ -1592,6 +1962,18 @@ fn session_cases() -> [NumericCase; 6] {
             expected: "ok",
             limits,
             job: session_stored_names,
+        },
+        NumericCase {
+            id: "session_collection_commands",
+            expected: "ok",
+            limits,
+            job: session_collection_commands,
+        },
+        NumericCase {
+            id: "session_iterator_commands",
+            expected: "ok",
+            limits,
+            job: session_iterator_commands,
         },
     ]
 }
@@ -1763,6 +2145,7 @@ fn result_kind(outcome: &Outcome) -> &'static str {
             ErrorKind::Fault(FaultKind::Unsupported) => "Unsupported",
             ErrorKind::Fault(FaultKind::Internal) => "Internal",
             ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain",
+            ErrorKind::Fault(FaultKind::InvalidInterval) => "InvalidInterval",
             ErrorKind::Fault(FaultKind::ContradictoryAssumptions) => "ContradictoryAssumptions",
             _ => "another kind",
         },
@@ -2855,9 +3238,10 @@ mod tests {
     }
 
     // Verifies the value-model cases (`Value`, `Binary64Value`,
-    // `ErasedPolynomial`, `Truth`, the five collection kinds, `Assumptions`)
-    // produce deterministic summaries (zero-leak accounting runs in the
-    // single-threaded `kalyx-allocation-check` binary).
+    // `ErasedPolynomial`, `Truth`, the five collection kinds, iterators,
+    // collection and iterator commands, `Assumptions`) produce deterministic
+    // summaries (zero-leak accounting runs in the single-threaded
+    // `kalyx-allocation-check` binary).
     #[test]
     fn checks_allocation_value_model_cases_are_deterministic() {
         for case in super::value_model_cases() {

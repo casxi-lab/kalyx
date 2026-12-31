@@ -584,5 +584,39 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             V0_3,
             "value of a literal, collection, string, truth or expression",
         ),
+        Op::IterRange => (
+            Input,
+            V0_3,
+            "lazy sequence of integers in a half-open range",
+        ),
+        Op::IterCounter => (
+            Input,
+            V0_3,
+            "unbounded lazy sequence of integers from a start and step",
+        ),
+        Op::IterRepeat => (Input, V0_3, "unbounded lazy sequence repeating one value"),
+        Op::IterList => (Input, V0_3, "lazy sequence of the elements of a list"),
+        Op::IterZip => (Input, V0_3, "lazy sequence of pairs from two iterators"),
+        Op::IterProduct => (
+            RolesOnly,
+            V0_3,
+            "lazy Cartesian product of zero or more lists",
+        ),
+        Op::IterPermutations => (
+            Input,
+            V0_3,
+            "lazy sequence of ordered choices of positions from a list",
+        ),
+        Op::IterCombinations => (
+            Input,
+            V0_3,
+            "lazy sequence of increasing choices of positions from a list",
+        ),
+        Op::IterCollect => (Input, V0_3, "list of all elements of a finite iterator"),
+        Op::IterStep => (
+            Input,
+            V0_3,
+            "one step of an iterator, as a record with next, status and optional value",
+        ),
     }
 }

@@ -417,9 +417,10 @@ fn an_unknown_operation_is_unsupported_before_any_work() {
 // A missing operand, an input that is empty or holds only whitespace, fails
 // with `Syntax` and the empty span at the end of the input, for every
 // operation that reads the input, with the operands by role that it requires.
-// `poly-ring` reads no input, so it gives the same value for each. Of the
-// operations of a session, `session-set`, which reads its input as the
-// operation that it runs does, `assume` and `series-coeff` read theirs.
+// `poly-ring` and `iter-product` read no input, so each gives the same value
+// for every blank input. Of the operations of a session, `session-set`, which
+// reads its input as the operation that it runs does, `assume` and
+// `series-coeff` read theirs.
 #[test]
 fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
     let blanks = ["", " ", "\t", "\n\r\u{c} \t"];
@@ -430,7 +431,7 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
             request.input = input.to_owned();
             let (outcome, _) = run(&request, limits);
             if !meta.reads_input() {
-                assert_eq!(meta.name(), "poly-ring");
+                assert!(matches!(meta.name(), "poly-ring" | "iter-product"));
                 assert_eq!(line(&outcome), line(&whole));
                 continue;
             }
@@ -442,7 +443,7 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
         }
         read += usize::from(meta.reads_input());
     }
-    assert_eq!(read, 77);
+    assert_eq!(read, 86);
 
     let mut session = session_with_a_name();
     let of_a_session = ["session-set", "assume", "series-coeff"]
@@ -501,7 +502,7 @@ fn an_operation_without_an_operand_never_falls_back_to_a_result() {
             format!("{first}\t0\t0\t0\tSyntax\t0..0\t-\t-\t-\t-")
         );
     }
-    assert_eq!(without_a_role, 47);
+    assert_eq!(without_a_role, 51);
     // Of the operations of a session, `session-set`, `session-get` and
     // `series-coeff` require roles; `session-vars` has no role, and those of the
     // others are optional.
@@ -699,12 +700,39 @@ fn every_role_is_read_as_its_metadata_says() {
         .chain(&requests::REQUESTS)
         .map(requests::request)
         .collect();
+    let session_with_iterators = || {
+        let mut session = Session::new();
+        let first = Request::new("iter-list", "", "[1, 2]");
+        assert!(
+            session
+                .define("it1", &first, &mut context(wide()))
+                .result()
+                .is_ok()
+        );
+        let second = Request::new("iter-list", "", "[3, 4]").with_context_version(1);
+        assert!(
+            session
+                .define("it2", &second, &mut context(wide()))
+                .result()
+                .is_ok()
+        );
+        assert_eq!(session.version(), 2);
+        session
+    };
+    const NEEDS_STORED_ITERATOR: [&str; 3] = ["iter-zip", "iter-collect", "iter-step"];
     let mut checked = [0, 0];
     for meta in operations() {
+        if meta.roles().is_empty() {
+            continue;
+        }
+        let needs_iterator = NEEDS_STORED_ITERATOR.contains(&meta.name());
         let execute = |request: &Request, limits: Limits| {
             if meta.requires_session() {
                 let request = request.clone().with_context_version(2);
                 session_with_a_name().execute(&request, &mut context(limits))
+            } else if needs_iterator {
+                let request = request.clone().with_context_version(2);
+                session_with_iterators().execute(&request, &mut context(limits))
             } else {
                 run(request, limits).0
             }
@@ -714,15 +742,25 @@ fn every_role_is_read_as_its_metadata_says() {
             let mut operands = request.operands.iter();
             operands.any(|operand| operand.role == role)
         };
-        let (base, limits) = rows
-            .iter()
-            .filter(|(request, _)| request.operation == meta.name())
-            .filter(|(request, limits)| execute(request, *limits).result().is_ok())
-            .max_by_key(|(request, _)| {
-                let roles = meta.roles().iter();
-                roles.filter(|role| holds(request, role.name())).count()
-            })
-            .unwrap();
+        let (base, limits) = if needs_iterator {
+            let req = match meta.name() {
+                "iter-zip" => Request::new("iter-zip", "", "it1").with_operand("right", "it2"),
+                other => Request::new(other, "", "it1"),
+            };
+            assert!(execute(&req, Limits::new()).result().is_ok());
+            (req, Limits::new())
+        } else {
+            let (base, limits) = rows
+                .iter()
+                .filter(|(request, _)| request.operation == meta.name())
+                .filter(|(request, limits)| execute(request, *limits).result().is_ok())
+                .max_by_key(|(request, _)| {
+                    let roles = meta.roles().iter();
+                    roles.filter(|role| holds(request, role.name())).count()
+                })
+                .unwrap();
+            (base.clone(), *limits)
+        };
         for role in meta.roles() {
             let (name, symbol) = (role.name(), role.start_symbol());
             let (_, _, others) = WITNESSES
@@ -740,7 +778,7 @@ fn every_role_is_read_as_its_metadata_says() {
                     .position(|operand| operand.role == name)
                     .unwrap();
                 request.operands[position].text = text.to_owned();
-                let outcome = execute(&request, *limits);
+                let outcome = execute(&request, limits);
                 let read = match outcome.result() {
                     Ok(_) => true,
                     Err(error) => {
@@ -771,7 +809,7 @@ fn every_role_is_read_as_its_metadata_says() {
             checked[usize::from(meta.requires_session())] += 1;
         }
     }
-    assert_eq!(checked, [83, 7]);
+    assert_eq!(checked, [90, 7]);
 }
 
 // The command entry adds the entry frame, the operation of the request and
@@ -894,8 +932,10 @@ fn errors_outside_the_operands_have_no_frame() {
 fn the_default_settings_are_the_only_settings_and_are_accepted() {
     assert_eq!(Settings::new(), Settings::default());
     assert_eq!(Request::new("eval", "x", "1").settings, Settings::new());
-    let same_but_for_the_version = |given: &Outcome, plain: &Outcome| {
-        assert!(given.result().is_ok(), "{}", line(given));
+    let same_but_for_the_version = |given: &Outcome, plain: &Outcome, expect_ok: bool| {
+        if expect_ok {
+            assert!(given.result().is_ok(), "{}", line(given));
+        }
         assert_eq!(given.settings_version(), u64::MAX);
         let (given, plain) = (line(given), line(plain));
         let (mut given, plain) = (fields(&given), fields(&plain));
@@ -903,7 +943,8 @@ fn the_default_settings_are_the_only_settings_and_are_accepted() {
         given[3] = plain[3];
         assert_eq!(given, plain);
     };
-    for (_, request, limits) in stateless_operations() {
+    for (meta, request, limits) in stateless_operations() {
+        let expect_ok = !matches!(meta.name(), "iter-zip" | "iter-collect" | "iter-step");
         let (plain, _) = run(&request, limits);
         for settings in [Settings::new(), Settings::default()] {
             let request = request
@@ -911,7 +952,45 @@ fn the_default_settings_are_the_only_settings_and_are_accepted() {
                 .with_settings(settings)
                 .with_settings_version(u64::MAX);
             let (outcome, _) = run(&request, limits);
-            same_but_for_the_version(&outcome, &plain);
+            same_but_for_the_version(&outcome, &plain, expect_ok);
+        }
+    }
+    let session_with_iterators = || {
+        let mut session = Session::new();
+        let first = Request::new("iter-list", "", "[1, 2]");
+        assert!(
+            session
+                .define("it1", &first, &mut context(wide()))
+                .result()
+                .is_ok()
+        );
+        let second = Request::new("iter-list", "", "[3, 4]").with_context_version(1);
+        assert!(
+            session
+                .define("it2", &second, &mut context(wide()))
+                .result()
+                .is_ok()
+        );
+        assert_eq!(session.version(), 2);
+        session
+    };
+    for request in [
+        Request::new("iter-zip", "", "it1")
+            .with_operand("right", "it2")
+            .with_context_version(2),
+        Request::new("iter-collect", "", "it1").with_context_version(2),
+        Request::new("iter-step", "", "it1").with_context_version(2),
+    ] {
+        let execute = |request: &Request| {
+            session_with_iterators().execute(request, &mut context(Limits::new()))
+        };
+        let plain = execute(&request);
+        for settings in [Settings::new(), Settings::default()] {
+            let given = request
+                .clone()
+                .with_settings(settings)
+                .with_settings_version(u64::MAX);
+            same_but_for_the_version(&execute(&given), &plain, true);
         }
     }
     let of_a_session: Vec<&str> = operations()
@@ -926,7 +1005,7 @@ fn the_default_settings_are_the_only_settings_and_are_accepted() {
         let execute =
             |request: &Request| session_with_a_name().execute(request, &mut context(limits));
         let given = request.clone().with_settings_version(u64::MAX);
-        same_but_for_the_version(&execute(&given), &execute(&request));
+        same_but_for_the_version(&execute(&given), &execute(&request), true);
     }
 }
 
@@ -2586,18 +2665,18 @@ fn stopped(limits: Limits, stop: ErrorKind) -> (Context, FakeClock) {
 }
 
 // Which failures come before the first charge point depends on what the
-// operation reads first, and every operation of the table is in one of three
-// groups. The first charge of an operation that reads neither the variable nor
-// a required role is that of the first token, or of the end, of its input: an
-// input that is too long, a `max_depth` of 0, also for an empty input, and a
-// first character that starts no token come before it, also under a cancelled
-// flag and after the deadline.
+// operation reads first, and every stateless operation of the table is in one
+// of four groups. The first charge of an operation that reads its input and
+// neither the variable nor a required role is that of the first token, or of
+// the end, of its input: an input that is too long, a `max_depth` of 0, also
+// for an empty input, and a first character that starts no token come before
+// it, also under a cancelled flag and after the deadline.
 #[test]
 fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
     let mut checked = 0;
     for (meta, _, _) in stateless_operations() {
         let name = meta.name();
-        if meta.reads_variable() || requires_a_role(meta) {
+        if meta.reads_variable() || requires_a_role(meta) || !meta.reads_input() {
             continue;
         }
         checked += 1;
@@ -2634,7 +2713,7 @@ fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
             }
         }
     }
-    assert_eq!(checked, 16);
+    assert_eq!(checked, 21);
 }
 
 // An operation that reads the variable, and requires no role, charges it
@@ -2718,10 +2797,49 @@ fn an_operation_with_a_required_role_stops_before_it_reads_anything() {
             }
         }
     }
-    // With the 16 and the 15 of the tests above, every operation that needs no
-    // session.
-    assert_eq!(checked, 47);
-    assert_eq!(16 + 15 + 47 + SESSION_OPERATIONS, operations().len());
+    // With the 21, the 15 and the 1 of the other three groups, every operation
+    // that needs no session.
+    assert_eq!(checked, 51);
+    assert_eq!(21 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
+}
+
+// An operation that reads neither the variable nor the input and requires no
+// role (`iter-product`) reaches its first charge directly when its operand
+// table is empty, so cancellation or an expired deadline stops it even with a
+// malformed variable, invalid input, small `max_input_bytes`, or `max_depth = 0`.
+#[test]
+fn an_operation_without_variable_input_or_required_role_stops_at_its_first_charge() {
+    let mut checked = 0;
+    for (meta, _, _) in stateless_operations() {
+        let name = meta.name();
+        if meta.reads_variable() || meta.reads_input() || requires_a_role(meta) {
+            continue;
+        }
+        checked += 1;
+        let small = Limits::new().with_max_input_bytes(4);
+        let flat = Limits::new().with_max_depth(0);
+        for stop in [ErrorKind::Cancelled, ErrorKind::DeadlineExceeded] {
+            for (variable, input, limits) in [
+                ("1x", "@", Limits::new()),
+                ("1x", "@", small),
+                ("1x", "@", flat),
+                ("1x", "12345", small),
+                ("", "", flat),
+            ] {
+                let (mut c, _) = stopped(limits, stop);
+                let outcome = execute(&Request::new(name, variable, input), &mut c);
+                assert_eq!(
+                    error(&outcome).kind(),
+                    stop,
+                    "{name} {variable:?} {input:?}"
+                );
+                assert_eq!(frames(error(&outcome)), [(name, 0)]);
+                assert_eq!(c.work_used(), 0);
+                assert_fallback_line(&outcome, &mut c, stop);
+            }
+        }
+    }
+    assert_eq!(checked, 1);
 }
 
 // The display of a value is charged to the context of the line: its steps as
@@ -2824,7 +2942,7 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
                     .with_operand("rel_tolerance", "0");
                 (2, 1_000)
             }
-            "ball" => {
+            "ball" | "iter-product" => {
                 request.operands[0].text.clone_from(&deep);
                 (1, 1_000)
             }
@@ -2863,7 +2981,7 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
         assert_eq!(fields(&line(&outcome)).len(), count, "{operation}");
         checked += 1;
     }
-    assert_eq!(checked, 77);
+    assert_eq!(checked, 87);
 }
 
 /// The operands by role of a request, each its role and its text.
@@ -15740,7 +15858,7 @@ fn numerical_field9_worked_examples_and_canonical_grammar() {
 #[test]
 fn numerical_commands_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_196_usize;
+    let max_fallback_bytes = 1_333_usize;
 
     let nested_tol = format!("{}1/100000{}", "1/100000+(".repeat(40), ")".repeat(40));
     let nested_sum = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
@@ -16742,7 +16860,7 @@ fn approx_field9_byte_bound_formula_and_live_upper_bounds() {
 #[test]
 fn approx_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_196_usize;
+    let max_fallback_bytes = 1_333_usize;
 
     let handle = std::thread::Builder::new()
         .name("approx-rb-2mib".to_owned())

@@ -210,7 +210,27 @@
 //! - `col-contains` tests whether a map holds an entry for the required `key`,
 //!   returning [`Answer::Truth`];
 //! - `literal` reads `input` as a literal, collection, string, truth value or
-//!   expression and returns its value as its corresponding [`Answer`] variant.
+//!   expression and returns its value as its corresponding [`Answer`] variant;
+//! - `iter-range` builds a lazy sequence of integers from `input` to `end` in
+//!   steps of optional `step` (default `1`) as [`Answer::Iterator`];
+//! - `iter-counter` builds an unbounded lazy sequence of integers from `input`
+//!   in steps of optional `step` (default `1`) as [`Answer::Iterator`];
+//! - `iter-repeat` builds an unbounded lazy sequence repeating `input` as
+//!   [`Answer::Iterator`];
+//! - `iter-list` builds a lazy sequence of the elements of a list as
+//!   [`Answer::Iterator`];
+//! - `iter-zip` builds a lazy sequence of pairs from two iterators (`input`
+//!   and `right`) as [`Answer::Iterator`];
+//! - `iter-product` builds a lazy Cartesian product of zero or more `source`
+//!   lists as [`Answer::Iterator`];
+//! - `iter-permutations` builds a lazy sequence of ordered `count`-element
+//!   positional choices from a list as [`Answer::Iterator`];
+//! - `iter-combinations` builds a lazy sequence of increasing `count`-element
+//!   positional choices from a list as [`Answer::Iterator`];
+//! - `iter-collect` materializes all elements of a finite iterator as
+//!   [`Answer::List`];
+//! - `iter-step` advances an iterator by one step and returns a record with
+//!   `next`, `status` and optional `value` as [`Answer::Record`].
 //!
 //! `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
 //! `assumptions` and `series-coeff` need a session and run only through
@@ -257,6 +277,7 @@
 mod bindings;
 mod collection;
 mod dispatch;
+mod iterator;
 mod line;
 mod metadata;
 mod multivariate;
@@ -474,7 +495,8 @@ impl Request {
 /// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
 /// `interval`, `set`, `set-complement`, `rel-not`, `session-vars`, `col-len`,
-/// and `literal`) reject every entry as an unknown role.
+/// `literal`, `iter-repeat`, `iter-list`, `iter-collect`, and `iter-step`)
+/// reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -1344,7 +1366,7 @@ pub enum Answer {
     RoundedReal(RoundedReal),
     /// A value of the kind `list`, whose elements [`Value::as_list`] gives
     /// (`session-vars`, `col-elem`, `col-slice`, `col-concat`, `col-field`,
-    /// `col-lookup`, `literal`).
+    /// `col-lookup`, `literal`, `iter-collect`).
     List(Value),
     /// An assumption scope: what is assumed of each symbol (`assume`,
     /// `assumptions`).
@@ -1360,11 +1382,16 @@ pub enum Answer {
     /// `literal`).
     Tuple(Value),
     /// A value of the kind `record`, whose entries [`Value::as_record`] gives
-    /// (`col-elem`, `col-field`, `col-lookup`, `literal`).
+    /// (`col-elem`, `col-field`, `col-lookup`, `literal`, `iter-step`).
     Record(Value),
     /// A value of the kind `map`, whose entries [`Value::as_map`] gives
     /// (`col-elem`, `col-field`, `col-lookup`, `literal`).
     Map(Value),
+    /// A value of the kind `iterator`, whose state [`Value::as_iterator`] gives
+    /// (`iter-range`, `iter-counter`, `iter-repeat`, `iter-list`, `iter-zip`,
+    /// `iter-product`, `iter-permutations`, `iter-combinations`, `col-elem`,
+    /// `col-field`, `col-lookup`, `literal`).
+    Iterator(Value),
 }
 
 /// The outcome of a request: the versions of the request and its result.

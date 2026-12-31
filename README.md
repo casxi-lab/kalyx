@@ -154,8 +154,9 @@ the divisor of `divrem`, takes each as `--operand ROLE=TEXT` before the
 operation; `kalyx --help` lists the roles of every operation, and the
 [dispatch table](docs/components/command/contract.md#the-dispatch-table) links
 the contract of each. An operation without an operand that it requires is a
-usage error. The operations that read no input take no `INPUT`: `poly-ring`,
-and `session-get`, `session-vars`, `session-clear` and `assumptions`, which work
+usage error. The operations that read no input take no `INPUT`: `poly-ring` and
+`iter-product` (whose sources come from `--operand source=TEXT`), and
+`session-get`, `session-vars`, `session-clear` and `assumptions`, which work
 only in a session.
 
 ```sh

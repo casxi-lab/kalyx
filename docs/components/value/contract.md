@@ -62,10 +62,12 @@ user functions remain planned for release 0.3.
 The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
 the earlier `Outcome` accessors in the
 [command entry](../command/contract.md) are unchanged; `Answer::List`, an
-answer of `session-vars`, of the [collection commands](#collection-commands)
-and of `literal`, holds a `Value` of the kind `list`; `Answer::Text`,
-`Answer::Tuple`, `Answer::Record` and `Answer::Map` hold a `Value` of their
-kind, and `Answer::Truth` a `Truth`; `Answer::AssumptionScope`, the answer of
+answer of `session-vars`, of the [collection commands](#collection-commands),
+of `literal` and of `iter-collect`, holds a `Value` of the kind `list`;
+`Answer::Text`, `Answer::Tuple`, `Answer::Record` (also returned by
+`iter-step`), `Answer::Map` and `Answer::Iterator` (returned by the
+[iterator commands](#iterator-commands)) hold a `Value` of their kind, and
+`Answer::Truth` holds a `Truth`; `Answer::AssumptionScope`, the answer of
 `assume` and `assumptions`, holds an `Assumptions`. The requirement IDs
 `COL-R01` through `COL-R20` are carried from the reference collection contract
 at
@@ -1078,6 +1080,100 @@ The tests are the two of `tests/value.rs` that
 `iterators_are_displayed_within_their_exact_bounds` in
 `src/value/collection/iteration/tests.rs`.
 
+### Iterator commands
+
+Ten operations in the [command entry](../command/contract.md#the-dispatch-table)
+expose controlled iteration without a user function through `execute`,
+`Session::execute` and `session-set`: `iter-range`, `iter-counter`,
+`iter-repeat`, `iter-list`, `iter-zip`, `iter-product`, `iter-permutations`,
+`iter-combinations`, `iter-collect` and `iter-step`. All ten ignore `variable`,
+are non-mutating and need no session. `iter-product` reads only its repeatable
+`source` role (`Reads::RolesOnly`) and ignores `input` in `Request` and line
+mode (while argument mode of the command-line program rejects any non-empty
+positional argument with a usage error); the other nine read `input`.
+`iter-map` and `iter-filter` depend on user functions and remain deferred until
+user-function evaluation lands later in release 0.3 (requesting either fails at
+step 2 with `FaultKind::Unsupported` as an unknown operation).
+
+| Operation | Operands | Result | Behavior and check order |
+| --- | --- | --- | --- |
+| `iter-range` | `input`, `end` (required), `step` (optional, default `1`), all `literal_input` | `Answer::Iterator` | Reads `input`, `end` and optional `step`; converts `start` (operand `0`), `end` and `step` as exact integers, rejecting zero `step` with `FaultKind::InvalidInterval` at `step`'s index; constructs the half-open range via `IteratorValue::range` |
+| `iter-counter` | `input`, `step` (optional, default `1`), all `literal_input` | `Answer::Iterator` | Reads `input` and optional `step`; converts `start` (operand `0`) and `step` as exact integers, rejecting zero `step` with `FaultKind::InvalidInterval` at `step`'s index; constructs the unbounded counter via `IteratorValue::counter` |
+| `iter-repeat` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input` of any kind, keeping an unbound bare symbol as a symbol term; constructs the unbounded constant iterator via `IteratorValue::repeat` |
+| `iter-list` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input`; constructs the list cursor via `IteratorValue::list` (`FaultKind::Unsupported` if not a `list`) |
+| `iter-zip` | `input`, `right` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `right`; verifies `input` is an `iterator` at operand `0`, then `right` is an `iterator` at `right`'s index; constructs the paired iterator via `IteratorValue::zip` |
+| `iter-product` | `source` (repeatable `0+`, `literal_input`); `input` and `variable` ignored | `Answer::Iterator` | Reads every `source` entry in table order before any kind check; verifies each `source` is a `list` at its own operand index; constructs the Cartesian product via `IteratorValue::product` (zero sources yields the single empty tuple; any empty source short-circuits to an empty iterator without retaining all sources) |
+| `iter-permutations` | `input`, `count` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `count`; verifies `input` is a `list` at operand `0`, converts `count` at `count`'s index (non-negative exact integer; any count $\ge 2^{64}$ maps to `usize::MAX` and yields an empty iterator); constructs ordered positional choices via `IteratorValue::permutations` |
+| `iter-combinations` | `input`, `count` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `count`; verifies `input` is a `list` at operand `0`, converts `count` at `count`'s index (non-negative exact integer; any count $\ge 2^{64}$ maps to `usize::MAX` and yields an empty iterator); constructs increasing positional choices via `IteratorValue::combinations` |
+| `iter-collect` | `input` (`literal_input`) | `Answer::List` | Reads `input`; verifies `input` is an `iterator` at operand `0`; materializes all elements via `IteratorValue::materialize` (refusing unbounded iterators with `ResourceLimit` naming `max_nodes`) |
+| `iter-step` | `input` (`literal_input`) | `Answer::Record` | Reads `input`; verifies `input` is an `iterator` at operand `0`; advances one step via `IteratorValue::step` and returns a canonical record with fields `next` (`iterator`), `status` (`"done"`, `"skip"`, or `"yield"`), and, on `"yield"`, `value` |
+
+- **Operand reading, unbound bare names, and `iter-product`.** All
+  `literal_input` operands of the nine strict commands (`iter-range`,
+  `iter-counter`, `iter-list`, `iter-zip`, `iter-permutations`,
+  `iter-combinations`, `iter-collect`, `iter-step`, and every `source` entry of
+  `iter-product`) reject a bare unbound symbol as soon as that operand is read
+  in step 7 with `FaultKind::UnknownSymbol`, without a span, at that operand's
+  index — in both `Session::execute` and stateless `execute`. By contrast,
+  `iter-repeat` accepts any value and keeps an unbound bare symbol as a symbol
+  term, like `literal` and `col-equal`. In `iter-product`, every `source` entry
+  is read in table order before any list-kind check runs, so a syntax error or
+  unbound bare symbol in a later `source` is reported ahead of a non-list fault
+  in an earlier `source`; with zero `source` entries it yields the single empty
+  tuple `tuple()`, and if any `source` is an empty list `IteratorValue::product`
+  returns the empty iterator without retaining copies of the remaining lists.
+- **Step-8 operand indices for every error.** Each step-8 failure carries the
+  entry frame of its operation and one specific operand index (without a span):
+  - Exact integer conversion in `iter-range` and `iter-counter` checks that the
+    operand is an integer term (`FaultKind::Unsupported` otherwise) and charges
+    the integer's storage bytes plus one before cloning; both the wrong-kind
+    fault and any charge failure (`ResourceLimit`, `Cancelled`,
+    `DeadlineExceeded`) report at that operand's index (`0` for `input`,
+    `end`'s index for `end`, and `step`'s index for `step`).
+  - Zero `step` in `iter-range` and `iter-counter` is checked immediately after
+    reading `step` as an integer and fails with `FaultKind::InvalidInterval` at
+    `step`'s operand index.
+  - Non-negative enumeration count conversion in `iter-permutations` and
+    `iter-combinations` checks that `count` is a non-negative integer term
+    (`FaultKind::Unsupported` otherwise) and charges one work unit; both the
+    wrong-kind fault and any charge failure report at `count`'s operand index.
+    A non-negative integer $\ge 2^{64}$ maps to `usize::MAX`, which exceeds
+    every in-memory list length and yields an empty iterator without overflow.
+  - Kind checks on `input` (`iter-list`, `iter-zip`, `iter-permutations`,
+    `iter-combinations`, `iter-collect`, `iter-step`) report
+    `FaultKind::Unsupported` at operand `0`; the kind check on `right` in
+    `iter-zip` reports `FaultKind::Unsupported` at `right`'s operand index;
+    each non-list `source` in `iter-product` reports `FaultKind::Unsupported`
+    at that `source`'s operand index.
+  - Iterator construction (`IteratorValue::range`, `counter`, `repeat`, `list`,
+    `zip`, `product`, `permutations`, `combinations`), wrapping into a value
+    (`Value::from_iterator`), materialization (`IteratorValue::materialize` in
+    `iter-collect`), advancing one step (`IteratorValue::step` in `iter-step`),
+    and building the step record (`Value::from_iterator`, `Text::new`,
+    `Value::from_text`, `Record::from_entries`, `Value::from_record` in
+    `iter-step`) report every fault, `ResourceLimit`, `Cancelled`, and
+    `DeadlineExceeded` failure at operand `0`.
+- **Extracting values and stepping at the `max_integer_bits` edge.** Because
+  `iter-step` returns a `record` (`next`, `status`, and optional `value`) and
+  the output line of an `iterator` or `record` shows neither the conditions nor
+  the assumptions of the values inside it, retrieving the next iterator or a
+  yielded element (including inspecting its own condition or assumptions) uses
+  `iter-step` followed by `col-field` on `next` or `value`. When stepping an
+  `iter-counter` at the `max_integer_bits` boundary, the step itself can
+  succeed — yielding the current integer that fits `max_integer_bits` while
+  storing the next integer one step further, whose bit width is not checked
+  until a subsequent step attempts to yield it — while serializing the `answer`
+  or `committed` line of the step record fails with `ResourceLimit` naming
+  `max_integer_bits` when formatting `next` in the record's `iterator` field.
+  Under `session-set`, the binding commits and `serialize` emits no line under
+  the request context.
+- **Resource limits.** All ten iterator commands are governed solely by the
+  nine fields of `Limits` (`max_work`, `max_nodes`, `max_storage_bytes`,
+  `max_integer_bits`, `max_input_bytes`, `max_output_bytes`, `max_depth`,
+  `max_exponent`, `max_frames`), with no separate item-count or step-count
+  limit; `iter-collect` rejects unbounded iterators via `max_nodes` through the
+  preflight forecast check of `IteratorValue::materialize`.
+
 ### Canonical display of `binary64` values
 
 - A `binary64` value stores a private finite IEEE 754 binary64 `u64` bit
@@ -1153,9 +1249,10 @@ alongside the 4 reserved non-constructible slots in `RESERVED_SLOTS` (54 slots
 total). The
 input syntax of the five collection kinds in the table below is read by
 [`parse_literal`](../syntax/contract.md#collection-and-string-literals) and, in
-the command entry, by the [collection commands](#collection-commands) and
-`literal`, which return values of `Answer::Truth`, `Answer::Text`,
-`Answer::List`, `Answer::Tuple`, `Answer::Record` and `Answer::Map`.
+the command entry, by the [collection commands](#collection-commands), `literal`
+and the [iterator commands](#iterator-commands), which return values of
+`Answer::Truth`, `Answer::Text`, `Answer::List`, `Answer::Tuple`,
+`Answer::Record`, `Answer::Map` and `Answer::Iterator`.
 
 ### Existing kinds from releases 0.1 and 0.2 (37 kinds, tags `0x00..=0x24`)
 
@@ -1628,11 +1725,13 @@ The value-model test suites (`src/value/tests.rs`,
      (`src/value/collection/iteration/tests.rs::random_requests_end_with_their_value_or_a_listed_error`).
    - Zero leaked bytes across 100 repeated runs per case under the counting
      allocator (`checks/allocation/src/main.rs`), with one case for each of
-     the five collection kinds and three for iterators: the steps, copies,
-     comparisons, lists and displays of one iterator of each constructor; a step,
-     a copy, a comparison of the stored forms and the display of 1,000 nested
-     `zip` stages, and of lists and iterators in turn at 1,000 levels; and lists
-     that fail on the way.
+     the five collection kinds, three for iterators (the steps, copies,
+     comparisons, lists and displays of one iterator of each constructor; a
+     step, a copy, a comparison of the stored forms and the display of 1,000
+     nested `zip` stages, and of lists and iterators in turn at 1,000 levels;
+     and lists that fail on the way), and one for stateless collection, literal
+     and iterator command requests (including error, fallback-line and tight
+     `max_output_bytes` paths).
    - Construction, copies, comparisons, operations, display and release of
      lists nested 8,191 and 100,000 deep, and reads of such lists as the field
      of a record and the entry of a map, on a 64 KiB stack.

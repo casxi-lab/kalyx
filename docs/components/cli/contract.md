@@ -111,13 +111,17 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   request versions set to `0` and writing stdout solely via
   `kalyx::command::serialize`.
 - **`[OPTS] OPERATION`:** The same with an empty `INPUT`, only for an
-  operation of the dispatch table that reads no input: `poly-ring`, and
-  `session-get`, `session-vars`, `session-clear` and `assumptions`, which need a
-  session and fail with `Unsupported` in this mode. An `INPUT` that such an
-  operation is
-  given is ignored.
-- Any unknown option, non-UTF-8 argument, or form with more than two positional
-  operands after `OPERATION` is a usage error (exit `2`).
+  operation of the dispatch table that reads no input: `poly-ring` and
+  `iter-product`, and `session-get`, `session-vars`, `session-clear` and
+  `assumptions`, which need a session and fail with `Unsupported` in this mode.
+  For `poly-ring` and the session-only operations, a positional `INPUT` is
+  ignored; for `iter-product`, any non-empty positional argument (`VARIABLE` or
+  `INPUT`) in argument mode is rejected with a usage error (exit `2`) hinting
+  `--operand source=TEXT`, while `--var` and empty positional arguments are
+  accepted and line mode ignores the `input` field.
+- Any unknown option, non-UTF-8 argument, non-empty positional argument to
+  `iter-product`, or form with more than two positional operands after
+  `OPERATION` is a usage error (exit `2`).
 
 ### `kalyx repl` subcommand dispatch
 

@@ -15,7 +15,7 @@ use kalyx::{Limits, Request};
 pub type Row = (&'static [&'static str], &'static str, i32, &'static str);
 
 /// The rows at the start of [`REQUESTS`] that hold one operation each.
-const OPERATIONS_WITH_A_ROW: usize = 84;
+const OPERATIONS_WITH_A_ROW: usize = 94;
 
 /// The request of `session-vars`, which reads nothing.
 const SESSION_VARS: Row = (
@@ -66,7 +66,7 @@ pub fn request(row: &Row) -> (Request, Limits) {
 }
 
 /// The requests.
-pub const REQUESTS: [Row; 110] = [
+pub const REQUESTS: [Row; 120] = [
     (
         &["eval", "1 + 2"],
         "eval\t\t1 + 2",
@@ -759,6 +759,79 @@ pub const REQUESTS: [Row; 110] = [
         "literal\t\ttuple(1, \"a\")",
         0,
         "answer\t0\t0\t0\ttuple\ttuple(1, \"a\")\t-\t-\n",
+    ),
+    (
+        &[
+            "--operand",
+            "end=7",
+            "--operand",
+            "step=3",
+            "iter-range",
+            "0",
+        ],
+        "iter-range\t\t0\t\tend=7;step=3",
+        0,
+        "answer\t0\t0\t0\titerator\titerator(range, next=0, end=7, step=3)\t-\t-\n",
+    ),
+    (
+        &["--operand", "step=2", "iter-counter", "1"],
+        "iter-counter\t\t1\t\tstep=2",
+        0,
+        "answer\t0\t0\t0\titerator\titerator(count, next=1, step=2)\t-\t-\n",
+    ),
+    (
+        &["iter-repeat", "1"],
+        "iter-repeat\t\t1",
+        0,
+        "answer\t0\t0\t0\titerator\titerator(repeat, value=term)\t-\t-\n",
+    ),
+    (
+        &["iter-list", "[1, 2]"],
+        "iter-list\t\t[1, 2]",
+        0,
+        "answer\t0\t0\t0\titerator\titerator(list, position=0, length=2)\t-\t-\n",
+    ),
+    (
+        &["--operand", "right=2", "iter-zip", "1"],
+        "iter-zip\t\t1\t\tright=2",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected an iterator\n",
+    ),
+    (
+        &[
+            "--operand",
+            "source=[0, 1]",
+            "--operand",
+            "source=[2, 3]",
+            "iter-product",
+        ],
+        "iter-product\t\t\t\tsource=[0, 1];source=[2, 3]",
+        0,
+        "answer\t0\t0\t0\titerator\titerator(enumeration, kind=product, lengths=[2, 2], positions=[0, 0], done=false)\t-\t-\n",
+    ),
+    (
+        &["--operand", "count=2", "iter-permutations", "[1, 2, 3]"],
+        "iter-permutations\t\t[1, 2, 3]\t\tcount=2",
+        0,
+        "answer\t0\t0\t0\titerator\titerator(enumeration, kind=permutation, lengths=[3], positions=[0, 1], done=false)\t-\t-\n",
+    ),
+    (
+        &["--operand", "count=2", "iter-combinations", "[1, 2, 3]"],
+        "iter-combinations\t\t[1, 2, 3]\t\tcount=2",
+        0,
+        "answer\t0\t0\t0\titerator\titerator(enumeration, kind=combination, lengths=[3], positions=[0, 1], done=false)\t-\t-\n",
+    ),
+    (
+        &["iter-collect", "1"],
+        "iter-collect\t\t1",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected an iterator\n",
+    ),
+    (
+        &["iter-step", "1"],
+        "iter-step\t\t1",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected an iterator\n",
     ),
     (
         &[

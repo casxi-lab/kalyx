@@ -2099,7 +2099,7 @@ type Group = (Reads, &'static [&'static str], &'static [[&'static str; 4]]);
 
 /// The operands whose whole text may be a name, each in one request, but for
 /// those that are read with `literal_input`: `tests/collection_commands.rs`
-/// has those.
+/// and `tests/iterator_commands.rs` have those.
 #[rustfmt::skip]
 static GROUPS: [Group; 16] = [
     (Reads::Name, &["real-set", "relation"], &[
