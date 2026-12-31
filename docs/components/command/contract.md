@@ -364,9 +364,9 @@ in `src/session.rs` and `src/session/`, at tier A1 (tested with a written
 contract). The command entry is written anew for kalyx after the design rules
 of the architecture: no code is taken over from the earlier implementation,
 which served as a reference; the cases of three of its tests are, as the row of
-`tests/collection_commands.rs` in [PORTING](../../../PORTING.md) says. Its first callers are the command-line program,
-`src/main.rs`, and the calculator job of krepi, built from a pinned commit of
-the library.
+`tests/collection_commands.rs` in [PORTING](../../../PORTING.md) says. Its
+first callers are the command-line program, `src/main.rs`, and the calculator
+job of krepi, built from a pinned commit of the library.
 
 The dispatch table holds 85 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:

@@ -2409,6 +2409,7 @@ fn literal_matches_simplify_on_session_expressions_and_hiding_scopes() {
                 assert_eq!(lit_err.message(), simp_err.message(), "{expr}");
             }
             None => {
+                assert!(lit_out.result().is_ok(), "{expr}");
                 assert_eq!(line(&lit_out), line(&simp_out), "{expr}");
             }
         }

@@ -10,8 +10,8 @@
 //! or an element is taken, so the first part that does not fit is the one
 //! reported. Only the finished form goes through a constructor of [`Value`],
 //! once, which computes its cost and caches it. A bound value of a session is
-//! the exception: inside a container `to_tree` copies it, and at the top level
-//! `clone_checked` shares it.
+//! the exception: inside a container `to_tree` copies a collection and shares
+//! any other value, and at the top level `clone_checked` shares it.
 //!
 //! Building through the public constructors would copy every container into
 //! the one around it instead, with work that grows with the square of the

@@ -637,7 +637,8 @@ text, or in parentheses, it stands for its terms.
   error, has its span wherever it is. An error of building the operand has the
   span of its part of the text, as outside a session, when no name with a stored
   value is written there; for an operand with a name in a `derivative` or a
-  `substitute` the rule [above](#bound-names-in-operands) holds. Every other
+  `substitute` the rule [above](#bound-names-in-operands) holds. In a collection
+  literal this rule is for the element with that name alone. Every other
   error of building it, a limit, cancellation and the deadline included, has the
   entry frame of the operand and no span. The first error in the order of the
   building is reported: in `1/0 + r`, for a list of roots `r`, the division by
@@ -688,12 +689,12 @@ text, or in parentheses, it stands for its terms.
   `field-element` and `field-value`. In a text that is read with
   `literal_input` in a session with bindings, each expression is a text by
   itself, and a bare name that stands for a whole element of a collection
-  literal (or for the whole operand of an operation that takes every value when
-  the name is not bound) is looked up and charges its bytes and one unit at
-  each of its places, also when the session does not bind it; a bound element
-  of a collection literal also checks and charges the nodes and bytes of its
-  value (plus one unit, and for a collection its copy into the container) at
-  each of its places, whatever its kind. The payload of a value that is a whole
+  literal that is no operand of an expression (or for the whole operand of an
+  operation that takes every value when the name is not bound) is looked up and
+  charges its bytes and one unit at each of its places, also when the session
+  does not bind it; a bound element of a collection literal also checks and
+  charges the nodes and bytes of its value (plus one unit, and for a collection
+  its copy into the container) at each of its places, whatever its kind. The payload of a value that is a whole
   operand by the second table is copied, which checks its storage and charges
   its nodes and bytes; an operand read with `literal_input` instead checks the
   storage and shares the stored value for one unit, without copying its
@@ -877,9 +878,10 @@ against it.
   answer of a request and the binding share them, and a `truth` value is copied
   directly; binding or reading back any of these charges one unit without
   copying a payload. The payload of every other kind is copied once when
-  `session-set` binds it and once when `session-get` reads it back. So as long as the caller keeps the
-  outcome of such a `session-set`, the answer in it and the copy of the session
-  are both in memory, and the storage pool counts only the copy. The storage of
+  `session-set` binds it and once when `session-get` reads it back. So as long
+  as the caller keeps the outcome of such a `session-set`, the answer in it and
+  the copy of the session are both in memory, and the storage pool counts only
+  the copy. The storage of
   the value is checked and its nodes and bytes are charged before each copy, so
   when a limit, cancellation or the deadline stops the charge nothing is copied,
   the bindings, the version and the retained storage stay as they were, and no
@@ -891,8 +893,9 @@ against it.
   that `session-get` cannot under the same limits. A scope, a set, a relation, a
   number field, an element of one, a precision and a list of complex roots are
   copied in the same way when their name stands for an operand, and so is the
-  value that `simplify` returns, and a ball for each text of `approx` that names
-  it. Of a relation that stands for a set only the solutions are copied, and of
+  value that `simplify` or `literal` returns, unless its kind is one of those
+  that are shared, and a ball for each text of `approx` that names it. Of a
+  relation that stands for a set only the solutions are copied, and of
   a list of roots `complex-root` copies only the root that it selects. `refine`,
   `alg-root` and `series-coeff` read the stored list or series in place. A scope
   is also copied when `assumptions` returns the assumptions of the session, when
@@ -925,7 +928,7 @@ for each distinct symbol of the two.
 | `new`, `version`, `len`, `is_empty` | constant, uncharged | no |
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
-| Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
+| Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name, each place of a bare name in a collection literal) | $m + 1$ units | $O(\log n)$ comparisons |
 | Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, and a `defined` around a stored function value builds the terms that ask for its condition; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record` and `map` also the nodes and bytes of the value, before its payload is copied | no |

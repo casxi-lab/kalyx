@@ -2335,9 +2335,10 @@ a rewrite; none of its code has been extracted. The compiler,
   `SyntaxProgramShape`, `SyntaxProgramValue`, `SyntaxProgramCondition`,
   `SyntaxFunctionBody`, `SyntaxCommandOperand` and `ProgramOperandKind`, and,
   in `src/value/collection/literal.rs`, `LiteralContent`, `LiteralStep`,
-  `LiteralItem` and `LiteralRoot` (R6). The name of `SyntaxStep` is not unique: `src/functions/build.rs` has a
-  private enumeration of the same name. No proof target extracts either of the
-  two. R7 concerns Lean code, which the component does not have.
+  `LiteralItem` and `LiteralRoot` (R6). The name of `SyntaxStep` is not unique:
+  `src/functions/build.rs` has a private enumeration of the same name. No proof
+  target extracts either of the two. R7 concerns Lean code, which the component
+  does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body, and no function with a loop returns early before the loop while owning
   drop values; byte slices, operand lists, binding lists, fact lists, the list
@@ -2436,9 +2437,9 @@ a rewrite; none of its code has been extracted. The compiler,
   collection values: the stored form `Tree` with its `Drop`; the fields of
   `Text`, `List`, `Tuple`, `Record` and `Map`, which `literal.rs` builds
   directly; and `CostSum`, `container`, `text_cost`, `grow`, `to_tree`,
-  `sorted_order`, `has_repeated_key`, `Key::logical_bytes` and `is_identifier`. Of the
-  [compiled units](../program/contract.md#extractability) it needs `from_tree`
-  of each.
+  `sorted_order`, `has_repeated_key`, `Key::logical_bytes` and `is_identifier`.
+  Of the [compiled units](../program/contract.md#extractability) it needs
+  `from_tree` of each.
 
 ## Current deviations
 
