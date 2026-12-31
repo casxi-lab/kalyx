@@ -20,7 +20,8 @@
 //! `README.md` shows how to run the program; the command-line forms, the
 //! line format and the exit statuses are stated in `docs/semantics.md`.
 
-use std::env::{args_os, current_exe};
+use std::env::args_os;
+use std::env::current_exe;
 use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write, stderr, stdin, stdout};
 #[cfg(unix)]
