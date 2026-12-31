@@ -31,13 +31,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use kalyx::algebra::RationalFunction;
-use kalyx::assumptions::Assumptions;
 use kalyx::command::{Answer, Operand, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
-use kalyx::functions::FunctionValue;
 use kalyx::session::Session;
-use kalyx::syntax::{parse, parse_condition, parse_number_field, parse_real_set, parse_scope};
-use kalyx::term::Term;
+use kalyx::syntax::{parse_condition, parse_number_field, parse_real_set, parse_scope};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled,
 };
@@ -3098,29 +3095,172 @@ fn a_defined_around_random_names_loses_no_condition() {
     assert!(same > 1_900 && refused > 10, "{same}, {refused}");
 }
 
-/// `condition` joined with `-1 + x != 0`, simplified as every condition of a
-/// substitution is: here in the one of a name that does not occur.
-fn joined_with_the_pole(condition: &str, c: &mut Context) -> String {
-    let mut parts = vec![parse_condition("x - 1 != 0", c).unwrap()];
-    if condition != "true" {
-        parts.push(parse_condition(condition, c).unwrap());
+/// Every word of `text` with what `meaning` puts in its place.
+fn replace_words(text: &str, meaning: impl Fn(&str) -> Option<String>) -> String {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut words = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(is_word) {
+        let (between, word) = rest.split_at(start);
+        let end = word.find(|c| !is_word(c)).unwrap_or(word.len());
+        words += between;
+        words += &meaning(&word[..end]).unwrap_or_else(|| String::from(&word[..end]));
+        rest = &word[end..];
     }
-    let joined = Term::and(&parts, c).unwrap();
-    let one = parse("1", c).unwrap();
-    let value = FunctionValue::new(one.clone(), joined, Assumptions::new(), c).unwrap();
-    let unused = FunctionValue::from_term(&one, Assumptions::new(), c).unwrap();
-    let value = value.substitute(&[(String::from("unused"), unused)], c);
-    value.unwrap().condition().display(c).unwrap()
+    words + rest
 }
 
-// With a name in the first operand of a `derivative` or a `substitute` an operand is
-// built from its text. Then the values replace the names that are left, as `subs` and
-// `f-subs` do outside a session, but for one thing: the condition of `f-subs` also
-// says where a negative power of a value that is bound has no value, and a session
-// takes the values of its names as they are. So that condition is the one of the
-// session joined with `-1 + x != 0` for `y`.
+/// The text of the value of the name `word` of `VALUES_OF_NAMES`.
+fn value_text(word: &str) -> Option<String> {
+    let mut names = VALUES_OF_NAMES.iter();
+    let (_, _, text) = names.find(|(name, ..)| *name == word)?;
+    Some(String::from(*text))
+}
+
+/// `call` around `operand`, which stands at each `_`, with the values of the names
+/// written out. The calls that bind `x` are `derivative(_, x, 1)` and
+/// `substitute(_, x = x + 1)`. Most values have the symbol `x`, which these calls
+/// must not bind: with such a value they bind `x_` instead, and a `derivative` that
+/// has an `x` of its own in the operand is taken at `x_ = x`.
+fn write_call(call: &str, operand: &str) -> String {
+    let has = |is: &dyn Fn(&str) -> bool| {
+        let mut words = operand.split(|c: char| !c.is_ascii_alphanumeric());
+        words.any(is)
+    };
+    let in_x = |word: &str| value_text(word).is_some_and(|text| text.contains('x'));
+    let mut written = String::from(call);
+    if has(&in_x) {
+        let operand = replace_words(operand, |word| match word {
+            "x" => Some(String::from("x_")),
+            _ => value_text(word),
+        });
+        let mut derivative = format!("derivative({operand}, x_, 1)");
+        if has(&|word| word == "x") {
+            derivative = format!("substitute({derivative}, x_ = x)");
+        }
+        let substitute = format!("substitute({operand}, x_ = x + 1)");
+        written = written
+            .replace("derivative(_, x, 1)", &derivative)
+            .replace("substitute(_, x = x + 1)", &substitute);
+    }
+    replace_words(&written, |word| match word {
+        "_" => Some(replace_words(operand, value_text)),
+        _ => value_text(word),
+    })
+}
+
+/// The columns of a value, or the kind of a fault.
+fn found(outcome: &Outcome) -> Result<Vec<String>, ErrorKind> {
+    match outcome.result() {
+        Ok(_) => Ok(columns(outcome)),
+        Err(error) => {
+            assert!(matches!(error.kind(), ErrorKind::Fault(_)), "{error:?}");
+            Err(error.kind())
+        }
+    }
+}
+
+// A name in the first operand of a `derivative` or a `substitute` is read as the
+// text with its value written there, and the condition of a stored function value has
+// the same effect there as that of the written text.
 #[test]
-fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
+fn random_forms_lose_no_condition_of_a_name() {
+    let mut session = with_names();
+    let version = session.version();
+    let parts = [
+        (0x5EED_0000_0000_1000, "f-subs", "derivative(_, v, 0)"),
+        (0x5EED_0000_0000_1001, "f-subs", "substitute(_, v = v)"),
+        // The condition of the inner `piecewise` has no value at 1.
+        (
+            0x5EED_0000_0000_1003,
+            "approx",
+            "derivative(piecewise(defined(piecewise(1/(x - 1) != 0, 3, _)), 1, 2), v, 0)",
+        ),
+    ];
+    for (seed, operation, form) in parts {
+        let random = &mut Sequence::new(seed);
+        let (mut values, mut errors) = (0, 0);
+        for index in 0..100 {
+            // A function that is written out stands in for one of the numbers.
+            let twice = draw_twice(random, 3, 0..5, (true, true));
+            let [named, written] =
+                [twice.named, twice.written].map(|text| text.replace("(3)", "log(x)"));
+            for point in [-2, -1, 0, 1, 3] {
+                let request = |text: &str| {
+                    let binding = format!("x = {point}");
+                    let request = Request::new(operation, "x", &form.replace('_', text))
+                        .with_operand("binding", &binding);
+                    match operation {
+                        "approx" => request
+                            .with_operand("precision", "24")
+                            .with_operand("scope", "-"),
+                        _ => request,
+                    }
+                };
+                let check = || {
+                    let named = request(&named).with_context_version(version);
+                    let outcome = found(&session.execute(&named, &mut context(wide())));
+                    let expected = kalyx::execute(&request(&written), &mut context(wide()));
+                    assert_eq!(outcome, found(&expected), "{written}");
+                    values += usize::from(outcome.is_ok());
+                    errors += usize::from(outcome.is_err());
+                };
+                support::case(format_args!("{form} {index} at {point}: {named}"), check);
+            }
+        }
+        assert_eq!(values + errors, 500);
+        assert!(values > 100 && errors > 0, "{form}: {values}, {errors}");
+    }
+}
+
+// The poles of a value stay where its name is written, as in the written text, also
+// where the name cancels at one place and stays in a branch at another. The last four
+// calls bind the symbol of the values.
+#[test]
+fn random_forms_keep_the_poles_of_a_name_at_its_places() {
+    let mut session = with_names();
+    let version = session.version();
+    let forms = [
+        "derivative(_, v, 0)",
+        "derivative(_, v, 1)",
+        "substitute(_, v = 2)",
+        "derivative(substitute(_, v = 2), t, 0)",
+        "piecewise(x > 0, derivative(_, v, 0), 1)",
+        "0*derivative(_, x, 1) + x",
+        "derivative(_, x, 1)^0",
+        "derivative(_, x, 1) - derivative(_, x, 1)",
+        "x*(0*substitute(derivative(_, x, 1), v = 2))",
+    ];
+    for (seed, form) in (0x5EED_0000_0000_1100..).zip(forms) {
+        let random = &mut Sequence::new(seed);
+        let (mut same, mut errors) = (0, 0);
+        for _ in 0..300 {
+            let named = draw_twice(random, 3, 2..5, (true, true)).named;
+            let request = at(&session, "simplify", &form.replace('_', &named));
+            let request = request.with_context_version(version);
+            let outcome = found(&session.execute(&request, &mut context(wide())));
+            let request = Request::new("simplify", "", &write_call(form, &named));
+            let expected = found(&kalyx::execute(&request, &mut context(wide())));
+            errors += usize::from(outcome.is_err());
+            // Only a power of a power of a pole can be written in two ways, such as
+            // `(y^2)^(-1)` as `((-1 + x)^(-1))^(-2)` or as `((-1 + x)^(-2))^(-1)`.
+            if outcome == expected {
+                same += 1;
+            } else {
+                let is_nested = |text: &String| text.contains(")^(-1))^") || text.contains("))^(-");
+                let nested = |columns: &Vec<String>| is_nested(&columns[1]);
+                assert!(outcome.as_ref().is_ok_and(nested), "{named}: {outcome:?}");
+                assert!(expected.as_ref().is_ok_and(nested), "{named}: {expected:?}");
+            }
+        }
+        assert!(same > 295 && errors > 0, "{form}: {same}, {errors}");
+    }
+}
+
+// Every operand has the name `y`, whose value has the symbol `x`, and names of terms,
+// of a rational function, of an algebraic and of a complex number.
+#[test]
+fn names_in_the_first_operand_of_a_call_are_their_written_values() {
     let mut session = with_names();
     let version = session.version();
     let calls = [
@@ -3133,65 +3273,133 @@ fn an_operand_with_a_name_in_a_call_is_one_of_subs() {
         "piecewise(x > 0, derivative(_, v, 0), l)",
         "piecewise(defined(derivative(_, v, 0)), y, l)",
     ];
+    let mut errors = 0;
     for (seed, call) in (0x5EED_0000_0000_1100..).zip(calls) {
         let random = &mut Sequence::new(seed);
-        let (mut values, mut errors) = (0, 0);
+        let mut values = 0;
         for index in 0..200 {
-            let twice = draw_twice(random, 2, 2..7, (true, true));
-            // The two of these names that are no expressions, and a name in any case.
-            let input = twice.named.replace('f', "y").replace('a', "l");
-            let input = input.replace('w', "l").replace("(3)", "y");
-            let input = call.replace('_', &format!("{input}*(y*v)"));
-            for (operation, outside) in [("simplify", "subs"), ("fexpr", "f-subs")] {
-                let request = at(&session, operation, &input).with_context_version(version);
-                let found = session.execute(&request, &mut context(wide()));
-                // Only the names that are left have a value here.
-                let request = Request::new(operation, "x", &input);
-                let mut expected = kalyx::execute(&request, &mut context(wide()));
-                let is_built = expected.result().is_ok();
-                let left = if is_built {
-                    columns(&expected)
-                } else {
-                    Vec::new()
-                };
-                let mut request = Request::new(outside, "x", &input);
-                let mut has_pole = false;
-                for (name, value) in [("y", "y = 1/(x - 1)"), ("l", "l = log(x)")] {
-                    let is_left = |column: &String| {
-                        let mut words = column.split(|c: char| !c.is_ascii_alphanumeric());
-                        words.any(|word| word == name)
-                    };
-                    if left.iter().any(is_left) {
-                        request = request.with_operand("binding", value);
-                        expected = kalyx::execute(&request, &mut context(wide()));
-                        has_pole |= outside == "f-subs" && name == "y";
-                    }
-                }
-                let [mut found, expected] =
-                    [&found, &expected].map(|outcome| match outcome.result() {
-                        Ok(_) => Ok(columns(outcome)),
-                        Err(error) => Err((error.kind(), error.span())),
-                    });
-                if let (true, Ok(columns)) = (has_pole, &mut found) {
-                    columns[2] = joined_with_the_pole(&columns[2], &mut context(wide()));
-                }
-                assert_eq!(found, expected, "{operation} {index}: {input}");
-                values += usize::from(found.is_ok());
-                errors += usize::from(found.is_err());
+            let named = draw_twice(random, 2, 2..7, (true, true)).named;
+            let named = format!("{}*(y*v)", named.replace("(3)", "y"));
+            let written = write_call(call, &named);
+            for operation in ["simplify", "fexpr"] {
+                let request = at(&session, operation, &call.replace('_', &named));
+                let request = request.with_context_version(version);
+                let outcome = found(&session.execute(&request, &mut context(wide())));
+                let request = Request::new(operation, "x", &written);
+                let expected = found(&kalyx::execute(&request, &mut context(wide())));
+                assert_eq!(outcome, expected, "{operation} {index}: {call}, {named}");
+                values += usize::from(outcome.is_ok());
+                errors += usize::from(outcome.is_err());
             }
         }
-        assert_eq!(values + errors, 400);
-        assert!(values > 100, "{call}: {values}, {errors}");
+        assert!(values > 100, "{call}: {values}");
+    }
+    assert!(errors > 10, "{errors}");
+}
+
+/// Whether `outcome` is the point `number`, or `None` for a fault.
+fn is_number(outcome: &Outcome, number: &str) -> Option<bool> {
+    match outcome.result() {
+        Ok(_) => Some(columns(outcome)[1].starts_with(&format!("[{number}, {number}]"))),
+        Err(error) => {
+            assert!(matches!(error.kind(), ErrorKind::Fault(_)), "{error:?}");
+            None
+        }
     }
 }
 
+// The parts are those that a number for `N` can leave without a value, and `defined`
+// can hide that. A call around such a part then has the value that the text has with
+// the branches taken, where a part has a value or none for itself, or it fails as the
+// text does.
+#[test]
+fn a_form_with_a_number_for_a_name_has_its_value_or_fails() {
+    let mut session = Session::new();
+    let numbers = [("n", "0"), ("o", "1")];
+    for (name, number) in numbers {
+        let request = at(&session, "simplify", number);
+        commit(&mut session, name, &request);
+    }
+    let version = session.version();
+    let parts = [
+        "1/N",
+        "log(N)",
+        "1/log(N)",
+        "1/(N - 1)",
+        "t/N",
+        "0*N + t",
+        "N^0 + t",
+        "piecewise(t != 2, 1/N, 5)",
+        "piecewise(t > 2, N, 1/(N - 1))",
+    ];
+    type Holds = fn(bool, i64) -> bool;
+    let conditions: [(&str, Holds); 7] = [
+        ("defined(_)", |part, _| part),
+        ("not(defined(_))", |part, _| !part),
+        ("or(defined(_), t > 2)", |part, t| part || t > 2),
+        ("and(defined(_), t > 2)", |part, t| part && t > 2),
+        ("defined(piecewise(t != 2, _, 5))", |part, t| part || t == 2),
+        // The condition of this one has no value itself at 2.
+        ("defined(piecewise(1/(t - 2) != 0, 3, _))", |_, t| t != 2),
+        ("not(defined(piecewise(t > 2, 5, _)))", |part, t| {
+            !part && t <= 2
+        }),
+    ];
+    let forms = [
+        "derivative(_, v, 0)",
+        "derivative(derivative(_, v, 0), u, 0)",
+        "piecewise(t > 0, derivative(_, v, 0), 9)",
+    ];
+    let request = |input: &str, t: i64| {
+        Request::new("approx", "", input)
+            .with_operand("precision", "24")
+            .with_operand("scope", "-")
+            .with_operand("binding", &format!("t = {t}"))
+    };
+    let (mut values, mut errors) = (0, 0);
+    for ((name, number), part) in numbers
+        .iter()
+        .flat_map(|name| parts.map(|part| (*name, part)))
+    {
+        for t in 1..=3 {
+            let taken = part
+                .replace('N', number)
+                .replace("t != 2", &(t != 2).to_string());
+            let taken = request(&taken.replace("t > 2", &(t > 2).to_string()), t);
+            let taken = kalyx::execute(&taken, &mut context(wide()));
+            for ((condition, holds), form) in conditions.iter().flat_map(|c| forms.map(|f| (c, f)))
+            {
+                let input = form.replace('_', &format!("piecewise({condition}, 3, 4)"));
+                let input = input.replace('_', part);
+                let named = request(&input.replace('N', name), t).with_context_version(version);
+                let outcome = session.execute(&named, &mut context(wide()));
+                let number_of = if holds(is_number(&taken, "0").is_some(), t) {
+                    "3"
+                } else {
+                    "4"
+                };
+                if let Some(is_right) = is_number(&outcome, number_of) {
+                    assert!(is_right, "{input} with {name} at {t}: {outcome:?}");
+                    values += 1;
+                } else {
+                    let written = request(&input.replace('N', &format!("({number})")), t);
+                    let written = kalyx::execute(&written, &mut context(wide()));
+                    assert!(written.result().is_err(), "{input} with {name} at {t}");
+                    errors += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(values + errors, 1_134);
+    assert!(values > 300 && errors > 300, "{values}, {errors}");
+}
+
 // The name that a `substitute` binds stays inside the call when it is cancelled,
-// and so does the name in a stored value that holds a `derivative`. So `eval`
-// needs no value for `t`, and the condition of the function value has only the
-// free symbol `x`: the call in it divides by the bound value, which is 0 at
-// `x = -1` and 3 at `x = 2`. The `a` that the last call binds to 3 is not the
-// stored `a`, which is 0 at `x = 5`. The last value would be 10, and `approx` has
-// no rule for a `substitute`.
+// and so does the one that a `derivative` binds in a stored value. So `eval` needs no
+// value for `t`, and the condition of the function value has only the free symbol
+// `x`: the call in it divides by `1 + x`, which is 0 at `x = -1` and 3 at `x = 2`.
+// The `a` that the last call binds to 3 is not the stored `a`, which is 0 at `x = 5`.
+// The last value would be 10, and `approx` has no rule for a `substitute`.
 #[test]
 fn a_cancelled_call_does_not_show_the_names_that_it_binds() {
     let session = &mut Session::new();
@@ -3208,16 +3416,15 @@ fn a_cancelled_call_does_not_show_the_names_that_it_binds() {
     let shown = &columns(&outcome)[2];
     assert_eq!(
         shown,
-        "defined(substitute(derivative(u^(-1)*x, x, 1), u = 1 + x))"
+        "defined(substitute(derivative(x_*(1 + x)^(-1), x_, 1), x_ = x))"
     );
     let condition = parse_condition(shown, c).unwrap();
     assert_eq!(condition.free_symbols(c).unwrap(), ["x"]);
-    for (x, u) in [("-1", "0"), ("2", "3")] {
+    let at_two = "piecewise(defined(substitute(derivative(1/3*x_, x_, 1), x_ = 2)), 3, 4)";
+    for (x, expected) in [("-1", "4"), ("2", at_two)] {
         let request = Request::new("subs", "", &format!("piecewise({shown}, 3, 4)"))
             .with_operand("binding", &format!("x = {x}"));
         let outcome = kalyx::execute(&request, &mut fresh());
-        let call = format!("substitute(derivative(u^(-1)*x, x, 1), x = {x})");
-        let expected = format!("piecewise(defined(substitute({call}, u = {u})), 3, 4)");
         assert_eq!(columns(&outcome)[1], expected);
     }
 

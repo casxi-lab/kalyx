@@ -4,6 +4,7 @@
 //! Neither builder uses native recursion: both run over explicit heap stacks
 //! and charge every visited node. Assumptions are merged here, never consulted.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
@@ -108,6 +109,11 @@ pub(crate) struct Names<'a> {
     pub(crate) nodes: BTreeMap<usize, usize>,
     /// Where all these names are written.
     pub(crate) ranges: Vec<SyntaxRange>,
+    /// Where the orders of a `derivative` start in the text that have the value 0, but for
+    /// numerals. They are known when a name with a value is in the first operand of a call.
+    pub(crate) zeros: BTreeSet<usize>,
+    /// Whether the syntax tree is of another text than the request has.
+    pub(crate) is_rewritten: bool,
     /// The assumptions of the names that the building of a function value came to,
     /// in the order of the names.
     pub(crate) reached: Vec<&'a Assumptions>,
@@ -170,31 +176,7 @@ pub(crate) fn build_from_syntax(
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let whole = SyntaxRange::new(0, source.len());
-    let count = tree.nodes.len();
-    if count == 0 {
-        return Err(Error::new(
-            FaultKind::Internal,
-            whole.span(),
-            "a syntax tree without a root",
-        ));
-    }
-    let root_index = count - 1;
-    let mut nodes: Vec<Option<SyntaxNode>> = tree.nodes.into_iter().map(Some).collect();
-    let mut vals: Vec<Option<BuiltValue>> = (0..count).map(|_| None).collect();
-    let mut stack = vec![SyntaxStep::Eval {
-        index: root_index,
-        opaque: false,
-    }];
-
-    let guard = &mut (Vec::new(), None);
-    while let Some(step) = stack.pop() {
-        let named = run_named_step(source, step, names, guard, &mut nodes, &mut vals, context)?;
-        if let Some(in_defined) = named {
-            run_syntax_step(
-                source, in_defined, step, &mut nodes, &mut vals, &mut stack, context,
-            )?;
-        }
-    }
+    let (root, nodes) = build_root(source, tree, names, Within::default(), context)?;
     let taken = names
         .nodes
         .iter()
@@ -208,7 +190,6 @@ pub(crate) fn build_from_syntax(
         }
     }
 
-    let root = take_val(&mut vals, root_index, whole)?;
     let (clean_term, witness_cond) = spanned(
         witness::remove_negative_exponents(&root.term, context),
         whole,
@@ -223,17 +204,157 @@ pub(crate) fn build_from_syntax(
     )
 }
 
-/// Executes `step` where a value of `names` changes what it does: at a name and in a
-/// `defined` around one. Otherwise returns whether the step is in a `defined`.
-/// `around` has the last node of the operand of each `defined` around the step, with
-/// `true`, and that of each polynomial of a root, which has no names and needs all
-/// its conditions, with `false`. The last name that brings a condition starts at
-/// `latest`.
+/// The term that [`build_from_syntax`] builds for a part of an expression that is `within`
+/// it: `tree` is the syntax tree of `source`, the text of this part, with `names`.
+pub(crate) fn build_part(
+    source: &str,
+    tree: SyntaxTree,
+    names: &Names<'_>,
+    within: Within,
+    context: &mut Context,
+) -> Result<Term> {
+    Ok(build_root(source, tree, names, within, context)?.0.term)
+}
+
+/// What is around a part of an expression.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Within {
+    /// The first operand of a call or a `defined`: a `piecewise` with two equal branches
+    /// stays there.
+    pub(crate) opaque: bool,
+    /// A `defined`.
+    pub(crate) defined: bool,
+}
+
+/// Builds the root of `tree`, and gives also the nodes that the building did not come to.
+fn build_root(
+    source: &str,
+    tree: SyntaxTree,
+    names: &Names<'_>,
+    within: Within,
+    context: &mut Context,
+) -> Result<(BuiltValue, Vec<Option<SyntaxNode>>)> {
+    let whole = SyntaxRange::new(0, source.len());
+    let count = tree.nodes.len();
+    if count == 0 {
+        return Err(Error::new(
+            FaultKind::Internal,
+            whole.span(),
+            "a syntax tree without a root",
+        ));
+    }
+    let root_index = count - 1;
+    let mut nodes: Vec<Option<SyntaxNode>> = tree.nodes.into_iter().map(Some).collect();
+    let mut vals: Vec<Option<BuiltValue>> = (0..count).map(|_| None).collect();
+    let mut stack = vec![SyntaxStep::Eval {
+        index: root_index,
+        opaque: within.opaque,
+    }];
+
+    let mut around = Around::default();
+    around.regions.push(Region {
+        last: root_index,
+        stored_only: within.defined,
+        in_term: false,
+    });
+    while let Some(step) = stack.pop() {
+        let named = run_named_step(
+            source,
+            step,
+            names,
+            &mut around,
+            &mut nodes,
+            &mut vals,
+            context,
+        )?;
+        if let Some(in_defined) = named {
+            run_syntax_step(
+                source, in_defined, step, &mut nodes, &mut vals, &mut stack, context,
+            )?;
+        }
+    }
+    let root = take_val(&mut vals, root_index, whole)?;
+    Ok((root, nodes))
+}
+
+/// How a part of the syntax tree keeps the conditions of what is built in it.
+#[derive(Clone, Copy, Default)]
+struct Region {
+    /// The last node of the part.
+    last: usize,
+    /// In a `defined`: the conditions are only those of stored function values.
+    stored_only: bool,
+    /// In the first operand of a `derivative` or a `substitute`, which has a term and no
+    /// condition: that of a stored function value is a part of its term.
+    in_term: bool,
+}
+
+/// The regions around a step, the innermost last, and where the last name starts that
+/// brought a condition beside its term.
+#[derive(Default)]
+struct Around {
+    regions: Vec<Region>,
+    latest: Option<usize>,
+}
+
+impl Around {
+    /// Adds the regions of the operands of `shape`, which is in the region `outer`.
+    /// `is_zero` tells whether the order at a node is 0.
+    fn enter(&mut self, shape: &SyntaxShape, outer: Region, is_zero: impl Fn(usize) -> bool) {
+        let part = |last: usize| Region { last, ..outer };
+        // A term with a pole is no number.
+        let number = |last: usize| Region {
+            last,
+            in_term: false,
+            ..outer
+        };
+        let call = |last: usize| Region {
+            last,
+            in_term: true,
+            ..outer
+        };
+        match shape {
+            SyntaxShape::Defined(last) => self.regions.push(Region {
+                last: *last,
+                stored_only: true,
+                in_term: false,
+            }),
+            SyntaxShape::Derivative { expr, order, .. } => {
+                // With the order 0 this is the first operand itself.
+                let expr = if is_zero(*order) {
+                    part(*expr)
+                } else {
+                    call(*expr)
+                };
+                self.regions.extend([number(*order), expr]);
+            }
+            SyntaxShape::Substitute { target, .. } => self.regions.push(call(*target)),
+            SyntaxShape::Power { base, exponent, .. } if outer.in_term => {
+                self.regions.extend([number(*exponent), part(*base)]);
+            }
+            // The polynomial of a root has no names and needs all its conditions.
+            SyntaxShape::RealRoot { polynomial, index }
+            | SyntaxShape::ComplexRoot { polynomial, index } => {
+                let last = *polynomial;
+                let polynomial = Region {
+                    last,
+                    ..Region::default()
+                };
+                self.regions.extend([number(*index), polynomial]);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Executes `step` where a value of `names` changes what it does: at a name, in a
+/// `defined` around one and at a node with a number that has the condition of one.
+/// Otherwise returns whether the step is in a `defined`.
 fn run_named_step(
     source: &str,
     step: SyntaxStep,
     names: &Names<'_>,
-    (around, latest): &mut (Vec<(usize, bool)>, Option<usize>),
+    around: &mut Around,
     nodes: &mut [Option<SyntaxNode>],
     vals: &mut [Option<BuiltValue>],
     context: &mut Context,
@@ -246,45 +367,130 @@ fn run_named_step(
         SyntaxStep::Finish(index) => (index, false),
         _ => return Ok(Some(false)),
     };
-    while around.pop_if(|(last, _)| *last < index).is_some() {}
-    let in_defined = around.last().is_some_and(|(_, inside)| *inside);
+    while around
+        .regions
+        .pop_if(|region| region.last < index)
+        .is_some()
+    {}
+    let region = around.regions.last().copied().unwrap_or_default();
     let Some(Some(node)) = nodes.get(index) else {
-        return Ok(Some(in_defined));
+        return Ok(Some(region.stored_only));
     };
     let range = node.range;
+    let has_stored = around.latest >= Some(range.start);
     let stored_only = match node.shape {
-        SyntaxShape::Defined(_) => *latest >= Some(range.start),
-        _ => in_defined,
+        SyntaxShape::Defined(_) => has_stored,
+        _ => region.stored_only,
     };
+    let number = match node.shape {
+        SyntaxShape::Power { exponent, .. } => Some(exponent),
+        SyntaxShape::Derivative { order, .. } => Some(order),
+        SyntaxShape::RealRoot { index, .. } | SyntaxShape::ComplexRoot { index, .. } => Some(index),
+        _ => None,
+    };
+    let number = number.filter(|_| region.in_term && has_stored);
     let built = if let Some(position) = names.nodes.get(&index) {
         take_node(nodes, index, range)?;
         context.charge_at(BUILD_CHARGE, range.span())?;
         let value = names.values[*position].1.as_ref();
         let value = value.map_err(Error::clone)?;
-        if let Some((condition, _)) = &value.stored {
-            *latest = Some(range.start);
-            BuiltValue {
-                term: value.term.clone(),
-                condition: condition.clone(),
-                had_undefined_branch: false,
+        match &value.stored {
+            Some((condition, _)) if region.in_term => {
+                let mut built = term_value(&value.term, opaque, false, context)?;
+                built.term = with_condition(&value.term, condition, &built.condition, context)?;
+                built.condition = Term::truth(true, context)?;
+                built
             }
-        } else {
-            term_value(&value.term, opaque, in_defined, context)?
+            Some((condition, _)) => {
+                around.latest = Some(range.start);
+                BuiltValue {
+                    term: value.term.clone(),
+                    condition: condition.clone(),
+                    had_undefined_branch: false,
+                }
+            }
+            None => term_value(&value.term, opaque, region.stored_only, context)?,
         }
-    } else if stored_only && matches!(step, SyntaxStep::Finish(_)) {
+    } else if (stored_only || number.is_some()) && matches!(step, SyntaxStep::Finish(_)) {
         let node = take_node(nodes, index, range)?;
-        finish_syntax_node(source, node, true, vals, context)?
-    } else {
-        match &node.shape {
-            SyntaxShape::Defined(last) => around.push((*last, true)),
-            SyntaxShape::RealRoot { polynomial, .. }
-            | SyntaxShape::ComplexRoot { polynomial, .. } => around.push((*polynomial, false)),
-            _ => {}
+        let value = number.and_then(|number| vals.get_mut(number)?.as_mut());
+        let held = match value {
+            Some(value) => {
+                let truth = Term::truth(true, context)?;
+                Some(std::mem::replace(&mut value.condition, truth))
+            }
+            None => None,
+        };
+        let mut built = finish_syntax_node(source, node, stored_only, vals, context)?;
+        if let Some(held) = held {
+            let truth = Term::truth(true, context)?;
+            built.term = with_condition(&built.term, &held, &truth, context)?;
         }
-        return Ok(Some(in_defined));
+        built
+    } else {
+        let is_zero = |order: usize| match nodes.get(order) {
+            Some(Some(order)) => match &order.shape {
+                SyntaxShape::Number(order) => order.is_zero(),
+                _ => names.zeros.contains(&order.range.start),
+            },
+            _ => false,
+        };
+        around.enter(&node.shape, region, is_zero);
+        return Ok(Some(region.stored_only));
     };
     store_val(vals, index, built, range)?;
     Ok(None)
+}
+
+/// `term` with a part that has no value where `condition` is not true, for a place that
+/// has no condition. The parts of the condition that `own` has too, the condition of
+/// `term` itself, are left out. A part `b != 0` is the summand $0 \cdot b^{-1}$.
+fn with_condition(
+    term: &Term,
+    condition: &Term,
+    own: &Term,
+    context: &mut Context,
+) -> Result<Term> {
+    if domain::is_truth(condition) == Some(true) {
+        return Ok(term.clone());
+    }
+    let zero = Term::number(Rational::from(0_i64), context)?;
+    let one = Term::number(Rational::from(1_i64), context)?;
+    let mut summands = vec![term.clone()];
+    // Both conditions have their parts in the order of the terms.
+    let mut own = parts_of(own).iter().peekable();
+    for part in parts_of(condition) {
+        let mut order = Ordering::Greater;
+        while let Some(next) = own.peek() {
+            order = next.compare(part, context)?;
+            if order != Ordering::Less {
+                break;
+            }
+            own.next();
+        }
+        if order == Ordering::Equal {
+            continue;
+        }
+        let base = match part.as_condition() {
+            Some((CondShape::Comparison(Relation::Ne), [left, right])) => {
+                Term::sum(&[left.clone(), right.negate(context)?], context)?
+            }
+            _ => Term::piecewise(part, &one, &zero, context)?,
+        };
+        summands.push(Term::product(
+            &[zero.clone(), base.power(-1, context)?],
+            context,
+        )?);
+    }
+    Term::sum(&summands, context)
+}
+
+/// The conditions that `condition` joins with `and`.
+fn parts_of(condition: &Term) -> &[Term] {
+    match condition.as_condition() {
+        Some((CondShape::And, parts)) => parts,
+        _ => std::slice::from_ref(condition),
+    }
 }
 
 /// The condition `defined`, but false where `condition` is not true. A point at

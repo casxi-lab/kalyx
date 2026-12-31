@@ -124,7 +124,7 @@ fn answer_of(row: &Row) -> String {
 
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
-    for (table, count) in [(SUBSTITUTIONS, 267), (DERIVATIVES, 34)] {
+    for (table, count) in [(SUBSTITUTIONS, 281), (DERIVATIVES, 34)] {
         let rows = rows(table);
         assert_eq!(rows.len(), count);
         for row in rows {
@@ -193,7 +193,7 @@ fn the_answers_of_the_fixture_have_the_derived_values() {
             }
         }
     }
-    assert_eq!((checked, undecided), (127, 117));
+    assert_eq!((checked, undecided), (127, 111));
 }
 
 /// `condition` with `0` in place of every `derivative(...)`, as if each of them had
