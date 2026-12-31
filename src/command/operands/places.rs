@@ -485,13 +485,22 @@ impl<'t> Places<'t> {
                     &*values.free.entry(position).or_insert(symbols)
                 }
             };
-            for symbol in free {
-                let part = parts.binary_search_by_key(&symbol.as_str(), |(name, _)| name);
-                if let Ok(part) = part
-                    && let (name, parts) = &parts[part]
-                    && meet(&places, parts)
-                {
+            let mut take = |(name, parts): &(&'t str, Vec<(usize, usize)>)| {
+                if meet(&places, parts) {
                     captured.insert(*name, String::new());
+                }
+            };
+            // A value can have many symbols and stand in many orders, each with few names.
+            if free.len() < parts.len() {
+                for symbol in free {
+                    let part = parts.binary_search_by_key(&symbol.as_str(), |(name, _)| name);
+                    if let Ok(part) = part {
+                        take(&parts[part]);
+                    }
+                }
+            } else {
+                for part in parts.iter().filter(|(name, _)| free.contains(*name)) {
+                    take(part);
                 }
             }
         }
@@ -663,9 +672,10 @@ impl<'a> Names<'a> {
     /// unit, bound or not, and what the term of its value costs. When the first operand of
     /// some call has a name with a value, these are joined by a walk of each value for its
     /// symbols, where a call binds a symbol around it, and by the reading and building of
-    /// each order that is neither a numeral nor the name of a number, to see whether it is
-    /// 0, if a symbol is in the first operand of its `derivative`. Another text is charged
-    /// as every text is, and for each byte that is new. Only a request failure is an error.
+    /// each order that is an expression, or the name of a value that is one and no number,
+    /// to see whether it is 0, if a symbol is in the first operand of its `derivative`.
+    /// Another text is charged as every text is, and for each byte that is new. Only a
+    /// request failure is an error.
     pub(super) fn read(
         bindings: &'a Bindings,
         mut places: Places<'_>,

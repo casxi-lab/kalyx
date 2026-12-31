@@ -137,7 +137,7 @@ fn answer_in(session: &mut Session, request: &Request) -> String {
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
     let rows = rows();
-    assert_eq!(rows.len(), 400);
+    assert_eq!(rows.len(), 408);
     for row in rows {
         let found = answer_in(&mut session_of(&row), &row.request);
         assert_eq!(found, row.answer, "{}", row.case);
@@ -178,7 +178,7 @@ fn the_answers_are_those_of_the_texts_with_the_values_written_out() {
         }
     }
     assert_eq!(others, ["kind 70", "symbol 9"]);
-    assert_eq!(same, 243);
+    assert_eq!(same, 251);
 }
 
 #[test]
@@ -252,7 +252,7 @@ fn the_answers_of_the_fixture_have_the_derived_values() {
             }
         }
     }
-    assert_eq!((checked, undecided), (81, 58));
+    assert_eq!((checked, undecided), (87, 65));
 }
 
 // The value is long and stands at forty places, all in the first operand of the
