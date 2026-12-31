@@ -110,6 +110,28 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
         Ok(Settled::Value(Answer::List(list))) => {
             write_precharged_answer_line(outcome, b"list", |ctx| list.display(ctx), context)
         }
+        Ok(Settled::Value(Answer::Truth(truth))) => write_precharged_answer_line(
+            outcome,
+            b"truth",
+            |ctx| {
+                let keyword = super::truth_keyword(*truth);
+                ctx.charge_output(keyword.len() as u64)?;
+                Ok(String::from(keyword))
+            },
+            context,
+        ),
+        Ok(Settled::Value(Answer::Text(text))) => {
+            write_precharged_answer_line(outcome, b"text", |ctx| text.display(ctx), context)
+        }
+        Ok(Settled::Value(Answer::Tuple(tuple))) => {
+            write_precharged_answer_line(outcome, b"tuple", |ctx| tuple.display(ctx), context)
+        }
+        Ok(Settled::Value(Answer::Record(record))) => {
+            write_precharged_answer_line(outcome, b"record", |ctx| record.display(ctx), context)
+        }
+        Ok(Settled::Value(Answer::Map(map))) => {
+            write_precharged_answer_line(outcome, b"map", |ctx| map.display(ctx), context)
+        }
         Ok(Settled::Value(Answer::AssumptionScope(scope))) => write_precharged_answer_line(
             outcome,
             b"assumption-scope",

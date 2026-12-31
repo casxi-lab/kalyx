@@ -61,11 +61,14 @@ the [steps and the list of all elements](#steps-and-materialization). The iterat
 user functions remain planned for release 0.3.
 The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
 the earlier `Outcome` accessors in the
-[command entry](../command/contract.md) are unchanged; `Answer::List`, the
-answer of `session-vars`, holds a `Value` of the kind `list`, and
-`Answer::AssumptionScope`, the answer of `assume` and `assumptions`, an
-`Assumptions`. The requirement IDs `COL-R01` through `COL-R20` are carried from
-the reference collection contract at
+[command entry](../command/contract.md) are unchanged; `Answer::List`, an
+answer of `session-vars`, of the [collection commands](#collection-commands)
+and of `literal`, holds a `Value` of the kind `list`; `Answer::Text`,
+`Answer::Tuple`, `Answer::Record` and `Answer::Map` hold a `Value` of their
+kind, and `Answer::Truth` a `Truth`; `Answer::AssumptionScope`, the answer of
+`assume` and `assumptions`, holds an `Assumptions`. The requirement IDs
+`COL-R01` through `COL-R20` are carried from the reference collection contract
+at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
 
@@ -97,7 +100,9 @@ and are never renumbered or reused.
   - Multidimensional arrays and matrix-array conversions (`COL-R07`,
     `array cost`): release 0.5.
   - Explicit conversions of the indexed fields of specialized results to lists
-    (`COL-R15`): release 0.6.
+    (`COL-R15`, `col-specialized`): deferred to release 0.6; `col-specialized`
+    is not registered in the dispatch table of release 0.3 and fails as an
+    unknown operation (`FaultKind::Unsupported`).
   - Typed columns, independent missingness bitmaps, and ordered data tables
     (`COL-R16` through `COL-R20`): release 0.6.
   - Constructible `distribution` values: release 0.6.
@@ -315,8 +320,10 @@ the other rows and `a_comparison_reads_every_part_of_a_result`.
   depth of the term together, so `parse_literal` checks this sum for every term
   that it builds, besides the levels of its source, as the
   [values of literals](../syntax/contract.md#the-values-of-literals) state.
-  The depth of a value that a literal gives is therefore at most the
-  `max_depth` under which it was read.
+  The depth of a value that `parse_literal` gives is therefore at most the
+  `max_depth` under which it was read. In a session a name in a literal can
+  bring in a stored value, whose levels are not counted, so the value of the
+  operand can be deeper.
 - **Check of the levels of a value.** A crate-internal check, `check_depth` in
   `src/value/collection/iteration/graph.rs`, counts the containers and the
   iterator stages with an explicit worklist: the sides of a `zip` and the
@@ -533,8 +540,8 @@ The operations are methods of `Value`, so a caller that holds a value of any
 kind needs no accessor first. An operation other than equality checks the kinds
 of its operands before it charges anything, then the position, the range or the
 key, and then the cost of its result. It takes positions as `usize` and keys as
-`MapKey`; turning the text or the value of an operand into one is left to the
-planned collection commands. A slice includes its start and excludes its end.
+`MapKey`; the [collection commands](#collection-commands) turn the text or the
+value of an operand into one. A slice includes its start and excludes its end.
 The positions and the length of a string count its characters, the Unicode
 scalar values, and not its bytes.
 
@@ -691,6 +698,87 @@ one before it reads them, and a copy charges the nodes and bytes of its result.
 | `Value::display` of a collection value | one unit for every element, entry and container, the output bytes, and the work of the display of every atom | `operations::work_follows_the_parts_that_are_read_or_copied` |
 | `iter` and `values` | $O(N + b)$ of the container | `accessors::reads_charge_the_values_that_they_copy` |
 | `Value::from_text`, `from_list`, `from_tuple`, `from_record`, `from_map` | $O(N)$, one traversal | `values::constructors_charge_their_parts_their_cost_and_their_steps`, `costs::agree_with_the_cost_formula` |
+
+### Collection commands
+
+Nine operations in the [command entry](../command/contract.md#the-dispatch-table)
+expose collection operations and literal evaluation through `execute`,
+`Session::execute` and `session-set`: `col-len`, `col-elem`, `col-slice`,
+`col-concat`, `col-equal`, `col-field`, `col-lookup`, `col-contains` and
+`literal`. Every one reads `input`, ignores `variable`, is non-mutating and
+needs no session. `col-specialized` (`COL-R15`) is deferred to release 0.6 and
+is not registered in release 0.3 (requesting it fails at step 2 with
+`FaultKind::Unsupported` as an unknown operation).
+
+| Operation | Operands | Result | Behavior and check order |
+| --- | --- | --- | --- |
+| `col-len` | `input` (`literal_input`) | `Answer::Term` | Number of characters (`text`), elements (`list`, `tuple`) or entries (`record`, `map`); `FaultKind::Unsupported` for other kinds |
+| `col-elem` | `input`, `position` (`literal_input`) | the `Answer` of the element | Checks that `input` is a sequence (`text`, `list`, `tuple`) at operand 0 before converting `position` to a non-negative `usize` at operand 1; returns the one-character string or element; `FaultKind::Unsupported` if out of range |
+| `col-slice` | `input`, `start`, `end` (`literal_input`) | `Answer::Text`, `Answer::List`, or `Answer::Tuple` | Checks that `input` is a sequence at operand 0 before converting `start` and `end` to non-negative `usize`; checks `end > len` (`FaultKind::Unsupported`) before `start > end` (`FaultKind::InvalidInterval`); returns the half-open slice `[start, end)` |
+| `col-concat` | `input`, `right` (`literal_input`) | `Answer::Text`, `Answer::List`, or `Answer::Tuple` | Concatenates two strings, two lists or two tuples; `FaultKind::Unsupported` on kind mismatch or non-sequence |
+| `col-equal` | `input`, `right` (`literal_input`) | `Answer::Truth` | Three-valued structural equality via `Value::equal` over values of any kind |
+| `col-field` | `input` (`literal_input`), `field` (`identifier`) | the `Answer` of the field value | Validates `field` as `[A-Za-z_][A-Za-z0-9_]*` (`FaultKind::Syntax` with span on invalid text, never looked up as a session binding), then returns the record field or `FaultKind::Unsupported` if `input` is not a record or lacks the field |
+| `col-lookup` | `input`, `key` (`literal_input`) | the `Answer` of the entry value | Checks that `input` is a `map` at operand 0 before converting `key` to `MapKey` at operand 1; returns the entry value or `FaultKind::Unsupported` if absent |
+| `col-contains` | `input`, `key` (`literal_input`) | `Answer::Truth` | Checks that `input` is a `map` at operand 0 before converting `key` to `MapKey` at operand 1; returns `Truth::True` or `Truth::False` |
+| `literal` | `input` (`literal_input`) | the `Answer` of the value | Evaluates any literal, collection, string, truth value, expression or bound name and returns its value with its exact `Answer` variant |
+
+- **Operand reading and unbound bare names.** All `literal_input` operands of
+  `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-field`, `col-lookup`
+  and `col-contains` reject an input or role whose whole text is one bare symbol
+  without a binding as soon as that operand is read in step 7, failing with
+  `FaultKind::UnknownSymbol`, without a span, at that operand's index — in both
+  `Session::execute` and stateless `execute` (where no symbol has a binding).
+  Thus `col-concat` of `missing` with `right = "1 +"` fails with
+  `UnknownSymbol` at operand 0 before reading `right`, and `col-elem` of `1`
+  with `position = "missing"` fails with `UnknownSymbol` at operand 1. By
+  contrast, `literal` and `col-equal` accept every value and keep an unbound
+  bare symbol as a symbol term (`Answer::Term`). In every `literal_input`
+  operand, `true` and `false` always read as `Truth::True` and `Truth::False`,
+  even if a session binds `true` or `false`; a bare bound name inside a
+  container copies its stored value whole without counting its nested levels
+  toward `max_depth`, while a parenthesized name `(r)` is read as an expression
+  ([bound names in operands](../session/contract.md#bound-names-in-operands)).
+- **Position and map-key conversions.** Non-negative integer positions for
+  `col-elem` and `col-slice` are converted from exact integer terms to `usize`
+  without truncation: negative numbers, non-integer rationals, integers
+  $\ge 2^{64}$ (such as $2^{64}$ or $2^{200}$) and non-numeric values fail with
+  `FaultKind::Unsupported` without a span at the operand index of the position.
+  Because sequence kind is checked before position conversion, `col-elem` of `1`
+  with `position = "1/2"` fails at operand 0. Map keys for `col-lookup` and
+  `col-contains` accept definite truth values (`true`, `false`), exact integers
+  of arbitrary precision (charged by integer storage bytes plus one) and strings
+  (charged by UTF-8 bytes plus one); `Truth::Unknown` and any other value kind
+  fail with `FaultKind::Unsupported` without a span at the `key` operand index
+  after the `map` kind check at operand 0. A failed charge of the key is at the
+  `key` operand index too. Every other error of step 8 is at the operand 0: a
+  position at or beyond the length, an end beyond the length, a start after the
+  end, an input that is no record, an absent field or key, and two values that
+  cannot be joined. So `col-elem` of `[1]` with `position = "5"` fails at the
+  operand 0, and with `position = "2^64"` at the operand 1.
+- **Field names in `col-field`.** The `field` operand is trimmed of ASCII
+  whitespace, charged by its bytes plus one and checked as an identifier
+  `[A-Za-z_][A-Za-z0-9_]*` (including reserved names and keywords such as
+  `then`, `pi`, `i`, `undefined`, `true`, `false` and `list`). It is never
+  looked up in session bindings, so a binding named `field` does not shadow a
+  record field named `field`. Any non-identifier text (such as `""`, `"\"a\""`,
+  `"1a"` or `"a-b"`) fails with `FaultKind::Syntax` carrying the trimmed span at
+  operand 1.
+- **Structural equality in `col-equal`.** `col-equal` delegates to
+  `Value::equal`, so two values of different kinds compare `Truth::False`, two
+  `Truth::Unknown` values compare `Truth::Unknown`, two terms decide equality as
+  the term core does (equal canonical terms give `Truth::True`, distinct numbers
+  give `Truth::False`, and other pairs give `Truth::Unknown`), and collections
+  fold element comparisons with `Truth::and`.
+- **`literal` compared with `simplify` and `eval`.**
+
+| Property | `literal` | `simplify` | `eval` |
+| --- | --- | --- | --- |
+| Start symbol | `literal_input` | `input` | `input` |
+| Free symbol (e.g., `x`) | `Answer::Term` (`value` line) | `Answer::Term` (`value` line) | `FaultKind::UnknownSymbol` |
+| `true` / `false` | `Answer::Truth` (`answer` line; never shadowed by session bindings) | `Answer::Term` (symbol `true` / `false`); when a session binds the name, what `simplify` gives for any other bound name | `FaultKind::UnknownSymbol`; when a session binds the name, what `eval` gives for any other bound name |
+| Strings and collection literals | `Answer::Text`, `List`, `Tuple`, `Record`, `Map` (`answer` line) | `FaultKind::Syntax` | `FaultKind::Syntax` |
+| Bare bound name in a session | returns any stored value whole with its `Answer` variant | returns non-`term` / non-rational-function / non-factorization / non-squarefree stored values whole; canonicalizes terms | evaluates bound expression to a closed `Answer::Term` |
+| `session-set` support | yes | yes | yes |
 
 ### Iterators
 
@@ -1064,10 +1152,10 @@ and `assumption-scope`), matching the 50 active built-in entries in `VALUE_KINDS
 alongside the 4 reserved non-constructible slots in `RESERVED_SLOTS` (54 slots
 total). The
 input syntax of the five collection kinds in the table below is read by
-[`parse_literal`](../syntax/contract.md#collection-and-string-literals); no
-command reads it yet, so the only collection value that a request gives is the
-`list` of `text` that `session-vars` returns, and every other one is built
-through the library.
+[`parse_literal`](../syntax/contract.md#collection-and-string-literals) and, in
+the command entry, by the [collection commands](#collection-commands) and
+`literal`, which return values of `Answer::Truth`, `Answer::Text`,
+`Answer::List`, `Answer::Tuple`, `Answer::Record` and `Answer::Map`.
 
 ### Existing kinds from releases 0.1 and 0.2 (37 kinds, tags `0x00..=0x24`)
 
@@ -1412,7 +1500,7 @@ is accounted for below without renumbering or reuse.
 | `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
 | `COL-R13` | Iterators and generators | Active (adapted; `Map` and `Filter` planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; all but `Map` and `Filter` are [implemented](#iterators) with their [steps](#steps-and-materialization). Clears the earlier deviation: iterators have a canonical wire encoding. |
 | `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. The [check](#iterators) and the [materialization](#steps-and-materialization) that calls it are implemented. Forecast is derived and recomputed on wire decode. |
-| `COL-R15` | Explicit specialized conversion | Deferred (release 0.6) | The conversion of a finite indexed field of a specialized answer to a `list` in member order (with two-index rows as `tuple` elements) is planned for release 0.6, with typed columns and data tables. |
+| `COL-R15` | Explicit specialized conversion | Deferred (release 0.6) | The conversion of a finite indexed field of a specialized answer to a `list` in member order (with two-index rows as `tuple` elements) is planned for release 0.6, with typed columns and data tables; `col-specialized` is not registered in the dispatch table of release 0.3 and fails with `FaultKind::Unsupported` as an unknown operation. |
 | `COL-R16` | Typed column classes | Deferred (release 0.6) | Typed column values are planned for release 0.6. |
 | `COL-R17` | Independent missingness and access | Deferred (release 0.6) | Packed LSB-first missingness bitmaps and missing-aware cell access are planned for release 0.6. |
 | `COL-R18` | Ordered data tables and equality | Deferred (release 0.6) | Ordered data tables are planned for release 0.6. |

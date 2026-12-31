@@ -36,7 +36,11 @@ pub struct Limits {
     /// that under the default limits output reaches this field before the
     /// work, which each output byte also charges.
     pub max_output_bytes: u64,
-    /// The nesting depth of syntax, terms and values. Default 128.
+    /// The nesting depth of a text that the parser reads and of a term when it
+    /// is built, in a literal together with the collections written around it,
+    /// or when an operation checks it; a collection or an iterator that an
+    /// operation builds can otherwise be nested deeper, within `max_nodes`,
+    /// `max_storage_bytes` and `max_work`. Default 128.
     pub max_depth: u64,
     /// The nodes retained at one time: the costs of the open frames, the
     /// reserved temporaries and the value being admitted. The size of one

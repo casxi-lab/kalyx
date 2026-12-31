@@ -208,8 +208,8 @@ and stops at the first failure:
    1. **Version overflow.** If `session.version() == u64::MAX`, fail with
       `FaultKind::Internal`, without a span and without a cause frame.
    2. **Session storage pool.** Check the post-commit retained `(nodes, bytes)`
-      of all session bindings and session-scoped assumptions (crediting the
-      replaced storage when overwriting an existing binding) against `max_nodes`
+      of all session bindings and session-scoped assumptions (crediting a
+      replaced or removed binding and replaced assumptions) against `max_nodes`
       and `max_storage_bytes` via `Context::check_storage` at
       `LimitScope::Value`. On excess, fail with `ErrorKind::ResourceLimit`
       naming `Field(max_nodes)` or `Field(max_storage_bytes)` at scope `Value`,
@@ -568,7 +568,9 @@ These names are not looked up:
   name in a larger text there;
 - the end points of a real set and the parts of a `field` operand, which are
   evaluated while they are read, so a name in them fails as it does outside a
-  session.
+  session;
+- the role `field` of `col-field`, which names a record field as an identifier
+  and is never looked up as a session binding.
 
 Some operands also take, or only take, a stored value as a whole, such as a set,
 which no expression has. In a session the whole text of such an operand may be
@@ -587,6 +589,8 @@ stored value then is the operand:
 | the `precision` of `approx` | `precision` | an error |
 | the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` | an error |
 | the input of `series-coeff`, which can be nothing else | `series` | an error |
+| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup` and `col-contains`, and the input of `col-field` | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
+| the input of `literal`, and the input and `right` of `col-equal` | any bound value; `true` and `false` are truth values | is a symbol term |
 
 The operands of `mpoly` and of the operations like it, in the last row of the
 table of kinds, are expressions also when they are one name. A
@@ -597,12 +601,30 @@ text, or in parentheses, it stands for its terms.
 - **What counts as a name.** One symbol name that is not reserved; `(r)` is an
   expression and not a name. Any other text is read as it is outside a session,
   with the same result, spans and charges but for the names in an expression.
+  For an operand read with `literal_input`, `true` and `false` are always truth
+  values even when the session binds `true` or `false`. Inside a collection
+  literal, a bare bound name (such as `r` in `list(r)`) copies its stored value
+  whole with its kind, and the levels of that embedded stored value are not
+  counted toward `max_depth`; a parenthesized name `(r)` — in `list((r))`,
+  `[(r)]`, `((r))`, `record(a: (r))`, with whitespace around it, or at the top
+  level as `literal (r)` — is read as an expression instead, so it accepts only
+  a kind that can stand in an expression and fails with
+  `FaultKind::Unsupported` for a collection.
   For the input of `series-coeff`, any other text is an error: a reserved name
   fails with `FaultKind::Unsupported`, and a text that is no symbol name, an
   empty one included, with `FaultKind::Syntax`, both with a span.
 - **Errors of a whole name.** Where the table says "an error", a name without a
   binding fails with `FaultKind::UnknownSymbol`, as in `session-get`, and a
   value of another kind, an expression included, with `FaultKind::Unsupported`.
+  For an operand read with `literal_input` whose row says "an error" (every
+  `literal_input` operand of `col-len`, `col-elem`, `col-slice`, `col-concat`,
+  `col-field`, `col-lookup` and `col-contains`), this `FaultKind::UnknownSymbol`
+  for a bare unbound symbol happens as soon as the operand is read in step 7,
+  without a span, at that operand's index — in both `Session::execute` and
+  stateless `execute` (where no symbol has a binding); a name bound to a value
+  of a wrong kind (including a bound symbol term) succeeds step 7 and fails in
+  step 8 with `FaultKind::Unsupported`. Where the table says "is a symbol term"
+  (`literal` and `col-equal`), an unbound bare symbol is kept as a symbol term.
   A value in another variable, monomial order or number field than the operand
   must have fails with `FaultKind::VariableMismatch`, and a relation that is not
   solved completely, where a set is read, with `FaultKind::Unsupported`. None of
@@ -615,7 +637,8 @@ text, or in parentheses, it stands for its terms.
   error, has its span wherever it is. An error of building the operand has the
   span of its part of the text, as outside a session, when no name with a stored
   value is written there; for an operand with a name in a `derivative` or a
-  `substitute` the rule [above](#bound-names-in-operands) holds. Every other
+  `substitute` the rule [above](#bound-names-in-operands) holds. In a collection
+  literal this rule is for the element with that name alone. Every other
   error of building it, a limit, cancellation and the deadline included, has the
   entry frame of the operand and no span. The first error in the order of the
   building is reported: in `1/0 + r`, for a list of roots `r`, the division by
@@ -626,7 +649,9 @@ text, or in parentheses, it stands for its terms.
   this ends the request, before an error that stands earlier in the text.
   Any other error of a value is reported only when the building comes to it. An
   operand with a name in a `derivative` or a `substitute` is the exception: only
-  the kinds of its values are looked at before.
+  the kinds of its values are looked at before. In a collection literal this
+  holds for each element that is an expression by itself: its names are looked
+  up when the building comes to that element.
 - **Assumptions of a stored value.** A stored function value brings the
   assumptions that it was computed under. The assumptions of the session and the
   facts of the `scope` operand are merged first, with a contradiction at the
@@ -658,15 +683,31 @@ text, or in parentheses, it stands for its terms.
   bytes, makes a complex ball of a real one, and then walks the values of the
   names of that text for their symbols and makes a symbol for each ball. Outside
   a session nothing is looked up, and in a session without bindings an operand
-  that is read as an expression charges nothing for its names, while one of the
-  rows with "an error" still charges for the name that it is, but for the input
-  of `field-element` and `field-value`. The payload of a value that is a whole
+  that is read as an expression or with `literal_input` charges nothing for its
+  names (the parser reads and charges the text), while one of the other rows
+  with "an error" still charges for the name that it is, but for the input of
+  `field-element` and `field-value`. In a text that is read with
+  `literal_input` in a session with bindings, each expression is a text by
+  itself, and a bare name that stands for a whole element of a collection
+  literal that is no operand of an expression (or for the whole operand of an
+  operation that takes every value when the name is not bound) is looked up and
+  charges its bytes and one unit at each of its places, also when the session
+  does not bind it; a bound element of a collection literal also checks and
+  charges the nodes and bytes of its value (plus one unit, and for a collection
+  its copy into the container) at each of its places, whatever its kind. The payload of a value that is a whole
   operand by the second table is copied, which checks its storage and charges
-  its nodes and bytes. `simplify` charges one unit more, and shares a list
-  instead of copying it. Of a relation that stands for a set only the solutions
-  are, and of a list of roots that `complex-root` reads only the root that it
-  selects. `refine`, `alg-root` and `series-coeff` read the stored list or
-  series in place, but for the assumptions of a series, which the coefficient
+  its nodes and bytes; an operand read with `literal_input` instead checks the
+  storage and shares the stored value for one unit, without copying its
+  payload. When returning a whole bound value as the answer, `simplify` and
+  `literal` share a `term` (in `literal`), `text`, `list`, `tuple`, `record` or
+  `map` and copy a `truth` directly, each for that one unit alone, and for any
+  other kind also copy its payload for the answer, charging its nodes and bytes
+  — so on such a kind `simplify` and `literal` charge one unit more than an
+  operation such as `set` that copies the payload directly from the binding. Of
+  a relation that stands for a set only the solutions are, and of a list of
+  roots that `complex-root` reads only the root that it selects. `refine`,
+  `alg-root` and `series-coeff` read the stored list or series in place, but
+  for the assumptions of a series, which the coefficient
   takes and which are copied in the same way. `series-coeff` also charges the
   reading of the coefficients for their negative powers, as [the
   table](#complexity) says. The input of `series-coeff` charges the bytes of its
@@ -690,7 +731,8 @@ entry that reads the text of an operand, and they take the bindings from the
 checked operand table; the user functions of a later change join there. Outside
 a session reading charges and returns what the parser does, and so does reading
 in a session without bindings, but for an operand that takes no expression and
-is written as a name.
+is written as a name, or that is read with `literal_input`, is one symbol
+without a binding and does not take every value.
 
 ### Session-scoped assumptions
 
@@ -831,12 +873,15 @@ against it.
   `name`, `remove` and `clear` remove bindings only: the session-scoped
   assumptions are not bindings, so they stay and still count against the
   storage, and the number of removed bindings counts bindings only.
-- **Binding a value and reading it back.** A term and a list are
-  reference-counted, so the answer of a request and the binding share them. The
-  payload of every other kind is copied once when `session-set` binds it and
-  once when `session-get` reads it back. So as long as the caller keeps the
-  outcome of such a `session-set`, the answer in it and the copy of the session
-  are both in memory, and the storage pool counts only the copy. The storage of
+- **Binding a value and reading it back.** A `term` and the collection values
+  (`text`, `list`, `tuple`, `record` and `map`) are reference-counted, so the
+  answer of a request and the binding share them, and a `truth` value is copied
+  directly; binding or reading back any of these charges one unit without
+  copying a payload. The payload of every other kind is copied once when
+  `session-set` binds it and once when `session-get` reads it back. So as long
+  as the caller keeps the outcome of such a `session-set`, the answer in it and
+  the copy of the session are both in memory, and the storage pool counts only
+  the copy. The storage of
   the value is checked and its nodes and bytes are charged before each copy, so
   when a limit, cancellation or the deadline stops the charge nothing is copied,
   the bindings, the version and the retained storage stay as they were, and no
@@ -848,8 +893,9 @@ against it.
   that `session-get` cannot under the same limits. A scope, a set, a relation, a
   number field, an element of one, a precision and a list of complex roots are
   copied in the same way when their name stands for an operand, and so is the
-  value that `simplify` returns, and a ball for each text of `approx` that names
-  it. Of a relation that stands for a set only the solutions are copied, and of
+  value that `simplify` or `literal` returns, unless its kind is one of those
+  that are shared, and a ball for each text of `approx` that names it. Of a
+  relation that stands for a set only the solutions are copied, and of
   a list of roots `complex-root` copies only the root that it selects. `refine`,
   `alg-root` and `series-coeff` read the stored list or series in place. A scope
   is also copied when `assumptions` returns the assumptions of the session, when
@@ -882,11 +928,11 @@ for each distinct symbol of the two.
 | `new`, `version`, `len`, `is_empty` | constant, uncharged | no |
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
-| Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
+| Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name, each place of a bare name in a collection literal) | $m + 1$ units | $O(\log n)$ comparisons |
 | Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, and a `defined` around a stored function value builds the terms that ask for its condition; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
-| Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
-| Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
+| Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record` and `map` also the nodes and bytes of the value, before its payload is copied | no |
+| Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record` or `map`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
@@ -983,8 +1029,11 @@ planned:
    the right kind, fails with `FaultKind::UnknownSymbol` for a name without a
    binding and with `FaultKind::Unsupported` for a value of another kind, both
    at its operand index and without a span, or reads such a name as an
-   expression where it takes one, and is read by the parser outside a session
-   with the same result and work as before. A value in another variable,
+   expression or symbol term where it takes one, and is read by the parser
+   outside a session with the same result and work as before, except that an
+   operand read with `literal_input` that does not take every value still fails
+   with `FaultKind::UnknownSymbol` without a span for one symbol without a
+   binding. A value in another variable,
    monomial order or number field than the operand must have fails with
    `FaultKind::VariableMismatch`, a relation that stands for a set may be in any
    variable, and one that is not solved completely is no set. The coefficients

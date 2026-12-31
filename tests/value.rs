@@ -21,6 +21,12 @@ use core::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+#[allow(
+    dead_code,
+    reason = "shared seeded sequence helper for integration tests"
+)]
+mod support;
+
 use kalyx::algebra::factor_univariate;
 use kalyx::assumptions::{Assumptions, Property};
 use kalyx::binary64::Binary64;
@@ -28,9 +34,11 @@ use kalyx::coefficient::{
     CoefficientRing, Integers, NumberField, PrimeField, Rationals, ResidueRing,
 };
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
+use kalyx::encoding::{decode_value, encode_value};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::PolynomialRing;
-use kalyx::syntax::parse_scope;
+use kalyx::session::Session;
+use kalyx::syntax::{parse_literal, parse_scope};
 use kalyx::term::Term;
 use kalyx::value::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, ErasedPolynomial,
@@ -38,8 +46,10 @@ use kalyx::value::{
     Tuple, Value, find_kind, is_finite_bits, truth_from_bool,
 };
 use kalyx::{
-    Context, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Settled, Truth, parse,
+    Context, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, Request, Settled,
+    Truth, parse,
 };
+use support::Sequence;
 
 fn ctx(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -559,6 +569,491 @@ fn map_value_display_determinism_and_output_bounds() {
         error.exceeded().unwrap().id(),
         &LimitId::Field(LimitField::IntegerBits)
     );
+}
+
+fn assert_display_reads_back(value: &Value, context: &mut Context, label: &str) {
+    let shown = value
+        .display(context)
+        .unwrap_or_else(|e| panic!("{label}: display failed: {e:?}"));
+    let parsed = parse_literal(&shown, context)
+        .unwrap_or_else(|e| panic!("{label}: parse_literal({shown:?}) failed: {e:?}"));
+    assert!(
+        value.stored_eq(&parsed, context).unwrap(),
+        "{label}: display {shown:?} did not read back equal"
+    );
+    assert_eq!(
+        value.storage(),
+        parsed.storage(),
+        "{label}: display {shown:?} changed storage cost"
+    );
+    assert_eq!(
+        context.retained(),
+        Storage::ZERO,
+        "{label}: leaked retained"
+    );
+}
+
+#[test]
+fn text_value_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    for (label, raw) in [
+        ("empty", ""),
+        ("ascii", "abc"),
+        ("unicode", "aé😀"),
+        ("quotes_and_backslash", "\"\\"),
+        ("nel_control", "\u{85}"),
+        ("unicode_format_chars", "\u{202e}\u{2028}\u{200b}"),
+    ] {
+        let value = text_value(raw, c);
+        assert_display_reads_back(&value, c, label);
+    }
+}
+
+#[test]
+fn list_value_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    let empty = Value::from_list(List::from_values(&[], c).unwrap(), c).unwrap();
+    assert_display_reads_back(&empty, c, "empty_list");
+
+    let int_val = integer_value(-7, c);
+    let rat_val = Value::from_term(
+        Term::number(
+            Rational::new(Integer::from(3_i64), Integer::from(4_i64), c).unwrap(),
+            c,
+        )
+        .unwrap(),
+        c,
+    )
+    .unwrap();
+    let sym_x = Value::from_term(Term::symbol("x", c).unwrap(), c).unwrap();
+    let truth_t = Value::from_truth(Truth::True, c).unwrap();
+    let truth_f = Value::from_truth(Truth::False, c).unwrap();
+    let txt = text_value("a\"b\u{85}", c);
+    let inner_tuple = Value::from_tuple(
+        Tuple::from_values(&[int_val.clone(), truth_t.clone()], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let inner_record = Value::from_record(
+        Record::from_entries(&[("k".to_owned(), rat_val.clone())], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let inner_map = Value::from_map(
+        Map::from_entries(&[(MapKey::Bool(true), txt.clone())], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let mixed = Value::from_list(
+        List::from_values(
+            &[
+                int_val,
+                rat_val,
+                sym_x,
+                truth_t,
+                truth_f,
+                txt,
+                empty,
+                inner_tuple,
+                inner_record,
+                inner_map,
+            ],
+            c,
+        )
+        .unwrap(),
+        c,
+    )
+    .unwrap();
+    assert_display_reads_back(&mixed, c, "mixed_nested_list");
+}
+
+#[test]
+fn tuple_value_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    let empty = Value::from_tuple(Tuple::from_values(&[], c).unwrap(), c).unwrap();
+    assert_display_reads_back(&empty, c, "empty_tuple");
+
+    let one = integer_value(1, c);
+    let single = Value::from_tuple(
+        Tuple::from_values(std::slice::from_ref(&one), c).unwrap(),
+        c,
+    )
+    .unwrap();
+    assert_display_reads_back(&single, c, "singleton_tuple");
+
+    let inner_list =
+        Value::from_list(List::from_values(&[one, text_value("é", c)], c).unwrap(), c).unwrap();
+    let inner_rec = Value::from_record(
+        Record::from_entries(
+            &[("pi".to_owned(), Value::from_truth(Truth::False, c).unwrap())],
+            c,
+        )
+        .unwrap(),
+        c,
+    )
+    .unwrap();
+    let nested = Value::from_tuple(
+        Tuple::from_values(&[empty, single, inner_list, inner_rec], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    assert_display_reads_back(&nested, c, "nested_tuple");
+}
+
+#[test]
+fn record_value_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    let empty = Value::from_record(Record::from_entries(&[], c).unwrap(), c).unwrap();
+    assert_display_reads_back(&empty, c, "empty_record");
+
+    let nested_map = Value::from_map(
+        Map::from_entries(&[(MapKey::Text("a".to_owned()), integer_value(9, c))], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let entries = vec![
+        ("z_field".to_owned(), integer_value(3, c)),
+        (
+            "then".to_owned(),
+            Value::from_truth(Truth::True, c).unwrap(),
+        ),
+        ("pi".to_owned(), text_value("ratio", c)),
+        ("_first".to_owned(), nested_map),
+    ];
+    let record = Value::from_record(Record::from_entries(&entries, c).unwrap(), c).unwrap();
+    assert_display_reads_back(&record, c, "out_of_order_nested_record");
+}
+
+#[test]
+fn map_value_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    let empty = Value::from_map(Map::from_entries(&[], c).unwrap(), c).unwrap();
+    assert_display_reads_back(&empty, c, "empty_map");
+
+    let big_pos = Integer::from(1_i64)
+        .multiply(&Integer::from(1_000_000_000_000_i64), c)
+        .unwrap()
+        .multiply(&Integer::from(1_000_000_000_000_i64), c)
+        .unwrap();
+    let big_neg = big_pos.negate(c).unwrap();
+    let nested_list = Value::from_list(
+        List::from_values(&[integer_value(4, c), text_value("ok", c)], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let entries = vec![
+        (
+            MapKey::Text("a\"b\\c\n\u{85}".to_owned()),
+            integer_value(1, c),
+        ),
+        (
+            MapKey::Integer(Integer::from(-42_i64)),
+            text_value("neg", c),
+        ),
+        (MapKey::Integer(big_pos), nested_list),
+        (MapKey::Integer(big_neg), empty),
+        (
+            MapKey::Bool(true),
+            Value::from_truth(Truth::False, c).unwrap(),
+        ),
+        (
+            MapKey::Bool(false),
+            Value::from_tuple(Tuple::from_values(&[integer_value(2, c)], c).unwrap(), c).unwrap(),
+        ),
+    ];
+    let map = Value::from_map(Map::from_entries(&entries, c).unwrap(), c).unwrap();
+    assert_display_reads_back(&map, c, "mixed_keys_nested_map");
+}
+
+fn random_roundtrip_expression(sequence: &mut Sequence, depth: u32) -> String {
+    if depth == 0 || sequence.index(3) == 0 {
+        let leaves = [
+            "0", "1", "2", "12", "1.5", "x", "y", "pi", "unknown", "list", "map",
+        ];
+        return (*sequence.pick(&leaves)).to_owned();
+    }
+    let inner = random_roundtrip_expression(sequence, depth - 1);
+    match sequence.index(6) {
+        0 => format!(
+            "{inner}{}{}",
+            sequence.pick(&["+", " - ", " +"]),
+            random_roundtrip_expression(sequence, depth - 1)
+        ),
+        1 => format!("({inner})*{}", sequence.pick(&["x", "3", "z"])),
+        2 => format!("({inner}) / {}", sequence.pick(&["4", "y", "2"])),
+        3 => format!("-({inner})"),
+        4 => format!("({inner})^{}", sequence.pick(&["2", "1", "3"])),
+        _ => format!("{}({inner})", sequence.pick(&["sin", "exp", "cos"])),
+    }
+}
+
+fn random_roundtrip_value(sequence: &mut Sequence, depth: u32, c: &mut Context) -> Value {
+    let choice = if depth == 0 { 0 } else { sequence.index(8) };
+    match choice {
+        0..=3 => match sequence.index(4) {
+            0 => {
+                let b = sequence.index(2) == 0;
+                Value::from_truth(truth_from_bool(b), c).unwrap()
+            }
+            1 => {
+                let chars = [
+                    'a', 'b', ' ', '"', '\\', '\n', '\u{7f}', '\u{85}', '\u{202e}', '\u{2028}',
+                    '\u{200b}', 'é', '😀', ']', ';', ':', '1',
+                ];
+                let mut raw = String::new();
+                for _ in 0..sequence.index(6) {
+                    raw.push(*sequence.pick(&chars));
+                }
+                text_value(&raw, c)
+            }
+            _ => {
+                let expr = random_roundtrip_expression(sequence, 2);
+                let term = parse(&expr, c).unwrap();
+                Value::from_term(term, c).unwrap()
+            }
+        },
+        4 => {
+            let values: Vec<Value> = (0..sequence.index(5))
+                .map(|_| random_roundtrip_value(sequence, depth - 1, c))
+                .collect();
+            Value::from_list(List::from_values(&values, c).unwrap(), c).unwrap()
+        }
+        5 => {
+            let values: Vec<Value> = (0..sequence.index(5))
+                .map(|_| random_roundtrip_value(sequence, depth - 1, c))
+                .collect();
+            Value::from_tuple(Tuple::from_values(&values, c).unwrap(), c).unwrap()
+        }
+        6 => {
+            let prefixes = ["a", "_", "field", "pi", "then", "list", "T"];
+            let entries: Vec<(String, Value)> = (0..sequence.index(5))
+                .map(|pos| {
+                    let key = format!("{}{pos}", sequence.pick(&prefixes));
+                    (key, random_roundtrip_value(sequence, depth - 1, c))
+                })
+                .collect();
+            Value::from_record(Record::from_entries(&entries, c).unwrap(), c).unwrap()
+        }
+        _ => {
+            let entries: Vec<(MapKey, Value)> = (0..sequence.index(5))
+                .map(|pos| {
+                    let key = match sequence.index(3) {
+                        0 if pos < 2 => MapKey::Bool(pos == 0),
+                        1 => MapKey::Text(format!("{}{pos}", sequence.pick(&["é", "", "k \""]))),
+                        _ => {
+                            let n = i64::try_from(pos).unwrap() + 1;
+                            let signed = if sequence.index(2) == 0 { -n } else { n };
+                            MapKey::Integer(Integer::from(signed))
+                        }
+                    };
+                    (key, random_roundtrip_value(sequence, depth - 1, c))
+                })
+                .collect();
+            Value::from_map(Map::from_entries(&entries, c).unwrap(), c).unwrap()
+        }
+    }
+}
+
+#[test]
+fn seeded_random_collection_displays_read_back() {
+    let mut sequence = Sequence::new(0x5EED_C011);
+    let c = &mut ctx(Limits::new().with_max_work(1 << 24));
+    for case_idx in 0..200_usize {
+        let container = match sequence.index(4) {
+            0 => {
+                let values: Vec<Value> = (0..sequence.index(5))
+                    .map(|_| random_roundtrip_value(&mut sequence, 2, c))
+                    .collect();
+                Value::from_list(List::from_values(&values, c).unwrap(), c).unwrap()
+            }
+            1 => {
+                let values: Vec<Value> = (0..sequence.index(5))
+                    .map(|_| random_roundtrip_value(&mut sequence, 2, c))
+                    .collect();
+                Value::from_tuple(Tuple::from_values(&values, c).unwrap(), c).unwrap()
+            }
+            2 => {
+                let prefixes = ["a", "_", "field", "pi", "then", "list", "T"];
+                let entries: Vec<(String, Value)> = (0..sequence.index(5))
+                    .map(|pos| {
+                        let key = format!("{}{pos}", sequence.pick(&prefixes));
+                        (key, random_roundtrip_value(&mut sequence, 2, c))
+                    })
+                    .collect();
+                Value::from_record(Record::from_entries(&entries, c).unwrap(), c).unwrap()
+            }
+            _ => {
+                let entries: Vec<(MapKey, Value)> = (0..sequence.index(5))
+                    .map(|pos| {
+                        let key = match sequence.index(3) {
+                            0 if pos < 2 => MapKey::Bool(pos == 0),
+                            1 => {
+                                MapKey::Text(format!("{}{pos}", sequence.pick(&["é", "", "k \""])))
+                            }
+                            _ => {
+                                let n = i64::try_from(pos).unwrap() + 1;
+                                let signed = if sequence.index(2) == 0 { -n } else { n };
+                                MapKey::Integer(Integer::from(signed))
+                            }
+                        };
+                        (key, random_roundtrip_value(&mut sequence, 2, c))
+                    })
+                    .collect();
+                Value::from_map(Map::from_entries(&entries, c).unwrap(), c).unwrap()
+            }
+        };
+        assert_display_reads_back(&container, c, &format!("seeded_container_{case_idx}"));
+    }
+}
+
+#[test]
+fn non_roundtrip_display_boundaries_preserve_identity_in_wire_encoding() {
+    let c = &mut ctx(Limits::new().with_max_work(1 << 24));
+
+    // 1. Symbols named `true` and `false` display as truth keywords and parse
+    // back as truth values, while wire encoding keeps their distinct identity.
+    for (name, expected_truth) in [("true", Truth::True), ("false", Truth::False)] {
+        let sym_val = Value::from_term(Term::symbol(name, c).unwrap(), c).unwrap();
+        let truth_val = Value::from_truth(expected_truth, c).unwrap();
+        let shown = sym_val.display(c).unwrap();
+        assert_eq!(shown, name);
+        let reparsed = parse_literal(&shown, c).unwrap();
+        assert_eq!(reparsed.as_truth(), Some(expected_truth));
+        assert!(!sym_val.stored_eq(&reparsed, c).unwrap());
+
+        let sym_wire = encode_value(&sym_val, c).unwrap();
+        let truth_wire = encode_value(&truth_val, c).unwrap();
+        assert_ne!(sym_wire, truth_wire);
+        let decoded = decode_value(&sym_wire, c).unwrap();
+        assert!(decoded.stored_eq(&sym_val, c).unwrap());
+        assert_eq!(decoded.as_term().and_then(Term::as_symbol), Some(name));
+    }
+
+    // 2. `1 + Term::symbol("true")` displays as `1 + true`, which `parse_literal`
+    // rejects with `Fault(Unsupported)`, while wire encoding preserves it.
+    let one_term = Term::number(Rational::from(1_i64), c).unwrap();
+    let sym_true = Term::symbol("true", c).unwrap();
+    let sum_term = Term::sum(&[one_term, sym_true], c).unwrap();
+    let sum_val = Value::from_term(sum_term, c).unwrap();
+    let sum_shown = sum_val.display(c).unwrap();
+    assert_eq!(sum_shown, "1 + true");
+    let sum_err = parse_literal(&sum_shown, c).unwrap_err();
+    assert_eq!(sum_err.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    let sum_wire = encode_value(&sum_val, c).unwrap();
+    let sum_decoded = decode_value(&sum_wire, c).unwrap();
+    assert!(sum_decoded.stored_eq(&sum_val, c).unwrap());
+
+    // 3. `Truth::Unknown` displays as `unknown`, which `parse_literal` reads as
+    // `Term::symbol("unknown")`, while wire encoding keeps them distinct.
+    let unknown_truth = Value::from_truth(Truth::Unknown, c).unwrap();
+    let unknown_sym = Value::from_term(Term::symbol("unknown", c).unwrap(), c).unwrap();
+    let unknown_shown = unknown_truth.display(c).unwrap();
+    assert_eq!(unknown_shown, "unknown");
+    let unknown_reparsed = parse_literal(&unknown_shown, c).unwrap();
+    assert!(unknown_reparsed.stored_eq(&unknown_sym, c).unwrap());
+    assert!(!unknown_truth.stored_eq(&unknown_reparsed, c).unwrap());
+
+    let unknown_truth_wire = encode_value(&unknown_truth, c).unwrap();
+    let unknown_sym_wire = encode_value(&unknown_sym, c).unwrap();
+    assert_ne!(unknown_truth_wire, unknown_sym_wire);
+    let unknown_decoded = decode_value(&unknown_truth_wire, c).unwrap();
+    assert!(unknown_decoded.stored_eq(&unknown_truth, c).unwrap());
+    assert_eq!(unknown_decoded.as_truth(), Some(Truth::Unknown));
+
+    // 4. Conditioned and opaque atoms do not round-trip to an equal value via
+    // `display` + `parse_literal`, while wire encoding preserves exact identity.
+    let mut session = Session::new();
+    let mut store_value = |binding: &str, request: Request| -> Value {
+        let req = request.with_context_version(session.version());
+        let outcome = session.define(binding, &req, c);
+        assert!(outcome.result().is_ok(), "{binding}: {outcome:?}");
+        session.get(binding, session.version(), c).unwrap().unwrap()
+    };
+
+    let fv = store_value("fv", Request::new("fexpr", "", "0*log(x)"));
+    let query = store_value(
+        "q",
+        Request::new("ask", "", "x").with_operand("property", "positive"),
+    );
+    let series = store_value(
+        "s",
+        Request::new("f-series", "x", "sin(x)")
+            .with_operand("center", "0")
+            .with_operand("order", "4"),
+    );
+    let rat_fn = store_value("rf", Request::new("rat-diff", "x", "1/(x - 1)"));
+    let part_frac = store_value("pf", Request::new("apart", "x", "1/(x^2 - 1)"));
+
+    let qx = PolynomialRing::new(Rationals, "x", c).unwrap();
+    let poly_term = parse("x^2 + 1", c).unwrap();
+    let poly = qx.expand(&poly_term, c).unwrap();
+    let erased_poly = ErasedPolynomial::from_rationals(qx, poly, c).unwrap();
+    let poly_val = Value::from_polynomial(erased_poly, c).unwrap();
+
+    let iter_val = Value::from_iterator(
+        IteratorValue::range(
+            Integer::from(0_i64),
+            Integer::from(3_i64),
+            Integer::from(1_i64),
+            c,
+        )
+        .unwrap(),
+        c,
+    )
+    .unwrap();
+
+    let opaque_cases = [
+        ("function-value", fv),
+        ("query", query),
+        ("series", series),
+        ("rational-function", rat_fn),
+        ("partial-fractions", part_frac),
+        ("polynomial", poly_val),
+        ("iterator", iter_val),
+    ];
+
+    let mut seen_wires = Vec::new();
+    for (label, value) in &opaque_cases {
+        let shown = value.display(c).unwrap();
+        match parse_literal(&shown, c) {
+            Ok(reparsed) => {
+                assert!(
+                    !value.stored_eq(&reparsed, c).unwrap(),
+                    "{label}: display {shown:?} unexpectedly round-tripped equal"
+                );
+                let reparsed_wire = encode_value(&reparsed, c).unwrap();
+                let original_wire = encode_value(value, c).unwrap();
+                assert_ne!(
+                    original_wire, reparsed_wire,
+                    "{label}: wire encoding collided with display re-parse"
+                );
+            }
+            Err(err) => {
+                assert!(
+                    matches!(
+                        err.kind(),
+                        ErrorKind::Fault(FaultKind::Syntax | FaultKind::Unsupported)
+                    ),
+                    "{label}: unexpected parse_literal error {err:?}"
+                );
+            }
+        }
+        let wire = encode_value(value, c).unwrap();
+        for (other_label, other_wire) in &seen_wires {
+            assert_ne!(
+                &wire, other_wire,
+                "{label} and {other_label} must have distinct wire encodings"
+            );
+        }
+        let decoded = decode_value(&wire, c).unwrap();
+        assert!(
+            decoded.stored_eq(value, c).unwrap(),
+            "{label}: wire decode did not preserve stored_eq"
+        );
+        assert_eq!(decoded.kind_name(), value.kind_name(), "{label}");
+        seen_wires.push((*label, wire));
+    }
+    assert_eq!(c.retained(), Storage::ZERO);
 }
 
 /// One iterator for each of the six stages, and one for each kind of an

@@ -694,10 +694,6 @@ pub(crate) fn read_condition_tree(source: &str, context: &mut Context) -> Result
 /// Reads `source` under `literal_input`, optionally recognizing calls of the
 /// user functions of `calls`, into a postorder syntax tree without building
 /// values.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "awaits its use by the collection commands")
-)]
 pub(crate) fn read_literal_tree(
     source: &str,
     calls: Option<&UserCallTable>,

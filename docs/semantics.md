@@ -564,7 +564,7 @@ where they are the name in an operand of the role `binding`, as
   entry of the table under a built-in name changes nothing. A call `f(a, b)`
   needs the function in the table, with this number of arguments, each an
   `expression` in `input` and in the body of an immediate function and a
-  `lit_expr` in the rest of a program. A local name (that of a `let`, a `for`,
+  `lit_expr` in a `literal_input` and in the rest of a program. A local name (that of a `let`, a `for`,
   a parameter or a local function and, in its own body, that of a delayed
   function) hides the function of the same name
   [in its scope](components/syntax/contract.md#calls-of-user-functions): the
@@ -581,10 +581,11 @@ where they are the name in an operand of the role `binding`, as
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
-  Only `precision` and `approx` of them are operations of the
-  [command entry](components/command/contract.md) now, and the `iter-` and
-  `col-` commands are planned: the list states how the operands of a command
-  are written and registers no operation. The operands are values of the
+  Of them, `precision`, `approx` and the `col-` commands are operations of the
+  [command entry](components/command/contract.md) now (together with `literal`,
+  which is not in the program list), and the `iter-` commands remain planned:
+  the list states how the operands of a command are written and registers no
+  operation. The operands are values of the
   program, but for two that are words and stand for themselves: the field of
   `col-field` and the rounding mode of `precision`. A name outside the list
   fails with `Unsupported` at the name. In the place of a word, a token that is
@@ -840,8 +841,10 @@ like any other input.
 
 ## Limits
 
-The parser checks the length of the input against `max_input_bytes` before it
-reads it, compares the nesting of the input with `max_depth` while it reads,
+The parser (or, for an input that the operation reads itself, the operation)
+checks the length of the input against `max_input_bytes` before it reads it,
+and the parser compares the nesting of the input with `max_depth` while it
+reads,
 and checks the number of its syntax nodes with `check_storage` at scope
 `Value`, so against `max_nodes`. The [contract](components/syntax/contract.md)
 defines the measures. In short, the whole input is at level 1, and one level
@@ -868,8 +871,11 @@ the line is charged and when it is written; this section states its bytes.
 
 **Lines and fields.** A line is UTF-8 text: fields separated by one tab, the
 byte `0x09`, and ended by one line feed, the byte `0x0A`. A line holds no
-other tab, line feed or control character, since the text of a field that
-could hold one is escaped. The first field names the kind of the line, and
+other tab, line feed or control character: the line escapes a message and the
+name of a parameter (**Escaping** below), and the display of a value writes a
+string as a
+[string literal](#extended-scope-masks-literals-strings-and-programs), with
+escapes of its own. The first field names the kind of the line, and
 the kind fixes the number of fields, except that an `answer` line's number
 of fields is fixed jointly by the line kind and field 5 (the kind of the
 value), and a `committed` line's number of fields is fixed jointly by the
@@ -936,14 +942,15 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 `multivariate-ring`, `multivariate-polynomial`, `multivariate-division`,
 `multivariate-factorization`, `series`, `real-algebraic`, `complex-algebraic`,
 `complex-roots`, `real-set`, `relation`, `number-field`, `field-element`,
-`precision`, `real-ball`, `complex-ball`, `rounded-real`, `list`,
-`assumption-scope`, and kinds that later releases add) are written with an
+`precision`, `real-ball`, `complex-ball`, `rounded-real`, `truth`, `text`,
+`list`, `tuple`, `record`, `map`, `assumption-scope`, and kinds that later
+releases add) are written with an
 `answer` line when their request does not commit. The fields after the versions:
 
 | Field | Bytes |
 | --- | --- |
 | Kind | the name of the kind of the value in the [table of value kinds](#value-kinds): lowercase ASCII letters and `-`, never renamed and never reused |
-| Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads; for `real-ball` and `complex-ball`, the rational-endpoint enclosure followed by `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (where `guarantee_keyword` is `exact`, `certified`, `estimated` or `heuristic`, and `ball` results use `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`) |
+| Text | the display text of the value, which the input grammar or the display grammar that the table names for the kind reads, with the exceptions that the section [value kinds](#value-kinds) states; for `real-ball` and `complex-ball`, the rational-endpoint enclosure followed by `; guarantee: <guarantee_keyword>; bits: <b>; working_bits: <w>; method: <method>` (where `guarantee_keyword` is `exact`, `certified`, `estimated` or `heuristic`, and `ball` results use `guarantee: certified; bits: <b>; working_bits: <b>; method: ball`) |
 | Condition | the condition of the value, written as a condition is written, so that it reads back as a condition; `true` for a conditioned kind (`function-value`, `partial-fractions`, `rational-function`, `query` from `f-ask`, and `series`) whose condition is trivial, and `-` for a kind without a condition part (including `query` from `ask`, `complex-equal`, and `contains`, and `real-ball` and `complex-ball`); what it says is stated below |
 | Assumptions | the scope of assumptions of the value, written as the role `scope` of a request is written, such as `x: positive`, so that it reads back as a scope; `-` for a kind without a scope part and for a scope without facts |
 | Decimal approximation (field 9 of `answer`, field 10 of `committed`) | present unconditionally on `real-ball` and `complex-ball` `answer` lines (field 9) and `committed` lines (field 10), for both `ball` and `approx`, and absent on every other kind; display-only and exempt from the read-back rule, specified below |
@@ -977,6 +984,11 @@ condition gets longer with each layer of a nested value, and by a factor with
 each layer for the nests that
 [FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
 `and` or an `or`.
+
+For a `list`, a `tuple`, a `record`, a `map` and an `iterator` the condition
+and the assumptions are `-`, whatever values they hold: the line shows neither
+the conditions nor the assumptions of these values. To see those of a value in
+a collection, take it out with `col-elem`, `col-field` or `col-lookup`.
 
 **Committed lines.** The line of an outcome is a `committed` line if and
 only if `outcome.committed_context_version()` is `Some(new_version)` (a
@@ -1151,7 +1163,7 @@ and in fields 5 to 11 of an `error-at` line:
   | Operand table | an entry with an unknown role; a second entry of a role that is not repeatable; an operation that `session-set` does not run; a missing required role |
   | Variable | a variable that is not a symbol name or is reserved |
   | Byte sum | with a nonempty operand table, a sum over `max_input_bytes` |
-  | Operands | a name that a session cannot bind; for `session-get`, and for an operand that takes a stored value and no expression, such as a scope, a set or a series, a name that the session does not bind, and for the latter and for an element of a number field also a name bound to a value of another kind; a stored value in another variable, monomial order or number field than the operand must have; a stored relation that is not solved completely, where a set is read; a scope that contradicts the assumptions of the session or, in `assumptions`, a scope before it; a stored function value whose assumptions contradict these or those of another one; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; in an expression, a name bound to a value that cannot stand there, and every other error of building the operand at a part of the text that holds a name with a stored value |
+  | Operands | a name that a session cannot bind; an operand that is read with `literal_input` and whose whole text is one symbol without a binding, also outside a session, unless the operand takes every value; for `session-get`, and for an operand that takes a stored value and no expression, such as a scope, a set or a series, a name that the session does not bind, and for the latter and for an element of a number field also a name bound to a value of another kind; a stored value in another variable, monomial order or number field than the operand must have; a stored relation that is not solved completely, where a set is read; a scope that contradicts the assumptions of the session or, in `assumptions`, a scope before it; a stored function value whose assumptions contradict these or those of another one; for `mdiff`, a variable that is not in its ring; a set of optional roles that the operation does not take; in an expression, a name bound to a value that cannot stand there, and every other error of building the operand at a part of the text that holds a name with a stored value |
   | Operation | every error of the work on a term or another value once it is built from its operand, such as `UnknownSymbol` or `NotPolynomial`, since a value has no span; a limit that the copy of a stored value, or the answer of `session-vars`, `session-clear`, `assume` or `assumptions`, exceeds |
   | Commit, in a session | a version that cannot advance; bindings and session-scoped assumptions that exceed `max_nodes` or `max_storage_bytes` |
 
@@ -1214,7 +1226,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions and series-coeff
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains and literal
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -1274,7 +1286,11 @@ its parse test; field 9 of `real-ball` and `complex-ball` `answer` lines
 and field 10 of `real-ball` and `complex-ball` `committed` lines are
 display-only and exempt from this read-back rule. The text `-` of an
 `assumption-scope` without facts is no text of the grammar: the input of
-`assume` and the role `scope` of `assumptions` and `approx` read it back.
+`assume` and the role `scope` of `assumptions` and `approx` read it back. The
+text of a `list`, a `tuple`, a `record` or a `map` is read back as the same
+value only when a literal without the name of a binding can have every value
+in it. The text of an `iterator` can leave out the values that it holds, so
+different iterators can have the same text.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the
@@ -1287,10 +1303,7 @@ implement their modules, display rules, and tests; the four reserved slots are
 non-constructible in release 0.3 and receive rows only when their implementing
 releases land. The input grammar reads the five collection kinds `text`, `list`,
 `tuple`, `record` and `map` through `parse_literal`, as long as their elements
-are values that a literal can have. Their round-trip tests, from
-the display text back to the value, land with the planned collection commands:
-until then their round-trip cells say `release 0.3, planned`, and the test of
-the table accepts a planned round-trip cell in these five rows only.
+are values that a literal can have.
 The last cell of a row links to the contract of the encoding, which covers every kind of
 the table.
 
@@ -1335,13 +1348,13 @@ the table.
 | `product` | a shape in a term, `TermKind::Product` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | [encoding](components/encoding/contract.md) |
 | `sum` | a shape in a term, `TermKind::Sum` | [term core](components/terms/contract.md) | `value`, in its answer | none | none | [display](components/terms/contract.md#display) | `tests/terms.rs::display_bytes_are_the_same_in_two_runs`, `tests/terms.rs::construction_order_does_not_change_the_display_bytes`, `tests/terms.rs::a_display_beyond_max_output_bytes_returns_no_text` | the input grammar reads it back | `tests/syntax_properties.rs::display_text_reads_back_as_the_same_term`, `tests/syntax.rs::the_display_of_a_term_reads_back` | [encoding](components/encoding/contract.md) |
 | `condition` | a shape in a term, `TermKind::Condition` | [term core](components/terms/contract.md) | `answer` (`CONDITION` column and `piecewise` first argument) | none | none | [display](components/terms/contract.md#display) | `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | the input grammar reads it back | `tests/syntax_properties.rs::seeded_1000_displayed_terms_and_conditions_parse_back_equal`, `tests/command.rs::new_function_expression_value_kinds_display_and_roundtrip` | [encoding](components/encoding/contract.md) |
-| `truth` | a sub-value of `Answer::Query`, `Truth` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text prefix) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
+| `truth` | the answer `Answer::Truth` | [shared result types](components/shared-results/contract.md) | `answer` | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
 | `evidence` | a sub-value of `Answer::Query`, `Evidence` | [shared result types](components/shared-results/contract.md) | `answer` (`query` text `evidence` part) | none | none | [display](components/shared-results/contract.md#display) | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | a display grammar reads it back | `tests/command.rs::query_truth_and_evidence_value_kinds_display_and_parse_back` | [encoding](components/encoding/contract.md) |
-| `text` | a value-model collection value, `Text` | [value model](components/value/contract.md#collection-values) | `answer` (the elements of the `list` of `session-vars`) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::text_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | [encoding](components/encoding/contract.md) |
-| `list` | the answer `Answer::List` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::list_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | [encoding](components/encoding/contract.md) |
-| `tuple` | a value-model collection value, `Tuple` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::tuple_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | [encoding](components/encoding/contract.md) |
-| `record` | a value-model collection value, `Record` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::record_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | [encoding](components/encoding/contract.md) |
-| `map` | a value-model collection value, `Map` | [value model](components/value/contract.md#collection-values) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::map_value_display_determinism_and_output_bounds` | the input grammar reads it back | release 0.3, planned | [encoding](components/encoding/contract.md) |
+| `text` | the answer `Answer::Text` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::text_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::text_value_display_reads_back` | [encoding](components/encoding/contract.md) |
+| `list` | the answer `Answer::List` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::list_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::list_value_display_reads_back` | [encoding](components/encoding/contract.md) |
+| `tuple` | the answer `Answer::Tuple` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::tuple_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::tuple_value_display_reads_back` | [encoding](components/encoding/contract.md) |
+| `record` | the answer `Answer::Record` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::record_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::record_value_display_reads_back` | [encoding](components/encoding/contract.md) |
+| `map` | the answer `Answer::Map` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::map_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::map_value_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `iterator` | a value-model iterator, `IteratorValue` | [value model](components/value/contract.md#iterators) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-iterators) | `tests/value.rs::iterator_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::iterator_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `binary64` | a value-model scalar, `Binary64Value` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#canonical-display-of-binary64-values) | `tests/value.rs::binary64_value_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::binary64_value_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `polynomial` | a value-model erased polynomial, `ErasedPolynomial` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial) | `tests/value.rs::erased_polynomial_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::erased_polynomial_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |

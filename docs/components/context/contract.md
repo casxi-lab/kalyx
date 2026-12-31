@@ -43,7 +43,8 @@ exact numbers (`kalyx::number` and `kalyx::coefficient`), which check
 new term with `check_storage` at scope `Value`, and charges work and output.
 The parser (`kalyx::syntax`) checks `max_input_bytes` and `max_depth`, checks
 the count of its syntax nodes with `check_storage` at scope `Value`, and
-charges work. The polynomials (`kalyx::polynomial`) check `max_depth` and
+charges work; the building of a literal checks `max_depth` for every term that
+it builds together with the collections written around it. The polynomials (`kalyx::polynomial`) check `max_depth` and
 `max_exponent`, check the cost of every polynomial with `check_storage` at
 scope `Value`, and charge work; their map coefficient by coefficient holds
 the image that it builds in a frame and restores the mark of its entry when
@@ -51,6 +52,8 @@ it stops. The command entry (`kalyx::command`) runs
 these under the context of its request, charges one unit of work for each
 entry of the operand table and for each required role of a signature,
 checks the byte sum of a nonempty operand table against `max_input_bytes`
+(and, for an empty operand table, checks `input` against `max_input_bytes`
+before reading it in operations that read `input` themselves)
 and charges every byte of the lines that it writes with `charge_output`; it
 creates no context. The command-line program creates one context for each
 request that it runs.
@@ -313,7 +316,7 @@ of the command entry lists those.
 | `max_work` | work units charged by the request | 100000 |
 | `max_input_bytes` | bytes of the request's input; with a nonempty operand table, of all its text operands together | 65536 |
 | `max_output_bytes` | bytes of all display and serialization of the request, cumulative | 65536 |
-| `max_depth` | nesting depth of syntax, terms and values | 128 |
+| `max_depth` | nesting depth of a text that the parser reads and of a term when it is built, in a literal together with the collections written around it, or when an operation checks it; a collection or an iterator that an operation builds can otherwise be nested deeper, within `max_nodes`, `max_storage_bytes` and `max_work` | 128 |
 | `max_nodes` | nodes retained at one time: the costs of the open frames, the reserved temporaries and the value being admitted | 8192 |
 | `max_storage_bytes` | logical storage bytes retained at one time, over the same parts as `max_nodes` | 262144 |
 | `max_integer_bits` | bits of one integer | 4096 |
@@ -321,8 +324,9 @@ of the command entry lists those.
 | `max_frames` | frames open at one time | 32 |
 
 The bytes that `max_input_bytes` bounds are those of the input alone, which
-the parser checks before it reads it, when the operand table of the request
-is empty; with a nonempty table, they are the byte sum of every text
+the reader of the input, the parser or the operation, checks before it reads
+it, when the operand table of the request is empty; with a nonempty table,
+they are the byte sum of every text
 operand, the input and each entry of the table, which the
 [command entry](../command/contract.md#the-request-and-its-order) adds with
 checked addition and reports as `Bound(u64::MAX)` when it does not fit in a

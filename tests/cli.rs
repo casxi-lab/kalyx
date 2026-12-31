@@ -257,7 +257,7 @@ fn usage_errors_exit_with_2_and_write_no_line() {
 
 /// The operations that require operands beside the input, each with these
 /// roles, written out apart from the dispatch table.
-const REQUIRED_ROLES: [(&str, &[&str]); 43] = [
+const REQUIRED_ROLES: [(&str, &[&str]); 50] = [
     ("divrem", &["divisor"]),
     ("gcd", &["right"]),
     ("gcdex", &["right"]),
@@ -301,6 +301,13 @@ const REQUIRED_ROLES: [(&str, &[&str]); 43] = [
     ("session-set", &["name", "operation"]),
     ("session-get", &["name"]),
     ("series-coeff", &["power"]),
+    ("col-elem", &["position"]),
+    ("col-slice", &["start", "end"]),
+    ("col-concat", &["right"]),
+    ("col-equal", &["right"]),
+    ("col-field", &["field"]),
+    ("col-lookup", &["key"]),
+    ("col-contains", &["key"]),
 ];
 
 /// The operations that read no input.
@@ -666,8 +673,18 @@ fn an_operation_without_a_form_fails_the_check() {
 
 #[test]
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
-    assert_eq!(REQUESTS.len(), 101);
+    assert_eq!(REQUESTS.len(), 110);
     assert_every_entry_gives(&REQUESTS);
+}
+
+#[test]
+fn unregistered_col_specialized_with_no_arguments_exits_with_usage_status_2() {
+    let output = run(&["col-specialized"], b"");
+    assert_eq!(status(&output), 2);
+    assert!(output.stdout.is_empty());
+    let text = stderr(&output);
+    assert!(text.starts_with("kalyx: "), "{text}");
+    assert!(text.contains("Usage: kalyx"), "{text}");
 }
 
 // The place of an error in its line is only in the diagnostic. The empty fifth

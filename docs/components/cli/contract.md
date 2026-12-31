@@ -337,9 +337,9 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   They are the presences that the signatures of the dispatch table use.
 - `RoleMeta::start_symbol()` names how the text of the role is read. For a text
   that the grammar reads, it is the
-  [start symbol](../../semantics.md#grammar) (`input`, `scope_input`,
-  `condition_input`, `set_input` or `field_input`). For any other text it is one
-  of eleven names, which are not start symbols:
+  [start symbol](../../semantics.md#grammar) (`input`, `literal_input`,
+  `scope_input`, `condition_input`, `set_input` or `field_input`). For any
+  other text it is one of twelve names, which are not start symbols:
 
   | Name | What the text is |
   | --- | --- |
@@ -353,12 +353,13 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   | `symbol` | one symbol name, without white space |
   | `operation` | the name of an operation that `session-set` runs: one that needs no session, or one that needs a session, commits nothing and has no role `name` or `operation` |
   | `assume_mode` | `merge` or `replace`, with or without ASCII whitespace around it |
+  | `identifier` | one identifier `[A-Za-z_][A-Za-z0-9_]*`, with or without ASCII whitespace around it, including reserved names and keywords, never looked up as a session binding |
 
   The role `scope` of `approx` and of `assumptions` is `scope_input` and takes
-  `-` for the empty scope as well. In a session, the names in an expression or
-  a condition stand for the values that are bound to them, and the whole text of
-  a role with `condition_input`, `set_input`, `field_input`, `scope_input` or
-  `precision` may be the
+  `-` for the empty scope as well. In a session, the names in an expression, a
+  condition or a `literal_input` stand for the values that are bound to them,
+  and the whole text of a role with `condition_input`, `set_input`,
+  `field_input`, `literal_input`, `scope_input` or `precision` may be the
   [name of a stored value](../session/contract.md#bound-names-in-operands) of a
   kind that the operation takes there.
 - `requires_session()` is `true` exactly for the

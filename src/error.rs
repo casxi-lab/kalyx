@@ -629,7 +629,11 @@ pub enum LimitField {
     /// `max_output_bytes`: the bytes of all display and serialization of the
     /// request, cumulative.
     OutputBytes,
-    /// `max_depth`: the nesting depth of syntax, terms and values.
+    /// `max_depth`: the nesting depth of a text that the parser reads and of a
+    /// term when it is built, in a literal together with the collections
+    /// written around it, or when an operation checks it; a collection or an
+    /// iterator that an operation builds can otherwise be nested deeper, within
+    /// `max_nodes`, `max_storage_bytes` and `max_work`.
     Depth,
     /// `max_nodes`: the nodes retained at one time.
     Nodes,

@@ -110,3 +110,65 @@ fn a_scope_becomes_a_value_of_its_kind_and_comes_back() {
         }
     }
 }
+
+#[test]
+fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
+    use crate::Truth;
+    use crate::number::{Integer, Rational};
+    use crate::term::Term;
+    use crate::value::{Map, MapKey, Record, Text, Tuple, Value};
+
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    for truth in [Truth::True, Truth::False, Truth::Unknown] {
+        let value = value_of(&Answer::Truth(truth), c).unwrap();
+        assert_eq!(
+            (value.kind_name(), value.storage()),
+            ("truth", Storage::new(1, 1))
+        );
+        assert_eq!(value.as_truth(), Some(truth));
+        match answer_of(value, c).unwrap() {
+            Answer::Truth(read) => assert_eq!(read, truth),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    let one = Value::from_term(Term::number(Rational::from(1_i64), c).unwrap(), c).unwrap();
+    let text_val = Value::from_text(Text::new("hello", c).unwrap(), c).unwrap();
+    let tuple_val = Value::from_tuple(
+        Tuple::from_values(&[one.clone(), text_val.clone()], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let record_val = Value::from_record(
+        Record::from_entries(&[("a".to_owned(), one.clone())], c).unwrap(),
+        c,
+    )
+    .unwrap();
+    let map_val = Value::from_map(
+        Map::from_entries(&[(MapKey::Integer(Integer::from(1_i64)), one)], c).unwrap(),
+        c,
+    )
+    .unwrap();
+
+    for (kind, original, answer) in [
+        ("text", text_val.clone(), Answer::Text(text_val)),
+        ("tuple", tuple_val.clone(), Answer::Tuple(tuple_val)),
+        ("record", record_val.clone(), Answer::Record(record_val)),
+        ("map", map_val.clone(), Answer::Map(map_val)),
+    ] {
+        let expected_cost = original.storage();
+        let value = value_of(&answer, c).unwrap();
+        assert_eq!((value.kind_name(), value.storage()), (kind, expected_cost));
+        assert!(value.stored_eq(&original, c).unwrap());
+        let round_tripped = match answer_of(value, c).unwrap() {
+            Answer::Text(v) if kind == "text" => v,
+            Answer::Tuple(v) if kind == "tuple" => v,
+            Answer::Record(v) if kind == "record" => v,
+            Answer::Map(v) if kind == "map" => v,
+            other => panic!("{kind}: unexpected {other:?}"),
+        };
+        assert_eq!(round_tripped.storage(), expected_cost);
+        assert!(round_tripped.stored_eq(&original, c).unwrap());
+    }
+    assert_eq!(c.retained(), Storage::ZERO);
+}

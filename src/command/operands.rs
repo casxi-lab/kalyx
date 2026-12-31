@@ -27,7 +27,11 @@
 //! as symbols, which [`replace_bound`] then replaces by the stored terms.
 //! [`read_scope`] and the module `stored` take a whole text that is one name as
 //! the name of a stored value; no binding enters what the others read. Outside a
-//! session they do and charge what the parser does and charges. The table also
+//! session they do and charge what the parser does and charges.
+//! [`read_literal_operand`] reads a `literal_input`: a whole text that is one
+//! bound name is that value, a bound name inside a container is copied whole,
+//! and the operations that need a value reject one unbound name, also outside
+//! a session. The table also
 //! gives the assumptions of the session, which [`with_session_scope`] merges with
 //! a scope once the operands are read. What else a session brings to an operand,
 //! such as its user functions, belongs here and in the table.
@@ -45,11 +49,11 @@ use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
 use crate::real_sets::RealSet;
 use crate::session::Bindings;
-use crate::syntax::tree::{SyntaxShape, text_at};
-use crate::syntax::{self, SyntaxTerms, SyntaxTree};
+use crate::syntax::tree::{SyntaxLiteral, SyntaxRange, SyntaxShape, text_at};
+use crate::syntax::{self, SyntaxElement, SyntaxTerms, SyntaxTree};
 use crate::term::Term;
-use crate::value::Value;
-use crate::{CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, Result};
+use crate::value::{LiteralItem, LiteralSource, Value, is_identifier};
+use crate::{CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, Result, Span};
 
 use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
@@ -59,6 +63,10 @@ use terms::{Takes, ball_of, named_value};
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
+
+/// The message of a whole operand that is one symbol, outside a session.
+const NO_SESSION_BINDING: &str =
+    "the symbol has no value: this entry runs a request without a session";
 
 /// The message of a name in an expression whose value no expression has there.
 const NOT_AN_EXPRESSION: &str =
@@ -78,7 +86,7 @@ impl Signature {
     /// `roots`, `simplify`, `factor`, `apart`, `rat-diff`, `alg`, `minpoly`,
     /// `complex`, `complex-roots`, `conjugate`, `norm2`, `complex-minpoly`,
     /// `complex-real`, `complex-imag`, `ineq`, `interval`, `set`,
-    /// `set-complement`, and `rel-not`.
+    /// `set-complement`, `rel-not`, `col-len`, and `literal`.
     pub(super) const INPUT_ONLY: Self = Self { roles: &[] };
 }
 
@@ -281,8 +289,8 @@ fn find_role(signature: &Signature, role: &str) -> Option<usize> {
 /// Step 6 of the order of a request: with a nonempty operand table, checks
 /// the byte sum of every text operand of `request`, its input and each entry
 /// of the table, against `max_input_bytes`; not a charge point. An empty
-/// table leaves the check of the input to the parser, as `parse` checks every
-/// source text before it reads it.
+/// table leaves the check of the input to its reader, the parser or the
+/// operation, before it reads it.
 ///
 /// # Errors
 ///
@@ -902,6 +910,454 @@ pub(super) fn read_function(
     context: &mut Context,
 ) -> Result<FunctionValue> {
     FunctionText::read(text, context)?.build(table, Assumptions::new(), context)
+}
+
+/// Reads the text of `entry` as a record field identifier, without looking up
+/// session bindings. Charges its bytes and one unit before checking the
+/// trimmed text.
+///
+/// # Errors
+///
+/// `Fault(Syntax)` with the span of the trimmed text at `entry.index` when the
+/// text is not a valid identifier; and the request failures of the charge.
+pub(super) fn read_identifier_entry<'a>(
+    name: &'static str,
+    entry: Entry<'a>,
+    context: &mut Context,
+) -> Result<&'a str> {
+    // `usize` is 64 bits wide on every target of the library.
+    in_operand(
+        context.charge((entry.text.len() as u64).saturating_add(1)),
+        name,
+        entry.index,
+    )?;
+    let (start, end) = ascii_trim_bounds(entry.text, 0, entry.text.len());
+    let Some(trimmed) = entry.text.get(start..end) else {
+        return Err(at_operand(
+            Error::new(
+                FaultKind::Internal,
+                None,
+                "invalid UTF-8 boundary in field identifier",
+            ),
+            name,
+            entry.index,
+        ));
+    };
+    if !is_identifier(trimmed) {
+        return Err(at_operand(
+            Error::new(
+                FaultKind::Syntax,
+                Span::new(start, end),
+                "field name must be a valid identifier",
+            ),
+            name,
+            entry.index,
+        ));
+    }
+    Ok(trimmed)
+}
+
+/// Reads `text`, the input of `name`, with `literal_input` and the bindings of
+/// `table`. When `require_bound_symbol` is true, a whole text that is one
+/// unparenthesized symbol without a binding fails with `Fault(UnknownSymbol)`,
+/// without a span, also outside a session.
+pub(super) fn read_literal_input(
+    name: &'static str,
+    table: &Table<'_>,
+    text: &str,
+    require_bound_symbol: bool,
+    context: &mut Context,
+) -> Result<Value> {
+    in_operand(
+        read_literal_operand(table, text, require_bound_symbol, context),
+        name,
+        0,
+    )
+}
+
+/// [`read_literal_input`] for `entry`, with the entry frame at `entry.index`.
+pub(super) fn read_literal_entry(
+    name: &'static str,
+    table: &Table<'_>,
+    entry: Entry<'_>,
+    require_bound_symbol: bool,
+    context: &mut Context,
+) -> Result<Value> {
+    in_operand(
+        read_literal_operand(table, entry.text, require_bound_symbol, context),
+        name,
+        entry.index,
+    )
+}
+
+/// Reads `text` with `literal_input`, restoring any temporary reservation on
+/// `context` before returning.
+fn read_literal_operand(
+    table: &Table<'_>,
+    text: &str,
+    require_bound_symbol: bool,
+    context: &mut Context,
+) -> Result<Value> {
+    let mark = context.mark();
+    let result = read_literal_operand_inner(table, text, require_bound_symbol, context);
+    context.restore(mark);
+    result
+}
+
+/// Core 5-step literal operand reader:
+/// 1. Bound whole-name fast path in a non-empty session (excluding `true`/`false`).
+/// 2. Parse `text` with `syntax::read_literal_tree`.
+/// 3. Post-parse unbound bare-name rejection when `require_bound_symbol` holds.
+/// 4. Stateless / empty-session fast path via `Value::from_literal`.
+/// 5. Non-empty session compound/expression resolution via `Value::from_literal_with`.
+fn read_literal_operand_inner(
+    table: &Table<'_>,
+    text: &str,
+    require_bound_symbol: bool,
+    context: &mut Context,
+) -> Result<Value> {
+    if !matches!(trimmed(text).0, "true" | "false")
+        && let Some(value) = stored::stored_if(table, text, Some, context)?
+    {
+        return value.clone_checked(context);
+    }
+    let tree = syntax::read_literal_tree(text, None, context)?;
+    if require_bound_symbol
+        && let [node] = tree.nodes.as_slice()
+        && matches!(node.shape, SyntaxShape::Symbol)
+        && !is_parenthesized_symbol(text, node.range, text.len())
+    {
+        let message = if table.bindings.is_some() {
+            UNBOUND
+        } else {
+            NO_SESSION_BINDING
+        };
+        return Err(Error::new(FaultKind::UnknownSymbol, None, message));
+    }
+    let Some(bindings) = table.bindings.filter(|bindings| !bindings.is_empty()) else {
+        return Value::from_literal(text, tree, context);
+    };
+    let root = tree.nodes.len().saturating_sub(1);
+    let (whole_slots, expr_plans) = scan_literal_tree(text, &tree, bindings)?;
+    // Every place of a bound name, so that an error of a container that opens
+    // before its elements are built has no span over one of them. The names of
+    // a plan with `in_call` join when their values take their places.
+    let mut bound_ranges = Vec::new();
+    for &range in whole_slots.values() {
+        if bindings.get(text_at(text, range)?).is_some() {
+            bound_ranges.push(range);
+        }
+    }
+    for plan in expr_plans.values().filter(|plan| !plan.in_call) {
+        for &(_, range, name) in &plan.symbols {
+            if bindings.get(name).is_some() {
+                bound_ranges.push(range);
+            }
+        }
+    }
+    let mut source = SessionLiteral {
+        terms: SyntaxTerms::new(tree),
+        bindings,
+        whole_slots,
+        expr_plans,
+        bound_ranges,
+    };
+    Value::from_literal_with(text, root, &mut source, context)
+        .map_err(|error| strip_bound_span(error, &source.bound_ranges))
+}
+
+/// Whether the symbol at `range` is wrapped in grouping parentheses inside
+/// `source[..enclosing_end]`: true iff the first non-ASCII-whitespace byte
+/// after `range.end` before `enclosing_end` is `b')'`.
+fn is_parenthesized_symbol(source: &str, range: SyntaxRange, enclosing_end: usize) -> bool {
+    let Some(tail) = source.as_bytes().get(range.end..enclosing_end) else {
+        return false;
+    };
+    tail.iter()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .is_some_and(|byte| *byte == b')')
+}
+
+/// Planned symbol resolution for an expression subtree inside a literal.
+struct ExprPlan<'a> {
+    range: SyntaxRange,
+    in_call: bool,
+    symbols: Vec<(usize, SyntaxRange, &'a str)>,
+}
+
+/// Pre-scans `tree` iteratively into whole-value symbol slots and expression
+/// subtree resolution plans without charging work.
+fn scan_literal_tree<'a>(
+    text: &'a str,
+    tree: &SyntaxTree,
+    bindings: &Bindings,
+) -> Result<(BTreeMap<usize, SyntaxRange>, BTreeMap<usize, ExprPlan<'a>>)> {
+    let mut whole_slots = BTreeMap::new();
+    let mut expr_plans = BTreeMap::new();
+    if tree.nodes.is_empty() {
+        return Ok((whole_slots, expr_plans));
+    }
+    let root = tree.nodes.len() - 1;
+    let mut stack = vec![(root, text.len())];
+    while let Some((index, enclosing_end)) = stack.pop() {
+        let Some(node) = tree.nodes.get(index) else {
+            continue;
+        };
+        match &node.shape {
+            SyntaxShape::Literal(
+                SyntaxLiteral::List(elements) | SyntaxLiteral::Tuple(elements),
+            ) => {
+                let inner_end = node.range.end.saturating_sub(1);
+                for &elem in elements {
+                    stack.push((elem, inner_end));
+                }
+            }
+            SyntaxShape::Literal(SyntaxLiteral::Record(entries) | SyntaxLiteral::Map(entries)) => {
+                let inner_end = node.range.end.saturating_sub(1);
+                for entry in entries {
+                    stack.push((entry.value, inner_end));
+                }
+            }
+            SyntaxShape::Literal(SyntaxLiteral::Truth(_) | SyntaxLiteral::Text(_)) => {}
+            SyntaxShape::Symbol if !is_parenthesized_symbol(text, node.range, enclosing_end) => {
+                whole_slots.insert(index, node.range);
+            }
+            _ => {
+                let plan = scan_expr_subtree(text, tree, index, bindings)?;
+                if plan.in_call || !plan.symbols.is_empty() {
+                    expr_plans.insert(index, plan);
+                }
+            }
+        }
+    }
+    Ok((whole_slots, expr_plans))
+}
+
+/// Step of the iterative expression-subtree scanner.
+enum ExprScanStep<'a> {
+    Visit(usize),
+    PushScope(Option<BTreeSet<&'a str>>),
+    PopScope,
+}
+
+/// Iteratively collects visible symbols in left-to-right source order inside
+/// the expression rooted at `expr_root`, descending into collection literals
+/// and tracking `Derivative`, `Substitute`, `RealRoot`, and `ComplexRoot`
+/// hiding scopes identically to `Names::find`.
+fn scan_expr_subtree<'a>(
+    text: &'a str,
+    tree: &SyntaxTree,
+    expr_root: usize,
+    bindings: &Bindings,
+) -> Result<ExprPlan<'a>> {
+    let range = tree
+        .nodes
+        .get(expr_root)
+        .map_or(SyntaxRange::new(0, text.len()), |node| node.range);
+    let mut hiding: Vec<Option<BTreeSet<&'a str>>> = Vec::new();
+    let mut symbols = Vec::new();
+    let mut in_call = false;
+    let mut stack = vec![ExprScanStep::Visit(expr_root)];
+    while let Some(step) = stack.pop() {
+        match step {
+            ExprScanStep::PushScope(scope) => hiding.push(scope),
+            ExprScanStep::PopScope => {
+                hiding.pop();
+            }
+            ExprScanStep::Visit(index) => {
+                let Some(node) = tree.nodes.get(index) else {
+                    continue;
+                };
+                match &node.shape {
+                    SyntaxShape::Number(_)
+                    | SyntaxShape::Constant
+                    | SyntaxShape::Undefined
+                    | SyntaxShape::Truth(_)
+                    | SyntaxShape::Literal(SyntaxLiteral::Truth(_) | SyntaxLiteral::Text(_)) => {}
+                    SyntaxShape::Literal(
+                        SyntaxLiteral::List(elements) | SyntaxLiteral::Tuple(elements),
+                    ) => {
+                        for &element in elements.iter().rev() {
+                            stack.push(ExprScanStep::Visit(element));
+                        }
+                    }
+                    SyntaxShape::Literal(
+                        SyntaxLiteral::Record(entries) | SyntaxLiteral::Map(entries),
+                    ) => {
+                        for entry in entries.iter().rev() {
+                            stack.push(ExprScanStep::Visit(entry.value));
+                        }
+                    }
+                    SyntaxShape::Symbol => {
+                        let name = text_at(text, node.range)?;
+                        let visible = hiding
+                            .iter()
+                            .all(|scope| scope.as_ref().is_some_and(|set| !set.contains(name)));
+                        if visible {
+                            in_call |= !hiding.is_empty() && bindings.get(name).is_some();
+                            symbols.push((index, node.range, name));
+                        }
+                    }
+                    SyntaxShape::Negate(child)
+                    | SyntaxShape::Reciprocal(child)
+                    | SyntaxShape::Defined(child)
+                    | SyntaxShape::Not(child) => stack.push(ExprScanStep::Visit(*child)),
+                    SyntaxShape::Power { base, exponent, .. } => {
+                        stack.push(ExprScanStep::Visit(*exponent));
+                        stack.push(ExprScanStep::Visit(*base));
+                    }
+                    SyntaxShape::Sum(operands) | SyntaxShape::Product(operands) => {
+                        for operand in operands.iter().rev() {
+                            stack.push(ExprScanStep::Visit(operand.node));
+                        }
+                    }
+                    SyntaxShape::Call { arguments, .. }
+                    | SyntaxShape::UserCall { arguments, .. }
+                    | SyntaxShape::And(arguments)
+                    | SyntaxShape::Or(arguments) => {
+                        for &arg in arguments.iter().rev() {
+                            stack.push(ExprScanStep::Visit(arg));
+                        }
+                    }
+                    SyntaxShape::Piecewise {
+                        condition,
+                        then_branch,
+                        else_branch,
+                    } => {
+                        stack.push(ExprScanStep::Visit(*else_branch));
+                        stack.push(ExprScanStep::Visit(*then_branch));
+                        stack.push(ExprScanStep::Visit(*condition));
+                    }
+                    SyntaxShape::Derivative { expr, order, .. } => {
+                        stack.push(ExprScanStep::Visit(*order));
+                        stack.push(ExprScanStep::PopScope);
+                        stack.push(ExprScanStep::Visit(*expr));
+                        stack.push(ExprScanStep::PushScope(Some(BTreeSet::new())));
+                    }
+                    SyntaxShape::Substitute { target, bindings } => {
+                        let mut hides = BTreeSet::new();
+                        for binding in bindings {
+                            hides.insert(text_at(text, binding.name)?);
+                        }
+                        for binding in bindings.iter().rev() {
+                            stack.push(ExprScanStep::Visit(binding.value));
+                        }
+                        stack.push(ExprScanStep::PopScope);
+                        stack.push(ExprScanStep::Visit(*target));
+                        stack.push(ExprScanStep::PushScope(Some(hides)));
+                    }
+                    SyntaxShape::RealRoot { polynomial, index }
+                    | SyntaxShape::ComplexRoot { polynomial, index } => {
+                        stack.push(ExprScanStep::Visit(*index));
+                        stack.push(ExprScanStep::PopScope);
+                        stack.push(ExprScanStep::Visit(*polynomial));
+                        stack.push(ExprScanStep::PushScope(None));
+                    }
+                    SyntaxShape::Comparison { left, right, .. } => {
+                        stack.push(ExprScanStep::Visit(*right));
+                        stack.push(ExprScanStep::Visit(*left));
+                    }
+                    SyntaxShape::Predicate { operand, .. } => {
+                        stack.push(ExprScanStep::Visit(*operand));
+                    }
+                }
+            }
+        }
+    }
+    Ok(ExprPlan {
+        range,
+        in_call,
+        symbols,
+    })
+}
+
+/// Session-aware [`LiteralSource`] resolving whole-value container slots and
+/// expression subtrees against the active session's bindings.
+struct SessionLiteral<'a> {
+    terms: SyntaxTerms,
+    bindings: &'a Bindings,
+    whole_slots: BTreeMap<usize, SyntaxRange>,
+    expr_plans: BTreeMap<usize, ExprPlan<'a>>,
+    bound_ranges: Vec<SyntaxRange>,
+}
+
+impl LiteralSource for &mut SessionLiteral<'_> {
+    fn item(&mut self, source: &str, index: usize, context: &mut Context) -> Result<LiteralItem> {
+        if let Some(range) = self.whole_slots.remove(&index) {
+            let name = text_at(source, range)?;
+            // `usize` is 64 bits wide on every target of the library.
+            context.charge((name.len() as u64).saturating_add(1))?;
+            if let Some(stored) = self.bindings.get(name) {
+                return Ok(LiteralItem::Bound(stored.clone(), range));
+            }
+            return Ok(element_to_item(self.terms.element(source, index, context)?));
+        }
+        if let Some(plan) = self.expr_plans.remove(&index) {
+            if plan.in_call {
+                if plan
+                    .symbols
+                    .iter()
+                    .filter_map(|(.., name)| self.bindings.get(name))
+                    .any(|value| value.as_term().is_none())
+                {
+                    return Err(Error::new(FaultKind::Unsupported, None, NOT_AN_EXPRESSION));
+                }
+                let term = self.terms.term(source, index, context)?;
+                for (_, sym_range, name) in plan.symbols {
+                    if self.bindings.get(name).is_some() {
+                        self.bound_ranges.push(sym_range);
+                    }
+                }
+                let replaced = replace_bound(self.bindings, term, context)?;
+                return Ok(LiteralItem::Term(replaced, plan.range));
+            }
+            let mut known: BTreeMap<&str, Option<Result<Term>>> = BTreeMap::new();
+            for (sym_index, _, name) in plan.symbols {
+                if !known.contains_key(name) {
+                    // `usize` is 64 bits wide on every target of the library.
+                    context.charge((name.len() as u64).saturating_add(1))?;
+                    let resolved = match self.bindings.get(name) {
+                        Some(value) => {
+                            let named =
+                                fault_apart(named_value(name, value, Takes::Term, context))?;
+                            Some(named.map(|v| v.term))
+                        }
+                        None => None,
+                    };
+                    known.insert(name, resolved);
+                }
+                if let Some(Some(term_result)) = known.get(name) {
+                    self.terms.place(sym_index, term_result.clone())?;
+                }
+            }
+            let term = self.terms.term(source, index, context)?;
+            return Ok(LiteralItem::Term(term, plan.range));
+        }
+        Ok(element_to_item(self.terms.element(source, index, context)?))
+    }
+}
+
+/// Converts a [`SyntaxElement`] into a [`LiteralItem`].
+fn element_to_item(element: SyntaxElement) -> LiteralItem {
+    match element {
+        SyntaxElement::Literal(literal, range) => LiteralItem::Literal(literal, range),
+        SyntaxElement::Term(term, range) => LiteralItem::Term(term, range),
+    }
+}
+
+/// Returns `error` without its span if the span overlaps any range of a bound
+/// session name that contributed to the operand.
+fn strip_bound_span(error: Error, bound_ranges: &[SyntaxRange]) -> Error {
+    let overlaps = error.span().is_some_and(|span| {
+        bound_ranges
+            .iter()
+            .any(|name| span.start() < name.end && name.start < span.end())
+    });
+    if overlaps {
+        error.without_span()
+    } else {
+        error
+    }
 }
 
 /// Steps 6 and 7 of the order of a request: checks the byte sum of the text

@@ -42,9 +42,12 @@ characters and the escapes of string literals are taken over, in
 library is the [command entry](../command/contract.md), which gives it the
 texts of a request that the grammar reads. The entry point of
 [collection and string literals](#collection-and-string-literals),
-`parse_literal`, is implemented as well, and so are the four entry points of
+`parse_literal`, is implemented as well, and the collection commands and
+`literal` in the [command entry](../command/contract.md) read `literal_input`
+through its crate-internal reader `read_literal_tree`. The four entry points of
 [programs and user functions](#programs-and-user-functions), which compile what
-they read; no command uses these five yet, and nothing runs a compiled unit.
+they read, are implemented too; no command uses those four yet, and nothing
+runs a compiled unit.
 `parse_scope` reads `&` and unary `!` in
 [assumption scopes](#assumption-scopes) since release 0.3.
 
@@ -1335,9 +1338,9 @@ apart.
 
 The list of `src/syntax/commands.rs` holds the 22 commands that `run NAME(...)`
 may name, with the numbers of operands of each and the operands that are words.
-Of these, only `precision` and `approx` are operations of the
-[command entry](../command/contract.md) now; the 12 `iter-` commands and the 8
-`col-` commands are planned for release 0.3.
+Of these, `precision`, `approx` and the 8 `col-` commands are operations of the
+[command entry](../command/contract.md) now; the 12 `iter-` commands remain
+planned for release 0.3.
 
 | Commands | Operands |
 | --- | --- |
@@ -2331,10 +2334,11 @@ a rewrite; none of its code has been extracted. The compiler,
   `SyntaxElement`, `SyntaxProgramStep`, `SyntaxProgramFrame`,
   `SyntaxProgramShape`, `SyntaxProgramValue`, `SyntaxProgramCondition`,
   `SyntaxFunctionBody`, `SyntaxCommandOperand` and `ProgramOperandKind`, and,
-  in `src/value/collection/literal.rs`, `LiteralContent` and `LiteralStep`
-  (R6). The name of `SyntaxStep` is not unique: `src/functions/build.rs` has a
-  private enumeration of the same name. No proof target extracts either of the
-  two. R7 concerns Lean code, which the component does not have.
+  in `src/value/collection/literal.rs`, `LiteralContent`, `LiteralStep`,
+  `LiteralItem` and `LiteralRoot` (R6). The name of `SyntaxStep` is not unique:
+  `src/functions/build.rs` has a private enumeration of the same name. No proof
+  target extracts either of the two. R7 concerns Lean code, which the component
+  does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
   body, and no function with a loop returns early before the loop while owning
   drop values; byte slices, operand lists, binding lists, fact lists, the list
@@ -2382,7 +2386,7 @@ a rewrite; none of its code has been extracted. The compiler,
   `UserCallTable`, has a private field and no invariant, since every map from
   names to numbers is a table, so no compile-time guard is needed (6). There is
   no `cfg` other than the test modules and the
-  `#[cfg_attr(not(test), expect(dead_code, ..))]` of `read_literal_tree` and
+  `#[cfg_attr(not(test), expect(dead_code, ..))]` of
   `SyntaxTerms::is_built`, which changes a lint and not the code (7). There is
   no `Cell` and no `RefCell` (8), and the library forbids `unsafe` code (9).
 - **External declarations.** No code has been extracted, so this list follows
@@ -2428,14 +2432,14 @@ a rewrite; none of its code has been extracted. The compiler,
   [value model](../value/contract.md#extractability) it needs `MapKey` with its
   `Clone` and `Ord`, `Value::from_term`, `Value::from_truth`,
   `Value::from_text`, `Value::from_list`, `Value::from_tuple`,
-  `Value::from_record` and `Value::from_map`, `Clone` of `Value`,
-  `TRUTH_STORAGE` and `truth_from_bool`, and these items inside the collection
-  values: the stored form `Tree` with its `Drop`; the fields of `Text`, `List`,
-  `Tuple`, `Record` and `Map`, which `literal.rs` builds directly; and
-  `CostSum`, `container`, `text_cost`, `grow`, `sorted_order`,
-  `has_repeated_key`, `Key::logical_bytes` and `is_identifier`. Of the
-  [compiled units](../program/contract.md#extractability) it needs `from_tree`
-  of each.
+  `Value::from_record`, `Value::from_map` and `Value::clone_checked`, `Clone`
+  of `Value`, `TRUTH_STORAGE` and `truth_from_bool`, and these items inside the
+  collection values: the stored form `Tree` with its `Drop`; the fields of
+  `Text`, `List`, `Tuple`, `Record` and `Map`, which `literal.rs` builds
+  directly; and `CostSum`, `container`, `text_cost`, `grow`, `to_tree`,
+  `sorted_order`, `has_repeated_key`, `Key::logical_bytes` and `is_identifier`.
+  Of the [compiled units](../program/contract.md#extractability) it needs
+  `from_tree` of each.
 
 ## Current deviations
 

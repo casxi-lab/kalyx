@@ -4943,7 +4943,7 @@ fn a_whole_operand_that_is_a_name_reads_its_binding() {
 
 /// For each value kind but `term` and `list` a request whose value has it. The
 /// `list` of `session-vars` is another once the request has bound it.
-pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 27] = [
+pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 32] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
     ("squarefree", ("squarefree", "x^2", &[])),
@@ -5033,6 +5033,11 @@ pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 27] = [
         "assumption-scope",
         ("assumptions", "", &[("scope", "x: real, y: !integer")]),
     ),
+    ("truth", ("col-equal", "1", &[("right", "1")])),
+    ("text", ("literal", "\"a\"", &[])),
+    ("tuple", ("literal", "tuple(1)", &[])),
+    ("record", ("literal", "record(a: 1)", &[])),
+    ("map", ("literal", "map(1: 2)", &[])),
 ];
 
 // A value of each kind of an answer is bound, read back by both entries and
@@ -5075,7 +5080,7 @@ fn typed_values_are_stored_at_their_own_cost() {
         assert_eq!(value.storage(), other.storage(), "{kind}");
         assert_total(&session, &["v", "w"]);
     }
-    assert_eq!(kinds.len(), 28);
+    assert_eq!(kinds.len(), 33);
 
     let mut session = Session::new();
     bind(&mut session, "t", "simplify", "x + 1");
@@ -5143,6 +5148,86 @@ fn session_values_are_values_of_the_value_model() {
     let read = session.get("t", 2, c).unwrap().unwrap();
     assert_eq!((read.kind_name(), read.storage()), ("term", made.storage()));
     assert!(read.stored_eq(&made, c).unwrap());
+
+    use crate::Truth;
+    use crate::number::{Integer, Rational};
+    use crate::term::Term;
+    use crate::value::{Map, MapKey, Record, Tuple};
+
+    let one = Value::from_term(Term::number(Rational::from(1_i64), c).unwrap(), c).unwrap();
+    let two = Value::from_term(Term::number(Rational::from(2_i64), c).unwrap(), c).unwrap();
+    let expected_values: [(&str, &str, Request, Value); 6] = [
+        (
+            "truth",
+            "tr",
+            at(&session, "col-equal", "1").with_operand("right", "1"),
+            Value::from_truth(Truth::True, c).unwrap(),
+        ),
+        (
+            "text",
+            "tx",
+            at(&session, "literal", "\"hi\""),
+            Value::from_text(Text::new("hi", c).unwrap(), c).unwrap(),
+        ),
+        (
+            "list",
+            "ls",
+            at(&session, "literal", "[1, 2]"),
+            Value::from_list(
+                List::from_values(&[one.clone(), two.clone()], c).unwrap(),
+                c,
+            )
+            .unwrap(),
+        ),
+        (
+            "tuple",
+            "tp",
+            at(&session, "literal", "(1, 2)"),
+            Value::from_tuple(
+                Tuple::from_values(&[one.clone(), two.clone()], c).unwrap(),
+                c,
+            )
+            .unwrap(),
+        ),
+        (
+            "record",
+            "rc",
+            at(&session, "literal", "{a: 1}"),
+            Value::from_record(
+                Record::from_entries(&[("a".to_owned(), one.clone())], c).unwrap(),
+                c,
+            )
+            .unwrap(),
+        ),
+        (
+            "map",
+            "mp",
+            at(&session, "literal", "{1: 2}"),
+            Value::from_map(
+                Map::from_entries(&[(MapKey::Integer(Integer::from(1_i64)), two)], c).unwrap(),
+                c,
+            )
+            .unwrap(),
+        ),
+    ];
+    for (kind_name, binding_name, req, made) in expected_values {
+        let req = req.with_context_version(session.version());
+        let outcome = session.define(binding_name, &req, c);
+        assert!(outcome.result().is_ok(), "{kind_name}: {outcome:?}");
+        let read = session
+            .get(binding_name, session.version(), c)
+            .unwrap()
+            .unwrap();
+        let desc = find_kind(kind_name).unwrap();
+        assert_eq!(read.descriptor(), desc, "{kind_name}");
+        assert_eq!(
+            (read.kind_id(), read.kind_tag()),
+            (made.kind_id(), made.kind_tag()),
+            "{kind_name}"
+        );
+        assert_eq!(read.storage(), made.storage(), "{kind_name}");
+        assert!(read.stored_eq(&made, c).unwrap(), "{kind_name}");
+    }
 }
 
 /// A list of the number 3, the text `ab` and an empty list.
