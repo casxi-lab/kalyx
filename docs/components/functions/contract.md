@@ -895,10 +895,10 @@ preserving `context.retained()` on every error or cancellation:
   the input: `piecewise(defined(1/t), 3, 4)` is 4 at $t = 0$. These conditions
   are simplified under the target scope with all the others: for `0*x` with
   `x = 1/t`, `scope=t: positive` gives the condition `true`, and `scope=t: zero`
-  makes the request fail with `Fault(OutsideDomain)`. For the names that a
-  session replaces in an operand, [the session
-  contract](../session/contract.md#bound-names-in-operands) states what is
-  recorded.
+  makes the request fail with `Fault(OutsideDomain)`. A name that a session binds
+  in an operand is no `binding` of the request: [the session
+  contract](../session/contract.md#bound-names-in-operands) states what its value
+  adds to the condition.
 - **Formal nodes, capture avoidance, and lazy `piecewise`.** Formal `substitute`
   nodes shadow their bound variables inside their target while substituting
   outer bindings into their right-hand sides; any unshadowed outer binding whose
