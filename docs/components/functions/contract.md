@@ -423,7 +423,9 @@ power of the number of layers for calls with a domain that are nested without an
 `and` or an `or`, as in `log(1/(q - 1))` with the inner layer `q`. `f-diff` also
 computes the domain of comparisons and predicates in an `and` or an `or`, for
 the guards that [FEX-R11](#fex-r11) states, so its work, too, grows by a larger
-factor with each layer that stands in the condition of the next one.
+factor with each layer that stands in the condition of the next one, and, for an
+`order` of 2 or more, faster than the number of the quotients that stand in one
+another in an operand, as in `1/(1/(y - 1) - 2) != 1`.
 [Deep nesting of scoped calls](../terms/contract.md#charges) names some depths
 at which the default limits are reached.
 
@@ -726,7 +728,8 @@ differentiates `self` with respect to `variable` `order` times under
     the part is not joined where a comparison that has to be true gives it its
     operands. A part that then holds a condition and its negation is left out;
   - in `stability(g)`, for each comparison and predicate with the variable in an
-    `and` or an `or` of `g`. This guard has a truth value wherever `g` has one.
+    `and` or an `or` of `g`, but where its own part of the guard is `true` or
+    `false`. This guard has a truth value wherever `g` has one.
     A `g` that is one comparison or predicate, or the `not` of one, needs
     nothing: where it has no truth value, the `piecewise` has no value.
 
@@ -738,7 +741,7 @@ differentiates `self` with respect to `variable` `order` times under
   The guards make a condition longer, above all where a `piecewise` stands in
   the condition of another one:
   [changed results of released operations](../command/contract.md#changed-results-of-released-operations)
-  names the numbers of layers from which a default limit is reached.
+  gives examples of requests that reach a default limit for this reason.
 - **Formal order accumulation and post-step witness removal.** Any formal
   fallback increments the order $k \to k + 1$ (checked against
   `LimitField::Exponent`) when differentiating an existing

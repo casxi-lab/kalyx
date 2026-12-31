@@ -1232,7 +1232,7 @@ layer multiplies the work by a factor, also where nothing cancels, so no power
 of the number of layers bounds it. For `f-refine` and `f-subs` the factor is
 about 8 with one `and` or one `or` in every condition, and about 40 with an `or`
 in an `and`; for `f-diff` and `f-series` without a scope it is about 4 in the
-last case, and up to 5 for `f-diff` in `y`
+last case, and about 5 for `f-diff` in `y`
 ([FEX-R08](../functions/contract.md#fex-r08) names what makes it larger). With
 $(q_n \gt n \lor y \gt n) \land x \gt n$ in the place of the condition
 $q_n \gt n$, `f-subs` of $0 \cdot q_n$ fails under the default limits for

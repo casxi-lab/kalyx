@@ -890,8 +890,8 @@ fn the_work_of_f_diff_on_many_operands_stays_near_what_it_was() {
     assert_work_of_f_diff(&joined_derivatives(), &[2, 4, 8, 16, 32], |_, _| 4);
 }
 
-/// Operands that always have a value, and operands that share one, need no condition: to
-/// find that out must not take a comparison of each two of them.
+/// Operands that always have a value, and operands that all give the value that they share,
+/// need no condition: to find that out must not take a comparison of each two of them.
 #[test]
 fn the_work_of_f_diff_does_not_grow_with_each_two_operands() {
     for (part, measured) in [

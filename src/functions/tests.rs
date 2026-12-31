@@ -1451,6 +1451,27 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
             "or(and(x != 0, x^(-1) != 1, or(y != 3, x^(-1) < 2), or(y != 3, and(x != 0, x^(-1) < 2, is_real(x^(-1))))), and(y < 1, y <= 1))",
             "and(-3 + y != 0, -1 + y != 0)",
         ),
+        // A negated `or` is an `and`: each of its parts has to be true.
+        (
+            &real,
+            "or(y <= 1, not(or(1/x != 1, x > 3)))",
+            "or(and(x != 0, is_real(x), not(x^(-1) != 1), not(x > 3)), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        // The operand on the right can have no value, too.
+        (
+            &real,
+            "or(y <= 1, x != 1/t)",
+            "or(and(t != 0, x != t^(-1)), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
+        // An `and` in an `or` is still a part of the `or`.
+        (
+            &real,
+            "or(y <= 1, and(1/x != 1, or(t != 3, and(1/x != 2, t != 4))))",
+            "or(and(x != 0, x^(-1) != 1, or(t != 3, and(t != 4, x^(-1) != 2))), and(y < 1, y <= 1))",
+            "-1 + y != 0",
+        ),
         // Each of many operands gives the value of `1/y`.
         (
             &real,
