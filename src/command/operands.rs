@@ -27,7 +27,11 @@
 //! as symbols, which [`replace_bound`] then replaces by the stored terms.
 //! [`read_scope`] and the module `stored` take a whole text that is one name as
 //! the name of a stored value; no binding enters what the others read. Outside a
-//! session they do and charge what the parser does and charges. The table also
+//! session they do and charge what the parser does and charges.
+//! [`read_literal_operand`] reads a `literal_input`: a whole text that is one
+//! bound name is that value, a bound name inside a container is copied whole,
+//! and the operations that need a value reject one unbound name, also outside
+//! a session. The table also
 //! gives the assumptions of the session, which [`with_session_scope`] merges with
 //! a scope once the operands are read. What else a session brings to an operand,
 //! such as its user functions, belongs here and in the table.
@@ -59,6 +63,10 @@ use terms::{Takes, ball_of, named_value};
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
+
+/// The message of a whole operand that is one symbol, outside a session.
+const NO_SESSION_BINDING: &str =
+    "the symbol has no value: this entry runs a request without a session";
 
 /// The message of a name in an expression whose value no expression has there.
 const NOT_AN_EXPRESSION: &str =
@@ -1019,19 +1027,40 @@ fn read_literal_operand_inner(
         && matches!(node.shape, SyntaxShape::Symbol)
         && !is_parenthesized_symbol(text, node.range, text.len())
     {
-        return Err(Error::new(FaultKind::UnknownSymbol, None, UNBOUND));
+        let message = if table.bindings.is_some() {
+            UNBOUND
+        } else {
+            NO_SESSION_BINDING
+        };
+        return Err(Error::new(FaultKind::UnknownSymbol, None, message));
     }
     let Some(bindings) = table.bindings.filter(|bindings| !bindings.is_empty()) else {
         return Value::from_literal(text, tree, context);
     };
     let root = tree.nodes.len().saturating_sub(1);
     let (whole_slots, expr_plans) = scan_literal_tree(text, &tree, bindings)?;
+    // Every place of a bound name, so that an error of a container that opens
+    // before its elements are built has no span over one of them. The names of
+    // a plan with `in_call` join when their values take their places.
+    let mut bound_ranges = Vec::new();
+    for &range in whole_slots.values() {
+        if bindings.get(text_at(text, range)?).is_some() {
+            bound_ranges.push(range);
+        }
+    }
+    for plan in expr_plans.values().filter(|plan| !plan.in_call) {
+        for &(_, range, name) in &plan.symbols {
+            if bindings.get(name).is_some() {
+                bound_ranges.push(range);
+            }
+        }
+    }
     let mut source = SessionLiteral {
         terms: SyntaxTerms::new(tree),
         bindings,
         whole_slots,
         expr_plans,
-        bound_ranges: Vec::new(),
+        bound_ranges,
     };
     Value::from_literal_with(text, root, &mut source, context)
         .map_err(|error| strip_bound_span(error, &source.bound_ranges))
@@ -1112,7 +1141,7 @@ enum ExprScanStep<'a> {
 }
 
 /// Iteratively collects visible symbols in left-to-right source order inside
-/// the expression rooted at `expr_root`, stopping at `SyntaxShape::Literal(_)`
+/// the expression rooted at `expr_root`, descending into collection literals
 /// and tracking `Derivative`, `Substitute`, `RealRoot`, and `ComplexRoot`
 /// hiding scopes identically to `Names::find`.
 fn scan_expr_subtree<'a>(
@@ -1144,7 +1173,21 @@ fn scan_expr_subtree<'a>(
                     | SyntaxShape::Constant
                     | SyntaxShape::Undefined
                     | SyntaxShape::Truth(_)
-                    | SyntaxShape::Literal(_) => {}
+                    | SyntaxShape::Literal(SyntaxLiteral::Truth(_) | SyntaxLiteral::Text(_)) => {}
+                    SyntaxShape::Literal(
+                        SyntaxLiteral::List(elements) | SyntaxLiteral::Tuple(elements),
+                    ) => {
+                        for &element in elements.iter().rev() {
+                            stack.push(ExprScanStep::Visit(element));
+                        }
+                    }
+                    SyntaxShape::Literal(
+                        SyntaxLiteral::Record(entries) | SyntaxLiteral::Map(entries),
+                    ) => {
+                        for entry in entries.iter().rev() {
+                            stack.push(ExprScanStep::Visit(entry.value));
+                        }
+                    }
                     SyntaxShape::Symbol => {
                         let name = text_at(text, node.range)?;
                         let visible = hiding
@@ -1245,7 +1288,6 @@ impl LiteralSource for &mut SessionLiteral<'_> {
             // `usize` is 64 bits wide on every target of the library.
             context.charge((name.len() as u64).saturating_add(1))?;
             if let Some(stored) = self.bindings.get(name) {
-                self.bound_ranges.push(range);
                 return Ok(LiteralItem::Bound(stored.clone(), range));
             }
             return Ok(element_to_item(self.terms.element(source, index, context)?));
@@ -1270,7 +1312,7 @@ impl LiteralSource for &mut SessionLiteral<'_> {
                 return Ok(LiteralItem::Term(replaced, plan.range));
             }
             let mut known: BTreeMap<&str, Option<Result<Term>>> = BTreeMap::new();
-            for (sym_index, sym_range, name) in plan.symbols {
+            for (sym_index, _, name) in plan.symbols {
                 if !known.contains_key(name) {
                     // `usize` is 64 bits wide on every target of the library.
                     context.charge((name.len() as u64).saturating_add(1))?;
@@ -1285,7 +1327,6 @@ impl LiteralSource for &mut SessionLiteral<'_> {
                     known.insert(name, resolved);
                 }
                 if let Some(Some(term_result)) = known.get(name) {
-                    self.bound_ranges.push(sym_range);
                     self.terms.place(sym_index, term_result.clone())?;
                 }
             }

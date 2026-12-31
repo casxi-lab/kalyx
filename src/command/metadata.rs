@@ -107,8 +107,9 @@ impl RoleMeta {
     ///   needs no session, or one that commits nothing and has no role `name` or
     ///   `operation`, such as `assumptions`;
     /// - `assume_mode`: `merge` or `replace`;
-    /// - `identifier`: one identifier `[A-Za-z_][A-Za-z0-9_]*`, including
-    ///   reserved names and keywords, never looked up as a session binding.
+    /// - `identifier`: one identifier `[A-Za-z_][A-Za-z0-9_]*`, with or without
+    ///   ASCII whitespace around it, including reserved names and keywords,
+    ///   never looked up as a session binding.
     ///
     /// The role `scope` of `approx` and of `assumptions` is read with
     /// `scope_input` and takes `-` for the empty scope as well. In a session, the

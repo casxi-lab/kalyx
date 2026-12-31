@@ -1430,10 +1430,11 @@ nested categories that the contract lists with
 The [input syntax](semantics.md#grammar) states the start symbols of the
 grammar, and among its
 [extensions of release 0.3](semantics.md#release-03-grammar-extensions)
-`literal_input`, which reads the literals of the collection values and which no
-operation uses yet. The command entry itself reads the roles that hold no text
-of the grammar, such as `variables`, `property`, `monomial_order`, the `bits`
-and `rounding` of the numerical operations and the `name` of the session
+`literal_input`, which reads the literals of the collection values and which
+the collection commands and `literal` read. The command entry itself reads the
+roles that hold no text of the grammar, such as `variables`, `property`,
+`monomial_order`, the `field` of `col-field`, the `bits` and `rounding` of the
+numerical operations and the `name` of the session
 operations, and it splits a `binding` at its `=`, as its contract and the
 contracts of the components state. The rules below are those that the parser,
 the command entry and the operations of release 0.2 follow; the
@@ -2017,7 +2018,8 @@ semantics, and a test checks the table against the code:
   [the input syntax](semantics.md) or in the component contract and the
   name of its parse test. So the display text of every value kind can be
   parsed; the text of a `list`, a `tuple`, a `record` or a `map` reads back as
-  the same value only when a literal can have every value in it, and the text
+  the same value only when a literal without the name of a binding can have
+  every value in it, and the text
   of an `iterator` can leave out the values that it holds. A composite result
   without an input spelling, such as `divrem`, `gcdex` or `root-list`, takes
   the second form.

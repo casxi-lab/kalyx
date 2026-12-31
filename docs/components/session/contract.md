@@ -648,7 +648,9 @@ text, or in parentheses, it stands for its terms.
   this ends the request, before an error that stands earlier in the text.
   Any other error of a value is reported only when the building comes to it. An
   operand with a name in a `derivative` or a `substitute` is the exception: only
-  the kinds of its values are looked at before.
+  the kinds of its values are looked at before. In a collection literal this
+  holds for each element that is an expression by itself: its names are looked
+  up when the building comes to that element.
 - **Assumptions of a stored value.** A stored function value brings the
   assumptions that it was computed under. The assumptions of the session and the
   facts of the `scope` operand are merged first, with a contradiction at the
@@ -680,15 +682,31 @@ text, or in parentheses, it stands for its terms.
   bytes, makes a complex ball of a real one, and then walks the values of the
   names of that text for their symbols and makes a symbol for each ball. Outside
   a session nothing is looked up, and in a session without bindings an operand
-  that is read as an expression charges nothing for its names, while one of the
-  rows with "an error" still charges for the name that it is, but for the input
-  of `field-element` and `field-value`. The payload of a value that is a whole
+  that is read as an expression or with `literal_input` charges nothing for its
+  names (the parser reads and charges the text), while one of the other rows
+  with "an error" still charges for the name that it is, but for the input of
+  `field-element` and `field-value`. In a text that is read with
+  `literal_input` in a session with bindings, each expression is a text by
+  itself, and a bare name that stands for a whole element of a collection
+  literal (or for the whole operand of an operation that takes every value when
+  the name is not bound) is looked up and charges its bytes and one unit at
+  each of its places, also when the session does not bind it; a bound element
+  of a collection literal also checks and charges the nodes and bytes of its
+  value (plus one unit, and for a collection its copy into the container) at
+  each of its places, whatever its kind. The payload of a value that is a whole
   operand by the second table is copied, which checks its storage and charges
-  its nodes and bytes. `simplify` charges one unit more, and shares a list
-  instead of copying it. Of a relation that stands for a set only the solutions
-  are, and of a list of roots that `complex-root` reads only the root that it
-  selects. `refine`, `alg-root` and `series-coeff` read the stored list or
-  series in place, but for the assumptions of a series, which the coefficient
+  its nodes and bytes; an operand read with `literal_input` instead checks the
+  storage and shares the stored value for one unit, without copying its
+  payload. When returning a whole bound value as the answer, `simplify` and
+  `literal` share a `term` (in `literal`), `text`, `list`, `tuple`, `record` or
+  `map` and copy a `truth` directly, each for that one unit alone, and for any
+  other kind also copy its payload for the answer, charging its nodes and bytes
+  — so on such a kind `simplify` and `literal` charge one unit more than an
+  operation such as `set` that copies the payload directly from the binding. Of
+  a relation that stands for a set only the solutions are, and of a list of
+  roots that `complex-root` reads only the root that it selects. `refine`,
+  `alg-root` and `series-coeff` read the stored list or series in place, but
+  for the assumptions of a series, which the coefficient
   takes and which are copied in the same way. `series-coeff` also charges the
   reading of the coefficients for their negative powers, as [the
   table](#complexity) says. The input of `series-coeff` charges the bytes of its
@@ -854,10 +872,12 @@ against it.
   `name`, `remove` and `clear` remove bindings only: the session-scoped
   assumptions are not bindings, so they stay and still count against the
   storage, and the number of removed bindings counts bindings only.
-- **Binding a value and reading it back.** A term and a list are
-  reference-counted, so the answer of a request and the binding share them. The
-  payload of every other kind is copied once when `session-set` binds it and
-  once when `session-get` reads it back. So as long as the caller keeps the
+- **Binding a value and reading it back.** A `term` and the collection values
+  (`text`, `list`, `tuple`, `record` and `map`) are reference-counted, so the
+  answer of a request and the binding share them, and a `truth` value is copied
+  directly; binding or reading back any of these charges one unit without
+  copying a payload. The payload of every other kind is copied once when
+  `session-set` binds it and once when `session-get` reads it back. So as long as the caller keeps the
   outcome of such a `session-set`, the answer in it and the copy of the session
   are both in memory, and the storage pool counts only the copy. The storage of
   the value is checked and its nodes and bytes are charged before each copy, so
@@ -908,8 +928,8 @@ for each distinct symbol of the two.
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name) | $m + 1$ units | $O(\log n)$ comparisons |
 | Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, and a `defined` around a stored function value builds the terms that ask for its condition; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When the first operand of a `derivative` or a `substitute` has such a name: building the operand without the values, a walk of what is built with a lookup of each of its free symbols, and one substitution of the stored terms, in a function expression with the walk that finds the domain of each | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
-| Binding a value | one unit; for a kind other than `term` and `list` also the nodes and bytes of the value, before its payload is copied | no |
-| Reading a value back | `Session::get`, and `session-get` of a term or a list: one unit, since the value is shared and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
+| Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record` and `map` also the nodes and bytes of the value, before its payload is copied | no |
+| Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record` or `map`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |

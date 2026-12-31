@@ -2334,8 +2334,8 @@ a rewrite; none of its code has been extracted. The compiler,
   `SyntaxElement`, `SyntaxProgramStep`, `SyntaxProgramFrame`,
   `SyntaxProgramShape`, `SyntaxProgramValue`, `SyntaxProgramCondition`,
   `SyntaxFunctionBody`, `SyntaxCommandOperand` and `ProgramOperandKind`, and,
-  in `src/value/collection/literal.rs`, `LiteralContent` and `LiteralStep`
-  (R6). The name of `SyntaxStep` is not unique: `src/functions/build.rs` has a
+  in `src/value/collection/literal.rs`, `LiteralContent`, `LiteralStep`,
+  `LiteralItem` and `LiteralRoot` (R6). The name of `SyntaxStep` is not unique: `src/functions/build.rs` has a
   private enumeration of the same name. No proof target extracts either of the
   two. R7 concerns Lean code, which the component does not have.
 - **Loop shapes.** A function has at most one loop, at the top level of its
@@ -2431,12 +2431,12 @@ a rewrite; none of its code has been extracted. The compiler,
   [value model](../value/contract.md#extractability) it needs `MapKey` with its
   `Clone` and `Ord`, `Value::from_term`, `Value::from_truth`,
   `Value::from_text`, `Value::from_list`, `Value::from_tuple`,
-  `Value::from_record` and `Value::from_map`, `Clone` of `Value`,
-  `TRUTH_STORAGE` and `truth_from_bool`, and these items inside the collection
-  values: the stored form `Tree` with its `Drop`; the fields of `Text`, `List`,
-  `Tuple`, `Record` and `Map`, which `literal.rs` builds directly; and
-  `CostSum`, `container`, `text_cost`, `grow`, `sorted_order`,
-  `has_repeated_key`, `Key::logical_bytes` and `is_identifier`. Of the
+  `Value::from_record`, `Value::from_map` and `Value::clone_checked`, `Clone`
+  of `Value`, `TRUTH_STORAGE` and `truth_from_bool`, and these items inside the
+  collection values: the stored form `Tree` with its `Drop`; the fields of
+  `Text`, `List`, `Tuple`, `Record` and `Map`, which `literal.rs` builds
+  directly; and `CostSum`, `container`, `text_cost`, `grow`, `to_tree`,
+  `sorted_order`, `has_repeated_key`, `Key::logical_bytes` and `is_identifier`. Of the
   [compiled units](../program/contract.md#extractability) it needs `from_tree`
   of each.
 

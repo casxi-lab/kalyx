@@ -819,6 +819,20 @@ fn literal_evaluates_collections_bound_values_empty_tuple_conditioned_elements_a
     );
     assert!(matches!(answer(&outcome), Answer::List(_)));
 
+    for name in ["rf", "fac", "sqf", "r"] {
+        let (literal, _) = session_run(
+            &mut session,
+            Request::new("literal", "", name),
+            Limits::new(),
+        );
+        let (stored, _) = session_run(
+            &mut session,
+            Request::new("session-get", "", "").with_operand("name", name),
+            Limits::new(),
+        );
+        assert_eq!(line(&literal), line(&stored), "{name}");
+    }
+
     let (outcome, _) = session_run(
         &mut session,
         Request::new("literal", "", "true"),
@@ -1019,16 +1033,44 @@ fn session_operands_and_unbound_bare_names_follow_reading_order() {
     );
     assert_answer_value_display(&out, "record", "record(a: 7)");
 
-    // Immediate UnknownSymbol without span at exact operand index in BOTH
-    // Session::execute and stateless execute.
-    let unbound_cases: [(&str, Request, u64); 6] = [
+    // Immediate UnknownSymbol without span at exact operand index in stateless
+    // execute, an empty Session, and a non-empty Session, across all 13
+    // `literal_input` operands that require a bound symbol.
+    let mut empty_session = Session::new();
+    let unbound_cases: [(&str, Request, u64); 15] = [
         ("col-len", Request::new("col-len", "", "missing"), 0),
         ("col-len", Request::new("col-len", "", "  missing  "), 0),
         ("col-len", Request::new("col-len", "", "\tmissing\n"), 0),
         (
             "col-elem",
+            Request::new("col-elem", "", "missing").with_operand("position", "0"),
+            0,
+        ),
+        (
+            "col-elem",
             Request::new("col-elem", "", "1").with_operand("position", "missing"),
             1,
+        ),
+        (
+            "col-slice",
+            Request::new("col-slice", "", "missing")
+                .with_operand("start", "0")
+                .with_operand("end", "1"),
+            0,
+        ),
+        (
+            "col-slice",
+            Request::new("col-slice", "", "list(1)")
+                .with_operand("start", "missing")
+                .with_operand("end", "1"),
+            1,
+        ),
+        (
+            "col-slice",
+            Request::new("col-slice", "", "list(1)")
+                .with_operand("start", "0")
+                .with_operand("end", "missing"),
+            2,
         ),
         (
             "col-concat",
@@ -1036,14 +1078,44 @@ fn session_operands_and_unbound_bare_names_follow_reading_order() {
             0,
         ),
         (
+            "col-concat",
+            Request::new("col-concat", "", "list(1)").with_operand("right", "missing"),
+            1,
+        ),
+        (
+            "col-field",
+            Request::new("col-field", "", "missing").with_operand("field", "a"),
+            0,
+        ),
+        (
+            "col-lookup",
+            Request::new("col-lookup", "", "missing").with_operand("key", "1"),
+            0,
+        ),
+        (
             "col-lookup",
             Request::new("col-lookup", "", "map(1: 2)").with_operand("key", "missing"),
+            1,
+        ),
+        (
+            "col-contains",
+            Request::new("col-contains", "", "missing").with_operand("key", "1"),
+            0,
+        ),
+        (
+            "col-contains",
+            Request::new("col-contains", "", "map(1: 2)").with_operand("key", "missing"),
             1,
         ),
     ];
     for (op, req, op_index) in unbound_cases {
         let (stateless_out, _) = run(&req, Limits::new());
         let err = error(&stateless_out);
+        assert_fault(err, FaultKind::UnknownSymbol, None);
+        assert_eq!(frames(err), [(op, op_index)]);
+
+        let (empty_out, _) = session_run(&mut empty_session, req.clone(), Limits::new());
+        let err = error(&empty_out);
         assert_fault(err, FaultKind::UnknownSymbol, None);
         assert_eq!(frames(err), [(op, op_index)]);
 
@@ -2103,4 +2175,315 @@ fn deep_nested_lists_stay_within_two_mib_stack_and_default_node_budget() {
         .expect("spawn 2 MiB stack thread");
 
     handle.join().expect("2 MiB stack thread panicked");
+}
+
+// ---------------------------------------------------------------------------
+// 11. Span stripping over bound names, stateless error wording, cross-op checks,
+//     expression parity, and pre-copy/key-length charge assertions
+
+#[test]
+fn an_error_of_a_part_with_a_bound_name_has_no_span() {
+    let mut session = Session::new();
+    define_in(&mut session, "n", Request::new("simplify", "", "2"));
+    define_in(&mut session, "r", Request::new("literal", "", "[1, 2, 3]"));
+
+    // The container opens before the building comes to the bound name.
+    for input in ["[n]", "(n,)", "{a: n}", "[n + 1]", "[[n], 1]"] {
+        let (out, _) = session_run(
+            &mut session,
+            Request::new("literal", "", input),
+            Limits::new().with_max_storage_bytes(8),
+        );
+        let err = error(&out);
+        assert_limit(err, LimitField::StorageBytes);
+        assert_eq!(err.span(), None, "{input}");
+        assert_eq!(frames(err), [("literal", 0)], "{input}");
+    }
+
+    // Tight storage limits on containers holding a bound collection (including
+    // inner container opening at 41 bytes and a role operand on `col-equal`).
+    let mut session_r = Session::new();
+    define_in(
+        &mut session_r,
+        "r",
+        Request::new("literal", "", "[1, 2, 3]"),
+    );
+    for (input, bytes) in [
+        ("[1, r, 2]", 33),
+        ("[r, 1]", 33),
+        ("[[r], 5]", 33),
+        ("[[r], 5]", 41),
+    ] {
+        let (out, _) = session_run(
+            &mut session_r,
+            Request::new("literal", "", input),
+            Limits::new().with_max_storage_bytes(bytes),
+        );
+        let err = error(&out);
+        assert_limit(err, LimitField::StorageBytes);
+        assert_eq!(err.span(), None, "{input} bytes={bytes}");
+        assert_eq!(frames(err), [("literal", 0)], "{input} bytes={bytes}");
+    }
+
+    let (out, _) = session_run(
+        &mut session_r,
+        Request::new("col-equal", "", "1").with_operand("right", "[1, r]"),
+        Limits::new().with_max_storage_bytes(33),
+    );
+    let err = error(&out);
+    assert_limit(err, LimitField::StorageBytes);
+    assert_eq!(err.span(), None);
+    assert_eq!(frames(err), [("col-equal", 1)]);
+
+    // A collection literal used as an operand of an expression.
+    for input in ["[n]+1", "[[n]+1]", "sin([n])", "(n,1)*2", "{a: n}+n"] {
+        let (out, _) = session_run(
+            &mut session,
+            Request::new("literal", "", input),
+            Limits::new(),
+        );
+        assert_fault(error(&out), FaultKind::Unsupported, None);
+    }
+
+    // Without a bound name in the failing part, the span stays.
+    let (out, _) = session_run(
+        &mut session,
+        Request::new("literal", "", "[[1]+1, n]"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::Unsupported, Span::new(1, 4));
+
+    // Inside `derivative`, building-the-text errors keep their span even at a
+    // bound term name, while a non-term binding is rejected without a span
+    // before building.
+    let (out, _) = session_run(
+        &mut session,
+        Request::new("literal", "", "[derivative(n*(1/0), y, 1)]"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::DivisionByZero, Span::new(15, 18));
+
+    let (out, _) = session_run(
+        &mut session,
+        Request::new("literal", "", "derivative([n], x, 1)"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::Unsupported, Span::new(11, 14));
+
+    let (out, _) = session_run(
+        &mut session,
+        Request::new("literal", "", "derivative([r], x, 1)"),
+        Limits::new(),
+    );
+    assert_fault(error(&out), FaultKind::Unsupported, None);
+}
+
+#[test]
+fn stateless_and_session_unbound_bare_names_agree_on_kind_span_and_frame() {
+    let req = Request::new("col-len", "", "missing");
+
+    let (stateless_out, _) = run(&req, Limits::new());
+    let stateless_err = error(&stateless_out);
+    assert_fault(stateless_err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(stateless_err), [("col-len", 0)]);
+
+    let mut empty_session = Session::new();
+    let (empty_out, _) = session_run(&mut empty_session, req.clone(), Limits::new());
+    let empty_err = error(&empty_out);
+    assert_fault(empty_err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(empty_err), [("col-len", 0)]);
+
+    let (get_out, _) = session_run(
+        &mut empty_session,
+        Request::new("session-get", "", "").with_operand("name", "missing"),
+        Limits::new(),
+    );
+    let get_err = error(&get_out);
+    assert_fault(get_err, FaultKind::UnknownSymbol, None);
+
+    let mut populated = Session::new();
+    define_in(&mut populated, "k", Request::new("eval", "", "1"));
+    let (populated_out, _) = session_run(&mut populated, req, Limits::new());
+    let populated_err = error(&populated_out);
+    assert_fault(populated_err, FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(populated_err), [("col-len", 0)]);
+
+    // Empty and non-empty sessions share `session-get`'s message, while the
+    // stateless entry uses its own no-session wording.
+    assert_eq!(empty_err.message(), get_err.message());
+    assert_eq!(populated_err.message(), get_err.message());
+    assert_ne!(stateless_err.message(), empty_err.message());
+    assert!(!stateless_err.message().is_empty());
+}
+
+#[test]
+fn other_operations_refuse_a_bound_collection_or_truth_value() {
+    let mut session = Session::new();
+    let bound = [
+        ("tv", "true"),
+        ("te", "\"a\""),
+        ("li", "[1]"),
+        ("tu", "(1,)"),
+        ("re", "{a: 1}"),
+        ("ma", "{1: 2}"),
+    ];
+    for (name, text) in bound {
+        define_in(&mut session, name, Request::new("literal", "", text));
+    }
+    for (name, _) in bound {
+        let requests = [
+            (Request::new("eval", "", name), 0),
+            (Request::new("diff", "x", name), 0),
+            (Request::new("set", "", name), 0),
+            (
+                Request::new("series-coeff", "", name).with_operand("power", "1"),
+                0,
+            ),
+            (
+                Request::new("contains", "", "Icc(0, 2)").with_operand("point", name),
+                1,
+            ),
+            (
+                Request::new("subs", "", "x + 1").with_operand("binding", &format!("x = {name}")),
+                1,
+            ),
+            (
+                Request::new("f-refine", "", "sqrt(x^2)").with_operand("scope", name),
+                1,
+            ),
+        ];
+        for (request, index) in requests {
+            let operation = request.operation.clone();
+            let (out, _) = session_run(&mut session, request, Limits::new());
+            assert_fault(error(&out), FaultKind::Unsupported, None);
+            assert_eq!(frames(error(&out)), [(operation.as_str(), index)], "{name}");
+        }
+    }
+}
+
+#[test]
+fn literal_matches_simplify_on_session_expressions_and_hiding_scopes() {
+    let mut session = Session::new();
+    define_in(&mut session, "r", Request::new("literal", "", "[1, 2]"));
+    define_in(&mut session, "n", Request::new("eval", "", "2"));
+    define_in(&mut session, "f", Request::new("fexpr", "x", "0*log(x)"));
+    define_in(&mut session, "x", Request::new("literal", "", "[7]"));
+    define_in(&mut session, "t", Request::new("simplify", "", "y + 1"));
+
+    let cases = [
+        (
+            "1/0 + r",
+            Some((FaultKind::DivisionByZero, Span::new(0, 3))),
+        ),
+        ("r + 1/0", Some((FaultKind::Unsupported, None))),
+        ("f + 1", Some((FaultKind::Unsupported, None))),
+        ("(f)", Some((FaultKind::Unsupported, None))),
+        ("substitute(x^2, x = 3)", None),
+        (
+            "derivative(x^2, x, 1)",
+            Some((FaultKind::Unsupported, None)),
+        ),
+        ("root(x^2 - 2, 1)", None),
+        ("croot(x^2 + 1, 1)", None),
+        ("substitute(y, y = n)", None),
+        ("derivative(t, y, 1)", None),
+    ];
+    for (expr, expected_fault) in cases {
+        let (lit_out, _) = session_run(
+            &mut session,
+            Request::new("literal", "", expr),
+            Limits::new(),
+        );
+        let (simp_out, _) = session_run(
+            &mut session,
+            Request::new("simplify", "", expr),
+            Limits::new(),
+        );
+        match expected_fault {
+            Some((kind, span)) => {
+                let lit_err = error(&lit_out);
+                let simp_err = error(&simp_out);
+                assert_fault(lit_err, kind, span);
+                assert_eq!(lit_err.kind(), simp_err.kind(), "{expr}");
+                assert_eq!(lit_err.span(), simp_err.span(), "{expr}");
+                assert_eq!(lit_err.message(), simp_err.message(), "{expr}");
+            }
+            None => {
+                assert_eq!(line(&lit_out), line(&simp_out), "{expr}");
+            }
+        }
+    }
+}
+
+#[test]
+fn embedded_bound_value_charges_before_copy_and_key_lengths_add_exact_work() {
+    // Embedded bound value pre-charge: a 3,000-byte string inside `[te]` hits
+    // `max_work = 1,000` before copying, leaving `work_used() < 100`, while
+    // default limits charge at least 3,000 units.
+    let mut session = Session::new();
+    let long_str = format!("\"{}\"", "a".repeat(3_000));
+    define_in(&mut session, "te", Request::new("literal", "", &long_str));
+
+    let (tight_out, tight_ctx) = session_run(
+        &mut session,
+        Request::new("literal", "", "[te]"),
+        Limits::new().with_max_work(1_000),
+    );
+    assert_limit(error(&tight_out), LimitField::Work);
+    assert!(
+        tight_ctx.work_used() < 100,
+        "expected pre-copy rejection with work < 100, got {}",
+        tight_ctx.work_used()
+    );
+
+    let (full_out, full_ctx) = session_run(
+        &mut session,
+        Request::new("literal", "", "[te]"),
+        Limits::new(),
+    );
+    assert!(matches!(answer(&full_out), Answer::List(_)));
+    assert!(
+        full_ctx.work_used() >= 3_000,
+        "expected work >= 3000, got {}",
+        full_ctx.work_used()
+    );
+
+    // Field-name length charge: `" a "` charges 2 units more than `"a"`.
+    let (short_field_out, short_field_ctx) = run(
+        &Request::new("col-field", "", "{a: 1}").with_operand("field", "a"),
+        Limits::new(),
+    );
+    assert_answer_term_text(&short_field_out, "1");
+    let (padded_field_out, padded_field_ctx) = run(
+        &Request::new("col-field", "", "{a: 1}").with_operand("field", " a "),
+        Limits::new(),
+    );
+    assert_answer_term_text(&padded_field_out, "1");
+    assert_eq!(
+        padded_field_ctx.work_used() - short_field_ctx.work_used(),
+        2
+    );
+
+    // Map-key length charge in `col-contains`: a 101-byte string key adds 100
+    // extra units beyond the literal-reading difference over a 1-byte key.
+    let key1 = "\"a\"";
+    let key101 = format!("\"{}\"", "a".repeat(101));
+    let (lit1, lit1_ctx) = run(&Request::new("literal", "", key1), Limits::new());
+    let (lit101, lit101_ctx) = run(&Request::new("literal", "", &key101), Limits::new());
+    assert!(matches!(answer(&lit1), Answer::Text(_)));
+    assert!(matches!(answer(&lit101), Answer::Text(_)));
+    let lit_diff = lit101_ctx.work_used() - lit1_ctx.work_used();
+
+    let (c1, c1_ctx) = run(
+        &Request::new("col-contains", "", "{}").with_operand("key", key1),
+        Limits::new(),
+    );
+    let (c101, c101_ctx) = run(
+        &Request::new("col-contains", "", "{}").with_operand("key", &key101),
+        Limits::new(),
+    );
+    assert_answer_truth(&c1, Truth::False);
+    assert_answer_truth(&c101, Truth::False);
+    let contains_diff = c101_ctx.work_used() - c1_ctx.work_used();
+    assert_eq!(contains_diff - lit_diff, 100);
 }

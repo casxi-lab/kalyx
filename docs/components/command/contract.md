@@ -362,9 +362,9 @@ and the table of value kinds are stated in
 **Status.** Implemented in `src/command.rs` and `src/command/`, with `Session`
 in `src/session.rs` and `src/session/`, at tier A1 (tested with a written
 contract). The command entry is written anew for kalyx after the design rules
-of the architecture: no code and no test is taken over from the earlier
-implementation, which served as a reference, so [PORTING](../../../PORTING.md)
-has no row for it. Its first callers are the command-line program,
+of the architecture: no code is taken over from the earlier implementation,
+which served as a reference; the cases of three of its tests are, as the row of
+`tests/collection_commands.rs` in [PORTING](../../../PORTING.md) says. Its first callers are the command-line program,
 `src/main.rs`, and the calculator job of krepi, built from a pinned commit of
 the library.
 
@@ -2643,9 +2643,9 @@ other operation that reads neither the variable nor `input` goes from step 2
 to step 8.
 
 - **Implemented here.** `result_of` in `src/command.rs`, `run` and the
-  operations in `src/command/dispatch.rs`, `src/command/multivariate.rs` and
-  `src/command/numerical.rs`, `check_set_table` in
-  `src/command/session.rs`, and `check_table`, `start` and `read` in
+  operations in `src/command/dispatch.rs`, `src/command/multivariate.rs`,
+  `src/command/numerical.rs` and `src/command/collection.rs`, `check_set_table`
+  in `src/command/session.rs`, and `check_table`, `start` and `read` in
   `src/command/operands.rs`; steps 2b and 9 in `src/session.rs`.
 - **Evidence.** `operands_are_read_in_the_order_of_the_signature` in
   `src/command/tests.rs`, which also checks the order of the entries, the
@@ -2697,8 +2697,8 @@ with `Unsupported` before any work.
 
 - **Implemented here.** The table in `src/command/dispatch.rs`, and the
   operations in that file, in `src/command/multivariate.rs`, in
-  `src/command/numerical.rs` and, with the conversions of
-  `src/command/values.rs`, in `src/command/session.rs`.
+  `src/command/numerical.rs`, in `src/command/collection.rs` and, with the
+  conversions of `src/command/values.rs`, in `src/command/session.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
   `expand_gives_the_polynomial_of_the_input_as_a_term`,
   `diff_gives_the_derivative_by_the_variable`, and

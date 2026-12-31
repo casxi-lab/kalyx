@@ -61,10 +61,12 @@ the [steps and the list of all elements](#steps-and-materialization). The iterat
 user functions remain planned for release 0.3.
 The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
 the earlier `Outcome` accessors in the
-[command entry](../command/contract.md) are unchanged; `Answer::List`, the
-answer of `session-vars`, holds a `Value` of the kind `list`, and
-`Answer::AssumptionScope`, the answer of `assume` and `assumptions`, an
-`Assumptions`. The requirement IDs `COL-R01` through `COL-R20` are carried from
+[command entry](../command/contract.md) are unchanged; `Answer::List`, an
+answer of `session-vars`, of the [collection commands](#collection-commands)
+and of `literal`, holds a `Value` of the kind `list`; `Answer::Text`,
+`Answer::Tuple`, `Answer::Record` and `Answer::Map` hold a `Value` of their
+kind, and `Answer::Truth` a `Truth`; `Answer::AssumptionScope`, the answer of
+`assume` and `assumptions`, holds an `Assumptions`. The requirement IDs `COL-R01` through `COL-R20` are carried from
 the reference collection contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
 and are never renumbered or reused.
@@ -746,7 +748,12 @@ is not registered in release 0.3 (requesting it fails at step 2 with
   of arbitrary precision (charged by integer storage bytes plus one) and strings
   (charged by UTF-8 bytes plus one); `Truth::Unknown` and any other value kind
   fail with `FaultKind::Unsupported` without a span at the `key` operand index
-  after the `map` kind check at operand 0.
+  after the `map` kind check at operand 0. Every other error of step 8 is at
+  the operand 0: a position at or beyond the length, an end beyond the length,
+  a start after the end, an input that is no record, an absent field or key,
+  and two values that cannot be joined. So `col-elem` of `[1]` with
+  `position = "5"` fails at the operand 0, and with `position = "2^64"` at the
+  operand 1.
 - **Field names in `col-field`.** The `field` operand is trimmed of ASCII
   whitespace, charged by its bytes plus one and checked as an identifier
   `[A-Za-z_][A-Za-z0-9_]*` (including reserved names and keywords such as
@@ -767,7 +774,7 @@ is not registered in release 0.3 (requesting it fails at step 2 with
 | --- | --- | --- | --- |
 | Start symbol | `literal_input` | `input` | `input` |
 | Free symbol (e.g., `x`) | `Answer::Term` (`value` line) | `Answer::Term` (`value` line) | `FaultKind::UnknownSymbol` |
-| `true` / `false` | `Answer::Truth` (`answer` line; never shadowed by session bindings) | `Answer::Term` (symbol `true` / `false`, or bound expression in a session) | `FaultKind::UnknownSymbol` (unless bound in a session) |
+| `true` / `false` | `Answer::Truth` (`answer` line; never shadowed by session bindings) | `Answer::Term` (symbol `true` / `false`); when a session binds the name, what `simplify` gives for any other bound name | `FaultKind::UnknownSymbol`; when a session binds the name, what `eval` gives for any other bound name |
 | Strings and collection literals | `Answer::Text`, `List`, `Tuple`, `Record`, `Map` (`answer` line) | `FaultKind::Syntax` | `FaultKind::Syntax` |
 | Bare bound name in a session | returns any stored value whole with its `Answer` variant | returns non-`term` / non-rational-function / non-factorization / non-squarefree stored values whole; canonicalizes terms | evaluates bound expression to a closed `Answer::Term` |
 | `session-set` support | yes | yes | yes |
