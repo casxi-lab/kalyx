@@ -742,33 +742,34 @@ differentiates `self` with respect to `variable` `order` times under
   the condition of another one:
   [changed results of released operations](../command/contract.md#changed-results-of-released-operations)
   gives examples of requests that reach a default limit for this reason.
-- **A step does not repeat what holds around a guard.** A guard is only asked for
-  where the condition of the answer so far is true, those of the branches and
-  `stability(g)` also where `interior_guard` is true, and those in a branch where
-  `stability(g)` is true and `g` selects that branch. In the domain interior, a
-  part of an `and` is only asked for where the whole `and` is true. The step
-  takes a condition as known to be true, or false, where that follows through
-  `and`, `or` and `not` from the conditions that have to be true around the
-  guard. It compares terms and does no algebra: `x > 1` does not make `x > 0`
-  known. An operand has a known value where a comparison or a predicate that
-  holds it is known, and a real one where that is an order. Then:
+- **A step does not repeat what holds around a guard.** A guard is only asked
+  for where the condition of the answer so far is true, those of the branches
+  and `stability(g)` also where `interior_guard` is true, and those in a branch
+  where `stability(g)` is true and `g` selects that branch. In the domain
+  interior, a part of an `and` is only asked for where the whole `and` is true.
+  The step takes a condition as known to be true, or false, where that follows
+  through `and`, `or` and `not` from the conditions that have to be true around
+  the guard. It compares terms and does no algebra: `x > 1` does not make
+  `x > 0` known. An operand has a known value where a comparison or a predicate
+  that holds it is known, and a real one where that is an order. Then:
   - an operand with a known value is not joined with the condition that it has
     one: in `and(1/x < 3, or(y <= 1, 1/x < 2))`, the first comparison says that
     `1/x` is real;
   - `interior_guard` is written without the operands of its `and` that are known
     to be true, and without each `or` that the other ones make true;
   - of a `piecewise` whose guard is known, only the branch that it selects is
-    differentiated. The condition of a branch can ask for more than the derivative
-    of the `piecewise` needs, since a part of the branch can have no derivative.
-    Unless that condition is known to be true, the formal `derivative` of the
-    `piecewise` stays where a guard with the variable may switch: `f-diff` in `y`
-    of `piecewise(or(-x < 2, 1/(y^2) != 0), y^2*abs(y), -1)` with
-    `scope=x: real` is 0 at $x = 0$, $y = 0$;
+    differentiated. The condition of a branch can ask for more than the
+    derivative of the `piecewise` needs, since a part of the branch can have no
+    derivative. Unless that condition is known to be true, the formal
+    `derivative` of the `piecewise` stays where a guard with the variable may
+    switch: `f-diff` in `y` of
+    `piecewise(or(-x < 2, 1/(y^2) != 0), y^2*abs(y), -1)` with `scope=x: real`
+    is 0 at $x = 0$, $y = 0$;
   - the condition of a `piecewise` is left out where it is known to be true.
 
-  Therefore the answer can have the value of a branch where the text without this
-  would be the formal `derivative` of the whole. With a higher `order` such an
-  answer can be the longer one: each step holds the guards and the formal
+  Therefore the answer can have the value of a branch where the text without
+  this would be the formal `derivative` of the whole. With a higher `order` such
+  an answer can be the longer one: each step holds the guards and the formal
   derivative of the step before.
 - **Formal order accumulation and post-step witness removal.** Any formal
   fallback increments the order $k \to k + 1$ (checked against
