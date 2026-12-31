@@ -1890,6 +1890,14 @@ enum DiffStep {
     FinishSelectedBranch {
         orig_branch: Term,
     },
+    /// The conditions around the `piecewise` give its `guard` the truth value that
+    /// selects `orig_branch`.
+    FinishKnownBranch {
+        known: Rc<Known>,
+        orig_node: Term,
+        guard: Term,
+        orig_branch: Term,
+    },
     FinishPiecewiseIndependent {
         guard: Term,
         orig_then: Term,
@@ -1978,6 +1986,28 @@ fn diff_term(
                 preserve_dropped_bases(&orig_branch, &mut res, context)?;
                 results.push(res);
             }
+            DiffStep::FinishKnownBranch {
+                known,
+                orig_node,
+                guard,
+                orig_branch,
+            } => {
+                let mut res = pop_diff_one(&mut results)?;
+                preserve_dropped_bases(&orig_branch, &mut res, context)?;
+                if Known::truth(Some(&known), &res.cond, true, context)? == Some(true) {
+                    res.cond = Term::truth(true, context)?;
+                    results.push(res);
+                    continue;
+                }
+                // The condition of the branch can be too strong where a factor has no
+                // derivative: the formal derivative stays where the guard can switch.
+                let stab = stability(&guard, Some(&known), variable, var_term, scope, context)?;
+                let stab = refine::simplify_condition_only(&stab, scope, context)?;
+                results.push(match domain::is_truth(&stab) {
+                    Some(true) => res,
+                    _ => with_formal_fallback(&stab, res, &orig_node, variable, context)?,
+                });
+            }
             DiffStep::FinishPiecewiseIndependent {
                 guard,
                 orig_then,
@@ -2024,17 +2054,13 @@ fn diff_term(
                         cond: inner_cond,
                     });
                 } else {
-                    let formal = formal_derivative(&orig_node, variable, context)?;
-                    let formal_cond = Term::defined(&formal, context)?;
-                    let term = Term::piecewise(&stab, &inner_term, &formal, context)?;
-                    let cond = domain::combine_piecewise_condition(
-                        &true_c,
-                        &stab,
-                        &inner_cond,
-                        &formal_cond,
-                        context,
-                    )?;
-                    results.push(DiffResult { term, cond });
+                    let inner = DiffResult {
+                        term: inner_term,
+                        cond: inner_cond,
+                    };
+                    results.push(with_formal_fallback(
+                        &stab, inner, &orig_node, variable, context,
+                    )?);
                 }
             }
         }
@@ -2325,7 +2351,24 @@ fn visit_diff_call(
                 let a = &node.children()[1];
                 let b = &node.children()[2];
                 let g_simp = refine::simplify_condition_only(g, scope, context)?;
-                match Known::truth(Some(&known), &g_simp, true, context)? {
+                let truth = match domain::is_truth(&g_simp) {
+                    None => Known::truth(Some(&known), &g_simp, true, context)?,
+                    _ => None,
+                };
+                if let Some(truth) = truth
+                    && cond_depends(&g_simp, variable, context)?
+                {
+                    let branch = if truth { a } else { b }.clone();
+                    steps.push(DiffStep::FinishKnownBranch {
+                        known: known.clone(),
+                        orig_node: node.clone(),
+                        guard: g_simp,
+                        orig_branch: branch.clone(),
+                    });
+                    steps.push(DiffStep::Visit(branch, known));
+                    return Ok(());
+                }
+                match domain::is_truth(&g_simp).or(truth) {
                     Some(true) => {
                         steps.push(DiffStep::FinishSelectedBranch {
                             orig_branch: a.clone(),
@@ -2395,6 +2438,34 @@ fn visit_diff_call(
         }
         None => Err(domain::internal("call term without call class")),
     }
+}
+
+/// `inner` where `stab` is true, and the formal derivative of `node` where it is false.
+fn with_formal_fallback(
+    stab: &Term,
+    inner: DiffResult,
+    node: &Term,
+    variable: &str,
+    context: &mut Context,
+) -> Result<DiffResult> {
+    let formal = formal_derivative(node, variable, context)?;
+    let formal_cond = Term::defined(&formal, context)?;
+    if domain::is_truth(stab) == Some(false) {
+        return Ok(DiffResult {
+            term: formal,
+            cond: formal_cond,
+        });
+    }
+    Ok(DiffResult {
+        term: Term::piecewise(stab, &inner.term, &formal, context)?,
+        cond: domain::combine_piecewise_condition(
+            &Term::truth(true, context)?,
+            stab,
+            &inner.cond,
+            &formal_cond,
+            context,
+        )?,
+    })
 }
 
 /// Finishes differentiating a `Sum`, conjoining every child derivative
