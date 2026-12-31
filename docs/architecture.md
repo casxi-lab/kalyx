@@ -1742,8 +1742,8 @@ failure:
    accumulated with checked addition, and on an overflow the amount is
    `Bound(u64::MAX)`, which fails under every `max_input_bytes`,
    `u64::MAX` included. With an empty table the command entry skips this
-   step, and the parser checks `input` before it reads it, as in 0.1, with
-   the same fields and at the same point.
+   step, and what reads `input`, the parser or the operation, checks it before
+   it reads it, as in 0.1, with the same fields and at the same point.
 7. The operands, `input` first and then the roles in the order of the
    signature, unless the operation takes another order, as
    [the order of reading](components/command/contract.md#the-order-of-reading)
@@ -1763,9 +1763,10 @@ commits the change of a mutating operation that gives a value. The stateless
 - **Requests of the form of 0.1.** A request that the stateless `execute` runs,
   with an empty table and a signature that has no required table role, takes
   the steps of the command entry in the order and with the charges of 0.1,
-  except that an operation that needs a session fails at step 2, and that any
-  other operation that reads neither the variable nor `input` goes from step 2
-  to step 8. Of this form are the
+  except that since release 0.2 the parser also charges a token that release
+  0.1 does not have, such as `=`, that an operation that needs a session fails
+  at step 2, and that any other operation that reads neither the variable nor
+  `input` goes from step 2 to step 8. Of this form are the
   requests of the three operations of 0.1 with an empty table, and so every
   request of `vectors/r02.tsv`. Whether all the work of such a request stays
   that of 0.1 once the parser reads the call table is not part of this: work
@@ -1854,7 +1855,9 @@ fields is fixed jointly by the line kind and field 5 (the value kind), and a
   `condition_input` and `scope_input`. The condition and the scope of a
   value are fields of their own, so its display text never holds them; a
   value of the kind `assumption-scope` is itself a scope, which is its TEXT,
-  with `-` for one without facts.
+  with `-` for one without facts. For a `list`, a `tuple`, a `record`, a `map`
+  and an `iterator`, CONDITION and ASSUMPTIONS are `-`, whatever values they
+  hold.
 - **The `error-at` line.** Fields 2 to 11 have the meaning and the form of
   fields 2 to 11 of an `error` line: the three versions, the kind, the
   span, the limit, the scope, the allowed value, the amount and the
@@ -2013,8 +2016,11 @@ semantics, and a test checks the table against the code:
   round-trip test, or "display grammar", with the place of that grammar in
   [the input syntax](semantics.md) or in the component contract and the
   name of its parse test. So the display text of every value kind can be
-  parsed. A composite result without an input spelling, such as `divrem`,
-  `gcdex` or `root-list`, takes the second form.
+  parsed; the text of a `list`, a `tuple`, a `record` or a `map` reads back as
+  the same value only when a literal can have every value in it, and the text
+  of an `iterator` can leave out the values that it holds. A composite result
+  without an input spelling, such as `divrem`, `gcdex` or `root-list`, takes
+  the second form.
 - **Granularity.** Each kind with a display rule has one row, marked as an
   answer or as a shape in a term, and each composite result is a kind of
   its own, not an instance of a generic tuple.
@@ -2053,7 +2059,7 @@ quantity.
 | `max_work` | work units charged by the request | 100000 |
 | `max_input_bytes` | bytes of the request's input; with a nonempty operand table, of all its text operands together | 65536 |
 | `max_output_bytes` | bytes of all display and serialization of the request, cumulative | 65536 |
-| `max_depth` | nesting depth of syntax, terms and values | 128 |
+| `max_depth` | nesting depth of a text that the parser reads and of a term when it is built, in a literal together with the collections written around it, or when an operation checks it; a collection or an iterator that an operation builds can otherwise be nested deeper, within `max_nodes`, `max_storage_bytes` and `max_work` | 128 |
 | `max_nodes` | nodes retained at one time: the costs of the open frames, the reserved temporaries and the value being admitted | 8192 |
 | `max_storage_bytes` | logical storage bytes retained at one time, over the same parts as `max_nodes` | 262144 |
 | `max_integer_bits` | bits of one integer | 4096 |
@@ -2373,10 +2379,11 @@ entry adds.
   message text, whose wording is not part of the interface. Most tests
   compare `kind()`, `span()`, `frames()` and `exceeded()` and not the
   message. The tests of the command entry and of the session check a part of
-  some messages; three tests, two of the multivariate algebra and one of the
-  collection values, compare a message with a fixed text of the library; and
-  tests of the command-line program compare whole result lines and diagnostics,
-  messages included, with fixed texts.
+  some messages or compare the messages of two errors with each other; three
+  tests, two of the multivariate algebra and one of the collection values,
+  compare a message with a fixed text of the library; and tests of the
+  command-line program compare whole result lines and diagnostics, messages
+  included, with fixed texts.
 
 ### Limit identifiers
 

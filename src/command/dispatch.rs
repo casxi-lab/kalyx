@@ -189,10 +189,28 @@ pub(super) enum CommandOperation {
     Assumptions,
     /// `series-coeff`: one coefficient of a series that the session binds.
     SeriesCoeff,
+    /// `col-len`: number of characters, elements or entries of a collection.
+    ColLen,
+    /// `col-elem`: element of a string, list or tuple at a zero-based position.
+    ColElem,
+    /// `col-slice`: half-open slice `[start, end)` of a string, list or tuple.
+    ColSlice,
+    /// `col-concat`: concatenation of two strings, two lists or two tuples.
+    ColConcat,
+    /// `col-equal`: three-valued structural equality of two values.
+    ColEqual,
+    /// `col-field`: value of a named field of a record.
+    ColField,
+    /// `col-lookup`: value of a key in a map.
+    ColLookup,
+    /// `col-contains`: whether a map has an entry for a key.
+    ColContains,
+    /// `literal`: value of a literal, collection, string, truth or expression.
+    Literal,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 76] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 85] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -269,6 +287,15 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 76] = [
     ("assume", CommandOperation::Assume),
     ("assumptions", CommandOperation::Assumptions),
     ("series-coeff", CommandOperation::SeriesCoeff),
+    ("col-len", CommandOperation::ColLen),
+    ("col-elem", CommandOperation::ColElem),
+    ("col-slice", CommandOperation::ColSlice),
+    ("col-concat", CommandOperation::ColConcat),
+    ("col-equal", CommandOperation::ColEqual),
+    ("col-field", CommandOperation::ColField),
+    ("col-lookup", CommandOperation::ColLookup),
+    ("col-contains", CommandOperation::ColContains),
+    ("literal", CommandOperation::Literal),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -490,6 +517,48 @@ const APPROX_SIGNATURE: Signature = Signature {
     ],
 };
 
+/// The signature of `col-elem`: required `"position"`, a literal input.
+const COL_POSITION_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "position",
+        RolePresence::Required,
+        "literal_input",
+    )],
+};
+
+/// The signature of `col-slice`: required `"start"` and `"end"`, literal inputs.
+const COL_SLICE_SIGNATURE: Signature = Signature {
+    roles: &[
+        RoleMeta::new("start", RolePresence::Required, "literal_input"),
+        RoleMeta::new("end", RolePresence::Required, "literal_input"),
+    ],
+};
+
+/// The signature of `col-concat` and `col-equal`: required `"right"`, a literal
+/// input.
+const COL_RIGHT_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "right",
+        RolePresence::Required,
+        "literal_input",
+    )],
+};
+
+/// The signature of `col-field`: required `"field"`, an identifier.
+const COL_FIELD_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new("field", RolePresence::Required, "identifier")],
+};
+
+/// The signature of `col-lookup` and `col-contains`: required `"key"`, a literal
+/// input.
+const COL_KEY_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "key",
+        RolePresence::Required,
+        "literal_input",
+    )],
+};
+
 /// The names of the nested categories: the fixed steps of the library that
 /// an operation enters and that are not operations of the dispatch table. A
 /// nested frame of an error takes the name of the operation that its step
@@ -527,7 +596,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions and series-coeff",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains and literal",
     ))
 }
 
@@ -557,7 +626,9 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::Interval
         | CommandOperation::Set
         | CommandOperation::SetComplement
-        | CommandOperation::RelNot => Signature::INPUT_ONLY,
+        | CommandOperation::RelNot
+        | CommandOperation::ColLen
+        | CommandOperation::Literal => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd
         | CommandOperation::Gcdex
@@ -602,6 +673,11 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::Assume => super::session::ASSUME_SIGNATURE,
         CommandOperation::Assumptions => super::session::ASSUMPTIONS_SIGNATURE,
         CommandOperation::SeriesCoeff => super::session::SERIES_COEFF_SIGNATURE,
+        CommandOperation::ColElem => COL_POSITION_SIGNATURE,
+        CommandOperation::ColSlice => COL_SLICE_SIGNATURE,
+        CommandOperation::ColConcat | CommandOperation::ColEqual => COL_RIGHT_SIGNATURE,
+        CommandOperation::ColField => COL_FIELD_SIGNATURE,
+        CommandOperation::ColLookup | CommandOperation::ColContains => COL_KEY_SIGNATURE,
     }
 }
 
@@ -733,6 +809,21 @@ pub(super) fn run_checked(
         CommandOperation::Ball => super::numerical::ball(name, &table, request, context),
         CommandOperation::Round => super::numerical::round(name, &table, request, context),
         CommandOperation::Approx => super::numerical::approx(name, &table, request, context),
+        CommandOperation::ColLen => super::collection::col_len(name, &table, request, context),
+        CommandOperation::ColElem => super::collection::col_elem(name, &table, request, context),
+        CommandOperation::ColSlice => super::collection::col_slice(name, &table, request, context),
+        CommandOperation::ColConcat => {
+            super::collection::col_concat(name, &table, request, context)
+        }
+        CommandOperation::ColEqual => super::collection::col_equal(name, &table, request, context),
+        CommandOperation::ColField => super::collection::col_field(name, &table, request, context),
+        CommandOperation::ColLookup => {
+            super::collection::col_lookup(name, &table, request, context)
+        }
+        CommandOperation::ColContains => {
+            super::collection::col_contains(name, &table, request, context)
+        }
+        CommandOperation::Literal => super::collection::literal(name, &table, request, context),
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars

@@ -96,7 +96,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_seventy_six_operations() {
+fn the_dispatch_table_holds_all_eighty_five_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -176,6 +176,15 @@ fn the_dispatch_table_holds_all_seventy_six_operations() {
             ("assume", CommandOperation::Assume),
             ("assumptions", CommandOperation::Assumptions),
             ("series-coeff", CommandOperation::SeriesCoeff),
+            ("col-len", CommandOperation::ColLen),
+            ("col-elem", CommandOperation::ColElem),
+            ("col-slice", CommandOperation::ColSlice),
+            ("col-concat", CommandOperation::ColConcat),
+            ("col-equal", CommandOperation::ColEqual),
+            ("col-field", CommandOperation::ColField),
+            ("col-lookup", CommandOperation::ColLookup),
+            ("col-contains", CommandOperation::ColContains),
+            ("literal", CommandOperation::Literal),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -241,6 +250,12 @@ fn the_dispatch_table_holds_all_seventy_six_operations() {
             "simplify" => {
                 "`Answer::Term`; in a session, for an input that is the name of a stored value, also the `Answer` of that value"
             }
+            "col-elem" => "the `Answer` of the element",
+            "col-slice" | "col-concat" => "`Answer::Text`, `Answer::List`, or `Answer::Tuple`",
+            "col-equal" | "col-contains" => "`Answer::Truth`",
+            "col-field" => "the `Answer` of the field value",
+            "col-lookup" => "the `Answer` of the entry value",
+            "literal" => "the `Answer` of the value",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 {
@@ -362,6 +377,15 @@ session-clear | v0.3.0 | - | name optional symbol
 assume | v0.3.0 | input | mode optional assume_mode
 assumptions | v0.3.0 | - | scope repeatable scope_input
 series-coeff | v0.3.0 | input | power required input
+col-len | v0.3.0 | input | -
+col-elem | v0.3.0 | input | position required literal_input
+col-slice | v0.3.0 | input | start required literal_input, end required literal_input
+col-concat | v0.3.0 | input | right required literal_input
+col-equal | v0.3.0 | input | right required literal_input
+col-field | v0.3.0 | input | field required identifier
+col-lookup | v0.3.0 | input | key required literal_input
+col-contains | v0.3.0 | input | key required literal_input
+literal | v0.3.0 | input | -
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
@@ -1567,7 +1591,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 806;
+const M: u64 = 905;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -2025,7 +2049,6 @@ fn operands_are_read_in_one_place() {
                 | "parse_user_function"
                 | "parse_with_calls"
                 | "read_call_tree"
-                | "read_literal_tree"
                 | "read_program_tree"
                 | "read_tree_with_calls"
                 | "read_user_function_tree"
@@ -2109,10 +2132,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_097);
+    assert_eq!(B, 1_196);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1097$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1196$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2254,6 +2277,11 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::RoundedReal(_) => "RoundedReal",
         Answer::List(_) => "List",
         Answer::AssumptionScope(_) => "AssumptionScope",
+        Answer::Truth(_) => "Truth",
+        Answer::Text(_) => "Text",
+        Answer::Tuple(_) => "Tuple",
+        Answer::Record(_) => "Record",
+        Answer::Map(_) => "Map",
     }
 }
 
@@ -2290,6 +2318,11 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::RoundedReal(_) => "rounded-real",
         Answer::List(_) => "list",
         Answer::AssumptionScope(_) => "assumption-scope",
+        Answer::Truth(_) => "truth",
+        Answer::Text(_) => "text",
+        Answer::Tuple(_) => "tuple",
+        Answer::Record(_) => "record",
+        Answer::Map(_) => "map",
     }
 }
 
@@ -2355,14 +2388,6 @@ const TEST_FILES: [(&str, &str); 5] = [
     ("tests/value.rs", include_str!("../../tests/value.rs")),
 ];
 
-/// The cell of a part that a later change of release 0.3 implements.
-const PLANNED: &str = "release 0.3, planned";
-
-/// The kinds, as the table writes them, that the input grammar reads before
-/// tests take their display back to the value: only these rows may leave their
-/// round-trip cell planned.
-const PLANNED_ROUND_TRIP_KINDS: [&str; 5] = ["`text`", "`list`", "`tuple`", "`record`", "`map`"];
-
 /// Asserts that the cell `cell` names at least one test, as
 /// `` `file::name` ``, and that each is a function of its file.
 fn assert_tests_exist(cell: &str) {
@@ -2382,8 +2407,7 @@ fn assert_tests_exist(cell: &str) {
 // variant of `Answer` and one for each shape of a term with a display rule,
 // and every row names its display tests and its round-trip tests, each a
 // function of the test file that the row names, and links to the contract of
-// the encoding. Only the rows of the five collection kinds may
-// leave their round-trip cell planned. The variants are read from the source of the
+// the encoding. The variants are read from the source of the
 // two enums: a value of each variant is listed below, so a new variant
 // fails until it is listed, and the matches above, which have no wildcard,
 // give every variant its row(s).
@@ -2638,6 +2662,51 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     let Settled::Value(list_answer @ Answer::List(_)) = list_settled else {
         panic!("expected Answer::List");
     };
+    let truth_settled = execute(
+        &Request::new("col-equal", "", "1").with_operand("right", "1"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(truth_answer @ Answer::Truth(_)) = truth_settled else {
+        panic!("expected Answer::Truth");
+    };
+    let text_settled = execute(
+        &Request::new("literal", "", "\"a\""),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(text_answer @ Answer::Text(_)) = text_settled else {
+        panic!("expected Answer::Text");
+    };
+    let tuple_settled = execute(
+        &Request::new("literal", "", "tuple(1)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(tuple_answer @ Answer::Tuple(_)) = tuple_settled else {
+        panic!("expected Answer::Tuple");
+    };
+    let record_settled = execute(
+        &Request::new("literal", "", "record(a: 1)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(record_answer @ Answer::Record(_)) = record_settled else {
+        panic!("expected Answer::Record");
+    };
+    let map_settled = execute(
+        &Request::new("literal", "", "map(1: 2)"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(map_answer @ Answer::Map(_)) = map_settled else {
+        panic!("expected Answer::Map");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -2675,6 +2744,11 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         rounded_real_answer,
         list_answer,
         Answer::AssumptionScope(Assumptions::new()),
+        truth_answer,
+        text_answer,
+        tuple_answer,
+        record_answer,
+        map_answer,
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2718,12 +2792,12 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "polynomial",
         "assumption-scope",
     ];
-    // A list and a scope are answers too, and their rows stand with the kinds
-    // of release 0.3.
+    // Truth, collection values, and assumption scopes are answers too, and
+    // their rows stand in their groups at the end of the table.
     let mut expected: Vec<&str> = answers
         .iter()
         .map(answer_kind)
-        .filter(|kind| !VALUE_MODEL_KINDS.contains(kind))
+        .filter(|kind| !VALUE_MODEL_KINDS.contains(kind) && !SUB_VALUE_KINDS.contains(kind))
         .collect();
     expected.extend(
         shapes
@@ -2853,7 +2927,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the input grammar reads it back",
             ),
             "`truth`" => (
-                "a sub-value of `Answer::Query`, `Truth`".to_owned(),
+                "the answer `Answer::Truth`".to_owned(),
                 "a display grammar reads it back",
             ),
             "`evidence`" => (
@@ -2861,7 +2935,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a display grammar reads it back",
             ),
             "`text`" => (
-                "a value-model collection value, `Text`".to_owned(),
+                "the answer `Answer::Text`".to_owned(),
                 "the input grammar reads it back",
             ),
             "`list`" => (
@@ -2869,15 +2943,15 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the input grammar reads it back",
             ),
             "`tuple`" => (
-                "a value-model collection value, `Tuple`".to_owned(),
+                "the answer `Answer::Tuple`".to_owned(),
                 "the input grammar reads it back",
             ),
             "`record`" => (
-                "a value-model collection value, `Record`".to_owned(),
+                "the answer `Answer::Record`".to_owned(),
                 "the input grammar reads it back",
             ),
             "`map`" => (
-                "a value-model collection value, `Map`".to_owned(),
+                "the answer `Answer::Map`".to_owned(),
                 "the input grammar reads it back",
             ),
             "`iterator`" => (
@@ -2924,11 +2998,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
             "{row:?}"
         );
         assert_tests_exist(row[7]);
-        if PLANNED_ROUND_TRIP_KINDS.contains(&row[0]) {
-            assert_eq!(row[9], PLANNED, "{row:?}");
-        } else {
-            assert_tests_exist(row[9]);
-        }
+        assert_tests_exist(row[9]);
     }
 }
 
@@ -2936,7 +3006,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_seventy_six_operations();
+    the_dispatch_table_holds_all_eighty_five_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -2989,8 +3059,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 50 value kinds, all 76 registered operations, updated
-// fallback-line bounds (M = 806, B = 1,097 <= 65,536), and public API lists.
+// Checks the 50 value kinds, all 85 registered operations, updated
+// fallback-line bounds (M = 905, B = 1,196 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -2999,12 +3069,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     assert_eq!(rows.len(), 50);
-    assert_eq!(OPERATIONS.len(), 76);
-    assert_eq!((M, B), (806, 1_097));
+    assert_eq!(OPERATIONS.len(), 85);
+    assert_eq!((M, B), (905, 1_196));
 }
 
-// Verifies the 76-operation dispatch table, 50 value kinds, fallback-line
-// bounds (M = 806, B = 1,097 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 85-operation dispatch table, 50 value kinds, fallback-line
+// bounds (M = 905, B = 1,196 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]
@@ -5041,4 +5111,137 @@ fn stateless_and_cosigned_line_kinds_remain_invariant() {
     let err_fields = fields_of(&err_line);
     assert_eq!(err_fields[0], "error-at");
     assert_eq!(err_fields.len(), 12);
+}
+
+#[test]
+fn collection_and_truth_answers_serialize_at_exact_output_bounds_and_commit() {
+    use crate::context::Storage;
+
+    let cases: [(&str, Request, &str); 5] = [
+        (
+            "truth",
+            Request::new("col-equal", "", "1").with_operand("right", "1"),
+            "true",
+        ),
+        ("text", Request::new("literal", "", "\"hi\""), "\"hi\""),
+        (
+            "tuple",
+            Request::new("literal", "", "(1, 2)"),
+            "tuple(1, 2)",
+        ),
+        (
+            "record",
+            Request::new("literal", "", "{b: 2, a: 1}"),
+            "record(a: 1, b: 2)",
+        ),
+        (
+            "map",
+            Request::new("literal", "", "{true: 1, \"k\": 2}"),
+            "map(true: 1, \"k\": 2)",
+        ),
+    ];
+
+    for (kind, request, expected_display) in cases {
+        let outcome = execute(&request, &mut context(Limits::new()));
+        let expected_answer = format!("answer\t0\t0\t0\t{kind}\t{expected_display}\t-\t-\n");
+        let exact = expected_answer.len() as u64;
+
+        let mut c_exact = context(Limits::new().with_max_output_bytes(exact));
+        let bytes = serialize(&outcome, &mut c_exact).unwrap();
+        assert_eq!(bytes, expected_answer.as_bytes(), "{kind}");
+        assert_eq!(c_exact.output_used(), exact, "{kind}");
+        assert_eq!(c_exact.retained(), Storage::ZERO, "{kind}");
+
+        let mut c_short = context(Limits::new().with_max_output_bytes(exact - 1));
+        let before = c_short.retained();
+        let err = serialize(&outcome, &mut c_short).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{kind}");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes),
+            "{kind}"
+        );
+        assert!(c_short.output_used() < exact, "{kind}");
+        assert_eq!(c_short.retained(), before, "{kind}");
+
+        let mut session = Session::new();
+        let committed = session.define("v", &request, &mut context(Limits::new()));
+        assert_eq!(committed.committed_context_version(), Some(1), "{kind}");
+        let expected_committed =
+            format!("committed\t0\t0\t0\t1\t{kind}\t{expected_display}\t-\t-\n");
+        let committed_exact = expected_committed.len() as u64;
+
+        let mut c_exact = context(Limits::new().with_max_output_bytes(committed_exact));
+        let bytes = serialize(&committed, &mut c_exact).unwrap();
+        assert_eq!(bytes, expected_committed.as_bytes(), "{kind} committed");
+        assert_eq!(c_exact.output_used(), committed_exact, "{kind} committed");
+        assert_eq!(c_exact.retained(), Storage::ZERO, "{kind} committed");
+
+        let mut c_short = context(Limits::new().with_max_output_bytes(committed_exact - 1));
+        let before = c_short.retained();
+        let err = serialize(&committed, &mut c_short).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceLimit, "{kind} committed");
+        assert_eq!(
+            err.exceeded().unwrap().id(),
+            &LimitId::Field(LimitField::OutputBytes),
+            "{kind} committed"
+        );
+        assert!(c_short.output_used() < committed_exact, "{kind} committed");
+        assert_eq!(c_short.retained(), before, "{kind} committed");
+    }
+}
+
+#[test]
+fn unicode_format_and_control_characters_serialize_and_round_trip_in_lines() {
+    use crate::syntax::parse_literal;
+    use crate::value::{Text, Value};
+
+    let raw = "a\u{202e}b\u{2028}c\u{200b}d\u{85}e";
+    let input = "\"a\u{202e}b\u{2028}c\u{200b}d\\u{85}e\"";
+    let expected_display = "\"a\u{202e}b\u{2028}c\u{200b}d\\u{85}e\"";
+
+    let c = &mut context(Limits::new());
+    let expected_value = Value::from_text(Text::new(raw, c).unwrap(), c).unwrap();
+
+    let request = Request::new("literal", "", input);
+    let answer_outcome = execute(&request, c);
+    let answer_text = String::from_utf8(serialize(&answer_outcome, c).unwrap()).unwrap();
+    let answer_fields = fields_of(&answer_text);
+    assert_eq!(answer_fields[0], "answer");
+    assert_eq!(answer_fields[4], "text");
+    assert_eq!(answer_fields[5], expected_display);
+    assert!(answer_fields[5].contains('\u{202e}'));
+    assert!(answer_fields[5].contains('\u{2028}'));
+    assert!(answer_fields[5].contains('\u{200b}'));
+    assert!(answer_fields[5].contains("\\u{85}"));
+    assert!(!answer_fields[5].contains('\u{85}'));
+    for field in &answer_fields {
+        assert!(
+            field.chars().all(|ch| !ch.is_control()),
+            "raw control character in answer field: {field:?}"
+        );
+    }
+    let parsed_answer = parse_literal(answer_fields[5], c).unwrap();
+    assert!(parsed_answer.stored_eq(&expected_value, c).unwrap());
+
+    let mut session = Session::new();
+    let committed_outcome = session.define("s", &request, c);
+    let committed_text = String::from_utf8(serialize(&committed_outcome, c).unwrap()).unwrap();
+    let committed_fields = fields_of(&committed_text);
+    assert_eq!(committed_fields[0], "committed");
+    assert_eq!(committed_fields[5], "text");
+    assert_eq!(committed_fields[6], expected_display);
+    assert!(committed_fields[6].contains('\u{202e}'));
+    assert!(committed_fields[6].contains('\u{2028}'));
+    assert!(committed_fields[6].contains('\u{200b}'));
+    assert!(committed_fields[6].contains("\\u{85}"));
+    assert!(!committed_fields[6].contains('\u{85}'));
+    for field in &committed_fields {
+        assert!(
+            field.chars().all(|ch| !ch.is_control()),
+            "raw control character in committed field: {field:?}"
+        );
+    }
+    let parsed_committed = parse_literal(committed_fields[6], c).unwrap();
+    assert!(parsed_committed.stored_eq(&expected_value, c).unwrap());
 }

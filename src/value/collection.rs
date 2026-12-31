@@ -48,8 +48,8 @@ use tree::{Atom, CostSum};
 pub(crate) use iteration::{
     EnumerationKind, Node, Stage, check_depth, own_cost, range_count, zip_forecast,
 };
-pub(crate) use key::Key;
-pub(crate) use literal::finished;
+pub(crate) use key::{Key, is_identifier};
+pub(crate) use literal::{LiteralItem, LiteralSource, finished};
 pub(crate) use tree::{Tree, compare_keys, container};
 
 pub use iteration::{IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue};
@@ -479,7 +479,7 @@ fn keyed_total<K: Key>(entries: &[(K, Value)], context: &mut Context) -> Result<
 /// The stored form of a copy of `value`: a collection value becomes the
 /// container or string of the tree, and any other value becomes an atom that
 /// shares its payload. Every step is charged; the caller charges the cost.
-fn to_tree(value: &Value, context: &mut Context) -> Result<Tree<Value>> {
+pub(super) fn to_tree(value: &Value, context: &mut Context) -> Result<Tree<Value>> {
     if let Some(text) = value.as_text() {
         return Ok(Tree::Text(text.0.clone()));
     }

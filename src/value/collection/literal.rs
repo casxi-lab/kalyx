@@ -21,12 +21,13 @@
 use crate::context::{Storage, StorageCost};
 use crate::syntax::tree::{SyntaxEntry, SyntaxLiteral, SyntaxRange};
 use crate::syntax::{SyntaxElement, SyntaxTerms, SyntaxTree};
+use crate::term::Term;
 use crate::value::{TRUTH_STORAGE, Value, truth_from_bool};
 use crate::{Context, Error, FaultKind, LimitField, Result};
 
 use super::key::{self, Key, MapKey};
 use super::tree::{self, CostSum, Tree};
-use super::{List, Map, Record, Text, Tuple, grow};
+use super::{List, Map, Record, Text, Tuple, grow, to_tree};
 
 #[cfg(test)]
 mod tests;
@@ -63,16 +64,50 @@ enum LiteralStep {
     Continue,
 }
 
+/// One element of a literal, taken from a [`LiteralSource`] with its range.
+pub(crate) enum LiteralItem {
+    /// A truth value, a string or a collection, whose elements and values are
+    /// still in the source.
+    Literal(SyntaxLiteral, SyntaxRange),
+    /// The canonical term of an expression node.
+    Term(Term, SyntaxRange),
+    /// A stored value from a session binding, taken whole without checking
+    /// `max_depth`.
+    Bound(Value, SyntaxRange),
+}
+
+/// Source of elements for building a literal value.
+pub(crate) trait LiteralSource {
+    /// Returns the element at node `index` of `source`.
+    fn item(&mut self, source: &str, index: usize, context: &mut Context) -> Result<LiteralItem>;
+}
+
+impl LiteralSource for SyntaxTerms {
+    fn item(&mut self, source: &str, index: usize, context: &mut Context) -> Result<LiteralItem> {
+        match self.element(source, index, context)? {
+            SyntaxElement::Literal(literal, range) => Ok(LiteralItem::Literal(literal, range)),
+            SyntaxElement::Term(term, range) => Ok(LiteralItem::Term(term, range)),
+        }
+    }
+}
+
+/// The finished root of a literal build: either a stored tree to wrap through
+/// [`finished`] or a bound value already checked and cloned at top level.
+enum LiteralRoot {
+    Tree(Tree<Value>),
+    Bound(Value),
+}
+
 /// A literal that is being built.
-struct LiteralBuild {
+struct LiteralBuild<S> {
     /// The nodes that are not built yet.
-    nodes: SyntaxTerms,
+    nodes: S,
     /// The open containers, the innermost last.
     frames: Vec<LiteralFrame>,
     /// The cost of every key and element taken so far.
     total: Storage,
-    /// The stored form of the whole literal, once it is built.
-    root: Option<Tree<Value>>,
+    /// The finished root of the whole literal, once it is built.
+    root: Option<LiteralRoot>,
 }
 
 impl Value {
@@ -92,24 +127,46 @@ impl Value {
         tree: SyntaxTree,
         context: &mut Context,
     ) -> Result<Self> {
+        let root = tree.nodes.len().saturating_sub(1);
+        Self::from_literal_with(source, root, SyntaxTerms::new(tree), context)
+    }
+
+    /// The value of the literal of `source` rooted at `root`, reading elements
+    /// from `nodes`.
+    ///
+    /// Bound values yielded as [`LiteralItem::Bound`] are never checked
+    /// against `max_depth`: at top level they are returned via
+    /// [`Value::clone_checked`], and inside a container their storage is added
+    /// to the running total and converted with [`to_tree`].
+    ///
+    /// # Errors
+    ///
+    /// As [`from_literal`](Self::from_literal), with any error returned by
+    /// `nodes`.
+    pub(crate) fn from_literal_with<S: LiteralSource>(
+        source: &str,
+        root: usize,
+        nodes: S,
+        context: &mut Context,
+    ) -> Result<Self> {
         let whole = SyntaxRange::new(0, source.len());
-        match stored_form(source, tree, context)? {
-            Some(root) => spanned(finished(root, context), whole),
+        match build_root(source, root, nodes, context)? {
+            Some(LiteralRoot::Tree(tree)) => spanned(finished(tree, context), whole),
+            Some(LiteralRoot::Bound(value)) => Ok(value),
             None => Err(broken(whole)),
         }
     }
 }
 
-/// The stored form of the literal of `source` that the parser read into
-/// `tree`, whose root is the last node.
-fn stored_form(
+/// Builds the root of the literal of `source` starting at `root` from `nodes`.
+fn build_root<S: LiteralSource>(
     source: &str,
-    tree: SyntaxTree,
+    root: usize,
+    nodes: S,
     context: &mut Context,
-) -> Result<Option<Tree<Value>>> {
-    let root = tree.nodes.len().saturating_sub(1);
+) -> Result<Option<LiteralRoot>> {
     let mut literal = LiteralBuild {
-        nodes: SyntaxTerms::new(tree),
+        nodes,
         frames: Vec::new(),
         total: Storage::ZERO,
         root: None,
@@ -121,7 +178,7 @@ fn stored_form(
     Ok(literal.root)
 }
 
-impl LiteralBuild {
+impl<S: LiteralSource> LiteralBuild<S> {
     /// Does `step` and returns the one after it, or `None` when the literal is
     /// built.
     fn advance(
@@ -132,8 +189,8 @@ impl LiteralBuild {
     ) -> Result<Option<LiteralStep>> {
         match step {
             LiteralStep::Build(index, entry) => {
-                let element = self.nodes.element(source, index, context)?;
-                Ok(Some(self.build(element, entry, context)?))
+                let element = self.nodes.item(source, index, context)?;
+                self.build(element, entry, context)
             }
             LiteralStep::Place(element) => match self.frames.last_mut() {
                 Some(frame) => {
@@ -141,7 +198,7 @@ impl LiteralBuild {
                     Ok(Some(LiteralStep::Continue))
                 }
                 None => {
-                    self.root = Some(element);
+                    self.root = Some(LiteralRoot::Tree(element));
                     Ok(None)
                 }
             },
@@ -152,53 +209,64 @@ impl LiteralBuild {
         }
     }
 
-    /// Takes `element` into the literal: a container is opened, and anything
-    /// else is complete.
+    /// Takes `element` into the literal: a container is opened, a top-level
+    /// bound value finishes the build directly, and anything else is placed.
     fn build(
         &mut self,
-        element: SyntaxElement,
+        element: LiteralItem,
         entry: Option<SyntaxRange>,
         context: &mut Context,
-    ) -> Result<LiteralStep> {
+    ) -> Result<Option<LiteralStep>> {
         match element {
-            SyntaxElement::Term(term, range) => {
+            LiteralItem::Term(term, range) => {
                 let depth = (self.frames.len() as u64).saturating_add(term.depth());
                 context.check_at(LimitField::Depth, depth, range.span())?;
                 let place = place_of(entry, range);
                 self.take(Ok(term.storage()), place, context)?;
                 let value = spanned(Value::from_term(term, context), place)?;
-                Ok(LiteralStep::Place(Tree::Atom(value)))
+                Ok(Some(LiteralStep::Place(Tree::Atom(value))))
             }
-            SyntaxElement::Literal(SyntaxLiteral::Truth(truth), range) => {
+            LiteralItem::Bound(value, range) => {
+                if self.frames.is_empty() {
+                    let cloned = spanned(value.clone_checked(context), range)?;
+                    self.root = Some(LiteralRoot::Bound(cloned));
+                    return Ok(None);
+                }
+                let place = place_of(entry, range);
+                self.take(Ok(value.storage()), place, context)?;
+                let tree = spanned(to_tree(&value, context), place)?;
+                Ok(Some(LiteralStep::Place(tree)))
+            }
+            LiteralItem::Literal(SyntaxLiteral::Truth(truth), range) => {
                 let place = place_of(entry, range);
                 self.take(Ok(TRUTH_STORAGE), place, context)?;
                 let truth = truth_from_bool(truth);
                 let value = spanned(Value::from_truth(truth, context), place)?;
-                Ok(LiteralStep::Place(Tree::Atom(value)))
+                Ok(Some(LiteralStep::Place(Tree::Atom(value))))
             }
-            SyntaxElement::Literal(SyntaxLiteral::Text(text), range) => {
+            LiteralItem::Literal(SyntaxLiteral::Text(text), range) => {
                 self.take(tree::text_cost(&text), place_of(entry, range), context)?;
-                Ok(LiteralStep::Place(Tree::Text(text)))
+                Ok(Some(LiteralStep::Place(Tree::Text(text))))
             }
-            SyntaxElement::Literal(SyntaxLiteral::List(mut elements), range) => {
+            LiteralItem::Literal(SyntaxLiteral::List(mut elements), range) => {
                 elements.reverse();
                 let content = LiteralContent::List(elements, Vec::new());
-                self.open(content, range, entry, context)
+                Ok(Some(self.open(content, range, entry, context)?))
             }
-            SyntaxElement::Literal(SyntaxLiteral::Tuple(mut elements), range) => {
+            LiteralItem::Literal(SyntaxLiteral::Tuple(mut elements), range) => {
                 elements.reverse();
                 let content = LiteralContent::Tuple(elements, Vec::new());
-                self.open(content, range, entry, context)
+                Ok(Some(self.open(content, range, entry, context)?))
             }
-            SyntaxElement::Literal(SyntaxLiteral::Record(mut entries), range) => {
+            LiteralItem::Literal(SyntaxLiteral::Record(mut entries), range) => {
                 entries.reverse();
                 let content = LiteralContent::Record(entries, Vec::new());
-                self.open(content, range, entry, context)
+                Ok(Some(self.open(content, range, entry, context)?))
             }
-            SyntaxElement::Literal(SyntaxLiteral::Map(mut entries), range) => {
+            LiteralItem::Literal(SyntaxLiteral::Map(mut entries), range) => {
                 entries.reverse();
                 let content = LiteralContent::Map(entries, Vec::new());
-                self.open(content, range, entry, context)
+                Ok(Some(self.open(content, range, entry, context)?))
             }
         }
     }

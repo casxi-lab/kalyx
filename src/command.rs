@@ -192,9 +192,28 @@
 //! - `series-coeff` returns the coefficient of the required `power` in the
 //!   series whose name in the session is the input, as
 //!   [`Answer::FunctionValue`] with the poles of the other coefficients in its
-//!   condition.
+//!   condition;
+//! - `col-len` returns the number of characters, elements or entries of a
+//!   collection value as [`Answer::Term`];
+//! - `col-elem` returns the element of a string, list or tuple at the required
+//!   zero-based `position`;
+//! - `col-slice` returns the half-open slice `[start, end)` of a string, list
+//!   or tuple;
+//! - `col-concat` concatenates two strings, two lists or two tuples (`input`
+//!   and `right`);
+//! - `col-equal` computes three-valued structural equality of `input` and
+//!   `right` as [`Answer::Truth`];
+//! - `col-field` returns the value of the required identifier `field` of a
+//!   record;
+//! - `col-lookup` returns the value associated with the required `key` in a
+//!   map;
+//! - `col-contains` tests whether a map holds an entry for the required `key`,
+//!   returning [`Answer::Truth`];
+//! - `literal` reads `input` as a literal, collection, string, truth value or
+//!   expression and returns its value as its corresponding [`Answer`] variant.
 //!
-//! The last seven need a session and run only through
+//! `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
+//! `assumptions` and `series-coeff` need a session and run only through
 //! [`Session::execute`](crate::session::Session::execute), which also reads
 //! the operands of the other operations with the names that its session binds
 //! and adds the assumptions of the session to every `scope`.
@@ -236,6 +255,7 @@
 //! `docs/semantics.md`.
 
 mod bindings;
+mod collection;
 mod dispatch;
 mod line;
 mod metadata;
@@ -355,8 +375,11 @@ pub struct Request {
     /// which operations read it, and `session-set` reads it when the operation
     /// that it runs does.
     pub variable: String,
-    /// The input text, in the input syntax of `docs/semantics.md`, or a number
-    /// of bits for `precision` and `ball`: the operand of index 0.
+    /// The input text, the operand of index 0: a text in the input syntax of
+    /// `docs/semantics.md`; for `precision` and `ball`, a number of bits; for
+    /// `assume`, also `-`, which stands for no facts; or, in a session, the
+    /// name of a binding, for an operation that takes its stored value as a
+    /// whole (`series-coeff` takes only such a name).
     pub input: String,
     /// The operand table: the operands after the input, in their order, so
     /// that the entry `operands[k-1]` is the operand of index `k`. Empty for
@@ -450,8 +473,8 @@ impl Request {
 /// `discriminant`, `squarefree`, `roots`, `simplify`, `factor`, `apart`,
 /// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
-/// `interval`, `set`, `set-complement`, `rel-not`, and `session-vars`)
-/// reject every entry as an unknown role.
+/// `interval`, `set`, `set-complement`, `rel-not`, `session-vars`, `col-len`,
+/// and `literal`) reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -823,7 +846,7 @@ impl StorageCost for QueryAnswer {
 }
 
 /// The lowercase ASCII keyword of `truth`.
-const fn truth_keyword(truth: Truth) -> &'static str {
+pub(super) const fn truth_keyword(truth: Truth) -> &'static str {
     match truth {
         Truth::True => "true",
         Truth::False => "false",
@@ -1319,12 +1342,29 @@ pub enum Answer {
     ComplexBall(ComplexBallAnswer),
     /// A dyadically rounded rational with exact rounding relation (`round`).
     RoundedReal(RoundedReal),
-    /// A value of the kind `list`, whose elements [`Value::as_list`] gives: the
-    /// names of a session, each a value of the kind `text` (`session-vars`).
+    /// A value of the kind `list`, whose elements [`Value::as_list`] gives
+    /// (`session-vars`, `col-elem`, `col-slice`, `col-concat`, `col-field`,
+    /// `col-lookup`, `literal`).
     List(Value),
     /// An assumption scope: what is assumed of each symbol (`assume`,
     /// `assumptions`).
     AssumptionScope(Assumptions),
+    /// A three-valued truth value (`col-equal`, `col-contains`, `literal`).
+    Truth(Truth),
+    /// A value of the kind `text`, whose string [`Value::as_text`] gives
+    /// (`col-elem`, `col-slice`, `col-concat`, `col-field`, `col-lookup`,
+    /// `literal`).
+    Text(Value),
+    /// A value of the kind `tuple`, whose elements [`Value::as_tuple`] gives
+    /// (`col-elem`, `col-slice`, `col-concat`, `col-field`, `col-lookup`,
+    /// `literal`).
+    Tuple(Value),
+    /// A value of the kind `record`, whose entries [`Value::as_record`] gives
+    /// (`col-elem`, `col-field`, `col-lookup`, `literal`).
+    Record(Value),
+    /// A value of the kind `map`, whose entries [`Value::as_map`] gives
+    /// (`col-elem`, `col-field`, `col-lookup`, `literal`).
+    Map(Value),
 }
 
 /// The outcome of a request: the versions of the request and its result.
@@ -1582,6 +1622,9 @@ impl Outcome {
 ///   exponent with its parentheses for an exponent that is not an integer or
 ///   exceeds `max_exponent`; or that of the whole expression for the steps
 ///   after the last node;
+/// - `Fault(UnknownSymbol)`, without a span, for an operand that is read with
+///   `literal_input`, is one symbol without a binding and does not take every
+///   value, with the frame of the operation at the index of that operand;
 /// - `Fault(UnknownSymbol)` when the input of `eval` holds a free symbol, and
 ///   the errors of expansion, the algebraic algorithm (such as
 ///   `Fault(DivisionByZero)` for a zero divisor in `divrem`), and conversion

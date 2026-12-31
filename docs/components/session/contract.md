@@ -568,7 +568,9 @@ These names are not looked up:
   name in a larger text there;
 - the end points of a real set and the parts of a `field` operand, which are
   evaluated while they are read, so a name in them fails as it does outside a
-  session.
+  session;
+- the role `field` of `col-field`, which names a record field as an identifier
+  and is never looked up as a session binding.
 
 Some operands also take, or only take, a stored value as a whole, such as a set,
 which no expression has. In a session the whole text of such an operand may be
@@ -587,6 +589,8 @@ stored value then is the operand:
 | the `precision` of `approx` | `precision` | an error |
 | the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` | an error |
 | the input of `series-coeff`, which can be nothing else | `series` | an error |
+| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup` and `col-contains`, and the input of `col-field` | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
+| the input of `literal`, and the input and `right` of `col-equal` | any bound value; `true` and `false` are truth values | is a symbol term |
 
 The operands of `mpoly` and of the operations like it, in the last row of the
 table of kinds, are expressions also when they are one name. A
@@ -597,12 +601,30 @@ text, or in parentheses, it stands for its terms.
 - **What counts as a name.** One symbol name that is not reserved; `(r)` is an
   expression and not a name. Any other text is read as it is outside a session,
   with the same result, spans and charges but for the names in an expression.
+  For an operand read with `literal_input`, `true` and `false` are always truth
+  values even when the session binds `true` or `false`. Inside a collection
+  literal, a bare bound name (such as `r` in `list(r)`) copies its stored value
+  whole with its kind, and the levels of that embedded stored value are not
+  counted toward `max_depth`; a parenthesized name `(r)` — in `list((r))`,
+  `[(r)]`, `((r))`, `record(a: (r))`, with whitespace around it, or at the top
+  level as `literal (r)` — is read as an expression instead, so it accepts only
+  a kind that can stand in an expression and fails with
+  `FaultKind::Unsupported` for a collection.
   For the input of `series-coeff`, any other text is an error: a reserved name
   fails with `FaultKind::Unsupported`, and a text that is no symbol name, an
   empty one included, with `FaultKind::Syntax`, both with a span.
 - **Errors of a whole name.** Where the table says "an error", a name without a
   binding fails with `FaultKind::UnknownSymbol`, as in `session-get`, and a
   value of another kind, an expression included, with `FaultKind::Unsupported`.
+  For an operand read with `literal_input` whose row says "an error" (every
+  `literal_input` operand of `col-len`, `col-elem`, `col-slice`, `col-concat`,
+  `col-field`, `col-lookup` and `col-contains`), this `FaultKind::UnknownSymbol`
+  for a bare unbound symbol happens as soon as the operand is read in step 7,
+  without a span, at that operand's index — in both `Session::execute` and
+  stateless `execute` (where no symbol has a binding); a name bound to a value
+  of a wrong kind (including a bound symbol term) succeeds step 7 and fails in
+  step 8 with `FaultKind::Unsupported`. Where the table says "is a symbol term"
+  (`literal` and `col-equal`), an unbound bare symbol is kept as a symbol term.
   A value in another variable, monomial order or number field than the operand
   must have fails with `FaultKind::VariableMismatch`, and a relation that is not
   solved completely, where a set is read, with `FaultKind::Unsupported`. None of
@@ -690,7 +712,8 @@ entry that reads the text of an operand, and they take the bindings from the
 checked operand table; the user functions of a later change join there. Outside
 a session reading charges and returns what the parser does, and so does reading
 in a session without bindings, but for an operand that takes no expression and
-is written as a name.
+is written as a name, or that is read with `literal_input`, is one symbol
+without a binding and does not take every value.
 
 ### Session-scoped assumptions
 
@@ -983,8 +1006,11 @@ planned:
    the right kind, fails with `FaultKind::UnknownSymbol` for a name without a
    binding and with `FaultKind::Unsupported` for a value of another kind, both
    at its operand index and without a span, or reads such a name as an
-   expression where it takes one, and is read by the parser outside a session
-   with the same result and work as before. A value in another variable,
+   expression or symbol term where it takes one, and is read by the parser
+   outside a session with the same result and work as before, except that an
+   operand read with `literal_input` that does not take every value still fails
+   with `FaultKind::UnknownSymbol` without a span for one symbol without a
+   binding. A value in another variable,
    monomial order or number field than the operand must have fails with
    `FaultKind::VariableMismatch`, a relation that stands for a set may be in any
    variable, and one that is not solved completely is no set. The coefficients

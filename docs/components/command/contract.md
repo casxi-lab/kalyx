@@ -368,21 +368,23 @@ has no row for it. Its first callers are the command-line program,
 `src/main.rs`, and the calculator job of krepi, built from a pinned commit of
 the library.
 
-The dispatch table holds 76 operations, and its
+The dispatch table holds 85 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 51 operations read roles of the operand table. 43 of them require at least
+- 58 operations read roles of the operand table. 50 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
   `session-clear`, `assume` and `assumptions` read only roles that a request
-  may leave out. The other 25 operations read no role, so every entry of their
+  may leave out. The other 27 operations read no role, so every entry of their
   table is an unknown role.
-- 14 operations return only terms, written as `value` lines, and so does
+- 15 operations return only terms, written as `value` lines, and so does
   `simplify` outside a session. In a session, `simplify` returns a term or, for
   an input that is the
   [name of a stored value](../session/contract.md#bound-names-in-operands), a
   value of another kind. `session-set` returns the value of the operation that
   it runs, and `session-get` the bound value, each a term or a value of another
-  kind. The other 59 return values of other kinds, written as `answer` lines.
+  kind. `col-elem`, `col-field`, `col-lookup` and `literal` return a term or a
+  value of another kind, whichever the value that they give is. The other 63
+  return values of other kinds, written as `answer` lines.
   The value of a request that commits, of whatever kind, is written as a
   `committed` line instead. `factor`, `apart` and `approx` may also return a
   state, written as a `state` line, and so may `session-set` when it runs one of
@@ -529,8 +531,12 @@ re-exports.
   `kalyx::numerical::Precision`, `Answer::RealBall` of a `RealBallAnswer`,
   `Answer::ComplexBall` of a `ComplexBallAnswer`, `Answer::RoundedReal` of
   a `kalyx::numerical::RoundedReal`, `Answer::List` of a
-  `kalyx::value::Value` of the kind `list`, and `Answer::AssumptionScope` of a
-  `kalyx::assumptions::Assumptions`.
+  `kalyx::value::Value` of the kind `list`, `Answer::AssumptionScope` of a
+  `kalyx::assumptions::Assumptions`, `Answer::Truth` of a `kalyx::Truth`,
+  `Answer::Text` of a `kalyx::value::Value` of the kind `text`, `Answer::Tuple`
+  of a `kalyx::value::Value` of the kind `tuple`, `Answer::Record` of a
+  `kalyx::value::Value` of the kind `record`, and `Answer::Map` of a
+  `kalyx::value::Value` of the kind `map`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
   `complex-equal`, and `contains`),
@@ -878,7 +884,7 @@ contract of its component, its signature, which gives its roles and so its
 number of operands, the `Answer` that it returns and the version
 in which it first appears. What the operation reads, its steps, its result
 and the order of its errors are stated in the contract that the row links,
-and the test `the_dispatch_table_holds_all_seventy_six_operations` in
+and the test `the_dispatch_table_holds_all_eighty_five_operations` in
 `src/command/tests.rs` checks that the names of the index and of the
 message of an unknown operation are those of the table.
 
@@ -960,6 +966,15 @@ message of an unknown operation are those of the table.
 | `assume` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `mode`, optional (`merge` or `replace`, defaulting to `merge`); `input`, required, read with `scope_input`, or `-` for no facts, or the name of a bound scope; `session only`, `mutating` | `Answer::AssumptionScope` | `v0.3.0` |
 | `assumptions` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `scope`, repeatable (`0+`), read with `scope_input`, or `-` for no facts, or the name of a bound scope; `session only` | `Answer::AssumptionScope` | `v0.3.0` |
 | `series-coeff` | [session environment](../session/contract.md#session-operations-in-the-single-dispatch-table) | role `power`, required, read with `input`; `input`, required, the name of a bound series; `session only` | `Answer::FunctionValue` | `v0.3.0` |
+| `col-len` | [value model](../value/contract.md#collection-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Term` | `v0.3.0` |
+| `col-elem` | [value model](../value/contract.md#collection-commands) | role `position`, required, read with `literal_input`; `input`, required, read with `literal_input` | the `Answer` of the element | `v0.3.0` |
+| `col-slice` | [value model](../value/contract.md#collection-commands) | roles `start` and `end`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Text`, `Answer::List`, or `Answer::Tuple` | `v0.3.0` |
+| `col-concat` | [value model](../value/contract.md#collection-commands) | role `right`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Text`, `Answer::List`, or `Answer::Tuple` | `v0.3.0` |
+| `col-equal` | [value model](../value/contract.md#collection-commands) | role `right`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Truth` | `v0.3.0` |
+| `col-field` | [value model](../value/contract.md#collection-commands) | role `field`, required, read as an `identifier`; `input`, required, read with `literal_input` | the `Answer` of the field value | `v0.3.0` |
+| `col-lookup` | [value model](../value/contract.md#collection-commands) | role `key`, required, read with `literal_input`; `input`, required, read with `literal_input` | the `Answer` of the entry value | `v0.3.0` |
+| `col-contains` | [value model](../value/contract.md#collection-commands) | role `key`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Truth` | `v0.3.0` |
+| `literal` | [value model](../value/contract.md#collection-commands) | roles of the table: none; `input`, required, read with `literal_input` | the `Answer` of the value | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -1004,7 +1019,8 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::ComplexRoots`, `Answer::RealSet`, `Answer::RealRelation`,
 `Answer::NumberField`, `Answer::FieldElement`, `Answer::Precision`,
 `Answer::RealBall`, `Answer::ComplexBall`, `Answer::RoundedReal`,
-`Answer::List` or `Answer::AssumptionScope`;
+`Answer::List`, `Answer::AssumptionScope`, `Answer::Truth`, `Answer::Text`,
+`Answer::Tuple`, `Answer::Record` or `Answer::Map`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,
@@ -2037,9 +2053,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 806$, the message of an unknown operation; $d = 1$;
+   $M = 905$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1097$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1196$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -2694,7 +2710,7 @@ with `Unsupported` before any work.
   and `deep_f_diff_and_rat_diff_commands_pass_on_a_2_mib_stack` in
   `tests/command.rs`, `function_derivatives_slice_replays_3144_rows_without_pending`
   in `tests/slices.rs`,
-  `the_dispatch_table_holds_all_seventy_six_operations` in `src/command/tests.rs`
+  `the_dispatch_table_holds_all_eighty_five_operations` in `src/command/tests.rs`
   (which checks the table, the operation index, and the message of an unknown
   operation), `f_diff_command_entry_exercises_registry_derivative_slots` in
   `src/command/tests.rs` (which checks registry derivative-slot dispatch and
@@ -2780,7 +2796,8 @@ and the table of value kinds has a row for every variant of `Answer`.
   `a_committed_term_has_nine_fields`, `a_committed_ball_has_ten_fields` and
   `typed_values_are_stored_at_their_own_cost`, which compares the fields after
   the versions with those of the `answer` line of the same value for every kind
-  but `term` and `list`.
+  but `term` and `list` (including `truth`, `text`, `tuple`, `record` and
+  `map`).
 
 ### CMD-R08
 
@@ -2834,8 +2851,8 @@ names, and an `error-at` line writes the frames as its location.
 
 - **Implemented here.** `at_operand` and `in_operand` in
   `src/command/operands.rs`, the operations in `src/command/dispatch.rs`,
-  `src/command/multivariate.rs`, `src/command/numerical.rs` and
-  `src/command/session.rs`, the reading of a `binding` in
+  `src/command/collection.rs`, `src/command/multivariate.rs`,
+  `src/command/numerical.rs` and `src/command/session.rs`, the reading of a `binding` in
   `src/command/bindings.rs`, and the location in `src/command/line.rs`; the
   frames themselves in the
   [errors](../errors/contract.md#cause-frames).
@@ -2882,7 +2899,13 @@ gives no bytes.
   at the first entry; and `a_deadline_on_an_injected_clock_ends_the_request`,
   with a deadline that passed before the request, one that passes in the
   middle of it, one that passes before a line, and a far deadline on the
-  monotonic clock.
+  monotonic clock; and, for the collection and literal commands, in
+  `tests/collection_commands.rs`
+  `pre_charge_malformed_string_and_eval_token_respect_first_charge_point`,
+  `collection_and_literal_commands_observe_limits_and_cancellation_at_every_charge_point`,
+  `session_set_rolls_back_collection_and_literal_commands_on_limit_and_cancellation`
+  and
+  `collection_and_literal_commands_observe_a_deadline_on_an_injected_clock`.
 
 ### CMD-R12
 

@@ -89,8 +89,8 @@ impl RoleMeta {
     }
 
     /// How the text of the role is read: a start symbol of the grammar in
-    /// `docs/semantics.md`, such as `input` or `scope_input`, or, for a text
-    /// that is not read by the grammar, one of these names:
+    /// `docs/semantics.md`, such as `input`, `literal_input` or `scope_input`,
+    /// or, for a text that is not read by the grammar, one of these names:
     ///
     /// - `property`: the keyword of a
     ///   [`Property`](crate::assumptions::Property), such as `positive`;
@@ -106,14 +106,16 @@ impl RoleMeta {
     /// - `operation`: the name of an operation that `session-set` runs: one that
     ///   needs no session, or one that commits nothing and has no role `name` or
     ///   `operation`, such as `assumptions`;
-    /// - `assume_mode`: `merge` or `replace`.
+    /// - `assume_mode`: `merge` or `replace`;
+    /// - `identifier`: one identifier `[A-Za-z_][A-Za-z0-9_]*`, including
+    ///   reserved names and keywords, never looked up as a session binding.
     ///
     /// The role `scope` of `approx` and of `assumptions` is read with
     /// `scope_input` and takes `-` for the empty scope as well. In a session, the
-    /// names in an expression or a condition stand for their stored values, and
-    /// the name of a stored value of the right kind can stand for a whole text
-    /// that is read with `condition_input`, `field_input`, `precision`,
-    /// `scope_input` or `set_input`.
+    /// names in an expression, a condition or a `literal_input` stand for their
+    /// stored values, and the name of a stored value of the right kind can stand
+    /// for a whole text that is read with `condition_input`, `field_input`,
+    /// `literal_input`, `precision`, `scope_input` or `set_input`.
     #[must_use]
     pub fn start_symbol(&self) -> &'static str {
         self.start_symbol
@@ -551,6 +553,35 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             Input,
             V0_3,
             "coefficient of one power in a series that the session binds",
+        ),
+        Op::ColLen => (
+            Input,
+            V0_3,
+            "number of characters, elements or entries of a collection",
+        ),
+        Op::ColElem => (
+            Input,
+            V0_3,
+            "element of a string, list or tuple at a zero-based position",
+        ),
+        Op::ColSlice => (Input, V0_3, "half-open slice of a string, list or tuple"),
+        Op::ColConcat => (
+            Input,
+            V0_3,
+            "concatenation of two strings, two lists or two tuples",
+        ),
+        Op::ColEqual => (
+            Input,
+            V0_3,
+            "three-valued structural equality of two values",
+        ),
+        Op::ColField => (Input, V0_3, "value of a named field of a record"),
+        Op::ColLookup => (Input, V0_3, "value of a key in a map"),
+        Op::ColContains => (Input, V0_3, "whether a map has an entry for a key"),
+        Op::Literal => (
+            Input,
+            V0_3,
+            "value of a literal, collection, string, truth or expression",
         ),
     }
 }

@@ -15,7 +15,7 @@ use kalyx::{Limits, Request};
 pub type Row = (&'static [&'static str], &'static str, i32, &'static str);
 
 /// The rows at the start of [`REQUESTS`] that hold one operation each.
-const OPERATIONS_WITH_A_ROW: usize = 75;
+const OPERATIONS_WITH_A_ROW: usize = 84;
 
 /// The request of `session-vars`, which reads nothing.
 const SESSION_VARS: Row = (
@@ -66,7 +66,7 @@ pub fn request(row: &Row) -> (Request, Limits) {
 }
 
 /// The requests.
-pub const REQUESTS: [Row; 101] = [
+pub const REQUESTS: [Row; 110] = [
     (
         &["eval", "1 + 2"],
         "eval\t\t1 + 2",
@@ -698,6 +698,67 @@ pub const REQUESTS: [Row; 101] = [
         "series-coeff\t\tT\t\tpower=3",
         1,
         "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
+    ),
+    (
+        &["col-len", "[1, 2, 3]"],
+        "col-len\t\t[1, 2, 3]",
+        0,
+        "value\t0\t0\t0\t3\n",
+    ),
+    (
+        &["--operand", "position=1", "col-elem", "[10, 20, 30]"],
+        "col-elem\t\t[10, 20, 30]\t\tposition=1",
+        0,
+        "value\t0\t0\t0\t20\n",
+    ),
+    (
+        &[
+            "--operand",
+            "start=1",
+            "--operand",
+            "end=3",
+            "col-slice",
+            "[10, 20, 30, 40]",
+        ],
+        "col-slice\t\t[10, 20, 30, 40]\t\tstart=1;end=3",
+        0,
+        "answer\t0\t0\t0\tlist\tlist(20, 30)\t-\t-\n",
+    ),
+    (
+        &["--operand", "right=[3, 4]", "col-concat", "[1, 2]"],
+        "col-concat\t\t[1, 2]\t\tright=[3, 4]",
+        0,
+        "answer\t0\t0\t0\tlist\tlist(1, 2, 3, 4)\t-\t-\n",
+    ),
+    (
+        &["--operand", "right=[1, 2]", "col-equal", "[1, 2]"],
+        "col-equal\t\t[1, 2]\t\tright=[1, 2]",
+        0,
+        "answer\t0\t0\t0\ttruth\ttrue\t-\t-\n",
+    ),
+    (
+        &["--operand", "field=a", "col-field", "record(a: 7, b: 8)"],
+        "col-field\t\trecord(a: 7, b: 8)\t\tfield=a",
+        0,
+        "value\t0\t0\t0\t7\n",
+    ),
+    (
+        &["--operand", "key=1", "col-lookup", "map(1: 9, 2: 10)"],
+        "col-lookup\t\tmap(1: 9, 2: 10)\t\tkey=1",
+        0,
+        "value\t0\t0\t0\t9\n",
+    ),
+    (
+        &["--operand", "key=1", "col-contains", "map(1: 9)"],
+        "col-contains\t\tmap(1: 9)\t\tkey=1",
+        0,
+        "answer\t0\t0\t0\ttruth\ttrue\t-\t-\n",
+    ),
+    (
+        &["literal", "tuple(1, \"a\")"],
+        "literal\t\ttuple(1, \"a\")",
+        0,
+        "answer\t0\t0\t0\ttuple\ttuple(1, \"a\")\t-\t-\n",
     ),
     (
         &[

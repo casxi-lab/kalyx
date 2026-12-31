@@ -108,7 +108,7 @@ impl Key for MapKey {
 /// Whether `name` is an identifier: an ASCII letter or `_`, followed by ASCII
 /// letters, digits and `_`. The names that the term core reserves for
 /// constants are identifiers as well.
-pub(super) fn is_identifier(name: &str) -> bool {
+pub(crate) fn is_identifier(name: &str) -> bool {
     let bytes = name.as_bytes();
     if bytes.is_empty() || !starts_name(bytes[0]) {
         return false;

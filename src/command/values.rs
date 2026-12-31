@@ -2,9 +2,10 @@
 //! session stores.
 //!
 //! One table names the payload and the value kind of each variant of
-//! [`Answer`], and both conversions follow it. A term and a list share their
-//! storage with the source. The payload of every other kind is copied, and the
-//! nodes and bytes of its cost are charged before the copy is made.
+//! [`Answer`], and both conversions follow it. A term and the collection
+//! values share their storage with the source, and a truth value is copied
+//! directly. The payload of every other kind is copied, and the nodes and
+//! bytes of its cost are charged before the copy is made.
 
 #[cfg(test)]
 mod tests;
@@ -46,7 +47,12 @@ macro_rules! conversions {
         pub(crate) fn value_of(answer: &Answer, context: &mut Context) -> Result<Value> {
             match answer {
                 Answer::Term(term) => Value::from_term(term.clone(), context),
-                Answer::List(list) => list.clone_checked(context),
+                Answer::Truth(truth) => Value::from_truth(*truth, context),
+                Answer::Text(value)
+                | Answer::List(value)
+                | Answer::Tuple(value)
+                | Answer::Record(value)
+                | Answer::Map(value) => value.clone_checked(context),
                 $(Answer::$variant(payload) => stored($kind, payload, context),)+
             }
         }
@@ -62,8 +68,23 @@ macro_rules! conversions {
             if let Some(term) = value.as_term() {
                 return Ok(Answer::Term(term.clone()));
             }
+            if let Some(truth) = value.as_truth() {
+                return Ok(Answer::Truth(truth));
+            }
+            if value.as_text().is_some() {
+                return Ok(Answer::Text(value));
+            }
             if value.as_list().is_some() {
                 return Ok(Answer::List(value));
+            }
+            if value.as_tuple().is_some() {
+                return Ok(Answer::Tuple(value));
+            }
+            if value.as_record().is_some() {
+                return Ok(Answer::Record(value));
+            }
+            if value.as_map().is_some() {
+                return Ok(Answer::Map(value));
             }
             match value.kind_name() {
                 $($kind => match value.downcast_atom::<$payload>() {
