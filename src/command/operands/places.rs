@@ -672,10 +672,10 @@ impl<'a> Names<'a> {
     /// unit, bound or not, and what the term of its value costs. When the first operand of
     /// some call has a name with a value, these are joined by a walk of each value for its
     /// symbols, where a call binds a symbol around it, and by the reading and building of
-    /// each order that is an expression, or the name of a value that is one and no number,
-    /// to see whether it is 0, if a symbol is in the first operand of its `derivative`.
-    /// Another text is charged as every text is, and for each byte that is new. Only a
-    /// request failure is an error.
+    /// each order that is neither a numeral nor a single symbol, or is the name of a value
+    /// that can stand there and is no number, to see whether it is 0, if a symbol is in the
+    /// first operand of its `derivative`. Another text is charged as every text is, and for
+    /// each byte that is new. Only a request failure is an error.
     pub(super) fn read(
         bindings: &'a Bindings,
         mut places: Places<'_>,

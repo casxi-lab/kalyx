@@ -4539,9 +4539,9 @@ fn an_operand_that_is_read_again_costs_its_new_bytes_and_the_reading() {
     assert_eq!(work_of(&captured, input), expected);
 }
 
-// An order that is an expression is read and built once more, to see whether it is 0, when
-// the first operand of some call has a name with a value and that of its own `derivative`
-// has a symbol.
+// An order that is neither a numeral nor a single symbol is read and built once more, to
+// see whether it is 0, when the first operand of some call has a name with a value and that
+// of its own `derivative` has a symbol.
 #[test]
 fn an_order_is_built_once_more_where_a_call_has_a_name() {
     let mut session = Session::new();
