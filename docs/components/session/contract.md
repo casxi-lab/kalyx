@@ -34,9 +34,10 @@ handling to [standalone interactive REPL](../repl/contract.md).
 `src/command/session.rs`, the conversions between an answer and a stored value
 in `src/command/values.rs` and the reading of operands in
 `src/command/operands.rs`, with the operands that are the name of a stored value
-in `src/command/operands/stored.rs` and the terms that stand for stored values
-in `src/command/operands/terms.rs`. `Session` has all the methods of
-[the interface](#interface); the operations `session-set`, `session-get`,
+in `src/command/operands/stored.rs`, the terms that stand for stored values in
+`src/command/operands/terms.rs` and the names in a `derivative` or a
+`substitute` in `src/command/operands/places.rs`. `Session` has all the methods
+of [the interface](#interface); the operations `session-set`, `session-get`,
 `session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`, the
 session-scoped assumptions, the `committed` line and the storage pool are there,
 and a binding holds a value of any kind that an operation returns. The
