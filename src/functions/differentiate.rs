@@ -971,7 +971,7 @@ fn can_be_undecided(
             && (!operand.1 || is_proved_real(&operand.0, scope, context)?);
         if !total
             && !holds_operands(given, std::slice::from_ref(&operand), context)?
-            && !Known::has_value(outer, &operand, context)?
+            && !Known::has_value(outer, &operand.0, operand.1, context)?
         {
             needed.push(operand);
         }
@@ -1087,17 +1087,27 @@ fn conjuncts(cond: &Term) -> &[Term] {
 
 /// Whether the sorted `terms` hold `part`.
 fn holds(terms: &[Term], part: &Term, context: &mut Context) -> Result<bool> {
-    let (mut low, mut high) = (0, terms.len());
+    Ok(find(terms, |term| term, part, context)?.is_ok())
+}
+
+/// The place of `term` among the `items` sorted by `key`, or the one where it belongs.
+fn find<T>(
+    items: &[T],
+    key: fn(&T) -> &Term,
+    term: &Term,
+    context: &mut Context,
+) -> Result<std::result::Result<usize, usize>> {
+    let (mut low, mut high) = (0, items.len());
     while low < high {
         context.charge(DIFF_CHARGE)?;
         let middle = low + (high - low) / 2;
-        match terms[middle].compare(part, context)? {
-            Ordering::Equal => return Ok(true),
+        match key(&items[middle]).compare(term, context)? {
+            Ordering::Equal => return Ok(Ok(middle)),
             Ordering::Less => low = middle + 1,
             Ordering::Greater => high = middle,
         }
     }
-    Ok(false)
+    Ok(Err(low))
 }
 
 /// Whether `cond` is false wherever `other` is true, or the reverse, since a conjunct
@@ -1262,12 +1272,11 @@ fn truth_conditions(
     let mut unknown = Vec::new();
     for operand in operands {
         context.charge(DIFF_CHARGE)?;
-        let needed = (operand.clone(), ordered);
-        if operand.as_number().is_some() || Known::has_value(known, &needed, context)? {
+        if operand.as_number().is_some() || Known::has_value(known, operand, ordered, context)? {
             continue;
         }
-        for part in memo.conditions(needed, scope, context)? {
-            if Known::truth(known, part, true, context)? != Some(true) {
+        for part in value_conditions(operand, ordered, memo, scope, context)? {
+            if !Known::implies(known, part, false, context)? {
                 unknown.push(part.clone());
             }
         }
@@ -1275,58 +1284,47 @@ fn truth_conditions(
     Ok(unknown)
 }
 
-/// Where an operand has a value, and a real one if it has to: the conjuncts of that
-/// condition, by the sorted operands that it was asked for. The condition of an answer
-/// holds the same operands many times.
-#[derive(Default)]
-struct ValueMemo(Vec<(Operand, Vec<Term>)>);
+/// The conjuncts of the condition that an operand has a value, by the sorted operands,
+/// and those of the condition that it has a real one: the condition of an answer holds
+/// the same operands many times.
+type ValueMemo = [Vec<(Term, Vec<Term>)>; 2];
 
-impl ValueMemo {
-    fn conditions(
-        &mut self,
-        operand: Operand,
-        scope: &Assumptions,
-        context: &mut Context,
-    ) -> Result<&[Term]> {
-        let (mut low, mut high) = (0, self.0.len());
-        while low < high {
-            context.charge(DIFF_CHARGE)?;
-            let middle = low + (high - low) / 2;
-            let (term, real) = &self.0[middle].0;
-            match term
-                .compare(&operand.0, context)?
-                .then(real.cmp(&operand.1))
-            {
-                Ordering::Equal => return Ok(&self.0[middle].1),
-                Ordering::Less => low = middle + 1,
-                Ordering::Greater => high = middle,
-            }
-        }
-        let (term, real) = &operand;
-        let mut parts = if super::series::contains_formal(term, context)? {
-            vec![Term::defined(term, context)?]
-        } else {
-            refine::erased_term_domain(std::slice::from_ref(term), context)?
-        };
-        if *real && !is_proved_real(term, scope, context)? {
-            parts.push(Term::property("real", term, context)?);
-        }
-        let domain = domain::conjoin(&parts, context)?;
-        let domain = refine::simplify_condition_only(&domain, scope, context)?;
-        let conditions = match domain::is_truth(&domain) {
-            Some(true) => Vec::new(),
-            _ => conjuncts(&domain).to_vec(),
-        };
-        self.0.insert(low, (operand, conditions));
-        Ok(&self.0[low].1)
+fn value_conditions<'a>(
+    operand: &Term,
+    real: bool,
+    memo: &'a mut ValueMemo,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<&'a [Term]> {
+    let memo = &mut memo[usize::from(real)];
+    let at = match find(memo, |(term, _)| term, operand, context)? {
+        Ok(at) => return Ok(&memo[at].1),
+        Err(at) => at,
+    };
+    let mut parts = if super::series::contains_formal(operand, context)? {
+        vec![Term::defined(operand, context)?]
+    } else {
+        refine::erased_term_domain(std::slice::from_ref(operand), context)?
+    };
+    if real && !is_proved_real(operand, scope, context)? {
+        parts.push(Term::property("real", operand, context)?);
     }
+    let domain = domain::conjoin(&parts, context)?;
+    let domain = refine::simplify_condition_only(&domain, scope, context)?;
+    let conditions = match domain::is_truth(&domain) {
+        Some(true) => Vec::new(),
+        _ => conjuncts(&domain).to_vec(),
+    };
+    context.charge((memo.len() - at) as u64 / 64)?; // The entries that move.
+    memo.insert(at, (operand.clone(), conditions));
+    Ok(&memo[at].1)
 }
 
 /// What is true around a point wherever a guard is asked for a truth value, since the
-/// conditions around it have to be true there: where `cond` is true, or false if
+/// conditions around it have to be true there: where each of `conds` is true, or false if
 /// `negated`, and where all of `outer` is.
 pub(super) struct Known {
-    cond: Term,
+    conds: Vec<Term>,
     negated: bool,
     facts: OnceCell<Facts>,
     outer: Option<Rc<Known>>,
@@ -1344,8 +1342,12 @@ struct Facts {
 
 impl Known {
     fn with(cond: &Term, negated: bool, outer: Option<Rc<Known>>) -> Rc<Known> {
+        Known::with_all(vec![cond.clone()], negated, outer)
+    }
+
+    fn with_all(conds: Vec<Term>, negated: bool, outer: Option<Rc<Known>>) -> Rc<Known> {
         Rc::new(Known {
-            cond: cond.clone(),
+            conds,
             negated,
             facts: OnceCell::new(),
             outer,
@@ -1354,47 +1356,46 @@ impl Known {
 
     /// The facts of this level, collected when they are asked for first.
     fn facts(&self, context: &mut Context) -> Result<&Facts> {
-        if self.facts.get().is_none() {
-            let mut facts = Facts::default();
-            let mut steps = vec![(self.cond.clone(), self.negated)];
-            while let Some((cond, negated)) = steps.pop() {
-                context.charge(DIFF_CHARGE)?;
-                match cond.as_condition() {
-                    Some((CondShape::Not, [inner])) => steps.push((inner.clone(), !negated)),
-                    Some((shape @ (CondShape::And | CondShape::Or), children))
-                        if matches!(shape, CondShape::And) ^ negated =>
-                    {
-                        steps.extend(children.iter().map(|child| (child.clone(), negated)));
-                    }
-                    _ => {
-                        if let Some((operands, real)) = operands_with_a_value(&cond) {
-                            let terms = operands.iter().filter(|term| term.as_number().is_none());
-                            facts.values.extend(terms.clone().cloned());
-                            if real {
-                                facts.reals.extend(terms.cloned());
-                            }
-                        }
-                        if negated {
-                            facts.falses.push(cond);
-                        } else {
-                            facts.trues.push(cond);
+        if let Some(facts) = self.facts.get() {
+            return Ok(facts);
+        }
+        let mut facts = Facts::default();
+        let conds = self.conds.iter();
+        let mut steps: Vec<_> = conds.map(|cond| (cond.clone(), self.negated)).collect();
+        while let Some((cond, negated)) = steps.pop() {
+            context.charge(DIFF_CHARGE)?;
+            match cond.as_condition() {
+                Some((CondShape::Not, [inner])) => steps.push((inner.clone(), !negated)),
+                Some((shape @ (CondShape::And | CondShape::Or), children))
+                    if matches!(shape, CondShape::And) ^ negated =>
+                {
+                    steps.extend(children.iter().map(|child| (child.clone(), negated)));
+                }
+                _ => {
+                    if let Some((operands, real)) = operands_with_a_value(&cond) {
+                        let terms = operands.iter().filter(|term| term.as_number().is_none());
+                        facts.values.extend(terms.clone().cloned());
+                        if real {
+                            facts.reals.extend(terms.cloned());
                         }
                     }
+                    let truths = match negated {
+                        true => &mut facts.falses,
+                        false => &mut facts.trues,
+                    };
+                    truths.push(cond);
                 }
             }
-            for terms in [
-                &mut facts.trues,
-                &mut facts.falses,
-                &mut facts.values,
-                &mut facts.reals,
-            ] {
-                *terms = witness::sort_and_dedup_terms(terms, context)?;
-            }
-            let _ = self.facts.set(facts);
         }
-        self.facts
-            .get()
-            .ok_or_else(|| domain::internal("missing facts of a guard"))
+        for terms in [
+            &mut facts.trues,
+            &mut facts.falses,
+            &mut facts.values,
+            &mut facts.reals,
+        ] {
+            *terms = witness::sort_and_dedup_terms(terms, context)?;
+        }
+        Ok(self.facts.get_or_init(|| facts))
     }
 
     /// Whether one of the levels holds `term` in the list that `list` takes.
@@ -1414,89 +1415,66 @@ impl Known {
         Ok(false)
     }
 
-    /// Whether the operand has a value, and a real one where it has to be.
+    /// Whether the operand has a value, and a real one if it has to be `real`.
     fn has_value(
         known: Option<&Rc<Known>>,
-        (operand, real): &Operand,
+        operand: &Term,
+        real: bool,
         context: &mut Context,
     ) -> Result<bool> {
-        if *real {
-            Known::holds(known, |facts| &facts.reals, operand, context)
-        } else {
-            Known::holds(known, |facts| &facts.values, operand, context)
-        }
+        let list: fn(&Facts) -> &[Term] = match real {
+            true => |facts| &facts.reals,
+            false => |facts| &facts.values,
+        };
+        Known::holds(known, list, operand, context)
     }
 
-    /// The truth value of `cond`, if what is known decides it; `whole`: also where `cond`
-    /// itself is one of the known conditions.
-    fn truth(
+    /// Whether what is known makes `cond` true, or false if `negated`. Each `and` and
+    /// `or` is left at the first operand that decides this.
+    fn implies(
         known: Option<&Rc<Known>>,
         cond: &Term,
-        whole: bool,
+        negated: bool,
         context: &mut Context,
-    ) -> Result<Option<bool>> {
-        enum Step {
-            Visit(Term, bool),
-            Not,
-            Finish { is_and: bool, count: usize },
-        }
-        let mut steps = vec![Step::Visit(cond.clone(), whole)];
-        let mut vals: Vec<Option<bool>> = Vec::new();
-        while let Some(step) = steps.pop() {
+    ) -> Result<bool> {
+        let mut open: Vec<(Term, bool, usize)> = Vec::new();
+        let mut next = (cond.clone(), negated);
+        loop {
             context.charge(DIFF_CHARGE)?;
-            match step {
-                Step::Visit(cond, whole) => {
-                    if let Some(truth) = domain::is_truth(&cond) {
-                        vals.push(Some(truth));
-                        continue;
-                    }
-                    if let Some((CondShape::Not, [inner])) = cond.as_condition() {
-                        steps.push(Step::Not);
-                        steps.push(Step::Visit(inner.clone(), whole));
-                        continue;
-                    }
-                    if whole && Known::holds(known, |facts| &facts.trues, &cond, context)? {
-                        vals.push(Some(true));
-                        continue;
-                    }
-                    if whole && Known::holds(known, |facts| &facts.falses, &cond, context)? {
-                        vals.push(Some(false));
-                        continue;
-                    }
-                    if let Some((shape @ (CondShape::And | CondShape::Or), children)) =
-                        cond.as_condition()
-                    {
-                        steps.push(Step::Finish {
-                            is_and: matches!(shape, CondShape::And),
-                            count: children.len(),
-                        });
-                        steps.extend(
-                            children
-                                .iter()
-                                .map(|child| Step::Visit(child.clone(), true)),
-                        );
-                    } else {
-                        vals.push(None);
-                    }
+            let (cond, negated) = next;
+            let list: fn(&Facts) -> &[Term] = match negated {
+                true => |facts| &facts.falses,
+                false => |facts| &facts.trues,
+            };
+            let held = match cond.as_condition() {
+                Some((CondShape::Truth(truth), _)) => *truth != negated,
+                Some((CondShape::Not, [inner])) => {
+                    next = (inner.clone(), !negated);
+                    continue;
                 }
-                Step::Not => {
-                    let val = vals.pop().flatten();
-                    vals.push(val.map(|truth| !truth));
+                _ if Known::holds(known, list, &cond, context)? => true,
+                Some((CondShape::And | CondShape::Or, [first, ..])) => {
+                    next = (first.clone(), negated);
+                    open.push((cond, negated, 1));
+                    continue;
                 }
-                Step::Finish { is_and, count } => {
-                    let start = vals.len().saturating_sub(count);
-                    let parts = vals.split_off(start);
-                    vals.push(if parts.contains(&Some(!is_and)) {
-                        Some(!is_and)
-                    } else if parts.contains(&None) {
-                        None
-                    } else {
-                        Some(is_and)
-                    });
+                _ => false,
+            };
+            next = loop {
+                let Some((cond, negated, count)) = open.last_mut() else {
+                    return Ok(held);
+                };
+                let needs_all = matches!(cond.as_condition(), Some((CondShape::And, _))) ^ *negated;
+                match cond.children().get(*count) {
+                    Some(child) if held == needs_all => {
+                        *count += 1;
+                        break (child.clone(), *negated);
+                    }
+                    _ => {}
                 }
-            }
+                open.pop();
+            };
         }
-        Ok(vals.pop().flatten())
     }
 }
 
@@ -1507,25 +1485,18 @@ fn without_known(guard: Term, cond: &Term, context: &mut Context) -> Result<Term
         return Ok(guard);
     }
     let around = Known::with(cond, false, None);
-    let is_or = |part: &Term| matches!(part.as_condition(), Some((CondShape::Or, _)));
-    let atoms: Vec<Term> = conjuncts(&guard)
-        .iter()
-        .filter(|part| !is_or(part))
-        .cloned()
-        .collect();
-    let beside = Known::with(
-        &domain::conjoin(&atoms, context)?,
-        false,
-        Some(around.clone()),
-    );
+    let is_or = |part: &&Term| matches!(part.as_condition(), Some((CondShape::Or, _)));
+    let parts = conjuncts(&guard);
+    let atoms = parts.iter().filter(|part| !is_or(part)).cloned().collect();
+    let beside = Known::with_all(atoms, false, Some(around.clone()));
     let mut kept = Vec::new();
-    for part in conjuncts(&guard) {
-        let known = if is_or(part) { &beside } else { &around };
-        if Known::truth(Some(known), part, true, context)? != Some(true) {
+    for part in parts {
+        let known = if is_or(&part) { &beside } else { &around };
+        if !Known::implies(Some(known), part, false, context)? {
             kept.push(part.clone());
         }
     }
-    if kept.len() == conjuncts(&guard).len() {
+    if kept.len() == parts.len() {
         return Ok(guard);
     }
     domain::conjoin(&kept, context)
@@ -2028,7 +1999,7 @@ fn diff_term(
             } => {
                 let mut res = pop_diff_one(&mut results)?;
                 preserve_dropped_bases(&orig_branch, &mut res, context)?;
-                if Known::truth(Some(&known), &res.cond, true, context)? == Some(true) {
+                if Known::implies(Some(&known), &res.cond, false, context)? {
                     res.cond = Term::truth(true, context)?;
                     results.push(res);
                     continue;
@@ -2079,7 +2050,7 @@ fn diff_term(
                 let mut inner_cond = domain::combine_piecewise_condition(
                     &true_c, &guard, &da.cond, &db.cond, context,
                 )?;
-                if Known::truth(Some(&known), &inner_cond, true, context)? == Some(true) {
+                if Known::implies(Some(&known), &inner_cond, false, context)? {
                     inner_cond = true_c.clone();
                 }
                 if domain::is_truth(&stab) == Some(true) {
@@ -2111,6 +2082,10 @@ fn diff_term(
 }
 
 /// Dispatches one visited value node in [`diff_term`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal helper passing the traversal state and differentiation scope"
+)]
 fn visit_diff_node(
     node: Term,
     known: Rc<Known>,
@@ -2222,6 +2197,10 @@ fn visit_diff_node(
 }
 
 /// Dispatches a `Call` node (`Registered` or `Formal`) in [`diff_term`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal helper passing the traversal state and differentiation scope"
+)]
 fn visit_diff_call(
     node: Term,
     known: Rc<Known>,
@@ -2385,9 +2364,14 @@ fn visit_diff_call(
                 let a = &node.children()[1];
                 let b = &node.children()[2];
                 let g_simp = refine::simplify_condition_only(g, scope, context)?;
-                let truth = match domain::is_truth(&g_simp) {
-                    None => Known::truth(Some(&known), &g_simp, true, context)?,
-                    _ => None,
+                let truth = if domain::is_truth(&g_simp).is_some() {
+                    None
+                } else if Known::implies(Some(&known), &g_simp, false, context)? {
+                    Some(true)
+                } else if Known::implies(Some(&known), &g_simp, true, context)? {
+                    Some(false)
+                } else {
+                    None
                 };
                 if let Some(truth) = truth
                     && cond_depends(&g_simp, variable, context)?
