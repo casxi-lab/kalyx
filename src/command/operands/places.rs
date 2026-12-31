@@ -9,15 +9,15 @@
 //! value of the first one. A variable that is itself the name of a value gets one too.
 
 use std::borrow::Cow;
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::functions::{Within, build_part};
 use crate::number::Rational;
 use crate::session::Bindings;
+use crate::syntax::SyntaxTree;
 use crate::syntax::tree::{SyntaxNode, SyntaxRange, SyntaxShape, text_at};
-use crate::syntax::{self, SyntaxTerms, SyntaxTree};
 use crate::term::Term;
-use crate::{Context, Error, Result};
+use crate::{Context, Error, ErrorKind, LimitField, LimitId, Result};
 
 use super::terms::{Takes, named_value};
 use super::{Names, fault_apart, fresh_symbol, words};
@@ -31,7 +31,7 @@ pub(super) struct Places<'t> {
     /// By the end of the first operand, the last one first. So the calls in the order of a
     /// `derivative` come before it, and those in its first operand after it.
     calls: Vec<Call<'t>>,
-    /// Where the orders start that have the value 0.
+    /// Where the orders start that have the value 0, the last one first.
     zeros: Vec<usize>,
 }
 
@@ -74,6 +74,8 @@ struct Call<'t> {
     /// The symbols that the call binds, with where they stand in it.
     binds: Vec<(&'t str, SyntaxRange)>,
     kind: CallKind,
+    /// What is around the call in the whole expression.
+    within: Within,
 }
 
 /// The kind of a [`Call`].
@@ -100,9 +102,15 @@ type Known<'t> = BTreeMap<&'t str, Option<usize>>;
 /// The symbols that the calls bind under another name, with this name.
 type Captured<'t> = BTreeMap<&'t str, String>;
 
+/// Reads a text into its syntax tree.
+pub(super) type Read = fn(&str, &mut Context) -> Result<SyntaxTree>;
+
 /// The values of the names of an expression.
 struct Values<'n, 'a, 't> {
-    names: &'n Names<'a>,
+    names: &'n mut Names<'a>,
+    takes: Takes<'n>,
+    /// Reads an expression in the grammar of the operand.
+    read: Read,
     known: Known<'t>,
     /// The expression.
     text: &'t str,
@@ -144,8 +152,11 @@ impl<'t> Places<'t> {
         // A node comes after those below it, so backwards a call comes first.
         let mut ahead: Vec<(usize, Call<'t>)> = Vec::new();
         let mut around: Option<usize> = None;
+        // Where the last outermost `defined` starts.
+        let mut defined = usize::MAX;
         for (index, SyntaxNode { shape, range }) in nodes.iter().enumerate().rev() {
             let node = first + index;
+            let in_defined = defined < range.start;
             while let Some(call) = around.map(|around| &calls[around])
                 && range.start < call.range.start
             {
@@ -207,6 +218,10 @@ impl<'t> Places<'t> {
                 | SyntaxShape::ComplexRoot { polynomial, .. } => {
                     (*polynomial, Vec::new(), CallKind::Polynomial)
                 }
+                SyntaxShape::Defined(_) if !in_defined => {
+                    defined = range.start;
+                    continue;
+                }
                 _ => continue,
             };
             let call = Call {
@@ -215,6 +230,10 @@ impl<'t> Places<'t> {
                 end: range.end,
                 binds,
                 kind,
+                within: Within {
+                    opaque: in_defined || around.is_some(),
+                    defined: in_defined,
+                },
             };
             ahead.push((operand, call));
         }
@@ -226,16 +245,17 @@ impl<'t> Places<'t> {
             calls,
             zeros: Vec::new(),
         };
-        places.find_roles(|_, _| Ok(false))?;
+        places.find_roles(|_, _, _| Ok(false))?;
         Ok(places)
     }
 
     /// Finds the role of every symbol. `is_zero` tells whether the order of a `derivative`,
-    /// at its range, is 0: the call is then its first operand and binds nothing. When it is
-    /// asked, the roles in the order and those of the calls before this one are found.
+    /// at its range and with what is around it, is 0: the call is then its first operand and
+    /// binds nothing. When it is asked, the roles in the order and those of the calls before
+    /// this one are found.
     fn find_roles(
         &mut self,
-        mut is_zero: impl FnMut(&Self, SyntaxRange) -> Result<bool>,
+        mut is_zero: impl FnMut(&Self, SyntaxRange, Within) -> Result<bool>,
     ) -> Result<()> {
         let mut binders: BTreeMap<&str, Binders> = BTreeMap::new();
         // The calls around a symbol, the innermost last. From the right to the left each
@@ -260,7 +280,7 @@ impl<'t> Places<'t> {
             }
             for call in inner.into_iter().rev() {
                 if let CallKind::Derivative(Some(order)) = self.calls[call].kind
-                    && is_zero(self, order)?
+                    && is_zero(self, order, self.calls[call].within)?
                 {
                     self.calls[call].kind = CallKind::Derivative(None);
                     self.calls[call].binds.clear();
@@ -321,13 +341,14 @@ impl<'t> Places<'t> {
         let symbol = |place| self.symbols.partition_point(|at| at.range.start < place);
         let call = |place| self.calls.partition_point(|call| call.end > place);
         let calls = call(range.end)..call(range.start);
+        let zero = |place| self.zeros.partition_point(|zero| *zero >= place);
         let inner = |call: usize| calls.contains(&call).then(|| call - calls.start);
         let mut part = Self {
             text: self.text,
             range,
             symbols: self.symbols[symbol(range.start)..symbol(range.end)].to_vec(),
             calls: self.calls[calls.clone()].to_vec(),
-            zeros: Vec::new(),
+            zeros: self.zeros[zero(range.end)..zero(range.start)].to_vec(),
         };
         for call in &mut part.calls {
             call.outer = call.outer.and_then(inner);
@@ -336,7 +357,7 @@ impl<'t> Places<'t> {
             symbol.call = symbol.call.and_then(inner);
         }
         let whole: Vec<Role> = part.symbols.iter().map(|symbol| symbol.role).collect();
-        part.find_roles(|_, _| Ok(false))?;
+        part.find_roles(|_, _, _| Ok(false))?;
         for (symbol, whole) in part.symbols.iter_mut().zip(whole) {
             if symbol.role == Role::Free && whole != Role::Free {
                 symbol.role = Role::Plain;
@@ -345,47 +366,67 @@ impl<'t> Places<'t> {
         Ok(part)
     }
 
-    /// Whether the expression, which is the order of a `derivative`, is 0 with the values of
-    /// its names. An error of building it is none here: it is one where the operand is built.
-    fn is_zero(&self, values: &mut Values<'_, '_, 't>, context: &mut Context) -> Result<bool> {
-        let number_is_zero = |term: &Term| term.as_number().is_some_and(Rational::is_zero);
+    /// Whether the expression, which is the order of a `derivative` that is `within` the
+    /// operand, is 0 with the values of its names. It is read and built as the operand is.
+    /// An error of it is none here, since the operand can do without this order: it is one
+    /// where the building of the operand comes to it. Only when the work is used up, or the
+    /// request is stopped, this is an error at once.
+    fn is_zero(
+        &self,
+        within: Within,
+        values: &mut Values<'_, '_, 't>,
+        context: &mut Context,
+    ) -> Result<bool> {
         if let [symbol] = self.symbols.as_slice()
             && symbol.range == self.range
         {
-            let value = values
-                .of(symbol)
-                .map(|position| &values.names.values[position].1);
-            return Ok(value.is_some_and(|value| {
-                value
-                    .as_ref()
-                    .is_ok_and(|value| number_is_zero(&value.term))
-            }));
+            let value = values.of(symbol);
+            let value = value.and_then(|value| values.names.values[value].1.as_ref().ok());
+            let number = value.map(|value| value.term.as_number());
+            if let None | Some(Some(_)) = number {
+                return Ok(number.flatten().is_some_and(Rational::is_zero));
+            }
         }
-        let (text, names) = match self.rewritten(values, context)? {
-            Some(Rewritten { text, names, .. }) => (Cow::Owned(text), names),
+        let mark = context.mark();
+        let order = self.built(within, values, context);
+        context.restore(mark);
+        match order {
+            Ok(order) => Ok(order.as_number().is_some_and(Rational::is_zero)),
+            Err(error) if ends_request(&error) => Err(error.without_span()),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// The term of the expression, which is `within` the operand, with the values of its names.
+    fn built(
+        &self,
+        within: Within,
+        values: &mut Values<'_, '_, 't>,
+        context: &mut Context,
+    ) -> Result<Term> {
+        let new = match self.rewritten(values, context)? {
+            Some(new) => new,
             None => {
-                let named = self.symbols.iter().filter_map(|symbol| {
-                    let position = values.of(symbol)?;
-                    Some((symbol.range.start - self.range.start, position))
-                });
-                (
-                    Cow::Borrowed(text_at(self.text, self.range)?),
-                    named.collect(),
-                )
+                let start = self.range.start;
+                let named = self.symbols.iter();
+                let named = named.filter_map(|symbol| Some((symbol, values.of(symbol)?)));
+                let named = named.map(|(symbol, value)| (symbol.range.start - start, value));
+                Rewritten {
+                    text: String::from(text_at(self.text, self.range)?),
+                    names: named.collect(),
+                    zeros: self.zeros.iter().map(|zero| zero - start).collect(),
+                }
             }
         };
-        let tree = syntax::read_tree(&text, context).map_err(Error::without_span)?;
-        let root = tree.nodes.len().saturating_sub(1);
-        let nodes = named_nodes(&tree, &names);
-        let mut terms = SyntaxTerms::new(tree);
-        for (node, position) in nodes {
-            let value = values.names.values[position].1.as_ref();
-            let value = value.map(|value| value.term.clone());
-            terms.place(node, value.map_err(Error::clone))?;
+        let tree = (values.read)(&new.text, context)?;
+        values.names.nodes = named_nodes(&tree, &new.names);
+        values.names.zeros = new.zeros;
+        match values.takes {
+            Takes::Function | Takes::Numeric => {
+                build_part(&new.text, tree, values.names, within, context)
+            }
+            Takes::Term | Takes::Ring(_) => values.names.build(&new.text, tree, context),
         }
-        let order = terms.term(&text, root, context);
-        let order = fault_apart(order.map_err(Error::without_span))?;
-        Ok(order.is_ok_and(|order| number_is_zero(&order)))
     }
 
     /// The symbols that a call binds around a value which has them, each with another name.
@@ -433,17 +474,18 @@ impl<'t> Places<'t> {
             if !meet(&places, &any) {
                 continue;
             }
-            let free = match values.free.entry(position) {
-                Entry::Occupied(free) => free.into_mut(),
-                Entry::Vacant(free) => {
+            let free = match values.free.get(&position) {
+                Some(free) => free,
+                None => {
                     let mut symbols = value.term.free_symbols(context)?;
                     if let Some((condition, _)) = &value.stored {
                         symbols.extend(condition.free_symbols(context)?);
                     }
-                    free.insert(symbols.into_iter().collect())
+                    let symbols = symbols.into_iter().collect();
+                    &*values.free.entry(position).or_insert(symbols)
                 }
             };
-            for symbol in free.iter() {
+            for symbol in free {
                 let part = parts.binary_search_by_key(&symbol.as_str(), |(name, _)| name);
                 if let Ok(part) = part
                     && let (name, parts) = &parts[part]
@@ -587,6 +629,19 @@ fn meet(places: &[usize], parts: &[(usize, usize)]) -> bool {
     }
 }
 
+/// Whether `error` ends a request wherever it comes up: the work is used up, or the
+/// request is stopped. Any other limit is one of the value that is built.
+fn ends_request(error: &Error) -> bool {
+    match error.kind() {
+        ErrorKind::ResourceLimit => {
+            let exceeded = error.exceeded();
+            exceeded.is_some_and(|exceeded| *exceeded.id() == LimitId::Field(LimitField::Work))
+        }
+        ErrorKind::Cancelled | ErrorKind::DeadlineExceeded => true,
+        ErrorKind::Fault(_) => false,
+    }
+}
+
 /// A text that is read instead of an expression, and its tree.
 type ReadInstead = (Cow<'static, str>, SyntaxTree);
 
@@ -602,18 +657,19 @@ fn named_nodes(tree: &SyntaxTree, names: &BTreeMap<usize, usize>) -> BTreeMap<us
 impl<'a> Names<'a> {
     /// The names of the expression with `places` that `bindings` binds, in the places of
     /// its tree, or in those of the text and the tree that are read instead, by `read`.
-    /// No error has a span in that text.
+    /// `read_part` reads a part of it that is an expression. No error has a span in that text.
     ///
     /// Charges for each distinct name, from the left to the right, its bytes and one
     /// unit, bound or not, and what the term of its value costs. When the first operand of
-    /// a call has a name with a value, a walk of each value for its symbols joins these,
-    /// where a call binds a symbol around it, and the building of each order that is
-    /// neither a numeral nor a name, to see whether it is 0. Another text is charged as
-    /// every text is, and for each byte that is new. Only a request failure is an error.
+    /// some call has a name with a value, these are joined by a walk of each value for its
+    /// symbols, where a call binds a symbol around it, and by the reading and building of
+    /// each order that is neither a numeral nor the name of a number, to see whether it is
+    /// 0, if a symbol is in the first operand of its `derivative`. Another text is charged
+    /// as every text is, and for each byte that is new. Only a request failure is an error.
     pub(super) fn read(
         bindings: &'a Bindings,
         mut places: Places<'_>,
-        read: fn(&str, &mut Context) -> Result<SyntaxTree>,
+        (read, read_part): (Read, Read),
         takes: Takes<'_>,
         context: &mut Context,
     ) -> Result<(Self, Option<ReadInstead>)> {
@@ -634,7 +690,9 @@ impl<'a> Names<'a> {
             }
         }
         let mut values = Values {
-            names: &names,
+            names: &mut names,
+            takes,
+            read: read_part,
             known,
             text: text_at(places.text, places.range)?,
             used: None,
@@ -644,7 +702,9 @@ impl<'a> Names<'a> {
         let is_in_operand =
             |symbol: &Symbol<'_>| symbol.call.is_some() && values.of(symbol).is_some();
         let rewritten = if symbols.any(is_in_operand) {
-            places.find_roles(|places, order| places.part(order)?.is_zero(&mut values, context))?;
+            places.find_roles(|places, order, within| {
+                places.part(order)?.is_zero(within, &mut values, context)
+            })?;
             places.rewritten(&mut values, context)?
         } else {
             None
@@ -656,16 +716,15 @@ impl<'a> Names<'a> {
             names.is_rewritten = true;
             return Ok((names, Some((Cow::Owned(new.text), tree))));
         }
-        let mut found = Vec::new();
+        let mut nodes = BTreeMap::new();
+        let mut ranges = Vec::new();
         for symbol in &places.symbols {
             if let Some(position) = values.of(symbol) {
-                found.push((symbol.node, symbol.range, position));
+                ranges.push(symbol.range);
+                nodes.insert(symbol.node, position);
             }
         }
-        for (node, range, position) in found {
-            names.ranges.push(range);
-            names.nodes.insert(node, position);
-        }
+        (names.nodes, names.ranges) = (nodes, ranges);
         names.zeros = places.zeros.into_iter().collect();
         Ok((names, None))
     }

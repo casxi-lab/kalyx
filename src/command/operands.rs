@@ -62,7 +62,7 @@ use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
 use super::{Operand, Request};
-use places::Places;
+use places::{Places, Read};
 use terms::{Takes, ball_of};
 
 /// The message of a name that the session does not bind.
@@ -422,6 +422,7 @@ fn read_named(
     };
     let tree = read(text, context)?;
     let places = Places::find(text, &tree.nodes, 0)?;
+    let read = (read, syntax::read_tree as Read);
     let (names, apart) = Names::read(bindings, places, read, takes, context)?;
     let (text, tree) = apart.unwrap_or((Cow::Borrowed(text), tree));
     let mark = context.mark();
@@ -737,7 +738,8 @@ impl<'a> FunctionText<'a> {
         };
         let takes = taken.map_or(Takes::Function, |_| Takes::Numeric);
         let places = Places::find(text, &tree.nodes, 0)?;
-        let (mut names, apart) = Names::read(bindings, places, syntax::read_tree, takes, context)?;
+        let read: (Read, Read) = (syntax::read_tree, syntax::read_tree);
+        let (mut names, apart) = Names::read(bindings, places, read, takes, context)?;
         let (text, tree) = apart.unwrap_or((Cow::Borrowed(text), tree));
         if let Some(taken) = taken {
             balls = names.name_balls(bindings, &text, taken, context)?;
@@ -1004,8 +1006,8 @@ impl LiteralSource for &mut SessionLiteral<'_, '_> {
             }
         } else if let Some(places) = self.expressions.remove(&index) {
             let range = places.range();
-            let read =
-                |text: &str, context: &mut Context| syntax::read_literal_tree(text, None, context);
+            let read: Read = |text, context| syntax::read_literal_tree(text, None, context);
+            let read = (read, read);
             let (names, apart) = Names::read(self.bindings, places, read, Takes::Term, context)?;
             let term = if let Some((text, tree)) = apart {
                 let root = tree.nodes.len().saturating_sub(1);

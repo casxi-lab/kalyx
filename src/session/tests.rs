@@ -4539,6 +4539,50 @@ fn an_operand_that_is_read_again_costs_its_new_bytes_and_the_reading() {
     assert_eq!(work_of(&captured, input), expected);
 }
 
+// An order that is neither a numeral nor the name of a number is read and built once more,
+// to see whether it is 0, when the first operand of some call has a name with a value and
+// that of its own `derivative` has a symbol.
+#[test]
+fn an_order_is_built_once_more_where_a_call_has_a_name() {
+    let mut session = Session::new();
+    bind(&mut session, "y", "simplify", "t");
+    bind(&mut session, "z", "simplify", "1");
+    // What the order `1 + 1` costs more than `2`.
+    let more = |input: &str| {
+        let [sum, numeral] = ["1 + 1", "2"].map(|order| input.replace("ORDER", order));
+        work_of(&session, &sum) - work_of(&session, &numeral)
+    };
+    let once = more("y + derivative(p^2, p, ORDER)");
+    let c = &mut fresh();
+    crate::syntax::parse("1 + 1", c).unwrap();
+    let again = once + c.work_used();
+    for (input, expected) in [
+        ("substitute(3*q, q = 2) + derivative(p^2, p, ORDER)", once),
+        ("derivative(y*p, p, 1) + derivative(4, p, ORDER)", once),
+        ("derivative(y*p, p, 1) + derivative(q, p, ORDER)", again),
+        ("derivative(y*p, p, 1) + derivative(z, p, ORDER)", again),
+        ("substitute(y*q, q = 2) + derivative(p^2, p, ORDER)", again),
+    ] {
+        assert_eq!(more(input), expected, "{input}");
+    }
+}
+
+// The conditions of a stored function value are compared with those that its term has once
+// each, so that a value with many of them can stand in a call.
+#[test]
+fn a_value_with_many_conditions_can_stand_in_a_call() {
+    let [half, all] = [130, 260].map(|count| {
+        let logarithms: Vec<String> = (0..count).map(|i| format!("log(s{i})")).collect();
+        let mut session = Session::new();
+        bind(&mut session, "f", "fexpr", &logarithms.join(" + "));
+        let c = &mut fresh();
+        let outcome = session.execute(&at(&session, "fexpr", "derivative(f*t, t, 1)"), c);
+        assert!(outcome.result().is_ok(), "{count}: {outcome:?}");
+        c.work_used()
+    });
+    assert!(all < 3 * half, "{half}, {all}");
+}
+
 // The new text has to fit in the limits by itself: a request fails at the bounds of the
 // text that is read again, as when it sends this text.
 #[test]

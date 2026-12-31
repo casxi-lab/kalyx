@@ -485,24 +485,34 @@ of the session.
   `derivative` or a `substitute` around the name binds. Where it would be, the
   calls bind another one in the whole operand: the same name with `_` after it,
   as often as makes it none of the words of the operand and none of the symbols
-  of the values. A `derivative` in whose first operand its variable is written
-  then stands in a `substitute`, which gives the new symbol the value of the
-  old one: after `y` is bound to `1/(x - 1)`, `simplify` of
-  `derivative(x*y, x, 1)` is
+  of the values; in a collection literal each element that is an expression is
+  an operand by itself here. The variable of a `derivative` is also a symbol
+  outside it. Where it is free in the first operand and no `substitute` around
+  the call binds it, a `substitute` around the outermost such `derivative` gives
+  the new symbol the value of the old one: after `y` is bound to `1/(x - 1)`,
+  `simplify` of `derivative(x*y, x, 1)` is
   `substitute(derivative(x_*(-1 + x)^(-1), x_, 1), x_ = x)`, that of
-  `derivative(t*y, x, 1)` is `derivative(t*(-1 + x)^(-1), x_, 1)`, and that of
-  `substitute(x*y, x = 3)` is `substitute(x_*(-1 + x)^(-1), x_ = 3)`. A
-  variable that is itself the name of a value gets a `substitute` in the same
-  way: after `x` is bound to `5`, `simplify` of `derivative(x^2, x, 1)` is
-  `substitute(derivative(x^2, x, 1), x = 5)`. An operand that changes so is
-  read a second time, as the text with these symbols, and then no error of
-  building it has a span. A `derivative` with an order whose value is 0 binds
-  nothing and changes nothing; of two that stand in each other, the outer one
-  is looked at first.
+  `derivative(t*y, x, 1)` is `derivative(t*(-1 + x)^(-1), x_, 1)`, that of
+  `substitute(x*y, x = 3)` is `substitute(x_*(-1 + x)^(-1), x_ = 3)`, and that
+  of `substitute(derivative(x*y, x, 1), x = 3)` has no third call. A variable
+  that is itself the name of a value gets a `substitute` in the same way: after
+  `x` is bound to `5`, `simplify` of `derivative(x^2, x, 1)` is
+  `substitute(derivative(x^2, x, 1), x = 5)`. An operand that changes so is read
+  a second time, as the text with these symbols, and then no error of building
+  it has a span. The new `substitute` has the order of the `derivative` in its
+  first operand too, where a branch that is `undefined` is an error: `fexpr` of
+  `derivative(x*y, x, piecewise(q > 0, 1, undefined))` fails with
+  `FaultKind::OutsideDomain`, while that of
+  `derivative(t*y, t, piecewise(q > 0, 1, undefined))` has the condition
+  `q > 0`. A `derivative` with an order whose value is 0 binds nothing and
+  changes nothing; of two that stand in each other, the outer one is looked at
+  first. An order that cannot be read or built, or that exceeds a limit other
+  than `max_work`, is not 0, and its error counts only when the building comes
+  to it.
 - **Answers that are still missing.** `approx` has no numerical rule for a
-  `derivative` of order 1 or more, also where the answer does not need its
-  value, and a condition around one can take much work. After `w` is bound to
-  `1/(y - 1)/(x - y) - 1/(y - 1)/(x - y)`, `approx` of
+  `derivative` of order 1 or more, also where it cancels, unless it is in a
+  branch that is not selected, and a condition around one can take much work.
+  After `w` is bound to `1/(y - 1)/(x - y) - 1/(y - 1)/(x - y)`, `approx` of
   `piecewise(defined(0*piecewise(1/y*(0/(y - 1)) != 1, derivative(w, y, 1)*piecewise(y <= 1, 1/x, y - 1), 1/x) + y), 3, 4)`
   at `x = 0` and `y = i`, where this is 4, runs out of the default `max_work`,
   and with a larger one it is `MathState::Undecided`, as for the text written
@@ -644,16 +654,21 @@ text, or in parentheses, it stands for its terms.
   charges what building its terms does, also once for each distinct name, and
   the place of a name charges the one unit of a syntax node; in a function
   expression the place of a value that is no `function-value` also charges the
-  walk that finds its domain, and a `defined` around a stored function value
-  the terms that ask for its condition. When a `derivative` or a `substitute`
-  around a name binds a symbol, a walk of its value for its symbols is charged
-  as well, once for the name. An operand that is read a second time charges a
-  walk of the values of all its names, one unit for each byte that is new, and
-  the reading of the new text as that of every text; when the order of a
-  `derivative` is neither a numeral nor a name, it can be built once more to
-  see whether it is 0. The new text has to fit in `max_input_bytes`,
-  `max_nodes` and `max_depth` by itself, though the request does not send it:
-  a request can be too large for a limit that its own text keeps.
+  walk that finds its domain, and a `defined` around a stored function value the
+  terms that ask for its condition. In the first operand of a `derivative` or a
+  `substitute` the place of a `function-value` charges that walk too, one
+  comparison of the parts of its condition with those of the domain, in which
+  each part is passed once, and the summands that it adds. When a `derivative`
+  or a `substitute` around a name binds a symbol, a walk of its value for its
+  symbols is charged as well, once for the name. An operand that is read a
+  second time charges a walk of the values of all its names, one unit for each
+  byte that is new, and the reading of the new text as that of every text. When
+  a name with a value is in the first operand of any of these calls, every order
+  in the operand that is neither a numeral nor the name of a number is read and
+  built once more, to see whether it is 0, if a symbol is in the first operand
+  of its `derivative`. The new text has to fit in `max_input_bytes`, `max_nodes`
+  and `max_depth` by itself, though the request does not send it: a request can
+  be too large for a limit that its own text keeps.
   What these charge can change between releases, and with it the amount that
   `Required` names when a request runs out of `max_work`: [work is not compared
   across releases](../command/contract.md#the-request-and-its-order).
@@ -909,7 +924,7 @@ for each distinct symbol of the two.
 | Step 2b, the version of a typed method | one unit | no |
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name, each place of a bare name in a collection literal) | $m + 1$ units | $O(\log n)$ comparisons |
-| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, and a `defined` around a stored function value builds the terms that ask for its condition; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When a `derivative` or a `substitute` around a name binds a symbol, also one walk of its value; when such a call binds another symbol instead, also a walk of the values of all names, the bytes that are new in the text, and reading it a second time; and when the first operand of a `derivative` holds a name, reading and building an order in the operand that is neither a numeral nor a name, once for each `derivative` in whose order it is | only through the lookups |
+| Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, a `defined` around a stored function value builds the terms that ask for its condition, and in the first operand of a `derivative` or a `substitute` the place of a `function-value` costs the walk that finds its domain, one pass over the parts of its condition and of this domain, and the summands of those that are new; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When a `derivative` or a `substitute` around a name binds a symbol, also one walk of its value; when such a call binds another symbol instead, also a walk of the values of all names, the bytes that are new in the text, and reading it a second time; and when the first operand of some `derivative` or `substitute` holds a name with a value, reading and building each order in the operand that is neither a numeral nor the name of a number and whose `derivative` has a symbol in its first operand, once more for each `derivative` in whose order it is | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
 | Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record`, `map` and `iterator` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map` or `iterator`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |

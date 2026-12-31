@@ -58,7 +58,7 @@ mod substitute;
 mod tests;
 mod witness;
 
-pub(crate) use build::{NamedValue, Names, build_from_syntax};
+pub(crate) use build::{NamedValue, Names, Within, build_from_syntax, build_part};
 pub(crate) use series::MAX_SERIES_POWER;
 pub use series::SeriesExpansion;
 pub use substitute::substitute_term;

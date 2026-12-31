@@ -4,6 +4,7 @@
 //! Neither builder uses native recursion: both run over explicit heap stacks
 //! and charge every visited node. Assumptions are merged here, never consulted.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
@@ -175,6 +176,65 @@ pub(crate) fn build_from_syntax(
     context: &mut Context,
 ) -> Result<FunctionValue> {
     let whole = SyntaxRange::new(0, source.len());
+    let (root, nodes) = build_root(source, tree, names, Within::default(), context)?;
+    let taken = names
+        .nodes
+        .iter()
+        .filter(|(node, _)| nodes[**node].is_none());
+    let positions: BTreeSet<_> = taken.map(|(_, position)| *position).collect();
+    for position in positions {
+        let value = names.values[position].1.as_ref().ok();
+        if let Some((_, stored)) = value.and_then(|value| value.stored.as_ref()) {
+            assumptions = assumptions.merge(stored, context)?;
+            names.reached.push(stored);
+        }
+    }
+
+    let (clean_term, witness_cond) = spanned(
+        witness::remove_negative_exponents(&root.term, context),
+        whole,
+    )?;
+    let final_cond = spanned(
+        domain::conjoin(&[root.condition, witness_cond], context),
+        whole,
+    )?;
+    spanned(
+        FunctionValue::separated(clean_term, final_cond, assumptions, context),
+        whole,
+    )
+}
+
+/// The term that [`build_from_syntax`] builds for a part of an expression that is `within`
+/// it: `tree` is the syntax tree of `source`, the text of this part, with `names`.
+pub(crate) fn build_part(
+    source: &str,
+    tree: SyntaxTree,
+    names: &Names<'_>,
+    within: Within,
+    context: &mut Context,
+) -> Result<Term> {
+    Ok(build_root(source, tree, names, within, context)?.0.term)
+}
+
+/// What is around a part of an expression.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Within {
+    /// The first operand of a call or a `defined`: a `piecewise` with two equal branches
+    /// stays there.
+    pub(crate) opaque: bool,
+    /// A `defined`.
+    pub(crate) defined: bool,
+}
+
+/// Builds the root of `tree`, and gives also the nodes that the building did not come to.
+fn build_root(
+    source: &str,
+    tree: SyntaxTree,
+    names: &Names<'_>,
+    within: Within,
+    context: &mut Context,
+) -> Result<(BuiltValue, Vec<Option<SyntaxNode>>)> {
+    let whole = SyntaxRange::new(0, source.len());
     let count = tree.nodes.len();
     if count == 0 {
         return Err(Error::new(
@@ -188,10 +248,15 @@ pub(crate) fn build_from_syntax(
     let mut vals: Vec<Option<BuiltValue>> = (0..count).map(|_| None).collect();
     let mut stack = vec![SyntaxStep::Eval {
         index: root_index,
-        opaque: false,
+        opaque: within.opaque,
     }];
 
     let mut around = Around::default();
+    around.regions.push(Region {
+        last: root_index,
+        stored_only: within.defined,
+        in_term: false,
+    });
     while let Some(step) = stack.pop() {
         let named = run_named_step(
             source,
@@ -208,32 +273,8 @@ pub(crate) fn build_from_syntax(
             )?;
         }
     }
-    let taken = names
-        .nodes
-        .iter()
-        .filter(|(node, _)| nodes[**node].is_none());
-    let positions: BTreeSet<_> = taken.map(|(_, position)| *position).collect();
-    for position in positions {
-        let value = names.values[position].1.as_ref().ok();
-        if let Some((_, stored)) = value.and_then(|value| value.stored.as_ref()) {
-            assumptions = assumptions.merge(stored, context)?;
-            names.reached.push(stored);
-        }
-    }
-
     let root = take_val(&mut vals, root_index, whole)?;
-    let (clean_term, witness_cond) = spanned(
-        witness::remove_negative_exponents(&root.term, context),
-        whole,
-    )?;
-    let final_cond = spanned(
-        domain::conjoin(&[root.condition, witness_cond], context),
-        whole,
-    )?;
-    spanned(
-        FunctionValue::separated(clean_term, final_cond, assumptions, context),
-        whole,
-    )
+    Ok((root, nodes))
 }
 
 /// How a part of the syntax tree keeps the conditions of what is built in it.
@@ -416,11 +457,19 @@ fn with_condition(
     let zero = Term::number(Rational::from(0_i64), context)?;
     let one = Term::number(Rational::from(1_i64), context)?;
     let mut summands = vec![term.clone()];
-    'parts: for part in parts_of(condition) {
-        for own in parts_of(own) {
-            if own.equals(part, context)? {
-                continue 'parts;
+    // Both conditions have their parts in the order of the terms.
+    let mut own = parts_of(own).iter().peekable();
+    for part in parts_of(condition) {
+        let mut order = Ordering::Greater;
+        while let Some(next) = own.peek() {
+            order = next.compare(part, context)?;
+            if order != Ordering::Less {
+                break;
             }
+            own.next();
+        }
+        if order == Ordering::Equal {
+            continue;
         }
         let base = match part.as_condition() {
             Some((CondShape::Comparison(Relation::Ne), [left, right])) => {
