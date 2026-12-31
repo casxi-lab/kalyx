@@ -153,7 +153,8 @@ kalyx, and the values that are given for them were derived without it:
   compares these answers too, and
   `a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one` checks
   with `approx`, at the 35 points of the rows without a `derivative` in the
-  input, that the condition holds exactly where the input has a derivative.
+  input, that the condition holds exactly where the input has a derivative, once
+  every `derivative` that the condition asks for counts as one that exists.
 - `names_in_calls.tsv` holds 410 requests with a name of a session in the first
   operand of a `derivative` or a `substitute`, or beside one: every kind of value
   that can stand there and every kind that cannot, values that leave a part
