@@ -110,7 +110,7 @@ this contract for:
   variable nor `input` and has no required role; and, in the order of a
   request and in the rule below that repeats it, that such an operation,
   unless it is session-only, goes from step 2 to step 8 when `execute` runs
-  it with an empty operand table); and
+  it with an empty operand table);
 - release 0.3 on 2026-12-31 (corrections of the text that change no
   behavior of a released request: what `input` can hold; in the order of a
   request, what checks the length of `input`, and, there and in the rule below
@@ -128,7 +128,22 @@ this contract for:
   which the field of the text now refers for its exceptions, when the text of
   a collection or an iterator gives the value back; and, in the session
   contract, that step 9 credits a removed binding and replaced assumptions
-  too).
+  too); and
+- release 0.3 on 2026-12-31, after the item before this one (a third change of
+  results of released operations, of `f-diff` alone and also where nothing
+  cancels: requests that run out of a default limit earlier, by up to two layers
+  where a `piecewise` stands in the condition of another one, by up to a third
+  of the operands where a condition joins many of them and, in one request that
+  was found, from the order 4 on instead of 11, and others that run out later;
+  the value and the condition that are written differently, also for an input
+  without an `and` and an `or`; answers that said that there is no derivative
+  and give it now, where one operand of an `and` or an `or` decides it and
+  another one has no truth value; answers that were right in release 0.2 and are
+  wrong now, at points beside which the input has no value; and, in the text
+  about the first change, that the condition of `f-diff` no longer loses its
+  truth value where it was true, and which limit an example runs out of; all as
+  listed in
+  [changed results of released operations](#changed-results-of-released-operations)).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -1296,18 +1311,23 @@ command line compares its lines with those of the entry, byte for byte.
 ### Changed results of released operations
 
 This section lists how the results of the 65 operations of release 0.2 differ in
-release 0.3, under the default limits, by two changes. The *first change* is
+release 0.3, under the default limits, by three changes. The *first change* is
 about parts of an expression that cancel; everything down to "The second change"
-is about it alone, but for the items of "What a caller has to check" that are
-marked as belonging to the second change. The *second change* is about the
-points where a part has no value: how a substitution treats them inside
-`defined`, inside a formal call and in the branches of some `piecewise`, and
-which of them a condition names. The paragraph "The second change" at the end
-lists it. It changes `f-subs`, `subs`, `f-series` and `f-ask`, **also where
-nothing cancels**. An `f-ask` of `1/x` with `property=real` and `scope=x: real`
-tells release 0.3 from release 0.2 and from the builds between them that have
-the first change only: the condition of the answer is `x != 0` in release 0.3
-and `true` in the others.
+is about it alone, but for what is marked there as belonging to the second or
+the third change. The *second change* is about the points where a part has no
+value: how a substitution treats them inside `defined`, inside a formal call and
+in the branches of some `piecewise`, and which of them a condition names. The
+paragraph "The second change" at the end lists it. It changes `f-subs`, `subs`,
+`f-series` and `f-ask`, **also where nothing cancels**. An `f-ask` of `1/x` with
+`property=real` and `scope=x: real` tells release 0.3 from release 0.2 and from
+the builds between them that have the first change only: the condition of the
+answer is `x != 0` in release 0.3 and `true` in the others. The *third change*
+is about the points where an operand of an `and` or an `or` has no truth value,
+in the conditions that `f-diff` writes. The paragraph "The third change" lists
+it. It changes `f-diff` alone, **also where nothing cancels**. An `f-diff` in
+`y` of `piecewise(or(y < 1, 1/x != 1), y, 5)` tells release 0.3 from release 0.2
+and from the builds between them without this change: `x != 0` is an operand of
+the condition of the answer in the others and not in release 0.3.
 
 The 58 lines of [`vectors/r02.tsv`](#the-answer-vectors-across-releases) keep
 their bytes. The first change also keeps the bytes of every request in which
@@ -1324,7 +1344,7 @@ both branches: the condition held $x \ne 0$ and holds it only for $x \gt 1$ now.
 the condition under which a rule holds: `f-diff` in `x` of
 `sqrt(x)*piecewise(x > t, 1, 2)*log(y)` with `scope=x: nonnegative, t: negative`
 has the same value as before and $y \ne 0$ a second time in its condition, and
-needs 1,672 units of `max_work` instead of 1,573. The message of an error is not
+needs 1,673 units of `max_work` instead of 1,573. The message of an error is not
 part of the interface and is not listed, and neither is what [a correction of a
 charge](#command-entry) changes. In the requests below, the
 operands are written as in the [argument
@@ -1352,7 +1372,8 @@ the rule in full.
 
 **Classes.** A request that holds a scoped call and a part that cancels can
 change in these ways. An operation is in a row when one of the compared requests
-showed it.
+showed it. By the third change, `f-diff` changes also without such a part, by
+C5, C6, C8, C9, C10 and C11.
 
 | Class | Operations |
 | --- | --- |
@@ -1391,6 +1412,14 @@ No operation of release 0.2 showed an answer that becomes the state `Undecided`.
 - Cancelled calls under the default limits, above all nested ones and those in
   `f-diff` with an `order` of 2 or more (C5): a larger `max_work`, `max_nodes` or
   `max_depth` can give the answer.
+- An `f-diff` under the default limits where a `piecewise` stands in the
+  condition of another one, where a condition joins many operands, or with an
+  `order` of 3 or more: a larger `max_work` can give the answer (the third
+  change).
+- The value and the condition of `f-diff` where they are compared as text or are
+  part of the key of a cache, also where nothing cancels (the third change).
+- A condition of `f-diff` that holds, where it is taken for a sign that the
+  input has a value beside the point (C10 and the third change).
 - The condition of `f-ask`, `f-series` and `f-subs` where it is compared as text
   or is part of the key of a cache, also for an input in which nothing cancels
   (the second change).
@@ -1428,7 +1457,7 @@ No operation of release 0.2 showed an answer that becomes the state `Undecided`.
 | C3 | `f-series` in `x` of `x^2`, `center=1 + 0*piecewise(2 > 1, 1, 1/sqrt(2))`, `order=2` | `...; coefficients: [0: 1, 1: 2]; ...` | `...; unevaluated)` |
 | C4 | `ask` of `1/x + 0*piecewise(x > 1, 1/x, 1)`, `property=nonzero`, `scope=x: real` | `true; evidence: proved` | `unknown; evidence: unknown`: the kept call is a second term, about which nothing is known |
 | C5 | `f-subs` of `piecewise(or(0*piecewise(t > 0, 1, 1/t) > 0, y > 0), 3, 4)`, `binding=x = 0` | `piecewise(y > 0, 3, 4)` with a condition | `ResourceLimit`, `max_nodes` |
-| C5 | `f-diff` in `y` of `0*piecewise(y <= 0, z/z, 1/x)`, `order=3`, `scope=y: real` | `0` with the condition `and(x != 0, z != 0)` | `ResourceLimit`, `max_nodes`: each step computes the conditions of the branches again |
+| C5 | `f-diff` in `y` of `0*piecewise(y <= 0, z/z, 1/x)`, `order=3`, `scope=y: real` | `0` with the condition `and(x != 0, z != 0)` | `ResourceLimit`, `max_work`: each step computes the conditions of the branches again |
 | C6 | `f-subs` of `x + 0*piecewise(x == 0, 1, 1/x)`, `binding=x = 0` | `OutsideDomain` | `0` |
 | C6 | `f-refine` of `y + 0*piecewise(y > 1, 1/x, 1)`, `scope=x: zero` | `OutsideDomain` | `y` with the condition `not(y > 1)` |
 | C6 | `eval` of `3 + 0*substitute(1/t, t = 2)` | `UnknownSymbol` | `3 + 0*substitute(t^(-1), t = 2)` |
@@ -1457,7 +1486,9 @@ things have no condition in release 0.2 and have none now:
 The [terms contract](../terms/contract.md#negative-exponents-and-witnesses)
 states the first three. In release 0.2, a pole in a branch that is not selected
 could make the result undefined at such a point, or make the request fail there,
-and so make up for the loss. It no longer does.
+and so make up for the loss. It no longer does. The fourth cause shows also
+where nothing cancels, by the third change: a condition of `f-diff` that did not
+hold at such a point made up for the loss, and holds there now.
 
 The fifth cause makes a condition too strong. `f-diff` works by the rules for
 sums, products and powers, and its condition asks for the derivative of every
@@ -1481,6 +1512,7 @@ gave instead, was right there.
 | function | `ineq` in `x` of `x + 0*log(piecewise(x > 1, 1/x, x)) >= 0` | `completeness=complete; solutions=Ioi(0); ...`, without $x = 0$ | `completeness=unsolved; ...; residual=x + 0*piecewise(x > 1, x^(-1), x) >= 0`, which is true at $x = 0$ | no truth value at $x = 0$ |
 | function | `f-series` in `x` of `x^2`, `center=1 + 0*log(piecewise(1 > 2, 1/(log(4) - 2*log(2)), 0))`, `order=2` | coefficients, with the condition `log(2) - 1/2*log(4) != 0`, which is false | `unevaluated`, with the condition `true` | no value, since the center holds $\log 0$ |
 | near the point | `f-diff` in `t` of `0*piecewise(t < 0, 1/x, 0)` | a condition with $x \ne 0$ | a condition that holds at $t = 0$ and $x = 0$ | no derivative at $t = 0$ where $x = 0$, since the input is undefined for $t \lt 0$ |
+| near the point, by the third change | `f-diff` in `y` of `piecewise(and(y < 2, 1/x != 1), y, y)` | a condition without a truth value at $x = 0$, $y = 2$ | 1 there, with a condition that holds | no derivative at $y = 2$ where $x = 0$, since the input is undefined for $y \lt 2$ |
 | derivative of a factor | `f-diff` in `x` of `x*abs(x) + 0*piecewise(z > 0, 1, 1/sqrt(x + 1))` | `derivative(x*abs(x), x, 1)` with a condition that holds at $x = 0$, $z = 1$ | a condition that does not hold there, since it asks for `defined(derivative(abs(x), x, 1))` where $z \gt 0$ | 0 at $x = 0$, $z = 1$ |
 
 In `eval`, `simplify`, `subs` and the four operations on relations, whose
@@ -1496,12 +1528,7 @@ such place. Every compared request of this class has one of these five causes.
 The condition of `f-series` is about its variable near `center` and not at it,
 so it is read there ([FEX-R12](../functions/contract.md#fex-r12)). An answer of
 `subs` cannot say that a bound value has no value, so the points where one has
-none are not compared for `subs`. The condition of `f-diff` can also have no
-truth value where it was true in release 0.2 and the request has a value, which
-belongs to none of the classes: `f-diff` in `y` of
-`piecewise(or(piecewise(log(t) > 0, 1/x, 1)^0 > 0, y > 2), 3, 4)` at $t = -1$,
-$x = 0$, $y = 3$, where $\log(-1) \gt 0$ has no truth value. There the answer
-gives no value, and not a wrong one.
+none are not compared for `subs`.
 
 **Requests that run out of a limit (C5).** A witness that keeps a whole call
 keeps everything inside it, and the operations on function values compute its
@@ -1524,20 +1551,20 @@ same `Context`, fails with `ResourceLimit` when it writes the line:
 
 Of the nestings that were tried, an answer is lost at the earliest with 2 layers
 for `f-refine` and `f-subs`, 3 for `f-diff` and `f-series`, and 4 for `fexpr`
-and `f-ask`, in conditions that hold `and`. For `f-diff`, `f-refine` and `f-subs`
-one cancelled call without any nesting can be enough. The `f-diff` request of C5
-above needs 616 units of `max_work` in release 0.2 and fails now since the
-condition of its third step would have more than 8,192 nodes. The `f-subs`
-request there, where the cancelled call stands in the condition of another call,
-has 80 bytes, needs 3,259 units in release 0.2, and would have a condition of
-11,855 nodes now. The other operations
-of C5 run out with 21 layers at the earliest, of `max_depth`, or, for `subs`,
-also of `max_work`: `eval` with layers that hold `and` around `or` had answers
-up to 31 layers and has none from 21 on. In all operations a request that failed
-with another error can fail with `ResourceLimit` instead (C8): with the calls
-$r_n$, `f-subs` from 2 layers on and `f-refine` and `f-diff` from 4 on. `f-subs`
-and `subs` also run out without any nesting where the bound value makes a part
-of the kept call too large, since they compute it now: `subs` of
+and `f-ask`, in conditions that hold `and`. For `f-diff`, `f-refine` and
+`f-subs` one cancelled call without any nesting can be enough. The `f-diff`
+request of C5 above needs 616 units of `max_work` in release 0.2 and runs out of
+it in its third step now; with a larger `max_work`, the condition would have
+more than 8,192 nodes there. The `f-subs` request there, where the cancelled
+call stands in the condition of another call, has 80 bytes, needs 3,259 units in
+release 0.2, and would have a condition of 11,855 nodes now. The other
+operations of C5 run out with 21 layers at the earliest, of `max_depth`, or, for
+`subs`, also of `max_work`: `eval` with layers that hold `and` around `or` had
+answers up to 31 layers and has none from 21 on. In all operations a request
+that failed with another error can fail with `ResourceLimit` instead (C8): with
+the calls $r_n$, `f-subs` from 2 layers on and `f-refine` and `f-diff` from 4
+on. `f-subs` and `subs` also run out without any nesting where the bound value
+makes a part of the kept call too large, since they compute it now: `subs` of
 `0*piecewise(x > 1, 1/x, t^4000)` with `t = x^2` was `0*x^(-1)` and fails with
 `ResourceLimit` of `max_exponent`. These numbers are the earliest that were
 found and not a bound. In the other direction, some nestings that ran out of a
@@ -1930,6 +1957,104 @@ have an answer in release 0.2 and lose it to this change, 559 have one again
 with `max_work` 200,000 and `max_nodes` 16,384, twice the defaults, and all of
 them with `max_work` 5,000,000, `max_nodes` 350,000, `max_storage_bytes`
 3,000,000 and `max_output_bytes` 700,000.
+
+**The third change: the conditions of `f-diff`.** It changes results of `f-diff`
+and of no other operation of release 0.2.
+
+*Requests that run out of a limit.* The conditions of some answers are longer,
+and their requests run out of a default limit earlier. In these nestings of
+`f-diff` in `y`, $q_0$ is `y` and $q_n$ is `piecewise(c, y, n)` with a condition
+`c` that holds the layer below, written `q`. The table gives the least $n$
+without an answer, and in parentheses the least one with the writing of the line
+included, which was measured for the build before this change and not for
+release 0.2. The limit is `max_work` now, and was `max_nodes` or `max_work`:
+
+| Condition of the layer $n$ | `order` | Release 0.2 (build before) | Release 0.3 |
+| --- | --- | --- | --- |
+| `or(q < n, 1/(x - n) != 1)` | 1 | 8 (7) | 6 (6) |
+| `or(q < n, 1/(x - n) != 1)` | 2 | 7 (6) | 6 (5) |
+| `or(q < n, 1/(x - n) < 1)` | 1 | 8 (7) | 6 (6) |
+| `or(q < n, 1/(x - n) < 1)` | 2 | 7 (7) | 5 (5) |
+| `or(q < 1/x, 1/(x - n) < t)` | 1 | 8 (7) | 6 (5) |
+| `and(q > x, 1/(x - n) >= t)` | 2 | 7 (7) | 5 (5) |
+| `or(q < 1/x, 1/(x - n) < t, 1/(t - n) < x)` | 1 | 7 (7) | 5 (5) |
+| `or(q < 1/x, 1/(x - n) < t, 1/(t - n) < x)` | 2 | 6 (6) | 4 (4) |
+
+A condition that joins many operands runs out earlier where the `scope` says
+that `y` is real: `f-diff` in `y` of
+`piecewise(or(y < 1, 1/(y - 1) != 1, ..., 1/(y - n) != 1), y, 5)`, and the same
+with `and(y > 1, ...)` in place of `or(y < 1, ...)`, with `scope=y: real`:
+
+| Least $n$ without an answer | `order` | Release 0.2 (build before) | Release 0.3 |
+| --- | --- | --- | --- |
+| `or`, poles in `y` | 1 | 62 (48) | 46 (36) |
+| `or`, poles in `y` | 2 | 11 (8) | 8 (6) |
+| `or`, poles in `x` | 1 | 65 (52) | 63 (49) |
+| `or`, poles in `x` | 2 | 15 (10) | 14 (10) |
+| `and`, poles in `y` | 1 | 54 (41) | 43 (33) |
+| `and`, poles in `y` | 2 | 9 (7) | 7 (5) |
+| `and`, poles in `x` | 1 | 54 (41) | 49 (37) |
+| `and`, poles in `x` | 2 | 12 (9) | 10 (8) |
+
+Without this `scope`, the same requests run out as before or later: with poles
+in `x`, the `or` from $n = 89$ (80) on instead of 65 (56) for the order 1, and
+from 59 (54) instead of 33 (32) for the order 2.
+
+An `order` of 3 or more can run out earlier or later also for one comparison.
+With `scope=y: real`, `piecewise(1/(y - 1) < 1, 2, 2)` has no answer from the
+order 4 (4) on instead of 5 (4), and `piecewise(y/y <= 1, 1, 1)` from 4 (4) on
+instead of 6 (5), while `piecewise(1/y != 1, y, x)` has none from 6 (6) on
+instead of 4 (4). The largest loss that was found is that of
+`piecewise(and(x^2 < 1, 1/(y + 1) != 0, or(2/(y*z) != 1, y*z > 0, y != 2)), undefined, 1)`
+without a `scope`, from the order 4 (4) on instead of 11 (11).
+
+Layers in a branch and not in the condition run out as before or later, but for
+one nesting that was tried, which loses one layer to the writing of the line:
+with the condition `or(y < n, 1/(x - n) != 1)`, `order=2` and `scope=y: real`,
+from 3 instead of 4 on. All these numbers are the earliest that were found and
+not a bound.
+
+Of 23,100 random requests with an `order` of 1 to 3, 56 that have an answer in
+release 0.2 run out of a default limit now, and 169 that ran out have an answer.
+Larger limits give the answers back: 33 of the 56 with `max_work` 200,000, 49
+with `max_nodes` 16,384 as well, both twice the defaults, 55 with `max_work`
+5,000,000 and `max_nodes` 350,000, and all of them with larger ones.
+
+*Answers that were wrong and are right now.* Where a rule of differentiation
+holds only at some points, `f-diff` writes a guard into the value and into the
+condition of the answer ([FEX-R11](../functions/contract.md#fex-r11)). In
+release 0.2 the guard took over every operand of an `and` or an `or`. Where one
+operand decided the whole and another one had no truth value, the guard had
+none, the condition did not hold, and the answer said that there is no
+derivative. Now the guard has a truth value wherever the condition that it
+guards has one:
+
+| Request | Point | Release 0.2 | Release 0.3 |
+| --- | --- | --- | --- |
+| `f-diff` in `y` of `piecewise(or(y < 1, 1/x != 1), y, 5)` | $x = 0$, $y = -1$ | no derivative | 1 |
+| `f-diff` in `y` of `piecewise(and(y > 1, 1/x != 1), y, 5)` | $x = 0$, $y = -1$ | no derivative | 0 |
+| `f-diff` in `y` of `piecewise(or(y < 1, z < 1), y, 5)` | $y = -1$, $z = i$, where $i \lt 1$ has no truth value | no derivative | 1 |
+| `f-diff` in `y` of `piecewise(or(y < 1, 1/y != 1), y, 5)`, `scope=y: real` | $y = 0$ | no derivative | 1 |
+
+An answer that asks for the derivative of a factor that has none stays as it is:
+see the fifth cause above.
+
+*Answers that were right and are wrong now (C10).* They are of the fourth cause
+alone: the input has a value at the point and none beside it, on one side or on
+both, so that it has no derivative there. The condition of release 0.2 did not
+hold there, and that of release 0.3 does. The row "near the point, by the third
+change" in the table of C10 is an example.
+
+*Answers that are written differently (C11).* The value, the condition or both
+can be longer or shorter, and mean the same at all points but these. This needs
+no `and` and no `or` in the input, since the operation writes such conditions
+itself, above all for an `order` of 2 or more and where the `scope` says that
+the variable is real. Of 1,008 inputs that are one `piecewise` with one
+comparison or predicate, this change alters no answer for the order 1; for the
+order 2 it alters none without a `scope` and 60 with `scope=y: real`, and for
+the order 3 it alters 90 and 172. Of 990 inputs without a `piecewise` it alters
+none without a `scope`, and with `scope=y: real` 1, 15 and 68 for the orders 1,
+2 and 3, among them `log(log(1/y))`.
 
 **What stays as it was.** These hold in release 0.2 and in release 0.3:
 
