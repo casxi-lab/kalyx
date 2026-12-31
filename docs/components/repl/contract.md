@@ -236,8 +236,8 @@ Of the requests whose operation is in the dispatch table, which have every role
 that it requires and an input only when it reads one, and whose roles have the
 form above, without a line feed and without white space at their ends, three
 cannot be written: one whose operation reads an input that is empty, one with a
-form feed at an end of a text, and one whose variable is empty though given, or
-holds white space.
+form feed at an end of a text and outside a string, and one whose variable is
+empty though given, or holds white space.
 
 ### Front-end line forms
 
