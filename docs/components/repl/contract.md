@@ -232,11 +232,12 @@ same cases, `tests/fixtures/startup_options.tsv`.
 - **Role.** A role goes up to the first `=` of its entry. It may not be empty or
   hold a `;` or a `\`; whether the operation has it is for the library to say.
 
-Of the requests whose operation is in the dispatch table, whose roles have the
-form above without white space at their ends, and which have an input only when
-the operation reads one, three cannot be written: one whose operation reads an
-input that is empty, one with a form feed at an end of a text, and one whose
-variable is empty though given, or holds white space.
+Of the requests whose operation is in the dispatch table, which have every role
+that it requires and an input only when it reads one, and whose roles have the
+form above, without a line feed and without white space at their ends, three
+cannot be written: one whose operation reads an input that is empty, one with a
+form feed at an end of a text, and one whose variable is empty though given, or
+holds white space.
 
 ### Front-end line forms
 

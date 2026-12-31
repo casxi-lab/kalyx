@@ -129,6 +129,10 @@ fn a_problem_that_the_fixture_does_not_show_has_its_place() {
     for (line, problem, start, end) in [
         // Of two options in conflict the later one has the place.
         (&b"--limits work=6 --work 5 eval 1"[..], both, 16, 22),
+        // The conflict comes before what follows the options.
+        (b"--work 5 --limits work=6", both, 9, 17),
+        (b"--work 5 --limits work=6 :vars", both, 9, 17),
+        (b"--work 5 --limits work=6 let a", both, 9, 17),
         // All the missing roles are named.
         (b"round 7/4", roles, 0, 9),
         // A sequence that the line cuts short goes to its end, an invalid one
@@ -136,6 +140,8 @@ fn a_problem_that_the_fixture_does_not_show_has_its_place() {
         (b"eval \xe2\x82", encoding, 5, 7),
         (b"eval \xe2\x82 1", encoding, 5, 7),
         (b"eval \xff\xff", encoding, 5, 6),
+        // It comes before an unknown command.
+        (b":nope \xff", encoding, 6, 7),
     ] {
         let found = read(line);
         let expected = Usage {
