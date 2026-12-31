@@ -1035,7 +1035,8 @@ fn session_operands_and_unbound_bare_names_follow_reading_order() {
 
     // Immediate UnknownSymbol without span at exact operand index in stateless
     // execute, an empty Session, and a non-empty Session, across all 13
-    // `literal_input` operands that require a bound symbol.
+    // `literal_input` operands of the collection commands that require a bound
+    // symbol.
     let mut empty_session = Session::new();
     let unbound_cases: [(&str, Request, u64); 15] = [
         ("col-len", Request::new("col-len", "", "missing"), 0),

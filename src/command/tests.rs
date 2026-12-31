@@ -96,7 +96,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_eighty_five_operations() {
+fn the_dispatch_table_holds_all_ninety_five_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -185,6 +185,16 @@ fn the_dispatch_table_holds_all_eighty_five_operations() {
             ("col-lookup", CommandOperation::ColLookup),
             ("col-contains", CommandOperation::ColContains),
             ("literal", CommandOperation::Literal),
+            ("iter-range", CommandOperation::IterRange),
+            ("iter-counter", CommandOperation::IterCounter),
+            ("iter-repeat", CommandOperation::IterRepeat),
+            ("iter-list", CommandOperation::IterList),
+            ("iter-zip", CommandOperation::IterZip),
+            ("iter-product", CommandOperation::IterProduct),
+            ("iter-permutations", CommandOperation::IterPermutations),
+            ("iter-combinations", CommandOperation::IterCombinations),
+            ("iter-collect", CommandOperation::IterCollect),
+            ("iter-step", CommandOperation::IterStep),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -245,7 +255,7 @@ fn the_dispatch_table_holds_all_eighty_five_operations() {
                 "the result of the operation that it runs, an `Answer` or `Settled::State`"
             }
             "session-get" => "the `Answer` of the bound value",
-            "session-vars" => "`Answer::List`",
+            "session-vars" | "iter-collect" => "`Answer::List`",
             "assume" | "assumptions" => "`Answer::AssumptionScope`",
             "simplify" => {
                 "`Answer::Term`; in a session, for an input that is the name of a stored value, also the `Answer` of that value"
@@ -256,6 +266,9 @@ fn the_dispatch_table_holds_all_eighty_five_operations() {
             "col-field" => "the `Answer` of the field value",
             "col-lookup" => "the `Answer` of the entry value",
             "literal" => "the `Answer` of the value",
+            "iter-range" | "iter-counter" | "iter-repeat" | "iter-list" | "iter-zip"
+            | "iter-product" | "iter-permutations" | "iter-combinations" => "`Answer::Iterator`",
+            "iter-step" => "`Answer::Record`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 {
@@ -386,6 +399,16 @@ col-field | v0.3.0 | input | field required identifier
 col-lookup | v0.3.0 | input | key required literal_input
 col-contains | v0.3.0 | input | key required literal_input
 literal | v0.3.0 | input | -
+iter-range | v0.3.0 | input | end required literal_input, step optional literal_input
+iter-counter | v0.3.0 | input | step optional literal_input
+iter-repeat | v0.3.0 | input | -
+iter-list | v0.3.0 | input | -
+iter-zip | v0.3.0 | input | right required literal_input
+iter-product | v0.3.0 | - | source repeatable literal_input
+iter-permutations | v0.3.0 | input | count required literal_input
+iter-combinations | v0.3.0 | input | count required literal_input
+iter-collect | v0.3.0 | input | -
+iter-step | v0.3.0 | input | -
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
@@ -1591,7 +1614,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 905;
+const M: u64 = 1_042;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -2132,10 +2155,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_196);
+    assert_eq!(B, 1_333);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1196$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1333$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2282,6 +2305,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::Tuple(_) => "Tuple",
         Answer::Record(_) => "Record",
         Answer::Map(_) => "Map",
+        Answer::Iterator(_) => "Iterator",
     }
 }
 
@@ -2323,6 +2347,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Tuple(_) => "tuple",
         Answer::Record(_) => "record",
         Answer::Map(_) => "map",
+        Answer::Iterator(_) => "iterator",
     }
 }
 
@@ -2707,6 +2732,15 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     let Settled::Value(map_answer @ Answer::Map(_)) = map_settled else {
         panic!("expected Answer::Map");
     };
+    let iterator_settled = execute(
+        &Request::new("iter-range", "", "0").with_operand("end", "3"),
+        &mut context(Limits::new()),
+    )
+    .into_result()
+    .unwrap();
+    let Settled::Value(iterator_answer @ Answer::Iterator(_)) = iterator_settled else {
+        panic!("expected Answer::Iterator");
+    };
     let answers = [
         Answer::Term(symbol.clone()),
         Answer::Divrem(super::DivremAnswer {
@@ -2749,6 +2783,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         tuple_answer,
         record_answer,
         map_answer,
+        iterator_answer,
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2955,7 +2990,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the input grammar reads it back",
             ),
             "`iterator`" => (
-                "a value-model iterator, `IteratorValue`".to_owned(),
+                "the answer `Answer::Iterator`".to_owned(),
                 "a display grammar reads it back",
             ),
             "`binary64`" => (
@@ -3006,7 +3041,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_eighty_five_operations();
+    the_dispatch_table_holds_all_ninety_five_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -3059,8 +3094,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 50 value kinds, all 85 registered operations, updated
-// fallback-line bounds (M = 905, B = 1,196 <= 65,536), and public API lists.
+// Checks the 50 value kinds, all 95 registered operations, updated
+// fallback-line bounds (M = 1,042, B = 1,333 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -3069,12 +3104,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     assert_eq!(rows.len(), 50);
-    assert_eq!(OPERATIONS.len(), 85);
-    assert_eq!((M, B), (905, 1_196));
+    assert_eq!(OPERATIONS.len(), 95);
+    assert_eq!((M, B), (1_042, 1_333));
 }
 
-// Verifies the 85-operation dispatch table, 50 value kinds, fallback-line
-// bounds (M = 905, B = 1,196 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 95-operation dispatch table, 50 value kinds, fallback-line
+// bounds (M = 1,042, B = 1,333 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]

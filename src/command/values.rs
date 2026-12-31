@@ -2,10 +2,11 @@
 //! session stores.
 //!
 //! One table names the payload and the value kind of each variant of
-//! [`Answer`], and both conversions follow it. A term and the collection
-//! values share their storage with the source, and a truth value is copied
-//! directly. The payload of every other kind is copied, and the nodes and
-//! bytes of its cost are charged before the copy is made.
+//! [`Answer`], and both conversions follow it. A term, the collection values,
+//! and an iterator are reference-counted and share their storage with the
+//! source without copying the payload, and a truth value is copied directly.
+//! The payload of every other kind is copied, and the nodes and bytes of its
+//! cost are charged before the copy is made.
 
 #[cfg(test)]
 mod tests;
@@ -52,7 +53,8 @@ macro_rules! conversions {
                 | Answer::List(value)
                 | Answer::Tuple(value)
                 | Answer::Record(value)
-                | Answer::Map(value) => value.clone_checked(context),
+                | Answer::Map(value)
+                | Answer::Iterator(value) => value.clone_checked(context),
                 $(Answer::$variant(payload) => stored($kind, payload, context),)+
             }
         }
@@ -85,6 +87,9 @@ macro_rules! conversions {
             }
             if value.as_map().is_some() {
                 return Ok(Answer::Map(value));
+            }
+            if value.as_iterator().is_some() {
+                return Ok(Answer::Iterator(value));
             }
             match value.kind_name() {
                 $($kind => match value.downcast_atom::<$payload>() {

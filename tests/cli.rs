@@ -257,7 +257,7 @@ fn usage_errors_exit_with_2_and_write_no_line() {
 
 /// The operations that require operands beside the input, each with these
 /// roles, written out apart from the dispatch table.
-const REQUIRED_ROLES: [(&str, &[&str]); 50] = [
+const REQUIRED_ROLES: [(&str, &[&str]); 54] = [
     ("divrem", &["divisor"]),
     ("gcd", &["right"]),
     ("gcdex", &["right"]),
@@ -308,15 +308,20 @@ const REQUIRED_ROLES: [(&str, &[&str]); 50] = [
     ("col-field", &["field"]),
     ("col-lookup", &["key"]),
     ("col-contains", &["key"]),
+    ("iter-range", &["end"]),
+    ("iter-zip", &["right"]),
+    ("iter-permutations", &["count"]),
+    ("iter-combinations", &["count"]),
 ];
 
 /// The operations that read no input.
-const WITHOUT_INPUT: [&str; 5] = [
+const WITHOUT_INPUT: [&str; 6] = [
     "poly-ring",
     "session-get",
     "session-vars",
     "session-clear",
     "assumptions",
+    "iter-product",
 ];
 
 // Every operation of the dispatch table that requires an operand by its role
@@ -375,7 +380,12 @@ fn a_recognized_operation_without_a_required_operand_is_a_usage_error() {
             assert!(stderr(&output).starts_with("kalyx: the operation needs an input\n"));
         }
         if REQUIRED_ROLES.iter().all(|(known, _)| *known != name) {
-            assert_ne!(status(&run(&[name, "x", "1"], b"")), 2, "{name}");
+            let arguments: &[&str] = if name == "iter-product" {
+                &[name]
+            } else {
+                &[name, "x", "1"]
+            };
+            assert_ne!(status(&run(arguments, b"")), 2, "{name}");
             without_roles += 1;
         }
     }
@@ -406,6 +416,44 @@ fn an_operation_that_reads_no_input_takes_none() {
         assert_eq!(status(&given), 0);
         assert_eq!(given.stdout, output.stdout);
     }
+
+    // `iter-product` takes zero or more `--operand source=TEXT` entries,
+    // rejects any non-empty positional argument in argument mode while still
+    // accepting `--var` and empty positional arguments, and ignores `input` in
+    // line mode.
+    let product = run(&["iter-product"], b"");
+    assert_eq!(status(&product), 0, "{}", stderr(&product));
+    assert_eq!(
+        Some(&product.stdout),
+        entry_line(&Request::new("iter-product", "", ""), Limits::new()).as_ref()
+    );
+    for accepted in [
+        &["iter-product", ""][..],
+        &["iter-product", "", ""][..],
+        &["--var", "x", "iter-product"][..],
+    ] {
+        let output = run(accepted, b"");
+        assert_eq!(status(&output), 0, "{accepted:?}: {}", stderr(&output));
+        assert_eq!(output.stdout, product.stdout, "{accepted:?}");
+    }
+    for rejected in [
+        &["iter-product", "[1, 2]"][..],
+        &["iter-product", " "][..],
+        &["iter-product", "[0,1]", ""][..],
+        &["iter-product", "", "[0,1]"][..],
+        &["iter-product", "x", "[1, 2]"][..],
+        &["--var", "x", "iter-product", "[1, 2]"][..],
+    ] {
+        let output = run(rejected, b"");
+        assert_eq!(status(&output), 2, "{rejected:?}");
+        assert!(output.stdout.is_empty(), "{rejected:?}");
+        let text = stderr(&output);
+        assert!(text.contains("--operand source=TEXT"), "{text}");
+    }
+    let line_mode = run(&[], b"iter-product\t\t[1, 2]\n");
+    assert_eq!(status(&line_mode), 0, "{}", stderr(&line_mode));
+    assert!(line_mode.stderr.is_empty());
+    assert_eq!(line_mode.stdout, product.stdout);
 }
 
 // The usage errors that the tests of the earlier program ran are usage
@@ -631,9 +679,12 @@ fn without_a_form(rows: &[Row]) -> Vec<&'static str> {
 
 // Every operation of the dispatch table can be written in argument mode and in
 // a line, whatever operands by role it requires. Each gives a value or a state
-// there, but for the operations that need a session, which both modes refuse.
+// there, except for the operations that need a session and for `iter-zip`,
+// `iter-collect`, and `iter-step` (which need a stored iterator), all of which
+// return errors in both stateless modes.
 #[test]
 fn every_operation_can_be_written_in_both_modes() {
+    const NEEDS_STORED_ITERATOR: [&str; 3] = ["iter-zip", "iter-collect", "iter-step"];
     let rows = forms();
     assert!(without_a_form(&rows).is_empty());
     assert_eq!(rows.len(), operations().len());
@@ -642,7 +693,7 @@ fn every_operation_can_be_written_in_both_modes() {
         assert_eq!(row.1.split('\t').next(), Some(&*request.operation));
         let meta = operation(&request.operation).unwrap();
         let result = row.3;
-        if meta.requires_session() {
+        if meta.requires_session() || NEEDS_STORED_ITERATOR.contains(&meta.name()) {
             assert_eq!(row.2, 1);
             assert!(result.starts_with("error\t0\t0\t0\tUnsupported\t-\t"));
         } else {
@@ -673,7 +724,7 @@ fn an_operation_without_a_form_fails_the_check() {
 
 #[test]
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
-    assert_eq!(REQUESTS.len(), 110);
+    assert_eq!(REQUESTS.len(), 120);
     assert_every_entry_gives(&REQUESTS);
 }
 

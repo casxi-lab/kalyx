@@ -277,7 +277,8 @@ fn write_text(text: &str) -> u8 {
 /// a `--limits` that sets the same limit, in either order, or `--var` with a
 /// variable among the operands; when an operation of the dispatch table has
 /// no input that it reads, or no operand of a role that it requires; when
-/// another operation has no input; or when any has more than two operands
+/// another operation has no input; when `iter-product` is given any
+/// non-empty positional argument; or when any has more than two operands
 /// after its name.
 fn invocation(arguments: Vec<OsString>) -> Result<Invocation, String> {
     let mut texts = Vec::with_capacity(arguments.len());
@@ -383,7 +384,9 @@ fn nanoseconds(duration: &str) -> Option<u64> {
 /// positional operands, with the variable that `--var` gives and the
 /// `operands` that the options give by role. An operation that the dispatch
 /// table does not hold needs an input and is otherwise left to the command
-/// entry, which rejects it.
+/// entry, which rejects it. `iter-product` rejects any non-empty positional
+/// argument, requiring its sources as `--operand source=TEXT`, while still
+/// accepting `--var`.
 fn single(
     rest: &[String],
     variable: Option<&str>,
@@ -407,6 +410,12 @@ fn single(
             return Err("too many arguments: an operation takes a variable and an input".into());
         }
     };
+    if name == "iter-product" && positional.iter().any(|arg| !arg.is_empty()) {
+        return Err(
+            "iter-product takes its sources as --operand source=TEXT, not a positional argument"
+                .into(),
+        );
+    }
     if let Some(known) = known {
         check_roles(known, operands)?;
     }
@@ -2190,7 +2199,49 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 65);
+        assert_eq!(checked, 69);
+    }
+
+    #[test]
+    fn iter_product_argument_mode_accepts_sources_and_rejects_positional_arguments() {
+        for accepted in [
+            &["iter-product"][..],
+            &["iter-product", ""][..],
+            &["iter-product", "", ""][..],
+            &["--var", "x", "iter-product"][..],
+            &["--var", "x", "iter-product", ""][..],
+            &["--operand", "source=[0, 1]", "iter-product"][..],
+            &[
+                "--operand",
+                "source=[0, 1]",
+                "--operand",
+                "source=[2, 3]",
+                "iter-product",
+            ][..],
+        ] {
+            let texts: Vec<OsString> = accepted.iter().map(OsString::from).collect();
+            let Ok(Invocation::Single(request, _, _)) = invocation(texts) else {
+                panic!("expected single invocation for {accepted:?}");
+            };
+            assert_eq!(request.operation, "iter-product");
+            assert!(request.input.is_empty());
+            if accepted.contains(&"--var") {
+                assert_eq!(request.variable, "x");
+            }
+        }
+        for rejected in [
+            &["iter-product", "[1, 2]"][..],
+            &["iter-product", "[0,1]", ""][..],
+            &["iter-product", "", "[0,1]"][..],
+            &["iter-product", "x", "[1, 2]"][..],
+            &["--var", "x", "iter-product", "[1, 2]"][..],
+        ] {
+            let problem = problem_of(rejected).expect("non-empty positional arg must be rejected");
+            assert!(
+                problem.contains("--operand source=TEXT"),
+                "unexpected message for {rejected:?}: {problem}"
+            );
+        }
     }
 
     #[cfg(unix)]

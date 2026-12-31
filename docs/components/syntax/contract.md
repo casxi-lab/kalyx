@@ -42,9 +42,9 @@ characters and the escapes of string literals are taken over, in
 library is the [command entry](../command/contract.md), which gives it the
 texts of a request that the grammar reads. The entry point of
 [collection and string literals](#collection-and-string-literals),
-`parse_literal`, is implemented as well, and the collection commands and
-`literal` in the [command entry](../command/contract.md) read `literal_input`
-through its crate-internal reader `read_literal_tree`. The four entry points of
+`parse_literal`, is implemented as well, and the collection commands, `literal`
+and the iterator commands in the [command entry](../command/contract.md) read
+`literal_input` through its crate-internal reader `read_literal_tree`. The four entry points of
 [programs and user functions](#programs-and-user-functions), which compile what
 they read, are implemented too; no command uses those four yet, and nothing
 runs a compiled unit.
@@ -1338,9 +1338,10 @@ apart.
 
 The list of `src/syntax/commands.rs` holds the 22 commands that `run NAME(...)`
 may name, with the numbers of operands of each and the operands that are words.
-Of these, `precision`, `approx` and the 8 `col-` commands are operations of the
-[command entry](../command/contract.md) now; the 12 `iter-` commands remain
-planned for release 0.3.
+Of these, `precision`, `approx`, the 8 `col-` commands and the 10 `iter-`
+commands without a user function are operations of the
+[command entry](../command/contract.md) now; `iter-map` and `iter-filter`
+remain planned for release 0.3.
 
 | Commands | Operands |
 | --- | --- |

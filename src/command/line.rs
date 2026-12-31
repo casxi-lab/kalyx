@@ -132,6 +132,9 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
         Ok(Settled::Value(Answer::Map(map))) => {
             write_precharged_answer_line(outcome, b"map", |ctx| map.display(ctx), context)
         }
+        Ok(Settled::Value(Answer::Iterator(iterator))) => {
+            write_precharged_answer_line(outcome, b"iterator", |ctx| iterator.display(ctx), context)
+        }
         Ok(Settled::Value(Answer::AssumptionScope(scope))) => write_precharged_answer_line(
             outcome,
             b"assumption-scope",

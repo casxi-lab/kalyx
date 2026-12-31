@@ -581,11 +581,12 @@ where they are the name in an operand of the role `binding`, as
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
-  Of them, `precision`, `approx` and the `col-` commands are operations of the
+  Of them, `precision`, `approx`, the `col-` commands and the ten `iter-`
+  commands without a user function are operations of the
   [command entry](components/command/contract.md) now (together with `literal`,
-  which is not in the program list), and the `iter-` commands remain planned:
-  the list states how the operands of a command are written and registers no
-  operation. The operands are values of the
+  which is not in the program list), and `iter-map` and `iter-filter` remain
+  planned: the list states how the operands of a command are written and
+  registers no operation. The operands are values of the
   program, but for two that are words and stand for themselves: the field of
   `col-field` and the rounding mode of `precision`. A name outside the list
   fails with `Unsupported` at the name. In the place of a word, a token that is
@@ -943,8 +944,8 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 `multivariate-factorization`, `series`, `real-algebraic`, `complex-algebraic`,
 `complex-roots`, `real-set`, `relation`, `number-field`, `field-element`,
 `precision`, `real-ball`, `complex-ball`, `rounded-real`, `truth`, `text`,
-`list`, `tuple`, `record`, `map`, `assumption-scope`, and kinds that later
-releases add) are written with an
+`list`, `tuple`, `record`, `map`, `iterator`, `assumption-scope`, and kinds
+that later releases add) are written with an
 `answer` line when their request does not commit. The fields after the versions:
 
 | Field | Bytes |
@@ -1226,7 +1227,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains and literal
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect and iter-step
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
@@ -1355,7 +1356,7 @@ the table.
 | `tuple` | the answer `Answer::Tuple` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::tuple_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::tuple_value_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `record` | the answer `Answer::Record` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::record_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::record_value_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `map` | the answer `Answer::Map` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::map_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::map_value_display_reads_back` | [encoding](components/encoding/contract.md) |
-| `iterator` | a value-model iterator, `IteratorValue` | [value model](components/value/contract.md#iterators) | `value` (library API) | none | none | [display](components/value/contract.md#display-of-iterators) | `tests/value.rs::iterator_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::iterator_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
+| `iterator` | the answer `Answer::Iterator` | [value model](components/value/contract.md#iterators) | `answer` | none | none | [display](components/value/contract.md#display-of-iterators) | `tests/value.rs::iterator_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::iterator_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `binary64` | a value-model scalar, `Binary64Value` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#canonical-display-of-binary64-values) | `tests/value.rs::binary64_value_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::binary64_value_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `polynomial` | a value-model erased polynomial, `ErasedPolynomial` | [value model](components/value/contract.md) | `value` (library API) | none | none | [display](components/value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial) | `tests/value.rs::erased_polynomial_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::erased_polynomial_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `assumption-scope` | the answer `Answer::AssumptionScope` | [assumption system](components/assumptions/contract.md) | `answer` | none | none | [display](components/assumptions/contract.md#text-of-a-scope) | `tests/value.rs::assumption_scope_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::assumption_scope_display_reads_back` | [encoding](components/encoding/contract.md) |
@@ -1385,7 +1386,7 @@ of the forms and rules of this section are not implemented yet:
 | `[--limits LIMITS] [--work N] [--deadline DURATION] repl` | Interactive REPL: dispatches to the companion `kalyx-repl` executable (using Unix `exec` image replacement), running stateful requests through `Session::execute` with the given per-request default limits and deadline. Rejects `--var`, `--operand` and trailing positional arguments as usage errors. |
 | `[OPTS] OPERATION INPUT` | Argument mode: the request of `OPERATION` on `INPUT` (with the variable from `--var`, or empty if omitted). |
 | `[OPTS] OPERATION VARIABLE INPUT` | Argument mode: the request of `OPERATION` on `INPUT` in `VARIABLE`, such as `expand x '(x+1)^2'`. |
-| `[OPTS] OPERATION` | Argument mode for an operation that reads no input: its request, with the empty input. These operations are `poly-ring`, and `session-get`, `session-vars`, `session-clear` and `assumptions`, which need a session and fail with `Unsupported` here. |
+| `[OPTS] OPERATION` | Argument mode for an operation that reads no input: its request, with the empty input. These operations are `poly-ring` and `iter-product`, and `session-get`, `session-vars`, `session-clear` and `assumptions`, which need a session and fail with `Unsupported` here. |
 
 `LIMITS` has the format of the `limits` column of the
 [answer vectors](../vectors/README.md#format): `-` for the default limits,
@@ -1436,8 +1437,9 @@ never altering `serialize` result line bytes; the
 [command-line interface](components/cli/contract.md#places-in-the-whole-line)
 states which diagnostics of line mode have one and what it counts. Any other
 form is a usage error: an option other than these, a conflicting or malformed
-option, an operation with more than two positional operands, or an argument
-that is not UTF-8.
+option, an operation with more than two positional operands, any non-empty
+positional argument given to `iter-product` (whose sources come from
+`--operand source=TEXT`), or an argument that is not UTF-8.
 
 **Line format.** Line mode stays stateless: every line executes through
 stateless `execute` with versions `0` (so session-only operations fail at

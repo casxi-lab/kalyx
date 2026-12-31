@@ -4943,7 +4943,7 @@ fn a_whole_operand_that_is_a_name_reads_its_binding() {
 
 /// For each value kind but `term` and `list` a request whose value has it. The
 /// `list` of `session-vars` is another once the request has bound it.
-pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 32] = [
+pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 33] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
     ("squarefree", ("squarefree", "x^2", &[])),
@@ -5038,6 +5038,7 @@ pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 32] = [
     ("tuple", ("literal", "tuple(1)", &[])),
     ("record", ("literal", "record(a: 1)", &[])),
     ("map", ("literal", "map(1: 2)", &[])),
+    ("iterator", ("iter-range", "0", &[("end", "3")])),
 ];
 
 // A value of each kind of an answer is bound, read back by both entries and
@@ -5080,7 +5081,7 @@ fn typed_values_are_stored_at_their_own_cost() {
         assert_eq!(value.storage(), other.storage(), "{kind}");
         assert_total(&session, &["v", "w"]);
     }
-    assert_eq!(kinds.len(), 33);
+    assert_eq!(kinds.len(), 34);
 
     let mut session = Session::new();
     bind(&mut session, "t", "simplify", "x + 1");
@@ -5152,11 +5153,11 @@ fn session_values_are_values_of_the_value_model() {
     use crate::Truth;
     use crate::number::{Integer, Rational};
     use crate::term::Term;
-    use crate::value::{Map, MapKey, Record, Tuple};
+    use crate::value::{IteratorValue, Map, MapKey, Record, Tuple};
 
     let one = Value::from_term(Term::number(Rational::from(1_i64), c).unwrap(), c).unwrap();
     let two = Value::from_term(Term::number(Rational::from(2_i64), c).unwrap(), c).unwrap();
-    let expected_values: [(&str, &str, Request, Value); 6] = [
+    let expected_values: [(&str, &str, Request, Value); 7] = [
         (
             "truth",
             "tr",
@@ -5205,6 +5206,22 @@ fn session_values_are_values_of_the_value_model() {
             at(&session, "literal", "{1: 2}"),
             Value::from_map(
                 Map::from_entries(&[(MapKey::Integer(Integer::from(1_i64)), two)], c).unwrap(),
+                c,
+            )
+            .unwrap(),
+        ),
+        (
+            "iterator",
+            "it",
+            at(&session, "iter-range", "0").with_operand("end", "3"),
+            Value::from_iterator(
+                IteratorValue::range(
+                    Integer::from(0_i64),
+                    Integer::from(3_i64),
+                    Integer::from(1_i64),
+                    c,
+                )
+                .unwrap(),
                 c,
             )
             .unwrap(),
