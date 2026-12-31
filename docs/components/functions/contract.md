@@ -423,9 +423,9 @@ power of the number of layers for calls with a domain that are nested without an
 `and` or an `or`, as in `log(1/(q - 1))` with the inner layer `q`. `f-diff` also
 computes the domain of comparisons and predicates in an `and` or an `or`, for
 the guards that [FEX-R11](#fex-r11) states, so its work, too, grows by a larger
-factor with each layer that stands in the condition of the next one, and, for an
-`order` of 2 or more, faster than the number of the quotients that stand in one
-another in an operand, as in `1/(1/(y - 1) - 2) != 1`.
+factor with each layer that stands in the condition of the next one, and faster
+than the number of the quotients that stand in one another in an operand, as in
+`1/(1/(y - 1) - 2) != 1`.
 [Deep nesting of scoped calls](../terms/contract.md#charges) names some depths
 at which the default limits are reached.
 

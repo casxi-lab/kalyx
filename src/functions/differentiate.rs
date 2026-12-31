@@ -984,8 +984,8 @@ fn operands(cond: &Term, when_true: bool, context: &mut Context) -> Result<Vec<O
 }
 
 /// The operands of the shortest of `known` that each of the others holds, too, so that
-/// the work of branches that share their operands does not grow with the square of their
-/// number; none for a few of them, where comparing each two is less work.
+/// the work does not grow with the square of the number of branches where all of them give
+/// the same operand; none for a few of them, where comparing each two is less work.
 fn given_by_each(known: &[Option<Vec<Operand>>], context: &mut Context) -> Result<Vec<Operand>> {
     if known.iter().flatten().count() < 5 {
         return Ok(Vec::new());
