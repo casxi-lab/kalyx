@@ -28,9 +28,9 @@
 //! - what could compile the program `src/main.rs`, or a file that is not
 //!   scanned, as a part of the library: a `#[path]` attribute, also inside a
 //!   non-test `cfg_attr` or a macro, a macro metavariable `$` in an
-//!   attribute, a file module named `main`, in test code too, or a macro that
-//!   names a file module by a metavariable. `include!` is among the names
-//!   above for the same reason;
+//!   attribute, a file module named `main`, or a macro that names a file
+//!   module by a metavariable. `include!` is among the names above for the
+//!   same reason;
 //! - a method call `.name(` or a path `f32::name` or `f64::name` (also
 //!   `<f64>::name`), where `name` is one of the transcendental functions in
 //!   [`LIBM`], or `.abs_sub(` / `f32|f64|Float|FloatCore|Real::abs_sub`.
@@ -256,6 +256,7 @@ pub fn scan(
         sha2_allowed: may_use_sha2(path),
         is_primitive_module: path == PRIMITIVE_FMA_MODULE,
         is_crate_root: path == "src/lib.rs",
+        is_program: path == guard::PROGRAM,
         in_primitive_fma: false,
         under_primitive_fma: false,
         external_imports: BTreeSet::new(),
@@ -613,6 +614,8 @@ struct Scanner<'a> {
     sha2_allowed: bool,
     is_primitive_module: bool,
     is_crate_root: bool,
+    /// Whether the file is the program, which has a std list of its own.
+    is_program: bool,
     /// True only directly inside top-level `fn fma` of `src/binary64/primitive.rs`
     /// (reset inside nested `fn`/`impl`/`trait`/`mod`). Gates `mul_add` and
     /// `allow(clippy::disallowed_methods)`.
@@ -682,10 +685,12 @@ impl Scanner<'_> {
             );
         }
         if !(self.std_allowed)(&full) {
-            self.find(
-                at,
-                format!("std path `{full}` is not in {}", guard::STD_PATHS),
-            );
+            let lists = if self.is_program {
+                format!("{} or {}", guard::STD_PATHS, guard::BIN_STD_PATHS)
+            } else {
+                guard::STD_PATHS.to_string()
+            };
+            self.find(at, format!("std path `{full}` is not in {lists}"));
         }
     }
 
@@ -1188,13 +1193,6 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_item(&mut self, item: &'ast Item) {
-        // In test code too: the guard does not scan the file of a module that
-        // only test code declares, and it must scan the program.
-        if let Item::Mod(module) = item
-            && module.content.is_none()
-        {
-            self.check_file_module(&plain(&module.ident), line(module.ident.span()));
-        }
         if is_test_code(item_attrs(item)) {
             if let Item::Mod(module) = item
                 && module.content.is_none()
@@ -1311,6 +1309,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             }
         }
         if module.content.is_none() {
+            self.check_file_module(&plain(&module.ident), line(module.ident.span()));
             if self.usual_place(&module.attrs) {
                 let path = self.module_path(&module.ident);
                 self.scanned.modules.push(path);

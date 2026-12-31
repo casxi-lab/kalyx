@@ -98,8 +98,8 @@ pub const NOT_PACKAGE: [&str; 7] = [
 /// package, the check crate itself and the packages that [`CRATES`] names.
 pub const CHECK_CRATES: [&str; 1] = ["checks/allocation"];
 
-/// `std` paths that no entry of [`STD_PATHS`] may name, contain or lie
-/// below.
+/// `std` paths that no entry of [`STD_PATHS`] or [`BIN_STD_PATHS`] may name,
+/// contain or lie below.
 pub const DENIED_STD: [&str; 10] = [
     "std::thread",
     "std::thread_local",
@@ -113,9 +113,9 @@ pub const DENIED_STD: [&str; 10] = [
     "std::panic::catch_unwind",
 ];
 
-/// Packages that `Cargo.lock` may never hold, even when [`CRATES`] names
-/// them: each name, and for a family every name that starts with it and
-/// `-` or `_`.
+/// Packages that no lock file may ever hold, even when [`CRATES`] or
+/// [`REPL_CRATES`] names them: each name, and for a family every name that
+/// starts with it and `-` or `_`.
 pub const DENIED_CRATES: [(&str, bool); 4] = [
     ("getrandom", false),
     ("rand", true),
@@ -128,9 +128,12 @@ pub const DENIED_CRATES: [(&str, bool); 4] = [
 pub struct Report {
     /// The source files that the scan read.
     pub files: Vec<String>,
-    /// The number of entries of [`STD_PATHS`] and [`CRATES`].
+    /// The number of entries of [`STD_PATHS`], [`BIN_STD_PATHS`], [`CRATES`]
+    /// and [`REPL_CRATES`].
     pub std_paths: usize,
+    pub bin_std_paths: usize,
     pub crates: usize,
+    pub repl_crates: usize,
     pub problems: Vec<String>,
 }
 
@@ -138,14 +141,22 @@ pub struct Report {
 pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
     let report = check(&Tree::load(root)?);
     println!(
-        "guard: {} source files, {} entries in {STD_PATHS}, {} entries in {CRATES}",
+        "guard: {} source files, {} entries in {STD_PATHS}, {} in {BIN_STD_PATHS}, {} in {CRATES}, {} in {REPL_CRATES}",
         report.files.len(),
         report.std_paths,
-        report.crates
+        report.bin_std_paths,
+        report.crates,
+        report.repl_crates
     );
     facts.push(("files".to_string(), report.files.join(", ")));
-    facts.push(("std_paths".to_string(), report.std_paths.to_string()));
-    facts.push(("crates".to_string(), report.crates.to_string()));
+    for (name, entries) in [
+        ("std_paths", report.std_paths),
+        ("bin_std_paths", report.bin_std_paths),
+        ("crates", report.crates),
+        ("repl_crates", report.repl_crates),
+    ] {
+        facts.push((name.to_string(), entries.to_string()));
+    }
     if report.problems.is_empty() {
         Ok(())
     } else {
@@ -159,6 +170,7 @@ pub fn check(tree: &Tree) -> Report {
     let std_paths = read_list(tree, STD_PATHS, std_entries, &mut report.problems);
     report.std_paths = std_paths.len();
     let bin_std_paths = read_list(tree, BIN_STD_PATHS, bin_std_entries, &mut report.problems);
+    report.bin_std_paths = bin_std_paths.len();
     check_std_lists(
         tree.text(STD_PATHS).unwrap_or_default(),
         &std_paths,
@@ -189,7 +201,7 @@ pub fn check(tree: &Tree) -> Report {
         check_crate_lock(tree, dir, package.as_deref(), &crates, &mut report.problems);
     }
     check_unlisted_crates(tree, &mut report.problems);
-    repl::check_repl_crate(tree, &mut report.problems);
+    report.repl_crates = repl::check_repl_crate(tree, &mut report.problems);
     check_sources(tree, &std_paths, &bin_std_paths, &mut report);
     report
 }
@@ -493,6 +505,28 @@ fn locked_packages(lock: &str) -> Vec<Locked> {
     packages
 }
 
+/// Whether [`locked_packages`] reads every package of the lock file `lock` as
+/// Cargo does, which also reads forms that Cargo itself never writes.
+fn is_read_whole(lock: &str) -> bool {
+    let Ok(table) = lock.parse::<toml::Table>() else {
+        return false;
+    };
+    let field = |package: &toml::Value, key: &str| {
+        package
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .map(str::to_string)
+    };
+    let packages = table.get("package").and_then(toml::Value::as_array);
+    packages
+        .into_iter()
+        .flatten()
+        .map(|package| (field(package, "name"), field(package, "source")))
+        .eq(locked_packages(lock)
+            .into_iter()
+            .map(|package| (package.name, package.source)))
+}
+
 /// Checks the packages of the lock file `lock` at `path` against the list
 /// `crates`, given with its path. The packages named in `own`, without a
 /// source, are the packages of the repository: the package itself and, in the
@@ -507,6 +541,12 @@ fn check_lock(
     exact: bool,
     problems: &mut Vec<String>,
 ) {
+    if !is_read_whole(lock) {
+        problems.push(format!(
+            "{path}: not in the form that Cargo writes, so the guard cannot read it"
+        ));
+        return;
+    }
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for package in locked_packages(lock) {
         let Some(name) = package.name else {
@@ -546,6 +586,12 @@ fn module_holds(module: &str, path: &str) -> bool {
         .is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))
 }
 
+/// Whether Cargo compiles the file `path` of the package as a crate of its
+/// own, whatever declares it as a module.
+fn is_crate_root(path: &str) -> bool {
+    matches!(path, "src/lib.rs" | PROGRAM | "build.rs") || path.starts_with("src/bin/")
+}
+
 /// Scans the tracked Rust files of the package, except the files that only
 /// test code declares. The paths `bin_std_paths` are permitted in [`PROGRAM`]
 /// alone.
@@ -575,14 +621,16 @@ fn check_sources(tree: &Tree, std_paths: &[String], bin_std_paths: &[String], re
         }
         results.insert(path, result);
     }
-    // A file is scanned unless a test module holds it; a file that a
-    // scanned file declares as a non-test module is scanned too, as when the
-    // library declares a module only for its tests and the program declares
-    // it for itself.
+    // A file is scanned unless a test module holds it. The root of a crate is
+    // scanned even then, and so is a file that a scanned file declares as a
+    // non-test module, as when the library declares a module only for its
+    // tests and the program declares it for itself.
     let mut scanned: BTreeSet<&str> = results
         .keys()
         .copied()
-        .filter(|path| !test_modules.iter().any(|module| module_holds(module, path)))
+        .filter(|path| {
+            is_crate_root(path) || !test_modules.iter().any(|module| module_holds(module, path))
+        })
         .collect();
     loop {
         let declared: Vec<&str> = scanned
@@ -622,7 +670,7 @@ mod tests {
     use super::*;
     use crate::repo;
 
-    pub(super) const MANIFEST: &str = "[package]\nname = \"kalyx\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nexclude = [\"repl/\"]\n\n[profile.release]\noverflow-checks = true\n\n[workspace]\nexclude = [\"repl\"]\n";
+    pub(super) const MANIFEST: &str = "[package]\nname = \"kalyx\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nexclude = [\"/repl/\"]\n\n[profile.release]\noverflow-checks = true\n\n[workspace]\nexclude = [\"repl\"]\n";
     pub(super) const LOCK: &str = "version = 4\n\n[[package]]\nname = \"kalyx\"\nversion = \"0.1.0\"\ndependencies = [\n \"num-traits\",\n]\n\n[[package]]\nname = \"num-traits\"\nversion = \"0.2.19\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
     const CHECK_MANIFEST: &str = "[package]\nname = \"kalyx-allocation-check\"\nversion = \"0.0.0\"\n\n[workspace]\n\n[dependencies]\nkalyx = { path = \"../..\" }\n";
     const CHECK_LOCK_PATH: &str = "checks/allocation/Cargo.lock";
@@ -669,7 +717,8 @@ mod tests {
         let report = check(&tree(&[]));
         assert_eq!(report.problems, Vec::<String>::new());
         assert_eq!(report.files, ["src/lib.rs", "src/main.rs"]);
-        assert_eq!((report.std_paths, report.crates), (3, 1));
+        assert_eq!((report.std_paths, report.bin_std_paths), (3, 2));
+        assert_eq!((report.crates, report.repl_crates), (1, 2));
     }
 
     #[test]
@@ -756,18 +805,22 @@ mod tests {
                 "{path}"
             );
         }
+        assert_eq!(
+            problems(&[(PROGRAM, "use std::path::PathBuf;\n\nfn main() {}\n")]),
+            [
+                "src/main.rs:1: std path `std::path::PathBuf` is not in guard/std-paths.txt or guard/bin-std-paths.txt"
+            ]
+        );
     }
 
     // The list of the program holds for src/main.rs alone, so no other file
-    // may compile it as a module, not even in a test build, where the guard
-    // would take it for test code and not scan it.
+    // may compile it as a module.
     #[test]
     fn the_library_does_not_compile_the_source_of_the_program() {
         let main = "a file module named `main` is not allowed: src/main.rs is the program";
         let path = "`#[path]` is not allowed in non-test code";
         for (text, line, expected) in [
             ("mod main;\n", 1, main),
-            ("#[cfg(test)]\nmod main;\n", 2, main),
             ("macro_rules! m {\n    () => { mod main; };\n}\n", 2, main),
             ("#[path = \"main.rs\"]\nmod program;\n", 1, path),
             ("#[r#path = \"main.rs\"]\nmod program;\n", 1, path),
@@ -1130,6 +1183,32 @@ mod tests {
         );
     }
 
+    // A `cfg` that only looks like test code, on a module that a crate root
+    // or a whole directory can stand for, hides nothing.
+    #[test]
+    fn scans_the_crate_roots_even_when_test_code_declares_them() {
+        let denied = "pub type Map = HashMap<u8, u8>;\n";
+        let library = format!("#[cfg(all(test, windows))]\nmod lib;\nmod inner;\n{denied}");
+        let report = check(&tree(&[
+            ("build.rs", "#[cfg(test)]\nmod src;\n\nfn main() {}\n"),
+            ("src/lib.rs", &library),
+            ("src/inner.rs", denied),
+            (
+                "src/main.rs",
+                "#[cfg(test)]\nmod main;\n#[cfg(test)]\nmod bin;\n",
+            ),
+            ("src/bin/tool.rs", denied),
+        ]));
+        assert_eq!(
+            report.problems,
+            [
+                "src/bin/tool.rs:1: `HashMap` is not allowed in non-test code",
+                "src/inner.rs:1: `HashMap` is not allowed in non-test code",
+                "src/lib.rs:4: `HashMap` is not allowed in non-test code",
+            ]
+        );
+    }
+
     #[test]
     fn scans_the_rust_files_of_the_package_outside_src() {
         let denied = "pub type Map = HashMap<u8, u8>;\n";
@@ -1226,7 +1305,16 @@ mod tests {
         let mut facts = Facts::new();
         let _ = run(&repo::root(), &mut facts);
         let keys: Vec<&str> = facts.iter().map(|(key, _)| key.as_str()).collect();
-        assert_eq!(keys, ["files", "std_paths", "crates"]);
+        assert_eq!(
+            keys,
+            [
+                "files",
+                "std_paths",
+                "bin_std_paths",
+                "crates",
+                "repl_crates"
+            ]
+        );
         assert!(facts[0].1.contains("src/lib.rs"), "{facts:?}");
     }
 

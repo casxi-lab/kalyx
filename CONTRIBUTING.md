@@ -25,14 +25,14 @@ git diff --cached --check
 The first command enables the commit message hook in `.githooks/commit-msg`.
 The second installs the Rust toolchain that `rust-toolchain.toml` pins. The
 third builds the library and the program, and `cargo xtask check` runs the
-[checks](#checks), which format-check, lint and test both the package and the
-checks, check the Lean sources and the provable subset, run the guard and run
-the formal step. The formal step runs `cargo xtask formal check` and replays
-the vector fixture inside the pinned proof-tool image, which runs host-built
-executables and therefore needs a `linux-aarch64` host with Docker and the
-pinned image; on other hosts run `cargo xtask check --skip-formal` and
-`cargo xtask formal check`. The last two commands report whitespace errors in
-unstaged and staged changes.
+[checks](#checks), which format-check, lint and test the package, the
+interactive session and the checks, check the Lean sources and the provable
+subset, run the guard and run the formal step. The formal step runs
+`cargo xtask formal check` and replays the vector fixture inside the pinned
+proof-tool image, which runs host-built executables and therefore needs a
+`linux-aarch64` host with Docker and the pinned image; on other hosts run
+`cargo xtask check --skip-formal` and `cargo xtask formal check`. The last two
+commands report whitespace errors in unstaged and staged changes.
 
 A full local run of `cargo xtask check` is optional. Continuous integration
 runs its lanes on every pull request, and the merge depends on that run, as
@@ -217,18 +217,19 @@ at the newest version that its dependents admit, so review the difference.
 
 The guard reads every tracked `.rs` file outside `repl/`, `xtask/`,
 `checks/allocation/`, `verification/`, `tests/`, `benches/` and `examples/`,
-such as the files
-below `src/`, a build script and any other file under `checks/`; such a file that is a symbolic link, a submodule or not UTF-8
-is a finding. It skips test code: an item, module, associated item, `let`
-statement or macro statement marked `#[test]` or with a `#[cfg(...)]` that
-holds only in test builds, such as `#[cfg(test)]`, and the file of a module
-that only test code declares, as `#[cfg(test)] mod name;`, with the files of
-its submodules. A `#[cfg(test)]` on an expression, field, variant or match
-arm does not exempt it, and a file that scanned code also declares as
-`mod name;` is scanned. The files are parsed as Rust, so comments and string
-literals never count; the bodies of macros are read token by token. The step
-fails, listing every finding with its file and line, when non-test code
-holds:
+such as the files below `src/`, a build script and any other file under
+`checks/`; such a file that is a symbolic link, a submodule or not UTF-8 is a
+finding. It skips test code: an item, module, associated item, `let` statement
+or macro statement marked `#[test]` or with a `#[cfg(...)]` that holds only in
+test builds, such as `#[cfg(test)]`, and the file of a module that only test
+code declares, as `#[cfg(test)] mod name;`, with the files of its submodules. A
+`#[cfg(test)]` on an expression, field, variant or match arm does not exempt
+it, and a file that scanned code also declares as `mod name;` is scanned, as
+are always the roots of the crates of the package: `src/lib.rs`, `src/main.rs`,
+`build.rs` and the files below `src/bin/`. The files are parsed as Rust, so
+comments and string literals never count; the bodies of macros are read token
+by token. The step fails, listing every finding with its file and line, when
+non-test code holds:
 
 - `std::thread` or a path below it; the identifiers `HashMap`, `HashSet`,
   `RandomState`, `SystemTime`, `thread_local`, `catch_unwind` and `include`
@@ -236,9 +237,9 @@ holds:
   `static mut` item;
 - a `#[path]` attribute, also inside a non-test `cfg_attr` or a macro; a macro
   metavariable `$` in an attribute; a macro that names a file module by a
-  metavariable; or, in test code too, a file module named `main`. Like
-  `include!`, each could compile `src/main.rs`, which has a list of `std`
-  paths of its own, as a part of the library;
+  metavariable; or a file module named `main`. Like `include!`, each could
+  compile `src/main.rs`, which has a list of `std` paths of its own, as a part
+  of the library;
 - a call `.name(` or a path `f32::name` or `f64::name`, where `name` is a
   transcendental function of the platform math library: `sin`, `cos`, `tan`,
   `sin_cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`,
@@ -328,9 +329,10 @@ The crate of the interactive session has rules of its own, which its
 [contract](docs/components/repl/contract.md#guard-allowlist-and-repository-check-policy)
 lists: `repl/Cargo.lock` holds kalyx, the session and exactly the packages of
 [guard/repl-crates.txt](guard/repl-crates.txt); the manifest has only the
-keys and the dependencies that the guard knows; the sources take in no file
-from elsewhere; and none of the packages that handle a signal is in the
-library.
+keys and the dependencies that the guard knows; no Rust source file from
+elsewhere is compiled into the session; and none of the packages that handle a
+signal is in the library. The guard reads the lock files line by line, so one
+that is not in the form that Cargo writes is a finding.
 
 `cargo xtask check --receipt <path>` also writes a format-3 JSON receipt of
 the run to `<path>`, whether the check passes, fails or is interrupted. It

@@ -11,8 +11,9 @@ keywords = ["computer-algebra", "cas", "polynomial", "rational", "symbolic"]
 categories = ["mathematics", "science"]
 # The interactive session, the repository checks, the allocation check, the
 # guard lists, the proof tooling and the local configuration are not part of
-# the published package.
-exclude = [".cargo/", ".githooks/", ".github/", "repl/", "xtask/", "checks/", "guard/", "verification/"]
+# the published package. A directory without a leading `/` is left out at every
+# depth, and docs/components/repl/ is part of the package.
+exclude = [".cargo/", ".githooks/", ".github/", "/repl/", "xtask/", "checks/", "guard/", "verification/"]
 
 [dependencies]
 # Arbitrary-precision integers and rationals, wrapped by the `number` module;

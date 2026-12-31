@@ -6,7 +6,7 @@ independent Cargo workspace topology, exact-pinned signal-handling dependency
 and safe `CancelProbe` bridge, repository guard allowlist and library-isolation
 invariants, interactive line syntax, Ctrl-C behavior, unified exit-code
 compliance, and the boundary with external UI hosts ahead of the implementation
-crate.
+of the session.
 
 The [architecture](../../architecture.md#later-foundations) places the
 standalone interactive REPL at the outer front-end layer for release 0.3.
@@ -59,8 +59,9 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
     `rust-version = "1.99"`, `[lints.rust] unsafe_code = "forbid"`, and
     `[profile.release] overflow-checks = true`, matching the repository
     precedent of `xtask/` and `checks/allocation/`.
-  - Root `Cargo.toml` lists `"repl"` in `[workspace] exclude` and `"repl/"` in
-    package `exclude`.
+  - Root `Cargo.toml` lists `"repl"` in `[workspace] exclude` and `"/repl/"` in
+    package `exclude`; without the leading `/`, the published package would
+    also lack this page.
   - `repl/Cargo.toml` depends on `kalyx = { path = ".." }` through the public
     `kalyx` API only (`kalyx::session::Session`, `kalyx::command::operations`,
     `kalyx::command::serialize`, `kalyx::context::CancelProbe`, and related
@@ -122,9 +123,9 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
   1. **Manifest.** `repl/Cargo.toml` is valid TOML. It sets
      `name = "kalyx-repl"`, `publish = false`, `license = "MIT"` and
      `unsafe_code = "forbid"`, and an empty `[workspace]`. Its only profile is
-     `[profile.release]` with `overflow-checks = true` alone, so that no
-     package, `kalyx` included, is built without the checks. It depends on
-     `kalyx = { path = ".." }` and on `signal-hook`, given as
+     `[profile.release]` with `overflow-checks = true` alone, so that the
+     manifest turns the checks off for no package, `kalyx` included. It depends
+     on `kalyx = { path = ".." }` and on `signal-hook`, given as
      `{ version = "=X.Y.Z", default-features = false }`, and on nothing else.
      It has no table besides `package`, `workspace`, `dependencies`, `lints`
      and `profile`, and in `[package]` no key besides `name`, `version`,
@@ -137,7 +138,7 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
   3. **Library.** Root `Cargo.lock` and root `guard/crates.txt` hold zero
      occurrences of `kalyx-repl` and zero occurrences of REPL-only signal
      crates (`signal-hook`, `signal-hook-registry`, `ctrlc`, `errno`), and
-     root `Cargo.toml` excludes `repl` from its workspace and `repl/` from the
+     root `Cargo.toml` excludes `repl` from its workspace and `/repl/` from the
      published package.
   4. **Sources.** `repl/` holds the manifest, the lock file and, below
      `repl/src/` and `repl/tests/`, regular files that are not the manifest or
@@ -155,8 +156,7 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
      [the guard](../../../CONTRIBUTING.md#guard) states.
 
   The rules see names and tokens, not types, and stop what a change could
-  bring in unnoticed; they do not stop a macro that is written to deceive
-  them, which review does.
+  bring in unnoticed. A macro written to deceive them is left to review.
 
 ## Interactive line syntax, Ctrl-C handling, and exit codes
 
@@ -213,9 +213,11 @@ returning the highest status observed across processed lines (`0 < 1 < 2 < 3`)
 and stopping immediately with `3` on any stdin/stdout stream failure. This
 contract links that table rather than duplicating it.
 
-## Testing obligations (planned)
+## Testing obligations
 
-When `repl/` lands, its test suites and repository checks must cover:
+The guard rules of the first item are implemented, with a test for each; the
+rest is planned with the session. Its test suites and the repository checks
+must cover:
 
 1. **Isolation and guard verification.** `cargo tree --manifest-path Cargo.toml --locked --edges normal,build`
    reports 0 signal crates and 0 references to `kalyx-repl`; `check_repl_crate`

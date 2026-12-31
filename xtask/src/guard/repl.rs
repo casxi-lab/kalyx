@@ -66,8 +66,9 @@ const PACKAGE_KEYS: [&str; 7] = [
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 /// Adds every problem of the crate of the interactive session in `tree`, and
-/// of what the library has of it.
-pub(super) fn check_repl_crate(tree: &Tree, problems: &mut Vec<String>) {
+/// of what the library has of it. Returns the number of entries of
+/// [`REPL_CRATES`].
+pub(super) fn check_repl_crate(tree: &Tree, problems: &mut Vec<String>) -> usize {
     match tree.text(MANIFEST) {
         Some(text) => {
             if let Some(manifest) = parse(MANIFEST, text, problems) {
@@ -87,6 +88,7 @@ pub(super) fn check_repl_crate(tree: &Tree, problems: &mut Vec<String>) {
     }
     check_library(tree, problems);
     check_files(tree, problems);
+    list.len()
 }
 
 /// The manifest `text` at `path`, unless it is not TOML, which is a problem.
@@ -232,7 +234,7 @@ fn check_library(tree: &Tree, problems: &mut Vec<String>) {
     let Some(manifest) = parse("Cargo.toml", text, problems) else {
         return;
     };
-    for (table, dir) in [("workspace", "repl"), ("package", "repl/")] {
+    for (table, dir) in [("workspace", "repl"), ("package", "/repl/")] {
         if !value(&manifest, &[table, "exclude"])
             .and_then(Value::as_array)
             .is_some_and(|exclude| exclude.contains(&dir.into()))
@@ -546,6 +548,37 @@ pub(super) mod tests {
         );
     }
 
+    // Cargo reads each of these lock files, and a reader of lines that knows
+    // only the form that Cargo writes misses a package or its source.
+    #[test]
+    fn rejects_a_lock_file_in_another_form() {
+        let entry = registry("ctrlc");
+        for (path, lock) in [(LOCK, REPL_LOCK), ("Cargo.lock", ROOT_LOCK)] {
+            for other in [
+                entry.replace("[[package]]", "[[ package ]]"),
+                entry.replace("[[package]]", "[[package]] # x"),
+                entry.replace("[[package]]", "[[\"package\"]]"),
+                entry
+                    .replace("source =", "\"source\" =")
+                    .replace("ctrlc", "kalyx"),
+            ] {
+                assert_eq!(
+                    problems(&[(path, &format!("{lock}{other}"))]),
+                    [format!(
+                        "{path}: not in the form that Cargo writes, so the guard cannot read it"
+                    )],
+                    "{other}"
+                );
+            }
+            assert_eq!(
+                problems(&[(path, &format!("{lock}[[package]\n"))]),
+                [format!(
+                    "{path}: not in the form that Cargo writes, so the guard cannot read it"
+                )]
+            );
+        }
+    }
+
     #[test]
     fn rejects_a_signal_crate_in_the_library_even_when_listed() {
         for name in REPL_ONLY {
@@ -661,10 +694,11 @@ pub(super) mod tests {
 
     #[test]
     fn rejects_a_root_manifest_that_does_not_exclude_the_repl_crate() {
-        for (table, dir) in [("package", "repl/"), ("workspace", "repl")] {
+        for (table, dir) in [("package", "/repl/"), ("workspace", "repl")] {
             let key = format!("exclude = [\"{dir}\"]\n");
             assert_eq!(ROOT_MANIFEST.matches(&key).count(), 1);
-            for other in ["", "exclude = [\"xtask\"]\n"] {
+            // `repl/` would leave docs/components/repl/ out of the package.
+            for other in ["", "exclude = [\"xtask\", \"repl/\"]\n"] {
                 assert_eq!(
                     problems(&[("Cargo.toml", &ROOT_MANIFEST.replace(&key, other))]),
                     [format!(
