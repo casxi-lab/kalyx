@@ -99,13 +99,14 @@ tar = { version = "=0.4.46", default-features = false }
 # the core are used, so the standard-library support of the default feature
 # is left out.
 time = { version = "=0.3.55", default-features = false }
-# The manifests and the lock file that `cargo xtask formal run` reads are
-# parsed into tables, which `serde` defines, and the extraction
-# configuration of `cargo xtask formal run`, the compile-fail cases of the
-# `subset` step of `cargo xtask check` and the `vectors` blocks of the
-# contracts that `cargo xtask formal vectors` reads into types that derive
-# `Deserialize`; none is written, so the writer and the standard-library
-# support of the default features are left out.
+# The manifests and the lock file that `cargo xtask formal run` reads, and the
+# manifests and the lock files that the guard step reads, are parsed into
+# tables, which `serde` defines, and the extraction configuration of `cargo
+# xtask formal run`, the compile-fail cases of the `subset` step of `cargo
+# xtask check` and the `vectors` blocks of the contracts that `cargo xtask
+# formal vectors` reads into types that derive `Deserialize`; none is written,
+# so the writer and the standard-library support of the default features are
+# left out.
 toml = { version = "=1.2.0", default-features = false, features = ["parse", "serde"] }
 # The listing of the tool installation that `cargo xtask formal run` takes
 # at the start and end of a phase, to find a command that wrote to it: a

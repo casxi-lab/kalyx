@@ -83,6 +83,7 @@ the fifth field of a line in line mode, as the library does with
 `Request::with_operand`.
 
 The repository holds the Rust package `kalyx` (library and `kalyx` binary);
+the crate `repl/` of the interactive session, which is not implemented yet;
 the repository checks run by CI on every pull request to `main` and every push
 to `main`; the [porting record](PORTING.md) of code taken over from an earlier
 implementation of the casξ computer algebra system and of proof tooling taken

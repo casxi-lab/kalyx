@@ -1,0 +1,40 @@
+[package]
+name = "kalyx-repl"
+version = "0.0.0"
+description = "The interactive session of kalyx, a program for the terminal"
+edition = "2024"
+license = "MIT"
+publish = false
+rust-version = "1.99"
+
+# The session is a workspace of its own, outside the kalyx package, so that
+# the lock file of the library holds none of the packages that handle the
+# signal. The guard step of `cargo xtask check` fixes the keys and the
+# dependencies that this manifest may have.
+[workspace]
+
+[dependencies]
+kalyx = { path = ".." }
+# For Ctrl-C, which will set a flag that the running request reads, through a
+# handler that is safe to register. Only the flag will be used, so the iterator
+# and the channel of the default features are left out.
+signal-hook = { version = "=0.4.6", default-features = false }
+
+# The lints of the kalyx package hold here too. Explicit panics are denied in
+# non-test code; the clippy.toml of the repository root allows `unwrap`,
+# `expect` and `panic!` in tests.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+float_arithmetic = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+allow_attributes_without_reason = "deny"
+
+[profile.release]
+overflow-checks = true
