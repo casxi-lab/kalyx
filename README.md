@@ -80,10 +80,11 @@ request; operations that take additional operands (such as scopes, properties,
 bindings, second polynomials, multivariate ring specifications, root indices
 or interval bounds) take each by its role, with the option `--operand` or in
 the fifth field of a line in line mode, as the library does with
-`Request::with_operand`.
+`Request::with_operand`. `kalyx repl` starts the
+[interactive session](#the-interactive-session), in which the seven run too.
 
 The repository holds the Rust package `kalyx` (library and `kalyx` binary);
-the crate `repl/` of the interactive session, which is not implemented yet;
+the crate `repl/` of the interactive session, the program `kalyx-repl`;
 the repository checks run by CI on every pull request to `main` and every push
 to `main`; the [porting record](PORTING.md) of code taken over from an earlier
 implementation of the casξ computer algebra system and of proof tooling taken
@@ -115,7 +116,8 @@ cargo run --quiet -- eval '1/3 + 1/6'
 The program is built as `target/debug/kalyx`; `cargo build --locked
 --release` builds `target/release/kalyx`. `kalyx --version` prints the name
 and the version of the package, and `kalyx --help` the usage and the list of
-the operations with their operands.
+the operations with their operands. The interactive session is a program of its
+own, [built separately](#the-interactive-session).
 
 ## The command-line program
 
@@ -227,13 +229,64 @@ the forms, the line format and the rules for invalid lines.
 | 0 | Every request gave a value or a state, or `--version` or `--help` was written. |
 | 1 | Some request ended with an error, written as its error line, also when its deadline passed; or its value or state has no line, since writing it did not fit the limits or the deadline of the request. |
 | 2 | A usage error: arguments that the program does not accept, an operation without an operand that it requires, or a line of line mode that is not a request. Nothing is written for it on standard output. |
-| 3 | Reading standard input or writing standard output failed, for example because the reader of a pipe closed it. The program stops at once. |
+| 3 | Reading standard input or writing standard output failed, for example because the reader of a pipe closed it, or `kalyx repl` could not start the session. The program stops at once. |
 
 In line mode the status is the highest status of its lines. Diagnostics
 go to standard error, prefixed with `kalyx:`. A line that is not a request has
 a diagnostic with the place in the whole line, as `bytes A..B`, and so has an
 error with a span in a line that has the fifth field; the result lines stay the
 same.
+
+## The interactive session
+
+`kalyx repl` starts a session in the terminal: it reads a line at a time and
+keeps the values that you bind to names, until `:quit` or Ctrl-D. The session is
+the program `kalyx-repl`, a crate of its own in `repl/`, because the library has
+no package that handles a signal. `kalyx` looks for it beside itself, then in
+`PATH`:
+
+```sh
+cargo build --release --locked
+cargo build --release --locked --manifest-path repl/Cargo.toml
+cp repl/target/release/kalyx-repl target/release/
+target/release/kalyx repl
+```
+
+```text
+kalyx> let a = 1/3
+committed⇥0⇥0⇥0⇥1⇥term⇥1/3⇥-⇥-
+kalyx> a + 1/6
+value⇥0⇥1⇥0⇥1/2
+kalyx> --var x let p = expand (x + a)^2
+committed⇥0⇥1⇥0⇥2⇥term⇥1/9 + 2/3*x + x^2⇥-⇥-
+kalyx> --var x diff p
+value⇥0⇥2⇥0⇥2/3 + 2*x
+kalyx> :quit
+```
+
+The third field of a line is the version of the session that the request read;
+the fifth field of a `committed` line is the version after it. The prompt goes to
+standard error, and only in a terminal.
+
+A line is an operation with its operands, an expression, a binding or a command:
+
+| Line | What it does |
+| --- | --- |
+| `--var x gcd x^2 - 1; right=x - 1` | Runs an operation, here in the variable `x`. The input comes first, and every other operand after it with the name of its role, separated by `;`. |
+| `1/3 + 1/6`, `{1; 2}` | A line that starts with no operation is an expression or another literal. |
+| `let a = 1/3` | Binds a name to the value of an operation or an expression. |
+| `:get a`, `:vars` | Writes the value of a name; writes the names that are bound. |
+| `:clear a`, `:clear` | Removes one binding; removes all of them. |
+| `:help`, `:help gcd` | Writes the whole help; writes that of an operation. |
+| `:quit`, `:exit` | Ends the session. |
+
+Options come first on the line and hold for its request alone, such as
+`--var x --deadline 500ms factor x^20 - 1`; `--limits`, `--work` and
+`--deadline` before `repl` hold for the whole session. Ctrl-C stops the request
+that is running, and the session goes on. The exit status is the highest one of
+the lines, with the meanings above. The
+[contract of the session](docs/components/repl/contract.md) states the line
+syntax and what Ctrl-C does in every case.
 
 ## Limitations
 
@@ -260,8 +313,10 @@ numerical evaluation on top of them. Its limits are:
   about symbols. A name can stand in an expression for a value that an
   expression can express, such as an algebraic number or a rational function,
   and for a whole operand that takes its kind, such as a set, a list of roots, a
-  scope or a precision. There is no REPL and no user-defined function yet, and
-  the command-line program answers each request independently.
+  scope or a precision. There is no user-defined function yet, and argument mode
+  and line mode answer each request independently. The interactive session has no
+  editing of a line beyond that of the terminal and no history, and after a
+  Ctrl-C while it waits for a line it does not write its prompt again.
 - **Value encoding.** The library writes a value as canonical bytes and reads
   them back (`kalyx::encoding::encode_value` and `decode_value`); no command
   does so yet.

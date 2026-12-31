@@ -1374,9 +1374,7 @@ are read as each operation states.
 **Forms.** The arguments after the program name take one of these forms,
 where `[OPTS]` stands for zero or more pre-operation options
 `[--limits LIMITS]`, `[--work N]`, `[--deadline DURATION]`, `[--var NAME]`,
-and repeatable `[--operand ROLE=TEXT]`. The
-[status of the command-line interface](components/cli/contract.md) says which
-of the forms and rules of this section are not implemented yet:
+and repeatable `[--operand ROLE=TEXT]`:
 
 | Arguments | What the program does |
 | --- | --- |

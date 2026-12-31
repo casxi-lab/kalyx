@@ -1,12 +1,11 @@
 # Standalone interactive REPL
 
-This contract specifies the planned standalone interactive REPL executable
-(`kalyx-repl`, located in `repl/`) for release 0.3 of kalyx. It fixes the
+This contract specifies the standalone interactive REPL executable
+(`kalyx-repl`, located in `repl/`) of release 0.3 of kalyx. It fixes the
 independent Cargo workspace topology, exact-pinned signal-handling dependency
 and safe `CancelProbe` bridge, repository guard allowlist and library-isolation
 invariants, interactive line syntax, Ctrl-C behavior, unified exit-code
-compliance, and the boundary with external UI hosts ahead of the implementation
-of the session.
+compliance, and the boundary with external UI hosts.
 
 The [architecture](../../architecture.md#later-foundations) places the
 standalone interactive REPL at the outer front-end layer for release 0.3.
@@ -19,14 +18,13 @@ one-shot CLI option syntax and `kalyx repl` subcommand dispatch to
 to [context](../context/contract.md), and user functions and program blocks to
 [user functions and programs](../program/contract.md).
 
-**Status.** Planned for release 0.3. The crate `repl/` exists with its lock
-file, its package list and its
-[guard rules](#guard-allowlist-and-repository-check-policy); the session is
-not implemented yet, and `kalyx-repl` says so and exits with status 2.
+**Status.** Implemented in the crate `repl/`, and `kalyx repl` starts it. Two
+[testing obligations](#testing-obligations) are planned for release 0.3 and not
+met yet; [current deviations](#current-deviations) names them.
 
 ## Scope and external UI-host boundary
 
-- **Included in release 0.3 (planned).**
+- **Included in release 0.3.**
   - Standalone binary crate `repl/Cargo.toml` (`kalyx-repl`) in its own Cargo
     workspace with an independent `repl/Cargo.lock`, depending exclusively on
     the public API of `kalyx`.
@@ -50,6 +48,9 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
   trees, visual cursors, incomplete-input placeholders, mathematical
   typesetting, document layout, and multi-cell reactive sheets belong strictly
   to external UI hosts and are out of scope for both `kalyx` and `kalyx-repl`.
+  The line syntax, the prompt and the diagnostics of `kalyx-repl` serve the
+  terminal of kalyx itself and are not an interface for a host: a host builds
+  each `Request` itself and calls the library.
 
 ## Standalone crate layout and distribution
 
@@ -70,6 +71,10 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
     structurally guarantees that root `Cargo.toml`, root `Cargo.lock` (14
     registry packages), formal verification vendoring, and library dependency
     audits have zero references to `kalyx-repl` or any signal crate.
+  - The code of the session is in a library target of this crate, and
+    `repl/src/main.rs` only calls it, so that the tests with a clock, a probe
+    or a signal of their own run the code of the program. The target is
+    internal: it is not published, and nothing outside `repl/` uses it.
 - **Packaging and invocation (`publish = false`).**
   - `kalyx-repl` is not published to crates.io in release 0.3; crates.io
     continues to publish only the audited `kalyx` package.
@@ -119,7 +124,10 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
     in `repl/Cargo.lock`.
 - **Guard rules (`check_repl_crate` in `xtask/src/guard/repl.rs`).** The
   source scan of the library skips `repl/`, and a check of its own holds the
-  crate to these rules on every CI run:
+  crate to these rules on every CI run. The lists of `std` paths,
+  `guard/std-paths.txt` for the library and `guard/bin-std-paths.txt` for
+  `src/main.rs`, do not hold for `repl/`: what the session uses of `std` is
+  nothing that the library needs of its host.
   1. **Manifest.** `repl/Cargo.toml` is valid TOML. It sets
      `name = "kalyx-repl"`, `publish = false`, `license = "MIT"` and
      `unsafe_code = "forbid"`, and an empty `[workspace]`. Its only profile is
@@ -161,11 +169,71 @@ not implemented yet, and `kalyx-repl` says so and exits with status 2.
 ## Interactive line syntax, Ctrl-C handling, and exit codes
 
 `kalyx-repl` holds one `kalyx::session::Session` across input lines, creates a
-fresh `Context` per request (inheriting startup `--limits`, `--work`, and
-`--deadline` options), executes requests through `Session::execute` passing
-`session.version()` as `context_version`, and writes stdout result lines
-exclusively via `kalyx::command::serialize` (using the standard fallback step
-for `Err` outcomes whose line does not fit the request's context).
+fresh `Context` per request with the limits and the deadline of the request,
+executes requests through `Session::execute` or `Session::define` passing
+`session.version()` as `context_version`, and writes result lines exclusively
+via `kalyx::command::serialize` (using the standard fallback step for `Err`
+outcomes whose line does not fit the request's context). Standard output holds
+these lines and the text of `:help`, and nothing else.
+
+### Startup options
+
+`kalyx-repl` takes `--limits`, `--work` and `--deadline`, in the format and with
+the conflicts of the [pre-operation options](../cli/contract.md#pre-operation-options).
+Any other argument, a missing or an invalid value, a repeated option and
+`--work` beside a `--limits` that sets `max_work` are usage errors: the program
+writes a diagnostic with its usage, runs no session and exits with status `2`.
+The options hold for every request of the session. `kalyx repl` passes its own
+options on in [one form](../cli/contract.md#kalyx-repl-subcommand-dispatch). The
+two programs read the options with code of their own, and their tests read the
+same cases, `tests/fixtures/startup_options.tsv`.
+
+### Reading a line
+
+- **Length.** A line may have as many bytes as the `max_input_bytes` that the
+  session was started with. The line feed is not counted, a carriage return
+  before it is. A longer line is read to its end, without being kept, and is a
+  usage error; `--limits` on the line does not change the bound. The last line
+  may lack its line feed.
+- **White space** is the space, the tab, the line feed, the form feed and the
+  carriage return of ASCII, no other character. One carriage return at the end
+  of a line is dropped, and white space around a line, a word or a text is not
+  part of it. A line of white space alone asks for nothing.
+- **Commands.** A line that starts with `:` is a command. Its name is
+  case-sensitive and ends at white space. `:get` takes one word after it,
+  `:clear` and `:help` take one or none, `:vars`, `:quit` and `:exit` none.
+- **Options.** Before anything else but a command, a line may have options:
+  `--` with an ASCII letter after it starts one, and its value is the next word.
+  `--var NAME` gives the variable of the request. `--work N`, `--limits SPEC`
+  and `--deadline DURATION` hold for the request of this line alone: `--work`
+  and `--deadline` replace the value of the start, and `--limits` changes the
+  fields that it names, `-` none.
+- **Binding.** When the next word is `let`, the line binds a name. The name goes
+  up to the first `=`, and the calculation follows it.
+- **Calculation.** When its first word is the name of an operation, the rest is
+  `INPUT; ROLE=TEXT; ...`, or `ROLE=TEXT; ...` for an operation that reads no
+  input. Every operand but the input is written with the name of its role, so
+  `at f; 1` is a usage error. When the first word names no operation, the
+  whole calculation is the input of the operation `literal`: `1/3 + 1/6` is
+  a line, and so are the texts of sets, matrices, intervals and the other
+  literals. A misspelled operation is therefore read as an expression: alone it
+  is a symbol, with more after it it is most often a syntax error, and with an
+  entry `ROLE=TEXT` an error about an unknown role.
+- **Text.** An input or a `TEXT` ends at a `;` or at the end of the line. A `;`
+  inside brackets is text: `(`, `[` and `{` open a level and `)`, `]` and `}`
+  close one, without regard to their kind, and a closing one without an open
+  one counts as text. So is every character of a string from `"` to `"`, in
+  which a `\` keeps the character after it; an unclosed one goes to the end of
+  the line, for the library to report. Elsewhere `\` writes the character after
+  it as text, one of `\`, `;`, `"`, the six brackets and the space, and `\t`,
+  `\n` and `\r` write a tab, a line feed and a carriage return; any other `\` is
+  a usage error. White space written with `\` is kept at the ends of a text.
+- **Role.** A role goes up to the first `=` of its entry. It may not be empty or
+  hold a `;` or a `\`; whether the operation has it is for the library to say.
+
+Three requests cannot be written: one whose operation reads an input that is
+empty, one with a form feed at an end of a text, and one whose variable is empty
+though given, or holds white space.
 
 ### Front-end line forms
 
@@ -175,34 +243,78 @@ dispatch table (`OPERATIONS`); each is translated by `kalyx-repl` into public
 
 | REPL line form | Translation / behavior | Output and session effect |
 | --- | --- | --- |
-| `:get NAME` | Executes `session-get` through `Session::execute` | Writes `serialize` line (`value` / `answer` / `error`); session unchanged |
-| `:vars` | Executes `session-vars` through `Session::execute` | Writes `serialize` line (`answer` of `list` of `text` in UTF-8 ascending order); session unchanged |
-| `:clear` / `:clear NAME` | Executes `session-clear` through `Session::execute` | Commits removal atomically and writes `committed` line (decimal count removed) |
-| `:help` / `:help OP` | Reads `kalyx::command::operations()` / `kalyx::command::operation(op)` dynamically | Prints help text derived from the single dispatch table without duplicating metadata; session unchanged |
+| `:get NAME` | Executes `session-get` through `Session::execute` | Writes `serialize` line (`value` / `answer` / `error` / `error-at`, the last for a name that is reserved or not bound); session unchanged |
+| `:vars` | Executes `session-vars` through `Session::execute` | Writes `serialize` line (`answer` of `list` of `text` in UTF-8 ascending order, or `error`); session unchanged |
+| `:clear` / `:clear NAME` | Executes `session-clear` through `Session::execute` | Commits removal atomically and writes `committed` line (decimal count removed), or `error` / `error-at` without a change |
+| `:help` / `:help OP` | Reads `kalyx::command::operations()` / `kalyx::command::operation(op)` dynamically | Writes to stdout help text derived from the single dispatch table without duplicating metadata, for `OP` its entry alone; another `OP` is a usage error; session unchanged |
 | `:quit` / `:exit` | Ends the interactive session loop | Exits with the highest status observed so far |
 | Unknown `:meta` | Unrecognized colon-prefixed command | Writes stderr diagnostic, records status `2` (`USAGE`), session unchanged |
-| `let NAME = ...` (top-level) | Evaluates and binds `NAME` via `Session::define` / `session-set` | Commits binding atomically and writes `committed` line; strictly distinct from program-local `let` inside `program { ... }` and delayed `fn`, which is frame-local and never mutates `Session` |
+| `let NAME = ...` (top-level) | Evaluates and binds `NAME` via `Session::define` / `session-set` | Commits binding atomically and writes `committed` line, or `state`, `error` or `error-at` without a binding; strictly distinct from program-local `let` inside `program { ... }` and delayed `fn`, which is frame-local and never mutates `Session` |
 | `<OPERATION> ...` | Looks up `<OPERATION>` in `kalyx::command::operation` and runs via `Session::execute` | Writes byte-identical `serialize` line (`value`, `answer`, `state`, `error`, `error-at`, or `committed`). Missing a required operand (`INPUT` when required, or any `RolePresence::Required` or `RolePresence::RequiredRepeatable` role) on a recognized command is a usage error (stderr diagnostic with whole-line span, status `2`, no fallback) |
+| Any other line | Runs `literal` with the calculation as its input via `Session::execute` | As the line of an operation |
+
+### Diagnostics and prompt
+
+A line that is a usage error has no result line. Its diagnostic is
+
+```text
+kalyx-repl: line N: bytes A..B: PROBLEM
+```
+
+`N` counts the lines that were read, from 1, blank and dropped ones included.
+`A..B` is a half-open span of the line in bytes from 0, as in the
+[places of line mode](../cli/contract.md#places-in-the-whole-line), whose table
+holds here for what both have. The other spans are:
+
+| Problem | Span |
+| --- | --- |
+| A line over the bound | none, since the line is not kept |
+| An unknown, repeated or conflicting option, or one without a value | the name of the option, of two the later one |
+| An invalid value of an option | the value |
+| Options without a calculation | from the first option to the end of the last value |
+| `let` without a name, a `=` or a calculation | from `let` to the end of the line |
+| A missing input or a missing role | from the operation to the end of the line |
+| An unknown command, one that lacks its name, or one after an option | the name of the command |
+| More than a command takes, or a `:help` of no operation | all that follows the command |
+
+An end leaves out the white space before it. Of several problems the first is
+reported: the options from left to right, then `--work` beside `--limits`, then
+the texts and entries from left to right, then a missing input, then the missing
+roles, all in one diagnostic. A request that ends with an error has its result
+line and no diagnostic.
+
+The prompt `kalyx> ` goes to standard error, before each line, and only when
+standard input and standard error are both terminals.
 
 ### Ctrl-C (`SIGINT`) semantics
 
-- **At an idle prompt.** Clears the current input buffer, resets the signal
-  flag, leaves `Session` bindings, assumptions, and version unchanged, and does
-  not record a request failure (exit status stays `0` if no prior line failed).
-- **During an in-flight request.** Sets the `SignalCancelProbe` flag so the
-  running request stops cooperatively at the next `Context` charge point with
-  `ErrorKind::Cancelled`. Because mutating requests never enter step 9 on
-  error, `Session` bindings, assumptions, and version remain completely
-  unchanged. `kalyx-repl` publishes the fallback `error` line (`Cancelled`),
-  records status `1` (`REQUEST_FAILED`), clears the signal flag, and returns to
-  the prompt so the user can continue the session.
+The signal sets a flag, which every `Context` reads through its
+`SignalCancelProbe`. One place clears it: reading a line does, each time that
+standard input has given bytes or its end, also when the next line was read
+together with the one before. The request before is over then, and the request
+of the line has not started. So a request that has seen the flag set sees it
+set until its end, and a Ctrl-C cancels at most one request.
+
+- **At an idle prompt.** A Ctrl-C that comes while no request runs cancels none.
+  When a part of the line has been read already, the line is dropped up to its
+  line feed. `Session` bindings, assumptions, and version stay unchanged, and no
+  failure is recorded. The terminal itself drops what was typed on the line and
+  not yet sent. The program goes on waiting for a line and does not write the
+  prompt again.
+- **During an in-flight request.** The running request stops cooperatively at
+  the next `Context` charge point with `ErrorKind::Cancelled`. Because mutating
+  requests never enter step 9 on error, `Session` bindings, assumptions, and
+  version remain completely unchanged. `kalyx-repl` writes the line of the
+  cancellation by the fallback step, `error` or, when an operand other than the
+  input was being read or a nested step was running, `error-at`; it records
+  status `1` (`REQUEST_FAILED`) and goes on with the next line.
 - **When writing a line observes it.** When a request has ended in a value or
   a state and a charge of `serialize` observes the Ctrl-C, it has no line:
-  `kalyx-repl` writes a diagnostic to standard error, records status `1`
-  (`REQUEST_FAILED`), clears the signal flag and returns to the prompt. A
-  commit that the request made stays. When the request has ended in an error
+  `kalyx-repl` writes a diagnostic to standard error, which gives the new version
+  if the request made a commit, records status `1` (`REQUEST_FAILED`), and goes
+  on with the next line. The commit stays. When the request has ended in an error
   instead, `kalyx-repl` writes the fallback line of that error, records status
-  `1`, clears the signal flag and returns to the prompt.
+  `1`, and goes on with the next line.
 
 ### Exit codes
 
@@ -211,30 +323,45 @@ Exit codes for `kalyx-repl` follow the single authoritative
 (`0` `SUCCESS`, `1` `REQUEST_FAILED`, `2` `USAGE`, `3` `STREAM_FAILED`),
 returning the highest status observed across processed lines (`0 < 1 < 2 < 3`)
 and stopping immediately with `3` on any stdin/stdout stream failure. This
-contract links that table rather than duplicating it.
+contract links that table rather than duplicating it. It reads the table so:
+
+- Every line that asks for no request and is not blank, a command or dropped by
+  Ctrl-C is a usage error, status `2`: one over the bound, one that is not
+  UTF-8, one with invalid options or a malformed text or entry, and a command
+  that is unknown or does not take what follows it.
+- An invalid argument of the program is a usage error, status `2`.
+- When the handler of the signal cannot be registered, no session starts, and
+  the program exits with status `3`.
 
 ## Testing obligations
 
-The guard rules of the first item are implemented, with a test for each; the
-rest is planned with the session. Its test suites and the repository checks
-must cover:
+The unit tests of `repl/src/options.rs`, `repl/tests/session.rs`,
+`repl/tests/program.rs`, `repl/tests/interrupt.rs`, the tests of
+`xtask/src/guard/repl.rs` and, for `kalyx repl`, those of `src/main.rs` and
+`tests/cli.rs` cover the items below, but for the parts marked planned. The
+test suites and the repository checks must cover:
 
 1. **Isolation and guard verification.** `cargo tree --manifest-path Cargo.toml --locked --edges normal,build`
    reports 0 signal crates and 0 references to `kalyx-repl`; `check_repl_crate`
    rejects missing pins, unlisted crates, `unsafe` permission changes, and
    `#[path]`/`include!` bypasses.
-2. **Signal cancellation and rollback.** Both idle-prompt `SIGINT` (clears
-   input, exit `0`, session unchanged) and in-flight `SIGINT` (emits fallback
-   `Cancelled` line, records exit `1`, leaves `Session` bindings, assumptions,
-   and version unchanged, and continues the session cleanly); and a `SIGINT`
-   that the line of a value observes (no line, records exit `1`, keeps a
-   commit, and continues the session).
+2. **Signal cancellation and rollback.** Both idle-prompt `SIGINT` (drops a
+   line that was read in part, exit `0`, session unchanged) and in-flight
+   `SIGINT` (emits the `Cancelled` line, records exit `1`, leaves `Session`
+   bindings, assumptions, and version unchanged, and continues the session
+   cleanly); and a `SIGINT` that the line of a value observes (no line, records
+   exit `1`, keeps a commit, and continues the session). A cancellation at every
+   charge of a request, and a deadline that starts with each request on an
+   injected clock. No test depends on when a signal arrives, and a test sends a
+   signal only to a child of its own, by its process number.
 3. **Interactive syntax and dispatch completeness.** `:get`, `:vars`, `:clear`,
    `:help` (matching `kalyx::command::operations()`), `:quit`, `:exit`, unknown
-   `:meta` (exit `2`), top-level `let` vs program-local `let`, missing
-   required operands on recognized commands (exit `2`), and a completeness test
+   `:meta` (exit `2`), top-level `let`, missing required operands on recognized
+   commands (exit `2`), every case of `repl/tests/fixtures/lines.tsv` with its
+   request or its place, and random requests written as a line and read back.
+   Planned: top-level `let` vs program-local `let`, and a completeness test
    failing if any dispatch-table operation lacks a REPL invocation form.
-4. **Three-entry byte parity and sequential replay.** Byte-for-byte `serialize`
+4. **Three-entry byte parity and sequential replay (planned).** Byte-for-byte `serialize`
    equivalence across library, one-shot CLI, and REPL for representative
    requests (including `value`, `answer` with trailing decimal fields, `state`,
    `error`, `error-at`, and `committed` lines), plus sequential single-session
@@ -250,8 +377,12 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 ## Current deviations
 
-The session is not implemented yet: the crate `repl/`, its package list and
-its guard rules are there, and the program `kalyx-repl` only says that the
-session is missing. The
-[session environment](../session/contract.md) that the REPL will use is
+- The [testing obligation](#testing-obligations) 4 and the planned part of 3 are
+  not met yet; they are planned for release 0.3.
+- The operations `fn` and `call` do not exist yet, nor do program blocks. The
+  change that adds them states how a line of the REPL writes them.
+- CI runs on Linux alone. The branch of `kalyx repl` for other systems than Unix
+  is neither compiled nor tested, nor is the crate `repl/` there.
+
+The [session environment](../session/contract.md) that the REPL uses is
 implemented in part, as the Status of its contract says.

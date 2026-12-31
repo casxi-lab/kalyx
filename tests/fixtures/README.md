@@ -2,7 +2,9 @@
 
 The fixtures hold exact answers that were computed independently of kalyx and
 taken over from the earlier implementation without running any of its code (see
-[Sources](#sources)). There are two exceptions. kalyx itself wrote
+[Sources](#sources)). There are three exceptions. `startup_options.tsv`
+was written for kalyx and holds options of its programs, no answers of requests.
+kalyx itself wrote
 `stored_names_regression.tsv` at a fixed commit, so its rows show that an answer
 changed, not that it is right. The rows of `domain_conditions.tsv` were written
 for kalyx after the rules of its contracts: the answers are those of kalyx, and
@@ -143,6 +145,10 @@ the values that are given for them were derived by hand:
   a value first, and compares the answer byte for byte.
   `the_answers_of_the_fixture_have_the_derived_values` evaluates the answers at
   the points with `approx`, which decides 127 of them, and compares the values.
+- `startup_options.tsv` holds 44 lists of options with which `kalyx repl` starts
+  the interactive session, or does not. Both programs read them, each with code
+  of its own, so a test `the_startup_options_read_as_the_fixture_says` in
+  `src/main.rs` and one in `repl/src/options.rs` run every row.
 
 ## Format
 
@@ -551,6 +557,18 @@ case	stored	operation	variable	input	operands	answer	values
 | `values` | Points and the value of the answer there, with `; ` between two of them. A point gives the symbols their values, as in `x = 2,y = 1: 4`, and is empty where the answer has the same value everywhere. `none` says that the answer has no value there: the condition is not true, or the text has no value. `-` in the 131 rows without points. |
 
 The test rejects another header row and a row without exactly eight columns.
+
+### `startup_options.tsv`
+
+```text
+arguments	limits	nanoseconds
+```
+
+| Column | Content |
+| --- | --- |
+| `arguments` | The arguments before `repl`, each after a `\|`, so that a row can hold an empty one; empty without arguments. |
+| `limits` | The limits of every request of the session, all nine as `field=value` with `;` between two, which is also the form in which `kalyx` hands them on; `usage` when the arguments are a usage error (23 rows). |
+| `nanoseconds` | The time that a request may take; `-` without a deadline and for a usage error. |
 
 ## Sources
 

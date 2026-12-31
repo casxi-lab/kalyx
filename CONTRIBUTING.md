@@ -195,12 +195,11 @@ it is run by hand with
 
 ### Interactive session
 
-The program `kalyx-repl` will be the
-[interactive session](docs/components/repl/contract.md) of kalyx; today it
-only says that the session is not implemented. Its crate, `repl/`, is a
-workspace of its own that depends on kalyx by path, because the handler of
-Ctrl-C comes from packages that the library must not have. Its lock file is
-its own too, and holds the version and the packages of kalyx: when
+The program `kalyx-repl` is the
+[interactive session](docs/components/repl/contract.md) of kalyx. Its crate,
+`repl/`, is a workspace of its own that depends on kalyx by path, because the
+handler of Ctrl-C comes from packages that the library must not have. Its lock
+file is its own too, and holds the version and the packages of kalyx: when
 `Cargo.lock` changes, so must `repl/Cargo.lock`. To keep the versions that the
 root lock file has, start from it:
 
@@ -308,7 +307,7 @@ entry that would permit, `std::thread`, `std::thread_local`, `HashMap`,
 `UNIX_EPOCH`, `catch_unwind`, or any other `f64` method (including all
 transcendental and disallowed `f64` methods). `guard/bin-std-paths.txt` has
 the same form without `f64::` entries. It holds the paths with which the
-program will start `kalyx-repl`, and an entry of `guard/std-paths.txt` that
+program starts `kalyx-repl`, and an entry of `guard/std-paths.txt` that
 permits one of them, or a part of one, is a finding.
 
 `Cargo.lock` may hold only the package itself and the packages named in

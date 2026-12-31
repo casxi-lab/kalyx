@@ -4,7 +4,9 @@
 //! its dispatch table. Given an operation in its arguments, it runs that one
 //! request (argument mode); given no argument, it reads one request from
 //! each line of its standard input (line mode), whose optional fifth field
-//! holds the operand table. For every request it creates a fresh context
+//! holds the operand table. `kalyx repl` starts the interactive session, the
+//! program `kalyx-repl` of a crate of its own, in the place of this one. For
+//! every request that it runs itself, the program creates a fresh context
 //! with the limits of the request, a cancellation flag of its own and, when
 //! `--deadline` gives one, a deadline on the monotonic clock, runs
 //! [`execute`], and writes the line of the outcome that [`serialize`] gives,
@@ -18,14 +20,16 @@
 //! `README.md` shows how to run the program; the command-line forms, the
 //! line format and the exit statuses are stated in `docs/semantics.md`.
 
-use std::env::args_os;
+use std::env::{args_os, current_exe};
 use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write, stderr, stdin, stdout};
-use std::process::ExitCode;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitCode};
 
 use kalyx::command::{OperationMeta, RolePresence, operation, operations, serialize};
 use kalyx::context::{CancelFlag, Clock, MonotonicClock};
-use kalyx::{Context, Error, Limits, Outcome, Request, Span, execute};
+use kalyx::{Context, Error, LimitField, Limits, Outcome, Request, Span, execute};
 
 /// The exit status when every request gave a value or a state, or when the
 /// version or the usage text was written as asked.
@@ -40,7 +44,8 @@ const REQUEST_FAILED: u8 = 1;
 const USAGE: u8 = 2;
 
 /// The exit status when reading standard input or writing standard output
-/// fails, as when the reader of a pipe has closed it.
+/// fails, as when the reader of a pipe has closed it, or when `kalyx repl`
+/// cannot start the session.
 const STREAM_FAILED: u8 = 3;
 
 /// The most fields of a line of line mode.
@@ -67,6 +72,7 @@ const WORK_FIELD: usize = 0;
 const USAGE_TEXT: &str = "\
 Usage: kalyx [OPTIONS] OPERATION [VARIABLE] INPUT
        kalyx
+       kalyx [--limits LIMITS] [--work N] [--deadline DURATION] repl
        kalyx --version
        kalyx --help
 
@@ -78,6 +84,8 @@ settings separated by ;, such as max_work=1000;max_depth=32, with work as
 another name of max_work. OPERANDS is ROLE=TEXT entries separated by ;, where
 TEXT writes a backslash, a ;, a tab, a line feed and a carriage return as \\\\,
 \\;, \\t, \\n and \\r. Writes one result line per request to standard output.
+With repl, starts an interactive session, the program kalyx-repl, in which the
+three options hold for every request; :help in it says what a line may be.
 
 Options, all before the operation; every argument after it is an operand:
   --limits LIMITS      the limits of the request
@@ -88,8 +96,12 @@ Options, all before the operation; every argument after it is an operand:
   --operand ROLE=TEXT  an operand by its role; may be repeated
 
 Exit status: 0 every request gave a value or a state, 1 a request failed,
-2 usage error, 3 reading standard input or writing standard output failed.
+2 usage error, 3 reading standard input or writing standard output failed, or
+kalyx-repl did not start.
 ";
+
+/// The program of the interactive session.
+const SESSION: &str = "kalyx-repl";
 
 /// The start of the list of the operations in the help.
 const OPERATIONS_TEXT: &str = "
@@ -120,6 +132,8 @@ enum Invocation {
     /// An operation: argument mode, one request under its limits and, when
     /// `--deadline` gives one, within its time in nanoseconds.
     Single(Box<Request>, Limits, Option<u64>),
+    /// `repl`: the interactive session, started with these arguments.
+    Session(Vec<String>),
 }
 
 /// How the line of one request went.
@@ -204,6 +218,7 @@ fn run(arguments: Vec<OsString>) -> u8 {
         Ok(Invocation::Help) => write_text(&help_text(operations())),
         Ok(Invocation::Lines) => run_lines(),
         Ok(Invocation::Single(request, limits, timeout)) => run_single(&request, limits, timeout),
+        Ok(Invocation::Session(arguments)) => run_session(&arguments),
         Err(problem) => {
             let mut err = stderr().lock();
             // Nothing is left to report a failed write of standard error to.
@@ -275,11 +290,12 @@ fn write_text(text: &str) -> u8 {
 /// option, or gives an option without a valid value or without an operation;
 /// when an option other than `--operand` is repeated, `--work` is given with
 /// a `--limits` that sets the same limit, in either order, or `--var` with a
-/// variable among the operands; when an operation of the dispatch table has
-/// no input that it reads, or no operand of a role that it requires; when
-/// another operation has no input; when `iter-product` is given any
-/// non-empty positional argument; or when any has more than two operands
-/// after its name.
+/// variable among the operands; when `repl` is given another option than
+/// `--limits`, `--work` and `--deadline`, or an argument after it; when an
+/// operation of the dispatch table has no input that it reads, or no operand
+/// of a role that it requires; when another operation has no input; when
+/// `iter-product` is given any non-empty positional argument; or when any has
+/// more than two operands after its name.
 fn invocation(arguments: Vec<OsString>) -> Result<Invocation, String> {
     let mut texts = Vec::with_capacity(arguments.len());
     for argument in arguments {
@@ -345,6 +361,20 @@ fn invocation(arguments: Vec<OsString>) -> Result<Invocation, String> {
             return Err("--work and --limits both set the limit max_work".into());
         }
         limits = limits.with_max_work(units);
+    }
+    if let [name, after @ ..] = rest
+        && name == "repl"
+    {
+        if variable.is_some() || !operands.is_empty() || !after.is_empty() {
+            return Err("repl takes --limits, --work and --deadline before it, no more".into());
+        }
+        // Every limit is written out, so that the session starts with these
+        // whatever its own defaults are.
+        let mut startup = vec!["--limits".into(), limits_text(limits)];
+        if let Some(nanos) = timeout {
+            startup.extend(["--deadline".into(), format!("{nanos}ns")]);
+        }
+        return Ok(Invocation::Session(startup));
     }
     let request = single(rest, variable, &operands)?;
     Ok(Invocation::Single(Box::new(request), limits, timeout))
@@ -470,6 +500,40 @@ fn run_single(request: &Request, limits: Limits, timeout: Option<u64>) -> u8 {
     let mut out = stdout().lock();
     let reply = respond(request, &mut context, &mut out);
     status_of(&reply, None)
+}
+
+/// Starts the interactive session with `arguments`: the program [`SESSION`]
+/// beside this one, or, when there is none, the one that `PATH` finds. On Unix
+/// it takes the place of this process, so that Ctrl-C reaches it alone, and
+/// this function returns only when that fails; elsewhere the function waits
+/// for it and returns its exit status.
+fn run_session(arguments: &[String]) -> u8 {
+    let beside = current_exe().map(|path| path.with_file_name(SESSION));
+    let mut command = match beside {
+        Ok(path) if path.exists() => Command::new(path),
+        _ => Command::new(SESSION),
+    };
+    command.args(arguments);
+    #[cfg(unix)]
+    let error = command.exec();
+    #[cfg(not(unix))]
+    let error = match command.status() {
+        // Every status of the session fits; a session that was ended from
+        // outside has none.
+        Ok(status) => {
+            let code = status.code().and_then(|code| u8::try_from(code).ok());
+            return code.unwrap_or(STREAM_FAILED);
+        }
+        Err(error) => error,
+    };
+    let program = command.get_program().to_string_lossy();
+    report(&format!(
+        "cannot start {program}: {error}\n\
+         The interactive session is a program of its own. Put {SESSION} beside kalyx or on\n\
+         PATH; in the source of kalyx, cargo build --release --locked in the directory\n\
+         repl builds it."
+    ));
+    STREAM_FAILED
 }
 
 /// Line mode: runs the request of every line of standard input, in order,
@@ -917,6 +981,13 @@ fn apply_settings(spec: &str) -> Result<(Limits, bool), &'static str> {
         index += 1;
     }
     Ok((limits, seen[WORK_FIELD]))
+}
+
+/// The text of `limits` that [`limits_of`] reads back, with every field.
+fn limits_text(limits: Limits) -> String {
+    let setting = |field: &LimitField| format!("{}={}", field.name(), limits.get(*field));
+    let settings: Vec<String> = LimitField::ALL.iter().map(setting).collect();
+    settings.join(";")
 }
 
 /// `limits` with the setting `field=value` applied, and the index of the
@@ -2112,6 +2183,37 @@ mod tests {
         ] {
             assert!(problem_of(texts).is_some(), "{texts:?}");
         }
+    }
+
+    /// The rows of the fixture that the tests of `kalyx-repl` read too:
+    /// arguments, each after a `|`, then the limits and the nanoseconds, or
+    /// `usage` when a session is not started with them.
+    const STARTUP: &str = include_str!("../tests/fixtures/startup_options.tsv");
+
+    #[test]
+    fn the_startup_options_read_as_the_fixture_says() {
+        let mut rows = 0;
+        for row in STARTUP.lines().skip(1) {
+            let [options, limits, nanos] = row.split('\t').collect::<Vec<_>>()[..] else {
+                panic!("{row}");
+            };
+            let mut texts: Vec<&str> = options.split('|').skip(1).collect();
+            texts.push("repl");
+            let expected = match (limits, nanos) {
+                ("usage", _) => None,
+                (_, "-") => Some(vec!["--limits".to_string(), limits.to_string()]),
+                _ => Some(vec![
+                    "--limits".to_string(),
+                    limits.to_string(),
+                    "--deadline".to_string(),
+                    format!("{nanos}ns"),
+                ]),
+            };
+            let found = invocation(arguments(&texts)).ok();
+            assert_eq!(found, expected.map(Invocation::Session), "{row}");
+            rows += 1;
+        }
+        assert_eq!(rows, 44);
     }
 
     /// The operations of `table` whose name starts no line of the list of the
