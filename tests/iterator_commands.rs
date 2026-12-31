@@ -1153,6 +1153,114 @@ fn strict_iterator_commands_reject_unbound_bare_symbols_in_reading_order() {
     }
 }
 
+// Step 7 reads every operand before step 8 checks a kind, and step 8 checks
+// the operands in the order that the value contract states.
+#[test]
+fn every_operand_is_read_before_kinds_are_checked_in_order() {
+    let request = |op: &str, input: &str, operands: &[(&str, &str)]| {
+        operands
+            .iter()
+            .fold(Request::new(op, "", input), |req, (role, text)| {
+                req.with_operand(role, text)
+            })
+    };
+    let cases = [
+        (
+            request("iter-range", "1/2", &[("end", "1 +")]),
+            FaultKind::Syntax,
+            1,
+        ),
+        (
+            request("iter-range", "0", &[("end", "\"a\""), ("step", "1 +")]),
+            FaultKind::Syntax,
+            2,
+        ),
+        (
+            request("iter-counter", "\"a\"", &[("step", "1 +")]),
+            FaultKind::Syntax,
+            1,
+        ),
+        (
+            request("iter-permutations", "tuple(1)", &[("count", "1 +")]),
+            FaultKind::Syntax,
+            1,
+        ),
+        (
+            request("iter-combinations", "tuple(1)", &[("count", "1 +")]),
+            FaultKind::Syntax,
+            1,
+        ),
+        (
+            request("iter-range", "1/2", &[("end", "\"a\""), ("step", "0")]),
+            FaultKind::Unsupported,
+            0,
+        ),
+        (
+            request("iter-range", "0", &[("end", "\"a\""), ("step", "0")]),
+            FaultKind::Unsupported,
+            1,
+        ),
+        (
+            request("iter-counter", "\"a\"", &[("step", "0")]),
+            FaultKind::Unsupported,
+            0,
+        ),
+        (
+            request("iter-permutations", "tuple(1)", &[("count", "-1")]),
+            FaultKind::Unsupported,
+            0,
+        ),
+        (
+            request("iter-combinations", "tuple(1)", &[("count", "-1")]),
+            FaultKind::Unsupported,
+            0,
+        ),
+        (
+            request(
+                "iter-product",
+                "",
+                &[("source", "1"), ("source", "[1]"), ("source", "\"a\"")],
+            ),
+            FaultKind::Unsupported,
+            1,
+        ),
+    ];
+    for (req, kind, index) in cases {
+        let (out, _) = run(&req, Limits::new());
+        let err = error(&out);
+        assert_eq!(err.kind(), ErrorKind::Fault(kind), "{req:?}");
+        assert_eq!(frames(err), [(req.operation.as_str(), index)], "{req:?}");
+    }
+}
+
+// The conversion of an integer operand charges its storage bytes and one unit
+// at the index of that operand, and that of a count one unit, before any copy.
+// The unit of the table entry (step 3) carries the same frame and no span.
+#[test]
+fn operand_conversions_are_charged_at_their_own_operand() {
+    let failures = |req: &Request, index: u64| {
+        let (full, ctx) = run(req, wide());
+        assert!(full.result().is_ok());
+        (0..ctx.work_used())
+            .filter(|&work| {
+                let (out, _) = run(req, wide().with_max_work(work));
+                let err = error(&out);
+                assert_limit(err, LimitField::Work);
+                err.span().is_none() && frames(err) == [(req.operation.as_str(), index)]
+            })
+            .count()
+    };
+    let range = Request::new("iter-range", "", "0")
+        .with_operand("end", TWO_TO_100)
+        .with_operand("step", "3");
+    assert_eq!(failures(&range, 1), 1 + 101 + 4 + 1);
+    assert_eq!(failures(&range, 2), 1 + 2 + 4 + 1);
+    for op in ["iter-permutations", "iter-combinations"] {
+        let req = Request::new(op, "", "[1, 2, 3]").with_operand("count", "2");
+        assert_eq!(failures(&req, 1), 1 + 1, "{op}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 4. iter-product full revalidation before kind checks and empty-copy skip
 
@@ -1166,7 +1274,7 @@ fn product_revalidates_all_inputs_before_kind_checks_and_skips_empty_copies() {
         .with_operand("source", "list(");
     let (bad_out, _) = run(&bad_req, Limits::new());
     let err = error(&bad_out);
-    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Syntax));
+    assert_fault(err, FaultKind::Syntax, Span::new(5, 5));
     assert_eq!(frames(err), [("iter-product", 2)]);
 
     // Forty empty-list sources succeed under a 100-byte storage cap because
@@ -2218,7 +2326,8 @@ fn seeded_random_requests_across_all_collection_and_iterator_operations_never_pa
                     let outcome = execute(&req, &mut ctx);
                     verify_fuzz_outcome(&outcome, &mut ctx, &format!("stateless[{i}]:{op}"))
                 }));
-                let is_ok = result.unwrap_or_else(|_| panic!("panic on request {i} ({op})"));
+                let is_ok = result
+                    .unwrap_or_else(|_| panic!("panic on request {i} ({op}, seed {SEED:#x})"));
                 if is_ok {
                     ok_counts[op_idx] += 1;
                 } else {
@@ -2277,8 +2386,9 @@ fn seeded_random_requests_across_all_collection_and_iterator_operations_never_pa
                     let outcome = session.execute(&req, &mut ctx);
                     verify_fuzz_outcome(&outcome, &mut ctx, &format!("session[{i}]:{op}"))
                 }));
-                let is_ok =
-                    result.unwrap_or_else(|_| panic!("panic on session request {i} ({op})"));
+                let is_ok = result.unwrap_or_else(|_| {
+                    panic!("panic on session request {i} ({op}, seed {SEED:#x})")
+                });
                 if is_ok {
                     ok_counts[op_idx] += 1;
                 } else {

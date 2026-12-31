@@ -1087,7 +1087,10 @@ expose controlled iteration without a user function through `execute`,
 `Session::execute` and `session-set`: `iter-range`, `iter-counter`,
 `iter-repeat`, `iter-list`, `iter-zip`, `iter-product`, `iter-permutations`,
 `iter-combinations`, `iter-collect` and `iter-step`. All ten ignore `variable`,
-are non-mutating and need no session. `iter-product` reads only its repeatable
+are non-mutating and can be requested without a session. No literal writes an
+iterator, though, so `iter-zip`, `iter-collect` and `iter-step` give a value
+only in a session that binds one; `execute` without a session always ends them
+with an error. `iter-product` reads only its repeatable
 `source` role (`Reads::RolesOnly`) and ignores `input` in `Request` and line
 mode (while argument mode of the command-line program rejects any non-empty
 positional argument with a usage error); the other nine read `input`.
@@ -1564,14 +1567,15 @@ name such parts on 223 and 177 lines, each in one group below, and
 names none. The 252 lines of
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/operation.rs`,
 which take the operands of the commands of iterators by name, are not taken over
-at all and go to the collection commands of release 0.3. The
+at all and go to the [iterator commands](#iterator-commands) (implemented), and
+those of `iter-map` and `iter-filter` to user functions, 0.3. The
 [porting record](../../../PORTING.md#lines-cut-from-the-reference-iteration-modules)
 lists the lines.
 
 | Cut references | Lines in `iteration/mod.rs` | Lines in `graph.rs` | Goes to |
 | --- | --- | --- | --- |
 | User functions: the stages `Map` and `Filter`, the pending call and the captures | 221 | 141 | [user functions and programs](../program/contract.md), 0.3 |
-| Operands by name: the module `operation` and its export | 2 | 0 | the collection commands, 0.3 |
+| Operands by name: the module `operation` and its export | 2 | 0 | the [iterator commands](#iterator-commands) (implemented) |
 | Arrays | 0 | 31 | release 0.5 |
 | Data: columns and data tables | 0 | 5 | release 0.6 |
 

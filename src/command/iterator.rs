@@ -36,24 +36,7 @@ pub(super) fn iter_range(
     };
     let start = operands::in_operand(exact_integer(&start_value, context), name, 0)?;
     let end = operands::in_operand(exact_integer(&end_value, context), name, end_entry.index)?;
-    let step = match step_value {
-        Some((index, ref value)) => {
-            let step = operands::in_operand(exact_integer(value, context), name, index)?;
-            if step.is_zero() {
-                return Err(operands::at_operand(
-                    Error::new(
-                        FaultKind::InvalidInterval,
-                        None,
-                        "the step of an iteration is zero",
-                    ),
-                    name,
-                    index,
-                ));
-            }
-            step
-        }
-        None => Integer::from(1_u64),
-    };
+    let step = step_of(step_value, name, context)?;
     let iterator = operands::in_operand(IteratorValue::range(start, end, step, context), name, 0)?;
     let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
     Ok(Settled::Value(Answer::Iterator(value)))
@@ -78,24 +61,7 @@ pub(super) fn iter_counter(
         None => None,
     };
     let start = operands::in_operand(exact_integer(&start_value, context), name, 0)?;
-    let step = match step_value {
-        Some((index, ref value)) => {
-            let step = operands::in_operand(exact_integer(value, context), name, index)?;
-            if step.is_zero() {
-                return Err(operands::at_operand(
-                    Error::new(
-                        FaultKind::InvalidInterval,
-                        None,
-                        "the step of an iteration is zero",
-                    ),
-                    name,
-                    index,
-                ));
-            }
-            step
-        }
-        None => Integer::from(1_u64),
-    };
+    let step = step_of(step_value, name, context)?;
     let iterator = operands::in_operand(IteratorValue::counter(start, step, context), name, 0)?;
     let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
     Ok(Settled::Value(Answer::Iterator(value)))
@@ -168,17 +134,7 @@ pub(super) fn iter_product(
         sources.push((entry.index, value));
     }
     for &(index, ref value) in &sources {
-        if value.as_list().is_none() {
-            return Err(operands::at_operand(
-                Error::new(
-                    FaultKind::Unsupported,
-                    None,
-                    "an iteration goes through lists only",
-                ),
-                name,
-                index,
-            ));
-        }
+        list_operand(value, name, index)?;
     }
     let values: Vec<Value> = sources.into_iter().map(|(_, value)| value).collect();
     let iterator = operands::in_operand(IteratorValue::product(&values, context), name, 0)?;
@@ -198,17 +154,7 @@ pub(super) fn iter_permutations(
     let count_entry = required_entry(table, 0)?;
     let source = operands::read_literal_input(name, table, &request.input, true, context)?;
     let count_value = operands::read_literal_entry(name, table, count_entry, true, context)?;
-    if source.as_list().is_none() {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "an iteration goes through lists only",
-            ),
-            name,
-            0,
-        ));
-    }
+    list_operand(&source, name, 0)?;
     let count = operands::in_operand(
         enumeration_count(&count_value, context),
         name,
@@ -235,17 +181,7 @@ pub(super) fn iter_combinations(
     let count_entry = required_entry(table, 0)?;
     let source = operands::read_literal_input(name, table, &request.input, true, context)?;
     let count_value = operands::read_literal_entry(name, table, count_entry, true, context)?;
-    if source.as_list().is_none() {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "an iteration goes through lists only",
-            ),
-            name,
-            0,
-        ));
-    }
+    list_operand(&source, name, 0)?;
     let count = operands::in_operand(
         enumeration_count(&count_value, context),
         name,
@@ -296,6 +232,51 @@ pub(super) fn iter_step(
         }
         Settled::State(state) => Ok(Settled::State(state)),
     }
+}
+
+/// Converts the optional `step` operand to a non-zero exact [`Integer`]
+/// (defaulting to `1`), reporting a zero step as `Fault(InvalidInterval)` at
+/// `step`'s own operand index.
+fn step_of(
+    step_value: Option<(u64, Value)>,
+    name: &'static str,
+    context: &mut Context,
+) -> Result<Integer> {
+    match step_value {
+        Some((index, value)) => {
+            let step = operands::in_operand(exact_integer(&value, context), name, index)?;
+            if step.is_zero() {
+                return Err(operands::at_operand(
+                    Error::new(
+                        FaultKind::InvalidInterval,
+                        None,
+                        "the step of an iteration is zero",
+                    ),
+                    name,
+                    index,
+                ));
+            }
+            Ok(step)
+        }
+        None => Ok(Integer::from(1_u64)),
+    }
+}
+
+/// Checks that `value` is a list, reporting `Fault(Unsupported)` at `index`
+/// otherwise.
+fn list_operand(value: &Value, name: &'static str, index: u64) -> Result<()> {
+    if value.as_list().is_none() {
+        return Err(operands::at_operand(
+            Error::new(
+                FaultKind::Unsupported,
+                None,
+                "an iteration goes through lists only",
+            ),
+            name,
+            index,
+        ));
+    }
+    Ok(())
 }
 
 /// Extracts an exact signed [`Integer`] from `value`, charging its bytes plus

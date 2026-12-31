@@ -68,7 +68,8 @@ decoded value that fails a check of its receiver.
 A slice of a value (`Value::slice`) whose start lies after its end and the
 constructors of an [iterator](../value/contract.md#iterators) with a step of
 zero (`IteratorValue::range` and `IteratorValue::counter`) return
-`InvalidInterval`. The check of the positions of an enumeration, which every
+`InvalidInterval`; `iter-range` and `iter-counter` report the same error at
+their `step` operand. The check of the positions of an enumeration, which every
 [step](../value/contract.md#steps-and-materialization) that moves them calls,
 returns `DimensionMismatch` for lengths and positions that do not match. The
 constructors of iterators make no such enumeration and a step leaves none, so

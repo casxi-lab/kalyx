@@ -123,6 +123,10 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   `iter-product`, or form with more than two positional operands after
   `OPERATION` is a usage error (exit `2`).
 
+Because no literal writes an iterator, `iter-zip`, `iter-collect`, and
+`iter-step` produce a value only in a session that binds one and always return
+an error in stateless argument and line modes.
+
 ### `kalyx repl` subcommand dispatch
 
 When the command word is `repl`, `src/main.rs` validates that only `--limits`,

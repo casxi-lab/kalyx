@@ -1727,8 +1727,9 @@ fn session_stored_names(context: &mut Context) -> (&'static str, Option<Vec<u8>>
 }
 
 /// A session that binds every collection kind, calls all nine collection and
-/// literal commands by bound name, rolls back a failed `session-set` on
-/// `max_nodes`, and clears its bindings.
+/// literal commands by bound name, exceeds `max_nodes` while a `col-concat`
+/// builds its list and `max_work` when the list is committed, and clears its
+/// bindings.
 fn session_collection_commands(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
     let limits = *context.limits();
     session_case(
@@ -1794,9 +1795,19 @@ fn session_collection_commands(context: &mut Context) -> (&'static str, Option<V
                 limits,
                 "ok",
             ),
+            // Both operands (`lst` and `list(9)`) are read; building the
+            // concatenated list stops at `Required(28)` nodes (28 succeeds).
             (
                 assign("fail_rb", "col-concat", "lst").with_operand("right", "list(9)"),
-                limits.with_max_nodes(2),
+                limits.with_max_nodes(27),
+                "ResourceLimit",
+            ),
+            // The full request takes 116 work units; 115 finishes building the
+            // concatenated list and rejects committing the binding on the last
+            // work unit.
+            (
+                assign("fail_rb", "col-concat", "lst").with_operand("right", "list(9)"),
+                limits.with_max_work(115),
                 "ResourceLimit",
             ),
             (Request::new("session-clear", "", ""), limits, "ok"),
@@ -1807,8 +1818,9 @@ fn session_collection_commands(context: &mut Context) -> (&'static str, Option<V
 
 /// A session that binds iterators from all eight iterator constructors, steps
 /// a range (`yield`, `done`) and a zip (`skip`, `yield`, `done`), materializes
-/// finite iterators, refuses infinite ones, rolls back a failed `session-set`
-/// `iter-collect` under tight `max_work`, and clears its bindings.
+/// finite iterators, refuses infinite ones, exceeds `max_work` in the middle of
+/// an `iter-collect` and again when its list is committed, and clears its
+/// bindings.
 fn session_iterator_commands(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
     let limits = *context.limits();
     session_case(
@@ -1911,9 +1923,19 @@ fn session_iterator_commands(context: &mut Context) -> (&'static str, Option<Vec
                 limits,
                 "ResourceLimit",
             ),
+            // Reading `p` finishes at 16 work units; 400 stops mid-collection
+            // while releasing the already collected elements.
             (
                 assign("rolled", "iter-collect", "p"),
-                limits.with_max_work(5),
+                limits.with_max_work(400),
+                "ResourceLimit",
+            ),
+            // The full request takes 658 work units; 657 finishes collecting
+            // the list and rejects committing the binding on the last work
+            // unit.
+            (
+                assign("rolled", "iter-collect", "p"),
+                limits.with_max_work(657),
                 "ResourceLimit",
             ),
             (Request::new("session-clear", "", ""), limits, "ok"),

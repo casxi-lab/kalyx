@@ -362,8 +362,11 @@ and the table of value kinds are stated in
 **Status.** Implemented in `src/command.rs` and `src/command/`, with `Session`
 in `src/session.rs` and `src/session/`, at tier A1 (tested with a written
 contract). The command entry is written anew for kalyx after the design rules
-of the architecture: no code is taken over from the earlier implementation,
-which served as a reference; the cases of four of its tests are, as the rows of
+of the architecture: almost all of it is written anew from the earlier
+implementation as a reference (the one exception is the three-outcome match of
+`step_record` in `src/command/iterator.rs`, noted in
+[PORTING](../../../PORTING.md)); the cases of four of its tests are, as the
+rows of
 `tests/collection_commands.rs` and `tests/iterator_commands.rs` in
 [PORTING](../../../PORTING.md) say. Its
 first callers are the command-line program, `src/main.rs`, and the calculator
@@ -2569,11 +2572,12 @@ baseline after every run.
   assumptions of the session and reads them, one whose change of the
   assumptions does not fit its limits, one whose requests name stored
   values as whole operands and inside expressions, one that binds and queries
-  collection and literal values by bound name, rolls back a failed commit on
-  `max_nodes` and clears them, and one that binds iterators from all eight
-  constructors, steps a range and a zip, materializes finite iterators, refuses
-  infinite ones, rolls back a failed `iter-collect` commit on `max_work` and
-  clears them. It then tests its own
+  collection and literal values by bound name, exceeds `max_nodes` while a
+  `col-concat` builds its list and `max_work` when the list is committed, and
+  clears them, and one that binds iterators from all eight constructors, steps
+  a range and a zip, materializes finite iterators, refuses infinite ones,
+  exceeds `max_work` in the middle of an `iter-collect` and again when its list
+  is committed, and clears them. It then tests its own
   measurement and allocates the room in which it records the runs, and the live
   bytes after that are the baseline. Each case then runs 100 times. A run of a
   case with one request creates a context with the limits of the case, executes
@@ -2622,8 +2626,9 @@ identifiers, so the requirements of this component are numbered here,
 never changed or reused. Tests are in `tests/command.rs` unless the entry
 names `src/command/tests.rs`, `src/session/tests.rs`, `src/error.rs`,
 `tests/root_names.rs`, `tests/host_fixtures.rs`,
-`tests/random_requests.rs`, `tests/cli.rs`, a documentation test, the
-allocation check or `xtask`.
+`tests/random_requests.rs`, `tests/cli.rs`, `tests/session.rs`,
+`tests/collection_commands.rs`, `tests/iterator_commands.rs`, a
+documentation test, the allocation check or `xtask`.
 
 ### CMD-R01
 
@@ -2929,8 +2934,7 @@ gives no bytes.
   and, for the iterator commands, in `tests/iterator_commands.rs`
   `empty_table_iter_product_stops_at_first_charge_on_cancellation_and_deadline`,
   `iterator_commands_observe_limits_and_cancellation_at_every_charge_point`,
-  `session_set_rolls_back_iter_collect_on_limit_and_cancellation`,
-  `deep_nested_zips_stay_within_two_mib_stack_and_default_limits` and
+  `session_set_rolls_back_iter_collect_on_limit_and_cancellation` and
   `iter_collect_observes_a_deadline_on_an_injected_clock`.
 
 ### CMD-R12
@@ -3083,7 +3087,9 @@ $d$ nested frames.
   as many with operands that name stored values, and, in
   `seeded_random_requests_across_all_collection_and_iterator_operations_never_panic`
   of `tests/iterator_commands.rs`, 2,048 seeded random requests across all 19
-  collection, literal and iterator operations; each error
+  collection, literal and iterator operations;
+  `deep_nested_zips_stay_within_two_mib_stack_and_default_limits` of the same
+  file steps 1,000 nested `iter-zip`s on a 2 MiB stack; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
   a failing request is reported with its index and the seed, and a panic in one
   of the random sessions with the index and the seed of that session.

@@ -438,6 +438,7 @@ fn an_operation_that_reads_no_input_takes_none() {
     }
     for rejected in [
         &["iter-product", "[1, 2]"][..],
+        &["iter-product", " "][..],
         &["iter-product", "[0,1]", ""][..],
         &["iter-product", "", "[0,1]"][..],
         &["iter-product", "x", "[1, 2]"][..],
