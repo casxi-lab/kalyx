@@ -227,7 +227,7 @@ pub fn extract_dependencies(
 /// to clone unused binding names.
 pub(crate) fn extract_with(
     unit: CompiledUnit<'_>,
-    mut include: impl FnMut(&str) -> bool,
+    mut keep: impl FnMut(&str) -> bool,
     context: &mut Context,
 ) -> Result<DependencySet> {
     let names = match unit {
@@ -237,7 +237,7 @@ pub(crate) fn extract_with(
             let mut cost = Storage::ZERO;
             for name in candidates {
                 context.charge(1)?;
-                if include(&name) {
+                if keep(&name) {
                     cost = cost.saturating_add(Storage::new(1, name.len() as u64));
                     kept.push(name);
                 }
@@ -245,10 +245,10 @@ pub(crate) fn extract_with(
             context.check_storage(cost, LimitScope::Value)?;
             kept
         }
-        CompiledUnit::Expr(expr) => expr.free_names_filtered(include, context)?,
-        CompiledUnit::Function(function) => function.free_names_filtered(include, context)?,
-        CompiledUnit::Program(program) => program.free_names_filtered(include, context)?,
-        CompiledUnit::Call(call) => call.free_names_filtered(include, context)?,
+        CompiledUnit::Expr(expr) => expr.free_names_filtered(keep, context)?,
+        CompiledUnit::Function(function) => function.free_names_filtered(keep, context)?,
+        CompiledUnit::Program(program) => program.free_names_filtered(keep, context)?,
+        CompiledUnit::Call(call) => call.free_names_filtered(keep, context)?,
     };
     Ok(DependencySet {
         names: names.into_iter().collect(),
