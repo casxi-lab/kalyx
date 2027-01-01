@@ -135,9 +135,18 @@ pub(super) fn exceeded(error: &Error) -> Option<LimitField> {
 // ---------------------------------------------------------------------------
 // Commands
 
+/// A command in a program, and its operation, input and operands by role at the command
+/// entry.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
 #[test]
 fn a_command_gives_what_the_command_entry_gives() {
-    let cases: [(&str, &str, &str, &[(&str, &str)]); 18] = [
+    let cases: [Case; 18] = [
         ("iter-range(0, 3)", "iter-range", "0", &[("end", "3")]),
         (
             "iter-range(0, 6, 2)",

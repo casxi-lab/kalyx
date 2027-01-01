@@ -21,11 +21,11 @@ pub(in crate::command) struct Given {
 }
 
 /// An error of an operation on values, with the index of the operand that it is
-/// about.
+/// about. The error is boxed to keep the results of these operations small.
 #[derive(Debug)]
 pub(in crate::command) struct GivenError {
     index: u64,
-    error: Error,
+    error: Box<Error>,
 }
 
 /// The result of an operation on values.
@@ -65,7 +65,7 @@ impl Given {
     pub(in crate::command) fn unsupported(&self, message: &'static str) -> GivenError {
         GivenError {
             index: self.index,
-            error: Error::new(FaultKind::Unsupported, None, message),
+            error: Box::new(Error::new(FaultKind::Unsupported, None, message)),
         }
     }
 }
@@ -74,18 +74,21 @@ impl GivenError {
     /// The error alone, for a program, which has no operands that a frame could
     /// name.
     pub(in crate::command) fn in_program(self) -> Error {
-        self.error
+        *self.error
     }
 
     /// The error with the entry frame of the operation `name`.
     pub(in crate::command) fn in_operation(self, name: &'static str) -> Error {
-        at_operand(self.error, name, self.index)
+        at_operand(*self.error, name, self.index)
     }
 }
 
 /// `result` as one about the operand `index`.
 pub(in crate::command) fn about<T>(index: u64, result: Result<T>) -> GivenResult<T> {
-    result.map_err(|error| GivenError { index, error })
+    result.map_err(|error| GivenError {
+        index,
+        error: Box::new(error),
+    })
 }
 
 /// The error of operands whose number the check of the table does not let
@@ -94,7 +97,7 @@ pub(in crate::command) fn miscounted() -> GivenError {
     let message = "required operand role missing after table validation";
     GivenError {
         index: 0,
-        error: Error::new(FaultKind::Internal, None, message),
+        error: Box::new(Error::new(FaultKind::Internal, None, message)),
     }
 }
 
