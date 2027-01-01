@@ -20,9 +20,10 @@ use crate::value::Value;
 use crate::{Context, Error, FaultKind, Guarantee, LimitField, Result, Settled, Span};
 
 use super::bindings::{ascii_trim_bounds, split_binding_entry};
-use super::dispatch::extract_number;
+use super::dispatch::{extract_number, number_of};
 use super::operands::given::{Given, GivenResult, miscounted};
 use super::operands::{self, Entry, FunctionText, Table};
+use super::program::charge_scope;
 use super::{Answer, ComplexBallAnswer, RealBallAnswer, Request, guarantee_keyword};
 
 /// `floor(log10(2) * 10^27)`, used to compute exact midpoint significant digits
@@ -248,7 +249,7 @@ pub(super) fn round(
 ///
 /// What the session of the request assumes is merged with `scope`, `-`
 /// included, and checked as `scope` is, but only for the symbols that the
-/// evaluation or the request names: [`with_needed_facts`] drops the others,
+/// request names or gives a value: [`with_needed_facts`] drops the others,
 /// which have no value to check. The assumptions of the stored function values
 /// that `binding` operands name join this scope and are all checked, as are those
 /// of the ones that `input` names.
@@ -341,7 +342,8 @@ fn enclosure(
 ///
 /// # Errors
 ///
-/// `Fault(Unsupported)` for a value that is no number of its place, and those of
+/// `Fault(Unsupported)` for a value that is no number of its place,
+/// `Fault(UnknownSymbol)` for a tolerance that is a term and no number, and those of
 /// [`PrecisionParts::build`].
 pub(super) fn precision_of(
     given: &[Given],
@@ -354,7 +356,10 @@ pub(super) fn precision_of(
     let (tolerances, guards, iterations) = match &given[1..] {
         [] => (None, None, None),
         [absolute, relative, rest @ ..] => {
-            let tolerances = (rational_of(absolute)?, rational_of(relative)?);
+            let tolerances = (
+                rational_of(absolute, context)?,
+                rational_of(relative, context)?,
+            );
             match rest {
                 [] => (Some(tolerances), None, None),
                 [initial, maximum, rest @ ..] if rest.len() < 2 => {
@@ -417,6 +422,7 @@ fn named_enclosure(
     const NAME: &str = "v";
     let names = BTreeMap::from([(String::from(NAME), value.clone())]);
     let table = Table::naming(NamedValues::new(&names, scope));
+    charge_scope(scope, context)?;
     let taken: BTreeSet<String> = scope
         .entries()
         .map(|(symbol, _)| String::from(symbol))
@@ -428,13 +434,10 @@ fn named_enclosure(
     enclosure(&value, &balls, precision, context)
 }
 
-/// The rational number that `given` is.
-fn rational_of(given: &Given) -> GivenResult<Rational> {
-    let number = given.value.as_term().and_then(Term::as_number);
-    match number {
-        Some(number) => Ok(number.clone()),
-        None => Err(given.unsupported("a tolerance is an exact rational number")),
-    }
+/// The rational number for which the name of `given` stands in an expression.
+fn rational_of(given: &Given, context: &mut Context) -> GivenResult<Rational> {
+    let term = given.check(operands::program_term(&given.value, context))?;
+    given.check(number_of(&term))
 }
 
 /// The integer that `given` is, in the range of `T`.

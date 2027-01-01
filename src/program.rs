@@ -67,7 +67,9 @@ use crate::value::MapKey;
 pub(crate) use decimal::is_decimal;
 pub use function::UserFunction;
 pub(crate) use function::{Closure, StoredProgram};
-pub(crate) use machine::{Host, define, run_call, run_program};
+#[cfg(test)]
+pub(crate) use machine::with_step_peak;
+pub(crate) use machine::{Grammar, Host, define, run_call, run_program};
 pub(crate) use measure::program_cost;
 
 /// An expression that may call user functions, as

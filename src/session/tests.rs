@@ -4960,15 +4960,16 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
     let mut session = Session::new();
     bind(&mut session, "a", "simplify", "x^2 + 3*x + 1");
     bind(&mut session, "b", "eval", "1");
+    call(&mut session, ("fn", "fn inc(x) = x + 1", &[]), &mut fresh()).unwrap();
     let held = session.bindings.total().nodes;
     let before = state(&session);
     let limits = Limits::new().with_max_nodes(held - 1);
-    let cases: [(RequestTexts, u64, u64, bool); 10] = [
+    let cases: [(RequestTexts, u64, u64, bool); 13] = [
         (("eval", "1", &[]), 1, 0, true),
         (("eval", "b", &[]), 1, 0, true),
         (("simplify", "x + 1", &[]), 1, 0, true),
         (("session-get", "", &[("name", "b")]), 1, 1, false),
-        (("session-vars", "", &[]), 3, 0, false),
+        (("session-vars", "", &[]), 4, 0, false),
         (("assumptions", "", &[]), 1, 0, false),
         (
             ("session-set", "1", &[("name", "c"), ("operation", "eval")]),
@@ -4984,6 +4985,9 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
         ),
         (("assume", "x: positive", &[]), 1, 0, true),
         (("assume", "-", &[]), 1, 0, false),
+        (("program", "{ 1 }", &[]), 1, 0, true),
+        (("fn", "fn g(x) = x", &[]), 1, 0, true),
+        (("call", "call inc(1)", &[]), 1, 0, true),
     ];
     for (texts, added, index, has_span) in cases {
         let request = request(&session, texts);
@@ -7464,7 +7468,7 @@ const REPRESENTATIVES: [Representative; 46] = [
         id: "RB01",
         build: || with_functions(&[]),
         call: |session, c| call(session, ("fn", AFFINE, &[]), c),
-        points: 46,
+        points: 47,
         least: (9, 46),
         ..VALUE
     },
@@ -7488,7 +7492,7 @@ const REPRESENTATIVES: [Representative; 46] = [
         id: "RB04",
         build: || with_functions(&[FACT]),
         call: |session, c| call(session, ("call", "call fact(5)", &[]), c),
-        points: 1_612,
+        points: 1_619,
         least: (42, 190),
         ..VALUE
     },
@@ -7528,7 +7532,7 @@ const REPRESENTATIVES: [Representative; 46] = [
         id: "RB08",
         build: || with_functions(&[]),
         call: |session, c| call(session, ("program", "{ run approx(sqrt(2), 40) }", &[]), c),
-        points: 285,
+        points: 288,
         least: (10, 267),
         ..VALUE
     },
@@ -7545,7 +7549,7 @@ const REPRESENTATIVES: [Representative; 46] = [
                 c,
             )
         },
-        points: 290,
+        points: 292,
         least: (308, 1_547),
         ..VALUE
     },

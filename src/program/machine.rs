@@ -43,7 +43,11 @@
 //! # Work and storage
 //!
 //! Each step charges one unit, and a name its bytes, one unit and one for each
-//! scope, beside what the host charges. A program opens one frame, and so does
+//! scope, beside what the host charges. Steps that are scheduled together, those of
+//! the arguments of a call, the operands of a command and the parts of an
+//! expression, charge one unit each before that as well. Of a block only the next
+//! statement is scheduled, so what a frame leaves behind does not grow with the
+//! statements after the call. A program opens one frame, and so does
 //! each call, whose cost is that of its local names with their values, among them
 //! the parameters; a loop, a branch and a command open none. The values that wait
 //! and the iterator of a loop are reserved.
@@ -68,16 +72,28 @@ use super::{
 /// The work of one step of the machine.
 const STEP_CHARGE: u64 = 1;
 
+/// The grammar by which the text of an expression is read again: the one by which
+/// its source was read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grammar {
+    /// `expression`, in the body of an immediate function, where `true` and `false`
+    /// are symbols.
+    Expression,
+    /// `literal_input`, everywhere else.
+    Literal,
+}
+
 /// What the machine needs from outside a program.
 pub(crate) trait Host {
     /// The value of `name` outside the program.
     fn outer(&self, name: &str) -> Option<Value>;
 
-    /// The value of the expression `text`, in which `names` stand for their
-    /// values.
+    /// The value of the expression `text` of `grammar`, in which `names` stand for
+    /// their values.
     fn expression(
         &mut self,
         text: &str,
+        grammar: Grammar,
         names: &BTreeMap<String, Value>,
         context: &mut Context,
     ) -> Result<Value>;
@@ -121,7 +137,8 @@ pub(crate) fn run_program(
     let root = program.nodes.len().saturating_sub(1);
     run(&program.nodes, host, context, |machine, context| {
         machine.frame.token = Some(context.enter_frame()?);
-        machine.block(root)
+        machine.block(root);
+        Ok(())
     })
 }
 
@@ -179,6 +196,18 @@ fn run<'a, H: Host>(
     result
 }
 
+#[cfg(test)]
+thread_local! {
+    static STEP_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The result of `run`, and how many steps have waited at most.
+#[cfg(test)]
+pub(crate) fn with_step_peak<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    STEP_PEAK.set(0);
+    (run(), STEP_PEAK.get())
+}
+
 fn run_steps<'a, H: Host>(
     nodes: &'a [CompiledNode],
     host: &'a mut H,
@@ -197,6 +226,8 @@ fn run_steps<'a, H: Host>(
     start(&mut machine, context)?;
     while let Some(step) = machine.steps.pop() {
         context.charge(STEP_CHARGE)?;
+        #[cfg(test)]
+        STEP_PEAK.set(STEP_PEAK.get().max(machine.steps.len()));
         if let Some(state) = machine.step(step, context)? {
             return Ok(Settled::State(state));
         }
@@ -228,6 +259,15 @@ impl<'a> Code<'a> {
         match self {
             Self::Unit(_, calls) => calls,
             Self::Function(_, function) => &function.closure.calls,
+        }
+    }
+
+    fn grammar(&self) -> Grammar {
+        match self {
+            Self::Function(_, function) if matches!(function.body(), FnBody::Immediate(_)) => {
+                Grammar::Expression
+            }
+            _ => Grammar::Literal,
         }
     }
 
@@ -403,11 +443,10 @@ impl<'a> LocalFrame<'a> {
             .saturating_add(1)
     }
 
-    /// The names that are symbols here.
-    fn symbols(&self) -> impl Iterator<Item = &String> {
-        let binders = self.scopes.iter();
-        let binders = binders.filter(|scope| scope.kind == ScopeKind::Binder);
-        binders.flat_map(|scope| scope.names.keys())
+    /// The scopes whose names are symbols here.
+    fn binders(&self) -> impl Iterator<Item = &Scope> {
+        let scopes = self.scopes.iter();
+        scopes.filter(|scope| scope.kind == ScopeKind::Binder)
     }
 }
 
@@ -417,8 +456,9 @@ impl<'a> LocalFrame<'a> {
 /// One step of the machine. Each number is the index of a node of the frame that is
 /// open when the step is taken.
 enum Step {
-    /// Run a statement, which leaves its value.
-    Statement(usize),
+    /// Run the statement `next` of a block, which leaves its value, after dropping that
+    /// of the one before, and then the rest of the block.
+    Block { node: usize, next: usize },
     /// Find the value of a node.
     Value(usize),
     /// Read an expression, or a condition to decide it, with the last values for
@@ -477,7 +517,7 @@ impl<H: Host> Machine<'_, H> {
     /// Takes `step`. The state is that in which the program ends.
     fn step(&mut self, step: Step, context: &mut Context) -> Result<Option<MathState>> {
         match step {
-            Step::Statement(node) => self.statement(node, context)?,
+            Step::Block { node, next } => self.next_statement(node, next, context)?,
             Step::Value(node) => self.value(node, context)?,
             Step::Read {
                 node,
@@ -536,19 +576,39 @@ impl<H: Host> Machine<'_, H> {
         Ok(None)
     }
 
-    /// Schedules the statements of the block `node`. Of their values the last one
-    /// stays.
-    fn block(&mut self, node: usize) -> Result<()> {
+    /// Schedules the block `node`. Of the values of its statements the last one stays.
+    fn block(&mut self, node: usize) {
+        self.steps.push(Step::Block { node, next: 0 });
+    }
+
+    /// Runs the statement `next` of the block `node` and schedules the one after it.
+    fn next_statement(&mut self, node: usize, next: usize, context: &mut Context) -> Result<()> {
         let code = self.frame.code.clone();
         let Some(CompiledNode::Block(body)) = code.nodes().get(node) else {
             return Err(internal());
         };
-        for (index, statement) in body.statements.iter().enumerate().rev() {
-            if index + 1 < body.statements.len() {
-                self.steps.push(Step::Discard);
-            }
-            self.steps.push(Step::Statement(*statement));
+        let statement = body.statements.get(next).ok_or_else(internal)?;
+        if next > 0 {
+            _ = self.pop(context)?;
         }
+        let next = next + 1;
+        if next < body.statements.len() {
+            self.steps.push(Step::Block { node, next });
+        }
+        self.statement(*statement, context)
+    }
+
+    /// Schedules the steps that find the values of `nodes`, the first one first.
+    fn values<'n>(
+        &mut self,
+        nodes: impl DoubleEndedIterator<Item = &'n usize> + Clone,
+        context: &mut Context,
+    ) -> Result<()> {
+        for _ in nodes.clone() {
+            context.charge(STEP_CHARGE)?;
+        }
+        self.steps
+            .extend(nodes.rev().map(|node| Step::Value(*node)));
         Ok(())
     }
 
@@ -599,7 +659,7 @@ impl<H: Host> Machine<'_, H> {
         };
         self.frame.enter(ScopeKind::Branch);
         self.steps.push(Step::Leave);
-        self.block(*body)?;
+        self.block(*body);
         Ok(None)
     }
 
@@ -614,7 +674,9 @@ impl<H: Host> Machine<'_, H> {
             return Err(internal());
         };
         match value {
-            ProgExpr::Lit(LiteralExpr::Expr(SyntaxExpr::Symbol(name))) => {
+            ProgExpr::Lit(LiteralExpr::Expr(SyntaxExpr::Symbol(name)))
+                if code.grammar() == Grammar::Expression || !is_truth_word(name) =>
+            {
                 let value = match self.lookup(name, false, context)? {
                     Some(value) => value,
                     None => Value::from_term(Term::symbol(name, context)?, context)?,
@@ -628,12 +690,11 @@ impl<H: Host> Machine<'_, H> {
             ProgExpr::Call { name, args } => self.call(name, args, context),
             ProgExpr::CommandCall { operands, .. } => {
                 self.steps.push(Step::Command(node));
-                for operand in operands.iter().rev() {
-                    if let CommandOperand::Value(value) = operand {
-                        self.steps.push(Step::Value(*value));
-                    }
-                }
-                Ok(())
+                let operands = operands.iter().filter_map(|operand| match operand {
+                    CommandOperand::Value(value) => Some(value),
+                    CommandOperand::Word(_) => None,
+                });
+                self.values(operands, context)
             }
         }
     }
@@ -646,14 +707,12 @@ impl<H: Host> Machine<'_, H> {
         if parts.is_empty() {
             return self.read(node, &parts, is_decided, context);
         }
-        let values: Vec<_> = parts.iter().rev().map(|part| Step::Value(*part)).collect();
         self.steps.push(Step::Read {
             node,
-            parts,
+            parts: parts.clone(),
             is_decided,
         });
-        self.steps.extend(values);
-        Ok(())
+        self.values(parts.iter(), context)
     }
 
     /// Leaves the value of the expression or the condition `node`, in which the last
@@ -682,7 +741,8 @@ impl<H: Host> Machine<'_, H> {
             let truth = self.host.condition(&text, &names, context)?;
             Value::from_truth(truth, context)?
         } else {
-            self.host.expression(&text, &names, context)?
+            let grammar = code.grammar();
+            self.host.expression(&text, grammar, &names, context)?
         };
         self.release(count, context);
         self.push(value, context)
@@ -700,8 +760,7 @@ impl<H: Host> Machine<'_, H> {
             }
             SyntaxExpr::Substitute { target, bindings } => {
                 self.steps.push(Step::Build(node));
-                let values = bindings.iter().rev().map(|(_, value)| Step::Value(*value));
-                self.steps.extend(values);
+                self.values(bindings.iter().map(|(_, value)| value), context)?;
                 let names = bindings.iter().map(|(name, _)| name);
                 self.bound(*target, names, context)
             }
@@ -832,9 +891,7 @@ impl<H: Host> Machine<'_, H> {
             return Err(Error::new(FaultKind::InvalidBinding, None, message));
         }
         self.steps.push(Step::Enter(value));
-        let args = args.iter().rev().map(|arg| Step::Value(*arg));
-        self.steps.extend(args);
-        Ok(())
+        self.values(args.iter(), context)
     }
 
     /// Opens a frame for `value`, a function, with the last values as its arguments.
@@ -855,7 +912,7 @@ impl<H: Host> Machine<'_, H> {
         self.steps.push(Step::Return);
         match body {
             FnBody::Immediate(root) => self.steps.push(Step::Value(root)),
-            FnBody::Delayed(root) => self.block(root)?,
+            FnBody::Delayed(root) => self.block(root),
         }
         Ok(())
     }
@@ -912,7 +969,7 @@ impl<H: Host> Machine<'_, H> {
                 };
                 self.wait(node, advance.next, context)?;
                 self.steps.extend([Step::Leave, Step::Discard]);
-                self.block(*body)?;
+                self.block(*body);
                 self.frame.enter(ScopeKind::Round);
                 self.frame.declare(var, Some(element), context)?;
             }
@@ -952,13 +1009,18 @@ impl<H: Host> Machine<'_, H> {
                 itself.or_else(|| function.captured(name)).cloned()
             }
         };
-        let mut bound = self.frame.symbols().peekable();
+        let binders = self.frame.binders().count() as u64;
         if let Some(value) = &value
-            && bound.peek().is_some()
+            && binders > 0
         {
             let term = |value: &Value, context: &mut Context| self.host.term(value, context);
             let symbols = symbols_of(value, term, context)?;
-            if bound.any(|name| symbols.contains(name)) {
+            context.charge((symbols.len() as u64).saturating_mul(binders))?;
+            let is_bound = |name| {
+                let mut binders = self.frame.binders();
+                binders.any(|scope| scope.names.contains_key(name))
+            };
+            if symbols.iter().any(is_bound) {
                 return Err(unsupported(
                     "a value has the symbol that a `derivative` or a `substitute` around a \
                      call binds: give the variable another name",
@@ -1004,6 +1066,11 @@ impl<H: Host> Machine<'_, H> {
             context.release(reserved);
         }
     }
+}
+
+/// Whether `name` is the word of a truth value where literals are read.
+fn is_truth_word(name: &str) -> bool {
+    matches!(name, "true" | "false")
 }
 
 fn is_zero(term: &Term) -> bool {

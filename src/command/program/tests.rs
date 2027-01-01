@@ -13,8 +13,8 @@ use crate::syntax::commands::{PROGRAM_COMMANDS, ProgramOperandKind};
 use crate::syntax::{UserCallTable, parse_program, parse_scope};
 use crate::value::Value;
 use crate::{
-    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, MathState, Request, Result,
-    Settled, execute,
+    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, LimitScope, Limits, MathState,
+    Request, Result, Settled, execute,
 };
 
 use super::ProgramHost;
@@ -260,6 +260,58 @@ fn a_precision_and_a_ball_are_those_of_the_command_entry() {
     ] {
         assert_eq!(nothing().text(source), expected, "{source}");
     }
+}
+
+// A tolerance is an expression at the command entry, so a name of another kind can
+// stand for its number.
+#[test]
+fn a_tolerance_is_the_number_for_which_a_name_stands() {
+    let mut outer = nothing();
+    for (name, value) in [
+        ("three", entry("rat-diff", "3*x", &[])),
+        ("quarter", entry("alg", "1/4", &[])),
+        ("l", entry("literal", "[1]", &[])),
+    ] {
+        outer.names.insert(name.to_owned(), value);
+    }
+    let named = outer.text("{ run precision(40, nearest, three, quarter) }");
+    let written = outer.text("{ run precision(40, nearest, 3, 1/4) }");
+    assert_eq!(named, written);
+    assert!(named.contains("abs: 3; rel: 1/4"), "{named}");
+    for (tolerance, kind) in [
+        ("x", FaultKind::UnknownSymbol),
+        ("pi", FaultKind::UnknownSymbol),
+        ("l", FaultKind::Unsupported),
+    ] {
+        let source = format!("{{ run precision(40, nearest, {tolerance}, 1/4) }}");
+        assert_eq!(outer.fault(&source), kind, "{source}");
+    }
+}
+
+// The compiled form keeps no parentheses, in which `literal` takes expressions alone.
+#[test]
+fn a_name_in_parentheses_is_the_name() {
+    let outer = Outer::new(&[("l", "[1, 2]")], "");
+    outer.check(&[
+        ("{ (l) }", "list(1, 2)"),
+        ("{ [(l)] }", "list(list(1, 2))"),
+        ("{ run col-len((l)) }", "2"),
+    ]);
+}
+
+// A function value has the facts of its own, which `approx` checks beside those of the
+// session.
+#[test]
+fn approx_in_a_program_checks_the_facts_that_it_should() {
+    let value = entry("fexpr", "2", &[("scope", "w: positive")]);
+    let run = |facts: &str| {
+        let mut outer = Outer::new(&[], facts);
+        outer.names.insert("f".to_owned(), value.clone());
+        outer.fault("{ run approx(f, 20) }")
+    };
+    assert_eq!(run("w: negative"), FaultKind::ContradictoryAssumptions);
+    assert_eq!(run(""), FaultKind::UnknownSymbol);
+    assert_eq!(run("v: positive"), FaultKind::UnknownSymbol);
 }
 
 #[test]
@@ -590,4 +642,6 @@ fn local_names_and_waiting_values_fit_exactly() {
     run(needed).unwrap();
     let error = run(needed - 1).unwrap_err();
     assert_eq!(exceeded(&error), Some(LimitField::StorageBytes));
+    let scope = error.exceeded().unwrap().scope();
+    assert_eq!(scope, Some(LimitScope::Frame));
 }

@@ -1,16 +1,22 @@
 //! Unit tests of user functions: what they capture, how they are called, in
 //! programs and on their own, the calls in expressions, the frames and the limits.
 
+use std::collections::BTreeMap;
+
+use crate::assumptions::Assumptions;
 use crate::command::values::value_of;
 use crate::context::{Storage, StorageCost};
-use crate::program::{define, run_call};
+use crate::program::{define, run_call, with_step_peak};
 use crate::session::NamedValues;
-use crate::syntax::{parse_call, parse_user_function};
+use crate::syntax::{UserCallTable, parse_call, parse_user_function};
 use crate::value::Value;
-use crate::{Context, ErrorKind, FaultKind, LimitField, Limits, Request, Result, Settled, execute};
+use crate::{
+    Context, ErrorKind, FaultKind, LimitField, LimitScope, Limits, Request, Result, Settled,
+    execute,
+};
 
-use super::ProgramHost;
 use super::tests::{Outer, entry, exceeded, fresh, nothing, under, wide};
+use super::{ProgramHost, definition};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -178,11 +184,144 @@ fn a_captured_value_stands_in_the_body_as_in_a_session() {
 // ---------------------------------------------------------------------------
 // Calls
 
+// The body of an immediate function is no literal: `true` and `false` are symbols.
+#[test]
+fn a_truth_word_is_a_symbol_in_an_immediate_function() {
+    let outer = Outer::with(
+        &[],
+        &[
+            "fn whole(true) = true",
+            "fn next(true) = true + 1",
+            "fn free(x) = x + true",
+            "fn inside(x) = sin(false)*x",
+            "fn compared(x) = piecewise(x == true, 1, 2)",
+            "fn derived(x) = x*derivative(true^2, true, 1)",
+            "fn replaced(x) = substitute(true + x, true = 3)",
+            "fn called(true) = next(true) + true",
+        ],
+    );
+    for (source, expected) in [
+        ("call whole(5)", "5"),
+        ("call next(5)", "6"),
+        ("call free(1)", "1 + true"),
+        ("call inside(2)", "2*sin(false)"),
+        ("call compared(2)", "piecewise(2 == true, 1, 2)"),
+        ("call called(5)", "11"),
+    ] {
+        assert_eq!(outer.called(source), expected, "{source}");
+    }
+    let eval = |input| entry("simplify", input, &[]).display(&mut fresh()).unwrap();
+    for (source, same) in [
+        ("call derived(2)", "2*derivative(true^2, true, 1)"),
+        ("call replaced(2)", "substitute(true + 2, true = 3)"),
+    ] {
+        assert_eq!(outer.called(source), eval(same), "{source}");
+    }
+    // In a block they are truth values, whatever a name is bound to.
+    let error = "{ fn g(true) := { true + 1 }; call g(5) }";
+    assert_eq!(outer.fault(error), FaultKind::Unsupported);
+}
+
+// Without these words the two modes give the same.
+#[test]
+fn the_two_modes_of_a_function_read_an_expression_alike() {
+    let names = [
+        ("n", "3"),
+        ("l", "[1, 2]"),
+        ("s", "sqrt(2)"),
+        ("u", "x + 1"),
+    ];
+    let mut outer = Outer::with(&names, &["fn inc(t) = t + 1"]);
+    for (name, value) in [
+        ("r", entry("rat-diff", "3*x^2", &[])),
+        ("a", entry("alg", "1/4", &[])),
+    ] {
+        outer.names.insert(name.to_owned(), value);
+    }
+    for body in [
+        "y + n",
+        "r + y",
+        "a*y",
+        "s^2 + u",
+        "l + y",
+        "(l) + 1",
+        "1/(y - 2)",
+        "inc(y) + inc(n)",
+        "substitute(u + x*y, x = 7)",
+        "derivative(x^2*y, x, 1)",
+        "derivative(inc(x)*y, x, 1)",
+        "piecewise(y > n, inc(y), r)",
+        "root(t^2 - y, 0)",
+        "0*(1/0) + y",
+    ] {
+        let run = |sign: &str, close: &str| {
+            let source = format!("{{ fn f(y) {sign} {body}{close}; call f(2) }}");
+            match outer.run(&source, &mut fresh()) {
+                Ok(Settled::Value(value)) => Ok(value.display(&mut fresh()).unwrap()),
+                Ok(Settled::State(state)) => Ok(format!("{state:?}")),
+                Err(error) => Err(error.kind()),
+            }
+        };
+        assert_eq!(run("=", ""), run(":= {", " }"), "{body}");
+    }
+}
+
+// The names of the parts are short whatever names the expression has, so a long name
+// and many calls stay within the default limits.
+#[test]
+fn many_calls_beside_a_long_name_fit_in_the_default_limits() {
+    let outer = Outer::with(&[], &["fn c() = 1"]);
+    let long = "w".repeat(1_000);
+    let calls = vec!["c()"; 70].join("+");
+    for name in [&long, "v0_7", "v1_7", "v", "v0_"] {
+        let found = outer.text(&format!("{{ {calls}+{name}+v0_1 }}"));
+        assert!(found.contains("70") && found.contains(name), "{found}");
+    }
+}
+
+// What a call leaves behind does not grow with the statements after it.
+#[test]
+fn the_steps_that_wait_do_not_grow_with_a_block() {
+    let peak = |statements: usize| {
+        let rest = "1; ".repeat(statements);
+        let source =
+            format!("fn f(n) := {{ if n == 0 then {{ 0 }} else {{ call f(n - 1); {rest}2 }} }}");
+        let outer = Outer::with(&[], &[&source]);
+        let c = &mut under(wide());
+        let (result, peak) = with_step_peak(|| outer.call("call f(200)", c));
+        assert!(result.is_ok());
+        peak
+    };
+    assert_eq!(peak(1), peak(100));
+}
+
+// The look-up of a free name is charged whether it has a value or not.
+#[test]
+fn the_look_up_of_a_free_name_is_charged() {
+    let work = |names: usize| {
+        let free: Vec<String> = (0..names).map(|index| format!("{index:b>100}")).collect();
+        let body = [&["1".to_owned()][..], &free[..]].concat().join(" + ");
+        let text = format!("fn f() = {body}");
+        let c = &mut under(wide());
+        definition(
+            &text,
+            NamedValues::new(&BTreeMap::new(), &Assumptions::new()),
+            c,
+        )
+        .unwrap();
+        let read = &mut under(wide());
+        parse_user_function(&text, &UserCallTable::new(), read).unwrap();
+        c.work_used() - read.work_used()
+    };
+    assert!(work(2) >= work(1) + 101 && work(3) >= work(2) + 101);
+}
+
 #[test]
 fn a_call_needs_a_function_of_as_many_parameters() {
     let names = [("n", "3"), ("l", "[1, 2]"), ("t", "true")];
     let mut outer = Outer::with(&names, &["fn f(x) = x", "fn two(x, y) = x - y"]);
     outer.define("fn apply(g, x) := { call g(x) }");
+    outer.define("fn pair(g, x) := { call g(x, x) }");
     outer.define("fn twice(x) := { if x == 0 then { 0 } else { call twice(x, x) } }");
     for (source, expected) in [
         ("{ call nope(1) }", FaultKind::UnknownSymbol),
@@ -191,6 +330,7 @@ fn a_call_needs_a_function_of_as_many_parameters() {
         ("{ fn g(x, y) = x; call g(1) }", FaultKind::InvalidBinding),
         ("{ fn g(x) = x; call g(1, 2) }", FaultKind::InvalidBinding),
         ("{ call apply(two, 1) }", FaultKind::InvalidBinding),
+        ("{ call pair(f, 1) }", FaultKind::InvalidBinding),
         ("{ call apply(q, 1) }", FaultKind::Unsupported),
         ("{ call twice(1) }", FaultKind::InvalidBinding),
         // The function and the number come before the arguments.
@@ -427,6 +567,57 @@ fn parameters_and_the_result_fit_exactly() {
     run(needed).unwrap();
     let error = run(needed - 1).unwrap_err();
     assert_eq!(exceeded(&error), Some(LimitField::StorageBytes));
+    let scope = error.exceeded().unwrap().scope();
+    assert_eq!(scope, Some(LimitScope::Temporary));
+}
+
+// The text that the machine reads again keeps to `max_input_bytes` by itself.
+#[test]
+fn the_body_of_a_function_has_to_fit_in_the_input_limit() {
+    let outer = Outer::with(&[], &["fn f(x) = x + 1111111111 + 2222222222"]);
+    let run = |bytes| {
+        let c = &mut under(Limits::new().with_max_input_bytes(bytes));
+        outer.call("call f(1)", c).map(|_| ())
+    };
+    let text = "x + 1111111111 + 2222222222".len() as u64;
+    run(text).unwrap();
+    assert_eq!(
+        exceeded(&run(text - 1).unwrap_err()),
+        Some(LimitField::InputBytes)
+    );
+}
+
+// The order comes first, since the first operand binds nothing when it is 0.
+#[test]
+fn the_order_of_a_derivative_runs_before_its_operand() {
+    let functions = &["fn zero(x) = 1/(x - x)", "fn text(x) := { \"a\" }"];
+    let outer = Outer::with(&[], functions);
+    for (source, kind) in [
+        (
+            "{ derivative(zero(t), t, text(1)) }",
+            FaultKind::Unsupported,
+        ),
+        (
+            "{ derivative(text(t), t, zero(1)) }",
+            FaultKind::DivisionByZero,
+        ),
+        ("{ zero(t) + text(1) }", FaultKind::DivisionByZero),
+    ] {
+        assert_eq!(outer.fault(source), kind, "{source}");
+    }
+}
+
+// The value of the variable replaces nothing where the calls leave no variable.
+#[test]
+fn a_derivative_without_its_variable_keeps_no_value() {
+    let outer = Outer::with(&[("a", "3"), ("b", "0")], &["fn times(x, y) = x*y"]);
+    outer.check(&[
+        ("{ derivative(times(a, b), a, 2) }", "derivative(0, a, 2)"),
+        (
+            "{ derivative(times(a, 2), a, 2) }",
+            "substitute(derivative(2*a, a, 2), a = 3)",
+        ),
+    ]);
 }
 
 #[test]

@@ -51,7 +51,7 @@ use crate::context::{Context, StorageCost};
 use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
-use crate::program::{CompiledCall, CompiledFunction, CompiledProgram};
+use crate::program::{self, CompiledCall, CompiledFunction, CompiledProgram};
 use crate::real_sets::RealSet;
 use crate::session::NamedValues;
 use crate::syntax::tree::{SyntaxLiteral, SyntaxRange, SyntaxShape, text_at};
@@ -984,15 +984,22 @@ fn user_calls(names: NamedValues<'_>, context: &mut Context) -> Result<UserCallT
 }
 
 /// The value of the expression `text` of a program, in which the names of `names`
-/// stand for their values: that of `literal_input` in a session which binds them.
-/// An error has no span, since nobody wrote the text.
+/// stand for their values: that of an operand with the start symbol of `grammar` in a
+/// session which binds them. An error has no span, since nobody wrote the text.
 pub(super) fn read_program_text(
     names: NamedValues<'_>,
     text: &str,
+    grammar: program::Grammar,
     context: &mut Context,
 ) -> Result<Value> {
     let table = Table::naming(names);
-    read_literal_operand(&table, text, false, context).map_err(Error::without_span)
+    let value = match grammar {
+        program::Grammar::Literal => read_literal_operand(&table, text, false, context),
+        program::Grammar::Expression => {
+            read_term(&table, text, context).and_then(|term| Value::from_term(term, context))
+        }
+    };
+    value.map_err(Error::without_span)
 }
 
 /// The term for which the name of `value` stands in an expression of a program.

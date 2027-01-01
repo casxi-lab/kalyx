@@ -256,7 +256,11 @@ more for every scope around it in the program and the bytes of the name.
 
 A `ProgramBody` is a non-empty sequence of statements `[s_1; ...; s_n]`. They run one
 after the other on explicit stacks in the heap, without native recursion, and each
-step charges one unit of work:
+step charges one unit of work. The arguments of a call, the operands of a command and
+the parts of an expression that run first charge one unit each before they are
+scheduled as well. These steps are work and no storage; of a block only the next
+statement waits, so what a call leaves behind does not grow with the statements after
+it:
 
 - **Scopes.** The body of a program or a function, each branch of an `if` and each
   round of a loop is a scope, and the names of a scope end with it. An expression sees
@@ -311,9 +315,26 @@ step charges one unit of work:
   [bound names](../session/contract.md#bound-names-in-operands). So a name as a whole
   stands for its value of whatever kind, a name without a value is a symbol, and
   `program { e }` gives for an expression without calls what `literal` gives for `e`.
+  There is one exception: a compiled unit keeps no parentheses around a value, so
+  `(NAME)` is the name as a whole. With `l` bound to `[1, 2]`, `program { (l) }` gives
+  the list, and `literal (l)`, where `(l)` is an expression, fails with
+  `Fault(Unsupported)`.
   In particular a `substitute` does not reach the symbols inside the value of a name:
   with `R` bound to `x + 2`, `substitute(R, x = 7)` keeps them, while
   `substitute(x + 2, x = 7)` is another expression.
+- **The body of an immediate function.** It is an
+  [`expression`](../syntax/contract.md#the-body-of-an-immediate-function), and is read
+  by the rules of an operand that is one, such as the input of `eval`. So `true` and
+  `false` are symbols in it, which can be parameters: with `fn f(true) = true + 1`,
+  `call f(5)` is 6. Everywhere else they are truth values, also for a unit with such
+  symbols that [only a decoding gives](#canonical-text-of-a-unit), which means what its
+  text does.
+- **The text that is read.** It is the [canonical text](#canonical-text-of-a-unit) of
+  the expression, in which a short new name stands for each part that has run. As in a
+  [session](../session/contract.md#bound-names-in-operands), this text has to fit in
+  `max_input_bytes`, `max_nodes` and `max_depth` by itself, though the request does not
+  send it: `call f(1)` fails with `ResourceLimit` under a `max_input_bytes` that is
+  smaller than the text of the body of `f`.
 - **The names of a body.** In the body of a function a name that is no parameter, no
   local name and not captured is a symbol, whatever the session binds to it when the
   function is called.
@@ -321,7 +342,8 @@ step charges one unit of work:
   that name gives for these values, in the order of the
   [table of the commands](../syntax/contract.md#commands-that-a-program-may-run). `approx`
   has no bindings and no scope of its own in a program and uses the assumptions of the
-  session, [as in a session](../session/contract.md#session-scoped-assumptions).
+  session, [as in a session](../session/contract.md#session-scoped-assumptions); its
+  second operand is a precision or a number of bits, as in `run approx(sqrt(2), 40)`.
 - **Calls.** `f(a, b)` is an expression and can call only a function of the session
   that no local name hides; `call f(a, b)` is a value of its own and can call every
   function: also a local one, a parameter and, in its own block, the function itself, as
@@ -338,7 +360,8 @@ step charges one unit of work:
   | another number of arguments, for any other function | `Fault(InvalidBinding)`, when the call runs |
 
 - **Calls inside an expression.** They run before the expression is built, the inner
-  ones first and otherwise from left to right, and the expression is built with their
+  ones first and otherwise from left to right, but for the order of a `derivative`,
+  and the expression is built with their
   results as it is with the values of names. Three operators take a call in them apart:
   - **`piecewise`** with a call in a branch runs the calls of its condition first. When
     the constructors reduce the condition to `true` or `false`, only the chosen branch
@@ -348,7 +371,11 @@ step charges one unit of work:
     `if` decides more: `if 0 > 1 then { call f(0) } else { 5 }` is 5.
   - **`derivative` and `substitute`** with a call in the first operand bind the variable
     there: in `derivative(f(t), t, 1)` the argument is the variable, and the result is
-    that of the derivative with the body of `f` written out. A function that is called
+    that of the derivative with the body of `f` written out. When the variable also has
+    a value and the calls leave no variable in the operand, the result is the
+    derivative alone, without the `substitute` of the value around it, which changes
+    nothing. The order of a `derivative` runs before its first operand, which binds
+    nothing when the order is 0. A function that is called
     there, or a value that is read there, can itself have a symbol of that name, which
     cannot be told from the variable. That fails with `FaultKind::Unsupported`, and
     another name of the variable avoids it.

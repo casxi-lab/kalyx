@@ -23,26 +23,25 @@ pub(crate) struct Calls {
     /// Whether the node with this index is or holds, in an expression, the call of a
     /// user function.
     held: Vec<bool>,
-    /// The bytes of the longest name in an expression.
-    longest: usize,
+    /// The first number of the names of parts. No name in an expression has it.
+    series: usize,
 }
 
 impl Calls {
     /// The calls in `nodes`, each of which the caller has charged.
     pub(crate) fn of(nodes: &[CompiledNode]) -> Self {
         let mut held: Vec<bool> = Vec::with_capacity(nodes.len());
-        let mut longest = 0;
+        let mut taken = BTreeSet::new();
         for node in nodes {
             let mut is_call = false;
             if let Some(expr) = expression(node) {
                 match expr {
                     SyntaxExpr::Call { name, .. } => is_call = is_user_function(name),
                     SyntaxExpr::Symbol(name) | SyntaxExpr::Derivative { variable: name, .. } => {
-                        longest = longest.max(name.len());
+                        taken.extend(series_of(name));
                     }
                     SyntaxExpr::Substitute { bindings, .. } => {
-                        let names = bindings.iter().map(|(name, _)| name.len());
-                        longest = names.fold(longest, usize::max);
+                        taken.extend(bindings.iter().filter_map(|(name, _)| series_of(name)));
                     }
                     _ => {}
                 }
@@ -51,7 +50,12 @@ impl Calls {
             let is_held = is_call || node.held().into_iter().any(holds);
             held.push(is_held);
         }
-        Self { held, longest }
+        // Of one more number than there are taken ones, one is free.
+        let series = (0..=taken.len()).find(|series| !taken.contains(series));
+        Self {
+            held,
+            series: series.unwrap_or_default(),
+        }
     }
 
     fn holds(&self, node: usize) -> bool {
@@ -107,10 +111,16 @@ impl Calls {
     }
 
     /// The name of the part `index` in the text of an expression: no name that
-    /// is written there.
+    /// is written there, and a short one whatever those are.
     pub(super) fn name(&self, index: usize) -> String {
-        format!("v{}{index}", "_".repeat(self.longest))
+        format!("v{}_{index}", self.series)
     }
+}
+
+/// The number `N` if `name` begins as `vN_`.
+fn series_of(name: &str) -> Option<usize> {
+    let (series, _) = name.strip_prefix('v')?.split_once('_')?;
+    series.parse().ok()
 }
 
 /// The expression that `node` is, if it is one.

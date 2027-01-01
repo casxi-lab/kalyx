@@ -17,8 +17,9 @@ mod tests;
 use std::collections::BTreeMap;
 
 use crate::assumptions::Assumptions;
+use crate::context::StorageCost;
 use crate::functions::FunctionValue;
-use crate::program::{Host, define, run_call, run_program};
+use crate::program::{Grammar, Host, define, run_call, run_program};
 use crate::session::NamedValues;
 use crate::term::{CondShape, Term};
 use crate::value::Value;
@@ -66,7 +67,11 @@ pub(super) fn definition(
 ) -> Result<(String, Value)> {
     let definition = operands::read_user_function(names, text, context)?;
     let name = String::from(definition.name());
-    let value = define(definition, |name, _| Ok(names.get(name).cloned()), context)?;
+    let value_of = |name: &str, context: &mut Context| {
+        context.charge((name.len() as u64).saturating_add(1))?;
+        Ok(names.get(name).cloned())
+    };
+    let value = define(definition, value_of, context)?;
     Ok((name, value))
 }
 
@@ -115,10 +120,16 @@ impl Host for ProgramHost<'_> {
     fn expression(
         &mut self,
         text: &str,
+        grammar: Grammar,
         names: &BTreeMap<String, Value>,
         context: &mut Context,
     ) -> Result<Value> {
-        read_program_text(NamedValues::new(names, self.scope()), text, context)
+        read_program_text(
+            NamedValues::new(names, self.scope()),
+            text,
+            grammar,
+            context,
+        )
     }
 
     /// The condition as its constructors decide it, and otherwise as `f-refine`
@@ -129,7 +140,7 @@ impl Host for ProgramHost<'_> {
         names: &BTreeMap<String, Value>,
         context: &mut Context,
     ) -> Result<Truth> {
-        let value = self.expression(text, names, context)?;
+        let value = self.expression(text, Grammar::Literal, names, context)?;
         let Some(term) = value.as_term() else {
             return Err(no_result());
         };
@@ -137,6 +148,7 @@ impl Host for ProgramHost<'_> {
         if truth != Truth::Unknown {
             return Ok(truth);
         }
+        charge_scope(self.scope(), context)?;
         let function = FunctionValue::from_term(term, self.scope().clone(), context)?;
         let refined = function.refine(&Assumptions::new(), context)?;
         // Where the condition of the value is open, so is whether it has one.
@@ -174,6 +186,12 @@ impl Host for ProgramHost<'_> {
             Settled::State(state) => Ok(Settled::State(state)),
         }
     }
+}
+
+/// Charges for a copy of `scope`.
+pub(super) fn charge_scope(scope: &Assumptions, context: &mut Context) -> Result<()> {
+    let cost = scope.storage();
+    context.charge(cost.nodes.saturating_add(cost.bytes))
 }
 
 /// What the expression of a condition says, which is 1 or 0 where the condition

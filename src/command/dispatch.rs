@@ -2900,16 +2900,17 @@ fn read_required_number(
 /// number: if it holds a symbol, or is a closed term that does not reduce to a
 /// number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
 pub(super) fn extract_number(name: &'static str, index: u64, term: &Term) -> Result<Rational> {
+    operands::in_operand(number_of(term), name, index)
+}
+
+/// As [`extract_number`], for an operand without a cause frame.
+pub(super) fn number_of(term: &Term) -> Result<Rational> {
     match term.as_number() {
         Some(number) => Ok(number.clone()),
-        None => Err(operands::at_operand(
-            Error::new(
-                FaultKind::UnknownSymbol,
-                None,
-                "the operand needs a number, and it holds a symbol, which has no value",
-            ),
-            name,
-            index,
+        None => Err(Error::new(
+            FaultKind::UnknownSymbol,
+            None,
+            "the operand needs a number, and it holds a symbol, which has no value",
         )),
     }
 }
