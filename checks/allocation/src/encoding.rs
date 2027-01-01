@@ -339,7 +339,7 @@ fn key_of(value: &Value, context: &mut Context) -> kalyx::Result<Option<CacheKey
 
 /// Gives the key of a request that depends on the value, after two that are
 /// cancelled in the middle and at the last read of the probe, at which the
-/// buffer holds the whole preimage.
+/// buffer holds all of the preimage but its last byte.
 fn cache_key(case: &ValueCase) -> (&'static str, Option<Vec<u8>>) {
     let [_, _, whole] = case.reads;
     for reads in [whole.div_ceil(2), whole] {

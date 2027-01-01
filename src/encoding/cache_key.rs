@@ -208,7 +208,8 @@ impl<'a> CacheKeyInput<'a> {
         self
     }
 
-    /// The free names of the input, in ascending order of their bytes.
+    /// The free names of the expressions of the request and the names that stand
+    /// for whole operands, in ascending order of their bytes.
     #[must_use]
     pub const fn with_bound_variables(mut self, list: &'a [(&'a str, VariableBinding)]) -> Self {
         self.bound_variables = list;

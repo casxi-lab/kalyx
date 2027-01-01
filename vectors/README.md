@@ -159,7 +159,7 @@ gives. `-` stands for what is absent or empty, and `;` separates the entries of 
 | `input` | `source` and the text of the input, or `value` and the literal of a compiled input. |
 | `operands` | The operands of the request, each as `role=text`. |
 | `dependencies` | The bindings that the request reads, each as `name=literal`, or as `name=#` and the encoding of the value. |
-| `variables` | The free names, each as `name=session` or `name=free`. |
+| `variables` | The free names and the names of whole operands, each as `name=session` or `name=free`. |
 | `domain`, `assumptions` | The label of the domain and the text of the scope. |
 | `mode` | `exact`, or the precision of an approximate request, as seven fields separated by spaces: the bits, the rounding (`nearest` or `down`), the absolute and the relative tolerance, each as the $k$ of $2^{-k}$, the initial and the largest number of guard bits, and the largest number of iterations. |
 | `anchor` | `stateless`, `calls` with the functions that the request calls, or `session` with its version and these functions, or `-` without them. A function is its name, its arity and the byte that fills its digest. |
