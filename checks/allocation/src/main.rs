@@ -1840,7 +1840,7 @@ fn session_collection_commands(context: &mut Context) -> (&'static str, Option<V
     )
 }
 
-/// A session that binds iterators from all eight iterator constructors, steps
+/// A session that binds iterators from the eight constructors without a function, steps
 /// a range (`yield`, `done`) and a zip (`skip`, `yield`, `done`), materializes
 /// finite iterators, refuses infinite ones, exceeds `max_work` in the middle of
 /// an `iter-collect` and again at the unit for binding its finished list, and

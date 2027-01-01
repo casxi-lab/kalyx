@@ -780,8 +780,9 @@ against it.
   stated below. The operations without a role `scope`, such as `simplify` or
   `roots`, do not use the assumptions, and `assumptions` with the role `scope`
   is the exception stated [above](#roles-of-the-implemented-operations): it
-  leaves those of the session out. `program` and `call` have no role `scope` either:
-  an `if` decides its condition and an `approx` of the program computes under the
+  leaves those of the session out. `program`, `call`, `iter-collect` and `iter-step`
+  have no role `scope` either: in the program, and in the functions that it or the
+  iterator calls, an `if` decides its condition and an `approx` computes under the
   assumptions of the session, as the
   [program contract](../program/contract.md#evaluation-of-expressions-commands-and-calls)
   states.

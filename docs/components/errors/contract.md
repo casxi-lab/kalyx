@@ -583,7 +583,7 @@ column, for their first producer:
 | `InvalidMatrix`, `SingularMatrix` | feature kinds, appended under the same names | exact rational matrices and linear systems, 0.4 |
 | `FactorizationFailure`, `RootIsolationFailure` | `FaultKind::Internal` when a self-check fails; `MathState::NotApplicable` when the method legitimately gives up | polynomial factorization and real root isolation, 0.2 |
 | `InfiniteRoots` | `OutsideDomain`; the shared result type `Completeness` has no variant for "everything" | real root isolation, 0.2 |
-| `Indeterminate` | `MathState::Undecided`, which removes the deviation recorded for NUM-R02 | the numerical kernel, 0.3 |
+| `Indeterminate` | `MathState::Undecided`, which removes the deviation recorded for NUM-R02; also where the predicate of a `filter` gives no decided truth value, which the reference fails on. A predicate that gives a value of another kind fails with `Unsupported` | the numerical kernel and the iterators, 0.3 |
 | `IntegrationFailure` | `FaultKind::Internal` when the check of an exact antiderivative fails; `MathState::NotConverged` when numerical integration misses its tolerance | symbolic calculus, 0.5 |
 
 The merges change the kinds that the answer vectors of later releases expect;

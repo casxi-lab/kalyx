@@ -361,7 +361,8 @@ it:
   functions of the `map` and `filter` stages of their iterator, as [its
   steps](../value/contract.md#steps-and-materialization) state. Such a call is like
   `call f(a)` with the element as its argument and takes one frame. What waits for it,
-  the iterator and the list of the elements so far, is reserved meanwhile.
+  the iterator, the element that a `filter` decides about and the list of the elements
+  so far, is reserved meanwhile.
 - **Calls.** `f(a, b)` is an expression and can call only a function of the session
   that no local name hides; `call f(a, b)` is a value of its own and can call every
   function: also a local one, a parameter and, in its own block, the function itself, as
