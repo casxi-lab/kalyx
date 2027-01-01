@@ -242,7 +242,7 @@ fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
     assert_eq!(checked, 35);
 }
 
-// Most answers of the fixture are the formal derivative of the whole input. With a
+// Many answers of the fixture are the formal derivative of the whole input. With a
 // factor in front they hold the guard that the step writes, which has to have a truth
 // value where one operand of the `or` has none. The derivative is 2 at each point.
 #[test]
