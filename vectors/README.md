@@ -775,8 +775,8 @@ itself, and six are requests with `--work 1000000`, five with an answer and one
 with an error.
 `PROGRAM_CASES` in `tests/slices.rs` names them, and the replay runs the
 program `kalyx` on each, with an empty standard input, and checks its exit
-status and what it writes. 18 of them are usage errors with the same
-arguments in both programs. The other 16 differ, for one of three reasons,
+status and what it writes. 17 of them are usage errors with the same
+arguments in both programs. The other 17 differ, for one of three reasons,
 and the file keeps them as they are:
 
 | Reason | Cases | What kalyx does |
@@ -786,6 +786,7 @@ and the file keeps them as they are:
 | The same | `algebra/factor-missing-variable-name-is-a-usage-error` | `factor x --var` factors the input `--var` in the variable `x` and fails with `UnknownSymbol`, status 1. |
 | The help is written from the dispatch table and lists only the operations of this release. | the six `interface/help-lists-...` cases | The help has status 0 and does not name the matrix operation of the case. |
 | The [contract of the command line](../docs/components/cli/contract.md) states another behavior. | `equations/count-roots-missing-bound-is-a-usage-error` | The bounds of `count-roots` are optional roles, so `count-roots x 0` counts the roots of the polynomial 0 and fails with `OutsideDomain`, status 1. |
+| The same | `environment/program-extra-operand-is-a-usage-error` | Of two operands the first is the variable, which `program` does not read, so `program {} extra` runs the input `extra`, which is no block, and fails with `Syntax`, status 1. |
 | The same | `interface/missing-command-is-a-usage-error` | Without arguments the program reads requests from its standard input, which is empty here: status 0 and no output. |
 | The same | `interface/unknown-command-is-a-usage-error` | An unknown operation with an input is a request, which fails with `Unsupported`, status 1. |
 

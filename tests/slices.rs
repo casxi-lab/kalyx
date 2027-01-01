@@ -1645,7 +1645,8 @@ enum ProgramDifference {
     GeneratedHelp,
     /// The contract of the command-line program states another behavior: no
     /// argument is line mode, an unknown operation is a request that fails,
-    /// and an optional role that is left out is no usage error.
+    /// an optional role that is left out is no usage error, and of two
+    /// operands the first is the variable, also where nothing reads it.
     Contract,
     /// The row uses an operation or a session that this release does not
     /// have yet.
@@ -1825,7 +1826,12 @@ static PROGRAM_CASES: [ProgramCase; 34] = [
         ProgramDifference::Contract,
     ),
     usage_error("environment/collections-invalid-work-is-a-usage-error"),
-    usage_error("environment/program-extra-operand-is-a-usage-error"),
+    // The variable `{}`, which `program` does not read, and the input `extra`.
+    changed(
+        "environment/program-extra-operand-is-a-usage-error",
+        ProgramOutcome::Error("Syntax"),
+        ProgramDifference::Contract,
+    ),
     usage_error("environment/program-invalid-work-is-a-usage-error"),
     usage_error("environment/program-without-body-is-a-usage-error"),
     ProgramCase {
@@ -6048,7 +6054,7 @@ fn numerical_evaluation_slice_replays_327_rows_with_accounted_differences() {
     );
 }
 
-// `PROGRAM_CASES` holds 30 rows of the enabled slices, each once. A case
+// `PROGRAM_CASES` holds 34 rows of the enabled slices, each once. A case
 // without a difference is a usage error for the arguments of its row, as in
 // the row; a case with one gives another status than its row, takes other
 // arguments for the same answer, or lacks in the help what the row finds
@@ -6091,7 +6097,7 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
     }
     // Options before the operation, the generated help, the contract, a later
     // release.
-    assert_eq!(differences, [7, 6, 3, 0]);
+    assert_eq!(differences, [7, 6, 4, 0]);
 }
 
 // The replay through the program finds a wrong expectation: an answer that
