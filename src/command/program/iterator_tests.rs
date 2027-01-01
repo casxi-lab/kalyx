@@ -67,6 +67,12 @@ fn a_program_goes_through_a_map_and_a_filter() {
             "{ run iter-step(run iter-map(run iter-list([]), square)) }",
             "record(next: iterator(map, function=square), status: \"done\")",
         ),
+        // The words of the commands are names like any other.
+        (
+            "{ fn difference(iter, step) := { iter - step }; let filter = 7; \
+             let range = 2; call difference(filter, range) }",
+            "5",
+        ),
         // The function is a value, whatever its name is where it is used.
         (
             "{ let f = square; fn square(x) := { 0 }; \

@@ -19,6 +19,7 @@
     reason = "integration test helpers unwrap outcomes and panic on assertion failures"
 )]
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,8 +27,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::number::Integer;
+use kalyx::program::UserFunction;
 use kalyx::session::Session;
-use kalyx::value::{IteratorForecast, KIND_ITERATOR, KindDescriptor, find_kind};
+use kalyx::syntax::{UserCallTable, parse_user_function};
+use kalyx::value::{
+    AtomPayload, IteratorForecast, IteratorStep, IteratorValue, KIND_ITERATOR, KindDescriptor,
+    List, Value, find_kind,
+};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, MathState, Outcome, Request,
     Settled, Span, execute,
@@ -655,6 +661,108 @@ fn an_iteration_ends_in_the_state_or_the_error_of_its_function() {
     assert_answer_term_text(&field_of(&mut session, "s", "value"), "-1");
 }
 
+// The functions of an iterator run under the assumptions of the session.
+#[test]
+fn the_functions_of_an_iterator_use_the_assumptions_of_the_session() {
+    let mut session = function_session();
+    define_function(
+        &mut session,
+        "fn by_sign(x) := { if s > 0 then { true } else { false } }",
+    );
+    define_function(
+        &mut session,
+        "fn signed(x) := { if s > 0 then { x } else { -x } }",
+    );
+    define_in(&mut session, "f", applied("iter-filter", "it", "by_sign"));
+    define_in(&mut session, "m", applied("iter-map", "it", "signed"));
+    let given = |session: &mut Session, operation: &str, name: &str| {
+        let request = Request::new(operation, "", name);
+        session_run(session, request, Limits::new()).0
+    };
+    for name in ["f", "m"] {
+        for operation in ["iter-collect", "iter-step"] {
+            let outcome = given(&mut session, operation, name);
+            let line = line(&outcome);
+            assert_eq!(fields(&line)[4], "Undecided", "{operation} {name}");
+        }
+    }
+    let assume = Request::new("assume", "", "s: positive");
+    assert!(session_run(&mut session, assume, wide()).0.result().is_ok());
+    for name in ["f", "m"] {
+        let outcome = given(&mut session, "iter-collect", name);
+        assert_answer_value_display(&outcome, "list", "list(0, 1, 2)");
+        let outcome = given(&mut session, "iter-step", name);
+        let line = line(&outcome);
+        assert!(line.contains("status: \"yield\", value: 0"), "{line}");
+    }
+}
+
+/// A payload of a kind that a host registers.
+#[derive(Clone, Debug)]
+struct Widget;
+
+impl AtomPayload for Widget {
+    fn atom_storage(&self) -> Storage {
+        Storage::new(1, 1)
+    }
+    fn clone_box(&self) -> Box<dyn AtomPayload> {
+        Box::new(Self)
+    }
+    fn stored_eq(&self, _: &dyn AtomPayload, _: &mut Context) -> kalyx::Result<bool> {
+        Ok(true)
+    }
+    fn value_equal(&self, _: &dyn AtomPayload, _: &mut Context) -> kalyx::Result<kalyx::Truth> {
+        Ok(kalyx::Truth::True)
+    }
+    fn write_display(&self, out: &mut String, _: &mut Context) -> kalyx::Result<()> {
+        out.push_str("widget");
+        Ok(())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+// A host can put a value of its own kind into an iterator. A function takes it as it is,
+// and a command that would give it alone refuses it.
+#[test]
+fn a_value_of_an_extension_kind_reaches_a_function() {
+    let c = &mut context(wide());
+    let kind = KindDescriptor::extension("test-widget", 0x60, false).unwrap();
+    let widget = Value::from_atom(kind, Widget, c).unwrap();
+    let list = List::from_values(&[widget], c).unwrap();
+    let source = IteratorValue::repeat(&Value::from_list(list, c).unwrap(), c).unwrap();
+    let mut step = |function: &str| {
+        let function = parse_user_function(function, &UserCallTable::new(), c).unwrap();
+        let function = UserFunction::new(function, BTreeMap::new(), c).unwrap();
+        let function = Value::from_user_function(function, c).unwrap();
+        source.map(&function, c).unwrap().step(c)
+    };
+    for (function, expected) in [
+        ("fn same(x) := { x }", "list(widget)"),
+        (
+            "fn all(x) := { run iter-collect(run iter-list(x)) }",
+            "list(widget)",
+        ),
+    ] {
+        let Settled::Value(advance) = step(function).unwrap() else {
+            panic!("{function}");
+        };
+        let IteratorStep::Yield(value) = advance.outcome else {
+            panic!("{function}");
+        };
+        let shown = value.display(&mut context(wide())).unwrap();
+        assert_eq!(shown, expected, "{function}");
+    }
+    for function in [
+        "fn first(x) := { run col-elem(x, 0) }",
+        "fn next(x) := { let s = run iter-step(run iter-list(x)); run col-field(s, value) }",
+    ] {
+        let error = step(function).unwrap_err();
+        assert_fault(&error, FaultKind::Unsupported, None);
+    }
+}
+
 // Going through an iterator opens no frame, and a call of its function opens one.
 #[test]
 fn a_step_with_a_function_opens_the_frame_of_a_call() {
@@ -1134,7 +1242,7 @@ fn strict_iterator_commands_reject_unbound_bare_symbols_in_reading_order() {
             .with_operand("step", "two"),
     );
 
-    // By-name invocation succeeds for all ten iterator commands.
+    // By-name invocation succeeds for the iterator commands without a function.
     for req in [
         Request::new("iter-range", "", "zero")
             .with_operand("end", "five")
@@ -1458,7 +1566,7 @@ fn iterator_answers_serialize_deterministically_within_output_bounds() {
 
     define_function(&mut session, "fn square(x) := { x^2 }");
 
-    // Covers all eight iterator stage shapes: range, count, repeat, list, map,
+    // Covers all ten constructors of an iterator: range, count, repeat, list, map,
     // filter, zip, and enumeration (product, permutation, combination).
     let cases: [(&str, Request, bool, &str); 10] = [
         (
@@ -2233,7 +2341,7 @@ fn iter_collect_observes_a_deadline_on_an_injected_clock() {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Seeded random requests across all 19 collection and iterator operations
+// 8. Seeded random requests across all 21 collection, literal and iterator operations
 
 const ALL_COLLECTION_AND_ITERATOR_OPS: [&str; 21] = [
     "col-len",
