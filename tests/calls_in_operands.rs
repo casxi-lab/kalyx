@@ -287,7 +287,7 @@ fn the_operands_that_take_a_call_are_those_of_expressions_and_literals() {
         };
     }
     assert_eq!(roles, expressions);
-    assert_eq!(roles.len(), 52);
+    assert_eq!(roles.len(), 56);
     let others: Vec<_> = others.difference(&taken).copied().collect();
     assert_eq!(
         others,
@@ -1286,6 +1286,66 @@ fn an_error_of_an_operand_with_a_call_has_no_span() {
         assert_eq!(found.span(), None, "{input}: {found:?}");
         assert_eq!(frames(&found), [(operation, index)], "{input}");
     }
+}
+
+// The seed, the label, the bounds and the number of integers can be calls, and so can the
+// stream and the list. The name of the generator is a word and takes none.
+#[test]
+fn the_operands_of_random_streams_take_calls() {
+    let session = &mut with(&[SQ, ID, PAIR, OPEN]);
+    bind(session, "r", request("rand-stream", "9", &[]));
+    bind(session, "l", request("literal", "[2, 3]", &[]));
+    for (operation, called, written) in [
+        ("rand-stream", ("sq(3)", &[][..]), ("9", &[][..])),
+        (
+            "rand-fork",
+            ("id(r)", &[("label", "sq(2)")]),
+            ("r", &[("label", "4")]),
+        ),
+        (
+            "rand-int",
+            (
+                "id(r)",
+                &[("low", "id(1)"), ("high", "sq(9)"), ("count", "sq(2) - 1")],
+            ),
+            ("r", &[("low", "1"), ("high", "81"), ("count", "3")]),
+        ),
+        (
+            "rand-permute",
+            ("pair(2)", &[("stream", "id(r)")]),
+            ("l", &[("stream", "r")]),
+        ),
+    ] {
+        let called = value(session, operation, called.0, called.1);
+        let written = value(session, operation, written.0, written.1);
+        assert_eq!(called, written, "{operation}");
+    }
+    for (operation, input, roles) in [
+        ("rand-stream", "open(x)", &[][..]),
+        ("rand-fork", "r", &[("label", "open(x)")]),
+        ("rand-int", "r", &[("low", "open(x)"), ("high", "6")]),
+        ("rand-int", "r", &[("low", "1"), ("high", "open(x)")]),
+        (
+            "rand-int",
+            "r",
+            &[("low", "1"), ("high", "6"), ("count", "open(x)")],
+        ),
+        ("rand-permute", "[1, open(x)]", &[("stream", "r")]),
+        ("rand-permute", "[1, 2]", &[("stream", "open(x)")]),
+    ] {
+        let outcome = run(
+            session,
+            &request(operation, input, roles),
+            &mut context(Limits::new()),
+        );
+        assert_eq!(
+            shown(&outcome),
+            "Undecided",
+            "{operation} {input} {roles:?}"
+        );
+    }
+    let algorithm = &[("algorithm", "id(chacha20)")];
+    assert_eq!(error(session, "rand-stream", "9", algorithm).kind(), SYNTAX);
 }
 
 // A call that ends in a state ends the operation in it. The session is as before, also
