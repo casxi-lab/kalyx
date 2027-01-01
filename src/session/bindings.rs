@@ -21,6 +21,34 @@ pub(crate) struct Bindings {
     total: Storage,
 }
 
+/// The values that the operands of a request can name, and what the request
+/// assumes of the symbols: those of a session.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NamedValues<'a> {
+    values: &'a BTreeMap<String, Value>,
+    assumptions: &'a Assumptions,
+}
+
+impl<'a> NamedValues<'a> {
+    /// Whether no value has a name.
+    pub(crate) fn is_empty(self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// The assumptions about the symbols.
+    pub(crate) const fn assumptions(self) -> &'a Assumptions {
+        self.assumptions
+    }
+
+    /// The value of `name`, found with a number of comparisons that is
+    /// logarithmic in the number of names; no other value is looked at.
+    pub(crate) fn get(self, name: &str) -> Option<&'a Value> {
+        #[cfg(test)]
+        visits::record();
+        self.values.get(name)
+    }
+}
+
 /// A change of the bindings or of the assumptions that a request computed and
 /// that step 9 of its order commits.
 #[derive(Debug)]
@@ -75,12 +103,17 @@ impl Bindings {
         &self.assumptions
     }
 
-    /// The value bound to `name`, found with a number of comparisons that is
-    /// logarithmic in the number of bindings; no other binding is looked at.
+    /// What the operands of the requests can name, and the assumptions.
+    pub(crate) const fn named(&self) -> NamedValues<'_> {
+        NamedValues {
+            values: &self.values,
+            assumptions: &self.assumptions,
+        }
+    }
+
+    /// The value bound to `name`, as [`NamedValues::get`] finds it.
     pub(crate) fn get(&self, name: &str) -> Option<&Value> {
-        #[cfg(test)]
-        visits::record();
-        self.values.get(name)
+        self.named().get(name)
     }
 
     /// The bound names, in their byte order.

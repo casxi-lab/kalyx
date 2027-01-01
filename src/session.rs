@@ -42,7 +42,7 @@ mod bindings;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use bindings::{Bindings, Change};
+pub(crate) use bindings::{Bindings, Change, NamedValues};
 
 use crate::command::{self, Answer};
 use crate::context::Storage;

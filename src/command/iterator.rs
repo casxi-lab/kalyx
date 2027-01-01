@@ -2,8 +2,10 @@
 //! `iter-repeat`, `iter-list`, `iter-zip`, `iter-product`, `iter-permutations`,
 //! `iter-combinations`, `iter-collect` and `iter-step`.
 //!
-//! Every operand is read through `super::operands`, which handles session
-//! bindings, literal reading and bare unbound symbol rejection before step 8.
+//! Each operation reads all its operands as values, by
+//! [`on_given`](super::operands::given::on_given), and computes its answer from
+//! these alone in the function below it, which does not depend on how they were
+//! given.
 
 use crate::context::StorageCost;
 use crate::number::Integer;
@@ -11,7 +13,8 @@ use crate::term::Term;
 use crate::value::{IteratorAdvance, IteratorStep, IteratorValue, Record, Text, Value};
 use crate::{Context, Error, FaultKind, Result, Settled};
 
-use super::operands::{self, Entry, Table};
+use super::operands::Table;
+use super::operands::given::{Given, GivenResult, Reads, about, miscounted, on_given};
 use super::{Answer, Request};
 
 /// `iter-range`: lazy sequence of integers from `input` to `end` in steps of
@@ -22,24 +25,17 @@ pub(super) fn iter_range(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let end_entry = required_entry(table, 0)?;
-    let step_entry = optional_entry(table, 1);
-    let start_value = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let end_value = operands::read_literal_entry(name, table, end_entry, true, context)?;
-    let step_value = match step_entry {
-        Some(entry) => Some((
-            entry.index,
-            operands::read_literal_entry(name, table, entry, true, context)?,
-        )),
-        None => None,
+    on_given(name, table, request, Reads::Input, range, context)
+}
+
+fn range(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [start, end, step @ ..] = given else {
+        return Err(miscounted());
     };
-    let start = operands::in_operand(exact_integer(&start_value, context), name, 0)?;
-    let end = operands::in_operand(exact_integer(&end_value, context), name, end_entry.index)?;
-    let step = step_of(step_value, name, context)?;
-    let iterator = operands::in_operand(IteratorValue::range(start, end, step, context), name, 0)?;
-    let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(value)))
+    let first = start.check(exact_integer(&start.value, context))?;
+    let end = end.check(exact_integer(&end.value, context))?;
+    let step = step_of(step.first(), context)?;
+    answer(IteratorValue::range(first, end, step, context), context)
 }
 
 /// `iter-counter`: unbounded lazy sequence of integers from `input` in steps of
@@ -50,21 +46,16 @@ pub(super) fn iter_counter(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let step_entry = optional_entry(table, 0);
-    let start_value = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let step_value = match step_entry {
-        Some(entry) => Some((
-            entry.index,
-            operands::read_literal_entry(name, table, entry, true, context)?,
-        )),
-        None => None,
+    on_given(name, table, request, Reads::Input, counter, context)
+}
+
+fn counter(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [start, step @ ..] = given else {
+        return Err(miscounted());
     };
-    let start = operands::in_operand(exact_integer(&start_value, context), name, 0)?;
-    let step = step_of(step_value, name, context)?;
-    let iterator = operands::in_operand(IteratorValue::counter(start, step, context), name, 0)?;
-    let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(value)))
+    let first = start.check(exact_integer(&start.value, context))?;
+    let step = step_of(step.first(), context)?;
+    answer(IteratorValue::counter(first, step, context), context)
 }
 
 /// `iter-repeat`: unbounded lazy sequence repeating `input` (of any kind,
@@ -76,11 +67,21 @@ pub(super) fn iter_repeat(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let value = operands::read_literal_input(name, table, &request.input, false, context)?;
-    let iterator = operands::in_operand(IteratorValue::repeat(&value, context), name, 0)?;
-    let wrapped = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(wrapped)))
+    on_given(
+        name,
+        table,
+        request,
+        Reads::InputOrSymbol,
+        repetition,
+        context,
+    )
+}
+
+fn repetition(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [element] = given else {
+        return Err(miscounted());
+    };
+    answer(IteratorValue::repeat(&element.value, context), context)
 }
 
 /// `iter-list`: lazy sequence of the elements of a list, returned as
@@ -91,11 +92,14 @@ pub(super) fn iter_list(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let value = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let iterator = operands::in_operand(IteratorValue::list(&value, context), name, 0)?;
-    let wrapped = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(wrapped)))
+    on_given(name, table, request, Reads::Input, elements, context)
+}
+
+fn elements(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [source] = given else {
+        return Err(miscounted());
+    };
+    answer(IteratorValue::list(&source.value, context), context)
 }
 
 /// `iter-zip`: lazy sequence of pairs from two iterators (`input` and
@@ -106,15 +110,16 @@ pub(super) fn iter_zip(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let right_entry = required_entry(table, 0)?;
-    let left_value = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let right_value = operands::read_literal_entry(name, table, right_entry, true, context)?;
-    let left = operands::in_operand(iterator_of(&left_value), name, 0)?;
-    let right = operands::in_operand(iterator_of(&right_value), name, right_entry.index)?;
-    let iterator = operands::in_operand(left.zip(right, context), name, 0)?;
-    let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(value)))
+    on_given(name, table, request, Reads::Input, pairs, context)
+}
+
+fn pairs(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [left, right] = given else {
+        return Err(miscounted());
+    };
+    let left = left.check(iterator_of(&left.value))?;
+    let right = right.check(iterator_of(&right.value))?;
+    answer(left.zip(right, context), context)
 }
 
 /// `iter-product`: lazy Cartesian product of zero or more `source` lists,
@@ -126,20 +131,15 @@ pub(super) fn iter_product(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let entries = repeatable_entries(table, 0);
-    let mut sources = Vec::with_capacity(entries.len());
-    for &entry in entries {
-        let value = operands::read_literal_entry(name, table, entry, true, context)?;
-        sources.push((entry.index, value));
+    on_given(name, table, request, Reads::Entries, product, context)
+}
+
+fn product(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    for source in given {
+        check_list(source)?;
     }
-    for &(index, ref value) in &sources {
-        list_operand(value, name, index)?;
-    }
-    let values: Vec<Value> = sources.into_iter().map(|(_, value)| value).collect();
-    let iterator = operands::in_operand(IteratorValue::product(&values, context), name, 0)?;
-    let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(value)))
+    let sources: Vec<Value> = given.iter().map(|source| source.value.clone()).collect();
+    answer(IteratorValue::product(&sources, context), context)
 }
 
 /// `iter-permutations`: lazy sequence of ordered `count`-element positional
@@ -150,23 +150,19 @@ pub(super) fn iter_permutations(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let count_entry = required_entry(table, 0)?;
-    let source = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let count_value = operands::read_literal_entry(name, table, count_entry, true, context)?;
-    list_operand(&source, name, 0)?;
-    let count = operands::in_operand(
-        enumeration_count(&count_value, context),
-        name,
-        count_entry.index,
-    )?;
-    let iterator = operands::in_operand(
-        IteratorValue::permutations(&source, count, context),
-        name,
-        0,
-    )?;
-    let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(value)))
+    on_given(name, table, request, Reads::Input, arrangements, context)
+}
+
+fn arrangements(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [source, count] = given else {
+        return Err(miscounted());
+    };
+    check_list(source)?;
+    let count = count.check(enumeration_count(&count.value, context))?;
+    answer(
+        IteratorValue::permutations(&source.value, count, context),
+        context,
+    )
 }
 
 /// `iter-combinations`: lazy sequence of increasing `count`-element positional
@@ -177,23 +173,19 @@ pub(super) fn iter_combinations(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let count_entry = required_entry(table, 0)?;
-    let source = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let count_value = operands::read_literal_entry(name, table, count_entry, true, context)?;
-    list_operand(&source, name, 0)?;
-    let count = operands::in_operand(
-        enumeration_count(&count_value, context),
-        name,
-        count_entry.index,
-    )?;
-    let iterator = operands::in_operand(
-        IteratorValue::combinations(&source, count, context),
-        name,
-        0,
-    )?;
-    let value = operands::in_operand(Value::from_iterator(iterator, context), name, 0)?;
-    Ok(Settled::Value(Answer::Iterator(value)))
+    on_given(name, table, request, Reads::Input, selections, context)
+}
+
+fn selections(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [source, count] = given else {
+        return Err(miscounted());
+    };
+    check_list(source)?;
+    let count = count.check(enumeration_count(&count.value, context))?;
+    answer(
+        IteratorValue::combinations(&source.value, count, context),
+        context,
+    )
 }
 
 /// `iter-collect`: list of all elements of a finite iterator, returned as
@@ -204,10 +196,15 @@ pub(super) fn iter_collect(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let source = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let iterator = operands::in_operand(iterator_of(&source), name, 0)?;
-    match operands::in_operand(iterator.materialize(context), name, 0)? {
+    on_given(name, table, request, Reads::Input, collection, context)
+}
+
+fn collection(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [source] = given else {
+        return Err(miscounted());
+    };
+    let iterator = source.check(iterator_of(&source.value))?;
+    match source.check(iterator.materialize(context))? {
         Settled::Value(list) => Ok(Settled::Value(Answer::List(list))),
         Settled::State(state) => Ok(Settled::State(state)),
     }
@@ -222,59 +219,48 @@ pub(super) fn iter_step(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let source = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let iterator = operands::in_operand(iterator_of(&source), name, 0)?;
-    match operands::in_operand(iterator.step(context), name, 0)? {
+    on_given(name, table, request, Reads::Input, step, context)
+}
+
+fn step(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [source] = given else {
+        return Err(miscounted());
+    };
+    let iterator = source.check(iterator_of(&source.value))?;
+    match source.check(iterator.step(context))? {
         Settled::Value(advance) => {
-            let record = operands::in_operand(step_record(advance, context), name, 0)?;
+            let record = source.check(step_record(advance, context))?;
             Ok(Settled::Value(Answer::Record(record)))
         }
         Settled::State(state) => Ok(Settled::State(state)),
     }
 }
 
-/// Converts the optional `step` operand to a non-zero exact [`Integer`]
-/// (defaulting to `1`), reporting a zero step as `Fault(InvalidInterval)` at
-/// `step`'s own operand index.
-fn step_of(
-    step_value: Option<(u64, Value)>,
-    name: &'static str,
-    context: &mut Context,
-) -> Result<Integer> {
-    match step_value {
-        Some((index, value)) => {
-            let step = operands::in_operand(exact_integer(&value, context), name, index)?;
-            if step.is_zero() {
-                return Err(operands::at_operand(
-                    Error::new(
-                        FaultKind::InvalidInterval,
-                        None,
-                        "the step of an iteration is zero",
-                    ),
-                    name,
-                    index,
-                ));
-            }
-            Ok(step)
-        }
-        None => Ok(Integer::from(1_u64)),
-    }
+/// The answer that holds `iterator`. An error of the iterator or of its value is
+/// about the whole operation, which is the operand 0.
+fn answer(iterator: Result<IteratorValue>, context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let value = about(0, Value::from_iterator(about(0, iterator)?, context))?;
+    Ok(Settled::Value(Answer::Iterator(value)))
 }
 
-/// Checks that `value` is a list, reporting `Fault(Unsupported)` at `index`
-/// otherwise.
-fn list_operand(value: &Value, name: &'static str, index: u64) -> Result<()> {
-    if value.as_list().is_none() {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "an iteration goes through lists only",
-            ),
-            name,
-            index,
-        ));
+/// The optional operand `step` as a non-zero exact [`Integer`], `1` without it;
+/// a zero step is `Fault(InvalidInterval)` about this operand.
+fn step_of(step: Option<&Given>, context: &mut Context) -> GivenResult<Integer> {
+    let Some(given) = step else {
+        return Ok(Integer::from(1_u64));
+    };
+    let step = given.check(exact_integer(&given.value, context))?;
+    if step.is_zero() {
+        let message = "the step of an iteration is zero";
+        return given.check(Err(Error::new(FaultKind::InvalidInterval, None, message)));
+    }
+    Ok(step)
+}
+
+/// Checks that `source` is a list, with `Fault(Unsupported)` about it otherwise.
+fn check_list(source: &Given) -> GivenResult<()> {
+    if source.value.as_list().is_none() {
+        return Err(source.unsupported("an iteration goes through lists only"));
     }
     Ok(())
 }
@@ -356,34 +342,4 @@ fn step_record(advance: IteratorAdvance, context: &mut Context) -> Result<Value>
     }
     let record = Record::from_entries(&entries, context)?;
     Value::from_record(record, context)
-}
-
-/// Returns the single entry of a required role after table validation.
-fn required_entry<'a>(table: &Table<'a>, role: usize) -> Result<Entry<'a>> {
-    table
-        .roles
-        .get(role)
-        .and_then(|entries| entries.first())
-        .copied()
-        .ok_or_else(|| {
-            Error::new(
-                FaultKind::Internal,
-                None,
-                "required operand role missing after table validation",
-            )
-        })
-}
-
-/// Returns the single entry of an optional role when present.
-fn optional_entry<'a>(table: &Table<'a>, role: usize) -> Option<Entry<'a>> {
-    table
-        .roles
-        .get(role)
-        .and_then(|entries| entries.first())
-        .copied()
-}
-
-/// Returns all entries of a repeatable role in table order.
-fn repeatable_entries<'a>(table: &'a Table<'a>, role: usize) -> &'a [Entry<'a>] {
-    table.roles.get(role).map_or(&[], Vec::as_slice)
 }

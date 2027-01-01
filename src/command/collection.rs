@@ -2,8 +2,10 @@
 //! `col-elem`, `col-slice`, `col-concat`, `col-equal`, `col-field`,
 //! `col-lookup`, `col-contains` and `literal`.
 //!
-//! Every operand is read through `super::operands`, which handles session
-//! bindings, literal reading and bare unbound symbol rejection before step 8.
+//! Each operation reads all its operands as values, by
+//! [`on_given`](super::operands::given::on_given), and computes its answer from
+//! these alone in the function below it, which does not depend on how they were
+//! given.
 
 use crate::context::StorageCost;
 use crate::number::{Integer, Rational};
@@ -11,7 +13,8 @@ use crate::term::Term;
 use crate::value::{MapKey, Value, truth_from_bool};
 use crate::{Context, Error, FaultKind, Result, Settled};
 
-use super::operands::{self, Entry, Table};
+use super::operands::given::{Given, GivenResult, Reads, miscounted, on_given};
+use super::operands::{self, Table};
 use super::values::answer_of;
 use super::{Answer, Request};
 
@@ -23,12 +26,17 @@ pub(super) fn col_len(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let value = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let length = operands::in_operand(value.length(context), name, 0)?;
+    on_given(name, table, request, Reads::Input, length, context)
+}
+
+fn length(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [target] = given else {
+        return Err(miscounted());
+    };
+    let length = target.check(target.value.length(context))?;
     // `usize` is 64 bits wide on every target of the library.
     let count = Rational::from(Integer::from(length as u64));
-    let term = operands::in_operand(Term::number(count, context), name, 0)?;
+    let term = target.check(Term::number(count, context))?;
     Ok(Settled::Value(Answer::Term(term)))
 }
 
@@ -40,25 +48,20 @@ pub(super) fn col_elem(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let pos_entry = required_entry(table, 0)?;
-    let target = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let pos_value = operands::read_literal_entry(name, table, pos_entry, true, context)?;
-    if !is_sequence(&target) {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "element access: the value is not a string, a list or a tuple",
-            ),
-            name,
-            0,
-        ));
+    on_given(name, table, request, Reads::Input, element, context)
+}
+
+fn element(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [target, position] = given else {
+        return Err(miscounted());
+    };
+    if !is_sequence(&target.value) {
+        let message = "element access: the value is not a string, a list or a tuple";
+        return Err(target.unsupported(message));
     }
-    let position = operands::in_operand(non_negative_usize(&pos_value), name, pos_entry.index)?;
-    let elem = operands::in_operand(target.element(position, context), name, 0)?;
-    let answer = operands::in_operand(answer_of(elem, context), name, 0)?;
-    Ok(Settled::Value(answer))
+    let position = position.check(non_negative_usize(&position.value))?;
+    let element = target.check(target.value.element(position, context))?;
+    answer(target, element, context)
 }
 
 /// `col-slice`: half-open slice `[start, end)` of a string, list or tuple.
@@ -68,28 +71,21 @@ pub(super) fn col_slice(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let start_entry = required_entry(table, 0)?;
-    let end_entry = required_entry(table, 1)?;
-    let target = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let start_value = operands::read_literal_entry(name, table, start_entry, true, context)?;
-    let end_value = operands::read_literal_entry(name, table, end_entry, true, context)?;
-    if !is_sequence(&target) {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "slice: the value is not a string, a list or a tuple",
-            ),
-            name,
-            0,
-        ));
+    on_given(name, table, request, Reads::Input, slice, context)
+}
+
+fn slice(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [target, start, end] = given else {
+        return Err(miscounted());
+    };
+    if !is_sequence(&target.value) {
+        let message = "slice: the value is not a string, a list or a tuple";
+        return Err(target.unsupported(message));
     }
-    let start = operands::in_operand(non_negative_usize(&start_value), name, start_entry.index)?;
-    let end = operands::in_operand(non_negative_usize(&end_value), name, end_entry.index)?;
-    let sliced = operands::in_operand(target.slice(start, end, context), name, 0)?;
-    let answer = operands::in_operand(answer_of(sliced, context), name, 0)?;
-    Ok(Settled::Value(answer))
+    let start = start.check(non_negative_usize(&start.value))?;
+    let end = end.check(non_negative_usize(&end.value))?;
+    let sliced = target.check(target.value.slice(start, end, context))?;
+    answer(target, sliced, context)
 }
 
 /// `col-concat`: concatenation of two strings, two lists or two tuples.
@@ -99,13 +95,15 @@ pub(super) fn col_concat(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let right_entry = required_entry(table, 0)?;
-    let left = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let right = operands::read_literal_entry(name, table, right_entry, true, context)?;
-    let joined = operands::in_operand(left.concatenate(&right, context), name, 0)?;
-    let answer = operands::in_operand(answer_of(joined, context), name, 0)?;
-    Ok(Settled::Value(answer))
+    on_given(name, table, request, Reads::Input, concatenation, context)
+}
+
+fn concatenation(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [left, right] = given else {
+        return Err(miscounted());
+    };
+    let joined = left.check(left.value.concatenate(&right.value, context))?;
+    answer(left, joined, context)
 }
 
 /// `col-equal`: three-valued structural equality of two values of any kinds.
@@ -115,11 +113,21 @@ pub(super) fn col_equal(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let right_entry = required_entry(table, 0)?;
-    let left = operands::read_literal_input(name, table, &request.input, false, context)?;
-    let right = operands::read_literal_entry(name, table, right_entry, false, context)?;
-    let truth = operands::in_operand(left.equal(&right, context), name, 0)?;
+    on_given(
+        name,
+        table,
+        request,
+        Reads::InputOrSymbol,
+        equality,
+        context,
+    )
+}
+
+fn equality(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [left, right] = given else {
+        return Err(miscounted());
+    };
+    let truth = left.check(left.value.equal(&right.value, context))?;
     Ok(Settled::Value(Answer::Truth(truth)))
 }
 
@@ -131,12 +139,19 @@ pub(super) fn col_field(
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let field_entry = required_entry(table, 0)?;
-    let target = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let field_name = operands::read_identifier_entry(name, field_entry, context)?;
-    let found = operands::in_operand(target.field(field_name, context), name, 0)?;
-    let answer = operands::in_operand(answer_of(found, context), name, 0)?;
-    Ok(Settled::Value(answer))
+    let value = operands::read_literal_input(name, table, &request.input, true, context)?;
+    let target = Given { index: 0, value };
+    let Some(&entry) = table.roles.iter().flatten().next() else {
+        return Err(miscounted().in_operation(name));
+    };
+    let field = operands::read_identifier_entry(name, entry, context)?;
+    let found = field_of(&target, field, context);
+    found.map_err(|error| error.in_operation(name))
+}
+
+fn field_of(target: &Given, field: &str, context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let found = target.check(target.value.field(field, context))?;
+    answer(target, found, context)
 }
 
 /// `col-lookup`: value associated with `key` in a map.
@@ -146,25 +161,19 @@ pub(super) fn col_lookup(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let key_entry = required_entry(table, 0)?;
-    let target = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let key_value = operands::read_literal_entry(name, table, key_entry, true, context)?;
-    if target.as_map().is_none() {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "lookup: the value is not a map",
-            ),
-            name,
-            0,
-        ));
+    on_given(name, table, request, Reads::Input, lookup, context)
+}
+
+fn lookup(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [target, key] = given else {
+        return Err(miscounted());
+    };
+    if target.value.as_map().is_none() {
+        return Err(target.unsupported("lookup: the value is not a map"));
     }
-    let key = operands::in_operand(map_key_of(&key_value, context), name, key_entry.index)?;
-    let found = operands::in_operand(target.lookup(&key, context), name, 0)?;
-    let answer = operands::in_operand(answer_of(found, context), name, 0)?;
-    Ok(Settled::Value(answer))
+    let key = key.check(map_key_of(&key.value, context))?;
+    let found = target.check(target.value.lookup(&key, context))?;
+    answer(target, found, context)
 }
 
 /// `col-contains`: whether a map holds an entry for `key`.
@@ -174,23 +183,18 @@ pub(super) fn col_contains(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    operands::start(name, table, request, context)?;
-    let key_entry = required_entry(table, 0)?;
-    let target = operands::read_literal_input(name, table, &request.input, true, context)?;
-    let key_value = operands::read_literal_entry(name, table, key_entry, true, context)?;
-    if target.as_map().is_none() {
-        return Err(operands::at_operand(
-            Error::new(
-                FaultKind::Unsupported,
-                None,
-                "membership: the value is not a map",
-            ),
-            name,
-            0,
-        ));
+    on_given(name, table, request, Reads::Input, membership, context)
+}
+
+fn membership(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let [target, key] = given else {
+        return Err(miscounted());
+    };
+    if target.value.as_map().is_none() {
+        return Err(target.unsupported("membership: the value is not a map"));
     }
-    let key = operands::in_operand(map_key_of(&key_value, context), name, key_entry.index)?;
-    let found = operands::in_operand(target.contains_key(&key, context), name, 0)?;
+    let key = key.check(map_key_of(&key.value, context))?;
+    let found = target.check(target.value.contains_key(&key, context))?;
     Ok(Settled::Value(Answer::Truth(truth_from_bool(found))))
 }
 
@@ -205,6 +209,11 @@ pub(super) fn literal(
     let value = operands::read_literal_input(name, table, &request.input, false, context)?;
     let answer = operands::in_operand(answer_of(value, context), name, 0)?;
     Ok(Settled::Value(answer))
+}
+
+/// The answer that holds `value`, which was found in `target`.
+fn answer(target: &Given, value: Value, context: &mut Context) -> GivenResult<Settled<Answer>> {
+    Ok(Settled::Value(target.check(answer_of(value, context))?))
 }
 
 /// Whether `value` is a sequence (a string, a list or a tuple).
@@ -262,20 +271,4 @@ fn map_key_of(value: &Value, context: &mut Context) -> Result<MapKey> {
         None,
         "map key must be a definite truth value, an integer or a string",
     ))
-}
-
-/// Returns the single entry of a required role after table validation.
-fn required_entry<'a>(table: &Table<'a>, role: usize) -> Result<Entry<'a>> {
-    table
-        .roles
-        .get(role)
-        .and_then(|entries| entries.first())
-        .copied()
-        .ok_or_else(|| {
-            Error::new(
-                FaultKind::Internal,
-                None,
-                "required operand role missing after table validation",
-            )
-        })
 }

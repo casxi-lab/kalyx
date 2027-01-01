@@ -37,6 +37,7 @@
 //! a scope once the operands are read. What else a session brings to an operand,
 //! such as its user functions, belongs here and in the table.
 
+pub(super) mod given;
 mod places;
 pub(super) mod stored;
 mod terms;
@@ -51,7 +52,7 @@ use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
 use crate::real_sets::RealSet;
-use crate::session::Bindings;
+use crate::session::NamedValues;
 use crate::syntax::tree::{SyntaxLiteral, SyntaxRange, SyntaxShape, text_at};
 use crate::syntax::{self, SyntaxElement, SyntaxTerms, SyntaxTree};
 use crate::term::Term;
@@ -116,7 +117,7 @@ pub(super) struct Table<'a> {
     pub(super) roles: Vec<Vec<Entry<'a>>>,
     /// The bindings and the assumptions of the session that runs the request, or
     /// `None` for the stateless entry.
-    pub(super) bindings: Option<&'a Bindings>,
+    pub(super) bindings: Option<NamedValues<'a>>,
     /// The entry with the name of a session operation, which [`start`] checks
     /// before the first operand is read.
     pub(super) bound_name: Option<Entry<'a>>,
@@ -479,7 +480,7 @@ impl<'a> Names<'a> {
     /// make it none of `taken`, no word of `text` and no symbol of a value.
     fn name_balls(
         &mut self,
-        bindings: &Bindings,
+        bindings: NamedValues<'_>,
         text: &str,
         taken: &BTreeSet<String>,
         context: &mut Context,
@@ -990,7 +991,7 @@ fn scan_literal_tree<'t>(
 /// expression subtrees against the active session's bindings.
 struct SessionLiteral<'a, 't> {
     terms: SyntaxTerms,
-    bindings: &'a Bindings,
+    bindings: NamedValues<'a>,
     whole_slots: BTreeMap<usize, SyntaxRange>,
     expressions: BTreeMap<usize, Places<'t>>,
     bound_ranges: Vec<SyntaxRange>,

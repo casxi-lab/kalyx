@@ -96,7 +96,7 @@ pub(crate) fn run(
         _ => {
             let signature = signature(operation);
             let mut table = operands::check_table(name, &signature, &request.operands, context)?;
-            table.bindings = Some(bindings);
+            table.bindings = Some(bindings.named());
             let settled = run_checked(name, operation, table, request, bindings, context)?;
             Ok((settled, None))
         }
@@ -193,7 +193,7 @@ fn check_set_table<'a>(
     operands::check_required(&signature, &roles, context)?;
     let table = Table {
         roles,
-        bindings: Some(bindings),
+        bindings: Some(bindings.named()),
         bound_name: Some(*target),
     };
     Ok((target.text, operation, table))
@@ -337,7 +337,7 @@ fn assume(
     context: &mut Context,
 ) -> Result<(Settled<Answer>, Option<Change>)> {
     let mut table = operands::check_table(name, &ASSUME_SIGNATURE, &request.operands, context)?;
-    table.bindings = Some(bindings);
+    table.bindings = Some(bindings.named());
     operands::start(name, &table, request, context)?;
     // `-` and a name do not reach the parser, whose check of an input without an
     // operand table this is.

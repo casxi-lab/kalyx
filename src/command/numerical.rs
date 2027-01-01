@@ -100,17 +100,49 @@ pub(super) fn precision(
         None => None,
     };
 
-    let mut value = operands::in_operand(Precision::new(bits, rounding, context), name, 0)?;
-    if let Some((abs, rel)) = tolerances {
-        value = operands::in_operand(value.with_tolerances(&abs, &rel, context), name, 0)?;
-    }
-    if let Some((initial, maximum)) = guards {
-        value = operands::in_operand(value.with_guard_bits(initial, maximum, context), name, 0)?;
-    }
-    if let Some(maximum) = iterations {
-        value = operands::in_operand(value.with_max_iterations(maximum, context), name, 0)?;
-    }
+    let parts = PrecisionParts {
+        bits,
+        rounding,
+        tolerances,
+        guards,
+        iterations,
+    };
+    let value = operands::in_operand(parts.build(context), name, 0)?;
     Ok(Settled::Value(Answer::Precision(value)))
+}
+
+/// What the operands of `precision` say, with `None` for a part that they leave
+/// at its default.
+struct PrecisionParts {
+    bits: u32,
+    rounding: Rounding,
+    /// The absolute tolerance and the relative one.
+    tolerances: Option<(Rational, Rational)>,
+    /// The initial number of guard bits and the largest one.
+    guards: Option<(u32, u32)>,
+    iterations: Option<usize>,
+}
+
+impl PrecisionParts {
+    /// The precision with these parts.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Precision::new`] and of its methods that set a part, in the
+    /// order of the parts.
+    fn build(&self, context: &mut Context) -> Result<Precision> {
+        let mut value = Precision::new(self.bits, self.rounding, context)?;
+        if let Some((absolute, relative)) = &self.tolerances {
+            value = value.with_tolerances(absolute, relative, context)?;
+        }
+        if let Some((initial, maximum)) = self.guards {
+            value = value.with_guard_bits(initial, maximum, context)?;
+        }
+        if let Some(maximum) = self.iterations {
+            value = value.with_max_iterations(maximum, context)?;
+        }
+        Ok(value)
+    }
 }
 
 /// `ball`: constructs a certified [`RealBall`] (arity 3: `input`=`bits`,
@@ -257,12 +289,23 @@ pub(super) fn approx(
         named.extend(facts);
         value = operands::in_operand(with_needed_facts(&value, named, context), name, 0)?;
     }
-    let result = operands::in_operand(
-        approximate_function_value(&value, &bindings, &precision, context),
-        name,
-        0,
-    )?;
+    let enclosed = enclosure(&value, &bindings, &precision, context);
+    operands::in_operand(enclosed, name, 0)
+}
 
+/// The ball around `value` at `bindings`, which are values of its symbols, or the
+/// state in which the evaluation ended.
+///
+/// # Errors
+///
+/// Those of [`approximate_function_value`].
+fn enclosure(
+    value: &FunctionValue,
+    bindings: &BTreeMap<String, ApproxInput>,
+    precision: &Precision,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let result = approximate_function_value(value, bindings, precision, context)?;
     let guarantee = result.guarantee();
     let requested_bits = result.requested_bits();
     let working_bits = result.working_bits();
