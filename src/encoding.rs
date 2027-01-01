@@ -1,6 +1,6 @@
 //! Canonical binary encoding of values: one byte string per value, a strict
-//! decoder, and the content digest of a value. The framing of stored values is
-//! not public.
+//! decoder, the content digest of a value, and the key under which a host can
+//! store the result of a request. The framing of stored values is not public.
 //!
 //! An encoded value is the version byte, the wire tag of the value kind and
 //! the payload of the kind. The decoder accepts exactly the bytes that the

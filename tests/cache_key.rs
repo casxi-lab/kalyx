@@ -21,17 +21,18 @@ mod boundaries;
 
 use boundaries::assert_boundaries;
 use kalyx::command::Answer;
-use kalyx::context::{CancelFlag, Storage};
+use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::encoding::{
     CacheKey, CacheKeyInput, CalledFunction, ENGINE_VERSION, EnvironmentAnchor, EvaluationMode,
-    ExternalDependency, VariableBinding, compute_cache_key, decode_value,
+    ExternalDependency, VariableBinding, compute_cache_key, decode_value, value_digest,
 };
 use kalyx::numerical::{Precision, Rounding};
 use kalyx::session::Session;
 use kalyx::syntax::{parse_literal, parse_scope};
 use kalyx::value::{Binary64Value, KindDescriptor, Value};
 use kalyx::{
-    Context, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled, execute,
+    Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Outcome, Request,
+    Settled, execute,
 };
 use support::{Sequence, case};
 
@@ -120,6 +121,21 @@ fn one_key_can_have_two_results_under_two_limits() {
     assert_eq!((bits[0].1, bits[1].1), ((16, 256), (7, 7)));
 }
 
+// The settings of an approximate request are in its key, and a number of bits
+// gives other settings under another `max_integer_bits`.
+#[test]
+fn the_settings_of_an_approximate_request_are_in_its_key() {
+    let request = Request::new("approx", "", "1/3").with_operand("precision", "53");
+    let keys = [4_096, 60].map(|bits| {
+        let c = &mut context(Limits::new().with_max_integer_bits(bits));
+        let settings = Precision::new(53, Rounding::NearestEven, c).unwrap();
+        let mode = EvaluationMode::Approximate(&settings);
+        key(&CacheKeyInput::new(&request).with_mode(mode))
+    });
+    assert_ne!(keys[0], keys[1]);
+    assert_ne!(keys[0], key(&CacheKeyInput::new(&request)));
+}
+
 // The version of the session is not in a key whose dependencies are listed, so
 // a host compares it before it looks for a stored result.
 #[test]
@@ -179,8 +195,11 @@ fn a_rebound_list_of_roots_changes_the_key() {
     let keys = ["x^2 - 2", "x^2 - 3"].map(|source| {
         let roots = computed(&Request::new("roots", "x", source));
         let dependencies = [("r", &roots)];
-        let input = CacheKeyInput::new(&request).with_dependencies(&dependencies);
-        key(&input.with_anchor(NO_CALLS))
+        let input = CacheKeyInput::new(&request)
+            .with_dependencies(&dependencies)
+            .with_bound_variables(&[("r", VariableBinding::SessionBound)])
+            .with_anchor(NO_CALLS);
+        key(&input)
     });
     assert_ne!(keys[0], keys[1]);
 }
@@ -241,6 +260,7 @@ fn a_dependency_above_the_limits_gives_no_key_and_the_request_runs() {
     let dependencies = [("xs", &ones)];
     let input = CacheKeyInput::new(&request)
         .with_dependencies(&dependencies)
+        .with_bound_variables(&[("xs", VariableBinding::SessionBound)])
         .with_anchor(NO_CALLS);
     let roomy = Limits::new().with_max_nodes(16_384);
     for limits in [Limits::new(), roomy] {
@@ -277,11 +297,7 @@ fn with_every_class<T>(run: impl FnOnce(&CacheKeyInput<'_>) -> T) -> T {
     ];
     let scope = parse_scope("x: real, y: positive", c).unwrap();
     let settings = Precision::new(53, Rounding::NearestEven, c).unwrap();
-    let calls = [CalledFunction {
-        name: "f",
-        arity: 1,
-        digest: [0x11; 32],
-    }];
+    let calls = [CalledFunction::new("f", 1, [0x11; 32])];
     let input = CacheKeyInput::new(&request)
         .with_dependencies(&dependencies)
         .with_bound_variables(&variables)
@@ -323,12 +339,64 @@ fn a_key_charges_no_output_and_bounds_its_preimage() {
         };
         assert!(passes(1_000) && !passes(100));
     });
+    // `eval` has 4 bytes, and the version of the package more, but no text of
+    // the input is longer than its 5 bytes.
     let request = Request::new("eval", "", "12345");
     let input = CacheKeyInput::new(&request);
-    let mut c = context(wide().with_max_input_bytes(4));
-    let error = compute_cache_key(&input, &mut c).unwrap_err();
-    let id = LimitId::Field(LimitField::InputBytes);
-    assert_eq!(error.exceeded().unwrap().id(), &id);
+    let bounded =
+        |bytes| compute_cache_key(&input, &mut context(wide().with_max_input_bytes(bytes)));
+    let error = bounded(4).unwrap_err();
+    let exceeded = error.exceeded().unwrap();
+    assert_eq!(exceeded.id(), &LimitId::Field(LimitField::InputBytes));
+    assert_eq!(exceeded.amount(), LimitAmount::Required(5));
+    assert!(bounded(5).unwrap().is_some());
+}
+
+// The charges of the contract, added up by hand: one unit for each byte and for
+// each length or count, and for a value what `value_digest` charges.
+#[test]
+fn a_key_charges_what_the_contract_states() {
+    let text = |text: &str| 1 + text.len() as u64;
+    let encoded = |value: &Value| {
+        let mut c = context(wide());
+        value_digest(value, &mut c).unwrap();
+        c.work_used()
+    };
+    // The scope and the settings are copied into a value first.
+    let copied = |request: Request| {
+        let value = value_of(&Session::new().execute(&request, &mut context(wide())));
+        let cost = value.storage();
+        cost.nodes + cost.bytes + 1 + encoded(&value)
+    };
+    let work = |input: &CacheKeyInput<'_>| {
+        let mut c = context(wide());
+        assert!(compute_cache_key(input, &mut c).unwrap().is_some());
+        c.work_used()
+    };
+    // The prefix, the version of the package and the two format versions.
+    let engine = 19 + text(ENGINE_VERSION.package()) + 2;
+
+    // No operand, dependency or variable; no domain; exact; no setting; no session.
+    let request = Request::new("eval", "", "1 + 2");
+    let source = text("eval") + text("") + 1 + text("1 + 2") + 1 + 1;
+    let domain = 1 + copied(Request::new("assumptions", "", ""));
+    let plain = engine + source + 1 + domain + 1 + 1 + 1;
+    assert_eq!(work(&CacheKeyInput::new(&request)), plain);
+
+    let operands = 1 + text("precision") + text("53") + text("binding") + text("x = 2");
+    let values = [literal("1/2"), literal("[1, {a: \"x\"}, (2, true)]")];
+    let dependencies = 1 + text("b") + encoded(&values[0]) + text("l") + encoded(&values[1]);
+    let input = text("approx") + text("x") + 1 + text("x*y + f(b)");
+    let variables = 1 + text("b") + 1 + text("x") + 1;
+    let scope = Request::new("assumptions", "", "").with_operand("scope", "x: real, y: positive");
+    let domain = 1 + text("real") + copied(scope);
+    let settings = Request::new("precision", "", "53").with_operand("rounding", "nearest");
+    let mode = 1 + copied(settings);
+    // The tag, the version in 8 bytes, the tag and the count of the table, and
+    // the function with its arity and digest.
+    let anchor = 1 + 8 + 1 + 1 + text("f") + 1 + 32;
+    let all = engine + input + operands + dependencies + variables + domain + mode + 1 + anchor;
+    assert_eq!(with_every_class(work), all);
 }
 
 #[test]
@@ -354,7 +422,7 @@ fn the_engine_version_is_that_of_the_package() {
 fn a_dependency_of_the_greatest_depth_passes_on_a_stack_of_two_mib() {
     let check = || {
         let nested = |depth: usize| {
-            let digits = [vec![0x45, 0x01, 0xFF].repeat(depth - 1), vec![0x45, 0xFF]].concat();
+            let digits = [[0x45, 0x01, 0xFF].repeat(depth - 1), vec![0x45, 0xFF]].concat();
             let limits = wide().with_max_depth(1_000);
             decode_value(&[vec![0x01], digits].concat(), &mut context(limits)).unwrap()
         };
@@ -384,6 +452,10 @@ fn a_dependency_of_the_greatest_depth_passes_on_a_stack_of_two_mib() {
 fn a_thousand_random_inputs_have_a_key_or_a_known_error() {
     const NAMES: [&str; 6] = ["a", "b", "f", "g", "x", "y"];
     let values = ["1", "x + 1", "\"a\"", "[1, 2]", "{a: 1}", "true"].map(literal);
+    let c = &mut context(wide());
+    let scopes = ["x: real", "x: positive, y: integer"].map(|text| parse_scope(text, c).unwrap());
+    let settings = [24, 53].map(|bits| Precision::new(bits, Rounding::Down, c).unwrap());
+    let bindings = [VariableBinding::FreeSymbolic, VariableBinding::SessionBound];
     let sequence = &mut Sequence::new(0x5EED_0000_0005_0302);
     let (mut keys, mut errors) = (0, 0);
     for index in 0..1_000 {
@@ -403,14 +475,13 @@ fn a_thousand_random_inputs_have_a_key_or_a_known_error() {
             .collect();
         let variables: Vec<(&str, VariableBinding)> = free
             .iter()
-            .map(|name| (*name, VariableBinding::FreeSymbolic))
+            .map(|name| (*name, *sequence.pick(&bindings)))
             .collect();
         let calls: Vec<CalledFunction<'_>> = called
             .iter()
-            .map(|name| CalledFunction {
-                name,
-                arity: sequence.next(),
-                digest: [sequence.index(256) as u8; 32],
+            .map(|name| {
+                let digest = [sequence.index(256) as u8; 32];
+                CalledFunction::new(name, sequence.next(), digest)
             })
             .collect();
         let version = sequence.next();
@@ -434,6 +505,15 @@ fn a_thousand_random_inputs_have_a_key_or_a_known_error() {
             .with_anchor(anchor);
         if sequence.index(3) == 0 {
             input = input.with_compiled_input(compiled);
+        }
+        if sequence.index(2) == 0 {
+            input = input.with_explicit_domain(sequence.pick(&["", "real"]));
+        }
+        if sequence.index(2) == 0 {
+            input = input.with_assumptions(sequence.pick(&scopes));
+        }
+        if sequence.index(2) == 0 {
+            input = input.with_mode(EvaluationMode::Approximate(sequence.pick(&settings)));
         }
         let limits = if sequence.index(4) == 0 {
             Limits::new().with_max_work(sequence.index(600) as u64)

@@ -161,7 +161,7 @@ gives. `-` stands for what is absent or empty, and `;` separates the entries of 
 | `dependencies` | The bindings that the request reads, each as `name=literal`, or as `name=#` and the encoding of the value. |
 | `variables` | The free names, each as `name=session` or `name=free`. |
 | `domain`, `assumptions` | The label of the domain and the text of the scope. |
-| `mode` | `exact`, or the seven fields of the precision of an approximate request. |
+| `mode` | `exact`, or the precision of an approximate request, as seven fields separated by spaces: the bits, the rounding (`nearest` or `down`), the absolute and the relative tolerance, each as the $k$ of $2^{-k}$, the initial and the largest number of guard bits, and the largest number of iterations. |
 | `anchor` | `stateless`, `calls` with the functions that the request calls, or `session` with its version and these functions, or `-` without them. A function is its name, its arity and the byte that fills its digest. |
 | `io` | `none`, or `file-or-device` for a request that reads a file or a device. |
 | `result` | `ok`, `none` for a request without a key, or the error kind. |
@@ -170,7 +170,8 @@ gives. `-` stands for what is absent or empty, and `;` separates the entries of 
 The preimages and keys were computed outside the library, from the
 [contract of the key](../docs/components/dependencies/contract.md#pure-computation-cache-key-specification).
 A unit test in `src/encoding/cache_key_tests.rs` reproduces each row, since only code inside
-the library can set another engine version. The rows vary one field of a request at a time.
+the library can set another engine version. A row whose `id` begins with `F` differs from
+another row in one field, and the digit after the letter is the class of that field.
 
 ## Full vectors
 

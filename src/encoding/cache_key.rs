@@ -84,7 +84,8 @@ pub enum VariableBinding {
     SessionBound,
 }
 
-/// Whether the result of a request is exact.
+/// The mode of a request: `approx` is approximate, and every other operation
+/// is exact, `round` and `ball` included.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum EvaluationMode<'a> {
@@ -96,6 +97,7 @@ pub enum EvaluationMode<'a> {
 
 /// A user function that a request calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CalledFunction<'a> {
     /// The name that the request calls.
     pub name: &'a str,
@@ -104,6 +106,19 @@ pub struct CalledFunction<'a> {
     /// The content digest of the function, as
     /// [`value_digest`](super::value_digest) gives it.
     pub digest: [u8; 32],
+}
+
+impl<'a> CalledFunction<'a> {
+    /// The function `name` with `arity` parameters and the content digest
+    /// `digest`.
+    #[must_use]
+    pub const fn new(name: &'a str, arity: u64, digest: [u8; 32]) -> Self {
+        Self {
+            name,
+            arity,
+            digest,
+        }
+    }
 }
 
 /// What ties a key to a session.
@@ -182,6 +197,11 @@ impl<'a> CacheKeyInput<'a> {
 
     /// The bindings that the request reads, with their values, in ascending
     /// order of the bytes of their names.
+    ///
+    /// Nothing checks that the list is complete. Without a binding that the
+    /// request reads, the key stays the same when that binding changes, and a
+    /// host takes the result of another value. When in doubt, list every
+    /// binding of the session.
     #[must_use]
     pub const fn with_dependencies(mut self, list: &'a [(&'a str, &'a Value)]) -> Self {
         self.dependencies = list;
@@ -209,7 +229,8 @@ impl<'a> CacheKeyInput<'a> {
         self
     }
 
-    /// Whether the result is exact.
+    /// The mode: [`EvaluationMode::Approximate`] for `approx`, and
+    /// [`EvaluationMode::Exact`] for every other operation.
     #[must_use]
     pub const fn with_mode(mut self, mode: EvaluationMode<'a>) -> Self {
         self.mode = mode;
@@ -238,6 +259,35 @@ impl<'a> CacheKeyInput<'a> {
 /// of `context` are not part of the key, though the result of a request can
 /// depend on them. Computing a key charges the work of writing its preimage and
 /// no output; the preimage must still fit in the output that is left.
+///
+/// A request of a session that reads the binding `a`:
+///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::encoding::{
+///     CacheKeyInput, EnvironmentAnchor, VariableBinding, compute_cache_key,
+/// };
+/// use kalyx::syntax::parse_literal;
+/// use kalyx::value::Value;
+/// use kalyx::{Context, Limits, Request};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let two = parse_literal("2", &mut context)?;
+/// let three = parse_literal("3", &mut context)?;
+/// let request = Request::new("eval", "", "a + 1");
+/// let mut key = |a: &Value| {
+///     let dependencies = [("a", a)];
+///     let variables = [("a", VariableBinding::SessionBound)];
+///     let input = CacheKeyInput::new(&request)
+///         .with_dependencies(&dependencies)
+///         .with_bound_variables(&variables)
+///         .with_anchor(EnvironmentAnchor::CallTable(&[]));
+///     compute_cache_key(&input, &mut context)
+/// };
+/// assert!(key(&two)?.is_some());
+/// assert_ne!(key(&two)?, key(&three)?);
+/// # Ok::<(), kalyx::Error>(())
+/// ```
 ///
 /// # Errors
 ///
@@ -268,7 +318,7 @@ pub(super) fn preimage(
     }
     let mut writer = Writer::new();
     write_bytes(PREFIX, &mut writer, context)?;
-    write_text(engine.package, &mut writer, context)?;
+    write_string(engine.package, &mut writer, context)?;
     write_bytes(
         &[engine.wire_format, engine.key_schema],
         &mut writer,
@@ -291,11 +341,17 @@ fn write_bytes(bytes: &[u8], writer: &mut Writer, context: &mut Context) -> Resu
     writer.append(bytes, context)
 }
 
-/// Writes `text` after comparing its length with `max_input_bytes`.
-fn write_text(text: &str, writer: &mut Writer, context: &mut Context) -> Result<()> {
-    context.check(LimitField::InputBytes, text.len() as u64)?;
+/// Writes the length and the bytes of `text`.
+fn write_string(text: &str, writer: &mut Writer, context: &mut Context) -> Result<()> {
     writer.size(text.len() as u64, context)?;
     write_bytes(text.as_bytes(), writer, context)
+}
+
+/// Writes `text`, which the caller gave, after comparing its length with
+/// `max_input_bytes`.
+fn write_text(text: &str, writer: &mut Writer, context: &mut Context) -> Result<()> {
+    context.check(LimitField::InputBytes, text.len() as u64)?;
+    write_string(text, writer, context)
 }
 
 /// Writes the canonical encoding of `value`.

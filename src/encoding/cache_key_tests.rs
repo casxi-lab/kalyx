@@ -1,6 +1,8 @@
 //! The vectors of the cache key, and what its public entry takes from one
 //! place.
 
+use std::collections::BTreeMap;
+
 use super::cache_key::{
     CacheKeyInput, CalledFunction, ENGINE_VERSION, EngineVersion, EnvironmentAnchor,
     EvaluationMode, ExternalDependency, VariableBinding, compute_cache_key, preimage,
@@ -13,7 +15,7 @@ use crate::number::{Integer, Rational};
 use crate::numerical::{Precision, Rounding};
 use crate::syntax::{parse_literal, parse_scope};
 use crate::value::Value;
-use crate::{Context, ErrorKind, FaultKind, Limits};
+use crate::{Context, ErrorKind, FaultKind, LimitField, LimitId, Limits};
 
 const VECTORS: &str = include_str!("../../vectors/cache_key.tsv");
 
@@ -57,11 +59,8 @@ fn functions(text: &'static str) -> Vec<CalledFunction<'static>> {
     entries
         .map(|entry| {
             let parts: Vec<&str> = entry.split('/').collect();
-            CalledFunction {
-                name: parts[0],
-                arity: parts[1].parse().unwrap(),
-                digest: [bytes_of(parts[2])[0]; 32],
-            }
+            let digest = [bytes_of(parts[2])[0]; 32];
+            CalledFunction::new(parts[0], parts[1].parse().unwrap(), digest)
         })
         .collect()
 }
@@ -93,6 +92,7 @@ fn the_vectors_give_their_preimages_and_keys() {
     let header = "id\tversion\twire\tschema\toperation\tvariable\tinput\toperands\tdependencies\tvariables\tdomain\tassumptions\tmode\tanchor\tio\tresult\tpreimage\tkey";
     assert_eq!(lines.next(), Some(header));
     let mut rows = 0;
+    let mut keys: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for line in lines {
         let columns: Vec<&'static str> = line.split('\t').collect();
         let [
@@ -196,6 +196,7 @@ fn the_vectors_give_their_preimages_and_keys() {
                 let found = found.unwrap().unwrap();
                 assert_eq!(found, bytes_of(image), "{id}");
                 assert_eq!(sha256(&found).to_vec(), bytes_of(key), "{id}");
+                keys.entry(key).or_default().push(id);
             }
             "none" => assert!(found.unwrap().is_none(), "{id}"),
             "InvalidBinding" => {
@@ -215,6 +216,12 @@ fn the_vectors_give_their_preimages_and_keys() {
         rows += 1;
     }
     assert_eq!(rows, 55);
+
+    // Two rows have one key only where they write one scope or one map in two
+    // orders. So each field that a row changes changes the key.
+    let mut shared: Vec<Vec<&str>> = keys.into_values().filter(|ids| ids.len() > 1).collect();
+    shared.sort_unstable();
+    assert_eq!(shared, [["K46", "K47"], ["K48", "K49"]]);
 }
 
 // What the constant reads is what a preimage begins with: both come from one
@@ -229,4 +236,29 @@ fn a_preimage_begins_with_the_engine_version() {
     beginning.extend(package.as_bytes());
     beginning.extend([ENGINE_VERSION.wire_format(), ENGINE_VERSION.key_schema()]);
     assert!(found.unwrap().unwrap().starts_with(&beginning));
+}
+
+// The bound of a preimage is the output that is left, to the byte.
+#[test]
+fn a_preimage_fits_exactly_in_the_output_that_is_left() {
+    let request = Request::new("eval", "", "1");
+    let input = CacheKeyInput::new(&request);
+    let whole = preimage(ENGINE_VERSION, &input, &mut wide());
+    let length = whole.unwrap().unwrap().len() as u64;
+    for used in [0, 3] {
+        for (limit, passes) in [(length + used, true), (length + used - 1, false)] {
+            let limits = Limits::new().with_max_output_bytes(limit);
+            let mut c = Context::new(limits, CancelFlag::new());
+            c.charge_output(used).unwrap();
+            match compute_cache_key(&input, &mut c) {
+                Ok(key) => assert!(passes && key.is_some()),
+                Err(error) => {
+                    let id = LimitId::Field(LimitField::OutputBytes);
+                    assert!(!passes, "{used}");
+                    assert_eq!(error.exceeded().unwrap().id(), &id);
+                }
+            }
+            assert_eq!(c.output_used(), used);
+        }
+    }
 }
