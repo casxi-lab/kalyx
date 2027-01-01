@@ -188,7 +188,9 @@ impl<'a> CacheKeyInput<'a> {
         }
     }
 
-    /// Takes `value`, of the kind `term`, as the input in place of the text.
+    /// Takes `value`, of the kind `term`, `user-function` or `program`, as the
+    /// input in place of the text. A function brings the values that it has
+    /// captured. What a program reads and calls is listed as for its text.
     #[must_use]
     pub const fn with_compiled_input(mut self, value: &'a Value) -> Self {
         self.compiled_input = Some(value);
@@ -294,9 +296,10 @@ impl<'a> CacheKeyInput<'a> {
 ///
 /// `Fault(InvalidBinding)` when the names of the dependencies, the variables or
 /// the called functions are not in strictly ascending order;
-/// `Fault(Unsupported)` for a compiled input of another kind than `term`; the
-/// errors of [`encode_value`](super::encode_value) for a value; `ResourceLimit`
-/// naming the exceeded field; and the request failures of the charges.
+/// `Fault(Unsupported)` for a compiled input of another kind than `term`,
+/// `user-function` and `program`; the errors of
+/// [`encode_value`](super::encode_value) for a value; `ResourceLimit` naming the
+/// exceeded field; and the request failures of the charges.
 pub fn compute_cache_key(
     input: &CacheKeyInput<'_>,
     context: &mut Context,
@@ -377,6 +380,11 @@ fn held<T: AtomPayload + Clone>(kind: &str, payload: &T, context: &mut Context) 
     Value::from_atom(descriptor, payload.clone(), context)
 }
 
+/// Whether `value` can stand for the text of an input.
+fn is_compiled(value: &Value) -> bool {
+    value.as_term().is_some() || value.as_user_function().is_some() || value.as_program().is_some()
+}
+
 /// Class 2: the operation, the variable, the input, the operands and the values
 /// of the bindings.
 fn write_source(
@@ -391,7 +399,7 @@ fn write_source(
             write_bytes(&[0x00], writer, context)?;
             write_text(&input.request.input, writer, context)?;
         }
-        Some(value) if value.as_term().is_some() => {
+        Some(value) if is_compiled(value) => {
             write_bytes(&[0x01], writer, context)?;
             write_value(value, writer, context)?;
         }
@@ -399,7 +407,7 @@ fn write_source(
             return Err(Error::new(
                 FaultKind::Unsupported,
                 None,
-                "a compiled input of a cache key is a value of the kind term",
+                "a compiled input of a cache key is a term, a user function or a program",
             ));
         }
     }
