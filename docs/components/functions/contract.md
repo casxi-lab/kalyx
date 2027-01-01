@@ -1165,9 +1165,12 @@ text of a `scope` have a byte span into it; those that the session brings,
 another kind and `ContradictoryAssumptions` for facts that contradict the
 session, have the same entry frame and no span. A stored function value that
 the `input` or a `binding` of these operations, except `ask`, names adds the
-assumptions that it was computed under after this merge. When the two
-contradict each other, the error is `ContradictoryAssumptions` at the operand
-that holds the name, without a span.
+assumptions that it was computed under after this merge, and a right side of
+`f-subs` that [calls a user
+function](../session/contract.md#calls-in-operands) adds those of the session.
+When they contradict the assumptions before them, the error is
+`ContradictoryAssumptions` at the operand that holds the name or the call,
+without a span.
 
 ### `fexpr`
 

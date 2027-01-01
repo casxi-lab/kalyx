@@ -34,7 +34,8 @@
 //! and the operations that need a value reject one unbound name, also outside
 //! a session. The table also
 //! gives the assumptions of the session, which [`with_session_scope`] merges with
-//! a scope once the operands are read. The module `calls` runs the calls of the user
+//! a scope once the operands are read, and which [`read_function`] gives to a right side
+//! with a call when it reads it. The module `calls` runs the calls of the user
 //! functions of the session in an operand, and then another text is read here, in which
 //! names stand for their values. What else a session brings to an operand belongs here
 //! and in the table.
@@ -822,7 +823,7 @@ pub(super) fn session_scope<'a>(table: &Table<'a>) -> Option<&'a Assumptions> {
 /// The scope of a request that wrote the scope `written`, empty when it wrote
 /// none: what its session assumes merged with it, or `written` itself, without a
 /// charge, when there is nothing to merge. An operation calls it once it has
-/// read all its operands.
+/// read all its operands, and [`read_function`] for a right side with a call.
 ///
 /// # Errors
 ///

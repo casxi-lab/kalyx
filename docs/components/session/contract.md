@@ -941,7 +941,9 @@ against it.
   behind `scope` included, and before every error of the value of `input`, but
   for `ask`: it reads `input` first and as a term, not as a function value, so
   there `0^(-1)` fails with `FaultKind::DivisionByZero` before `property` and
-  `scope` are read. In a session with `x: positive` and with the `scope` `x:
+  `scope` are read. A right side of `f-subs` with a call gets the assumptions of the
+  session when it is read, so a stored value in it that contradicts them [fails
+  there](#bound-names-in-operands), before the operands behind it are read. In a session with `x: positive` and with the `scope` `x:
   negative`, `f-diff` with the `order` `1 +` fails with `FaultKind::Syntax` at
   the operand of `order`, and `fexpr` of `0^(-1)` with
   `FaultKind::ContradictoryAssumptions` instead of `FaultKind::DivisionByZero`.
