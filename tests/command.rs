@@ -2713,7 +2713,7 @@ fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
             }
         }
     }
-    assert_eq!(checked, 21);
+    assert_eq!(checked, 24);
 }
 
 // An operation that reads the variable, and requires no role, charges it
@@ -2797,10 +2797,10 @@ fn an_operation_with_a_required_role_stops_before_it_reads_anything() {
             }
         }
     }
-    // With the 21, the 15 and the 1 of the other three groups, every operation
+    // With the 24, the 15 and the 1 of the other three groups, every operation
     // that needs no session.
     assert_eq!(checked, 51);
-    assert_eq!(21 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
+    assert_eq!(24 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
 }
 
 // An operation that reads neither the variable nor the input and requires no
@@ -2981,7 +2981,7 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
         assert_eq!(fields(&line(&outcome)).len(), count, "{operation}");
         checked += 1;
     }
-    assert_eq!(checked, 87);
+    assert_eq!(checked, 90);
 }
 
 /// The operands by role of a request, each its role and its text.

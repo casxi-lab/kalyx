@@ -307,10 +307,23 @@ fn the_operations_reproduce_every_vector_in_a_session() {
 // ---------------------------------------------------------------------------
 // What the operations read and give
 
+/// The operands by role of a request, each its role and its text.
+type Operands = &'static [(&'static str, &'static str)];
+
+/// A kind, and a request for a value of it: the operation, the variable, the
+/// input and the operands by role.
+type Computed = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Operands,
+);
+
 /// A request for a value of each kind that an operation without a session
-/// computes: the kind, the operation, the variable, the input and the roles.
+/// computes.
 #[rustfmt::skip]
-const COMPUTED: [(&str, &str, &str, &str, &[(&str, &str)]); 34] = [
+const COMPUTED: [Computed; 34] = [
     ("term", "eval", "", "1/3 + 1/6", &[]),
     ("divrem", "divrem", "x", "x^2 + 1", &[("divisor", "x - 1")]),
     ("gcdex", "gcdex", "x", "x^2 - 1", &[("right", "x - 1")]),
@@ -671,6 +684,9 @@ impl CancelProbe for Probe {
     }
 }
 
+/// A limit, and how to set it.
+type Setter = (LimitField, fn(Limits, u64) -> Limits);
+
 /// Checks that `run` passes with exactly the work and the storage that it
 /// needs and fails with one less, that it ends at every one of its polls when
 /// it is cancelled there, and that no run leaves anything reserved.
@@ -685,7 +701,7 @@ fn assert_boundaries(mut run: impl FnMut(&mut Context) -> kalyx::Result<()>) {
     assert!(with(wide().with_max_work(work)).is_ok());
     let short = with(wide().with_max_work(work - 1)).unwrap_err();
     assert_limit(&short, LimitField::Work);
-    let fields: [(LimitField, fn(Limits, u64) -> Limits); 2] = [
+    let fields: [Setter; 2] = [
         (LimitField::Nodes, Limits::with_max_nodes),
         (LimitField::StorageBytes, Limits::with_max_storage_bytes),
     ];
