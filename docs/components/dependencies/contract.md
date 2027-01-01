@@ -462,7 +462,8 @@ These entries cover all 53 constructible value kinds of releases 0.1 through
 `FaultKind::Unsupported`).
 
 The engine version is read, and the input of a key is built, by these items of
-`kalyx::encoding`:
+`kalyx::encoding`. The four enums and `CalledFunction` are `#[non_exhaustive]`; the
+fields of `EngineVersion`, `CacheKey` and `CacheKeyInput` are private.
 
 ```rust
 pub const ENGINE_VERSION: EngineVersion
@@ -477,8 +478,38 @@ impl CacheKey {
     pub const fn as_bytes(&self) -> &[u8; 32]
 }
 
+pub struct CalledFunction<'a> {
+    pub name: &'a str,
+    pub arity: u64,
+    pub digest: [u8; 32], // `value_digest` of the function
+}
+
 impl<'a> CalledFunction<'a> {
     pub const fn new(name: &'a str, arity: u64, digest: [u8; 32]) -> Self
+}
+
+pub enum VariableBinding {
+    FreeSymbolic,
+    SessionBound,
+}
+
+pub enum EvaluationMode<'a> {
+    Exact,
+    Approximate(&'a Precision),
+}
+
+pub enum EnvironmentAnchor<'a> {
+    Stateless,
+    CallTable(&'a [CalledFunction<'a>]),
+    SessionVersion {
+        version: u64,
+        call_table: Option<&'a [CalledFunction<'a>]>,
+    },
+}
+
+pub enum ExternalDependency {
+    None,
+    FileOrDevice,
 }
 
 impl<'a> CacheKeyInput<'a> {
