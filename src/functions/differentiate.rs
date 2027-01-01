@@ -1506,16 +1506,20 @@ fn without_known(guard: Term, cond: &Term, context: &mut Context) -> Result<Term
     }
     let mut levels = Levels::default();
     let around = levels.add(cond, false, None);
-    let mut kept = conjuncts(&guard).to_vec();
-    let count = kept.len();
-    for index in (0..count).rev() {
-        let part = kept.remove(index);
-        let beside = levels.add_all(kept.clone(), false, around);
-        if !levels.implies(beside, &part, false, context)? {
-            kept.insert(index, part);
+    let parts = conjuncts(&guard);
+    let all = parts
+        .iter()
+        .fold(around, |outer, part| levels.add(part, false, outer));
+    let mut kept = Vec::new();
+    for (index, part) in parts.iter().enumerate().rev() {
+        // No part is a reason for itself, nor one that is left out for another one.
+        levels.0[index + 1].facts = Some(Facts::default());
+        if !levels.implies(all, part, false, context)? {
+            levels.0[index + 1].facts = None;
+            kept.push(part.clone());
         }
     }
-    if kept.len() == count {
+    if kept.len() == parts.len() {
         return Ok(guard);
     }
     domain::conjoin(&kept, context)

@@ -1693,16 +1693,28 @@ fn a_step_keeps_the_formal_derivative_of_a_whole_term() {
 }
 
 #[test]
-fn a_step_leaves_out_an_or_that_another_one_makes_true() {
+fn a_step_leaves_out_a_part_of_a_guard_that_the_others_make_true() {
     let c = &mut ctx();
-    let input = "piecewise(and(x != 1, y != 2), 1, 0)";
-    let value = FunctionValue::parse(input, Assumptions::new(), c).unwrap();
-    let value = value.differentiate("y", 2, c).unwrap();
-    let text = value.term().display(c).unwrap();
-    // The guard of the first order, and nothing of the condition of its branches.
-    let guard = "or(and(x != 1, y != 2), and(not(x != 1), not(and(x != 1, y != 2))))";
-    let start = format!("piecewise(and(-2 + y != 0, {guard}), 0, derivative(");
-    assert!(text.starts_with(&start), "{text}");
+    for (input, order, guard) in [
+        // The guard of the first order, and nothing of the condition of its branches.
+        (
+            "piecewise(and(x != 1, y != 2), 1, 0)",
+            2,
+            "and(-2 + y != 0, or(and(x != 1, y != 2), and(not(x != 1), not(and(x != 1, y != 2)))))",
+        ),
+        // `not(y == 2)` and the negation of the whole `or` make each other true: one stays.
+        (
+            "x + piecewise(or(y == 2, and(y == 2, y^2 >= -1)), 1/y, 3)",
+            1,
+            "not(y == 2)",
+        ),
+    ] {
+        let value = FunctionValue::parse(input, Assumptions::new(), c).unwrap();
+        let value = value.differentiate("y", order, c).unwrap();
+        let text = value.term().display(c).unwrap();
+        let start = format!("piecewise({guard}, 0, derivative(");
+        assert!(text.starts_with(&start), "{text}");
+    }
 }
 
 #[test]
