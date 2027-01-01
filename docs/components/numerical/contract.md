@@ -663,7 +663,7 @@ the order of the table, and the first error, or the state of a call
   - **Order.** The syntax of `input`, `precision`, `scope`, every `binding`, and
     then the value of `input` and its evaluation. So a syntax error of `input`,
     an empty one included, comes before the errors of the roles, and an error of
-    its value, such as a division by zero, after them, as
+    its value, such as a division by zero, or the state of a call in it, after them, as
     [the order of reading](../command/contract.md#the-order-of-reading) states.
     Both are at the operand 0. An error of the parser has its span, and so has
     one of building the function value, except at a part of the text that holds

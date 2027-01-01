@@ -1751,7 +1751,8 @@ failure or state:
 7. The operands, `input` first and then the roles in the order of the
    signature, unless the operation takes another order, as
    [the order of reading](components/command/contract.md#the-order-of-reading)
-   states; an error carries the index of its operand.
+   states; an error carries the index of its operand. This step ends in a state only
+   where a call of a user function in an operand does.
 8. The operation itself. Some operations take a part of this step before they
    have read every operand, as that section states.
 

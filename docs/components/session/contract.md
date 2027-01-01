@@ -1201,8 +1201,8 @@ and `call`:
    mutating requests and `remove`/`clear` fail with `FaultKind::Internal` before
    storage checks and leave the session unchanged; post-commit `max_nodes` and
    `max_storage_bytes` excess fails at scope `Value` with atomic rollback
-   (including exact replacement-credit accounting); `Settled::State` and step 8
-   `Err(_)` outcomes never commit. A failure of `assume` at any charge and at
+   (including exact replacement-credit accounting); `Settled::State` and `Err(_)`
+   outcomes of step 7 and step 8 never commit. A failure of `assume` at any charge and at
    any limit leaves the assumptions, the bindings, the version and the retained
    storage as they were.
 3. **Commit-before-`serialize` and `committed` lines.** 9-field `committed`
