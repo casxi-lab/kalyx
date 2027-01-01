@@ -9,6 +9,8 @@
 //! command.
 
 #[cfg(test)]
+mod function_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -22,7 +24,7 @@ use crate::value::Value;
 use crate::{Context, Error, FaultKind, Result, Settled, Truth};
 
 use super::operands::given::{Compute, Given};
-use super::operands::read_program_text;
+use super::operands::{program_term, read_program_text};
 use super::values::value_of;
 use super::{collection, iterator, numerical};
 
@@ -78,6 +80,10 @@ impl Host for ProgramHost<'_> {
             Some((CondShape::Truth(true), _)) => Ok(truth_of(refined.term())),
             _ => Ok(Truth::Unknown),
         }
+    }
+
+    fn term(&self, value: &Value, context: &mut Context) -> Result<Term> {
+        program_term(value, context)
     }
 
     fn command(

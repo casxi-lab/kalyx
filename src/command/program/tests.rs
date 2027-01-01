@@ -21,16 +21,26 @@ use super::ProgramHost;
 // ---------------------------------------------------------------------------
 // Helpers
 
-fn under(limits: Limits) -> Context {
+pub(super) fn under(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
 }
 
-fn fresh() -> Context {
+pub(super) fn fresh() -> Context {
     under(Limits::new())
 }
 
+/// Limits that no test reaches unless it lowers one.
+pub(super) fn wide() -> Limits {
+    Limits::new()
+        .with_max_work(u64::MAX)
+        .with_max_nodes(1 << 32)
+        .with_max_storage_bytes(1 << 40)
+        .with_max_frames(1 << 20)
+        .with_max_input_bytes(1 << 30)
+}
+
 /// The value of `operation` at the command entry without a session.
-fn entry(operation: &str, input: &str, operands: &[(&str, &str)]) -> Value {
+pub(super) fn entry(operation: &str, input: &str, operands: &[(&str, &str)]) -> Value {
     let request = Request::new(operation, "x", input);
     let request = operands.iter().fold(request, |request, (role, text)| {
         request.with_operand(role, text)
@@ -43,13 +53,13 @@ fn entry(operation: &str, input: &str, operands: &[(&str, &str)]) -> Value {
 }
 
 /// The names of `names`, each with the value of its literal, and the facts.
-struct Outer {
-    names: BTreeMap<String, Value>,
-    facts: Assumptions,
+pub(super) struct Outer {
+    pub(super) names: BTreeMap<String, Value>,
+    pub(super) facts: Assumptions,
 }
 
 impl Outer {
-    fn new(names: &[(&str, &str)], facts: &str) -> Self {
+    pub(super) fn new(names: &[(&str, &str)], facts: &str) -> Self {
         let names = names
             .iter()
             .map(|(name, text)| ((*name).to_owned(), entry("literal", text, &[])));
@@ -63,14 +73,25 @@ impl Outer {
         }
     }
 
-    fn run(&self, source: &str, context: &mut Context) -> Result<Settled<Value>> {
-        let program = parse_program(source, &UserCallTable::new(), &mut fresh()).unwrap();
+    /// The functions among the names.
+    pub(super) fn calls(&self) -> UserCallTable {
+        let mut calls = UserCallTable::new();
+        for (name, value) in &self.names {
+            if let Some(function) = value.as_user_function() {
+                calls.insert(name, function.definition().params().len());
+            }
+        }
+        calls
+    }
+
+    pub(super) fn run(&self, source: &str, context: &mut Context) -> Result<Settled<Value>> {
+        let program = parse_program(source, &self.calls(), &mut under(wide())).unwrap();
         let mut host = ProgramHost::new(NamedValues::new(&self.names, &self.facts));
         run_program(&program, &mut host, context)
     }
 
     /// The display of the value of `source`, or its state.
-    fn text(&self, source: &str) -> String {
+    pub(super) fn text(&self, source: &str) -> String {
         match self.run(source, &mut fresh()) {
             Ok(Settled::Value(value)) => value.display(&mut fresh()).unwrap(),
             Ok(Settled::State(state)) => format!("{state:?}"),
@@ -78,20 +99,20 @@ impl Outer {
         }
     }
 
-    fn check(&self, cases: &[(&str, &str)]) {
+    pub(super) fn check(&self, cases: &[(&str, &str)]) {
         for (source, expected) in cases {
             assert_eq!(self.text(source), *expected, "{source}");
         }
     }
 
     /// The error of `source`, which has neither a span nor a frame.
-    fn error(&self, source: &str) -> Error {
+    pub(super) fn error(&self, source: &str) -> Error {
         let error = self.run(source, &mut fresh()).unwrap_err();
         assert_eq!((error.span(), error.frames().len()), (None, 0), "{source}");
         error
     }
 
-    fn fault(&self, source: &str) -> FaultKind {
+    pub(super) fn fault(&self, source: &str) -> FaultKind {
         match self.error(source).kind() {
             ErrorKind::Fault(kind) => kind,
             other => panic!("{source}: {other:?}"),
@@ -99,11 +120,11 @@ impl Outer {
     }
 }
 
-fn nothing() -> Outer {
+pub(super) fn nothing() -> Outer {
     Outer::new(&[], "")
 }
 
-fn exceeded(error: &Error) -> Option<LimitField> {
+pub(super) fn exceeded(error: &Error) -> Option<LimitField> {
     match error.exceeded()?.id() {
         LimitId::Field(field) => Some(*field),
         _ => None,

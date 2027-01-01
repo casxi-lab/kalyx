@@ -39,15 +39,13 @@
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 
+mod calls;
 mod compile;
 mod decimal;
 mod display;
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "awaits the extraction of dependencies and the capture of functions"
-    )
+    expect(dead_code, reason = "awaits the extraction of dependencies")
 )]
 mod free;
 #[cfg(test)]
@@ -69,7 +67,7 @@ use crate::value::MapKey;
 pub(crate) use decimal::is_decimal;
 pub use function::UserFunction;
 pub(crate) use function::{Closure, StoredProgram};
-pub(crate) use machine::{Host, run_program};
+pub(crate) use machine::{Host, define, run_call, run_program};
 pub(crate) use measure::program_cost;
 
 /// An expression that may call user functions, as

@@ -947,6 +947,11 @@ pub(super) fn read_program_text(
     read_literal_operand(&table, text, false, context).map_err(Error::without_span)
 }
 
+/// The term for which the name of `value` stands in an expression of a program.
+pub(super) fn program_term(value: &Value, context: &mut Context) -> Result<Term> {
+    terms::term_of(value, Takes::Term, context).map_err(Error::without_span)
+}
+
 /// Whether the symbol at `range` is wrapped in grouping parentheses inside
 /// `source[..enclosing_end]`: true iff the first non-ASCII-whitespace byte
 /// after `range.end` before `enclosing_end` is `b')'`.

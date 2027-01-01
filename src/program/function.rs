@@ -17,6 +17,7 @@ use crate::value::{
 };
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
+use super::calls::Calls;
 use super::measure::{measure, program_cost};
 use super::{CompiledFunction, CompiledNode, CompiledProgram, FnBody, FunctionDefinition, display};
 
@@ -37,6 +38,8 @@ pub(crate) struct Closure {
     pub(crate) names: Vec<String>,
     /// The captured values, in the order of their names.
     pub(crate) values: Vec<Value>,
+    /// The calls of user functions in the body, for the machine.
+    pub(super) calls: Calls,
     /// The cost of the definition and of the captures.
     cost: Storage,
     /// The nodes and bytes of the definition alone.
@@ -114,11 +117,13 @@ impl UserFunction {
         context.check(LimitField::Depth, depth)?;
         let cost = admitted(cost, context)?;
         let (names, values) = captures.into_iter().unzip();
+        let calls = Calls::of(&definition.nodes);
         Ok(Self {
             closure: Rc::new(Closure {
                 definition,
                 names,
                 values,
+                calls,
                 cost,
                 size,
                 depth,
@@ -136,6 +141,18 @@ impl UserFunction {
     pub fn captures(&self) -> impl Iterator<Item = (&str, &Value)> {
         let names = self.closure.names.iter().map(String::as_str);
         names.zip(&self.closure.values)
+    }
+
+    /// The body, by its root in the nodes of the definition.
+    pub(super) fn body(&self) -> FnBody {
+        self.closure.definition.definition.body
+    }
+
+    /// The value that the function has captured under `name`.
+    pub(super) fn captured(&self, name: &str) -> Option<&Value> {
+        let names = &self.closure.names;
+        let place = names.binary_search_by(|held| held.as_str().cmp(name));
+        self.closure.values.get(place.ok()?)
     }
 
     /// The display text: the definition in its canonical form and the names of

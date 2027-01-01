@@ -16,7 +16,7 @@
 //! The machine that runs a program reads an expression by its text, as the
 //! command entry does. That text is no output, so it is charged as work alone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::number::Integer;
 use crate::syntax::tree::SyntaxOperator;
@@ -116,7 +116,8 @@ pub(super) fn program_text(program: &CompiledProgram, context: &mut Context) -> 
 
 /// The text of the expression `root` of `nodes` and its symbols. That of a
 /// condition is an expression which is 1 where the condition holds and 0 where it
-/// does not.
+/// does not. In the place of each node of `parts` stands its name, which is no
+/// symbol here.
 ///
 /// # Errors
 ///
@@ -124,11 +125,13 @@ pub(super) fn program_text(program: &CompiledProgram, context: &mut Context) -> 
 pub(super) fn expression_text<'a>(
     nodes: &'a [CompiledNode],
     root: usize,
+    parts: &'a BTreeMap<usize, String>,
     context: &mut Context,
 ) -> Result<(String, BTreeSet<&'a str>)> {
     let mut out = Writer {
         text: String::new(),
         symbols: Some(BTreeSet::new()),
+        parts: Some(parts),
     };
     let steps = match nodes.get(root) {
         Some(CompiledNode::Condition(_)) => {
@@ -146,6 +149,8 @@ struct Writer<'a> {
     text: String,
     /// The symbols of a text that is no output, and `None` for one that is.
     symbols: Option<BTreeSet<&'a str>>,
+    /// The names that stand for nodes.
+    parts: Option<&'a BTreeMap<usize, String>>,
 }
 
 impl<'a> Writer<'a> {
@@ -159,6 +164,12 @@ impl<'a> Writer<'a> {
         steps.reverse();
         while let Some(step) = steps.pop() {
             context.charge(STEP_CHARGE)?;
+            if let TextStep::Node { node, .. } = step
+                && let Some(name) = self.parts.and_then(|parts| parts.get(&node))
+            {
+                self.push(name, context)?;
+                continue;
+            }
             let parts = match step {
                 Text(text) => {
                     self.push(text, context)?;
