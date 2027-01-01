@@ -792,7 +792,8 @@ does. Outside a session no operand has a function to call.
     stands for its term, as a name in parentheses does: its value can have other
     variables or another monomial order than the request.
   - Each call gives a value of its own. In `approx`, the name `b` of a ball stands for
-    one number, so `b - b` is 0, and in `f(b) - f(b)` the calls give two balls.
+    one number, so `b - b` is 0, and with `fn id(x) := { x }` the calls in `id(b) - id(b)`
+    give two balls.
 - **The domain of an argument.** A call has the values of its arguments and gives a
   value, and no value but a function value has a condition. So what an argument, or the
   body of the function, loses of its domain when its value is found is lost in the
@@ -809,13 +810,17 @@ does. Outside a session no operand has a function to call.
   operand. A value with a symbol of that name could not be told from the variable there,
   so these fail with `FaultKind::Unsupported`, and another name of the variable avoids it:
   - a call of a function with such a symbol, or with a name in an argument that has such
-    a value, and one where the symbols of a value are not known, as those of a function
-    value;
+    a value;
   - a condition or an order that decides which calls run, with a name that has such a
     value; and
   - a call whose result has the variable, in an expression in which a name elsewhere has
     such a value in the first operand of a `derivative` or a `substitute` that binds the
-    same variable.
+    same variable, or in the order of a `derivative` whose variable has a value itself.
+
+  The symbols of some values are not known, as those of a function value, a multivariate
+  polynomial and a ball. A call in such a first operand fails in the same way, whatever
+  the variable is, if its function has captured one of these or a name in an argument has
+  one. Outside the call the name can stand.
 - **Parentheses.** An operand with a call is compiled as an expression of a program is,
   and keeps no parentheses around a value: `literal` of `(pair(1))` is the list, and so
   is `(l)` beside a call for a list `l`, while `(l)` in an operand without a call [is an
@@ -828,7 +833,12 @@ does. Outside a session no operand has a function to call.
   in a state ends the request there: no operand after it is read.
 - **Assumptions.** A function runs under the assumptions of the session, as `call`
   does. The facts of a `scope` that the request writes hold for the operation and not
-  in the function.
+  in the function. In the first operand of a `derivative` or a `substitute` the variable
+  is another symbol than the one outside, so there an `if` of a function does not use
+  [the facts about it](../program/contract.md#program-blocks-and-control-flow). With
+  `t: positive` in the session and `fn a(x) := { if x > 0 then { x } else { 0 - x } }`,
+  `simplify` of `a(t)` is `t`, and that of `substitute(a(t), t = 0 - 2)` ends in
+  `Undecided`, as with a variable without a fact.
 - **States.** A call that ends in a state ends the operation in that state. The session
   stays as it is then, also after `session-set` and `Session::define`.
 - **Errors.** An error of reading the text has its span, as in every operand, and so

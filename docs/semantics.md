@@ -578,11 +578,11 @@ where they are the name in an operand of the role `binding`, as
   function and no local name hides it. An arity mismatch fails with `Syntax`,
   over the whole call for `f(a, b)` and from the name to the `)` for a call
   form. In a session an operand that is read with `input`, `literal_input` or
-  `binding`, and the numbers behind `abs:` and `rel:` in a `precision`, are read with the
-  functions that the session binds, so `eval` of
-  `f(3) + 1` [calls `f`](components/session/contract.md#calls-in-operands); the
-  other operands call none, apart from those of `program`, `fn` and `call`, and neither
-  does an operand outside a session.
+  `binding` is read with the functions that the session binds, so `eval` of `f(3) + 1`
+  [calls `f`](components/session/contract.md#calls-in-operands). So are the numbers
+  after `abs:` and `rel:` in the operand `precision` of `approx`, and the inputs of
+  `program`, `fn` and `call`, but not those of `field-element` and `field-value`. No
+  other operand takes a call of a user function, and none does outside a session.
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
@@ -942,8 +942,9 @@ An `iter-collect` or an `iter-step`, and a `program` or a `call` with a `for` ov
 an iterator, end in `Undecided` when the function of an `iter-filter` gives an
 undecided truth value, and in the state in which a call of a function of the
 iterator ends. A `session-set` ends in the state in which the operation that it
-runs ends. An operation that runs a call in one of its operands ends in the
-state in which this call ends.
+runs ends. In a session every operation ends in the state in which a call of a user
+function [in one of its operands](components/session/contract.md#calls-in-operands)
+ends.
 
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
@@ -1164,7 +1165,9 @@ and in fields 5 to 11 of an `error-at` line:
   the text that holds a name with a stored value, nor anywhere in an operand that
   is read a second time, as
   [the session contract](components/session/contract.md#bound-names-in-operands)
-  states. An error that has no single range of an operand has the span `-`. The
+  states, nor in one [with a call of a user
+  function](components/session/contract.md#calls-in-operands). An error that has no
+  single range of an operand has the span `-`. The
   table groups these errors by the part of the request; the
   [order of a request](components/command/contract.md#the-request-and-its-order)
   decides which of several is reported:
