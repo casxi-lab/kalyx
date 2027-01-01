@@ -179,7 +179,7 @@ impl Session {
 
 `Session::execute` follows the nine-step request order of
 [the request and its order](../command/contract.md#the-request-and-its-order)
-and stops at the first failure:
+and stops at the first failure or state:
 
 1. **Steps 1 and 2 (Settings and Operation).** Identical to stateless `execute`,
    except that `Session::execute` dispatches all operations in the single

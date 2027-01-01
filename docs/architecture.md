@@ -1715,7 +1715,7 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
 ### The order of the checks
 
 The command entry checks a request in this order and stops at the first
-failure:
+failure or state:
 
 1. The settings, as in 0.1.
 2. The operation name, as in 0.1.

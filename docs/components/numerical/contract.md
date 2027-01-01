@@ -584,7 +584,8 @@ the start of that operand.
     to a number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
 
 Each operation reads its operands in the order that its entry gives, whatever
-the order of the table, and the first error ends the request:
+the order of the table, and the first error, or the state of a call
+[in an operand](../session/contract.md#calls-in-operands), ends the request:
 
 - **`precision` (arities 2, 4, 6, 7).** `input` holds the count `bits`;
   required role `rounding` holds a rounding; optional paired roles
