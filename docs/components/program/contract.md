@@ -334,7 +334,9 @@ it:
   [session](../session/contract.md#bound-names-in-operands), this text has to fit in
   `max_input_bytes`, `max_nodes` and `max_depth` by itself, though the request does not
   send it: `call f(1)` fails with `ResourceLimit` under a `max_input_bytes` that is
-  smaller than the text of the body of `f`.
+  smaller than the text of the body of `f`. The canonical text can be longer than the
+  source, `1 + 2` for `1+2`, so a function whose definition just fits in the limit can
+  be one that no call under the same limit can run.
 - **The names of a body.** In the body of a function a name that is no parameter, no
   local name and not captured is a symbol, whatever the session binds to it when the
   function is called.

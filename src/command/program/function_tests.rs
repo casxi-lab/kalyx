@@ -585,6 +585,15 @@ fn the_body_of_a_function_has_to_fit_in_the_input_limit() {
         exceeded(&run(text - 1).unwrap_err()),
         Some(LimitField::InputBytes)
     );
+    // A definition under the default limit whose body is longer in its canonical text.
+    let body = vec!["1"; 32_000].join("+");
+    let mut outer = nothing();
+    let c = &mut under(wide().with_max_input_bytes(65_536));
+    let names = NamedValues::new(&outer.names, &outer.facts);
+    let (name, value) = definition(&format!("fn f(x)=x+{body}"), names, c).unwrap();
+    outer.names.insert(name, value);
+    let error = outer.call("call f(1)", c).unwrap_err();
+    assert_eq!(exceeded(&error), Some(LimitField::InputBytes));
 }
 
 // The order comes first, since the first operand binds nothing when it is 0.
