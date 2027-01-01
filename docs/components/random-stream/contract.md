@@ -264,10 +264,12 @@ has this table.
     masks to the low $k$ bits, and rejects while the candidate is $\ge S$; each
     rejection round charges `1` work unit and polls cancellation and deadline.
 - **Checks before the first word, in this order.** The bounds are compared; `count` is
-  compared with `max_nodes`, since each integer is at least one node; the bits of the
-  bound of $\text{high} - \text{low}$, one more than those of the longer bound, are
-  compared with `max_integer_bits`; and the storage of the new stream is checked. So
-  the integers that are drawn never decide whether the bits fit, and a `count` above
+  compared with `max_nodes`, since each integer is at least one node, together with the
+  nodes that [this limit](../context/contract.md#limits) counts already, such as those of
+  the values that a session stores; the bits of the bound of
+  $\text{high} - \text{low}$, one more than those of the longer bound, are compared with
+  `max_integer_bits`; and the storage of the new stream is checked. So the integers that
+  are drawn never decide whether the bits fit, and a `count` that does not fit in
   `max_nodes` is refused before the first integer is drawn.
 - **Storage of the integers.** The cost of the integers so far, each that of its value,
   is compared with the storage limits after each of them.
@@ -345,7 +347,7 @@ release 0.3. Every operand but `algorithm` is read with `literal_input`:
 | `low > high` | `FaultKind::OutsideDomain` | 0 |
 | the stream has no blocks left | `FaultKind::OutsideDomain` | the one that is the stream |
 | the path of the child is longer than `max_depth` | `ErrorKind::ResourceLimit` with `LimitField::Depth` | 0 |
-| `count` is above `max_nodes`, whatever its size | `ErrorKind::ResourceLimit` with `LimitField::Nodes` | 0 |
+| `count` does not fit in `max_nodes`, whatever its size | `ErrorKind::ResourceLimit` with `LimitField::Nodes` | 0 |
 | another limit, a cancellation or the deadline, after the operands were read | `ErrorKind::ResourceLimit`, `Cancelled` or `DeadlineExceeded` | 0 |
 
 For the input of `rand-permute` the wrong kind is `OutsideDomain`. The [other operations

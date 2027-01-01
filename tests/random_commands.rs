@@ -42,6 +42,10 @@ const KEY: &str = "c6f4e2dd40950b7ab9330441fa9e09451fec26b7227544b20910de3c50c18
 const ENDED: &str = "\"014d01c6f4e2dd40950b7ab9330441fa9e09451fec26b7227544b20910de3c50c18aaf\
 00081c3846381c0801ffff\"";
 
+/// The nodes of the three streams that [`session`] stores. They count against
+/// `max_nodes` in each of its requests.
+const STORED: u64 = 3;
+
 const TWO_TO_63: &str = "9223372036854775808";
 const TWO_TO_64: &str = "18446744073709551616";
 const TEN_TO_30: &str = "1000000000000000000000000000000";
@@ -86,7 +90,7 @@ fn define(session: &mut Session, name: &str, request: Request) {
 }
 
 /// A session with the stream `s` of the seed 42, the stream `e` that has no
-/// blocks left, and the stream `f` with three labels.
+/// blocks left, and the stream `f` with three labels, [`STORED`] nodes together.
 fn session() -> Session {
     let mut session = Session::new();
     define(&mut session, "s", request("rand-stream", "42", &[]));
@@ -549,8 +553,8 @@ fn too_many_integers_are_refused_before_the_first() {
             assert_limit(error(&outcome), LimitField::Nodes);
             assert_operand(error(&outcome), "rand-int", 0);
             // An amount that is not a `u64` is stated by a bound.
-            let amount = match count.parse() {
-                Ok(count) => LimitAmount::Required(count),
+            let amount = match count.parse::<u64>() {
+                Ok(count) => LimitAmount::Required(STORED + count),
                 Err(_) => LimitAmount::Bound(u64::MAX),
             };
             assert_eq!(error(&outcome).exceeded().unwrap().amount(), amount);
@@ -573,7 +577,8 @@ fn the_record_is_refused_after_its_integers_were_drawn() {
     let request = request("rand-int", "s", &operands).with_context_version(session.version());
     let mut work = Vec::new();
     for nodes in 19..25 {
-        let c = &mut context(Limits::new().with_max_nodes(nodes));
+        let limits = Limits::new().with_max_nodes(STORED + nodes);
+        let c = &mut context(limits);
         let outcome = session.execute(&request, c);
         assert_limit(error(&outcome), LimitField::Nodes);
         assert_operand(error(&outcome), "rand-int", 0);
@@ -585,7 +590,7 @@ fn the_record_is_refused_after_its_integers_were_drawn() {
             .iter()
             .all(|after| *after >= work[0] + 20 + 3 * 64)
     );
-    let limits = Limits::new().with_max_nodes(25);
+    let limits = Limits::new().with_max_nodes(STORED + 25);
     assert!(run_in(&mut session, &request, limits).result().is_ok());
 }
 
