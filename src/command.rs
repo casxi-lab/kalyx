@@ -502,8 +502,9 @@ impl Request {
 /// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
 /// `interval`, `set`, `set-complement`, `rel-not`, `session-vars`, `col-len`,
-/// `literal`, `iter-repeat`, `iter-list`, `iter-collect`, and `iter-step`)
-/// reject every entry as an unknown role.
+/// `literal`, `iter-repeat`, `iter-list`, `iter-collect`, `iter-step`,
+/// `encode-value`, `decode-value`, and `value-digest`) reject every entry as an
+/// unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -1401,13 +1402,13 @@ pub enum Answer {
     /// `col-field`, `col-lookup`, `literal`).
     Iterator(Value),
     /// The evidence of a decision on its own (`decode-value`, `col-elem`,
-    /// `col-field`, `col-lookup`).
+    /// `col-field`, `col-lookup`, `literal`).
     Evidence(Evidence),
     /// A finite binary64 number (`decode-value`, `col-elem`, `col-field`,
-    /// `col-lookup`).
+    /// `col-lookup`, `literal`).
     Binary64Value(Binary64Value),
     /// A univariate polynomial with its ring (`decode-value`, `col-elem`,
-    /// `col-field`, `col-lookup`).
+    /// `col-field`, `col-lookup`, `literal`).
     Polynomial(ErasedPolynomial),
 }
 
@@ -1416,8 +1417,9 @@ impl Answer {
     /// [`encode_value`](crate::encoding::encode_value) takes.
     ///
     /// The value has the kind of the variant. A term, a collection and an
-    /// iterator share their storage with the answer; any other payload is
-    /// copied, for one work unit per node and byte of its cost. A variant whose
+    /// iterator share their storage with the answer, and a truth value is
+    /// one code; any other payload is copied, for one work unit per node and
+    /// byte of its cost. A variant whose
     /// payload is a [`Value`] gives that value as it is, whatever its kind.
     ///
     /// ```

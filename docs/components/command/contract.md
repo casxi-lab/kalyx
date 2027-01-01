@@ -2824,8 +2824,8 @@ and the table of value kinds has a row for every variant of `Answer`.
   `a_committed_term_has_nine_fields`, `a_committed_ball_has_ten_fields` and
   `typed_values_are_stored_at_their_own_cost`, which compares the fields after
   the versions with those of the `answer` line of the same value for every kind
-  but `term` and `list` (including `truth`, `text`, `tuple`, `record`, `map`
-  and `iterator`).
+  but `term` and `list` (including `truth`, `text`, `tuple`, `record`, `map`,
+  `iterator`, `evidence`, `binary64` and `polynomial`).
 
 ### CMD-R08
 

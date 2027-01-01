@@ -294,13 +294,9 @@ fn the_operations_reproduce_every_vector_in_a_session() {
             }
         });
     }
-    let uncovered = ["user-function", "program", "random-stream"];
-    let covered: BTreeSet<&str> = VALUE_KINDS
-        .iter()
-        .map(|kind| kind.name())
-        .filter(|name| !uncovered.contains(name))
-        .collect();
-    assert_eq!(kinds, covered);
+    // A kind that the registry gets needs a vector and an answer.
+    let registered: BTreeSet<&str> = VALUE_KINDS.iter().map(|kind| kind.name()).collect();
+    assert_eq!(kinds, registered);
     assert_eq!(kinds.len(), 50);
 }
 
@@ -486,8 +482,11 @@ fn decode_value_reads_lowercase_digits_from_a_string_only() {
     for input in ["1", "0123", "[\"012301\"]", "x + 1", "(ab12)", "true"] {
         fault(input, FaultKind::Unsupported);
     }
-    // The quotes left out, where the digits make up a name.
     fault("ab12", FaultKind::UnknownSymbol);
+    // An encoding without its quotes is no name, since it begins with digits.
+    fault("012420", FaultKind::Unsupported);
+    let bare = run("decode-value", "014403ff616263", Limits::new());
+    assert_fault(&bare, "decode-value", FaultKind::Syntax, Span::new(6, 7));
 
     let mut session = Session::new();
     define(&mut session, "ab12", Request::new("encode-value", "", "5"));
@@ -535,6 +534,28 @@ fn every_part_of_a_decoded_list_can_be_taken_out() {
                 assert_eq!(shown(&outcome), format!("{kind}\t{display}\t-\t-\n"));
             }
         }
+    }
+
+    // The same from a record and a map: {a: 1, b: proved} and {1: proved}.
+    let decoded = [
+        ("r", "014702ff01ff61170001ff01ff01ff622420"),
+        ("m", "014801ff010001ff2420"),
+    ];
+    for (name, digits) in decoded {
+        define(
+            &mut session,
+            name,
+            Request::new("decode-value", "", &quoted(digits)),
+        );
+    }
+    for (operation, input, role, text, expected) in [
+        ("col-field", "r", "field", "a", "1\n"),
+        ("col-field", "r", "field", "b", "evidence\tproved\t-\t-\n"),
+        ("col-lookup", "m", "key", "1", "evidence\tproved\t-\t-\n"),
+    ] {
+        let taken = Request::new(operation, "", input).with_operand(role, text);
+        let outcome = run_in(&mut session, taken, wide());
+        assert_eq!(shown(&outcome), expected, "{operation} {input} {text}");
     }
 
     // The list [1] with its element under the kind `number`, which looks like
@@ -615,7 +636,9 @@ fn the_default_limits_bound_the_encoding_that_a_line_holds() {
         }
     }
     let contract = include_str!("../docs/components/encoding/contract.md");
-    let stated = format!("a string of {low} bytes");
+    let value = parse_literal(&quoted(&"a".repeat(low)), &mut context(wide())).unwrap();
+    let encoded = encode_value(&value, &mut context(wide())).unwrap().len();
+    let stated = format!("a string of {low} bytes, and its encoding has {encoded} bytes");
     assert!(contract.contains(&stated), "the contract states {stated}");
 }
 
@@ -786,23 +809,7 @@ fn the_library_entries_observe_exact_limits_and_every_cancellation() {
         assert_boundaries(|c| answer.to_value(c).map(drop));
     }
     let value = parse_literal(NESTED, &mut context(wide())).unwrap();
-    let c = &mut context(wide());
-    value_digest(&value, c).unwrap();
-    let work = c.work_used();
-    let c = &mut context(wide().with_max_work(work));
-    assert!(value_digest(&value, c).is_ok());
-    let c = &mut context(wide().with_max_work(work - 1));
-    assert_limit(&value_digest(&value, c).unwrap_err(), LimitField::Work);
-    let probe = Probe::after(u64::MAX);
-    let c = &mut Context::with_observers(wide(), Box::new(Still), Box::new(probe.clone()));
-    assert!(value_digest(&value, c).is_ok());
-    for last in 0..probe.polls.load(Ordering::SeqCst) {
-        let probe = Box::new(Probe::after(last));
-        let c = &mut Context::with_observers(wide(), Box::new(Still), probe);
-        let error = value_digest(&value, c).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Cancelled);
-        assert_eq!(c.retained(), Storage::ZERO);
-    }
+    assert_boundaries(|c| value_digest(&value, c).map(drop));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Canonical binary encoding of values: one byte string per value, and a strict
+//! Canonical binary encoding of values: one byte string per value, a strict
 //! decoder, and the content digest of a value. The framing of stored values is
 //! not public.
 //!
@@ -222,10 +222,6 @@ pub(crate) fn encode_stored(
 /// unit per encoded byte and no output, since it returns none of them. The
 /// encoding must still fit in the output that is left.
 ///
-/// # Errors
-///
-/// As [`encode_value`].
-///
 /// ```
 /// use kalyx::context::CancelFlag;
 /// use kalyx::encoding::{encode_value, value_digest};
@@ -243,6 +239,10 @@ pub(crate) fn encode_stored(
 /// assert_eq!(encode_value(&value, &mut context)?, [0x01, 0x23, 0x11]);
 /// # Ok::<(), kalyx::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// As [`encode_value`].
 pub fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]> {
     Ok(sha256(&unreturned_encoding(value, context)?))
 }

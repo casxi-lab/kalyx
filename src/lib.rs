@@ -50,8 +50,8 @@
 //! future slots, closed five-ring erased univariate polynomials, unified
 //! three-valued truth helpers, and cached-cost runtime values.
 //! The [`encoding`] module holds the canonical bytes of a value:
-//! [`encoding::encode_value`] writes them and [`encoding::decode_value`] reads
-//! them, accepting no other bytes.
+//! [`encoding::encode_value`] writes them, [`encoding::decode_value`] reads
+//! them, accepting no other bytes, and [`encoding::value_digest`] hashes them.
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line

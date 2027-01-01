@@ -125,6 +125,7 @@ following kinds. The values of a later release have tags or ranges of their own 
 | --- | --- |
 | Terms, with numbers, symbols, constants, calls, conditions; truth values and evidence | Encoded |
 | Results of the algebra, real and complex algebraic numbers, number fields, lists of roots, real sets and relations | Encoded |
+| Values of functions with their conditions, series, and answers of queries | Encoded |
 | Approximate values: real and complex balls, rounded numbers, precisions, binary64 numbers | Encoded |
 | Strings, lists, tuples, records, maps; iterators without a function; assumptions; erased polynomials | Encoded |
 | User functions, programs, random streams, and iterators that apply a function | Planned for this release ([Not yet](#not-yet)); `InvalidEncoding` until then |
@@ -151,8 +152,10 @@ name, which gives its stored value of any kind.
   `FaultKind::InvalidEncoding`, so that an encoding has one text. The output of
   `encode-value` is, with its quotation marks, an input of `decode-value`.
 - **The input of `decode-value`.** A value of another kind than `text` fails with
-  `FaultKind::Unsupported`. Digits without quotation marks are a number or a name, and a
-  name without a binding fails with `FaultKind::UnknownSymbol`, as for `col-len`.
+  `FaultKind::Unsupported`. An encoding without its quotation marks begins with the digits
+  `01`, so it is no string: it fails with `FaultKind::Syntax` at its first letter, and with
+  `FaultKind::Unsupported` when it has none, since it is then a number. A name without a
+  binding fails with `FaultKind::UnknownSymbol`, as for `col-len`.
 - **The answer of `decode-value`.** Every kind has an `Answer`. A value of one of the 12
   kinds of a single term shape (`0x17` to `0x22`) becomes `Answer::Term`, whose value has
   the kind `term` (`0x00`): encoding the answer again gives the encoding of the kind
@@ -160,6 +163,11 @@ name, which gives its stored value of any kind.
   a collection a value keeps its kind, so a decoded list with an element of the kind
   `number` is encoded as it was. It displays like the list that a literal with this number
   writes, whose element has the kind `term`, and `col-equal` of the two is false.
+- **What the answer claims.** The answer is what the bytes state. Evidence, a guarantee or a
+  completeness in it is the claim of whoever wrote the bytes: decoding [checks the fields
+  of a value](#common-rules-of-the-payloads) and computes no result again, and the line of
+  the answer, or a binding of it, does not show that the value was decoded. A host decodes
+  only bytes whose origin it trusts, or computes the result again.
 - **Errors.** A malformed input fails with `FaultKind::Syntax` and its span. The errors
   of encoding, decoding and digits have no span. All of them carry the entry frame of the
   operation with the index 0.
@@ -169,9 +177,10 @@ name, which gives its stored value of any kind.
   before it reads the first, then what `decode_value` does, then the conversion to an
   answer. No operation charges output: a line charges its own bytes when it is written. An
   encoding has two digits per byte, so its line needs more than twice its bytes of
-  `max_output_bytes`. Under the default limits `max_work` ends first: the longest literal
-  that one context reads, encodes and writes as a line is a string of 11101 bytes. A host
-  that exchanges longer encodings uses the functions of the library or raises the limits.
+  `max_output_bytes`. Under the default limits `max_work` ends first. Of the strings without
+  escapes, the longest that one context reads as a literal, encodes and writes as a line is
+  a string of 11101 bytes, and its encoding has 11106 bytes. A host that exchanges longer
+  encodings uses the functions of the library or raises the limits.
 
 ### Conversion of large integers
 
@@ -2633,7 +2642,7 @@ error-kind monotonicity.
 | Capability | Planned release | Notes |
 | --- | --- | --- |
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
-| The kinds `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. |
+| The kinds `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. The change that registers a kind also gives it a variant of `Answer`, without which `decode-value` would fail with `Internal`, a row in the [coverage](#public-entries), and vectors. |
 | The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like the three kinds: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
 | The public entry for the cache key (`compute_cache_key`) | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states it. |
 | Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |

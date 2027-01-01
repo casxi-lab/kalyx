@@ -620,8 +620,8 @@ text, or in parentheses, it stands for its terms.
   stateless `execute` (where no symbol has a binding); a name bound to a value
   of a wrong kind (including a bound symbol term) succeeds step 7 and fails in
   step 8 with `FaultKind::Unsupported`. Where the table says "is a symbol term"
-  (`literal`, `col-equal` and `iter-repeat`), an unbound bare symbol is kept as
-  a symbol term.
+  (`literal`, `col-equal`, `iter-repeat`, `encode-value` and `value-digest`), an
+  unbound bare symbol is kept as a symbol term.
   A value in another variable, monomial order or number field than the operand
   must have fails with `FaultKind::VariableMismatch`, and a relation that is not
   solved completely, where a set is read, with `FaultKind::Unsupported`. None of
