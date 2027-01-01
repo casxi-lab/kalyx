@@ -137,7 +137,7 @@ conversions! {
     RoundedReal(RoundedReal) = "rounded-real",
     AssumptionScope(Assumptions) = "assumption-scope",
     Evidence(Evidence) = "evidence",
-    Binary64(Binary64Value) = "binary64",
+    Binary64Value(Binary64Value) = "binary64",
     Polynomial(ErasedPolynomial) = "polynomial",
 }
 

@@ -213,10 +213,10 @@ fn the_kinds_that_only_an_encoding_gives_become_answers() {
     assert!(matches!(read, Answer::Evidence(Evidence::Refuted)));
 
     let scalar = Binary64Value::from_bits(0x8000_0000_0000_0000, c).unwrap();
-    let value = value_of(&Answer::Binary64(scalar), c).unwrap();
+    let value = value_of(&Answer::Binary64Value(scalar), c).unwrap();
     assert_eq!(value.as_binary64(), Some(scalar));
     let read = answer_of(value, c).unwrap();
-    assert!(matches!(read, Answer::Binary64(bits) if bits == scalar));
+    assert!(matches!(read, Answer::Binary64Value(bits) if bits == scalar));
 
     let bytes = [
         0x01, 0x4E, 0x00, 0x01, 0xFF, 0x78, 0x01, 0xFF, 0x01, 0xFF, 0x00, 0x01, 0xFF, 0x01, 0xFF,

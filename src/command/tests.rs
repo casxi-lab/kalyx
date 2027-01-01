@@ -2327,7 +2327,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::Map(_) => "Map",
         Answer::Iterator(_) => "Iterator",
         Answer::Evidence(_) => "Evidence",
-        Answer::Binary64(_) => "Binary64",
+        Answer::Binary64Value(_) => "Binary64Value",
         Answer::Polynomial(_) => "Polynomial",
     }
 }
@@ -2381,7 +2381,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Map(_) => "map",
         Answer::Iterator(_) => "iterator",
         Answer::Evidence(_) => "evidence",
-        Answer::Binary64(_) => "binary64",
+        Answer::Binary64Value(_) => "binary64",
         Answer::Polynomial(_) => "polynomial",
     }
 }
@@ -3032,7 +3032,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a display grammar reads it back",
             ),
             "`binary64`" => (
-                "the answer `Answer::Binary64`".to_owned(),
+                "the answer `Answer::Binary64Value`".to_owned(),
                 "a display grammar reads it back",
             ),
             "`polynomial`" => (

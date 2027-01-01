@@ -383,7 +383,7 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             },
             context,
         ),
-        Ok(Settled::Value(Answer::Binary64(scalar))) => {
+        Ok(Settled::Value(Answer::Binary64Value(scalar))) => {
             write_precharged_answer_line(outcome, b"binary64", |ctx| scalar.display(ctx), context)
         }
         Ok(Settled::Value(Answer::Polynomial(polynomial))) => write_precharged_answer_line(

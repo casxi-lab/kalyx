@@ -548,12 +548,12 @@ fn every_part_of_a_decoded_list_can_be_taken_out() {
     assert_eq!(shown(&shown_list), "list\tlist(1)\t-\t-\n");
 }
 
-// `Answer::Binary64` comes from the decoder only, and the table of the
+// `Answer::Binary64Value` comes from the decoder only, and the table of the
 // architecture names the three operations as callers of the encoding.
 #[test]
 fn the_operations_run_the_encoder_and_the_strict_decoder() {
     let decoded = run("decode-value", "\"014c3ff0000000000000\"", Limits::new());
-    let Answer::Binary64(scalar) = answer(&decoded) else {
+    let Answer::Binary64Value(scalar) = answer(&decoded) else {
         panic!("no binary64 number");
     };
     assert_eq!(scalar.to_bits(), 1.0_f64.to_bits());

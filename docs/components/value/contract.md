@@ -69,7 +69,7 @@ of `literal` and of `iter-collect`, holds a `Value` of the kind `list`;
 [iterator commands](#iterator-commands)) hold a `Value` of their kind, and
 `Answer::Truth` holds a `Truth`; `Answer::AssumptionScope`, the answer of
 `assume` and `assumptions`, holds an `Assumptions`; `Answer::Evidence`,
-`Answer::Binary64` and `Answer::Polynomial`, which `decode-value` and the
+`Answer::Binary64Value` and `Answer::Polynomial`, which `decode-value` and the
 commands that take a part out of a decoded collection give, hold an `Evidence`, a
 `Binary64Value` and an `ErasedPolynomial`. The requirement IDs
 `COL-R01` through `COL-R20` are carried from the reference collection contract

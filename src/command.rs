@@ -1405,7 +1405,7 @@ pub enum Answer {
     Evidence(Evidence),
     /// A finite binary64 number (`decode-value`, `col-elem`, `col-field`,
     /// `col-lookup`).
-    Binary64(Binary64Value),
+    Binary64Value(Binary64Value),
     /// A univariate polynomial with its ring (`decode-value`, `col-elem`,
     /// `col-field`, `col-lookup`).
     Polynomial(ErasedPolynomial),
