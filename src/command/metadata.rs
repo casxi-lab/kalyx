@@ -111,7 +111,9 @@ impl RoleMeta {
     /// - `assume_mode`: `merge` or `replace`;
     /// - `identifier`: one identifier `[A-Za-z_][A-Za-z0-9_]*`, with or without
     ///   ASCII whitespace around it, including reserved names and keywords,
-    ///   never looked up as a session binding.
+    ///   never looked up as a session binding;
+    /// - `deps_kind`: `expr`, `fn`, `program` or `call`, with or without ASCII
+    ///   whitespace around it.
     ///
     /// The role `scope` of `approx` and of `assumptions` is read with
     /// `scope_input` and takes `-` for the empty scope as well. In a session, the
@@ -620,6 +622,11 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             Input,
             V0_3,
             "random permutation of a list, with the stream after it",
+        ),
+        Op::Deps => (
+            Input,
+            V0_3,
+            "direct session binding names read by a compiled unit",
         ),
         Op::IterRange => (
             Input,

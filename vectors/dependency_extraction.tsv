@@ -1,0 +1,30 @@
+id	kind	user_calls	source	bound_names	free_reads	session_deps	wire_encoding
+E01	expr	-	a*x + b	a;b;c	a;b;x	a;b	014502ff4401ff614401ff62
+E02	program	-	{ [1 + 2, "hi", true, pi] }	a;b;pi	-	-	0145ff
+E03	program	-	program { let a = a + 1; a * b }	a;b	a;b	a;b	014502ff4401ff614401ff62
+E04	program	-	program { let a = 10; a + 5 }	a;b	-	-	0145ff
+E05	program	-	program { let unused = k + 1; 42 }	k;m	k	k	014501ff4401ff6b
+E06	fn	-	fn f(x, y) = x^2 + y + a + sin(x)	a;x;y	a	a	014501ff4401ff61
+E07	program	-	program { let acc = init; for j in xs do { let t = j + step }; if j == 0 then { return acc } else { return fallback } }	fallback;init;j;step;xs	fallback;init;j;step;xs	fallback;init;j;step;xs	014505ff4408ff66616c6c6261636b4404ff696e69744401ff6a4404ff737465704402ff7873
+E08	fn	-	fn fac(n) := { if n == 0 then { return base } else { let p = call fac(n - 1); return n * p } }	base;fac;n	base	base	014501ff4404ff62617365
+E09	call	-	call affine(z)	a;affine;z	affine;z	affine;z	014502ff4406ff616666696e654401ff7a
+E10	program	-	program { fn helper(u) = u + k; let r = call helper(2); return call g(r) }	g;helper;k;r	g;k	g;k	014502ff4401ff674401ff6b
+E11	program	-	program { let n = run col-len(xs); run iter-range(0, n) }	col;len;n;run;xs	xs	xs	014501ff4402ff7873
+E12	fn	-	fn read() := { run col-field(r, field) }	field;r	r	r	014501ff4401ff72
+E13	program	-	program { fn dec(x) = x - k; let s = run iter-map(xs, inc); run iter-map(s, dec) }	dec;inc;k;xs	inc;k;xs	inc;k;xs	014503ff4403ff696e634401ff6b4402ff7873
+E14	term	-	pi	a;pi	-	-	0145ff
+E15	term	-	sin(a + x) + root(t^3 - t - 1, 0)	a;t	a;x	a	014501ff4401ff61
+E16	term	-	derivative(x^2 + y, x, 1)	x;y;z	x;y	x;y	014502ff4401ff784401ff79
+E17	term	-	substitute(x + y, x = z + a)	a;x;y	a;y;z	a;y	014502ff4401ff614401ff79
+E18	term	-	piecewise(a < b, c, d)	a;b;d	a;b;c;d	a;b;d	014503ff4401ff614401ff624401ff64
+E19	expr	-	sin + list + true + not	list;not;sin;true	list;not;sin;true	list;not;sin;true	014504ff4404ff6c6973744403ff6e6f744403ff73696e4404ff74727565
+E20	expr	x/1	substitute(x(1) + x, x = 2)	x	x	x	014501ff4401ff78
+E21	expr	x/1	root(x(1) - x, 0)	x	x	x	014501ff4401ff78
+E22	expr	f/1	f(z) + 0*g	f;g;z	f;g;z	f;g;z	014503ff4401ff664401ff674401ff7a
+E23	program	-	program { run precision(bits, nearest); run col-field(rec, field) }	bits;field;nearest;precision;rec	bits;rec	bits;rec	014502ff4404ff626974734403ff726563
+E24	fn	-	fn f(x) = f + x	f;x	f	f	014501ff4401ff66
+E25	program	-	program { let a = 1; for t in [0] do { if c then { let b = a + d } else { b + e } }; return b }	a;b;c;d;e	b;c;d;e	b;c;d;e	014504ff4401ff624401ff634401ff644401ff65
+E26	expr	-	b + a + a1 + a_ + aa + _a + Z + A	A;Z;_a;a;a1;a_;aa;b	A;Z;_a;a;a1;a_;aa;b	A;Z;_a;a;a1;a_;aa;b	014508ff4401ff414401ff5a4402ff5f614401ff614402ff61314402ff615f4402ff61614401ff62
+E27	call	-	call f(a, call g(b))	-	a;b;f;g	-	0145ff
+E28	program	-	program { let m = map("k": a, 1: b, true: c); let r = {field: d}; [m, r] }	a;b;c;d;field;k	a;b;c;d	a;b;c;d	014504ff4401ff614401ff624401ff634401ff64
+E29	program	-	{ [a, b] }	a;b;c	a;b	a;b	014502ff4401ff614401ff62

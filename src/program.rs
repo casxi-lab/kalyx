@@ -43,10 +43,6 @@ mod calls;
 mod compile;
 mod decimal;
 mod display;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "awaits the extraction of dependencies")
-)]
 mod free;
 #[cfg(test)]
 mod free_tests;

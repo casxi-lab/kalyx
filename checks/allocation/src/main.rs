@@ -70,6 +70,7 @@ mod encoding_mutations;
 mod support;
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,6 +81,7 @@ use kalyx::binary64::Binary64;
 use kalyx::coefficient::{Integers, NumberField, PrimeField, Rationals, ResidueRing};
 use kalyx::command::serialize;
 use kalyx::context::{CancelFlag, CancelProbe, Clock, StorageCost};
+use kalyx::dependencies::{CompiledUnit, extract_dependencies, free_read_names};
 use kalyx::encoding::{decode_value, encode_value};
 use kalyx::number::{Integer, Rational};
 use kalyx::numerical::{
@@ -90,7 +92,7 @@ use kalyx::numerical::{
 use kalyx::polynomial::PolynomialRing;
 use kalyx::random::RandomStream;
 use kalyx::session::Session;
-use kalyx::syntax::parse_scope;
+use kalyx::syntax::{UserCallTable, parse_program, parse_scope, parse_with_calls};
 use kalyx::value::{
     Binary64Value, ErasedPolynomial, IteratorForecast, IteratorValue, List, Map, MapKey, Record,
     Text, Tuple, Value, find_kind, truth_from_bool,
@@ -2132,9 +2134,95 @@ fn session_random_commands(context: &mut Context) -> (&'static str, Option<Vec<u
     )
 }
 
+/// Exercises `free_read_names`, `extract_dependencies`, `DependencySet::encode`,
+/// stateless `deps` and session `deps` (across `expr`, `fn`, `program`, `call`,
+/// invalid `kind`, and `max_work` failure) for zero leaked bytes across repeated
+/// runs.
+fn session_dependencies(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let mut table = UserCallTable::new();
+    table.insert("f", 1);
+    let Ok(expr) = parse_with_calls("a*x + f(b)", &table, context) else {
+        return ("error", None);
+    };
+    let Ok(prog) = parse_program(
+        "program { let n = run col-len(xs); run iter-range(0, n) }",
+        &table,
+        context,
+    ) else {
+        return ("error", None);
+    };
+    let Ok(free_expr) = free_read_names(CompiledUnit::Expr(&expr), context) else {
+        return ("error", None);
+    };
+    let bound: BTreeSet<String> = ["a", "b", "f", "xs", "unused"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let Ok(deps_expr) = extract_dependencies(CompiledUnit::Expr(&expr), &bound, context) else {
+        return ("error", None);
+    };
+    let Ok(deps_prog) = extract_dependencies(CompiledUnit::Program(&prog), &bound, context) else {
+        return ("error", None);
+    };
+    let Ok(wire_expr) = deps_expr.encode(context) else {
+        return ("error", None);
+    };
+    let Ok(wire_prog) = deps_prog.encode(context) else {
+        return ("error", None);
+    };
+    let stateless_outcome = execute(&Request::new("deps", "", "a + b"), context);
+    let Ok(stateless_line) = serialize(&stateless_outcome, context) else {
+        return ("error", None);
+    };
+    let (status, Some(mut summary)) = session_case(
+        &[
+            (assign("a", "eval", "3"), limits, "ok"),
+            (assign("b", "literal", "[1, 2]"), limits, "ok"),
+            (Request::new("fn", "", "fn f(x) = x + a"), limits, "ok"),
+            (Request::new("deps", "", "f(b) + a + u"), limits, "ok"),
+            (
+                Request::new("deps", "", "fn g(x) = x + a").with_operand("kind", "fn"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("deps", "", "{ let a = a + 1; [a, b] }")
+                    .with_operand("kind", " program "),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("deps", "", "call f(b)").with_operand("kind", "call"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("deps", "", "a + b").with_operand("kind", "bad"),
+                limits,
+                "Syntax",
+            ),
+            (
+                Request::new("deps", "", "f(b) + a"),
+                limits.with_max_work(3),
+                "ResourceLimit",
+            ),
+            (Request::new("session-clear", "", ""), limits, "ok"),
+        ],
+        0,
+    ) else {
+        return ("mismatch", None);
+    };
+    summary.extend_from_slice(&stateless_line);
+    summary.extend_from_slice(&wire_expr);
+    summary.extend_from_slice(&wire_prog);
+    summary.push(free_expr.len() as u8);
+    (status, Some(summary))
+}
+
 /// The session cases checked for zero leaked bytes across `RUNS` repeated
 /// runs.
-fn session_cases() -> [NumericCase; 9] {
+fn session_cases() -> [NumericCase; 10] {
     let limits = Limits::new();
     [
         NumericCase {
@@ -2190,6 +2278,12 @@ fn session_cases() -> [NumericCase; 9] {
             expected: "ok",
             limits,
             job: session_random_commands,
+        },
+        NumericCase {
+            id: "session_dependencies",
+            expected: "ok",
+            limits,
+            job: session_dependencies,
         },
     ]
 }

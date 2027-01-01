@@ -447,7 +447,7 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
         }
         read += usize::from(meta.reads_input());
     }
-    assert_eq!(read, 96);
+    assert_eq!(read, 97);
 
     let mut session = session_with_a_name();
     let of_a_session = ["session-set", "assume", "series-coeff", "fn", "call"]
@@ -638,7 +638,7 @@ fn of_stored_values(operation: &str) -> Option<Request> {
 /// it, a text that it reads, with the other ways whose texts it reads too. No
 /// two ways read the same of these texts, so what a role reads and rejects
 /// shows how it is read.
-const WITNESSES: [(&str, &str, &[&str]); 19] = [
+const WITNESSES: [(&str, &str, &[&str]); 20] = [
     (
         "input",
         "0 + 1",
@@ -653,6 +653,7 @@ const WITNESSES: [(&str, &str, &[&str]); 19] = [
             "operation",
             "assume_mode",
             "identifier",
+            "deps_kind",
         ],
     ),
     ("scope_input", "x: real", &[]),
@@ -669,6 +670,7 @@ const WITNESSES: [(&str, &str, &[&str]); 19] = [
             "operation",
             "assume_mode",
             "identifier",
+            "deps_kind",
         ],
     ),
     ("monomial_order", "lex", &[]),
@@ -695,6 +697,7 @@ const WITNESSES: [(&str, &str, &[&str]); 19] = [
             "random_algorithm",
             "operation",
             "assume_mode",
+            "deps_kind",
         ],
     ),
     ("operation", "eval", &[]),
@@ -714,6 +717,7 @@ const WITNESSES: [(&str, &str, &[&str]); 19] = [
             "operation",
             "assume_mode",
             "identifier",
+            "deps_kind",
         ],
     ),
     (
@@ -727,8 +731,10 @@ const WITNESSES: [(&str, &str, &[&str]); 19] = [
             "symbol",
             "operation",
             "assume_mode",
+            "deps_kind",
         ],
     ),
+    ("deps_kind", "expr", &[]),
 ];
 
 // The start symbol that the metadata gives for a role is how the operation
@@ -837,7 +843,7 @@ fn every_role_is_read_as_its_metadata_says() {
             checked[usize::from(meta.requires_session())] += 1;
         }
     }
-    assert_eq!(checked, [98, 7]);
+    assert_eq!(checked, [99, 7]);
 }
 
 // The command entry adds the entry frame, the operation of the request and
@@ -2718,7 +2724,7 @@ fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
             }
         }
     }
-    assert_eq!(checked, 26);
+    assert_eq!(checked, 27);
 }
 
 // An operation that reads the variable, and requires no role, charges it
@@ -2802,10 +2808,10 @@ fn an_operation_with_a_required_role_stops_before_it_reads_anything() {
             }
         }
     }
-    // With the 26, the 15 and the 1 of the other three groups, every operation
+    // With the 27, the 15 and the 1 of the other three groups, every operation
     // that needs no session.
     assert_eq!(checked, 56);
-    assert_eq!(26 + 15 + 56 + 1 + SESSION_OPERATIONS, operations().len());
+    assert_eq!(27 + 15 + 56 + 1 + SESSION_OPERATIONS, operations().len());
 }
 
 // An operation that reads neither the variable nor the input and requires no
@@ -2931,7 +2937,8 @@ fn a_deadline_on_an_injected_clock_ends_the_request() {
 // reads, at most the bound $d$ that the contract states. The levels stand in
 // the input: as an expression, as one side of a condition or as an end of a
 // set; and in a role for `precision` and `ball`, whose input is a number of
-// bits. `poly-ring` reads no expression.
+// bits. `poly-ring` reads no expression, and `deps` compiles without
+// evaluating `1/0`.
 #[test]
 fn a_deep_input_has_no_more_than_d_nested_frames() {
     let deep = format!("{}1/0{}", "(".repeat(1_000), ")".repeat(1_000));
@@ -2940,7 +2947,7 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
         let operation = meta.name();
         let mut request = request;
         let (operand, start) = match operation {
-            "poly-ring" => continue,
+            "poly-ring" | "deps" => continue,
             "precision" => {
                 request = request
                     .with_operand("abs_tolerance", &deep)
@@ -15865,7 +15872,7 @@ fn numerical_field9_worked_examples_and_canonical_grammar() {
 #[test]
 fn numerical_commands_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_465_usize;
+    let max_fallback_bytes = 1_471_usize;
 
     let nested_tol = format!("{}1/100000{}", "1/100000+(".repeat(40), ")".repeat(40));
     let nested_sum = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
@@ -16867,7 +16874,7 @@ fn approx_field9_byte_bound_formula_and_live_upper_bounds() {
 #[test]
 fn approx_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_465_usize;
+    let max_fallback_bytes = 1_471_usize;
 
     let handle = std::thread::Builder::new()
         .name("approx-rb-2mib".to_owned())

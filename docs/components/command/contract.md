@@ -408,13 +408,13 @@ in [PORTING](../../../PORTING.md) say. Its first callers are the command-line
 program, `src/main.rs`, and the calculator job of krepi, built from a pinned
 commit of the library.
 
-The dispatch table holds 107 operations, and its
+The dispatch table holds 108 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 70 operations read roles of the operand table. 59 of them require at least
+- 71 operations read roles of the operand table. 59 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
-  `session-clear`, `assume`, `assumptions`, `iter-counter`, `iter-product` and
-  `rand-stream` read only roles that a request may leave out. The other 37 operations read no
+  `session-clear`, `assume`, `assumptions`, `iter-counter`, `iter-product`,
+  `rand-stream` and `deps` read only roles that a request may leave out. The other 37 operations read no
   role, so every entry of their table is an unknown role.
 - 15 operations return only terms, written as `value` lines, and so does
   `simplify` outside a session. In a session, `simplify` returns a term or, for
@@ -424,7 +424,7 @@ The dispatch table holds 107 operations, and its
   it runs, and `session-get` the bound value, each a term or a value of another
   kind. `col-elem`, `col-field`, `col-lookup`, `literal`, `decode-value`, `program`
   and `call` return a term or a value of another kind, whichever the value that they
-  give is. The other 82 return values of other kinds, written as `answer` lines.
+  give is. The other 83 return values of other kinds, written as `answer` lines.
   The value of a request that commits, of whatever kind, is written as a
   `committed` line instead. `factor`, `apart`, `approx`, `program`, `call`,
   `iter-collect` and `iter-step` may also return a state, written as a `state` line,
@@ -1049,6 +1049,7 @@ message of an unknown operation are those of the table.
 | `rand-fork` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `label`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::RandomStream` | `v0.3.0` |
 | `rand-int` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | roles `low` and `high`, required, and `count`, optional (defaulting to `1`), read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
 | `rand-permute` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `stream`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
+| `deps` | [dependency extraction](../dependencies/contract.md#library-api-and-deps-command) | role `kind`, optional (defaulting to `expr`), read with `deps_kind`; `input`, required, read with `input`, `fn_input`, `program_input` or `call_input` by `kind` | `Answer::List` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -2419,9 +2420,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 1174$, the message of an unknown operation; $d = 1$;
+   $M = 1180$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1465$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1471$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -3080,7 +3081,8 @@ with `Unsupported` before any work.
   operations in that file, in `src/command/multivariate.rs`, in
   `src/command/numerical.rs`, in `src/command/collection.rs`, in
   `src/command/iterator.rs`, in `src/command/encoding.rs`, in
-  `src/command/random.rs`, in `src/command/program.rs` and, with the
+  `src/command/random.rs`, in `src/command/program.rs`, in
+  `src/command/dependencies.rs` and, with the
   conversions of `src/command/values.rs`, in `src/command/session.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
   `expand_gives_the_polynomial_of_the_input_as_a_term`,
@@ -3123,7 +3125,14 @@ with `Unsupported` before any work.
   `a_definition_commits_the_function_under_its_name`,
   `a_definition_runs_nothing_and_a_call_has_the_error`,
   `a_program_reads_the_session_and_changes_nothing_of_it` and
-  `only_a_program_runs_without_a_session`.
+  `only_a_program_runs_without_a_session`; and, for `deps`, in
+  `tests/dependencies.rs`
+  `deps_command_replays_all_thirteen_worked_examples_and_exclusion_rules`,
+  `deps_command_handles_all_kinds_invalid_kinds_reading_order_and_stateless_mode`,
+  `deps_command_never_substitutes_or_evaluates_and_accepts_every_value_kind`,
+  `deps_command_respects_exact_limits_cancellation_and_deadlines`,
+  `session_set_wrapping_deps_rolls_back_on_limit_and_cancellation` and
+  `seeded_500_random_deps_requests_never_panic_and_stay_within_bounds`.
 
 ### CMD-R05
 

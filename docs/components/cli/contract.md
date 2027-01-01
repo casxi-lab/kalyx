@@ -351,7 +351,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   that the grammar reads, it is the
   [start symbol](../../semantics.md#grammar) (`input`, `literal_input`,
   `scope_input`, `condition_input`, `set_input` or `field_input`). For any
-  other text it is one of thirteen names, which are not start symbols:
+  other text it is one of fourteen names, which are not start symbols:
 
   | Name | What the text is |
   | --- | --- |
@@ -367,6 +367,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   | `operation` | the name of an operation that `session-set` runs: one that needs no session, or one that needs a session, commits nothing and has no role `name` or `operation` |
   | `assume_mode` | `merge` or `replace`, with or without ASCII whitespace around it |
   | `identifier` | one identifier `[A-Za-z_][A-Za-z0-9_]*`, with or without ASCII whitespace around it, including reserved names and keywords, never looked up as a session binding |
+  | `deps_kind` | `expr`, `fn`, `program` or `call`, with or without ASCII whitespace around it |
 
   The role `scope` of `approx` and of `assumptions` is `scope_input` and takes
   `-` for the empty scope as well. In a session, the names in an expression, a
