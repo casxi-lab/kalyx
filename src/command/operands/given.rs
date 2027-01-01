@@ -61,6 +61,14 @@ impl Given {
         about(self.index, result)
     }
 
+    /// `error` as one about this operand.
+    pub(in crate::command) fn error(&self, error: Error) -> GivenError {
+        GivenError {
+            index: self.index,
+            error: Box::new(error),
+        }
+    }
+
     /// The error `Fault(Unsupported)` with `message` about this operand.
     pub(in crate::command) fn unsupported(&self, message: &'static str) -> GivenError {
         GivenError {

@@ -370,13 +370,13 @@ in [PORTING](../../../PORTING.md) say. Its first callers are the command-line
 program, `src/main.rs`, and the calculator job of krepi, built from a pinned
 commit of the library.
 
-The dispatch table holds 101 operations, and its
+The dispatch table holds 105 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 64 operations read roles of the operand table. 54 of them require at least
+- 68 operations read roles of the operand table. 57 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
-  `session-clear`, `assume`, `assumptions`, `iter-counter` and `iter-product`
-  read only roles that a request may leave out. The other 37 operations read no
+  `session-clear`, `assume`, `assumptions`, `iter-counter`, `iter-product` and
+  `rand-stream` read only roles that a request may leave out. The other 37 operations read no
   role, so every entry of their table is an unknown role.
 - 15 operations return only terms, written as `value` lines, and so does
   `simplify` outside a session. In a session, `simplify` returns a term or, for
@@ -386,7 +386,7 @@ The dispatch table holds 101 operations, and its
   it runs, and `session-get` the bound value, each a term or a value of another
   kind. `col-elem`, `col-field`, `col-lookup`, `literal`, `decode-value`, `program`
   and `call` return a term or a value of another kind, whichever the value that they
-  give is. The other 76 return values of other kinds, written as `answer` lines.
+  give is. The other 80 return values of other kinds, written as `answer` lines.
   The value of a request that commits, of whatever kind, is written as a
   `committed` line instead. `factor`, `apart`, `approx`, `program` and `call` may
   also return a state, written as a `state` line, and so may `session-set` when it
@@ -999,6 +999,10 @@ message of an unknown operation are those of the table.
 | `program` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `program_input` | the `Answer` of the result, or `Settled::State` | `v0.3.0` |
 | `fn` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `fn_input`; `session only`, `mutating` | `Answer::UserFunction` | `v0.3.0` |
 | `call` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `call_input`; `session only` | the `Answer` of the result, or `Settled::State` | `v0.3.0` |
+| `rand-stream` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `algorithm`, optional (defaulting to `chacha20`), read with `random_algorithm`; `input`, required, read with `literal_input` | `Answer::RandomStream` | `v0.3.0` |
+| `rand-fork` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `label`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::RandomStream` | `v0.3.0` |
+| `rand-int` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | roles `low` and `high`, required, and `count`, optional (defaulting to `1`), read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
+| `rand-permute` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `stream`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -2081,9 +2085,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 1103$, the message of an unknown operation; $d = 1$;
+   $M = 1151$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1394$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1442$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
