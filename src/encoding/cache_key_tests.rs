@@ -215,7 +215,7 @@ fn the_vectors_give_their_preimages_and_keys() {
         );
         rows += 1;
     }
-    assert_eq!(rows, 55);
+    assert_eq!(rows, 57);
 
     // Two rows have one key only where they write one scope or one map in two
     // orders. So each field that a row changes changes the key.

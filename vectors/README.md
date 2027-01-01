@@ -40,7 +40,7 @@ and how the tests read them.
 `value_encoding.tsv` holds 140 vectors of the value encoding of release 0.3: 82 encodings
 and 58 malformed inputs. [Value encodings](#value-encodings) states its format.
 
-`cache_key.tsv` holds 55 vectors of the keys under which a host stores results.
+`cache_key.tsv` holds 57 vectors of the keys under which a host stores results.
 [Cache keys](#cache-keys) states its format.
 
 ## Format
@@ -157,7 +157,7 @@ gives. `-` stands for what is absent or empty, and `;` separates the entries of 
 | `id` | A unique name of the vector. |
 | `version`, `wire`, `schema` | The engine version. |
 | `operation`, `variable` | The operation and the variable of the request. |
-| `input` | `source` and the text of the input, or `value` and the literal of a compiled input. |
+| `input` | `source` and the text of the input, or `value` and a compiled input: its literal, or `#` and its encoding. |
 | `operands` | The operands of the request, each as `role=text`. |
 | `dependencies` | The bindings that the request reads, each as `name=literal`, or as `name=#` and the encoding of the value. |
 | `variables` | The free names and the names of whole operands, each as `name=session` or `name=free`. |
@@ -655,8 +655,12 @@ for the rows about the command line, which run through the program
   the command states. Its expectation is its `kind` and, for `ok`, its
   standard output without the final line feed. A case with the kind `usage`
   runs through the program, since the library entry has no usage error. A
-  case with `--work N` for an `N` other than 0 is not compared, but for five
+  case with `--work N` for an `N` other than 0 is not compared, but for six
   that run through the program.
+- A case of `program` is written in the syntax of kalyx: `WRITTEN_PROGRAMS` in
+  `tests/slices.rs` holds the text of each program that differs, in which `;` stands
+  between the statements, a call has its arguments in parentheses and `run` stands
+  before a command.
 - A case of `assume` or `assumptions` runs in a new session under the default
   limits. The scope that `assumptions` takes becomes an entry of its role
   `scope`. The arguments of `assume` are a scope, a name, a property and `true`
@@ -743,17 +747,19 @@ of the slice `collections`.
 
 #### Rows that run through the program
 
-30 command-line cases run through the program: 25 test the command line
-itself, and five are requests with an answer and `--work 1000000`.
+34 command-line cases run through the program: 28 test the command line
+itself, and six are requests with `--work 1000000`, five with an answer and one
+with an error.
 `PROGRAM_CASES` in `tests/slices.rs` names them, and the replay runs the
 program `kalyx` on each, with an empty standard input, and checks its exit
-status and what it writes. 15 of them are usage errors with the same
-arguments in both programs. The other 15 differ, for one of three reasons,
+status and what it writes. 18 of them are usage errors with the same
+arguments in both programs. The other 16 differ, for one of three reasons,
 and the file keeps them as they are:
 
 | Reason | Cases | What kalyx does |
 | --- | --- | --- |
 | Options are read only before the operation; every argument after it is an operand. | the three `algebra/mfactor-...` cases with `--work 1000000`, `algebra/complex-equal-principal-square-root`, `algebra/field-value-with-named-variable` | The replay writes the options before the operation and the operands of the roles as `--operand ROLE=TEXT`; in `algebra/complex-equal-principal-square-root` it also writes `principal(3+4*i,2)` as `rootn(3+4*i,2)`, by the rewrites of literals above. The status is 0, the answer is that of the case, and the line is the one that `execute` and `serialize` give for the same request under the same `max_work`. |
+| The same | `environment/program-rejects-missing-argument` with `--work 1000000` | The replay writes the option before the operation and the program as `{ fn f(x) = x; call f() }`, which fails with `InvalidBinding` and status 1, as in the case. |
 | The same | `algebra/factor-missing-variable-name-is-a-usage-error` | `factor x --var` factors the input `--var` in the variable `x` and fails with `UnknownSymbol`, status 1. |
 | The help is written from the dispatch table and lists only the operations of this release. | the six `interface/help-lists-...` cases | The help has status 0 and does not name the matrix operation of the case. |
 | The [contract of the command line](../docs/components/cli/contract.md) states another behavior. | `equations/count-roots-missing-bound-is-a-usage-error` | The bounds of `count-roots` are optional roles, so `count-roots x 0` counts the roots of the polynomial 0 and fails with `OutsideDomain`, status 1. |
@@ -797,16 +803,16 @@ above.
 | `collections` | `col-concat`, `col-contains`, `col-elem`, `col-equal`, `col-field`, `col-len`, `col-lookup`, `col-slice` | | | 15, 0, 0 | enabled: 14 compared, 1 through the program |
 | `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | enabled: 4 compared |
 | `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | enabled: 0 compared, 8 through the program |
-| `programs` | `program` (7 by id) | | | 7, 0, 0 | pending |
+| `programs` | `program` (7 by id) | | | 7, 0, 0 | enabled: 3 compared, 4 through the program |
 | `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
 
-The 21 enabled slices hold 191 command-line cases, 9,853 library observations
-and 1,296 root calls in `vectors/` (11,340 rows total, plus 6 external scalar
+The 22 enabled slices hold 198 command-line cases, 9,853 library observations
+and 1,296 root calls in `vectors/` (11,347 rows total, plus 6 external scalar
 fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
 bit-exact on host in `tests/binary64.rs`), and replay with all specification
-differences accounted for in `tests/slices.rs`. The 2 pending slices hold 17
-command-line cases, 0 library observations and 0 root calls in `vectors/` (17
-rows total; the pending slices also cover 61 integration test inventory rows,
+differences accounted for in `tests/slices.rs`. The pending slice holds 10
+command-line cases, 0 library observations and 0 root calls in `vectors/` (10
+rows total; it also covers 15 integration test inventory rows,
 222 rows of `terminal_session.tsv` and 28 rows of `terminal_collections.tsv`).
 The slice `session_environment` also covers the 21 rows `environment::sessions`
 of `integration_tests.tsv`: 20 have a test of the same name in
@@ -816,5 +822,8 @@ is planned for a later release. The slice `collections` also covers 80 rows of
 `environment::iterators_commands` 12, `environment::arrays_commands` 10 and
 `environment::data_commands` 7): 63 have a test of the same name in
 `tests/collections_slice.rs`, 10 (`arrays_commands`) are deferred to release 0.5 and 7
-(`data_commands`) to release 0.6. A test in `tests/slices.rs` parses the table
+(`data_commands`) to release 0.6. The slice `programs` also covers 46 rows
+(`environment::user_functions` 31 and `environment::program_loops` 15): 41 have a
+test of the same name in `tests/programs_slice.rs`, and the five that `LATER` names
+there need operations of later releases. A test in `tests/slices.rs` parses the table
 above and asserts that it matches `SLICES` row for row.

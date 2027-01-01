@@ -161,7 +161,7 @@ const COMMAND_LINE_CLI_IDS: &[&str] = &[
     "interface/unknown-command-is-a-usage-error",
 ];
 
-/// The 7 `program` command-line cases of the pending `programs` slice.
+/// The 7 `program` command-line cases of the `programs` slice.
 const PROGRAMS_CLI_IDS: &[&str] = &[
     "environment/collections-program-keeps-string-text",
     "environment/program-calls-user-function",
@@ -450,7 +450,7 @@ static SLICES: [Slice; 23] = [
     },
     Slice {
         name: "programs",
-        state: SliceState::Pending,
+        state: SliceState::Enabled,
         cli: CliSelector::Ids(PROGRAMS_CLI_IDS),
         requests: &[],
         operations: &[],
@@ -987,6 +987,11 @@ fn cli_request(row: &Row) -> Result<(Request, Limits, Option<LimitField>), Dispo
                     "{} operands for `{command}`",
                     operands.len()
                 ))));
+            }
+            ("program", [source]) => {
+                let written = WRITTEN_PROGRAMS.iter().find(|(row, _)| row == source);
+                let text = written.map_or(*source, |(_, text)| *text);
+                (text.to_owned(), Vec::new())
             }
             (_, [input]) => ((*input).to_owned(), Vec::new()),
             _ => {
@@ -1695,6 +1700,20 @@ const fn rewritten(id: &'static str, arguments: &'static [&'static str]) -> Prog
     }
 }
 
+/// The programs of the rows of `program` that kalyx writes in another way, each
+/// with its text in kalyx: `;` separates statements, a call has its arguments in
+/// parentheses, and `run` stands before a command.
+const WRITTEN_PROGRAMS: [(&str, &str); 2] = [
+    (
+        "{ let s = \"x --work 1\" | col-elem s; 2 }",
+        "{ let s = \"x --work 1\"; run col-elem(s, 2) }",
+    ),
+    (
+        "{ fn f(x) = x^2 | call f; 3 }",
+        "{ fn f(x) = x^2; call f(3) }",
+    ),
+];
+
 /// The arguments of the three rows of `mfactor` with a budget.
 const MFACTOR_ARGUMENTS: &[&str] = &[
     "--work",
@@ -1708,10 +1727,10 @@ const MFACTOR_ARGUMENTS: &[&str] = &[
 ];
 
 /// The rows of the enabled slices that run through the program: the usage
-/// errors of the earlier program, five answers under a budget, which kalyx
-/// counts in its own units but which these rows stay far below, and the rows
-/// of the slice `command_line`.
-static PROGRAM_CASES: [ProgramCase; 30] = [
+/// errors of the earlier program, five answers and an error under a budget,
+/// which kalyx counts in its own units but which these rows stay far below, and
+/// the rows of the slice `command_line`.
+static PROGRAM_CASES: [ProgramCase; 34] = [
     usage_error("core/eval-variable-option-is-a-usage-error"),
     usage_error("core/eval-without-expression-is-a-usage-error"),
     usage_error("symbolic/simplify-variable-option-is-a-usage-error"),
@@ -1806,6 +1825,15 @@ static PROGRAM_CASES: [ProgramCase; 30] = [
         ProgramDifference::Contract,
     ),
     usage_error("environment/collections-invalid-work-is-a-usage-error"),
+    usage_error("environment/program-extra-operand-is-a-usage-error"),
+    usage_error("environment/program-invalid-work-is-a-usage-error"),
+    usage_error("environment/program-without-body-is-a-usage-error"),
+    ProgramCase {
+        id: "environment/program-rejects-missing-argument",
+        arguments: Some(&["--work", "1000000", "program", "{ fn f(x) = x; call f() }"]),
+        outcome: ProgramOutcome::Error("InvalidBinding"),
+        difference: Some(ProgramDifference::OptionsBeforeTheOperation),
+    },
 ];
 
 /// The case of `PROGRAM_CASES` for the row `id`.
@@ -4257,6 +4285,9 @@ fn a_command_is_registered_when_the_command_entry_runs_it() {
         "col-slice",
         "assume",
         "assumptions",
+        "program",
+        "fn",
+        "call",
     ] {
         assert!(registered(command), "{command}");
     }
@@ -5327,9 +5358,9 @@ fn assert_known_numerical_evaluation_differences(replay: &Replay) {
     );
 }
 
-/// The `(slice, compared, program, budget)` replay counts of the 21 enabled
+/// The `(slice, compared, program, budget)` replay counts of the 22 enabled
 /// slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 21] = [
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 22] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -5351,6 +5382,7 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 21] = [
     ("collections", 14, 1, 0),
     ("session_environment", 4, 0, 0),
     ("command_line", 0, 8, 0),
+    ("programs", 3, 4, 0),
 ];
 
 #[test]
@@ -6038,13 +6070,17 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
             .get(id)
             .unwrap_or_else(|| panic!("no enabled row {id}"));
         let (status, stdout) = (row.text("status"), row.get("stdout"));
+        let is_rewritten = case.arguments.is_some_and(|new| new != row_arguments(row));
         let changed = match case.outcome {
             ProgramOutcome::UsageError => (status, stdout) != ("2", None),
             ProgramOutcome::Answer => {
                 assert_eq!(status, "0", "{id}");
-                case.arguments.is_some_and(|new| new != row_arguments(row))
+                is_rewritten
             }
-            ProgramOutcome::Error(_) => status != "1",
+            ProgramOutcome::Error(kind) => {
+                assert!(status != "1" || row.text("kind") == kind, "{id}");
+                status != "1" || is_rewritten
+            }
             ProgramOutcome::HelpWithout(name) => stdout.unwrap().contains(name),
             ProgramOutcome::NoLine => status != "0",
         };
@@ -6055,7 +6091,7 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
     }
     // Options before the operation, the generated help, the contract, a later
     // release.
-    assert_eq!(differences, [6, 6, 3, 0]);
+    assert_eq!(differences, [7, 6, 3, 0]);
 }
 
 // The replay through the program finds a wrong expectation: an answer that
@@ -6161,9 +6197,9 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 21);
-    assert_eq!(pending, ["programs", "terminal_session"]);
-    assert_eq!(rows, [17, 0, 0]);
+    assert_eq!(enabled_count, 22);
+    assert_eq!(pending, ["terminal_session"]);
+    assert_eq!(rows, [10, 0, 0]);
     assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)
