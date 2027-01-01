@@ -266,10 +266,10 @@ test.
   `Evidence::NumericEvidence` in releases 0.2 or 0.3 (approximate entries
   return `Guarantee` rather than `Evidence`; the first public producer of
   numerical evidence is planned for release 0.6), so until then
-  `NumericEvidence` comes only from combining existing numerical
-  evidence, from decoding bytes that state it, and from the unit tests, which give `NumericEvidence` to the
-  combinations as an operand, as the unit tests of the errors produce each
-  `MathState`. The tests of `Completeness` and
+  `NumericEvidence` comes only from combining existing numerical evidence,
+  from decoding bytes that state it, and from the unit tests, which give
+  `NumericEvidence` to the combinations as an operand, as the unit tests of
+  the errors produce each `MathState`. The tests of `Completeness` and
   `Guarantee` match their variants without a wildcard arm, fixing their exact
   variant sets.
 

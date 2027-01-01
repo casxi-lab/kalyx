@@ -730,7 +730,10 @@ text, or in parentheses, it stands for its terms.
 - **Dependencies.** The bindings that a request depends on are the free names of
   its operands as they are written, before anything is simplified, with those of
   every comparison of a condition, and the names that stand for whole operands.
-  So `0*f` depends on `f`, whose condition it keeps. The
+  So `0*f` depends on `f`, whose condition it keeps. `session-get` depends on
+  the binding that its `name` names, and `session-vars` on all bindings, also
+  inside `session-set`; `session-clear`, which counts what it removes, depends on
+  the binding of its `name`, or on all bindings without one. The
   [dependencies contract](../dependencies/contract.md#session-projection-and-capture-by-freeze-alignment)
   states how the free names of an expression are found.
 

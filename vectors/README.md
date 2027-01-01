@@ -40,6 +40,9 @@ and how the tests read them.
 `value_encoding.tsv` holds 126 vectors of the value encoding of release 0.3: 76 encodings
 and 50 malformed inputs. [Value encodings](#value-encodings) states its format.
 
+`cache_key.tsv` holds 55 vectors of the keys under which a host stores results.
+[Cache keys](#cache-keys) states its format.
+
 ## Format
 
 `r02.tsv` is plain TSV: UTF-8 text with tab-separated columns, no comment
@@ -141,6 +144,34 @@ input for the mutation tests, and the digests were computed outside the library.
 `tests/encoding_commands.rs` compares the two files and reproduces every vector by the
 functions of the library and by the operations `encode-value`, `decode-value` and
 `value-digest`.
+
+## Cache keys
+
+`cache_key.tsv` has the same plain form as `r02.tsv`, with a header row that names its 18
+columns. A row describes one input of `kalyx::encoding::compute_cache_key` and what it
+gives. `-` stands for what is absent or empty, and `;` separates the entries of a list.
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the vector. |
+| `version`, `wire`, `schema` | The engine version. |
+| `operation`, `variable` | The operation and the variable of the request. |
+| `input` | `source` and the text of the input, or `value` and the literal of a compiled input. |
+| `operands` | The operands of the request, each as `role=text`. |
+| `dependencies` | The bindings that the request reads, each as `name=literal`, or as `name=#` and the encoding of the value. |
+| `variables` | The free names and the names of whole operands, each as `name=session` or `name=free`. |
+| `domain`, `assumptions` | The label of the domain and the text of the scope. |
+| `mode` | `exact`, or the precision of an approximate request, as seven fields separated by spaces: the bits, the rounding (`nearest` or `down`), the absolute and the relative tolerance, each as the $k$ of $2^{-k}$, the initial and the largest number of guard bits, and the largest number of iterations. |
+| `anchor` | `stateless`, `calls` with the functions that the request calls, or `session` with its version and these functions, or `-` without them. A function is its name, its arity and the byte that fills its digest. |
+| `io` | `none`, or `file-or-device` for a request that reads a file or a device. |
+| `result` | `ok`, `none` for a request without a key, or the error kind. |
+| `preimage`, `key` | For `ok`, the bytes that are hashed and their SHA-256 digest, in lowercase hexadecimal digits; otherwise `-`. |
+
+The preimages and keys were computed outside the library, from the
+[contract of the key](../docs/components/dependencies/contract.md#pure-computation-cache-key-specification).
+A unit test in `src/encoding/cache_key_tests.rs` reproduces each row, since only code inside
+the library can set another engine version. A row whose `id` begins with `F` differs from
+another row in one field, and the digit after the letter is the class of that field.
 
 ## Full vectors
 
