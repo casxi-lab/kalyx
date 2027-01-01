@@ -1236,8 +1236,8 @@ last case, and about 5 for `f-diff` in `y`
 ([FEX-R08](../functions/contract.md#fex-r08) names what makes it larger). With
 $(q_n \gt n \lor y \gt n) \land x \gt n$ in the place of the condition
 $q_n \gt n$, `f-subs` of $0 \cdot q_n$ fails under the default limits for
-$n = 2$, `f-refine` and, with the `order` 1, `f-diff` in $y$ for $n = 3$, and
-`fexpr`, `f-ask`, `f-series` and `f-diff` in $x$ for $n = 4$.
+$n = 2$, `f-refine` and `f-diff` in $y$ for $n = 3$, and `fexpr`, `f-ask`,
+`f-series` and `f-diff` in $x$ for $n = 4$.
 
 ### Traversal and drop
 

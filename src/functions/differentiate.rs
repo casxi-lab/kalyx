@@ -380,18 +380,13 @@ pub(super) fn differentiate(
         let dom_int = domain_interior(&current_cond, variable, &var_term, scope, context)?;
         let raw_guard = domain::conjoin(&[assump_int, dom_int], context)?;
         let interior_guard = refine::simplify_condition_only(&raw_guard, scope, context)?;
-        let mut levels = Levels::default();
-        let known = levels.add(&current_cond, false, None);
-        let interior_guard = without_known(interior_guard, (&mut levels, known), context)?;
 
         let (step_term, step_cond) = if domain::is_truth(&interior_guard) == Some(false) {
             let formal = formal_derivative(&current_term, variable, context)?;
             let formal_cond = Term::defined(&formal, context)?;
             (formal, formal_cond)
         } else {
-            let known = levels.add(&interior_guard, false, known);
-            let known = (&mut levels, known);
-            let diff = diff_term(&current_term, known, variable, &var_term, scope, context)?;
+            let diff = diff_term(&current_term, variable, &var_term, scope, context)?;
             if domain::is_truth(&interior_guard) == Some(true) {
                 (diff.term, diff.cond)
             } else {
@@ -752,18 +747,9 @@ fn is_locally_continuous(
 
 /// One step on the explicit heap stack of [`domain_interior`].
 enum InteriorStep {
-    Visit {
-        cond: Term,
-        negated: bool,
-        known: Option<usize>,
-    },
-    FinishAnd {
-        count: usize,
-    },
-    FinishOr {
-        branches: Vec<Term>,
-        known: Option<usize>,
-    },
+    Visit { cond: Term, negated: bool },
+    FinishAnd { count: usize },
+    FinishOr { branches: Vec<Term> },
 }
 
 /// Iteratively computes the interior condition of `cond` with respect to
@@ -781,20 +767,13 @@ pub(super) fn domain_interior(
     let mut steps = vec![InteriorStep::Visit {
         cond: cond.clone(),
         negated: false,
-        known: None,
     }];
     let mut vals: Vec<Term> = Vec::new();
-    let mut memo = ValueMemo::default();
-    let mut levels = Levels::default();
 
     while let Some(step) = steps.pop() {
         context.charge(DIFF_CHARGE)?;
         match step {
-            InteriorStep::Visit {
-                cond,
-                negated,
-                known,
-            } => {
+            InteriorStep::Visit { cond, negated } => {
                 let Some((shape, children)) = cond.as_condition() else {
                     return Err(domain::internal("non-condition term in domain_interior"));
                 };
@@ -818,17 +797,14 @@ pub(super) fn domain_interior(
                         steps.push(InteriorStep::Visit {
                             cond: inner.clone(),
                             negated: !negated,
-                            known,
                         });
                     }
                     CondShape::And | CondShape::Or => {
                         let effective_is_and = matches!(shape, CondShape::And) ^ negated;
-                        let mut inner = known;
                         if effective_is_and {
                             steps.push(InteriorStep::FinishAnd {
                                 count: children.len(),
                             });
-                            inner = levels.add(&cond, negated, known);
                         } else {
                             let mut branches = Vec::with_capacity(children.len());
                             for child in children {
@@ -838,13 +814,12 @@ pub(super) fn domain_interior(
                                     branches.push(child.clone());
                                 }
                             }
-                            steps.push(InteriorStep::FinishOr { branches, known });
+                            steps.push(InteriorStep::FinishOr { branches });
                         }
                         for child in children.iter().rev() {
                             steps.push(InteriorStep::Visit {
                                 cond: child.clone(),
                                 negated,
-                                known: inner,
                             });
                         }
                     }
@@ -895,10 +870,7 @@ pub(super) fn domain_interior(
                 let parts: Vec<Term> = vals.drain(start..).collect();
                 vals.push(domain::conjoin(&parts, context)?);
             }
-            InteriorStep::FinishOr {
-                branches,
-                known: outer,
-            } => {
+            InteriorStep::FinishOr { branches } => {
                 let count = branches.len();
                 if vals.len() < count {
                     return Err(domain::internal("domain_interior stack underflow in or"));
@@ -918,17 +890,9 @@ pub(super) fn domain_interior(
                     context.charge(DIFF_CHARGE)?;
                     let mut branch = branches[index].clone();
                     if domain::is_truth(interior) != Some(false)
-                        && can_be_undecided(
-                            index,
-                            &branches,
-                            &known,
-                            &given,
-                            (&mut levels, outer),
-                            scope,
-                            context,
-                        )?
+                        && can_be_undecided(index, &branches, &known, &given, scope, context)?
                     {
-                        branch = decided(&branch, (&mut levels, outer), &mut memo, scope, context)?;
+                        branch = decided(&branch, scope, context)?;
                         if refutes(&branch, &branch, context)? {
                             continue; // It is true nowhere.
                         }
@@ -961,7 +925,6 @@ fn can_be_undecided(
     branches: &[Term],
     known: &[Option<Vec<Operand>>],
     given: &[Operand],
-    (levels, outer): (&mut Levels, Option<usize>),
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<bool> {
@@ -970,10 +933,7 @@ fn can_be_undecided(
     for operand in operands(branch, false, context)? {
         let total = refine::is_domain_total_untracked(&operand.0, context)?
             && (!operand.1 || is_proved_real(&operand.0, scope, context)?);
-        if !total
-            && !holds_operands(given, std::slice::from_ref(&operand), context)?
-            && !levels.has_value(outer, &operand.0, operand.1, context)?
-        {
+        if !total && !holds_operands(given, std::slice::from_ref(&operand), context)? {
             needed.push(operand);
         }
     }
@@ -1088,27 +1048,17 @@ fn conjuncts(cond: &Term) -> &[Term] {
 
 /// Whether the sorted `terms` hold `part`.
 fn holds(terms: &[Term], part: &Term, context: &mut Context) -> Result<bool> {
-    Ok(find(terms, |term| term, part, context)?.is_ok())
-}
-
-/// The place of `term` among the `items` sorted by `key`, or the one where it belongs.
-fn find<T>(
-    items: &[T],
-    key: fn(&T) -> &Term,
-    term: &Term,
-    context: &mut Context,
-) -> Result<std::result::Result<usize, usize>> {
-    let (mut low, mut high) = (0, items.len());
+    let (mut low, mut high) = (0, terms.len());
     while low < high {
         context.charge(DIFF_CHARGE)?;
         let middle = low + (high - low) / 2;
-        match key(&items[middle]).compare(term, context)? {
-            Ordering::Equal => return Ok(Ok(middle)),
+        match terms[middle].compare(part, context)? {
+            Ordering::Equal => return Ok(true),
             Ordering::Less => low = middle + 1,
             Ordering::Greater => high = middle,
         }
     }
-    Ok(Err(low))
+    Ok(false)
 }
 
 /// Whether `cond` is false wherever `other` is true, or the reverse, since a conjunct
@@ -1163,13 +1113,7 @@ enum DecidedStep {
 /// no truth value: each comparison and each predicate is joined with the condition that
 /// it has a truth value. A part of an `or` is not where the parts of `cond` that have to
 /// be true share its operands: where one of these has no value, the whole is false.
-fn decided(
-    cond: &Term,
-    (levels, outer): (&mut Levels, Option<usize>),
-    memo: &mut ValueMemo,
-    scope: &Assumptions,
-    context: &mut Context,
-) -> Result<Term> {
+fn decided(cond: &Term, scope: &Assumptions, context: &mut Context) -> Result<Term> {
     let known = operands(cond, true, context)?;
     let mut steps = vec![DecidedStep::Visit {
         cond: cond.clone(),
@@ -1210,8 +1154,7 @@ fn decided(
                     if !in_or
                         || !holds_operands(&known, &operands(&cond, false, context)?, context)?
                     {
-                        parts =
-                            truth_conditions(&cond, (&mut *levels, outer), memo, scope, context)?;
+                        parts = truth_conditions(&cond, scope, context)?;
                     }
                     joined |= !parts.is_empty();
                     parts.push(if negated {
@@ -1246,11 +1189,10 @@ fn decided(
 fn with_truth_conditions(
     cond: Term,
     atom: &Term,
-    known: (&mut Levels, Option<usize>),
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Term> {
-    let mut parts = truth_conditions(atom, known, &mut ValueMemo::default(), scope, context)?;
+    let mut parts = truth_conditions(atom, scope, context)?;
     parts.push(cond);
     domain::conjoin(&parts, context)
 }
@@ -1261,265 +1203,31 @@ fn with_truth_conditions(
 /// An operand that holds a `piecewise`, a `substitute` or a `derivative` counts as
 /// `defined(...)`, since the domain of nested ones can be exponentially longer than
 /// they are. An order comparison also needs real operands.
-fn truth_conditions(
-    atom: &Term,
-    (levels, known): (&mut Levels, Option<usize>),
-    memo: &mut ValueMemo,
-    scope: &Assumptions,
-    context: &mut Context,
-) -> Result<Vec<Term>> {
+fn truth_conditions(atom: &Term, scope: &Assumptions, context: &mut Context) -> Result<Vec<Term>> {
     let Some((operands, ordered)) = operands_with_a_value(atom) else {
         return Ok(Vec::new());
     };
-    let mut unknown = Vec::new();
+    let mut parts = Vec::new();
     for operand in operands {
         context.charge(DIFF_CHARGE)?;
-        if operand.as_number().is_some() || levels.has_value(known, operand, ordered, context)? {
-            continue;
+        if super::series::contains_formal(operand, context)? {
+            parts.push(Term::defined(operand, context)?);
+        } else {
+            parts.extend(refine::erased_term_domain(
+                std::slice::from_ref(operand),
+                context,
+            )?);
         }
-        for part in value_conditions(operand, ordered, memo, scope, context)? {
-            if !levels.implies(known, part, false, context)? {
-                unknown.push(part.clone());
-            }
+        if ordered && !is_proved_real(operand, scope, context)? {
+            parts.push(Term::property("real", operand, context)?);
         }
-    }
-    Ok(unknown)
-}
-
-/// The conjuncts of the condition that an operand has a value, by the sorted operands,
-/// and those of the condition that it has a real one: the condition of an answer holds
-/// the same operands many times.
-type ValueMemo = [Vec<(Term, Vec<Term>)>; 2];
-
-fn value_conditions<'a>(
-    operand: &Term,
-    real: bool,
-    memo: &'a mut ValueMemo,
-    scope: &Assumptions,
-    context: &mut Context,
-) -> Result<&'a [Term]> {
-    let memo = &mut memo[usize::from(real)];
-    let at = match find(memo, |(term, _)| term, operand, context)? {
-        Ok(at) => return Ok(&memo[at].1),
-        Err(at) => at,
-    };
-    let mut parts = if super::series::contains_formal(operand, context)? {
-        vec![Term::defined(operand, context)?]
-    } else {
-        refine::erased_term_domain(std::slice::from_ref(operand), context)?
-    };
-    if real && !is_proved_real(operand, scope, context)? {
-        parts.push(Term::property("real", operand, context)?);
     }
     let domain = domain::conjoin(&parts, context)?;
     let domain = refine::simplify_condition_only(&domain, scope, context)?;
-    let conditions = match domain::is_truth(&domain) {
+    Ok(match domain::is_truth(&domain) {
         Some(true) => Vec::new(),
         _ => conjuncts(&domain).to_vec(),
-    };
-    context.charge((memo.len() - at) as u64 / 64)?; // The entries that move.
-    memo.insert(at, (operand.clone(), conditions));
-    Ok(&memo[at].1)
-}
-
-/// What is true at a point where a guard is asked for a truth value, since the conditions
-/// around it have to be true there: each level names the one around it by its place.
-#[derive(Default)]
-pub(super) struct Levels(Vec<Known>);
-
-/// Where `cond` is true, or false if `negated`, and where all of `outer` is.
-struct Known {
-    cond: Term,
-    negated: bool,
-    /// Collected when they are asked for first.
-    facts: Option<Facts>,
-    outer: Option<usize>,
-}
-
-/// Sorted: the conditions that are true and those that are false, and the operands that
-/// have a value, and a real one, since one of these conditions has a truth value.
-#[derive(Default)]
-struct Facts {
-    trues: Vec<Term>,
-    falses: Vec<Term>,
-    values: Vec<Term>,
-    reals: Vec<Term>,
-}
-
-impl Facts {
-    /// What follows where `cond` is true, or false if `negated`.
-    fn of(cond: &Term, negated: bool, context: &mut Context) -> Result<Facts> {
-        let mut facts = Facts::default();
-        let mut steps = vec![(cond.clone(), negated)];
-        while let Some((cond, negated)) = steps.pop() {
-            context.charge(DIFF_CHARGE)?;
-            match cond.as_condition() {
-                Some((CondShape::Not, [inner])) => steps.push((inner.clone(), !negated)),
-                Some((shape @ (CondShape::And | CondShape::Or), children))
-                    if matches!(shape, CondShape::And) ^ negated =>
-                {
-                    steps.extend(children.iter().map(|child| (child.clone(), negated)));
-                }
-                _ => {
-                    if let Some((operands, real)) = operands_with_a_value(&cond) {
-                        let terms = operands.iter().filter(|term| term.as_number().is_none());
-                        facts.values.extend(terms.clone().cloned());
-                        if real {
-                            facts.reals.extend(terms.cloned());
-                        }
-                    }
-                    let truths = match negated {
-                        true => &mut facts.falses,
-                        false => &mut facts.trues,
-                    };
-                    truths.push(cond);
-                }
-            }
-        }
-        for terms in [
-            &mut facts.trues,
-            &mut facts.falses,
-            &mut facts.values,
-            &mut facts.reals,
-        ] {
-            *terms = witness::sort_and_dedup_terms(terms, context)?;
-        }
-        Ok(facts)
-    }
-}
-
-impl Levels {
-    /// The place of a new level within `outer`.
-    fn add(&mut self, cond: &Term, negated: bool, outer: Option<usize>) -> Option<usize> {
-        self.0.push(Known {
-            cond: cond.clone(),
-            negated,
-            facts: None,
-            outer,
-        });
-        Some(self.0.len() - 1)
-    }
-
-    /// Whether the condition of the level can be false.
-    fn leaves_a_part(&self, known: Option<usize>) -> bool {
-        known.is_some_and(|known| domain::is_truth(&self.0[known].cond).is_none())
-    }
-
-    /// Whether `known` or a level around it holds `term` in the list that `list` takes.
-    fn holds(
-        &mut self,
-        known: Option<usize>,
-        list: fn(&Facts) -> &[Term],
-        term: &Term,
-        context: &mut Context,
-    ) -> Result<bool> {
-        let mut next = known;
-        while let Some(known) = next {
-            let known = &mut self.0[known];
-            let facts = match &mut known.facts {
-                Some(facts) => facts,
-                none => none.insert(Facts::of(&known.cond, known.negated, context)?),
-            };
-            if holds(list(facts), term, context)? {
-                return Ok(true);
-            }
-            next = known.outer;
-        }
-        Ok(false)
-    }
-
-    /// Whether the operand has a value, and a real one if it has to be `real`.
-    fn has_value(
-        &mut self,
-        known: Option<usize>,
-        operand: &Term,
-        real: bool,
-        context: &mut Context,
-    ) -> Result<bool> {
-        let list: fn(&Facts) -> &[Term] = match real {
-            true => |facts| &facts.reals,
-            false => |facts| &facts.values,
-        };
-        self.holds(known, list, operand, context)
-    }
-
-    /// Whether what is known makes `cond` true, or false if `negated`. Each `and` and
-    /// `or` is left at the first operand that decides this.
-    fn implies(
-        &mut self,
-        known: Option<usize>,
-        cond: &Term,
-        negated: bool,
-        context: &mut Context,
-    ) -> Result<bool> {
-        let mut open: Vec<(Term, bool, usize)> = Vec::new();
-        let mut next = (cond.clone(), negated);
-        loop {
-            context.charge(DIFF_CHARGE)?;
-            let (cond, negated) = next;
-            let list: fn(&Facts) -> &[Term] = match negated {
-                true => |facts| &facts.falses,
-                false => |facts| &facts.trues,
-            };
-            let held = match cond.as_condition() {
-                Some((CondShape::Truth(truth), _)) => *truth != negated,
-                Some((CondShape::Not, [inner])) => {
-                    next = (inner.clone(), !negated);
-                    continue;
-                }
-                _ if self.holds(known, list, &cond, context)? => true,
-                Some((CondShape::And | CondShape::Or, [first, ..])) => {
-                    next = (first.clone(), negated);
-                    open.push((cond, negated, 1));
-                    continue;
-                }
-                _ => false,
-            };
-            next = loop {
-                let Some((cond, negated, count)) = open.last_mut() else {
-                    return Ok(held);
-                };
-                let needs_all = matches!(cond.as_condition(), Some((CondShape::And, _))) ^ *negated;
-                match cond.children().get(*count) {
-                    Some(child) if held == needs_all => {
-                        *count += 1;
-                        break (child.clone(), *negated);
-                    }
-                    _ => {}
-                }
-                open.pop();
-            };
-        }
-    }
-}
-
-/// `guard` without the conjuncts that are true wherever `known` is, and without each `or`
-/// that the other ones make true.
-fn without_known(
-    guard: Term,
-    (levels, known): (&mut Levels, Option<usize>),
-    context: &mut Context,
-) -> Result<Term> {
-    let parts = conjuncts(&guard);
-    let beside = levels.add(&guard, false, known);
-    let mut kept = Vec::new();
-    for part in parts {
-        let mut given = levels.implies(known, part, false, context)?;
-        if let Some((CondShape::Or, operands)) = part.as_condition() {
-            // What makes an operand true is smaller than `part`, so that no two parts
-            // are left out for each other.
-            for operand in operands {
-                given = given || levels.implies(beside, operand, false, context)?;
-            }
-        }
-        if !given {
-            kept.push(part.clone());
-        }
-    }
-    if kept.len() == parts.len() {
-        return Ok(guard);
-    }
-    domain::conjoin(&kept, context)
+    })
 }
 
 /// Computes the interior of a comparison atom `lhs relation rhs` (or its
@@ -1724,7 +1432,6 @@ enum StabilityStep {
 /// or none, beside the point, and for `is_complex`, which is never false.
 pub(super) fn stability(
     cond: &Term,
-    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
@@ -1805,9 +1512,8 @@ pub(super) fn stability(
                             let diff = lhs.subtract(rhs, context)?;
                             let zero = Term::number(Rational::from(0_i64), context)?;
                             let stab = Term::comparison(Relation::Ne, &diff, &zero, context)?;
-                            let around = (&mut *levels, known);
                             vals.push(if joined {
-                                with_truth_conditions(stab, &node, around, scope, context)?
+                                with_truth_conditions(stab, &node, scope, context)?
                             } else {
                                 stab
                             });
@@ -1849,9 +1555,8 @@ pub(super) fn stability(
                             "integer" | "real" => Term::truth(false, context)?,
                             _ => Term::truth(false, context)?,
                         };
-                        let around = (&mut *levels, known);
                         vals.push(if joined && domain::is_truth(&stab).is_none() {
-                            with_truth_conditions(stab, &node, around, scope, context)?
+                            with_truth_conditions(stab, &node, scope, context)?
                         } else {
                             stab
                         });
@@ -1892,7 +1597,7 @@ struct DiffResult {
 
 /// One step on the explicit heap stack of [`diff_term`].
 enum DiffStep {
-    Visit(Term, Option<usize>),
+    Visit(Term),
     FinishSum {
         coeffs: Vec<Rational>,
         cores: Vec<Term>,
@@ -1917,21 +1622,12 @@ enum DiffStep {
     FinishSelectedBranch {
         orig_branch: Term,
     },
-    /// The conditions around the `piecewise` give its `guard` the truth value that
-    /// selects `orig_branch`.
-    FinishKnownBranch {
-        known: Option<usize>,
-        orig_node: Term,
-        guard: Term,
-        orig_branch: Term,
-    },
     FinishPiecewiseIndependent {
         guard: Term,
         orig_then: Term,
         orig_else: Term,
     },
     FinishPiecewiseDependent {
-        known: Option<usize>,
         orig_node: Term,
         guard: Term,
         stab: Term,
@@ -1944,22 +1640,20 @@ enum DiffStep {
 /// returning `(derivative_term, derivative_condition)`.
 fn diff_term(
     root: &Term,
-    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<DiffResult> {
-    let mut steps = vec![DiffStep::Visit(root.clone(), known)];
+    let mut steps = vec![DiffStep::Visit(root.clone())];
     let mut results: Vec<DiffResult> = Vec::new();
 
     while let Some(step) = steps.pop() {
         context.charge(DIFF_CHARGE)?;
         match step {
-            DiffStep::Visit(node, known) => {
+            DiffStep::Visit(node) => {
                 visit_diff_node(
                     node,
-                    (&mut *levels, known),
                     variable,
                     var_term,
                     scope,
@@ -2013,27 +1707,6 @@ fn diff_term(
                 preserve_dropped_bases(&orig_branch, &mut res, context)?;
                 results.push(res);
             }
-            DiffStep::FinishKnownBranch {
-                known,
-                orig_node,
-                guard,
-                orig_branch,
-            } => {
-                let mut res = pop_diff_one(&mut results)?;
-                preserve_dropped_bases(&orig_branch, &mut res, context)?;
-                if levels.implies(known, &res.cond, false, context)? {
-                    res.cond = Term::truth(true, context)?;
-                    results.push(res);
-                    continue;
-                }
-                // The condition of the branch can be too strong where a factor has no
-                // derivative: the formal derivative stays where the guard can switch.
-                let around = (&mut *levels, known);
-                let stab = stability(&guard, around, variable, var_term, scope, context)?;
-                let stab = refine::simplify_condition_only(&stab, scope, context)?;
-                let res = with_formal_fallback(&stab, res, &orig_node, variable, context)?;
-                results.push(res);
-            }
             DiffStep::FinishPiecewiseIndependent {
                 guard,
                 orig_then,
@@ -2055,7 +1728,6 @@ fn diff_term(
                 results.push(DiffResult { term, cond });
             }
             DiffStep::FinishPiecewiseDependent {
-                known,
                 orig_node,
                 guard,
                 stab,
@@ -2068,18 +1740,27 @@ fn diff_term(
                 preserve_dropped_bases(&orig_else, &mut db, context)?;
                 let true_c = Term::truth(true, context)?;
                 let inner_term = Term::piecewise(&guard, &da.term, &db.term, context)?;
-                let mut inner_cond = domain::combine_piecewise_condition(
+                let inner_cond = domain::combine_piecewise_condition(
                     &true_c, &guard, &da.cond, &db.cond, context,
                 )?;
-                if levels.implies(known, &inner_cond, false, context)? {
-                    inner_cond = true_c.clone();
+                if domain::is_truth(&stab) == Some(true) {
+                    results.push(DiffResult {
+                        term: inner_term,
+                        cond: inner_cond,
+                    });
+                } else {
+                    let formal = formal_derivative(&orig_node, variable, context)?;
+                    let formal_cond = Term::defined(&formal, context)?;
+                    let term = Term::piecewise(&stab, &inner_term, &formal, context)?;
+                    let cond = domain::combine_piecewise_condition(
+                        &true_c,
+                        &stab,
+                        &inner_cond,
+                        &formal_cond,
+                        context,
+                    )?;
+                    results.push(DiffResult { term, cond });
                 }
-                let inner = DiffResult {
-                    term: inner_term,
-                    cond: inner_cond,
-                };
-                let res = with_formal_fallback(&stab, inner, &orig_node, variable, context)?;
-                results.push(res);
             }
         }
     }
@@ -2095,13 +1776,8 @@ fn diff_term(
 }
 
 /// Dispatches one visited value node in [`diff_term`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal helper passing the traversal state and differentiation scope"
-)]
 fn visit_diff_node(
     node: Term,
-    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
@@ -2162,7 +1838,7 @@ fn visit_diff_node(
                 cores: cores.to_vec(),
             });
             for core in cores.iter().rev() {
-                steps.push(DiffStep::Visit(core.clone(), known));
+                steps.push(DiffStep::Visit(core.clone()));
             }
             Ok(())
         }
@@ -2175,7 +1851,7 @@ fn visit_diff_node(
                 factors: factors.to_vec(),
             });
             for factor in factors.iter().rev() {
-                steps.push(DiffStep::Visit(factor.clone(), known));
+                steps.push(DiffStep::Visit(factor.clone()));
             }
             Ok(())
         }
@@ -2197,19 +1873,10 @@ fn visit_diff_node(
                 base: base.clone(),
                 exponent: exp,
             });
-            steps.push(DiffStep::Visit(base.clone(), known));
+            steps.push(DiffStep::Visit(base.clone()));
             Ok(())
         }
-        TermKind::Call => visit_diff_call(
-            node,
-            (levels, known),
-            variable,
-            var_term,
-            scope,
-            steps,
-            results,
-            context,
-        ),
+        TermKind::Call => visit_diff_call(node, variable, var_term, scope, steps, results, context),
         TermKind::Number | TermKind::Constant | TermKind::Symbol | TermKind::Condition => {
             Err(domain::internal("unreachable leaf kind in visit_diff_node"))
         }
@@ -2217,13 +1884,8 @@ fn visit_diff_node(
 }
 
 /// Dispatches a `Call` node (`Registered` or `Formal`) in [`diff_term`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "internal helper passing the traversal state and differentiation scope"
-)]
 fn visit_diff_call(
     node: Term,
-    (levels, known): (&mut Levels, Option<usize>),
     variable: &str,
     var_term: &Term,
     scope: &Assumptions,
@@ -2272,7 +1934,7 @@ fn visit_diff_call(
                     };
                     match deg_kind {
                         LiteralPositiveDegree::One => {
-                            steps.push(DiffStep::Visit(operand, known));
+                            steps.push(DiffStep::Visit(operand));
                             return Ok(());
                         }
                         LiteralPositiveDegree::Small(deg_u64) => Some(deg_u64),
@@ -2375,7 +2037,7 @@ fn visit_diff_call(
                 real_path,
                 unit_interval_guard,
             });
-            steps.push(DiffStep::Visit(operand, known));
+            steps.push(DiffStep::Visit(operand));
             Ok(())
         }
         Some(CallClass::Formal) => {
@@ -2384,78 +2046,33 @@ fn visit_diff_call(
                 let a = &node.children()[1];
                 let b = &node.children()[2];
                 let g_simp = refine::simplify_condition_only(g, scope, context)?;
-                let truth = if domain::is_truth(&g_simp).is_some() {
-                    None
-                } else if levels.implies(known, &g_simp, false, context)? {
-                    Some(true)
-                } else if levels.implies(known, &g_simp, true, context)? {
-                    Some(false)
-                } else {
-                    None
-                };
-                if let Some(truth) = truth
-                    && cond_depends(&g_simp, variable, context)?
-                {
-                    // Outside this part the value is the formal derivative of the whole term.
-                    // Where `g` can switch anywhere, that stands for the part, too: each
-                    // further step would repeat both.
-                    if steps.is_empty() && levels.leaves_a_part(known) {
-                        let around = (&mut *levels, known);
-                        let stab = stability(&g_simp, around, variable, var_term, scope, context)?;
-                        let stab = refine::simplify_condition_only(&stab, scope, context)?;
-                        if domain::is_truth(&stab) == Some(false) {
-                            let formal = formal_derivative(&node, variable, context)?;
-                            let cond = Term::defined(&formal, context)?;
-                            results.push(DiffResult { term: formal, cond });
-                            return Ok(());
-                        }
-                    }
-                    let branch = if truth { a } else { b }.clone();
-                    steps.push(DiffStep::FinishKnownBranch {
-                        known,
-                        orig_node: node.clone(),
-                        guard: g_simp,
-                        orig_branch: branch.clone(),
-                    });
-                    steps.push(DiffStep::Visit(branch, known));
-                    return Ok(());
-                }
-                match domain::is_truth(&g_simp).or(truth) {
+                match domain::is_truth(&g_simp) {
                     Some(true) => {
                         steps.push(DiffStep::FinishSelectedBranch {
                             orig_branch: a.clone(),
                         });
-                        steps.push(DiffStep::Visit(a.clone(), known));
+                        steps.push(DiffStep::Visit(a.clone()));
                         Ok(())
                     }
                     Some(false) => {
                         steps.push(DiffStep::FinishSelectedBranch {
                             orig_branch: b.clone(),
                         });
-                        steps.push(DiffStep::Visit(b.clone(), known));
+                        steps.push(DiffStep::Visit(b.clone()));
                         Ok(())
                     }
                     None => {
                         if !cond_depends(&g_simp, variable, context)? {
-                            let then = levels.add(&g_simp, false, known);
-                            let or_else = levels.add(&g_simp, true, known);
                             steps.push(DiffStep::FinishPiecewiseIndependent {
                                 guard: g_simp,
                                 orig_then: a.clone(),
                                 orig_else: b.clone(),
                             });
-                            steps.push(DiffStep::Visit(b.clone(), or_else));
-                            steps.push(DiffStep::Visit(a.clone(), then));
+                            steps.push(DiffStep::Visit(b.clone()));
+                            steps.push(DiffStep::Visit(a.clone()));
                             Ok(())
                         } else {
-                            let raw_stab = stability(
-                                &g_simp,
-                                (&mut *levels, known),
-                                variable,
-                                var_term,
-                                scope,
-                                context,
-                            )?;
+                            let raw_stab = stability(&g_simp, variable, var_term, scope, context)?;
                             let stab = refine::simplify_condition_only(&raw_stab, scope, context)?;
                             if domain::is_truth(&stab) == Some(false) {
                                 let formal = formal_derivative(&node, variable, context)?;
@@ -2463,21 +2080,15 @@ fn visit_diff_call(
                                 results.push(DiffResult { term: formal, cond });
                                 Ok(())
                             } else {
-                                let then = levels.add(&g_simp, false, known);
-                                let or_else = levels.add(&g_simp, true, known);
-                                // It can hold at the point and not beside it, as `y <= 1`
-                                // of `asin(y)` does, so that it is not known in a branch.
-                                let known = levels.add(&stab, false, known);
                                 steps.push(DiffStep::FinishPiecewiseDependent {
-                                    known,
                                     orig_node: node.clone(),
                                     guard: g_simp,
                                     stab,
                                     orig_then: a.clone(),
                                     orig_else: b.clone(),
                                 });
-                                steps.push(DiffStep::Visit(b.clone(), or_else));
-                                steps.push(DiffStep::Visit(a.clone(), then));
+                                steps.push(DiffStep::Visit(b.clone()));
+                                steps.push(DiffStep::Visit(a.clone()));
                                 Ok(())
                             }
                         }
@@ -2492,37 +2103,6 @@ fn visit_diff_call(
         }
         None => Err(domain::internal("call term without call class")),
     }
-}
-
-/// `inner` where `stab` is true, and the formal derivative of `node` where it is false.
-fn with_formal_fallback(
-    stab: &Term,
-    inner: DiffResult,
-    node: &Term,
-    variable: &str,
-    context: &mut Context,
-) -> Result<DiffResult> {
-    if domain::is_truth(stab) == Some(true) {
-        return Ok(inner);
-    }
-    let formal = formal_derivative(node, variable, context)?;
-    let formal_cond = Term::defined(&formal, context)?;
-    if domain::is_truth(stab) == Some(false) {
-        return Ok(DiffResult {
-            term: formal,
-            cond: formal_cond,
-        });
-    }
-    Ok(DiffResult {
-        term: Term::piecewise(stab, &inner.term, &formal, context)?,
-        cond: domain::combine_piecewise_condition(
-            &Term::truth(true, context)?,
-            stab,
-            &inner.cond,
-            &formal_cond,
-            context,
-        )?,
-    })
 }
 
 /// Finishes differentiating a `Sum`, conjoining every child derivative
