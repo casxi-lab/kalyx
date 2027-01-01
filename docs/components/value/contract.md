@@ -835,7 +835,8 @@ that collect the elements in a list are
   alone in place; a node with another holder never changes, and a changed copy of
   it shares its parts. The storage cost and every charge count a shared part once
   for each holder, as if it were a copy, and the work of a step does not depend
-  on the holders (`the_work_of_a_step_does_not_depend_on_other_holders`).
+  on the holders (`the_work_of_a_step_does_not_depend_on_other_holders`,
+  `the_work_with_functions_does_not_depend_on_other_holders`).
 - **Construction order.** A constructor checks its arguments, computes the cost
   of its result from the cached costs of its parts, checks the cost by the rules
   of `Context::check_storage` at `LimitScope::Value`, charges it, and only then
@@ -1164,8 +1165,8 @@ positional argument with a usage error); the other eleven read `input`. A progra
 | `iter-product` | `source` (repeatable `0+`, `literal_input`); `input` and `variable` ignored | `Answer::Iterator` | Reads every `source` entry in table order before any kind check; verifies each `source` is a `list` at its own operand index; constructs the Cartesian product via `IteratorValue::product` (zero sources yields the single empty tuple; any empty source short-circuits to an empty iterator without retaining all sources) |
 | `iter-permutations` | `input`, `count` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `count`; verifies `input` is a `list` at operand `0`, converts `count` at `count`'s index (non-negative exact integer; any count $\ge 2^{64}$ maps to `usize::MAX` and yields an empty iterator); constructs ordered positional choices via `IteratorValue::permutations` |
 | `iter-combinations` | `input`, `count` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `count`; verifies `input` is a `list` at operand `0`, converts `count` at `count`'s index (non-negative exact integer; any count $\ge 2^{64}$ maps to `usize::MAX` and yields an empty iterator); constructs increasing positional choices via `IteratorValue::combinations` |
-| `iter-collect` | `input` (`literal_input`) | `Answer::List` | Reads `input`; verifies `input` is an `iterator` at operand `0`; materializes all elements like `IteratorValue::materialize` (refusing unbounded iterators with `ResourceLimit` naming `max_nodes`), and ends in a state where a function or a `filter` does |
-| `iter-step` | `input` (`literal_input`) | `Answer::Record` | Reads `input`; verifies `input` is an `iterator` at operand `0`; advances one step like `IteratorValue::step` and returns a canonical record with fields `next` (`iterator`), `status` (`"done"`, `"skip"`, or `"yield"`), and, on `"yield"`, `value`, or ends in a state as `iter-collect` does |
+| `iter-collect` | `input` (`literal_input`) | `Answer::List`, or `Settled::State` | Reads `input`; verifies `input` is an `iterator` at operand `0`; materializes all elements like `IteratorValue::materialize` (refusing unbounded iterators with `ResourceLimit` naming `max_nodes`), and ends in a state where a function or a `filter` does |
+| `iter-step` | `input` (`literal_input`) | `Answer::Record`, or `Settled::State` | Reads `input`; verifies `input` is an `iterator` at operand `0`; advances one step like `IteratorValue::step` and returns a canonical record with fields `next` (`iterator`), `status` (`"done"`, `"skip"`, or `"yield"`), and, on `"yield"`, `value`, or ends in a state as `iter-collect` does |
 
 - **Operand reading, unbound bare names, and `iter-product`.** All
   `literal_input` operands of the eleven strict commands (`iter-range`,

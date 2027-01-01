@@ -112,6 +112,8 @@ range-with-step-0	G12	malformed	InvalidEncoding	01 t49 n01FF [ t01 c00 nFF c00 n
 stage-tag-05	G12	malformed	InvalidEncoding	01 t49 n01FF [ t05 nFF ]
 stage-tag-06	G12	malformed	InvalidEncoding	01 t49 n01FF [ t06 nFF ]
 stage-tag-08	G12	malformed	InvalidEncoding	01 t49 n01FF [ t08 c00 nFF c00 n01FF ]
+stage-map-of-itself	G12	malformed	InvalidEncoding	01 t49 n02FF [ t02 c00 nFF c00 n01FF | t05 n01FF n02FF 6964 c00 n01FF [ n01FF 78 ] t03 n01FF 78 nFF ]
+stage-filter-not-of-the-last-row	G12	malformed	InvalidEncoding	01 t49 n03FF [ t02 c00 nFF c00 n01FF | t02 c00 nFF c00 n01FF | t06 nFF n02FF 6964 c00 n01FF [ n01FF 78 ] t03 n01FF 78 nFF ]
 stage-table-empty	G13	malformed	InvalidEncoding	01 t49 nFF
 stage-children-exchanged	G13	malformed	InvalidEncoding	01 t49 n03FF [ t02 c00 nFF c00 n01FF | t02 c00 nFF c00 n01FF | t03 n01FF nFF c00 ]
 stage-child-shared	G13	malformed	InvalidEncoding	01 t49 n02FF [ t02 c00 nFF c00 n01FF | t03 nFF nFF c00 ]

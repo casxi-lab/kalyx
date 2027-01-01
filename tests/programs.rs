@@ -297,6 +297,9 @@ fn a_decoded_element_stands_in_an_expression() {
             "fn next(x) = x + 1",
             "fn pair(x) := { [x, x + 1] }",
             "fn first() := { let e = run col-elem(decoded, 0); fn g() := { e + 1 }; return call g() }",
+            "fn head(l, t) := { let e = run col-elem(l, 0); e*t^2 }",
+            "fn times_written(t) := { let e = run col-elem(written, 1); e*t }",
+            "fn times_decoded(t) := { let e = run col-elem(decoded, 1); e*t }",
         ],
     );
     for (program, expected) in [
@@ -322,6 +325,20 @@ fn a_decoded_element_stands_in_an_expression() {
             "{ fn g(x) := { fn h() := { x + 1 }; return h }; let h = call g(1); call h() }",
             "2",
         ),
+        // The symbols of a value below a call that binds one are those of its elements
+        // and of what it has captured.
+        (
+            "{ derivative(head(LIST, t), t, 1) }",
+            "derivative(t^2, t, 1)",
+        ),
+        (
+            "{ substitute(head(LIST, t) + t, t = 3) }",
+            "substitute(t + t^2, t = 3)",
+        ),
+        (
+            "{ derivative(times_LIST(t), t, 1) }",
+            "derivative(2*t, t, 1)",
+        ),
     ] {
         for list in ["written", "decoded"] {
             let program = program.replace("LIST", list);
@@ -332,6 +349,22 @@ fn a_decoded_element_stands_in_an_expression() {
     assert_eq!(value(&mut session, "call", "call first()"), "2");
     assert_eq!(value(&mut session, "program", "{ one + 1 }"), "2");
     assert_eq!(value(&mut session, "call", "call next(one)"), "2");
+
+    // `fn f(x) = a*x^2`, which has captured 1/2 of the kind `number` as `a`.
+    let digits =
+        "\"014a01ff660001ff01ff780702ff000301ff61050301ff780002ff01ff01ff01ff61170001ff02ff\"";
+    bind(&mut session, "kept", "decode-value", digits);
+    for (operation, input, expected) in [
+        ("call", "call kept(2)", "2"),
+        ("program", "{ kept(t) + 1 }", "1 + 1/2*t^2"),
+        (
+            "program",
+            "{ derivative(kept(t), t, 1) }",
+            "derivative(1/2*t^2, t, 1)",
+        ),
+    ] {
+        assert_eq!(value(&mut session, operation, input), expected, "{input}");
+    }
 }
 
 #[test]

@@ -1363,6 +1363,12 @@ fn a_forecast_rejects_before_the_first_step() {
             roomy(),
             LimitField::Nodes,
         ),
+        // The function would fail at the first element.
+        (
+            map(&range(0, 5, 1), "fn bad(x) = 1/0"),
+            nodes,
+            LimitField::Nodes,
+        ),
     ] {
         let contexts = [
             tight(limits),
@@ -1507,6 +1513,50 @@ fn the_work_of_a_step_does_not_depend_on_other_holders() {
         assert_eq!(alone, work, "{label}");
         same_state(&label, &state, &after(&make(), count));
     }
+}
+
+/// It is the same where functions are called: a `map` and a `filter` in a `zip` that
+/// nothing else holds, and ones that do not change, since another iterator holds them.
+#[test]
+fn the_work_with_functions_does_not_depend_on_other_holders() {
+    let make = || {
+        let left = map(&range(0, 3, 1), "fn inc(x) = x + 1");
+        let right = filter(&counter(0, 1), BIG);
+        (zip(&left, &right), [left, right])
+    };
+    let collect = |iterator: &IteratorValue| {
+        let mut context = wide();
+        let list = materialize(iterator, &mut context).unwrap();
+        assert_eq!(context.retained(), Storage::ZERO);
+        (list.display(&mut wide()).unwrap(), context.work_used())
+    };
+    let (shared, parts) = make();
+    let before = parts.each_ref().map(stored);
+    let with = collect(&shared);
+    assert_eq!(with.0, "list(tuple(1, 2), tuple(2, 3), tuple(3, 4))");
+    assert_eq!(parts.each_ref().map(stored), before);
+    let (alone, parts) = make();
+    drop(parts);
+    assert_eq!(collect(&alone), with);
+
+    // And step by step, where the iterator of the step before is held or is not.
+    let steps = |is_held: bool| {
+        let (mut iterator, parts) = make();
+        let mut held = is_held.then(|| parts.to_vec());
+        drop(parts);
+        let mut context = wide();
+        let mut seen = Vec::new();
+        for _ in 0..9 {
+            let advance = step(&iterator, &mut context).unwrap();
+            seen.push(shown(&advance.outcome));
+            let before = std::mem::replace(&mut iterator, advance.next);
+            if let Some(held) = &mut held {
+                held.push(before);
+            }
+        }
+        (seen, stored(&iterator), context.work_used())
+    };
+    assert_eq!(steps(true), steps(false));
 }
 
 #[test]

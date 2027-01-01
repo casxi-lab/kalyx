@@ -1054,12 +1054,12 @@ and `approx` may return `Settled::State` with `MathState::NotConverged`,
 `MathState::Undecided`, `MathState::IterationLimit`, or
 `MathState::NotApplicable` (emitted as a 5-field `state` line) when certified
 enclosure evaluation does not converge; `program` and `call` return
-`MathState::Undecided` when the condition of an `if` is undecided, and the state of
-a command that they run when it ends in one; `iter-collect` and `iter-step` return
-`MathState::Undecided` when the function of an `iter-filter` gives `Truth::Unknown`,
-and the state of a call of a function of their iterator when it ends in one;
-`session-set` returns the state of the
-operation that it runs when that operation ends in one.
+`MathState::Undecided` when the condition of an `if` is undecided, and the state in
+which a command that they run ends; `iter-collect` and `iter-step`, and `program` and
+`call` with a `for` over an iterator, return `MathState::Undecided` when the function
+of an `iter-filter` gives `Truth::Unknown`, and the state in which a call of a
+function of the iterator ends; `session-set` returns the state in which the operation
+that it runs ends.
 `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: `eval` and `expand` read their input with `parse`, so
@@ -2592,10 +2592,13 @@ baseline after every run.
   collection and literal values by bound name, exceeds `max_nodes` while a
   `col-concat` builds its list and `max_work` at the last charge before the
   commit, the unit for binding the finished list, and clears them, and one that
-  binds iterators from all eight constructors, steps a range and a zip,
-  materializes finite iterators, refuses infinite ones, exceeds `max_work` in
-  the middle of an `iter-collect` and again at the unit for binding its
-  finished list, and clears them. It then tests its own
+  binds iterators from the eight constructors without a function, steps a range
+  and a zip, materializes finite iterators, refuses infinite ones, exceeds
+  `max_work` in the middle of an `iter-collect` and again at the unit for binding
+  its finished list, and clears them, and then binds functions and iterators of
+  `iter-map` and `iter-filter`, steps and materializes these, ends one
+  `iter-collect` in an error, one in a state and one at `max_work`, and clears
+  them too. It then tests its own
   measurement and allocates the room in which it records the runs, and the live
   bytes after that are the baseline. Each case then runs 100 times. A run of a
   case with one request creates a context with the limits of the case, executes

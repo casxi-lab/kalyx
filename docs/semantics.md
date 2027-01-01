@@ -582,10 +582,9 @@ where they are the name in an operand of the role `binding`, as
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
   All of them are operations of the
-  [command entry](components/command/contract.md) too: the list states how the
-  operands of a command are written and
-  registers no operation. The operands are values of the
-  program, but for two that are words and stand for themselves: the field of
+  [command entry](components/command/contract.md) too. The list only states how the
+  operands of a command are written and registers no operation. The operands are
+  values of the program, but for two that are words and stand for themselves: the field of
   `col-field` and the rounding mode of `precision`. A name outside the list
   fails with `Unsupported` at the name. In the place of a word, a token that is
   no word that the command takes fails with `Syntax`, and so
@@ -933,10 +932,12 @@ their canonical terms, never by this text.
 (`factor` and `apart`) can end in `NotApplicable`. An `approx` that does not
 converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 `NotApplicable`. A `program` or a `call` ends in `Undecided` when the condition
-of an `if` is undecided, and in the state of a command that it runs when that
-ends in one. An `iter-collect` or an `iter-step` ends in `Undecided` when the
-function of an `iter-filter` gives an undecided truth value, and in the state of a
-function of its iterator when a call of that function ends in one.
+of an `if` is undecided, and in the state in which a command that it runs ends.
+An `iter-collect` or an `iter-step`, and a `program` or a `call` with a `for` over
+an iterator, ends in `Undecided` when the function of an `iter-filter` gives an
+undecided truth value, and in the state in which a call of a function of the
+iterator ends. A `session-set` ends in the state in which the operation that it
+runs ends.
 
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
@@ -1238,8 +1239,8 @@ error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the opera
 
 They are the lines of `eval` of `1/3 + 1/6`; `expand` of `(x+1)^5` in `x`
 with the input version 7; the state of an `approx` whose evaluation reaches
-its iteration limit (**State lines** above names the states of `factor`,
-`apart` and `approx`); `eval` of the empty input, whose operand is missing;
+its iteration limit (**State lines** above says which operations end in a
+state); `eval` of the empty input, whose operand is missing;
 `eval` of `0*(1/0)`; `expand` of `x^257` under `max_exponent = 256`, with the
 input, context and settings versions 3, 2 and 1; `expand` of `(x+1)^5` under
 `max_nodes = 12`, whose power $(x + 1)^3$ needs 17 nodes; `eval` of `x`;

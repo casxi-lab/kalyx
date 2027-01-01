@@ -22,9 +22,9 @@
 //! empty input.
 //!
 //! The random choices of mutation `index` depend on the seed of the run plus
-//! `index` only. Its operator is `index mod 6`, its seed row `index / 6 mod 138`,
+//! `index` only. Its operator is `index mod 6`, its seed row `index / 6 mod 140`,
 //! and it is decoded under the default or under the tight limits, by the parity of
-//! `index / 6 + index / 816`. Every 1,632 mutations in a row thus go through all
+//! `index / 6 + index / 840`. Every 1,680 mutations in a row thus go through all
 //! operators, all seeds and both limits.
 
 use std::fmt;
@@ -40,7 +40,7 @@ use crate::support::Sequence;
 const TABLE: &str = include_str!("encoding_seeds.tsv");
 
 /// The number of seeds.
-pub const SEEDS: usize = 138;
+pub const SEEDS: usize = 140;
 
 /// The names of the six operators, in the order of their numbers.
 pub const OPERATORS: [&str; 6] = [

@@ -112,6 +112,8 @@ range-with-step-0	014901ff0100ff0002ff00ff	InvalidEncoding	-
 stage-tag-05	014901ff05ff	InvalidEncoding	-
 stage-tag-06	014901ff06ff	InvalidEncoding	-
 stage-tag-08	014901ff0800ff0001ff	InvalidEncoding	-
+stage-map-of-itself	014902ff0200ff0001ff0501ff02ff69640001ff01ff780301ff78ff	InvalidEncoding	-
+stage-filter-not-of-the-last-row	014903ff0200ff0001ff0200ff0001ff06ff02ff69640001ff01ff780301ff78ff	InvalidEncoding	-
 stage-table-empty	0149ff	InvalidEncoding	-
 stage-children-exchanged	014903ff0200ff0001ff0200ff0001ff0301ffff00	InvalidEncoding	-
 stage-child-shared	014902ff0200ff0001ff03ffff00	InvalidEncoding	-
