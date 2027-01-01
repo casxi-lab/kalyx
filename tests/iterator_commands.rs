@@ -33,7 +33,7 @@ use kalyx::{
     Span, execute,
 };
 
-const MAX_FALLBACK_LINE_BYTES: usize = 1_333;
+const MAX_FALLBACK_LINE_BYTES: usize = 1_375;
 const TWO_TO_64: &str = "18446744073709551616";
 const TWO_TO_100: &str = "1267650600228229401496703205376";
 

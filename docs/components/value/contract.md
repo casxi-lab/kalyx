@@ -68,7 +68,10 @@ of `literal` and of `iter-collect`, holds a `Value` of the kind `list`;
 `iter-step`), `Answer::Map` and `Answer::Iterator` (returned by the
 [iterator commands](#iterator-commands)) hold a `Value` of their kind, and
 `Answer::Truth` holds a `Truth`; `Answer::AssumptionScope`, the answer of
-`assume` and `assumptions`, holds an `Assumptions`. The requirement IDs
+`assume` and `assumptions`, holds an `Assumptions`; `Answer::Evidence`,
+`Answer::Binary64` and `Answer::Polynomial`, which `decode-value` and the
+commands that take a part out of a decoded collection give, hold an `Evidence`, a
+`Binary64Value` and an `ErasedPolynomial`. The requirement IDs
 `COL-R01` through `COL-R20` are carried from the reference collection contract
 at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`

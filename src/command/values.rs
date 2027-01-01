@@ -25,8 +25,9 @@ use crate::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
 };
 use crate::real_sets::{RealRelation, RealSet};
-use crate::value::{AtomPayload, Value, find_kind};
-use crate::{Context, Error, FaultKind, LimitScope, Result};
+use crate::term::Term;
+use crate::value::{AtomPayload, Binary64Value, ErasedPolynomial, Value, find_kind};
+use crate::{Context, Error, Evidence, FaultKind, LimitScope, Result};
 
 use super::{
     Answer, ComplexBallAnswer, DivremAnswer, GcdexAnswer, MultivariatePolynomialAnswer,
@@ -59,15 +60,18 @@ macro_rules! conversions {
             }
         }
 
-        /// The answer that holds `value`, whose kind is the one that
-        /// [`value_of`] gave it.
+        /// The answer that holds `value`. A value of one of the kinds of a single
+        /// term shape, which only a decoded encoding has, gives the term that it
+        /// holds, so storing that answer again gives a value of the kind `term`.
         ///
         /// # Errors
         ///
         /// As [`value_of`], and `Fault(Internal)` for a value of a kind that no
-        /// answer has, which a session never holds.
+        /// answer has: a kind that a caller has registered, which no operation
+        /// builds and no encoding gives.
         pub(crate) fn answer_of(value: Value, context: &mut Context) -> Result<Answer> {
-            if let Some(term) = value.as_term() {
+            // The kind `term` and the kinds of a single term shape.
+            if let Some(term) = value.downcast_atom::<Term>() {
                 return Ok(Answer::Term(term.clone()));
             }
             if let Some(truth) = value.as_truth() {
@@ -132,6 +136,9 @@ conversions! {
     ComplexBall(ComplexBallAnswer) = "complex-ball",
     RoundedReal(RoundedReal) = "rounded-real",
     AssumptionScope(Assumptions) = "assumption-scope",
+    Evidence(Evidence) = "evidence",
+    Binary64(Binary64Value) = "binary64",
+    Polynomial(ErasedPolynomial) = "polynomial",
 }
 
 /// The value of the kind named `kind` with a copy of `payload`.
@@ -156,6 +163,6 @@ fn no_answer() -> Error {
     Error::new(
         FaultKind::Internal,
         None,
-        "a session holds a value of a kind that no answer has",
+        "the value is of a kind that no answer has",
     )
 }

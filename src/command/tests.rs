@@ -96,7 +96,7 @@ fn table_rows<'a>(text: &'a str, header: &str) -> Vec<Vec<&'a str>> {
 // its order, and no other name after the first of them, so it changes with
 // the table.
 #[test]
-fn the_dispatch_table_holds_all_ninety_five_operations() {
+fn the_dispatch_table_holds_all_ninety_eight_operations() {
     assert_eq!(
         OPERATIONS,
         [
@@ -195,6 +195,9 @@ fn the_dispatch_table_holds_all_ninety_five_operations() {
             ("iter-combinations", CommandOperation::IterCombinations),
             ("iter-collect", CommandOperation::IterCollect),
             ("iter-step", CommandOperation::IterStep),
+            ("encode-value", CommandOperation::EncodeValue),
+            ("decode-value", CommandOperation::DecodeValue),
+            ("value-digest", CommandOperation::ValueDigest),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -265,10 +268,11 @@ fn the_dispatch_table_holds_all_ninety_five_operations() {
             "col-equal" | "col-contains" => "`Answer::Truth`",
             "col-field" => "the `Answer` of the field value",
             "col-lookup" => "the `Answer` of the entry value",
-            "literal" => "the `Answer` of the value",
+            "literal" | "decode-value" => "the `Answer` of the value",
             "iter-range" | "iter-counter" | "iter-repeat" | "iter-list" | "iter-zip"
             | "iter-product" | "iter-permutations" | "iter-combinations" => "`Answer::Iterator`",
             "iter-step" => "`Answer::Record`",
+            "encode-value" | "value-digest" => "`Answer::Text`",
             _ => "`Answer::Term`",
         };
         let expected_since = if i < 3 {
@@ -409,6 +413,9 @@ iter-permutations | v0.3.0 | input | count required literal_input
 iter-combinations | v0.3.0 | input | count required literal_input
 iter-collect | v0.3.0 | input | -
 iter-step | v0.3.0 | input | -
+encode-value | v0.3.0 | input | -
+decode-value | v0.3.0 | input | -
+value-digest | v0.3.0 | input | -
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
@@ -1614,7 +1621,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 1_042;
+const M: u64 = 1_084;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -2168,10 +2175,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_333);
+    assert_eq!(B, 1_375);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1333$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1375$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2319,6 +2326,18 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::Record(_) => "Record",
         Answer::Map(_) => "Map",
         Answer::Iterator(_) => "Iterator",
+        Answer::Evidence(_) => "Evidence",
+        Answer::Binary64(_) => "Binary64",
+        Answer::Polynomial(_) => "Polynomial",
+    }
+}
+
+/// The answer of `decode-value` for the encoding that `digits` writes.
+fn decoded_answer(digits: &str) -> Answer {
+    let request = Request::new("decode-value", "", &format!("\"{digits}\""));
+    match execute(&request, &mut context(Limits::new())).into_result() {
+        Ok(Settled::Value(answer)) => answer,
+        other => panic!("{digits}: {other:?}"),
     }
 }
 
@@ -2361,6 +2380,9 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Record(_) => "record",
         Answer::Map(_) => "map",
         Answer::Iterator(_) => "iterator",
+        Answer::Evidence(_) => "evidence",
+        Answer::Binary64(_) => "binary64",
+        Answer::Polynomial(_) => "polynomial",
     }
 }
 
@@ -2797,6 +2819,9 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         record_answer,
         map_answer,
         iterator_answer,
+        decoded_answer("012420"),
+        decoded_answer("014c3ff0000000000000"),
+        decoded_answer("014e0001ff7801ff01ff0001ff01ff"),
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
     assert_eq!(
@@ -2979,7 +3004,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a display grammar reads it back",
             ),
             "`evidence`" => (
-                "a sub-value of `Answer::Query`, `Evidence`".to_owned(),
+                "the answer `Answer::Evidence`, and a sub-value of `Answer::Query`".to_owned(),
                 "a display grammar reads it back",
             ),
             "`text`" => (
@@ -3007,11 +3032,11 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "a display grammar reads it back",
             ),
             "`binary64`" => (
-                "a value-model scalar, `Binary64Value`".to_owned(),
+                "the answer `Answer::Binary64`".to_owned(),
                 "a display grammar reads it back",
             ),
             "`polynomial`" => (
-                "a value-model erased polynomial, `ErasedPolynomial`".to_owned(),
+                "the answer `Answer::Polynomial`".to_owned(),
                 "a display grammar reads it back",
             ),
             "`assumption-scope`" => (
@@ -3054,7 +3079,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
 // command-contract completeness wording invariants together.
 #[test]
 fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
-    the_dispatch_table_holds_all_ninety_five_operations();
+    the_dispatch_table_holds_all_ninety_eight_operations();
     the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape();
     assert!(
         CONTRACT.contains("An answer whose completeness is partial or unsolved,"),
@@ -3107,8 +3132,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 50 value kinds, all 95 registered operations, updated
-// fallback-line bounds (M = 1,042, B = 1,333 <= 65,536), and public API lists.
+// Checks the 50 value kinds, all 98 registered operations, updated
+// fallback-line bounds (M = 1,084, B = 1,375 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -3117,12 +3142,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     assert_eq!(rows.len(), 50);
-    assert_eq!(OPERATIONS.len(), 95);
-    assert_eq!((M, B), (1_042, 1_333));
+    assert_eq!(OPERATIONS.len(), 98);
+    assert_eq!((M, B), (1_084, 1_375));
 }
 
-// Verifies the 95-operation dispatch table, 50 value kinds, fallback-line
-// bounds (M = 1,042, B = 1,333 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 98-operation dispatch table, 50 value kinds, fallback-line
+// bounds (M = 1,084, B = 1,375 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]
