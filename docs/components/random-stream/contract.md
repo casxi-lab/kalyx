@@ -105,8 +105,8 @@ Two streams are equal when all four fields are: a stream stands for its state, s
 `Value::equal` of two values in different states is `Truth::False`. A `RandomStream` is
 immutable. No operation changes the stream that it is given, and one that takes blocks
 returns the stream that goes on after them, so an error or a cancellation leaves nothing
-to undo. A comparison of two streams charges one work unit and one per label of the
-longer path.
+to undo. Comparing two values that are streams charges one work unit for the values, one
+for the streams and one per label of the longer path.
 
 The methods `algorithm`, `key`, `counter` and `fork_path` of a stream give its fields,
 and `display` its [text](#canonical-display-and-wire-encoding).
@@ -183,9 +183,8 @@ advanced stream, the number of 64-byte blocks consumed, and the value.
 - **Independence guarantees.** Sibling streams with distinct labels from the
   same parent are cryptographically independent; a child stream is independent
   of its parent regardless of how many blocks the parent consumed before or
-  after forking; and forking is non-commutative (`[1, 2] != [2, 1]`). This
-  independence is statistical quality and no secrecy ([not for
-  secrets](#not-for-secrets)).
+  after forking; and forking is non-commutative (`[1, 2] != [2, 1]`).
+  Independence makes no stream fit for secrets ([not for secrets](#not-for-secrets)).
 
 ### Not for secrets
 

@@ -314,10 +314,11 @@ fn comparing_streams_charges_the_longer_path() {
         c.work_used()
     };
     let (root, long) = (value(&[]), value(&[1, 2, 3, 4, 5]));
-    let least = work(&root, &root);
-    assert_eq!(work(&root, &long), least + 5);
-    assert_eq!(work(&long, &root), least + 5);
-    assert_eq!(work(&long, &long), least + 5);
+    // One unit for the values and one for the streams.
+    assert_eq!(work(&root, &root), 2);
+    assert_eq!(work(&root, &long), 2 + 5);
+    assert_eq!(work(&long, &root), 2 + 5);
+    assert_eq!(work(&long, &long), 2 + 5);
 }
 
 // ---------------------------------------------------------------------------
