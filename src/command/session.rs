@@ -201,6 +201,7 @@ fn check_set_table<'a>(
         roles,
         bindings: Some(bindings.named()),
         bound_name: Some(*target),
+        binds: operands::Binds::Nothing,
     };
     Ok((target.text, operation, table))
 }

@@ -196,7 +196,7 @@ pub(super) fn parse_term_binding<'a>(
     context: &mut Context,
 ) -> Reading<(String, Term)> {
     let parsed = split_binding_entry(op_name, entry, seen, context)?;
-    let rhs_term = match operands::read_term(table, parsed.rhs_text, context) {
+    let rhs_term = match operands::read_term(&table.outside(), parsed.rhs_text, context) {
         Ok(term) => term,
         Err(error) => {
             return Err(operands::at_operand(

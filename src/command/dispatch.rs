@@ -28,9 +28,9 @@ use crate::{
 };
 
 use super::bindings::{parse_function_binding, parse_term_binding};
-use super::metadata::{RoleMeta, RolePresence};
+use super::metadata::{RoleMeta, RolePresence, reads_variable};
 use super::operands::stored::{self, RoleTerms};
-use super::operands::{self, Entry, FunctionText, Reading, Signature, Stop, Table, settled};
+use super::operands::{self, Binds, Entry, FunctionText, Reading, Signature, Stop, Table, settled};
 use super::values::{answer_of, copied};
 use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
 
@@ -862,7 +862,30 @@ pub(super) fn run_checked(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
+    let table = Table {
+        binds: binds(operation, request),
+        ..table
+    };
     settled(operate(name, operation, &table, request, context))
+}
+
+/// What `operation` binds in the operands of `request`. `f-subs` and `approx` check the
+/// facts about a name of their `binding` with its value, so they bind nothing here, and
+/// the input of a minimal polynomial is a number.
+const fn binds(operation: CommandOperation, request: &Request) -> Binds<'_> {
+    use CommandOperation as Op;
+    match operation {
+        Op::Divrem | Op::Gcd | Op::Gcdex | Op::Resultant | Op::Compose => {
+            Binds::Operands(request.variable.as_str())
+        }
+        Op::Mpoly | Op::Mdiv | Op::Mgcd | Op::Mfactor | Op::MpAt | Op::Msubs | Op::Mdiff => {
+            Binds::Ring
+        }
+        Op::Subs => Binds::Left,
+        Op::Minpoly | Op::ComplexMinpoly => Binds::Nothing,
+        _ if reads_variable(operation) => Binds::Input(request.variable.as_str()),
+        _ => Binds::Nothing,
+    }
 }
 
 /// The answer of `operation` on `request` with the operand table `table`, or why it has

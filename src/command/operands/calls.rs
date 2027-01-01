@@ -26,7 +26,7 @@ use crate::{Error, FaultKind, Result, Settled};
 use super::super::program::with_host;
 use super::places::{Places, Read};
 use super::terms::Takes;
-use super::{Names, Reading, Stop, Table, fault_apart, user_calls};
+use super::{Binds, Names, Reading, Stop, Table, fault_apart, user_calls};
 
 /// The tree of `text`, in which the functions of the session of `table` are called;
 /// `None`, without a charge, where `text` has no such call at first sight. The caller
@@ -80,8 +80,10 @@ pub(super) fn read_without<T>(
 ) -> Reading<T> {
     let expr = CompiledExpr::from_tree(text, tree, context)?;
     let mark = context.mark();
-    let result = with_host(table, |host| {
-        run_calls(&expr, grammar, host.reading(takes.in_part()), context)
+    let result = inside(table, context, |table, context| {
+        with_host(table, |host| {
+            run_calls(&expr, grammar, host.reading(takes.in_part()), context)
+        })
     });
     let result = match result {
         Ok(Settled::Value(new)) => {
@@ -98,6 +100,24 @@ pub(super) fn read_without<T>(
         Stop::Error(error) => Stop::Error(Error::without_span(error)),
         Stop::State(state) => Stop::State(state),
     })
+}
+
+/// What `run` gives for the names of the session of `table` without the facts about the
+/// symbols that the operation binds in this operand.
+fn inside<T>(
+    table: &Table<'_>,
+    context: &mut Context,
+    run: impl FnOnce(&Table<'_>, &mut Context) -> Result<T>,
+) -> Result<T> {
+    let names = table
+        .bindings
+        .filter(|names| !names.assumptions().is_empty());
+    let (Some(names), false) = (names, matches!(table.binds, Binds::Nothing)) else {
+        return run(table, context);
+    };
+    let symbols = table.bound_symbols(context)?;
+    let facts = names.assumptions().without(&symbols, context)?;
+    run(&Table::naming(names.under(&facts)), context)
 }
 
 /// What `text` is, the order of a `derivative` or the expression of a condition in an

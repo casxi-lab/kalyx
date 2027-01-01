@@ -855,6 +855,311 @@ fn a_fact_about_a_bound_variable_decides_nothing_in_a_call() {
     }
 }
 
+/// The symbols that the operation of `request` has a variable, a ring or a left side for.
+fn symbols_of(request: &Request) -> Vec<String> {
+    let mut symbols = Vec::new();
+    if operation(&request.operation).unwrap().reads_variable() {
+        symbols.push(request.variable.clone());
+    }
+    for operand in &request.operands {
+        let names = match operand.role.as_str() {
+            "variables" => operand.text.as_str(),
+            "binding" => operand.text.split('=').next().unwrap(),
+            _ => continue,
+        };
+        symbols.extend(names.split(',').map(|name| name.trim().to_owned()));
+    }
+    symbols
+}
+
+// An operation binds its variable, the variables of its ring or the left sides of a
+// `subs` in the operands that are expressions in them. What the session assumes about the
+// symbols of these names decides no `if` there, and everywhere else it does.
+#[test]
+fn an_operation_binds_its_own_symbols_in_the_calls_of_its_operands() {
+    let (mut inputs, mut roles) = (BTreeSet::new(), BTreeSet::new());
+    let (mut others, mut numbers) = (BTreeSet::new(), BTreeSet::new());
+    for row in requests::forms().iter().chain(&requests::REQUESTS) {
+        let (base, _) = requests::request(row);
+        let Some(meta) = operation(&base.operation) else {
+            continue;
+        };
+        for symbol in symbols_of(&base) {
+            let session = &mut with(&[OPEN]);
+            value(session, "assume", &format!("{symbol}: positive"), &[]);
+            let call = format!("open({symbol})");
+            let mut is_undecided = |request: &Request| {
+                let outcome = run(session, request, &mut context(Limits::new()));
+                matches!(outcome.result(), Ok(Settled::State(_)))
+            };
+            let mut request = base.clone();
+            request.input.clone_from(&call);
+            let found = if is_undecided(&request) {
+                &mut inputs
+            } else {
+                &mut others
+            };
+            found.insert(meta.name());
+            for (position, operand) in base.operands.iter().enumerate() {
+                let role = meta.roles().iter().find(|role| role.name() == operand.role);
+                if !role.is_some_and(|role| matches!(role.start_symbol(), "input" | "binding")) {
+                    continue;
+                }
+                let mut request = base.clone();
+                request.operands[position].text = match operand.text.split_once('=') {
+                    Some((name, _)) => format!("{name}= {call}"),
+                    None => call.clone(),
+                };
+                let found = if is_undecided(&request) {
+                    &mut roles
+                } else {
+                    &mut numbers
+                };
+                found.insert((meta.name(), operand.role.clone()));
+            }
+        }
+    }
+    // In some rows the request fails at another operand.
+    let others: Vec<_> = others.difference(&inputs).copied().collect();
+    let numbers: BTreeSet<_> = numbers.difference(&roles).cloned().collect();
+    let inputs: Vec<_> = inputs.into_iter().collect();
+    assert_eq!(
+        inputs,
+        [
+            "alg-at",
+            "alg-root",
+            "apart",
+            "at",
+            "complex-at",
+            "complex-root",
+            "complex-roots",
+            "compose",
+            "count-roots",
+            "diff",
+            "discriminant",
+            "divrem",
+            "expand",
+            "f-diff",
+            "f-series",
+            "factor",
+            "gcd",
+            "gcdex",
+            "mdiff",
+            "mdiv",
+            "mfactor",
+            "mgcd",
+            "mp-at",
+            "mpoly",
+            "msubs",
+            "number-field",
+            "rat-diff",
+            "refine",
+            "resultant",
+            "roots",
+            "squarefree",
+            "subs",
+        ]
+    );
+    // Those with a condition for input take no call, the input of a minimal polynomial is a
+    // number, `f-subs` and `approx` check the facts with the values, and `session-set` runs
+    // an operation without a variable here.
+    assert_eq!(
+        others,
+        [
+            "approx",
+            "complex-minpoly",
+            "f-subs",
+            "ineq",
+            "minpoly",
+            "poly-ring",
+            "rel-and",
+            "rel-not",
+            "rel-or",
+            "session-set",
+        ]
+    );
+    let pairs = |found: BTreeSet<(&'static str, String)>| {
+        let pairs = found.into_iter();
+        pairs
+            .map(|(operation, role)| format!("{operation} {role}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        pairs(roles),
+        [
+            "compose inner",
+            "divrem divisor",
+            "gcd right",
+            "gcdex right",
+            "mdiv divisor",
+            "mgcd right",
+            "msubs binding",
+            "resultant right",
+        ]
+    );
+    assert_eq!(
+        pairs(numbers),
+        [
+            "alg-at point",
+            "alg-root index",
+            "approx binding",
+            "at point",
+            "complex-at point",
+            "complex-root index",
+            "count-roots lower",
+            "count-roots upper",
+            "f-diff order",
+            "f-series center",
+            "f-series order",
+            "f-subs binding",
+            "mp-at value",
+            "number-field embedding",
+            "refine width",
+            "subs binding",
+        ]
+    );
+}
+
+// The names before the `=` are looked at before their entries are read, which changes no
+// error of an entry: a text that names no symbol binds none.
+#[test]
+fn a_binding_that_is_wrong_fails_when_it_is_read() {
+    let session = &mut with(&[OPEN]);
+    value(session, "assume", "t: positive, u: positive", &[]);
+    let mut shown_for = |input: &str, bindings: &[&str]| {
+        let roles: Vec<_> = bindings.iter().map(|text| ("binding", *text)).collect();
+        let request = request("subs", input, &roles);
+        shown(&run(session, &request, &mut context(Limits::new())))
+    };
+    for binding in [
+        "t",
+        "",
+        "= 2",
+        "t, u = 2",
+        "t + u = 2",
+        "2 = t",
+        "pi = 2",
+        "t < 2",
+    ] {
+        let written = shown_for("t", &[binding]);
+        assert!(written.contains("InvalidBinding"), "{binding}: {written}");
+        assert_eq!(shown_for("open(t)", &[binding]), written, "{binding}");
+    }
+    // With a name on the left the call is that of a symbol without a fact.
+    for bindings in [
+        &["t = 2"][..],
+        &[" \t t\n= 2"],
+        &["u = 2", "t = 2"],
+        &["t = 2", "t = 3"],
+        &["t = "],
+        &["t == 2"],
+    ] {
+        assert_eq!(shown_for("open(t)", bindings), "Undecided", "{bindings:?}");
+    }
+}
+
+// What an operation gave with a fact about its own symbol was wrong at the values that the
+// fact leaves out.
+#[test]
+fn a_fact_about_the_variable_of_an_operation_is_not_used() {
+    let definitions = [
+        SQ,
+        "fn a(u) := { if u > 0 then { u } else { 0 - u } }",
+        "fn h(u) := { if u == 0 then { 0 } else { u } }",
+    ];
+    let session = &mut with(&definitions);
+    bind(session, "q", request("literal", "t + 1", &[]));
+    let facts = "t: positive, s: zero, z: negative";
+    value(session, "assume", facts, &[]);
+    let ring = ("variables", "t, s");
+    let order = ("monomial_order", "lex");
+    for (operation, variable, input, roles) in [
+        ("subs", "x", "a(t)", &[("binding", "t = 0 - 2")][..]),
+        ("subs", "x", "a(q)", &[("binding", "t = 0 - 2")]),
+        (
+            "subs",
+            "x",
+            "w*h(s)",
+            &[("binding", " w = 2"), ("binding", " s = 3")],
+        ),
+        (
+            "msubs",
+            "x",
+            "a(t)",
+            &[ring, order, ("binding", "t = 0 - 2")],
+        ),
+        ("at", "t", "a(t)", &[("point", "0 - 2")]),
+        ("compose", "s", "s + 1", &[("inner", "h(s)")]),
+        ("diff", "s", "h(s)", &[]),
+        ("f-diff", "s", "h(s)", &[]),
+        ("f-diff", "s", "h(s)", &[("scope", "s: real")]),
+        ("f-series", "t", "a(t)", &[("center", "-2"), ("order", "2")]),
+        ("roots", "s", "h(s) - 1", &[]),
+        ("factor", "s", "h(s)^2 - 1", &[]),
+        ("gcd", "s", "s^2 + s", &[("right", "h(s)")]),
+        ("mfactor", "x", "h(s)^2 - t", &[ring, order]),
+        (
+            "session-set",
+            "x",
+            "a(t)",
+            &[
+                ("name", "n"),
+                ("operation", "subs"),
+                ("binding", "t = 0 - 2"),
+            ],
+        ),
+        (
+            "session-set",
+            "s",
+            "h(s)",
+            &[("name", "n"), ("operation", "diff")],
+        ),
+    ] {
+        let mut request = request(operation, input, roles);
+        request.variable = variable.to_owned();
+        let outcome = run(session, &request, &mut context(Limits::new()));
+        assert_eq!(shown(&outcome), "Undecided", "{operation} {input}");
+    }
+    for (operation, called, roles, written) in [
+        // The facts about other symbols, and about those of these names outside.
+        ("subs", "a(t)*w", &[("binding", "w = a(z)")][..], "-t*z"),
+        ("subs", "t + 1", &[("binding", "t = a(t)")], "1 + t"),
+        ("subs", "t + h(s)", &[("binding", "t = 2")], "2"),
+        ("simplify", "a(t) + h(s)", &[], "t"),
+        // A call that asks for no fact.
+        ("subs", "sq(t)", &[("binding", "t = 0 - 2")], "4"),
+        ("diff", "sq(x)", &[], "2*x"),
+        // Here a fact is checked with the value of the name.
+        (
+            "f-subs",
+            "a(t)",
+            &[("binding", "t = 2")],
+            "function-value\t2\ttrue\ts: zero, z: negative",
+        ),
+        (
+            "f-subs",
+            "a(t)",
+            &[("binding", "t = w")],
+            "function-value\tw\tis_positive(w)\ts: zero, z: negative",
+        ),
+    ] {
+        assert_eq!(value(session, operation, called, roles), written);
+    }
+    let binding = ("binding", "t = 0 - 2");
+    for (operation, roles) in [
+        ("f-subs", &[binding][..]),
+        ("approx", &[("precision", "20"), ("scope", "-"), binding]),
+    ] {
+        let found = error(session, operation, "a(t)", roles);
+        let outside = ErrorKind::Fault(FaultKind::OutsideDomain);
+        assert_eq!(found.kind(), outside, "{operation}");
+    }
+    let closed = [("order", "a(t) - t + 1")];
+    let request = request("f-diff", "sq(x)", &closed);
+    let outcome = run(session, &request, &mut context(Limits::new()));
+    assert!(shown(&outcome).starts_with("function-value\t2*x\t"));
+}
+
 // A call gives a value, and that of an argument has lost what its expression says of its
 // domain, as the value of a name has.
 #[test]

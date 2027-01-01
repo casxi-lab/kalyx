@@ -56,6 +56,12 @@ impl<'a> NamedValues<'a> {
         self
     }
 
+    /// These names under `assumptions` instead.
+    pub(crate) const fn under(mut self, assumptions: &'a Assumptions) -> Self {
+        self.assumptions = assumptions;
+        self
+    }
+
     /// Whether `name` stands for its value as if this were written there.
     pub(crate) fn is_open(self, name: &str) -> bool {
         self.open.is_some_and(|open| open.contains(name))
