@@ -2124,7 +2124,7 @@ since the answer is longer. `f-diff` in `y` of
 units of `max_work` instead of 20,735. `f-ask` of the text of its value with
 `property=real` needs 18,015 units in release 0.2. Now it fails when it reads
 this text, which needs 11,877 nodes, where the default `max_nodes` is 8,192. In
-a session, `f-subs` with `x = 3` of the answer for
+a session, `f-subs` with `x = 3` of the answer of `f-diff` in `y` for
 `piecewise(or(1/y != 1, log(y) != 1), y^2, x)` with the `order` 1 and
 `scope=y: real` needs 52,134 units in the build before this change and runs out
 of `max_nodes` now. Both have an answer with `max_nodes` 16,384.
@@ -2217,23 +2217,25 @@ for a point where the value of release 0.2, or of the build before this change,
 gave the right one. This happens above all with an `order` of 2 or more and
 rarely with the `order` 1. Three ways were found:
 
-- The value holds a formal `derivative` of the result of an earlier step, where
-  release 0.2 had written the derivative out, so that `f-subs` gives no number.
-  For `f-diff` in `y` of `piecewise(or(x/y != 0, x > 2), y, 5)` with the `order`
-  3 and `scope=y: real`, `f-subs` of the value with `x = -1` and `y = 3` gives 0
-  in release 0.2. Now it gives a `substitute` of a `derivative`, with a
-  condition that asks whether this is defined.
+- The value holds a formal `derivative`, of the result of an earlier step or,
+  with the `order` 1, of the input, and `f-subs` gives no number from it.
+  Release 0.2 had written the derivative out, or `f-subs` decided there that
+  another branch holds. For `f-diff` in `y` of
+  `piecewise(or(x/y != 0, x > 2), y, 5)` with the `order` 3 and `scope=y: real`,
+  `f-subs` of the value with `x = -1` and `y = 3` gives 0 in release 0.2. Now it
+  gives a `substitute` of a `derivative`, with a condition that asks whether
+  this is defined.
 - The value holds an operand of the input that the value of release 0.2 did not
   hold, and this operand has no value at the point. Then `f-subs` of the value
   fails with `OutsideDomain`, as `f-subs` of the input does there, although the
-  input has a value and a derivative at the point. For
+  input has a value and a derivative at the point. For `f-diff` in `y` of
   `piecewise(and(1/y != 0, 1/x > 2, or(1/y != 1, 1/x == 0)), undefined, y)` with
   the `order` 1, `scope=y: real`, $x = 3$ and $y = 0$, `f-subs` of the value
   gives 1 in release 0.2 and fails now. `approx` of the value still gives 1,
   since it reads an `and` or an `or` that another operand decides.
 - `approx` of the value is `Undecided` where it gave a number in the build
   before this change, since it does not decide an operand that the value holds
-  now or has to compute a formal `derivative`. For
+  now or has to compute a formal `derivative`. For `f-diff` in `y` of
   `piecewise(or(x/x == 1, y < 1), x, undefined)` with the `order` 1, $x = 3$ and
   $y = -1$, it gave 0 and does not decide `x/x == 1` now; `f-subs` of the value
   gives 0 as before.
@@ -2265,7 +2267,7 @@ Short requests with poles lose more with a higher `order`: of 792 with the
 `order` 3 that are one `piecewise` with two comparisons, `f-subs` at one point
 gave a number for 124 in release 0.2, and for 24 of these it gives a formal
 `derivative` now; of the 157 of them that had no answer in release 0.2, 148 have
-one.
+one, whose value gives a formal `derivative` at this point, too.
 
 **What stays as it was.** These hold in release 0.2 and in release 0.3:
 
