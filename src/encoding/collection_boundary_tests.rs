@@ -8,8 +8,8 @@
 
 use super::boundary_tests::{HELD, check_decoding, mutated, random_limits, run, with_limit};
 use super::collection_tests::{
-    after, ample, choices, counter, elements, in_lists, int, ints, key, list, map, range, record,
-    repeat, text, truth, tuple, valued, wide, zip,
+    after, ample, choices, counter, elements, filtered, in_lists, int, ints, key, list, map,
+    mapped, range, record, repeat, text, truth, tuple, valued, wide, zip,
 };
 use super::positions::remaining_choices;
 use super::term_boundary_tests::{check_entries, need};
@@ -196,6 +196,27 @@ fn a_repeated_list_needs_exactly_its_resources_and_is_cancelled_at_every_charge(
     check_representative(&value, bytes, &needs(5, 43, 3, 2, 0));
 }
 
+// The source costs (2, 10) without the forecast, and has two bytes of it, the stage
+// (1, 16) likewise, and the function (2, 10) with its body (1, 1) and what it has
+// captured, (1, 5) with its name.
+#[test]
+fn a_map_of_a_function_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let function = function("fn f(x) = a", &[("a", &int(7))]);
+    let value = valued(mapped(&elements(&list(&[text("é")])), &function));
+    let bytes = "01 49 02 FF 00 45 01 FF 44 02 FF C3 A9 FF \
+        05 FF 01 FF 66 00 01 FF 01 FF 78 03 01 FF 61 01 FF 01 FF 61 17 00 07 FF 01 FF";
+    check_representative(&value, bytes, &needs(9, 79, 3, 3, 2));
+}
+
+#[test]
+fn a_filter_by_a_function_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let function = function("fn f(x) := { true }", &[]);
+    let value = valued(filtered(&range(0, 2, 1), &function));
+    let bytes = "01 49 02 FF 01 00 FF 00 02 FF 00 01 FF \
+        06 FF 01 FF 66 01 01 FF 01 FF 78 01 FF 1B 0E 01 FF";
+    check_representative(&value, bytes, &needs(11, 67, 4, 2, 1));
+}
+
 // The function costs (2, 10) with its name and its parameter, its body (5, 12), the
 // captured number with its name (1, 8), and the captured function (4, 20).
 #[test]
@@ -371,6 +392,27 @@ fn a_hundred_thousand_zips_round_trip_on_a_two_mebibyte_stack() {
         }
         check_deep(&valued(to_the_left), 100_000);
         check_deep(&valued(to_the_right), 100_000);
+    });
+}
+
+#[test]
+fn a_hundred_thousand_maps_and_filters_round_trip_on_a_two_mebibyte_stack() {
+    on_a_two_mebibyte_stack(|| {
+        let id = function("fn id(x) = x", &[]);
+        let mut iterator = counter(0, 1);
+        for _ in 0..50_000 {
+            iterator = filtered(&mapped(&iterator, &id), &id);
+        }
+        // The function of the innermost stage has one level more than its source.
+        check_deep(&valued(iterator), 100_002);
+
+        // A function that has captured an iterator, two levels in a turn.
+        let mut nested = text("");
+        for _ in 0..50_000 {
+            let function = function("fn f(x) = x", &[("k", &nested)]);
+            nested = valued(mapped(&counter(0, 1), &function));
+        }
+        check_deep(&nested, 100_001);
     });
 }
 

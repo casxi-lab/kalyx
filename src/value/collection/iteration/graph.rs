@@ -5,7 +5,8 @@
 //! An iterator holds values, and a value can be an iterator again or hold
 //! iterators: the value that a stage repeats, the element that waits in a
 //! zip, and the elements of a list, tuple, record or map at any depth; the
-//! two sides of a zip are nodes themselves. A user function holds the values
+//! two sides of a zip and the source of a `map` or a `filter` are nodes themselves,
+//! and the function of these two is a value. A user function holds the values
 //! that it has captured, which can be or hold functions and iterators in the
 //! same way. A walk that entered such a value through [`Value`] would recurse
 //! once for every level. The walks here are loops over worklists instead.
@@ -172,6 +173,23 @@ fn pair_stages<'a>(
             }
             Ok(same)
         }
+        (
+            Stage::Map { source, function },
+            Stage::Map {
+                source: other_source,
+                function: other_function,
+            },
+        )
+        | (
+            Stage::Filter { source, function },
+            Stage::Filter {
+                source: other_source,
+                function: other_function,
+            },
+        ) => {
+            work.push(Pair::Nodes(source, other_source));
+            pair_values(function, other_function, work, context)
+        }
         _ => Ok(false),
     }
 }
@@ -301,8 +319,8 @@ const LEAF_LEVELS: u64 = 0;
 /// and map and every stage of an iterator adds one to what is in it, a user
 /// function and a program have the depth that they keep, and any other value has
 /// [`LEAF_LEVELS`]. Returns the number of levels. The sides of a zip and the element that
-/// waits in it, the sources of an enumeration and the value of any other stage
-/// are one level below the stage. Every step charges one unit, and the walk ends
+/// waits in it, the source and the function of a `map` or a `filter`, the sources of an
+/// enumeration and the value of any other stage are one level below the stage. Every step charges one unit, and the walk ends
 /// at the first level beyond the limit.
 ///
 /// # Errors
@@ -406,6 +424,10 @@ fn visit_stage<'a>(stage: &'a Stage, level: u64, work: &mut Vec<Visit<'a>>) {
                 work.push(Visit::Values(slice::from_ref(value), 0, level));
             }
         }
+        Stage::Map { source, function } | Stage::Filter { source, function } => {
+            work.push(Visit::Node(source, level));
+            work.push(Visit::Values(slice::from_ref(function), 0, level));
+        }
         Stage::Enumeration { sources, .. } => work.push(Visit::Values(sources, 0, level)),
     }
 }
@@ -491,6 +513,10 @@ fn push_roots(stage: Stage, work: &mut Vec<vec::IntoIter<Root>>) {
             if let Some(value) = pending {
                 drop_value(value, &mut roots);
             }
+        }
+        Stage::Map { source, function } | Stage::Filter { source, function } => {
+            roots.push(Root::Stages(source));
+            drop_value(function, &mut roots);
         }
         Stage::Enumeration { sources, .. } => {
             for source in sources {

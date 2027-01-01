@@ -21,7 +21,8 @@ use super::boundary_tests::{random_integer, random_word};
 use super::codes::StoredClass;
 use super::collection_boundary_tests::random_nested;
 use super::collection_tests::{
-    after, choices, counter, elements, list, map, range, record, repeat, text, tuple, valued, zip,
+    after, choices, counter, elements, filtered, list, map, mapped, range, record, repeat, text,
+    tuple, valued, zip,
 };
 use super::numeric_tests::{METHODS, ROUNDINGS};
 use super::polynomial_tests::{self, element_value, field, field_value};
@@ -301,7 +302,7 @@ round_trips! {
     ], any_map;
     iterator: "iterator", 0x49, 256, 200, [
         "range", "count", "repeat", "list", "zip", "Product", "Permutation", "Combination",
-        "a moved cursor", "a waiting value", "a finished enumeration",
+        "map", "filter", "a moved cursor", "a waiting value", "a finished enumeration",
     ], any_iterator;
     user_function: "user-function", 0x4A, 128, 112, [
         "an immediate body", "a delayed body", "0 entries", "1 entries", "2 entries",
@@ -1212,10 +1213,30 @@ fn any_side(random: &mut Sequence) -> IteratorValue {
     }
 }
 
-/// An iterator of each of the eight constructors in turn, after up to eight
+/// The results of a function that has captured a value, or the values of a source for
+/// which one gives true.
+fn any_applied(random: &mut Sequence, is_filter: bool) -> IteratorValue {
+    let source = any_side(random);
+    let captured = random_nested(random, 1).0;
+    if is_filter {
+        let sources = ["fn f(x) := { true }", "fn g(k) := { let t = [k]; false }"];
+        let function = function(random.pick(&sources), &[("k", &captured)]);
+        filtered(&source, &function)
+    } else {
+        let sources = [
+            "fn f(x) := { [x, k] }",
+            "fn g(y) := { k }",
+            "fn h(x) := { x }",
+        ];
+        let function = function(random.pick(&sources), &[("k", &captured)]);
+        mapped(&source, &function)
+    }
+}
+
+/// An iterator of each of the ten constructors in turn, after up to eight
 /// steps. An enumeration without a choice is an iterator over the empty list.
 fn any_iterator(random: &mut Sequence, index: usize) -> Option<Drawn> {
-    let start = match index % 8 {
+    let start = match index % 10 {
         0 => any_range(random),
         1 => any_counter(random),
         2 => repeat(&random_nested(random, 1).0),
@@ -1226,6 +1247,7 @@ fn any_iterator(random: &mut Sequence, index: usize) -> Option<Drawn> {
             let sources: Vec<Value> = (0..count).map(|_| any_source(random, 3)).collect();
             choices(EnumerationKind::Product, &sources, 0)
         }
+        constructor @ (8 | 9) => any_applied(random, constructor == 9),
         constructor => {
             let kind = match constructor {
                 6 => EnumerationKind::Permutation,
@@ -1253,6 +1275,8 @@ fn any_iterator(random: &mut Sequence, index: usize) -> Option<Drawn> {
                 variants.push(String::from("a waiting value"));
             }
         }
+        Stage::Map { .. } => variants.push(String::from("map")),
+        Stage::Filter { .. } => variants.push(String::from("filter")),
         Stage::Enumeration { kind, done, .. } => {
             variants.push(format!("{kind:?}"));
             if *done {

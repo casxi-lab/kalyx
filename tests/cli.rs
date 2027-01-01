@@ -259,7 +259,7 @@ fn usage_errors_exit_with_2_and_write_no_line() {
 
 /// The operations that require operands beside the input, each with these
 /// roles, written out apart from the dispatch table.
-const REQUIRED_ROLES: [(&str, &[&str]); 54] = [
+const REQUIRED_ROLES: [(&str, &[&str]); 56] = [
     ("divrem", &["divisor"]),
     ("gcd", &["right"]),
     ("gcdex", &["right"]),
@@ -311,6 +311,8 @@ const REQUIRED_ROLES: [(&str, &[&str]); 54] = [
     ("col-lookup", &["key"]),
     ("col-contains", &["key"]),
     ("iter-range", &["end"]),
+    ("iter-map", &["function"]),
+    ("iter-filter", &["function"]),
     ("iter-zip", &["right"]),
     ("iter-permutations", &["count"]),
     ("iter-combinations", &["count"]),
@@ -681,12 +683,18 @@ fn without_a_form(rows: &[Row]) -> Vec<&'static str> {
 
 // Every operation of the dispatch table can be written in argument mode and in
 // a line, whatever operands by role it requires. Each gives a value or a state
-// there, except for the operations that need a session and for `iter-zip`,
-// `iter-collect`, and `iter-step` (which need a stored iterator), all of which
-// return errors in both stateless modes.
+// there, except for the operations that need a session and for `iter-map`,
+// `iter-filter`, `iter-zip`, `iter-collect`, and `iter-step` (which need a stored
+// iterator), all of which return errors in both stateless modes.
 #[test]
 fn every_operation_can_be_written_in_both_modes() {
-    const NEEDS_STORED_ITERATOR: [&str; 3] = ["iter-zip", "iter-collect", "iter-step"];
+    const NEEDS_STORED_ITERATOR: [&str; 5] = [
+        "iter-map",
+        "iter-filter",
+        "iter-zip",
+        "iter-collect",
+        "iter-step",
+    ];
     let rows = forms();
     assert!(without_a_form(&rows).is_empty());
     assert_eq!(rows.len(), operations().len());
@@ -726,7 +734,7 @@ fn an_operation_without_a_form_fails_the_check() {
 
 #[test]
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
-    assert_eq!(REQUESTS.len(), 126);
+    assert_eq!(REQUESTS.len(), 128);
     assert_every_entry_gives(&REQUESTS);
 }
 

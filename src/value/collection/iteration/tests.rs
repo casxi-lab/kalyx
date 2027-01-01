@@ -18,12 +18,13 @@ use super::{
 };
 use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::number::{Integer, Rational};
+use crate::program::function_tests::function;
 use crate::term::Term;
 use crate::test_support::{Sequence, case};
 use crate::value::{List, Map, MapKey, Record, Text, Tuple, Value};
 use crate::{
-    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Request,
-    Result, Truth, execute,
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, MathState,
+    Request, Result, Settled, Truth, execute,
 };
 
 /// Limits that no request below reaches.
@@ -97,6 +98,17 @@ fn zip(left: &IteratorValue, right: &IteratorValue) -> IteratorValue {
     left.zip(right, &mut wide()).unwrap()
 }
 
+/// The results of the function `source` for the elements of `iterator`.
+fn map(iterator: &IteratorValue, source: &str) -> IteratorValue {
+    iterator.map(&function(source, &[]), &mut wide()).unwrap()
+}
+
+/// The elements of `iterator` that the function `source` accepts.
+fn filter(iterator: &IteratorValue, source: &str) -> IteratorValue {
+    let function = function(source, &[]);
+    iterator.filter(&function, &mut wide()).unwrap()
+}
+
 /// `iterator` as a value.
 fn valued(iterator: IteratorValue) -> Value {
     Value::from_iterator(iterator, &mut wide()).unwrap()
@@ -168,6 +180,16 @@ fn fields(stage: &Stage) -> String {
             let (left, right) = (fields(&left.stage), fields(&right.stage));
             format!("zip [{left}] [{right}], {}", pending.is_some())
         }
+        Stage::Map { source, function } => {
+            format!("map [{}] by {}", fields(&source.stage), name_of(function))
+        }
+        Stage::Filter { source, function } => {
+            format!(
+                "filter [{}] by {}",
+                fields(&source.stage),
+                name_of(function)
+            )
+        }
         Stage::Enumeration {
             kind,
             sources,
@@ -186,6 +208,12 @@ fn fields(stage: &Stage) -> String {
             format!("{name} [{sources}] {lengths:?}, {k} at {positions:?}, {done}")
         }
     }
+}
+
+/// The name of the function `value`.
+fn name_of(value: &Value) -> &str {
+    let function = value.as_user_function().expect("a function");
+    function.definition().name()
 }
 
 fn exactly(count: u64) -> IteratorForecast {
@@ -584,7 +612,8 @@ fn iterators_are_built_and_stepped_within_their_exact_bounds() {
         needs_storage(label, storage, &construct);
         assert_eq!(stored(&construct(&mut wide()).unwrap()), stage, "{label}");
     }
-    for (label, make, before, [work, charges], storage, outcome) in steps() {
+    let all_steps = steps().into_iter().chain(steps_with_functions());
+    for (label, make, before, [work, charges], storage, outcome) in all_steps {
         let label = format!("{label}, step {}", before + 1);
         let iterator = after(&make(), before);
         let run = |c: &mut Context| step(&iterator, c);
@@ -594,7 +623,8 @@ fn iterators_are_built_and_stepped_within_their_exact_bounds() {
         let advance = step(&iterator, &mut wide()).unwrap();
         assert_eq!(shown(&advance.outcome), outcome, "{label}");
     }
-    for (label, make, [work, charges], storage, elements) in lists() {
+    let all_lists = lists().into_iter().chain([list_with_a_function()]);
+    for (label, make, [work, charges], storage, elements) in all_lists {
         let iterator = make();
         let run = |c: &mut Context| materialize(&iterator, c);
         assert_eq!(needs_work(label, work, run), charges, "{label}");
@@ -749,10 +779,11 @@ fn steps() -> Vec<StepBounds> {
             Box::new(|| permutations(&first(3), 3)),
             5,
             [
-                // One source, and the empty tuple with 3, 2 and 1: two steps for
-                // the cost of each, its copy and two steps for the copy.
+                // One source and three positions, and the empty tuple with 3, 2
+                // and 1: two steps for the cost of each, its copy and two steps
+                // for the copy.
                 1 + 2
-                    + 1
+                    + (1 + 3)
                     + (9 + 3 * 4 + (7 + 7 + 6) + (4 + 1))
                     // The next positions after [2, 1, 0]: they are valid, by one
                     // unit for each, one at the end, and 1 + 2 + 3 for those
@@ -866,8 +897,9 @@ fn lists() -> Vec<ListBounds> {
             Box::new(|| product(&[first(2), first(3)])),
             [
                 1 + 9
-                    // The path, two sources, and the tuple of two numbers.
-                    + 6 * (2 + 2 + (9 + 2 * (2 + 1 + 2) + 4))
+                    // The path, two sources and two positions, and the tuple of two
+                    // numbers.
+                    + 6 * (2 + (2 + 2) + (9 + 2 * (2 + 1 + 2) + 4))
                     + (10 + 11 + 11 + 11 + 12 + 12)
                     // The next positions: no empty source, valid positions, the
                     // copy, 1, 1, 2, 1, 1 and 3 steps, and five copies back.
@@ -890,7 +922,7 @@ fn lists() -> Vec<ListBounds> {
             [
                 1 + 9
                     // Every number is in six tuples: 6 * (5 + 6 + 6 + 7) bytes.
-                    + 12 * (2 + 1 + (9 + 2 * (2 + 1 + 2) + 4))
+                    + 12 * (2 + (1 + 2) + (9 + 2 * (2 + 1 + 2) + 4))
                     + 144
                     // The next positions: 3 + 3 to find them valid, the copy, the
                     // search, and eleven copies back. The search takes 5 units
@@ -915,7 +947,7 @@ fn lists() -> Vec<ListBounds> {
             [
                 1 + 9
                     // Every number is in four tuples: 4 * (5 + 6 + 6 + 7 + 7).
-                    + 10 * (2 + 1 + (9 + 2 * (2 + 1 + 2) + 4))
+                    + 10 * (2 + (1 + 2) + (9 + 2 * (2 + 1 + 2) + 4))
                     + 124
                     // The search takes 2 units when the last position moves, 4
                     // when the first one does, and 3 at the end.
@@ -963,11 +995,13 @@ fn driven(iterator: &IteratorValue, count: usize) -> (IteratorValue, u64) {
     let mut context = wide();
     let mut cursor = Cursor::new(iterator);
     for _ in 0..count {
-        let (next, Poll::Complete(_)) = cursor.poll(&mut context).unwrap();
+        let Poll::Complete(next, _) = cursor.poll(&mut context).unwrap() else {
+            panic!("a step without a function stops");
+        };
         cursor = next;
     }
     assert_eq!(context.retained(), Storage::ZERO);
-    (cursor.finish(), context.work_used())
+    (cursor.finish().unwrap(), context.work_used())
 }
 
 fn shown(outcome: &IteratorStep) -> String {
@@ -1329,6 +1363,12 @@ fn a_forecast_rejects_before_the_first_step() {
             roomy(),
             LimitField::Nodes,
         ),
+        // The function would fail at the first element.
+        (
+            map(&range(0, 5, 1), "fn bad(x) = 1/0"),
+            nodes,
+            LimitField::Nodes,
+        ),
     ] {
         let contexts = [
             tight(limits),
@@ -1475,6 +1515,50 @@ fn the_work_of_a_step_does_not_depend_on_other_holders() {
     }
 }
 
+/// It is the same where functions are called: a `map` and a `filter` in a `zip` that
+/// nothing else holds, and ones that do not change, since another iterator holds them.
+#[test]
+fn the_work_with_functions_does_not_depend_on_other_holders() {
+    let make = || {
+        let left = map(&range(0, 3, 1), "fn inc(x) = x + 1");
+        let right = filter(&counter(0, 1), BIG);
+        (zip(&left, &right), [left, right])
+    };
+    let collect = |iterator: &IteratorValue| {
+        let mut context = wide();
+        let list = materialize(iterator, &mut context).unwrap();
+        assert_eq!(context.retained(), Storage::ZERO);
+        (list.display(&mut wide()).unwrap(), context.work_used())
+    };
+    let (shared, parts) = make();
+    let before = parts.each_ref().map(stored);
+    let with = collect(&shared);
+    assert_eq!(with.0, "list(tuple(1, 2), tuple(2, 3), tuple(3, 4))");
+    assert_eq!(parts.each_ref().map(stored), before);
+    let (alone, parts) = make();
+    drop(parts);
+    assert_eq!(collect(&alone), with);
+
+    // And step by step, where the iterator of the step before is held or is not.
+    let steps = |is_held: bool| {
+        let (mut iterator, parts) = make();
+        let mut held = is_held.then(|| parts.to_vec());
+        drop(parts);
+        let mut context = wide();
+        let mut seen = Vec::new();
+        for _ in 0..9 {
+            let advance = step(&iterator, &mut context).unwrap();
+            seen.push(shown(&advance.outcome));
+            let before = std::mem::replace(&mut iterator, advance.next);
+            if let Some(held) = &mut held {
+                held.push(before);
+            }
+        }
+        (seen, stored(&iterator), context.work_used())
+    };
+    assert_eq!(steps(true), steps(false));
+}
+
 #[test]
 fn cancellation_deadline_and_stricter_receiving_limits_cover_retained_inputs() {
     let iterator = range(0, 2, 1);
@@ -1568,10 +1652,11 @@ fn values_beyond_a_limit_are_refused_before_their_charge() {
         (repeat(&number(1)), nodes(3), LimitField::Nodes, 2),
         // The access of the element and two steps for its cost.
         (elements(&first(1)), nodes(4), LimitField::Nodes, 2 + 3),
-        // One source; then the empty tuple with its (1, 8), and two steps for the
-        // cost of the first element, which fits by itself and not in the tuple.
-        (choices.clone(), nodes(6), LimitField::Nodes, 2 + 1),
-        (choices, nodes(7), LimitField::Nodes, 2 + 1 + 9 + 2),
+        // One source and three positions; then the empty tuple with its (1, 8), and
+        // two steps for the cost of the first element, which fits by itself and not in
+        // the tuple.
+        (choices.clone(), nodes(6), LimitField::Nodes, 2 + 4),
+        (choices, nodes(7), LimitField::Nodes, 2 + 4 + 9 + 2),
     ] {
         let mut context = tight(limits);
         let error = step(&iterator, &mut context).unwrap_err();
@@ -1747,6 +1832,264 @@ fn the_work_of_a_permutation_step_is_cubic_in_its_positions_only() {
     for n in [256, 512, 1_024] {
         assert_eq!(worst_move(n, 8), 323, "{n}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Functions
+
+/// Gives true for a number above 1.
+const BIG: &str = "fn big(x) := { if x > 1 then { true } else { false } }";
+
+/// The outcome of each of the first `count` steps.
+fn outcomes(iterator: &IteratorValue, count: usize) -> Vec<String> {
+    let outcome = |n| shown(&step(&after(iterator, n), &mut wide()).unwrap().outcome);
+    (0..count).map(outcome).collect()
+}
+
+#[test]
+fn a_map_gives_results_and_a_filter_gives_elements() {
+    let three = range(0, 3, 1);
+    let next = map(&three, "fn inc(x) = x + 1");
+    assert_eq!(stored(&next), "map [range 0 3 1] by inc");
+    assert_eq!(outcomes(&next, 5), ["1", "2", "3", "done", "done"]);
+    assert_eq!(numbers(&run_through(&next)), "(1 2 3)");
+    assert_eq!(stored(&after(&next, 4)), "map [range 3 3 1] by inc");
+
+    let more = function("fn add(x) = x + k", &[("k", &number(10))]);
+    let added = three.map(&more, &mut wide()).unwrap();
+    assert_eq!(numbers(&run_through(&added)), "(10 11 12)");
+
+    let big = filter(&range(0, 4, 1), BIG);
+    assert_eq!(stored(&big), "filter [range 0 4 1] by big");
+    assert_eq!(
+        outcomes(&big, 6),
+        ["skip", "skip", "2", "3", "done", "done"]
+    );
+    assert_eq!(numbers(&run_through(&big)), "(2 3)");
+
+    // One in the other, and below a `zip`, which passes a skip on.
+    let both = filter(&map(&three, "fn inc(x) = x + 1"), BIG);
+    assert_eq!(numbers(&run_through(&both)), "(2 3)");
+    let both = map(&filter(&three, BIG), "fn inc(x) = x + 1");
+    assert_eq!(numbers(&run_through(&both)), "(3)");
+    let pairs = zip(&list_iterator(&[7, 8, 9]), &filter(&range(0, 4, 1), BIG));
+    let steps = [
+        "skip",
+        "skip",
+        "skip",
+        "tuple(7, 2)",
+        "skip",
+        "tuple(8, 3)",
+        "skip",
+        "done",
+        "done",
+    ];
+    assert_eq!(outcomes(&pairs, 9), steps);
+
+    // An element of any kind is the argument, and so is the result of any kind.
+    let item = tuple_of(&[text("a"), number(2)]);
+    let first = map(&repeat(&item), "fn first(t) := { run col-elem(t, 0) }");
+    assert_eq!(outcomes(&first, 1), ["\"a\""]);
+}
+
+fn list_iterator(items: &[i64]) -> IteratorValue {
+    elements(&list(items))
+}
+
+/// What a step and the list of all elements end in, and that both leave the iterator
+/// as it was.
+fn ends_in(iterator: &IteratorValue, check: impl Fn(Result<Settled<()>>)) {
+    let before = stored(iterator);
+    let mut context = wide();
+    let done = |state: Option<MathState>| state.map_or(Settled::Value(()), Settled::State);
+    check(beside(
+        |c| Ok(done(iterator.step(c)?.state())),
+        &mut context,
+    ));
+    check(beside(
+        |c| Ok(done(iterator.materialize(c)?.state())),
+        &mut context,
+    ));
+    assert_eq!(stored(iterator), before);
+}
+
+#[test]
+fn a_filter_decides_by_a_truth_value_and_a_function_may_end_in_a_state() {
+    let source = list_iterator(&[1, 2]);
+    let undecided = |result: Result<Settled<()>>| {
+        assert!(matches!(result, Ok(Settled::State(MathState::Undecided))));
+    };
+    ends_in(
+        &filter(&source, "fn same(x) := { run col-equal(x, y) }"),
+        undecided,
+    );
+    let branch = "fn sign(x) := { if y > 0 then { x } else { -x } }";
+    ends_in(&map(&source, branch), undecided);
+    ends_in(&filter(&source, branch), undecided);
+
+    let fault = |kind: FaultKind| {
+        move |result: Result<Settled<()>>| {
+            let error = result.expect_err("an error");
+            assert_eq!(error.kind(), ErrorKind::Fault(kind));
+            assert_eq!((error.span(), error.frames().len()), (None, 0));
+        }
+    };
+    ends_in(
+        &filter(&source, "fn same(x) = x"),
+        fault(FaultKind::Unsupported),
+    );
+    for apply in [map, filter] {
+        let pole = apply(&source, "fn pole(x) = 1/(x - x)");
+        ends_in(&pole, fault(FaultKind::DivisionByZero));
+        let two = apply(&source, "fn two(x, y) = x");
+        ends_in(&two, fault(FaultKind::InvalidBinding));
+        let none = apply(&source, "fn none() = 1");
+        ends_in(&none, fault(FaultKind::InvalidBinding));
+    }
+
+    // An error at a later element gives no part of the list, and the elements before
+    // it come from the steps.
+    let inverse = map(&range(-1, 2, 1), "fn inv(x) = 1/x");
+    assert_eq!(outcomes(&inverse, 1), ["-1"]);
+    let error = after(&inverse, 1).step(&mut wide()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+    let error = materialize(&inverse, &mut wide()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+
+    // Without an element nothing is called.
+    let empty = map(&range(0, 0, 1), "fn two(x, y) = x");
+    assert_eq!(outcomes(&empty, 1), ["done"]);
+    for value in [number(1), list(&[1])] {
+        for apply in [IteratorValue::map, IteratorValue::filter] {
+            let error = apply(&source, &value, &mut wide()).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+        }
+    }
+}
+
+/// The body gives its argument. The function costs (5, 12), for its name, its
+/// parameter and its three nodes.
+const ID: &str = "fn id(x) := { x }";
+
+/// The steps with functions. A result takes one unit more, and so does the copy of the
+/// element for the function of a `filter`. A call of `id` takes 13 units: one each to
+/// open the frame, to count it, to set its cost, for the block, for the expression, for
+/// the return and to go on with the step, and three each to bind and to read `x`. These
+/// are nine charges, and one of no unit when the first call of the step starts the
+/// machine; the forecast of the stage is another one.
+fn steps_with_functions() -> Vec<StepBounds> {
+    // While the function reads `x`, there are the iterator, which is the source (2, 17)
+    // with (1, 8) and the stage (1, 16) with the function, the frame with the name and
+    // the value, and the value that is read. A `filter` keeps the element as well.
+    let held = Storage::new(3 + 6, 25 + 28);
+    let (mapped, kept) = (
+        Storage::new(held.nodes + 2, held.bytes + 3),
+        Storage::new(held.nodes + 3, held.bytes + 4),
+    );
+    let call = 13 + 17;
+    vec![
+        (
+            "map(repeat(true), id)",
+            Box::new(|| map(&repeat(&truth(true)), ID)),
+            0,
+            [1 + 2 * 2 + 1 + (2 + 17) + call, 6 + 2 + (1 + 9) + 2],
+            mapped,
+            "true",
+        ),
+        (
+            "filter(repeat(true), id)",
+            Box::new(|| filter(&repeat(&truth(true)), ID)),
+            0,
+            [1 + 2 * 2 + 2 + (2 + 17) + call, 7 + 2 + (1 + 9) + 2],
+            kept,
+            "true",
+        ),
+        (
+            "filter(repeat(false), id)",
+            Box::new(|| filter(&repeat(&truth(false)), ID)),
+            0,
+            [1 + 2 * 2 + 2 + (2 + 17) + call, 7 + 2 + (1 + 9) + 2],
+            kept,
+            "skip",
+        ),
+        (
+            "map(map(repeat(true), id), id)",
+            Box::new(|| map(&map(&repeat(&truth(true)), ID), ID)),
+            0,
+            [1 + 2 * 3 + 2 + (2 + 17) + 2 * call, 9 + 2 + 1 + 2 * (9 + 2)],
+            Storage::new(mapped.nodes + 6, mapped.bytes + 28),
+            "true",
+        ),
+        (
+            "map(range(0, 0), id)",
+            Box::new(|| map(&range(0, 0, 1), ID)),
+            0,
+            // The range is at its end, and nothing is called.
+            [1 + 2 * 2 + 1, 6],
+            Storage::new(5 + 6, 37 + 28),
+            "done",
+        ),
+    ]
+}
+
+/// The list of all elements with a function.
+fn list_with_a_function() -> ListBounds {
+    (
+        "map(list(true, false), id)",
+        Box::new(|| {
+            let source = list_of(&[truth(true), truth(false)]);
+            map(&elements(&source), ID)
+        }),
+        [
+            1 + 9
+                // The path, the element of the list, its forecast and its stage; the
+                // call, and the forecast and the stage of the `map`.
+                + 2 * (2 * 2 + 1 + (1 + 2 + 2) + 1 + 13)
+                + 2 * (18 + 17)
+                + 1
+                // The elements in the list, the end, and the walk of the result.
+                + 2 * 2
+                + 2 * 2
+                + (3 + 1),
+            2 + 1 + 2 * (2 * 2 + 1 + (1 + 2 + 1 + 1 + 1) + 9 + 2) + 2 + 2 * 2 + 4,
+        ],
+        // The list with one element, the iterator without the byte of the forecast of
+        // its source, and the call as in a step.
+        Storage::new(2 + 11 + 2, 9 + 63 + 3),
+        "list(true, false)",
+    )
+}
+
+/// A `map` has the forecast of its source, and a `filter` only when this is 0 or
+/// `Never`.
+#[test]
+fn a_filter_forecasts_only_the_end_and_endlessness() {
+    use IteratorForecast::{Never, Unknown};
+    let unknown = filter(&range(0, 2, 1), BIG);
+    let rows = [
+        (range(0, 0, 1), exactly(0), exactly(0)),
+        (range(0, 300, 1), exactly(300), Unknown),
+        (counter(0, 1), Never, Never),
+        (unknown.clone(), Unknown, Unknown),
+    ];
+    for (source, mapped, kept) in rows {
+        assert_eq!(map(&source, "fn id(x) = x").forecast(), &mapped);
+        assert_eq!(filter(&source, BIG).forecast(), &kept);
+    }
+    // The last step that takes an element from the source settles it.
+    assert_eq!(after(&unknown, 1).forecast(), &Unknown);
+    assert_eq!(after(&unknown, 2).forecast(), &exactly(0));
+
+    // A list of an unknown length is made, and a source without end is refused.
+    assert_eq!(
+        numbers(&run_through(&filter(
+            &range(0, 300, 1),
+            "fn no(x) := { false }"
+        ))),
+        "()"
+    );
+    let error = materialize(&filter(&counter(0, 1), BIG), &mut wide()).unwrap_err();
+    assert_eq!(limit_of(&error), LimitField::Nodes);
 }
 
 // ---------------------------------------------------------------------------
@@ -2082,7 +2425,7 @@ fn random_requests_end_with_their_value_or_a_listed_error() {
 
 /// The levels that each way of [`CHAINS`] adds, counted by hand: one for each
 /// stage and one for each container.
-const LEVELS: [u64; 11] = [2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 6];
+const LEVELS: [u64; 14] = [2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 6, 1, 1, 2];
 
 /// `value` has exactly `levels` levels: they are admitted, and one less is
 /// refused.
@@ -2121,11 +2464,16 @@ fn a_value_of_exactly_max_depth_levels_is_admitted() {
     let sources = [first(1), list_of(&[four_levels()]), first(2)];
     has_levels("a source", &valued(product(&sources)), 6);
     for ((label, _, wrap), levels) in CHAINS.into_iter().zip(LEVELS) {
+        // The value that is wrapped has a stage around a number. The function of the
+        // innermost stage is one level deeper: it has two levels beside its source, or
+        // three where it captures the value.
+        let wrapped = wrap(&valued(counter(0, 1)));
+        let applies = stored_name(wrapped.as_iterator().unwrap()).contains("function=");
+        let inner = 1 + u64::from(applies);
         for depth in 1..=3 {
             let label = format!("{label}, depth {depth}");
-            // The value that is wrapped has a stage around a number.
             let value = nested(wrap, depth, 7);
-            has_levels(&label, &value, 1 + depth as u64 * levels);
+            has_levels(&label, &value, inner + depth as u64 * levels);
         }
     }
 }
@@ -2198,6 +2546,9 @@ fn formula(node: &Node) -> Storage {
                 .into_iter()
                 .chain(waiting)
                 .collect()
+        }
+        Stage::Map { source, function } | Stage::Filter { source, function } => {
+            vec![formula(source), function.storage()]
         }
         Stage::Enumeration {
             sources, positions, ..
@@ -2527,7 +2878,22 @@ fn forms() -> Vec<IteratorValue> {
         waiting(&side(), &counter(0, 1), &number(2)),
         zip(&zip(&side(), &side()), &side()),
         zip(&side(), &zip(&side(), &side())),
+        map(&side(), "fn f(x) = x"),
+        map(&side(), "fn g(x) = x"),
+        map(&side(), "fn f(y) = y"),
+        map(&side(), "fn f(x) = x + k"),
+        map(&counter(0, 1), "fn f(x) = x"),
+        map(&map(&side(), "fn f(x) = x"), "fn f(x) = x"),
+        side().map(&captured(1), &mut wide()).unwrap(),
+        side().map(&captured(2), &mut wide()).unwrap(),
+        filter(&side(), "fn f(x) = x"),
+        filter(&counter(0, 1), "fn f(x) = x"),
     ]
+}
+
+/// A function that has captured `n` as `k`.
+fn captured(n: i64) -> Value {
+    function("fn f(x) = x + k", &[("k", &number(n))])
 }
 
 #[test]
@@ -2746,7 +3112,7 @@ type Wrap = fn(&Value) -> Value;
 /// either side of a zip. The number counts the entries that the worklist of
 /// the equality keeps for every level: a position in each container and among
 /// the sources, and the sides of a zip that are still to come.
-const CHAINS: [(&str, usize, Wrap); 11] = [
+const CHAINS: [(&str, usize, Wrap); 14] = [
     ("a list", 1, |v| {
         valued(repeat(&list_of(slice::from_ref(v))))
     }),
@@ -2774,6 +3140,16 @@ const CHAINS: [(&str, usize, Wrap); 11] = [
     ("each container inside a container", 5, |v| {
         let record = record_of("a", &map_of(1, v));
         valued(repeat(&list_of(&[list_of(&[tuple_of(&[record])])])))
+    }),
+    ("the source of a map", 1, |v| {
+        valued(map(v.as_iterator().unwrap(), "fn f(x) = x"))
+    }),
+    ("the source of a filter", 1, |v| {
+        valued(filter(v.as_iterator().unwrap(), "fn f(x) = x"))
+    }),
+    ("a captured value", 2, |v| {
+        let function = function("fn f(x) = x + k", &[("k", v)]);
+        valued(counter(0, 1).map(&function, &mut wide()).unwrap())
     }),
 ];
 
@@ -2880,6 +3256,38 @@ fn a_hundred_thousand_nested_zips_use_a_fixed_stack() {
         passes_every_operation(|| chain(1), "skip");
         let list = materialize(&chain(0), &mut wide()).unwrap();
         assert_eq!(numbers(&list), "()");
+    });
+}
+
+#[test]
+fn a_hundred_thousand_nested_maps_and_filters_use_a_fixed_stack() {
+    on_small_stack(|| {
+        let (next, every) = (
+            function("fn inc(x) = x + 1", &[]),
+            function("fn all(x) := { true }", &[]),
+        );
+        let maps = || {
+            let mut iterator = range(0, 2, 1);
+            for _ in 0..100_000 {
+                iterator = iterator.map(&next, &mut wide()).unwrap();
+            }
+            iterator
+        };
+        passes_every_operation(maps, "term");
+        let list = materialize(&maps(), &mut wide()).unwrap();
+        assert_eq!(numbers(&list), "(100000 100001)");
+        let filters = || {
+            let mut iterator = range(0, 2, 1);
+            for _ in 0..100_000 {
+                iterator = iterator.filter(&every, &mut wide()).unwrap();
+            }
+            iterator
+        };
+        passes_every_operation(filters, "term");
+        assert_eq!(
+            numbers(&materialize(&filters(), &mut wide()).unwrap()),
+            "(0 1)"
+        );
     });
 }
 

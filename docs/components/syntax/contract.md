@@ -1341,10 +1341,7 @@ apart.
 
 The list of `src/syntax/commands.rs` holds the 22 commands that `run NAME(...)`
 may name, with the numbers of operands of each and the operands that are words.
-Of these, `precision`, `approx`, the 8 `col-` commands and the 10 `iter-`
-commands without a user function are operations of the
-[command entry](../command/contract.md) now; `iter-map` and `iter-filter`
-remain planned for release 0.3.
+All of them are operations of the [command entry](../command/contract.md) too.
 
 | Commands | Operands |
 | --- | --- |

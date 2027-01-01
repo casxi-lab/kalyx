@@ -370,10 +370,10 @@ in [PORTING](../../../PORTING.md) say. Its first callers are the command-line
 program, `src/main.rs`, and the calculator job of krepi, built from a pinned
 commit of the library.
 
-The dispatch table holds 101 operations, and its
+The dispatch table holds 103 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 64 operations read roles of the operand table. 54 of them require at least
+- 66 operations read roles of the operand table. 56 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
   `session-clear`, `assume`, `assumptions`, `iter-counter` and `iter-product`
   read only roles that a request may leave out. The other 37 operations read no
@@ -386,11 +386,11 @@ The dispatch table holds 101 operations, and its
   it runs, and `session-get` the bound value, each a term or a value of another
   kind. `col-elem`, `col-field`, `col-lookup`, `literal`, `decode-value`, `program`
   and `call` return a term or a value of another kind, whichever the value that they
-  give is. The other 76 return values of other kinds, written as `answer` lines.
+  give is. The other 78 return values of other kinds, written as `answer` lines.
   The value of a request that commits, of whatever kind, is written as a
-  `committed` line instead. `factor`, `apart`, `approx`, `program` and `call` may
-  also return a state, written as a `state` line, and so may `session-set` when it
-  runs one of them.
+  `committed` line instead. `factor`, `apart`, `approx`, `program`, `call`,
+  `iter-collect` and `iter-step` may also return a state, written as a `state` line,
+  and so may `session-set` when it runs one of them.
 - `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
   enter a nested category of [the fallback line](#the-fallback-line), and so
   does `session-set` when it runs one of them.
@@ -987,12 +987,14 @@ message of an unknown operation are those of the table.
 | `iter-counter` | [value model](../value/contract.md#iterator-commands) | role `step`, optional (defaulting to `1`), read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
 | `iter-repeat` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
 | `iter-list` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-map` | [value model](../value/contract.md#iterator-commands) | role `function`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
+| `iter-filter` | [value model](../value/contract.md#iterator-commands) | role `function`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
 | `iter-zip` | [value model](../value/contract.md#iterator-commands) | role `right`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
 | `iter-product` | [value model](../value/contract.md#iterator-commands) | role `source`, repeatable (`0+`), read with `literal_input`; `input` and `variable` ignored | `Answer::Iterator` | `v0.3.0` |
 | `iter-permutations` | [value model](../value/contract.md#iterator-commands) | role `count`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
 | `iter-combinations` | [value model](../value/contract.md#iterator-commands) | role `count`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Iterator` | `v0.3.0` |
-| `iter-collect` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::List` | `v0.3.0` |
-| `iter-step` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
+| `iter-collect` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::List`, or `Settled::State` | `v0.3.0` |
+| `iter-step` | [value model](../value/contract.md#iterator-commands) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Record`, or `Settled::State` | `v0.3.0` |
 | `encode-value` | [value encoding](../encoding/contract.md#the-operations-of-the-command-entry) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Text` | `v0.3.0` |
 | `decode-value` | [value encoding](../encoding/contract.md#the-operations-of-the-command-entry) | roles of the table: none; `input`, required, read with `literal_input` | the `Answer` of the value | `v0.3.0` |
 | `value-digest` | [value encoding](../encoding/contract.md#the-operations-of-the-command-entry) | roles of the table: none; `input`, required, read with `literal_input` | `Answer::Text` | `v0.3.0` |
@@ -1053,9 +1055,12 @@ and `approx` may return `Settled::State` with `MathState::NotConverged`,
 `MathState::Undecided`, `MathState::IterationLimit`, or
 `MathState::NotApplicable` (emitted as a 5-field `state` line) when certified
 enclosure evaluation does not converge; `program` and `call` return
-`MathState::Undecided` when the condition of an `if` is undecided, and the state of
-a command that they run when it ends in one; `session-set` returns the state of the
-operation that it runs when that operation ends in one.
+`MathState::Undecided` when the condition of an `if` is undecided, and the state in
+which a command that they run ends; `iter-collect` and `iter-step`, and `program` and
+`call` with a `for` over an iterator, return `MathState::Undecided` when the function
+of an `iter-filter` gives `Truth::Unknown`, and the state in which a call of a
+function of the iterator ends; `session-set` returns the state in which the operation
+that it runs ends.
 `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: `eval` and `expand` read their input with `parse`, so
@@ -2081,9 +2086,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 1103$, the message of an unknown operation; $d = 1$;
+   $M = 1126$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1394$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1417$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -2588,10 +2593,13 @@ baseline after every run.
   collection and literal values by bound name, exceeds `max_nodes` while a
   `col-concat` builds its list and `max_work` at the last charge before the
   commit, the unit for binding the finished list, and clears them, and one that
-  binds iterators from all eight constructors, steps a range and a zip,
-  materializes finite iterators, refuses infinite ones, exceeds `max_work` in
-  the middle of an `iter-collect` and again at the unit for binding its
-  finished list, and clears them. It then tests its own
+  binds iterators from the eight constructors without a function, steps a range
+  and a zip, materializes finite iterators, refuses infinite ones, exceeds
+  `max_work` in the middle of an `iter-collect` and again at the unit for binding
+  its finished list, and clears them, and then binds functions and iterators of
+  `iter-map` and `iter-filter`, steps and materializes these, ends one
+  `iter-collect` in an error, one in a state and one at `max_work`, and clears
+  them too. It then tests its own
   measurement and allocates the room in which it records the runs, and the live
   bytes after that are the baseline. Each case then runs 100 times. A run of a
   case with one request creates a context with the limits of the case, executes
@@ -3109,7 +3117,7 @@ $d$ nested frames.
   `seeded_10240_requests_follow_a_model_of_the_stored_names` of the same file,
   as many with operands that name stored values, and, in
   `seeded_random_requests_across_all_collection_and_iterator_operations_never_panic`
-  of `tests/iterator_commands.rs`, 2,048 seeded random requests across all 19
+  of `tests/iterator_commands.rs`, 2,048 seeded random requests across all 21
   collection, literal and iterator operations;
   `deep_nested_zips_stay_within_two_mib_stack_and_default_limits` of the same
   file steps 1,000 nested `iter-zip`s on a 2 MiB stack; each error

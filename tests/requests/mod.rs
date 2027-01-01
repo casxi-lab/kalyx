@@ -15,7 +15,7 @@ use kalyx::{Limits, Request};
 pub type Row = (&'static [&'static str], &'static str, i32, &'static str);
 
 /// The rows at the start of [`REQUESTS`] that hold one operation each.
-const OPERATIONS_WITH_A_ROW: usize = 100;
+const OPERATIONS_WITH_A_ROW: usize = 102;
 
 /// The request of `session-vars`, which reads nothing.
 const SESSION_VARS: Row = (
@@ -66,7 +66,7 @@ pub fn request(row: &Row) -> (Request, Limits) {
 }
 
 /// The requests.
-pub const REQUESTS: [Row; 126] = [
+pub const REQUESTS: [Row; 128] = [
     (
         &["eval", "1 + 2"],
         "eval\t\t1 + 2",
@@ -790,6 +790,18 @@ pub const REQUESTS: [Row; 126] = [
         "iter-list\t\t[1, 2]",
         0,
         "answer\t0\t0\t0\titerator\titerator(list, position=0, length=2)\t-\t-\n",
+    ),
+    (
+        &["--operand", "function=2", "iter-map", "1"],
+        "iter-map\t\t1\t\tfunction=2",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected an iterator\n",
+    ),
+    (
+        &["--operand", "function=2", "iter-filter", "1"],
+        "iter-filter\t\t1\t\tfunction=2",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected an iterator\n",
     ),
     (
         &["--operand", "right=2", "iter-zip", "1"],
