@@ -1767,8 +1767,8 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
 
   Inside a value of the [first part](#formal-specification-partition), sums of
   storage costs saturate at `2^64 - 1` in the library; a cost is read as the
-  smaller of the exact sum and that bound. The sums of containers, iterators, functions
-  and programs are exact, and one beyond `2^64 - 1` fails with
+  smaller of the exact sum and that bound. The sums of containers, iterators, functions,
+  programs and random streams are exact, and one beyond `2^64 - 1` fails with
   `ErrorKind::ResourceLimit`.
 - **Validating a value again.** Decoding repeats the checks that made the value: a
   primality test, a factorization that shows a minimal polynomial irreducible, the
@@ -2204,7 +2204,7 @@ The definitions of `verification/Kalyx/Spec/Encoding/` for [part
 | --- | --- | --- |
 | `Rejection.invalid`, `.unverified`, `.unsupported`, `.resourceLimit` | `FaultKind::InvalidEncoding`, `VerificationFailure`, `Unsupported`; `ErrorKind::ResourceLimit` with its `LimitField` | |
 | `Byte`, `Dec`, `need`, `rejection`, `Rejection.isResourceLimit`, `isResourceLimitDec` | `u8`, `Result`, `invalid` | A byte of the specification is a natural number, so its decoder also checks that it is below 256. |
-| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf`; `check_beside`, `Standing::admit` and `Input::take` inside another value, and `check_beside` also for an `assumption-scope` that is a value of its own | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. `rejected_number` and `join_leaf` serve a leaf that no value has. Inside another value the cost of what was read before is added to each comparison. |
+| `charge`, `budgetLe`, `exceeds`, `firstExceeded`, `firstLimitFailure`, `within` | `Context::check_storage` in `Term::number`, `Binary64Value::from_bits`, `Value::from_atom` and `CostMeter::add`, at the start of `read_payload` and in `started`, and in `rejected_number` and `join_leaf`; `check_beside`, `Standing::admit` and `Input::take` inside another value, and `check_beside` also for an `assumption-scope` that is a value of its own; `check_cost` of `src/encoding/streams.rs` for a `random-stream` | The nodes are reported before the bytes. `read_payload` and `started` begin with the least cost of a value, and `CostMeter::add` compares the sum of what was read, in a payload and in a `polynomial`. `rejected_number` and `join_leaf` serve a leaf that no value has. Inside another value the cost of what was read before is added to each comparison. |
 | `sentinel`, `digitBase` | `TERMINATOR`, `RADIX` | |
 | `encodeNat` | `Writer::natural`, `Writer::size`, `Integer::to_base255_digits` | |
 | `digitCount`, `bitCap` | `digit_count`, `digit_cap` | |
@@ -2267,7 +2267,7 @@ the value model.
 
 | Specification | Rust | Notes |
 | --- | --- | --- |
-| `DataValue`, `Stage`, `LeafStage`, `StageRow`, `EnumKind`, `Forecast` | `Value` with `Tree`, `UserFunction`, `CompiledProgram`, `Stage`, `OpenRow`, `EnumerationKind`, `IteratorForecast` | The variant of `apply` has no counterpart yet. |
+| `DataValue`, `Stage`, `LeafStage`, `StageRow`, `EnumKind`, `Forecast` | `Value` with `Tree`, `UserFunction`, `CompiledProgram`, `RandomStream`, `Stage`, `OpenRow`, `EnumerationKind`, `IteratorForecast` | The variant of `apply` has no counterpart yet. |
 | `Measure`, `DataValue.fold`, `foldList`, `foldFields`, `foldEntries`, `foldSources`, `foldLeaf`, `foldPending`, `foldStage`, `LeafStage.map`, `LeafStage.held`, `Stage.held`, `Stage.subtrees`, `Stage.size` | `Walk` of `src/encoding/pieces.rs`; `NestedReader` and `StageTable` | The walk of the encoder and the stack of the decoder replace the recursion. |
 | `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | |
 | `DataValue.encodeBody`, `encodeParts`, `encodeRow`, `encodeLeaf`, `Stage.rows` | `list_pieces`, `write_pieces`, `RowTable` | The walk lists the pieces of the encoding, and the number of the rows is filled in when the table ends. |
@@ -2296,8 +2296,8 @@ the value model.
 
 The steps of `Stepping.lean` are those of the [value
 model](../value/contract.md#steps-and-materialization) and not of the encoding. Of part
-3 the code has the functions and programs, the stored values and the entry points that
-charge a context. `src/encoding/programs.rs` and `src/program/measure.rs` are the
+3 the code has the functions and programs, the random streams, the stored values and the
+entry points that charge a context. `src/encoding/programs.rs` and `src/program/measure.rs` are the
 counterpart of `Programs.lean` and of the readers and writers of syntax in
 `ProgramCodec.lean`, with one loop over a stack of open nodes in place of the recursion,
 and `NestedReader::begin_function` and `Visit::Captures` that of `readFunction` and
@@ -2381,9 +2381,9 @@ a table of inputs and values that holds the order of the checks limit by limit; 
 integers that a range and a count give, as pending values and as elements of a list,
 each read back; literals of exactly the default `max_depth` and one more; and a list of
 as many numbers as the default `max_nodes` admits.
-`src/encoding/collection_boundary_tests.rs` holds the boundaries of 18 representative
-values, a function with two captured values and a program among them, in all six
-entries, chains of 100,000 levels and of 20,000 mixed levels on a stack of 2 MiB, and
+`src/encoding/collection_boundary_tests.rs` holds the boundaries of 19 representative
+values, a function with two captured values, a program and a random stream among them, in
+all six entries, chains of 100,000 levels and of 20,000 mixed levels on a stack of 2 MiB, and
 256 fixed-seed random values with mutated encodings.
 
 `src/encoding/program_tests.rs` has the syntax of functions and programs: the bytes of
@@ -2396,7 +2396,8 @@ containers, and a chain of 100,000 functions on a stack of 2 MiB.
 `tests/random_streams.rs` has the streams: one input for each field that is missing, that
 no stream has or that is above its limit, the storage that is compared before the first
 label is read, alone and inside a list, a path longer than `max_depth` in both directions,
-and the exact limits and the cancellation at every charge.
+and the exact limits and the cancellation at every charge; and the work of both
+directions.
 
 Of the following suites, 1, 4 and 5 cover all 53 kinds. Their lists are compared with
 `VALUE_KINDS`, so they fail when a kind is registered without its tests. The stages that

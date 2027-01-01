@@ -35,10 +35,13 @@
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 //!
+//! A stream is for results that can be reproduced, not for secrets. Do not make
+//! keys, passwords or tokens with it: the same seed gives the same bytes to
+//! everyone, and the display and the encoding of a stream show its key. Nothing
+//! here reads randomness from the operating system.
+//!
 //! The generator is the block function of ChaCha20 (RFC 8439), written in this
-//! crate. The streams serve reproducible computation; nothing here reads
-//! randomness from the operating system or makes a secret key. The rules of this
-//! module are stated in the component contract,
+//! crate. The rules of this module are stated in the component contract,
 //! `docs/components/random-stream/contract.md`.
 
 mod chacha;
@@ -353,12 +356,21 @@ impl StorageCost for RandomStream {
     }
 }
 
+/// The logical bytes of a stream with `labels` labels in its path, or `None`
+/// beyond `u64::MAX`, for a number of labels that only an input can declare.
+pub(crate) const fn stream_bytes(labels: u64) -> Option<u64> {
+    match LABEL_BYTES.checked_mul(labels) {
+        Some(bytes) => bytes.checked_add(ROOT_BYTES),
+        None => None,
+    }
+}
+
 /// The storage cost of a stream with `labels` labels in its path.
-pub(crate) const fn stream_cost(labels: u64) -> Storage {
-    Storage::new(
-        1,
-        ROOT_BYTES.saturating_add(LABEL_BYTES.saturating_mul(labels)),
-    )
+const fn stream_cost(labels: u64) -> Storage {
+    match stream_bytes(labels) {
+        Some(bytes) => Storage::new(1, bytes),
+        None => Storage::new(1, u64::MAX),
+    }
 }
 
 /// The nonce of the blocks whose number has the upper half `high`. Its first

@@ -4,11 +4,12 @@
 //! compared with `max_depth` by itself, in writing and in reading, and adds
 //! nothing to the depth of the value.
 
-use crate::random::{RandomStream, stream_cost};
+use crate::context::Storage;
+use crate::random::{RandomStream, stream_bytes};
 use crate::{Context, LimitField, Result};
 
 use super::codes::{algorithm_code, algorithm_from_code};
-use super::fields::{Standing, check_beside};
+use super::fields::Standing;
 use super::reader::Reader;
 use super::writer::Writer;
 
@@ -59,12 +60,30 @@ pub(super) fn read_stream(
     let key = read_key(reader)?;
     let counter = read_word(reader, context)?;
     let labels = reader.size(LimitField::Depth, context)?;
-    check_beside(standing.held(), stream_cost(labels), context)?;
+    check_cost(standing.held(), labels, context)?;
     let mut path = Vec::new();
     while (path.len() as u64) < labels {
         path.push(read_word(reader, context)?);
     }
     Ok(RandomStream::from_fields(algorithm, key, counter, path))
+}
+
+/// Compares the cost of a stream with `labels` labels together with `held`, the
+/// cost of what was read before it. The sum is exact: one beyond `u64::MAX`
+/// exceeds every limit.
+///
+/// # Errors
+///
+/// `ResourceLimit` for `max_nodes`, or else for `max_storage_bytes`.
+fn check_cost(held: Storage, labels: u64, context: &Context) -> Result<()> {
+    let nodes = held.nodes.checked_add(1);
+    let bytes = match stream_bytes(labels) {
+        Some(bytes) => held.bytes.checked_add(bytes),
+        None => None,
+    };
+    context.check_bound_at(LimitField::Nodes, nodes, None)?;
+    context.check_bound_at(LimitField::StorageBytes, bytes, None)?;
+    Ok(())
 }
 
 /// The 32 bytes of a key.

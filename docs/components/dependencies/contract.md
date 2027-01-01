@@ -451,7 +451,7 @@ External callers and command-line users access canonical value encoding,
 content digests, and pure-computation cache keys through these public entry
 names (all charging library functions take `context: &mut Context` last per
 [convention 1](../../conventions/public-api.md#1-request-context-last)).
-All are implemented, for the 52 value kinds that the registry holds so far:
+All are implemented, for all 53 value kinds of the registry:
 
 - **Library entries (`kalyx::encoding`):**
   - `encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>>`

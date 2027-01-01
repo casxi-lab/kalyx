@@ -3,8 +3,8 @@
 //! encodings of strings, collections and iterators.
 //!
 //! The representative values are one for each kind and for each stage, one that
-//! holds most of them, and a number inside as many lists as the default depth
-//! admits, as a `number` and as a `term`.
+//! holds most of them, a number inside as many lists as the default depth
+//! admits, as a `number` and as a `term`, and a random stream.
 
 use super::boundary_tests::{HELD, check_decoding, mutated, random_limits, run, with_limit};
 use super::collection_tests::{
@@ -16,6 +16,7 @@ use super::term_boundary_tests::{check_entries, need};
 use super::term_tests::{hex, real_root, term, value_of};
 use super::tests::{
     assert_same, binary64, context_with, decoded, default_context, encoded, exceeded_field, number,
+    stream,
 };
 use super::*;
 use crate::Limits;
@@ -72,6 +73,14 @@ const fn needs(nodes: u64, storage: u64, depth: u64, bits: u64, longest: u64) ->
 /// The three elements 1, `é` and the list of 2 and 3.
 fn mixed() -> [Value; 3] {
     [int(1), text("é"), ints(&[2, 3])]
+}
+
+// The counter and the labels are not compared with `max_integer_bits`.
+#[test]
+fn a_random_stream_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let key: String = (0..32).map(|byte| format!("{byte:02X} ")).collect();
+    let bytes = format!("01 4D 01 {key}2D 01 FF 02 FF FF 07 FF");
+    check_representative(&stream(300, &[0, 7]), &bytes, &needs(1, 64, 2, 0, 0));
 }
 
 #[test]

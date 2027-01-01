@@ -60,8 +60,13 @@ fn assert_limit(found: &Error, field: LimitField) {
 /// The stream of the key `00 01 … 1f` with these fields, which only a decoding
 /// gives.
 fn stream_of(counter: u64, path: &[u64]) -> RandomStream {
+    stream_of_key(KEY, counter, path)
+}
+
+/// The stream of the key with the hexadecimal digits `key` and these fields.
+fn stream_of_key(key: &str, counter: u64, path: &[u64]) -> RandomStream {
     let fields = [&[counter, path.len() as u64][..], path].concat();
-    let mut bytes = from_hex(&format!("014d01{KEY}"));
+    let mut bytes = from_hex(&format!("014d01{key}"));
     for mut number in fields {
         while number > 0 {
             bytes.push((number % 255) as u8);
@@ -170,7 +175,11 @@ fn streams_are_equal_when_all_their_fields_are() {
     let value =
         |stream: RandomStream| Value::from_random_stream(stream, &mut default_context()).unwrap();
     let base = stream_of(5, &[1, 2]);
+    // The key with another first byte, and with another last byte.
+    let (first, last) = (format!("01{}", &KEY[2..]), format!("{}1e", &KEY[..62]));
     let others = [
+        stream_of_key(&first, 5, &[1, 2]),
+        stream_of_key(&last, 5, &[1, 2]),
         stream_of(6, &[1, 2]),
         stream_of(5, &[1, 3]),
         stream_of(5, &[2, 1]),
@@ -288,6 +297,41 @@ fn the_storage_is_compared_before_the_labels_are_read() {
 
 // The path counts against `max_depth` in writing as in reading, though the
 // depth of the value is 0.
+// The cost of 2^61 - 6 labels is 2^64 bytes, which no limit admits; that of one
+// label less fits under the greatest one, and the labels are then missing.
+#[test]
+fn the_cost_of_a_declared_number_of_labels_is_exact() {
+    let limits = Limits::new()
+        .with_max_depth(u64::MAX)
+        .with_max_storage_bytes(u64::MAX);
+    let declared = |mut labels: u64| {
+        let mut digits = String::new();
+        while labels > 0 {
+            digits.push_str(&format!("{:02x}", labels % 255));
+            labels /= 255;
+        }
+        format!("4d01{KEY}ff{digits}ff")
+    };
+    let greatest = (1 << 61) - 7;
+    for (labels, field) in [
+        (greatest, None),
+        (greatest + 1, Some(LimitField::StorageBytes)),
+        (1 << 61, Some(LimitField::StorageBytes)),
+        (u64::MAX, Some(LimitField::StorageBytes)),
+    ] {
+        let bytes = from_hex(&format!("01{}", declared(labels)));
+        let error = decode_value(&bytes, &mut context(limits)).unwrap_err();
+        match field {
+            Some(field) => assert_limit(&error, field),
+            None => assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::InvalidEncoding)),
+        }
+        // With the list around it, the cost of one label less is too large too.
+        let bytes = from_hex(&format!("014501ff{}", declared(labels)));
+        let error = decode_value(&bytes, &mut context(limits)).unwrap_err();
+        assert_limit(&error, LimitField::StorageBytes);
+    }
+}
+
 #[test]
 fn a_path_longer_than_the_greatest_depth_has_no_encoding() {
     let value = Value::from_random_stream(stream_of(0, &[1, 2, 3]), &mut default_context());
@@ -338,6 +382,44 @@ fn the_encoding_observes_exact_limits_and_every_cancellation() {
     let bytes = encode_value(&list, &mut default_context()).unwrap();
     assert_boundaries(|c| encode_value(&list, c).map(drop));
     assert_boundaries(|c| decode_value(&bytes, c).map(drop));
+}
+
+// The storage is compared before anything is charged.
+#[test]
+fn a_stream_that_does_not_fit_charges_nothing() {
+    let stream = stream_of(0, &[4]);
+    let under = |bytes: u64| context(Limits::new().with_max_storage_bytes(bytes));
+    let seed = Integer::from(42_i64);
+    for needed in [48, 56, 64] {
+        for (bytes, fits) in [(needed, true), (needed - 1, false)] {
+            let c = &mut under(bytes);
+            let result = match needed {
+                48 => RandomStream::from_seed(&seed, c).map(drop),
+                56 => stream.next_block(c).map(drop),
+                _ => stream.fork(9, c).map(drop),
+            };
+            match result {
+                Ok(()) => assert!(fits && c.work_used() > 0),
+                Err(error) => {
+                    assert!(!fits, "{needed}");
+                    assert_limit(&error, LimitField::StorageBytes);
+                    assert_eq!(c.work_used(), 0);
+                }
+            }
+        }
+    }
+}
+
+// Writing charges each byte and each number, reading each byte and the value.
+#[test]
+fn the_encoding_charges_what_the_contract_states() {
+    let value = Value::from_random_stream(stream_of(300, &[0, 7]), &mut default_context());
+    let c = &mut default_context();
+    let bytes = encode_value(&value.unwrap(), c).unwrap();
+    assert_eq!((bytes.len(), c.work_used()), (43, 43 + 4));
+    let c = &mut default_context();
+    decode_value(&bytes, c).unwrap();
+    assert_eq!(c.work_used(), 43 + 1);
 }
 
 // A block is charged by its bytes, and every new stream by its labels.

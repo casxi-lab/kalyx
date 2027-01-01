@@ -24,8 +24,8 @@ with the variant `Answer::RandomStream`, and their encoding
 (`src/encoding/streams.rs`). [Sampling and
 permutation](#sampling-and-permutation-algorithms) and the [four
 commands](#command-interface-planned) are planned for release 0.3. Until they are
-implemented, only the library makes a stream, and a request gets one only by
-`decode-value`.
+implemented, no operation of the command entry makes a stream: a program makes one
+with the functions of `kalyx::random`, and a request reads one with `decode-value`.
 
 ## Scope
 
@@ -59,7 +59,7 @@ implemented, only the library makes a stream, and a request gets one only by
 ### In-crate ChaCha20 block function (RFC 8439)
 
 - **Zero external PRNG dependencies.** The 20-round ChaCha20 block function
-  `chacha20_block(key: [u8; 32], block_counter: u32, nonce: [u8; 12]) -> [u8; 64]`
+  `chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64]`
   is implemented directly inside `kalyx` in safe Rust using pure `u32` ARX
   operations (`wrapping_add`, `^`, `rotate_left`) and explicit little-endian
   conversions, with zero `unsafe`, zero external PRNG crates, zero runtime CPU
@@ -105,7 +105,13 @@ Two streams are equal when all four fields are: a stream stands for its state, s
 `Value::equal` of two values in different states is `Truth::False`. A `RandomStream` is
 immutable. No operation changes the stream that it is given, and one that takes blocks
 returns the stream that goes on after them, so an error or a cancellation leaves nothing
-to undo.
+to undo. A comparison of two streams charges one work unit and one per label of the
+longer path.
+
+The methods `algorithm`, `key`, `counter` and `fork_path` of a stream give its fields,
+and `display` its [text](#canonical-display-and-wire-encoding).
+`RandomAlgorithm::keyword` is the name of the algorithm in the text. A stream becomes a
+value by `Value::from_random_stream`, and `Value::as_random_stream` gives it back.
 
 The Rust library module `kalyx::random` also exposes:
 
@@ -177,7 +183,17 @@ advanced stream, the number of 64-byte blocks consumed, and the value.
 - **Independence guarantees.** Sibling streams with distinct labels from the
   same parent are cryptographically independent; a child stream is independent
   of its parent regardless of how many blocks the parent consumed before or
-  after forking; and forking is non-commutative (`[1, 2] != [2, 1]`).
+  after forking; and forking is non-commutative (`[1, 2] != [2, 1]`). This
+  independence is statistical quality and no secrecy ([not for
+  secrets](#not-for-secrets)).
+
+### Not for secrets
+
+A random stream is for results that can be reproduced. It must not be used to make
+keys, passwords, tokens or anything else that has to stay secret: the same seed gives
+the same bytes to everyone, a seed that can be guessed gives its whole stream away, and
+the [display and the encoding](#canonical-display-and-wire-encoding) of a stream show its
+key as it is. The constant first bytes of the nonces only keep blocks and forks apart.
 
 ## Canonical display and wire encoding
 
@@ -185,6 +201,8 @@ advanced stream, the number of 64-byte blocks consumed, and the value.
   `random-stream(chacha20, key=0x<64-lower-hex>, counter=<u64>, path=[<u64>, ...])`
   (matching row 51 of the
   [value-kind registry table](../value/contract.md#new-constructible-kinds-in-release-03-16-kinds-tags-0x400x4f)).
+  The bytes of the text are charged as output before any of it is written. There is no
+  input syntax for a stream.
 - **Canonical wire encoding (tag `0x4D`).** Following the carrier primitives
   and receiving limit checks of
   [stable value encoding and digests](../encoding/contract.md#wire-format-and-primitives),
@@ -202,6 +220,8 @@ advanced stream, the number of 64-byte blocks consumed, and the value.
     gives, since neither the seed nor the parent stream is a part of the value.
 
 ## Sampling and permutation algorithms
+
+This section is planned for release 0.3; no code of it exists yet.
 
 ### Unbiased uniform integer sampling on `[low, high]`
 
@@ -265,8 +285,8 @@ release 0.3:
      vector);
    - Section 2.4.2 (first two encryption keystream blocks, counters `1` and
      `2`, nonce `000000000000004a00000000`, 114-byte output, 1 vector);
-   - Appendix A.1 (Test Vectors 1 through 5, covering all-zero key/nonce and
-     single-bit keys, 5 vectors).
+   - Appendix A.1 (Test Vectors 1 through 5: the key of zeros with two counters, two
+     keys with one byte that is not zero, and a nonce that is not zero, 5 vectors).
 2. **End-to-end deterministic regression vectors.**
    [`vectors/random_stream.tsv`](../../../vectors/README.md#random-streams) holds
    24 vectors of `from_seed`, of blocks, of `fork` and of values, which were
@@ -282,7 +302,8 @@ release 0.3:
    `src/random/tests.rs`: the end of the counter (`FaultKind::OutsideDomain`),
    `Limits::max_depth` on `fork`, the exact `max_work`, `max_nodes` and
    `max_storage_bytes` of every operation and one less, cancellation at every charge
-   point, and unchanged streams after success or failure. Those of `low > high`, of a
+   point, no charge when a storage limit fails, and unchanged streams after success or
+   failure. Those of `low > high`, of a
    non-`list` operand to `rand-permute` and of the rejection rounds join them with
    their code.
 5. **Extensible enum, display, and wire tests.** The `compile_fail,E0004`
