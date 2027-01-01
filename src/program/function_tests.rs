@@ -481,7 +481,8 @@ fn the_cost_and_the_depth_of_a_function_are_limited_exactly() {
         let local = CompiledFunction::from_local(local.unwrap(), unit.nodes(), &mut wide());
         UserFunction::new(local.unwrap(), captures(&[("a", captured)]), c)
     };
-    for (captured, depth) in [(&integer(1), 3), (&inner, 3), (&list(&[inner.clone()]), 4)] {
+    let listed = list(std::slice::from_ref(&inner));
+    for (captured, depth) in [(&integer(1), 3), (&inner, 3), (&listed, 4)] {
         let value = Value::from_user_function(build(captured, depth).unwrap(), &mut wide());
         assert_eq!(check_depth(&value.unwrap(), &mut wide()).unwrap(), depth);
         let error = build(captured, depth - 1).unwrap_err();
