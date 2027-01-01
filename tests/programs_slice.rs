@@ -614,8 +614,7 @@ fn replaced(session: &mut Session, name: &str, bindings: &[&str]) -> String {
     answer(session, request("f-subs", name, &roles))
 }
 
-// An immediate function is not evaluated when it is defined, and a parameter may have the
-// name of its function.
+// An immediate function is not evaluated when it is defined.
 #[test]
 fn immediate_hygiene_snapshot_alias_and_simultaneous_parameters() {
     let session = &mut Session::new();
@@ -628,9 +627,9 @@ fn immediate_hygiene_snapshot_alias_and_simultaneous_parameters() {
     assert_eq!(value(session, "call saved(2)"), "7");
     let symbol = request("simplify", "x", &[]);
     bind_to(session, "a", symbol);
-    value(session, "fn hygienic(x) = a + x + arg_0");
+    value(session, "fn hygienic(x) = a + x + __arg0");
     bind(session, "R", "call hygienic(2)");
-    assert_eq!(replaced(session, "R", &["x = 5", "arg_0 = 7"]), "14");
+    assert_eq!(replaced(session, "R", &["x = 5", "__arg0 = 7"]), "14");
     value(session, "fn swap(x, y) = x - y");
     bind(session, "R", "call swap(y, x)");
     assert_eq!(replaced(session, "R", &["x = 2", "y = 7"]), "5");
@@ -641,6 +640,7 @@ fn immediate_hygiene_snapshot_alias_and_simultaneous_parameters() {
     for (source, kind) in [
         ("fn bad(x, x) = x", INVALID),
         ("fn bad(pi) = pi", UNSUPPORTED),
+        ("fn bad(bad) = 1", INVALID),
     ] {
         assert_eq!(failure(session, source), kind, "{source}");
     }
