@@ -246,11 +246,7 @@ impl<H: Host> Machine<'_, H> {
     /// What the order or the condition `node` is, which is `within` the operand.
     fn decided(&mut self, node: usize, within: Within, context: &mut Context) -> Result<Decided> {
         let part = self.written(node, context)?;
-        let mut bound = BTreeSet::new();
-        for scope in self.frame.binders() {
-            context.charge(scope.names.len() as u64)?;
-            bound.extend(scope.names.keys().cloned());
-        }
+        let bound = self.frame.bound(context)?;
         self.host.decide(&part, &bound, within, context)
     }
 

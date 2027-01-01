@@ -3,8 +3,9 @@
 //! session with the value of its argument or, where a `derivative` or a `substitute`
 //! around it binds a symbol in the argument, the argument itself. Both have the same
 //! value with the same condition and the same assumptions, the same state or the same kind
-//! of error, or the one with the calls is not supported as the contract says. Case `i` is
-//! generated from the seed `SEED + i` alone.
+//! of error, or the one with the calls is not supported as the contract says. A function
+//! with an `if` stands for what it gives with what the session assumes, where `t` is not
+//! bound. Case `i` is generated from the seed `SEED + i` alone.
 
 #![allow(
     clippy::unwrap_used,
@@ -26,7 +27,12 @@ const SEED: u64 = 0x0F06_0001_0003_0297;
 const CASES: u64 = 7_000;
 
 /// What the session of each case defines.
-const DEFINITIONS: [&str; 3] = ["fn id(s) := { s }", "fn same(s) = s", "fn two(s) = 2"];
+const DEFINITIONS: [&str; 4] = [
+    "fn id(s) := { s }",
+    "fn same(s) = s",
+    "fn two(s) = 2",
+    "fn one_if(s) := { if s > 0 then { 1 } else { 2 } }",
+];
 
 /// What every session binds: a function value with a condition, a term with a symbol, and
 /// the numbers 0 and 1.
@@ -90,6 +96,8 @@ struct Generator {
     random: Random,
     /// The symbols that the calls around the place bind.
     bound: Vec<&'static str>,
+    /// Whether `t` is positive where nothing binds it, by its value or a fact.
+    is_positive: bool,
     /// The names for the values of calls, each with the text of its value.
     values: Vec<(String, String)>,
     calls: u64,
@@ -116,6 +124,15 @@ impl Generator {
     /// A call, in the place of which the other text has what it stands for.
     fn call(&mut self) -> Pair {
         self.calls += 1;
+        if self.random.below(8) == 0 {
+            // Nothing is known about a bound `t`, as about `z`, whatever the session
+            // assumes, and then the call ends in a state.
+            let is_known = self.is_positive && !self.bound.contains(&"t");
+            return Pair {
+                called: String::from("one_if(t)"),
+                written: String::from(if is_known { "1" } else { "one_if(z)" }),
+            };
+        }
         let function = self.random.pick(&["id", "same"]);
         let (argument, has_bound) = self.polynomial();
         if self.random.below(5) == 0 {
@@ -382,9 +399,22 @@ fn an_operand_with_calls_is_that_with_their_values() {
     let mut counts: BTreeMap<&str, [u64; 4]> = BTreeMap::new();
     let (mut skipped, mut limited, mut calls) = (0, 0, 0);
     for index in 0..CASES {
+        let mut random = Random(SEED.wrapping_add(index));
+        // A symbol that has a value, which has another symbol now and then.
+        let values = [
+            &[][..],
+            &[],
+            &[("t", "3")],
+            &[("t", "y + 1")],
+            &[("x", "2")],
+        ];
+        let values = random.pick(&values);
+        let is_assumed = random.below(2) == 0;
+        let of_t = values.iter().find(|(name, _)| *name == "t");
         let mut generator = Generator {
-            random: Random(SEED.wrapping_add(index)),
+            random,
             bound: Vec::new(),
+            is_positive: of_t.map_or(is_assumed, |(_, text)| *text == "3"),
             values: Vec::new(),
             calls: 0,
         };
@@ -399,15 +429,10 @@ fn an_operand_with_calls_is_that_with_their_values() {
             let outcome = run(&mut session, "fn", definition, &[]);
             assert!(outcome.result().is_ok(), "{outcome:?}");
         }
-        // A symbol that has a value, which has another symbol now and then.
-        let values = [
-            &[][..],
-            &[],
-            &[("t", "3")],
-            &[("t", "y + 1")],
-            &[("x", "2")],
-        ];
-        let values = generator.random.pick(&values);
+        if is_assumed {
+            let outcome = run(&mut session, "assume", "t: positive", &[]);
+            assert!(outcome.result().is_ok(), "{outcome:?}");
+        }
         for (name, text) in values {
             assert!(bind(&mut session, name, "literal", text));
         }
@@ -448,7 +473,7 @@ fn an_operand_with_calls_is_that_with_their_values() {
         };
         assert!(
             unsupported,
-            "case {index}: {operation} {roles:?} with {values:?} and {:?}\n\
+            "case {index}: {operation} {roles:?} with {values:?}, {is_assumed} and {:?}\n\
              {called}\n  {}\n{written}\n  {}",
             generator.values,
             shown(&with),

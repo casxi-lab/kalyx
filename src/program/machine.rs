@@ -32,7 +32,9 @@
 //! binds is a symbol, also in the arguments of a call there. The result of the
 //! call is then part of the operand, so `derivative(f(t), t, 1)` is the derivative
 //! of what `f` makes of `t`. A value with a symbol of that name of its own would
-//! be bound with it, so this is an error.
+//! be bound with it, so this is an error. What is assumed about a symbol of that name
+//! outside is no fact about the variable, so a frame knows the names that are bound
+//! around its call, and the host decides a condition without the facts about them.
 //!
 //! An operand of a session can have calls as well. There the machine runs them alone and
 //! builds nothing else, as the module `operand` says.
@@ -121,11 +123,13 @@ pub(crate) trait Host {
     ) -> Result<Value>;
 
     /// Whether the condition holds for which the expression `text` is 1 and
-    /// otherwise 0, in which `names` stand for their values.
+    /// otherwise 0, in which `names` stand for their values. The names of `bound` are
+    /// variables, about which nothing is assumed.
     fn condition(
         &mut self,
         text: &str,
         names: &BTreeMap<String, Value>,
+        bound: &BTreeSet<String>,
         context: &mut Context,
     ) -> Result<Truth>;
 
@@ -300,7 +304,7 @@ fn run_steps<'a, H: Host, T>(
     let code = Code::Unit(nodes, Rc::new(Calls::of(nodes)), grammar);
     let mut machine = Machine {
         host,
-        frame: LocalFrame::new(code, None),
+        frame: LocalFrame::new(code, None, Rc::default()),
         callers: Vec::new(),
         steps: Vec::new(),
         values: Vec::new(),
@@ -402,6 +406,9 @@ struct LocalFrame<'a> {
     code: Code<'a>,
     scopes: Vec<Scope>,
     cost: Storage,
+    /// The names that a `derivative` or a `substitute` binds around the call of this
+    /// frame, in the frames below it. Frames share them where none is added.
+    bound: Rc<BTreeSet<String>>,
 }
 
 /// The cost of a local name with its value.
@@ -421,12 +428,13 @@ fn taken_out(value: Value, context: &mut Context) -> Result<Value> {
 }
 
 impl<'a> LocalFrame<'a> {
-    fn new(code: Code<'a>, token: Option<Frame>) -> Self {
+    fn new(code: Code<'a>, token: Option<Frame>, bound: Rc<BTreeSet<String>>) -> Self {
         let mut frame = Self {
             token,
             code,
             scopes: Vec::new(),
             cost: Storage::ZERO,
+            bound,
         };
         frame.enter(ScopeKind::Body);
         frame
@@ -547,6 +555,21 @@ impl<'a> LocalFrame<'a> {
     fn binders(&self) -> impl Iterator<Item = &Scope> {
         let scopes = self.scopes.iter();
         scopes.filter(|scope| scope.kind == ScopeKind::Binder)
+    }
+
+    /// The names that a `derivative` or a `substitute` binds here or around the call of
+    /// this frame.
+    fn bound(&self, context: &mut Context) -> Result<Rc<BTreeSet<String>>> {
+        let mut bound = Rc::clone(&self.bound);
+        for scope in self.binders() {
+            context.charge(scope.names.len() as u64)?;
+            if scope.names.keys().all(|name| bound.contains(name)) {
+                continue;
+            }
+            context.charge(bound.len() as u64)?;
+            Rc::make_mut(&mut bound).extend(scope.names.keys().cloned());
+        }
+        Ok(bound)
     }
 }
 
@@ -868,7 +891,8 @@ impl<H: Host> Machine<'_, H> {
     ) -> Result<()> {
         let (text, names) = self.text(node, parts, context)?;
         let value = if is_decided {
-            let truth = self.host.condition(&text, &names, context)?;
+            let bound = self.frame.bound(context)?;
+            let truth = self.host.condition(&text, &names, &bound, context)?;
             Value::from_truth(truth, context)?
         } else {
             let grammar = self.frame.code.grammar();
@@ -1049,8 +1073,9 @@ impl<H: Host> Machine<'_, H> {
         let (params, body) = (function.definition().params(), function.body());
         let args = self.last(params.len())?;
         self.release(args.len(), context);
+        let bound = self.frame.bound(context)?;
         let token = Some(context.enter_frame()?);
-        let mut frame = LocalFrame::new(Code::Function(value, function.clone()), token);
+        let mut frame = LocalFrame::new(Code::Function(value, function.clone()), token, bound);
         for (param, arg) in params.iter().zip(args) {
             frame.declare(param, Some(arg), context)?;
         }

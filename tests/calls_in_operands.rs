@@ -107,7 +107,7 @@ fn frames(error: &Error) -> Vec<(&str, u64)> {
         .collect()
 }
 
-// C48: the values of calls in an expression, in a literal and in a container of one.
+// The values of calls in an expression, in a literal and in a container of one.
 #[test]
 fn an_operand_of_a_session_calls_its_functions() {
     let session = &mut with(&[SQ, PAIR, BAD]);
@@ -200,7 +200,7 @@ fn a_function_runs_under_the_assumptions_of_the_session() {
     }
 }
 
-// C49: without a session there is no function, and a call has as many arguments as the
+// Without a session there is no function, and a call has as many arguments as the
 // function has parameters.
 #[test]
 fn a_call_that_the_session_does_not_know_is_a_syntax_error() {
@@ -740,9 +740,119 @@ fn a_variable_that_is_a_symbol_of_a_value_is_not_supported() {
             value(session, operation, other, &[]);
         }
     }
-    // The symbols of a function value are not known in an argument there.
-    let found = error(session, "fexpr", "derivative(id(k)*t, t, 1)", &[]);
+    // A variable that has a value has it in the order too, where `w` has its symbol.
+    let later = &mut with(&[SQ]);
+    bind(later, "w", request("fexpr", "0*log(u)", &[]));
+    bind(later, "u", request("literal", "3", &[]));
+    let found = error(later, "fexpr", "derivative(sq(u), u, 1 + w)", &[]);
     assert_eq!(found.kind(), UNSUPPORTED);
+    for input in ["derivative(u^2, u, 1 + w)", "derivative(sq(t), t, 1 + w)"] {
+        value(later, "fexpr", input, &[]);
+    }
+    // The symbols of a function value are not known in an argument there, whatever the
+    // variable is.
+    for input in ["derivative(id(k)*t, t, 1)", "derivative(id(k)*s, s, 1)"] {
+        let found = error(session, "fexpr", input, &[]);
+        assert_eq!(found.kind(), UNSUPPORTED, "{input}");
+    }
+    value(session, "fexpr", "derivative(k*id(s), s, 1)", &[]);
+}
+
+// A `derivative` and a `substitute` bind their variable in the calls of their first
+// operand, so what the session assumes about the symbol of that name outside decides no
+// `if` there: it ends as in a session without facts. All other facts are used, and so are
+// those about this symbol in the values that it gets and in the order.
+#[test]
+fn a_fact_about_a_bound_variable_decides_nothing_in_a_call() {
+    let sessions = [true, false].map(|has_facts| {
+        let mut session = with(&[
+            SQ,
+            "fn a(u) := { if u > 0 then { u } else { 0 - u } }",
+            "fn h(u) := { if u == 0 then { 0 } else { u } }",
+            "fn b(u) := { let v = call a(u); v + 1 }",
+            "fn own(u) := { let v = derivative(a(t), t, 1); v + u }",
+            "fn mapped(u) := { let s = 0; for k in run iter-map(run iter-list([u, 1]), a) \
+             do { let s = s + k }; s }",
+            "fn above(u) := { if u > 0 then { true } else { false } }",
+            "fn kept(u) := { let s = 0; for k in run iter-filter(run iter-list([u, 1]), \
+             above) do { let s = s + k }; s }",
+            "fn ball(u) := { run approx(piecewise(u > 0, 1, 2), 20) }",
+        ]);
+        bind(&mut session, "r", request("literal", "t + 1", &[]));
+        bind(&mut session, "e", request("literal", "s + 1", &[]));
+        bind(&mut session, "n", request("literal", "3", &[]));
+        if has_facts {
+            let facts = "t: positive, s: positive, n: positive, o: zero";
+            value(&mut session, "assume", facts, &[]);
+        }
+        session
+    });
+    let [session, without] = &mut { sessions };
+    for (operation, input) in [
+        ("simplify", "substitute(a(t), t = 0 - 2)"),
+        ("simplify", "derivative(a(t), t, 1)"),
+        ("simplify", "derivative(h(o), o, 1)"),
+        ("fexpr", "substitute(a(t), t = 0 - 2)"),
+        ("fexpr", "derivative(h(o), o, 1)"),
+        ("simplify", "substitute(b(t), t = 0 - 2)"),
+        ("simplify", "substitute(mapped(t), t = 0 - 2)"),
+        ("simplify", "substitute(kept(t), t = 0 - 2)"),
+        // Two that bind, the facts about both of which are not used.
+        ("simplify", "derivative(substitute(a(t)*s, t = s), s, 1)"),
+        ("simplify", "derivative(substitute(sq(t), t = a(s)), s, 1)"),
+        ("simplify", "derivative(substitute(a(s)*t, t = 2), s, 1)"),
+        // A variable with a value, which its name does not stand for there.
+        ("simplify", "substitute(a(n), n = 0 - 2)"),
+        ("simplify", "derivative(a(n), n, 1)"),
+        // The body of a function and a program bind in the same way.
+        ("simplify", "own(1)"),
+        ("call", "call own(1)"),
+        ("program", "{ let v = substitute(a(t), t = 0 - 2); v }"),
+        ("program", "{ let v = derivative(h(o), o, 1); v }"),
+    ] {
+        for session in [&mut *session, &mut *without] {
+            let request = request(operation, input, &[]);
+            let outcome = run(session, &request, &mut context(Limits::new()));
+            assert_eq!(shown(&outcome), "Undecided", "{operation} {input}");
+        }
+    }
+    for (operation, called, written) in [
+        ("simplify", "a(t)", "t"),
+        ("simplify", "mapped(t) + kept(t)", "2*t + 2"),
+        ("simplify", "a(r)", "t + 1"),
+        (
+            "simplify",
+            "substitute(a(e)*t, t = 2)",
+            "substitute((s + 1)*t, t = 2)",
+        ),
+        (
+            "simplify",
+            "substitute(a(s)*t, t = a(t))",
+            "substitute(s*t, t = t)",
+        ),
+        (
+            "simplify",
+            "derivative(sq(t), t, h(o) + 1)",
+            "derivative(t^2, t, 1)",
+        ),
+        ("fexpr", "derivative(sq(t), t, a(t) - t)", "t^2"),
+        ("fexpr", "derivative(a(t), t, h(o))", "t"),
+        ("simplify", "a(n)", "3"),
+        ("program", "{ a(t) }", "{ t }"),
+    ] {
+        let called = value(session, operation, called, &[]);
+        assert_eq!(called, value(session, operation, written, &[]), "{written}");
+    }
+    let found = error(session, "simplify", "substitute(a(r), t = 2)", &[]);
+    assert_eq!(found.kind(), UNSUPPORTED);
+    // An `approx` in a function needs a number for every symbol, whatever is assumed.
+    for session in [session, without] {
+        for input in ["ball(t)", "substitute(ball(t), t = 2)"] {
+            let found = error(session, "simplify", input, &[]);
+            let unknown = ErrorKind::Fault(FaultKind::UnknownSymbol);
+            assert_eq!(found.kind(), unknown, "{input}");
+        }
+    }
 }
 
 // A call gives a value, and that of an argument has lost what its expression says of its

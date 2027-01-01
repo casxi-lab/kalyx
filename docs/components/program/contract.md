@@ -298,6 +298,10 @@ it:
     the assumptions of the session, and a value has to be a truth value, or it fails
     with `FaultKind::Unsupported`. `Truth::Unknown` ends the whole program with
     `Settled::State(MathState::Undecided)`, which is no error.
+  - In a function that is called in the first operand of a `derivative` or a
+    `substitute`, and in the functions that this one calls, the facts about the names
+    that are bound there are not used. They are about the symbols of these names
+    outside, as [for a function value](../functions/contract.md#fex-r13).
   - Only the branch that is chosen runs.
 - **Tail-only `return expr` and the value of a block.** The value of a block is that
   of its last statement: of the expression, also after `return`; of what a `let` or a

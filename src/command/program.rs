@@ -172,6 +172,7 @@ impl Host for ProgramHost<'_> {
         &mut self,
         text: &str,
         names: &BTreeMap<String, Value>,
+        bound: &BTreeSet<String>,
         context: &mut Context,
     ) -> Result<Truth> {
         let value = self.expression(text, Grammar::Literal, names, context)?;
@@ -182,8 +183,15 @@ impl Host for ProgramHost<'_> {
         if truth != Truth::Unknown {
             return Ok(truth);
         }
-        charge_scope(self.scope(), context)?;
-        let function = FunctionValue::from_term(term, self.scope().clone(), context)?;
+        // A `derivative` or a `substitute` binds the names of `bound`, so they are other
+        // symbols than those that the facts are about.
+        let scope = if bound.is_empty() {
+            charge_scope(self.scope(), context)?;
+            self.scope().clone()
+        } else {
+            self.scope().without(bound, context)?
+        };
+        let function = FunctionValue::from_term(term, scope, context)?;
         let refined = function.refine(&Assumptions::new(), context)?;
         // Where the condition of the value is open, so is whether it has one.
         match refined.condition().as_condition() {
@@ -218,6 +226,8 @@ impl Host for ProgramHost<'_> {
         let result = match (command, word, given.as_slice()) {
             ("col-field", Some(field), [target]) => collection::field_of(target, field, context),
             ("precision", Some(rounding), _) => numerical::precision_of(&given, rounding, context),
+            // It uses the facts only with a function value that has facts of its own, and
+            // no call that a `derivative` or a `substitute` is around gets one.
             ("approx", None, _) => numerical::approx_of(&given, self.scope(), context),
             (_, None, _) => match compute(command) {
                 Some(compute) => compute(&given, context),
