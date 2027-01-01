@@ -1018,6 +1018,9 @@ fn a_name_of_the_operand_is_not_that_of_a_call() {
     );
 }
 
+/// The limits with one of them at a bound.
+type At = fn(u64) -> Limits;
+
 // Under every limit an operand with a call has its value or the error of the limit, also
 // where the limit stops the finding of a condition or an order that decides what runs.
 #[test]
@@ -1037,7 +1040,7 @@ fn a_limit_gives_an_error_and_no_other_value() {
         );
         let full = shown(&full);
         let (mut values, mut errors) = (0, 0);
-        let bounds: [(fn(u64) -> Limits, u64); 3] = [
+        let bounds: [(At, u64); 3] = [
             (|bound| Limits::new().with_max_nodes(bound), 400),
             (|bound| Limits::new().with_max_storage_bytes(bound), 6_000),
             (|bound| Limits::new().with_max_work(bound), 4_000),
