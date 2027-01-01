@@ -7105,7 +7105,7 @@ fn with_applied() -> Session {
     session
 }
 
-const REPRESENTATIVES: [Representative; 50] = [
+const REPRESENTATIVES: [Representative; 51] = [
     Representative {
         id: "B01",
         build: Session::new,
@@ -7606,6 +7606,14 @@ const REPRESENTATIVES: [Representative; 50] = [
         call: |session, c| call(session, ("iter-step", "f", &[]), c),
         points: 252,
         least: (102, 523),
+        ..VALUE
+    },
+    Representative {
+        id: "RB14",
+        build: || with_functions(&["fn sq(x) = x^2"]),
+        call: |session, c| call(session, ("eval", "sq(3) + 1", &[]), c),
+        points: 100,
+        least: (10, 43),
         ..VALUE
     },
 ];

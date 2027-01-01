@@ -74,8 +74,8 @@ use crate::{Context, Error, FaultKind, MathState, Result, Settled, Truth};
 use super::calls::{Calls, expression, symbols_of};
 use super::display::expression_text;
 use super::{
-    CommandOperand, CompiledCall, CompiledFunction, CompiledNode, CompiledProgram, FnBody,
-    LiteralExpr, ProgCond, ProgExpr, Stmt, SyntaxExpr, UserFunction,
+    CommandOperand, CompiledCall, CompiledExpr, CompiledFunction, CompiledNode, CompiledProgram,
+    FnBody, LiteralExpr, ProgCond, ProgExpr, Stmt, SyntaxExpr, UserFunction,
 };
 
 /// The work of one step of the machine.
@@ -147,11 +147,18 @@ pub(crate) fn run_program(
     context: &mut Context,
 ) -> Result<Settled<Value>> {
     let root = program.nodes.len().saturating_sub(1);
-    run(&program.nodes, host, context, |machine, context| {
-        machine.frame.token = Some(context.enter_frame()?);
-        machine.block(root);
-        Ok(())
-    })
+    let nodes = &program.nodes;
+    run(
+        nodes,
+        Grammar::Literal,
+        host,
+        context,
+        |machine, context| {
+            machine.frame.token = Some(context.enter_frame()?);
+            machine.block(root);
+            Ok(())
+        },
+    )
 }
 
 /// The value of the call `call` with the names of `host`, or the state in which
@@ -167,9 +174,43 @@ pub(crate) fn run_call(
     host: &mut impl Host,
     context: &mut Context,
 ) -> Result<Settled<Value>> {
-    run(&call.nodes, host, context, |machine, context| {
-        machine.call(&call.name, &call.args, context)
-    })
+    let nodes = &call.nodes;
+    run(
+        nodes,
+        Grammar::Literal,
+        host,
+        context,
+        |machine, context| machine.call(&call.name, &call.args, context),
+    )
+}
+
+/// A text that stands for an expression or a literal with calls, and the values of its
+/// names: of those that the host has a value for, and of those that stand for the parts
+/// whose values the machine has found on their own.
+pub(crate) type WithoutCalls = (String, BTreeMap<String, Value>);
+
+/// What stands for `expr`, which was read by `grammar`, once its calls have run with
+/// `host`, or the state in which one of them ended. The values that were found stay
+/// reserved, until the caller restores a mark that it has made before.
+///
+/// # Errors
+///
+/// As [`run_call`], for the calls in `expr`.
+pub(crate) fn run_calls(
+    expr: &CompiledExpr,
+    grammar: Grammar,
+    host: &mut impl Host,
+    context: &mut Context,
+) -> Result<Settled<WithoutCalls>> {
+    let root = expr.nodes.len().saturating_sub(1);
+    run_steps(
+        &expr.nodes,
+        grammar,
+        host,
+        context,
+        |machine, context| machine.take_calls(root, context),
+        |machine, _| machine.without_calls.ok_or_else(internal),
+    )
 }
 
 /// What `iteration` makes, whose functions run with `host`, or the state in which a
@@ -189,6 +230,7 @@ pub(crate) fn iterate(
         Ok(Progress::State(state)) => Ok(Settled::State(state)),
         Ok(Progress::Call(iteration, call)) => run_steps(
             &[],
+            Grammar::Literal,
             host,
             context,
             |machine, context| machine.suspend(iteration, call, Then::End, context),
@@ -222,18 +264,18 @@ pub(crate) fn define(
     Value::from_user_function(function, context)
 }
 
-/// Runs the steps that `start` schedules for the unit with `nodes`, and gives back
-/// what they have reserved.
+/// Runs the steps that `start` schedules for the unit with `nodes`, which was read by
+/// `grammar`, and gives back what they have reserved.
 fn run<'a, H: Host>(
     nodes: &'a [CompiledNode],
+    grammar: Grammar,
     host: &'a mut H,
     context: &mut Context,
     start: impl FnOnce(&mut Machine<'a, H>, &mut Context) -> Result<()>,
 ) -> Result<Settled<Value>> {
     let mark = context.mark();
-    let result = run_steps(nodes, host, context, start, |mut machine, context| {
-        machine.pop(context)
-    });
+    let end = |mut machine: Machine<'a, H>, context: &mut Context| machine.pop(context);
+    let result = run_steps(nodes, grammar, host, context, start, end);
     context.restore(mark);
     result
 }
@@ -254,13 +296,14 @@ pub(crate) fn with_step_peak<T>(run: impl FnOnce() -> T) -> (T, usize) {
 /// `end`.
 fn run_steps<'a, H: Host, T>(
     nodes: &'a [CompiledNode],
+    grammar: Grammar,
     host: &'a mut H,
     context: &mut Context,
     start: impl FnOnce(&mut Machine<'a, H>, &mut Context) -> Result<()>,
     end: impl FnOnce(Machine<'a, H>, &mut Context) -> Result<T>,
 ) -> Result<Settled<T>> {
     context.charge(nodes.len() as u64)?;
-    let code = Code::Unit(nodes, Rc::new(Calls::of(nodes)));
+    let code = Code::Unit(nodes, Rc::new(Calls::of(nodes)), grammar);
     let mut machine = Machine {
         host,
         frame: LocalFrame::new(code, None),
@@ -268,6 +311,7 @@ fn run_steps<'a, H: Host, T>(
         steps: Vec::new(),
         values: Vec::new(),
         iterated: None,
+        without_calls: None,
     };
     start(&mut machine, context)?;
     while let Some(step) = machine.steps.pop() {
@@ -287,8 +331,9 @@ fn run_steps<'a, H: Host, T>(
 /// The nodes that a frame runs.
 #[derive(Clone)]
 enum Code<'a> {
-    /// Those of a program or a call, with the calls in them.
-    Unit(&'a [CompiledNode], Rc<Calls>),
+    /// Those of a program, a call or an expression, with the calls in them and the
+    /// grammar by which its source was read.
+    Unit(&'a [CompiledNode], Rc<Calls>, Grammar),
     /// Those of the body of a function, which is this value.
     Function(Value, UserFunction),
 }
@@ -296,14 +341,14 @@ enum Code<'a> {
 impl<'a> Code<'a> {
     fn nodes(&self) -> &[CompiledNode] {
         match self {
-            Self::Unit(nodes, _) => nodes,
+            Self::Unit(nodes, ..) => nodes,
             Self::Function(_, function) => &function.definition().nodes,
         }
     }
 
     fn calls(&self) -> &Calls {
         match self {
-            Self::Unit(_, calls) => calls,
+            Self::Unit(_, calls, _) => calls,
             Self::Function(_, function) => &function.closure.calls,
         }
     }
@@ -313,7 +358,8 @@ impl<'a> Code<'a> {
             Self::Function(_, function) if matches!(function.body(), FnBody::Immediate(_)) => {
                 Grammar::Expression
             }
-            _ => Grammar::Literal,
+            Self::Function(..) => Grammar::Literal,
+            Self::Unit(.., grammar) => *grammar,
         }
     }
 
@@ -528,6 +574,9 @@ enum Step {
         parts: Vec<usize>,
         is_decided: bool,
     },
+    /// Leave the text for an expression or a literal, whose `parts` have the last
+    /// values, for [`run_calls`].
+    Write { node: usize, parts: Vec<usize> },
     /// Make the last value the term for which it stands in an expression.
     Term,
     /// Make the names that a `derivative` binds symbols, unless the last value, its
@@ -591,6 +640,8 @@ struct Machine<'a, H> {
     values: Vec<(Value, Reserved)>,
     /// What the iteration of [`iterate`] has made.
     iterated: Option<Iterated>,
+    /// What [`run_calls`] gives.
+    without_calls: Option<WithoutCalls>,
 }
 
 impl<H: Host> Machine<'_, H> {
@@ -604,6 +655,9 @@ impl<H: Host> Machine<'_, H> {
                 parts,
                 is_decided,
             } => self.read(node, &parts, is_decided, context)?,
+            Step::Write { node, parts } => {
+                self.without_calls = Some(self.text(node, &parts, context)?);
+            }
             Step::Term => {
                 let value = self.pop(context)?;
                 let term = self.host.term(&value, context)?;
@@ -815,7 +869,27 @@ impl<H: Host> Machine<'_, H> {
         is_decided: bool,
         context: &mut Context,
     ) -> Result<()> {
-        let code = self.frame.code.clone();
+        let (text, names) = self.text(node, parts, context)?;
+        let value = if is_decided {
+            let truth = self.host.condition(&text, &names, context)?;
+            Value::from_truth(truth, context)?
+        } else {
+            let grammar = self.frame.code.grammar();
+            self.host.expression(&text, grammar, &names, context)?
+        };
+        self.release(parts.len(), context);
+        self.push(value, context)
+    }
+
+    /// The text of the expression or the condition `node`, in which the last values, which
+    /// stay, are those of `parts`, and the values of its names.
+    fn text(
+        &self,
+        node: usize,
+        parts: &[usize],
+        context: &mut Context,
+    ) -> Result<(String, BTreeMap<String, Value>)> {
+        let code = &self.frame.code;
         let given = self.last(parts.len())?;
         let parts = parts.iter().map(|part| (*part, code.calls().name(*part)));
         let parts: BTreeMap<usize, String> = parts.collect();
@@ -826,17 +900,25 @@ impl<H: Host> Machine<'_, H> {
                 names.insert(String::from(name), value);
             }
         }
-        let count = given.len();
         names.extend(parts.into_values().zip(given));
-        let value = if is_decided {
-            let truth = self.host.condition(&text, &names, context)?;
-            Value::from_truth(truth, context)?
+        Ok((text, names))
+    }
+
+    /// Schedules the steps for the parts of the expression or the literal `node` whose
+    /// values are found on their own, which can be the whole of it, and for its text.
+    fn take_calls(&mut self, node: usize, context: &mut Context) -> Result<()> {
+        let code = self.frame.code.clone();
+        let whole = code.nodes().get(node).and_then(expression);
+        let parts = if whole.is_some_and(|expr| code.calls().is_apart(expr)) {
+            vec![node]
         } else {
-            let grammar = code.grammar();
-            self.host.expression(&text, grammar, &names, context)?
+            code.calls().parts(code.nodes(), node, context)?
         };
-        self.release(count, context);
-        self.push(value, context)
+        self.steps.push(Step::Write {
+            node,
+            parts: parts.clone(),
+        });
+        self.values(parts.iter(), context)
     }
 
     /// Schedules the steps for the expression `expr`, the node `node`, whose value is

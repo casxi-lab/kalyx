@@ -1229,7 +1229,8 @@ fn fexpr(
     context: &mut Context,
 ) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
@@ -1319,7 +1320,8 @@ fn f_refine(
     context: &mut Context,
 ) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
@@ -1358,7 +1360,8 @@ fn f_ask(
     context: &mut Context,
 ) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let property = read_required_property(name, table, 0, context)?;
     let written = read_optional_scope(name, table, 1, context)?;
     let scope = merge_session_scope(name, table, written, context)?;
@@ -1399,7 +1402,8 @@ fn f_diff(
     // Step 6: check total operand bytes when the operand table is non-empty.
     operands::start(name, table, request, context)?;
     // Step 7: read operands in signature order: input, optional scope, optional order.
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let order = read_optional_order(name, table, 1, context)?;
     // Step 8: build FunctionValue and differentiate without auto-refinement.
@@ -1451,7 +1455,8 @@ fn f_series(
     operands::start(name, table, request, context)?;
     // Step 7: read operands in signature order: input, optional scope,
     // required center, required order.
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let center = read_required_center(name, table, 1, context)?;
     let order = read_required_series_order(name, table, 2, context)?;
@@ -1648,7 +1653,8 @@ fn f_subs(
     context: &mut Context,
 ) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let Some(binding_entries) = table.roles.get(1) else {
         return Err(Error::new(

@@ -37,6 +37,7 @@
 //! a scope once the operands are read. What else a session brings to an operand,
 //! such as its user functions, belongs here and in the table.
 
+mod calls;
 pub(super) mod given;
 mod places;
 pub(super) mod stored;
@@ -462,8 +463,7 @@ type Grammar = (
 /// without a span, for a value that no expression has. No error has a span when
 /// another text is read instead of `text`, as [`Names::read`] says.
 pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) -> Reading<Term> {
-    let grammar: Grammar = (syntax::parse, syntax::read_tree);
-    Ok(read_named(table, text, grammar, Takes::Term, context)?)
+    read_calling(table, text, Takes::Term, context)
 }
 
 /// [`read_term`] for an operand in the polynomial ring `ring`, whose names may
@@ -476,9 +476,34 @@ pub(super) fn read_ring_term(
     context: &mut Context,
 ) -> Reading<Term> {
     let is_name = crate::term::check_name(trimmed(text).0).is_ok();
+    read_calling(table, text, Takes::Ring(is_name.then_some(ring)), context)
+}
+
+/// Reads `text` with the start symbol `input`, where it can call the user functions of
+/// the session of `table`, with values of the kinds of `takes` for its names.
+fn read_calling(
+    table: &Table<'_>,
+    text: &str,
+    takes: Takes<'_>,
+    context: &mut Context,
+) -> Reading<Term> {
     let grammar: Grammar = (syntax::parse, syntax::read_tree);
-    let takes = Takes::Ring(is_name.then_some(ring));
-    Ok(read_named(table, text, grammar, takes, context)?)
+    let by = program::Grammar::Expression;
+    match calls::read(table, text, by, context)? {
+        None => Ok(read_named(table, text, grammar, takes, context)?),
+        Some(tree) if calls::has_call(&tree) => {
+            calls::read_without(table, (text, tree), by, context, |table, text, context| {
+                read_named(table, text, grammar, takes, context)
+            })
+        }
+        Some(tree) => Ok(term_of_tree(
+            table,
+            (text, tree),
+            grammar.1,
+            takes,
+            context,
+        )?),
+    }
 }
 
 /// [`read_term`] for a condition, with the start symbol `condition_input`.
@@ -500,10 +525,26 @@ fn read_named(
     takes: Takes<'_>,
     context: &mut Context,
 ) -> Result<Term> {
-    let Some(bindings) = table.bindings.filter(|bindings| !bindings.is_empty()) else {
+    if table.bindings.is_none_or(NamedValues::is_empty) {
         return parse(text, context);
-    };
+    }
     let tree = read(text, context)?;
+    term_of_tree(table, (text, tree), read, takes, context)
+}
+
+/// The term of `text`, whose tree, which `read` gives, is `tree`, with values of the
+/// kinds of `takes` for the names that the session of `table` binds.
+fn term_of_tree(
+    table: &Table<'_>,
+    (text, tree): (&str, SyntaxTree),
+    read: Read,
+    takes: Takes<'_>,
+    context: &mut Context,
+) -> Result<Term> {
+    let nothing = (BTreeMap::new(), Assumptions::new());
+    let bindings = table
+        .bindings
+        .unwrap_or(NamedValues::new(&nothing.0, &nothing.1));
     let places = Places::find(text, &tree.nodes, 0)?;
     let read = (read, syntax::read_tree as Read);
     let (names, apart) = Names::read(bindings, places, read, takes, context)?;
@@ -778,9 +819,17 @@ pub(super) struct FunctionText<'a> {
 }
 
 impl<'a> FunctionText<'a> {
-    /// Reads `text` as an expression with the start symbol `input`, without
-    /// building a value.
-    pub(super) fn read(text: &'a str, context: &mut Context) -> Result<Self> {
+    /// Reads `text` as an expression with the start symbol `input`, which can call the
+    /// user functions of the session of `table`, without building a value.
+    pub(super) fn read(table: &Table<'_>, text: &'a str, context: &mut Context) -> Result<Self> {
+        match calls::read(table, text, program::Grammar::Expression, context)? {
+            Some(tree) => Ok(Self { text, tree }),
+            None => Self::read_text(text, context),
+        }
+    }
+
+    /// [`FunctionText::read`] for a text that calls no user function.
+    pub(super) fn read_text(text: &'a str, context: &mut Context) -> Result<Self> {
         let tree = syntax::read_tree(text, context)?;
         Ok(Self { text, tree })
     }
@@ -813,7 +862,14 @@ impl<'a> FunctionText<'a> {
         taken: Option<&BTreeSet<String>>,
         context: &mut Context,
     ) -> Reading<NumericFunction> {
-        Ok(self.build_text(table, scope, taken, context)?)
+        if !calls::has_call(&self.tree) {
+            return Ok(self.build_text(table, scope, taken, context)?);
+        }
+        let operand = (self.text, self.tree);
+        let by = program::Grammar::Expression;
+        calls::read_without(table, operand, by, context, |table, text, context| {
+            FunctionText::read_text(text, context)?.build_text(table, scope, taken, context)
+        })
     }
 
     /// [`FunctionText::build_numeric`] for a text that calls no user function.
@@ -864,7 +920,7 @@ pub(super) fn read_function(
     text: &str,
     context: &mut Context,
 ) -> Reading<FunctionValue> {
-    FunctionText::read(text, context)?.build(table, Assumptions::new(), context)
+    FunctionText::read(table, text, context)?.build(table, Assumptions::new(), context)
 }
 
 /// Reads the text of `entry` as a record field identifier, without looking up
@@ -952,12 +1008,26 @@ fn read_literal_operand(
     require_bound_symbol: bool,
     context: &mut Context,
 ) -> Reading<Value> {
-    Ok(read_literal_text(
-        table,
-        text,
-        require_bound_symbol,
-        context,
-    )?)
+    let by = program::Grammar::Literal;
+    match calls::read(table, text, by, context)? {
+        None => Ok(read_literal_text(
+            table,
+            text,
+            require_bound_symbol,
+            context,
+        )?),
+        Some(tree) if calls::has_call(&tree) => {
+            calls::read_without(table, (text, tree), by, context, |table, text, context| {
+                read_literal_text(table, text, false, context)
+            })
+        }
+        Some(tree) => {
+            let mark = context.mark();
+            let result = literal_of_tree(table, (text, tree), require_bound_symbol, context);
+            context.restore(mark);
+            Ok(result?)
+        }
+    }
 }
 
 /// The value of `text` with the start symbol `literal_input`, restoring any temporary
@@ -992,6 +1062,16 @@ fn read_literal_operand_inner(
         return value.clone_checked(context);
     }
     let tree = syntax::read_literal_tree(text, None, context)?;
+    literal_of_tree(table, (text, tree), require_bound_symbol, context)
+}
+
+/// Steps 3 to 5 of [`read_literal_operand_inner`] for `text`, whose tree is `tree`.
+fn literal_of_tree(
+    table: &Table<'_>,
+    (text, tree): (&str, SyntaxTree),
+    require_bound_symbol: bool,
+    context: &mut Context,
+) -> Result<Value> {
     if require_bound_symbol
         && let [node] = tree.nodes.as_slice()
         && matches!(node.shape, SyntaxShape::Symbol)

@@ -266,7 +266,8 @@ pub(super) fn approx(
     context: &mut Context,
 ) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let precision_entry = required_role_entry(table, 0, "approx")?;
     let scope_entry = required_role_entry(table, 1, "approx")?;
     let binding_entries = table.roles.get(2).map_or(&[][..], Vec::as_slice);
@@ -428,7 +429,7 @@ fn named_enclosure(
         .entries()
         .map(|(symbol, _)| String::from(symbol))
         .collect();
-    let function = FunctionText::read(NAME, context)?;
+    let function = FunctionText::read_text(NAME, context)?;
     let built = function.build_text(&table, scope.clone(), Some(&taken), context);
     let (value, balls, facts) = built.map_err(Error::without_span)?;
     let value = with_needed_facts(&value, &facts, context)?;
@@ -721,7 +722,7 @@ fn parse_approx_binding_rhs(
         return Ok(enclosure(complex));
     }
     let (scope, taken) = (Assumptions::new(), BTreeSet::new());
-    let read = FunctionText::read(rhs, context)
+    let read = FunctionText::read(table, rhs, context)
         .map_err(Stop::from)
         .and_then(|read| read.build_numeric(table, scope, Some(&taken), context))
         .map_err(|error| error.with_span_offset(rhs_offset));

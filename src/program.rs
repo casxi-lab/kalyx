@@ -69,7 +69,7 @@ pub use function::UserFunction;
 pub(crate) use function::{Closure, StoredProgram};
 #[cfg(test)]
 pub(crate) use machine::with_step_peak;
-pub(crate) use machine::{Grammar, Host, define, iterate, run_call, run_program};
+pub(crate) use machine::{Grammar, Host, define, iterate, run_call, run_calls, run_program};
 pub(crate) use measure::program_cost;
 
 /// An expression that may call user functions, as
