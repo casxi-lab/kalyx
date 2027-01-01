@@ -317,8 +317,9 @@ and are never registered in the dispatch table.
   before it reads them.
 - **An unbound name.** `session-get` fails with `FaultKind::UnknownSymbol` at
   the operand index of `name`; `Session::get` returns `Ok(None)`.
-  `session-clear` of a name without a binding commits with the count 0, as
-  `Session::remove` commits with `false`.
+  `session-clear` of a name without a binding has the count 0 and commits if the
+  checks of storage pass, while `Session::remove`, which makes none, commits with
+  `false`.
 - **What `session-vars` returns.** A value of the kind `list` whose elements are
   the bound names, each of the kind `text`, in ascending UTF-8 byte order, and
   the empty list in a session without bindings. The operation reads neither the
@@ -933,7 +934,10 @@ against it.
   the reservation back and then checks the total after the commit, in which a
   replaced or removed binding no longer counts, its name included, nor do
   replaced assumptions. A session may hold more than the limits of a later
-  request allow. That request then fails at its first check of storage, and
+  request allow. That request then fails at its first check that would add a
+  node, for `max_nodes`, or a byte, for `max_storage_bytes`, as
+  [Table 2](../command/contract.md#table-2-the-limits-and-who-enforces-them)
+  states with its exceptions, and
   `Session::execute` adds what the reservation left out to the amount of the
   error, so `Required` is the exact sum of what the session holds and the new
   storage; a sum beyond `u64::MAX` is `Bound(u64::MAX)`. No check is added for
