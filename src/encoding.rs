@@ -1,5 +1,6 @@
-//! Canonical binary encoding of values: one byte string per value, and a strict
-//! decoder. The framing of stored values and the content digests are not public.
+//! Canonical binary encoding of values: one byte string per value, a strict
+//! decoder, the content digest of a value, and the key under which a host can
+//! store the result of a request. The framing of stored values is not public.
 //!
 //! An encoded value is the version byte, the wire tag of the value kind and
 //! the payload of the kind. The decoder accepts exactly the bytes that the
@@ -19,7 +20,8 @@
 //! value takes its fields as they are, without rounding them again, and is kept
 //! only when a constructor could have given it.
 //!
-//! A collection or an iterator is read part by part, with an explicit stack,
+//! A collection, an iterator or a function with the values that it has captured
+//! is read part by part, with an explicit stack,
 //! and each part is checked as it is read; the encoder first walks the value,
 //! which checks its fields and lists what to write, then checks the depth and
 //! the storage cost of the whole, and only then writes.
@@ -35,6 +37,9 @@ mod answer_tests;
 mod answers;
 #[cfg(test)]
 mod boundary_tests;
+mod cache_key;
+#[cfg(test)]
+mod cache_key_tests;
 mod codes;
 #[cfg(test)]
 mod collection_boundary_tests;
@@ -53,6 +58,9 @@ mod pieces;
 mod polynomial_tests;
 mod polynomials;
 mod positions;
+#[cfg(test)]
+mod program_tests;
+mod programs;
 mod reader;
 mod results;
 mod root_lists;
@@ -80,6 +88,11 @@ use crate::value::{
     resolve_constructible_tag,
 };
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
+
+pub use cache_key::{
+    CacheKey, CacheKeyInput, CalledFunction, ENGINE_VERSION, EngineVersion, EnvironmentAnchor,
+    EvaluationMode, ExternalDependency, VariableBinding, compute_cache_key,
+};
 
 use answers::{AnswerKind, answer_codes, read_answer, write_answer};
 use codes::{
@@ -120,13 +133,14 @@ pub(crate) trait ResultVerifier {
 enum CoveredKind {
     /// A string.
     Text,
-    /// A kind whose values hold other values.
+    /// A kind whose values hold other values, or a program, whose syntax is read
+    /// and written like that of a function.
     Nesting(NestingKind),
     /// Any other kind.
     Atom(AtomKind),
 }
 
-/// The kinds whose values hold other values.
+/// The kinds whose values hold other values, and the programs.
 #[derive(Clone, Copy)]
 enum NestingKind {
     List,
@@ -134,6 +148,8 @@ enum NestingKind {
     Record,
     Map,
     Iterator,
+    Function,
+    Program,
 }
 
 /// The kinds whose values hold no other value.
@@ -221,20 +237,43 @@ pub(crate) fn encode_stored(
 /// unit per encoded byte and no output, since it returns none of them. The
 /// encoding must still fit in the output that is left.
 ///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::encoding::{encode_value, value_digest};
+/// use kalyx::value::{Value, truth_from_bool};
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let value = Value::from_truth(truth_from_bool(true), &mut context)?;
+/// let digest = value_digest(&value, &mut context)?;
+/// assert_eq!(context.output_used(), 0);
+///
+/// // Equal values have equal encodings, and so equal digests.
+/// let same = Value::from_truth(truth_from_bool(true), &mut context)?;
+/// assert_eq!(value_digest(&same, &mut context)?, digest);
+/// assert_eq!(encode_value(&value, &mut context)?, [0x01, 0x23, 0x11]);
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
 /// # Errors
 ///
 /// As [`encode_value`].
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "awaits the library entry for the digest of a value"
-    )
-)]
-pub(crate) fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]> {
+pub fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]> {
+    Ok(sha256(&unreturned_encoding(value, context)?))
+}
+
+/// The canonical encoding of `value` for a caller that does not return it as
+/// bytes: one work unit per encoded byte is charged, and no output. Otherwise as
+/// [`encode_value`], and the encoding must still fit in the output that is left.
+///
+/// # Errors
+///
+/// As [`encode_value`].
+pub(crate) fn unreturned_encoding(value: &Value, context: &mut Context) -> Result<Vec<u8>> {
     let bytes = write_encoding(None, value, context)?.into_bytes();
+    // `usize` is 64 bits wide on every target of the library.
     context.charge(bytes.len() as u64)?;
-    Ok(sha256(&bytes))
+    Ok(bytes)
 }
 
 /// The encoding of `value`, stored as `class` when there is one, not yet
@@ -267,6 +306,8 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x47 => Ok(CoveredKind::Nesting(NestingKind::Record)),
         0x48 => Ok(CoveredKind::Nesting(NestingKind::Map)),
         0x49 => Ok(CoveredKind::Nesting(NestingKind::Iterator)),
+        0x4A => Ok(CoveredKind::Nesting(NestingKind::Function)),
+        0x4B => Ok(CoveredKind::Nesting(NestingKind::Program)),
         tag => Ok(CoveredKind::Atom(atom_kind(tag)?)),
     }
 }

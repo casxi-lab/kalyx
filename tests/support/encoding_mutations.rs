@@ -10,7 +10,7 @@
 //!
 //! | Letter | Field |
 //! | --- | --- |
-//! | `t` | the tag of a value, of a stage or of a key, or the shape of a term: one byte |
+//! | `t` | the tag of a value, of a stage or of a key, or the shape of a term or of a node of syntax: one byte |
 //! | `c` | a code, a flag or a sign: one byte |
 //! | `n` | an unsigned integer: a count, a length, an index or a magnitude |
 //! | `l` | the length of the payload in the braces that follow it |
@@ -22,9 +22,9 @@
 //! empty input.
 //!
 //! The random choices of mutation `index` depend on the seed of the run plus
-//! `index` only. Its operator is `index mod 6`, its seed row `index / 6 mod 126`,
+//! `index` only. Its operator is `index mod 6`, its seed row `index / 6 mod 136`,
 //! and it is decoded under the default or under the tight limits, by the parity of
-//! `index / 6 + index / 756`. Every 1,512 mutations in a row thus go through all
+//! `index / 6 + index / 816`. Every 1,632 mutations in a row thus go through all
 //! operators, all seeds and both limits.
 
 use std::fmt;
@@ -40,7 +40,7 @@ use crate::support::Sequence;
 const TABLE: &str = include_str!("encoding_seeds.tsv");
 
 /// The number of seeds.
-pub const SEEDS: usize = 126;
+pub const SEEDS: usize = 136;
 
 /// The names of the six operators, in the order of their numbers.
 pub const OPERATORS: [&str; 6] = [
@@ -284,8 +284,8 @@ pub fn number_value(bytes: &[u8]) -> u128 {
 
 /// Values with a place `@` for another one: a list, a tuple, a record, a map
 /// with a key of each form, a repeated value, a cursor over a list, a product of
-/// one list, and a zip in which the value waits.
-pub const SHELLS: [&str; 10] = [
+/// one list, a zip in which the value waits, and a function that has captured it.
+pub const SHELLS: [&str; 11] = [
     "t45 n01FF [ ( @ ) ]",
     "t46 n01FF [ ( @ ) ]",
     "t47 n01FF [ n01FF 61 ( @ ) ]",
@@ -297,6 +297,7 @@ pub const SHELLS: [&str; 10] = [
     "t49 n01FF [ t04 c00 n01FF [ ( t45 n01FF [ ( @ ) ] ) ] nFF [ nFF ] c00 ]",
     "t49 n03FF [ t01 c00 nFF c00 n02FF c00 n01FF | t01 c00 nFF c00 n02FF c00 n01FF \
      | t03 nFF n01FF c01 ( @ ) ]",
+    "t4A n01FF 66 c00 nFF t00 n01FF n01FF n01FF [ n01FF 61 ( @ ) ]",
 ];
 
 /// The marked fields of `body` inside `shell`.
@@ -309,9 +310,7 @@ pub fn wrapped(shell: &str, body: &str) -> String {
 
 /// Tags that belong to no value: unassigned ones, among them those of the
 /// classes of stored values and of a snapshot.
-const UNASSIGNED_TAGS: [u8; 12] = [
-    0x4A, 0x4B, 0x4D, 0x25, 0x50, 0x60, 0xC4, 0xD0, 0xD1, 0xD2, 0xE0, 0xFF,
-];
+const UNASSIGNED_TAGS: [u8; 10] = [0x4D, 0x25, 0x50, 0x60, 0xC4, 0xD0, 0xD1, 0xD2, 0xE0, 0xFF];
 
 /// Numbers at the bounds of the default and the tight limits and of machine
 /// integers.

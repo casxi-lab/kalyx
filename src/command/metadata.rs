@@ -584,6 +584,13 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             V0_3,
             "value of a literal, collection, string, truth or expression",
         ),
+        Op::EncodeValue => (Input, V0_3, "canonical encoding of a value, in hexadecimal"),
+        Op::DecodeValue => (Input, V0_3, "value of an encoding written in hexadecimal"),
+        Op::ValueDigest => (
+            Input,
+            V0_3,
+            "SHA-256 digest of the encoding of a value, in hexadecimal",
+        ),
         Op::IterRange => (
             Input,
             V0_3,

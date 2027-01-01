@@ -11,7 +11,9 @@
 //! `f(2)` and the form `call f(2)`, or, after `if`, the condition `true` and the
 //! value `(true)`.
 //!
-//! Compiling evaluates nothing, and nothing in the library runs a unit yet.
+//! A [`UserFunction`] is a definition with the values that it has captured, and
+//! [`Value`](crate::value::Value) holds functions and programs. Compiling evaluates
+//! nothing, and nothing in the library runs a unit yet.
 //!
 //! The nodes of a unit are one vector in postorder: a node comes after the
 //! nodes that it holds, which it names by their indices. When the whole text is
@@ -38,6 +40,8 @@
 //! ```
 
 mod compile;
+mod decimal;
+mod display;
 #[cfg_attr(
     not(test),
     expect(
@@ -48,6 +52,10 @@ mod compile;
 mod free;
 #[cfg(test)]
 mod free_tests;
+mod function;
+#[cfg(test)]
+pub(crate) mod function_tests;
+mod measure;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +64,11 @@ use crate::number::Rational;
 use crate::syntax::tree::SyntaxOperator;
 use crate::term::Relation;
 use crate::value::MapKey;
+
+pub(crate) use decimal::is_decimal;
+pub use function::UserFunction;
+pub(crate) use function::{Closure, StoredProgram};
+pub(crate) use measure::program_cost;
 
 /// An expression that may call user functions, as
 /// [`parse_with_calls`](crate::syntax::parse_with_calls) reads it.

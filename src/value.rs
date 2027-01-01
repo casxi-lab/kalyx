@@ -34,6 +34,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::context::{Storage, StorageCost};
+use crate::program::{CompiledProgram, StoredProgram, UserFunction};
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, LimitScope, Result, Truth};
 
@@ -43,20 +44,22 @@ use collection::Collection;
 pub use atom::AtomPayload;
 pub use binary64::{BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, is_finite_bits};
 pub(crate) use collection::{
-    EnumerationKind, Key, LiteralItem, LiteralSource, Node, Stage, Tree, check_depth, compare_keys,
-    container, finished, grow, is_identifier, own_cost, range_count, zip_forecast,
+    EnumerationKind, Key, LiteralItem, LiteralSource, Node, Stage, Tree, add_cost, admitted,
+    check_depth, compare_keys, container, finished, grow, is_identifier, own_cost, range_count,
+    release_captures, write_integer, write_quoted, zip_forecast,
 };
 pub use collection::{
     IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue, List, Map, MapKey, Record,
     Text, Tuple,
 };
 pub use kind::{
-    KIND_BINARY64, KIND_ITERATOR, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_RECORD, KIND_TERM,
-    KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin, KindRegistry,
-    RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind, find_kind_by_tag,
-    find_reserved, find_reserved_by_tag, is_kind_name, resolve_constructible_name,
-    resolve_constructible_tag,
+    KIND_BINARY64, KIND_ITERATOR, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_PROGRAM, KIND_RECORD,
+    KIND_TERM, KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KIND_USER_FUNCTION, KindDescriptor, KindId,
+    KindOrigin, KindRegistry, RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag,
+    find_kind, find_kind_by_tag, find_reserved, find_reserved_by_tag, is_kind_name,
+    resolve_constructible_name, resolve_constructible_tag,
 };
+pub(crate) use polynomial::push_charged;
 pub use polynomial::{BaseScalarRing, ErasedPolynomial};
 
 /// Logical storage cost of a unified [`Truth`] value: 1 node and 1 logical
@@ -245,6 +248,28 @@ impl Value {
         Self::from_payload(KIND_ITERATOR, iterator, context)
     }
 
+    /// Constructs a `Value` of the `user-function` kind (`0x4A`), whose cost
+    /// the function holds already.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_user_function(function: UserFunction, context: &mut Context) -> Result<Self> {
+        Self::from_payload(KIND_USER_FUNCTION, function, context)
+    }
+
+    /// Constructs a `Value` of the `program` kind (`0x4B`), computing its cost
+    /// and its depth by one charged pass over its nodes.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth), and `ResourceLimit` naming
+    /// `max_depth`.
+    pub fn from_program(program: CompiledProgram, context: &mut Context) -> Result<Self> {
+        let program = StoredProgram::new(program, context)?;
+        Self::from_payload(KIND_PROGRAM, program, context)
+    }
+
     /// A value of a collection kind, whose cost is computed once here.
     fn from_collection<C: Collection>(
         descriptor: KindDescriptor,
@@ -261,8 +286,9 @@ impl Value {
     /// # Errors
     ///
     /// Returns `Fault(Unsupported)` if `descriptor` names a reserved slot, one
-    /// of the collection kinds `0x44..=0x48` or the kind `iterator` (`0x49`),
-    /// whose values are made only from their own payloads, as by
+    /// of the collection kinds `0x44..=0x48` or one of the kinds `iterator`
+    /// (`0x49`), `user-function` (`0x4A`) and `program` (`0x4B`), whose values
+    /// are made only from their own payloads, as by
     /// [`from_list`](Self::from_list);
     /// `Fault(InvalidEncoding)` if its tag lies outside `0x00..=0xBF`;
     /// `Fault(Internal)` if `payload.atom_storage().nodes == 0`;
@@ -289,11 +315,11 @@ impl Value {
                 "value-kind tag lies outside the constructible data partition",
             ));
         }
-        if (KIND_TEXT.tag()..=KIND_ITERATOR.tag()).contains(&descriptor.tag()) {
+        if (KIND_TEXT.tag()..=KIND_PROGRAM.tag()).contains(&descriptor.tag()) {
             return Err(Error::new(
                 FaultKind::Unsupported,
                 None,
-                "a collection value or an iterator is not constructible from an atom payload",
+                "a value of this kind is not constructible from an atom payload",
             ));
         }
         Self::from_payload(descriptor, payload, context)
@@ -435,6 +461,35 @@ impl Value {
             return None;
         }
         self.0.payload.downcast_ref::<IteratorValue>()
+    }
+
+    /// Borrows the underlying [`UserFunction`] when this value has kind
+    /// `user-function`.
+    #[must_use]
+    pub fn as_user_function(&self) -> Option<&UserFunction> {
+        if self.0.descriptor.tag() != KIND_USER_FUNCTION.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<UserFunction>()
+    }
+
+    /// Borrows the underlying [`CompiledProgram`] when this value has kind
+    /// `program`.
+    #[must_use]
+    pub fn as_program(&self) -> Option<&CompiledProgram> {
+        self.stored_program().map(|stored| &stored.program)
+    }
+
+    /// The depth of the program when this value has kind `program`.
+    pub(crate) fn program_depth(&self) -> Option<u64> {
+        self.stored_program().map(|stored| stored.depth)
+    }
+
+    fn stored_program(&self) -> Option<&StoredProgram> {
+        if self.0.descriptor.tag() != KIND_PROGRAM.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<StoredProgram>()
     }
 
     /// The collection payload `C` when this value has the kind `descriptor`.

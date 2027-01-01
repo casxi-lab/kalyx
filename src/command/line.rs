@@ -135,6 +135,15 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
         Ok(Settled::Value(Answer::Iterator(iterator))) => {
             write_precharged_answer_line(outcome, b"iterator", |ctx| iterator.display(ctx), context)
         }
+        Ok(Settled::Value(Answer::UserFunction(function))) => write_precharged_answer_line(
+            outcome,
+            b"user-function",
+            |ctx| function.display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::Program(program))) => {
+            write_precharged_answer_line(outcome, b"program", |ctx| program.display(ctx), context)
+        }
         Ok(Settled::Value(Answer::AssumptionScope(scope))) => write_precharged_answer_line(
             outcome,
             b"assumption-scope",
@@ -371,6 +380,25 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             outcome,
             b"rounded-real",
             |ctx| super::numerical::format_rounded_real(rounded, ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::Evidence(evidence))) => write_precharged_answer_line(
+            outcome,
+            b"evidence",
+            |ctx| {
+                let keyword = super::evidence_keyword(*evidence);
+                ctx.charge_output(keyword.len() as u64)?;
+                Ok(String::from(keyword))
+            },
+            context,
+        ),
+        Ok(Settled::Value(Answer::Binary64Value(scalar))) => {
+            write_precharged_answer_line(outcome, b"binary64", |ctx| scalar.display(ctx), context)
+        }
+        Ok(Settled::Value(Answer::Polynomial(polynomial))) => write_precharged_answer_line(
+            outcome,
+            b"polynomial",
+            |ctx| polynomial.display(ctx),
             context,
         ),
         Ok(Settled::State(state)) => {

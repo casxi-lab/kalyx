@@ -196,10 +196,10 @@ when each release is planned, except where the plan already fixes them.
 | Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and controlled iteration without a function (ranges, counts, repeated values, lists, zips and enumerations as values, with their checked construction, equality, display, steps and materialization) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented); the iterators over user functions (planned) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the list of names that `session-vars` returns (implemented in the command entry); the collection commands and the commands of iterators without a function (implemented), 0.3 |
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, positive normalization and directed/interval, proved for 42 functions under the formal targets `binary64-eft`, `binary64-positive-normalization`, `binary64-directed` and `binary64-interval`, with the behaviour of the functions that the extraction leaves without a body as a premise for the functions that reach them; double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
-| Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, with the public functions `encode_value` and `decode_value`, and `digest`, crate-internal; implemented for every value kind that the library registers, [contract](components/encoding/contract.md)) | 0.3 | A2 | the public entry points of the encoding (the commands and the cache key, planned), 0.3 |
+| Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, with the public functions `encode_value`, `decode_value`, `value_digest` and `compute_cache_key`, and `digest`, crate-internal; implemented for every value kind that the library registers, [contract](components/encoding/contract.md)) | 0.3 | A2 | the operations `encode-value`, `decode-value` and `value-digest` (implemented in the command entry); the cache key (implemented), 0.3 |
 | Session environment (`session`; implemented for bindings that hold a value of any kind that an operation returns and for the session-scoped assumptions, with `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`; `fn` and `call` planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
-| User functions and programs (`program`; implemented for the compiled units, which the parser returns, and, crate-internal, for their free names; their evaluation, captures, display and encoding planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
-| Dependency extraction and pure-computation cache keys (`dependencies`, `encoding`; planned, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
+| User functions and programs (`program`; implemented for the compiled units, which the parser returns, for the values of functions and programs with their display and encoding, and, crate-internal, for the free names of the units; defining, calling and running them planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
+| Dependency extraction and pure-computation cache keys (`dependencies`, planned; the key in `encoding`, implemented, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
 | Standalone interactive REPL (`repl/Cargo.toml`; implemented, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
 | Coefficient-field extensions: $K(t)$, arbitrary-precision prime and extension fields, matrices over $\mathbb{Z}$ and $K[x]$, differential towers | 0.4 | set when planned | the algebra and number theory features, 0.4 |
 | Fast arithmetic: rational reconstruction, fast polynomial multiplication and division, and half-GCD (multimodular GCD in `algebra` and CRT in `number` delivered in 0.2) | 0.4 | A2 for CRT upgrade and rational reconstruction; A1 for the rest | polynomial factorization and GCD, 0.4 |
@@ -1432,8 +1432,8 @@ The [input syntax](semantics.md#grammar) states the start symbols of the
 grammar, and among its
 [extensions of release 0.3](semantics.md#release-03-grammar-extensions)
 `literal_input`, which reads the literals of the collection values and which
-the collection commands, `literal` and the iterator commands read. The command
-entry itself reads the
+the collection commands, `literal`, the iterator commands and the operations on
+encodings read. The command entry itself reads the
 roles that hold no text of the grammar, such as `variables`, `property`,
 `monomial_order`, the `field` of `col-field`, the `bits` and `rounding` of the
 numerical operations and the `name` of the session
@@ -1858,9 +1858,9 @@ fields is fixed jointly by the line kind and field 5 (the value kind), and a
   `condition_input` and `scope_input`. The condition and the scope of a
   value are fields of their own, so its display text never holds them; a
   value of the kind `assumption-scope` is itself a scope, which is its TEXT,
-  with `-` for one without facts. For a `list`, a `tuple`, a `record`, a `map`
-  and an `iterator`, CONDITION and ASSUMPTIONS are `-`, whatever values they
-  hold.
+  with `-` for one without facts. For a `list`, a `tuple`, a `record`, a `map`,
+  an `iterator`, a `user-function` and a `program`, CONDITION and ASSUMPTIONS
+  are `-`, whatever values they hold.
 - **The `error-at` line.** Fields 2 to 11 have the meaning and the form of
   fields 2 to 11 of an `error` line: the three versions, the kind, the
   span, the limit, the scope, the allowed value, the amount and the

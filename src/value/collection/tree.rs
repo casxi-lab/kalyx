@@ -129,11 +129,11 @@ const fn smaller(a: u64, b: u64) -> u64 {
 
 /// A checked sum of costs: the sum, or the limit of the component that
 /// overflowed in the first addition that did not fit in a `u64`.
-pub(super) type CostSum = std::result::Result<Storage, LimitField>;
+pub(crate) type CostSum = std::result::Result<Storage, LimitField>;
 
 /// The sum of two costs. When both components overflow, the nodes are
 /// reported.
-pub(super) fn add_cost(a: Storage, b: Storage) -> CostSum {
+pub(crate) fn add_cost(a: Storage, b: Storage) -> CostSum {
     match (a.nodes.checked_add(b.nodes), a.bytes.checked_add(b.bytes)) {
         (Some(nodes), Some(bytes)) => Ok(Storage::new(nodes, bytes)),
         (None, _) => Err(LimitField::Nodes),

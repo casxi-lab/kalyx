@@ -184,7 +184,9 @@ Crate-internal as well are the types of `SyntaxProgramTree`, in
 [list of the commands](#commands-that-a-program-may-run) that a program may
 run, in `src/syntax/commands.rs`: `PROGRAM_COMMANDS`, whose rows are
 `ProgramCommand` values with the `ProgramOperandKind` of their second operand,
-and `program_command`, which finds the row of a name.
+and `program_command`, which finds the row of a name. So is `is_built_in`, in
+`src/syntax/parser.rs`, which tells the names that no user function can have; the
+decoder of the encoding asks it as well.
 
 Crate-internal items of other components that the parser uses:
 `Rational::literal_at`, `Integer::magnitude_u64` and `Integer::negated` of the

@@ -17,6 +17,7 @@ use crate::digest::call_counter::sha256_calls;
 use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::Integer;
 use crate::numerical::Rounding;
+use crate::program::function_tests::{function, program_value};
 use crate::real_roots::RealAlgebraic;
 use crate::real_sets::{Endpoint, RealSet};
 use crate::term::Relation;
@@ -463,7 +464,7 @@ fn decoded_values_cost_what_constructed_ones_do() {
 
 #[test]
 fn every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported() {
-    assert_eq!(VALUE_KINDS.len(), 50);
+    assert_eq!(VALUE_KINDS.len(), 52);
     for kind in VALUE_KINDS {
         assert!(covered_kind(kind).is_ok(), "{}", kind.name());
         // The tag is known, so what is missing is the payload.
@@ -479,7 +480,7 @@ fn every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported() {
     assert_eq!(fault(result), FaultKind::Unsupported, "{value:?}");
 }
 
-/// The 45 kinds of one value, which are all but the five collections: each has
+/// The 47 kinds of one value, which are all but the five collections: each has
 /// a payload that a [`Value`] holds and displays, and an encoding.
 #[test]
 fn every_kind_of_one_value_can_be_stored_and_encoded() {
@@ -492,6 +493,8 @@ fn every_kind_of_one_value_can_be_stored_and_encoded() {
     let [start, end, step] = [0_i64, 5, 1].map(Integer::from);
     let range = IteratorValue::range(start, end, step, context).unwrap();
     values.push(("iterator", Value::from_iterator(range, context).unwrap()));
+    values.push(("user-function", function("fn f(x) = x + 1", &[])));
+    values.push(("program", program_value("{ 1 }")));
 
     let mut names: Vec<_> = values.iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
@@ -500,7 +503,7 @@ fn every_kind_of_one_value_can_be_stored_and_encoded() {
     let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert_eq!(values.len(), 45);
+    assert_eq!(values.len(), 47);
 
     for (name, value) in values {
         assert_eq!(value.descriptor().name(), name);

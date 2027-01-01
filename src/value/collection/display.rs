@@ -100,7 +100,7 @@ fn write_name(
 
 /// Appends the decimal text of an integer, after checking its bits against
 /// `max_integer_bits`, which bounds the work of the conversion.
-pub(super) fn write_integer(
+pub(crate) fn write_integer(
     integer: &Integer,
     out: &mut String,
     context: &mut Context,
@@ -110,7 +110,7 @@ pub(super) fn write_integer(
 }
 
 /// Appends `text` between double quotes, with its escapes.
-pub(super) fn write_quoted(text: &str, out: &mut String, context: &mut Context) -> Result<()> {
+pub(crate) fn write_quoted(text: &str, out: &mut String, context: &mut Context) -> Result<()> {
     push_charged(out, "\"", context)?;
     let mut index = 0;
     while let Some(character) = text[index..].chars().next() {
