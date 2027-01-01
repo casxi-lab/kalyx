@@ -136,27 +136,27 @@ this contract for:
   with three comparisons and the `order` 1; the largest losses were found where
   a `piecewise` stands in the condition of another one, as in an example that
   has no answer from 4 layers on instead of 8, where it stands in a branch, as
-  in one from 22 layers on instead of 47, where a condition joins many operands,
-  as in one from 10 operands on instead of 17, where quotients stand in one
-  another in an operand, as in one from 14 on instead of 26, where several
+  in one from 21 layers on instead of 47, where a condition joins many operands,
+  as in one from 42 operands on instead of 62, where quotients stand in one
+  another in an operand, as in one from 13 on instead of 26, where several
   `piecewise` are added, as in one from 9 on instead of 20, and with a higher
   `order`, also for a short input without any nesting, as in one from the
-  `order` 8 on instead of 16; others run out later or have an answer for the
+  `order` 9 on instead of 12; others run out later or have an answer for the
   first time; by this change and the first one together, a nesting that is
-  multiplied by 0, as in one with the `order` 3 from 1 layer on instead of 4,
-  and of 3 before this change; these are examples that were found by trying and
-  no bound, so that other requests, also of other kinds, can lose more; the
-  value and the condition that are written differently, also for an input
-  without an `and` or an `or`, so that no rule says which lines of `f-diff` keep
-  their bytes; answers that said that there is no derivative and give it now,
-  and errors `OutsideDomain` that are answers now, where one operand of an `and`
-  or an `or` decides it and another one has no truth value; answers with a
-  condition that held nowhere and that are `OutsideDomain` now; answers that
-  were right in release 0.2 and are wrong now, at points beside which the input
-  has no value; and, in the text about the first change, that the condition of
-  `f-diff` no longer loses its truth value where it was true, the numbers of
-  layers of `f-diff` in `y`, one number of units of `max_work` and the `order`
-  of the `f-diff` request of C5; all as listed in
+  multiplied by 0, as in one from 4 layers on instead of 7, and of 5 before this
+  change; these are examples that were found by trying and no bound, so that
+  other requests, also of other kinds, can lose more; the value and the
+  condition that are written differently, also for an input without an `and` or
+  an `or`, so that no rule says which lines of `f-diff` keep their bytes;
+  answers that said that there is no derivative and give it now, and errors
+  `OutsideDomain` that are answers now, where one operand of an `and` or an `or`
+  decides it and another one has no truth value; answers with a condition that
+  held nowhere and that are `OutsideDomain` now; answers that were right in
+  release 0.2 and are wrong now, at points beside which the input has no value;
+  and, in the text about the first change, that the condition of `f-diff` no
+  longer loses its truth value where it was true, the numbers of layers of
+  `f-diff` in `y`, one number of units of `max_work` and the `order` of the
+  `f-diff` request of C5; all as listed in
   [changed results of released operations](#changed-results-of-released-operations)).
 
 A change to any part of this list is reviewed
@@ -1340,9 +1340,10 @@ answer is `x != 0` in release 0.3 and `true` in the others. The *third change*
 is about the points where an operand of an `and` or an `or` has no truth value,
 in the conditions that `f-diff` writes. The paragraph "The third change" lists
 it. It changes `f-diff` alone, **also where nothing cancels**. An `f-diff` in
-`y` of `piecewise(or(y < 1, 1/x != 1), y, 5)` tells release 0.3 from release 0.2
-and from the builds between them without this change: the value of the answer is
-a `piecewise` in release 0.3 and a `derivative` in the others.
+`y` of `piecewise(or(y < 1, 1/x != 1), y, 5)` without a `scope` tells release
+0.3 from release 0.2 and from the builds between them without this change: the
+condition of the answer is an `and` that has the operand `x != 0` in the others
+and does not have it in release 0.3.
 
 The 58 lines of [`vectors/r02.tsv`](#the-answer-vectors-across-releases) keep
 their bytes. The first change also keeps the bytes of every request in which
@@ -1578,15 +1579,14 @@ same `Context`, fails with `ResourceLimit` when it writes the line:
 | `f-series` in `x`, `center=1/2`, `order=2` | 15 | `max_nodes` | 16 | 4 | `max_nodes` | 4 |
 
 Of the nestings that were tried, an answer is lost at the earliest with 2 layers
-for `f-refine` and `f-subs`, 3 for `f-diff` with an `order` of 1 or 2 and for
-`f-series`, and 4 for `fexpr` and `f-ask`, in conditions that hold `and`. With
-the third change, `f-diff` in `y` of $0 \cdot r_n$ loses its answer with 3
-layers for the `order` 1 and with a single one for the `order` 3; without it,
-that takes 4 and 3 layers. The third change names other requests of `f-diff`
+for `f-refine` and `f-subs`, 3 for `f-diff` and `f-series`, and 4 for `fexpr`
+and `f-ask`, in conditions that hold `and`. With the third change, `f-diff` in
+`y` of $0 \cdot r_n$ loses its answer with 3 layers for an `order` of 1, too,
+where it takes 4 without it. The third change names other requests of `f-diff`
 that run out with fewer layers or with none. For `f-diff`, `f-refine` and
 `f-subs` one cancelled call without any nesting can be enough. The `f-diff`
 request of C5 above needs 788 units of `max_work` in release 0.2 and would need
-166,828 now; without the third change it fails with the `order` 3 already, since
+174,120 now; without the third change it fails with the `order` 3 already, since
 the condition of its third step would have more than 8,192 nodes. The `f-subs`
 request there, where the cancelled call stands in the condition of another call,
 has 80 bytes, needs 3,259 units in release 0.2, and would have a condition of
@@ -1595,13 +1595,13 @@ earliest, of `max_depth`, or, for `subs`, also of `max_work`: `eval` with layers
 that hold `and` around `or` had answers up to 31 layers and has none from 21 on.
 In all operations a request that failed with another error can fail with
 `ResourceLimit` instead (C8): with the calls $r_n$, `f-subs` from 2 layers on,
-`f-diff` in `y` from 3 on, and `f-refine` and `f-diff` in `x` from 4 on.
-`f-subs` and `subs` also run out without any nesting where the bound value makes
-a part of the kept call too large, since they compute it now: `subs` of
-`0*piecewise(x > 1, 1/x, t^4000)` with `t = x^2` was `0*x^(-1)` and fails with
-`ResourceLimit` of `max_exponent`. These numbers are the earliest that were
-found and not a bound. In the other direction, some nestings that ran out of a
-limit in release 0.2 have an answer now (C6).
+`f-diff` in `y` from 3 on (from 4 on without the third change), and `f-refine`
+and `f-diff` in `x` from 4 on. `f-subs` and `subs` also run out without any
+nesting where the bound value makes a part of the kept call too large, since
+they compute it now: `subs` of `0*piecewise(x > 1, 1/x, t^4000)` with `t = x^2`
+was `0*x^(-1)` and fails with `ResourceLimit` of `max_exponent`. These numbers
+are the earliest that were found and not a bound. In the other direction, some
+nestings that ran out of a limit in release 0.2 have an answer now (C6).
 
 **The second change: substitution, `f-series` and `f-ask`.** It changes results
 of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
@@ -2010,35 +2010,41 @@ $p_0$ is `y`. The limit is mostly `max_work`:
 | --- | --- | --- | --- | --- |
 | Layers in a condition | `piecewise(or(q < n, 1/(x - n) != 1), y, n)` | 1 | 8 (7) | 6 (6) |
 | | `piecewise(and(q > x, 1/(x - n) < t), y, n)` | 1 | 8 (7) | 5 (5) |
-| | `piecewise(and(q > x, 1/(x - n) < 1/t), y, n)` | 2 | 7 (6) | 4 (4) |
+| | `piecewise(and(q < 1/x, 1/(x - n) >= t, 1/(y - n) < z), y, n)` | 2 | 7 (6) | 4 (4) |
 | | `piecewise(or(q < 1/x, 1/x <= n, not(1/(x - n) >= t)), y, y)` | 2 | 8 (8) | 4 (4) |
-| | `piecewise(or(q > x, x < n), y, n)` | 3, `y: real` | 7 (6) | 3 (3) |
 | | `piecewise(not(and(q != t, 1/(x^2 - n) <= 1/t)), y, y + n)` | 3, `y: positive` | 6 (6) | 4 (1) |
-| Layers in a branch | `piecewise(or(y < n, 1/(x - n) != 1), 1/q, n)` | 3 | 6 (6) | 4 (4) |
-| | `piecewise(or(y < n, 1/(x - n) < 1), n, q)` | 3 | 62 (55) | 31 (28) |
-| | `piecewise(and(y > n, 1/(x - n) < t), q, n)` | 3 | 47 (38) | 22 (20) |
+| Layers in a branch | `piecewise(and(y > n, 1/(x - n) != 1), q, y)` | 2, `y: real` | 7 (6) | 5 (5) |
+| | `piecewise(or(y < n, 1/(x - n) < 1), n, q)` | 3 | 62 (55) | 25 (24) |
+| | `piecewise(and(y > n, 1/(x - n) < t), q, n)` | 3 | 47 (38) | 21 (19) |
 | $n$ operands of a condition | `piecewise(or(y < 1, 1/(y - 1) == x, ..., 1/(y - n) == x), y, 5)` | 1, `y: real` | 62 (47) | 42 (34) |
 | | `piecewise(and(y > 1, 1/(y - 1) != 1, ..., 1/(y - n) != 1), y, 5)` | 1, `y: real` | 54 (41) | 41 (33) |
-| | `piecewise(and(y < 1, 1/(x - 1) < t, ..., 1/(x - n) < t), y, 5)` | 2 | 28 (25) | 19 (16) |
-| | the same | 3 | 17 (17) | 10 (8) |
 | | `piecewise(and(y > 1, 1/(x - 1) < t, ..., 1/(x - n) < t), y^2, 5)` | 2, `y: real` | 16 (11) | 12 (10) |
 | $n$ quotients in an operand | `piecewise(or(y < 1, p < 1), y, 5)` | 1, `y: real` | 59 (59) | 26 (24) |
-| | `piecewise(and(y > 1, p != 1), y, 5)` | 2, `y: real` | 26 (26) | 14 (12) |
+| | `piecewise(and(y > 1, p != 1), y, 5)` | 2, `y: real` | 26 (26) | 13 (12) |
 | $n$ summands | the sum of `piecewise(and(y > k, 1/(x - k) < t), y^2, k)` for $k$ from 1 to $n$ | 1 | 31 (25) | 22 (19) |
-| | the same | 2 | 20 (17) | 9 (8) |
-| The order $n$ | `piecewise(and(x^2 < 1, or(2/(y*z) != 1, y*z > 0, y != 2)), 1, 1)` | | 9 (9) | 5 (5) |
-| | `piecewise(and(y > 1, 1/x != 1), y, 5)` | | 16 (16) | 8 (7) |
-| | `piecewise(and(x > 0, y > 0), x*y, 0)` | | 15 (15) | 8 (8) |
+| | the same | 2 | 20 (17) | 9 (9) |
+| The order $n$ | `piecewise(and(y > 1, 1/x != 1), undefined, 1)` | | 12 (11) | 9 (9) |
+| | `piecewise(and(y > 1, 1/x != 1), y, 5)` | | 16 (16) | 15 (15) |
 
-The last two are short and have nothing nested. In release 0.2 the value of
-their answers is the formal `derivative` of the whole input for every `order`;
-in release 0.3 it has the values of the branches, and each step holds the guards
-and the formal `derivative` of the step before. Of 192 requests that are
-everyday functions, such as an absolute value, a density or a tax table, none
-loses its answer with an `order` from 1 to 6, and 2 to 7 do for each `order`
-from 7 to 12, all of them with an answer in release 0.2 that was the formal
-`derivative` of the whole input. For the `order` 4 to 12, 13 to 57 of them that
-ran out in release 0.2 have an answer now.
+The last two are short and have nothing nested. In release 0.2 the value of many
+answers is the formal `derivative` of the whole input for every `order`, which
+stays short. Release 0.3 keeps this value where the input is one `piecewise` and
+its guard can switch anywhere, as in the last example, so that such a request
+runs out at about the same `order` as before. Where the value has the
+derivatives of branches, each step holds the guards and the formal `derivative`
+of the step before, and the answer can be lost earlier, also with the `order` 3:
+`f-diff` in `x` of `piecewise(and(y > 0, x/y < 1), 1, 0)` with
+`scope=x: real, y: real` has an answer up to the `order` 3 in release 0.2 and up
+to 2 now.
+
+Two lists of everyday functions, such as an absolute value, a density or a tax
+table, were tried, 484 requests for each `order` from 1 to 12. What happens
+depends on whether the input holds an `and` or an `or`. Of the 216 requests with
+one, 6 lose their answer over all these orders, one with the `order` 3, one with
+9 and two each with 11 and 12, and 182 that ran out in release 0.2 have an
+answer now. Of the 268 without one, none loses it, and 377 have one now. Both
+lists were put together by hand: the numbers are no bound, and they do not say
+how often such functions are used.
 
 Other requests of the same kinds run out later than in release 0.2, or have an
 answer for the first time:
@@ -2046,8 +2052,10 @@ answer for the first time:
 | Kind | Request | `order`, `scope` | Release 0.2 (build before) | Release 0.3 |
 | --- | --- | --- | --- | --- |
 | Layers in a branch | `piecewise(and(y != n, 1/(y + n) != 1), n, q)` | 2 | 5 (5) | 62 (62) |
-| $n$ operands of a condition | `piecewise(or(x < 1, 1/(y - 1) != 1, ..., 1/(y - n) != 1), y, 5)` | 2 | 12 (9) | 33 (29) |
-| | `piecewise(and(y > 1, 1/(x*y - 1) != 1, ..., 1/(x*y - n) != 1), y, 5)` | 2, `y: real` | 8 (5) | 9 (8) |
+| | `piecewise(or(y < n, 1/(x - n) != 1), 1/q, n)` | 3 | 6 (6) | 10 (10) |
+| $n$ operands of a condition | `piecewise(or(x < 1, 1/(y - 1) != 1, ..., 1/(y - n) != 1), y, 5)` | 2 | 12 (9) | 26 (24) |
+| | `piecewise(and(y < 1, 1/(x - 1) < t, ..., 1/(x - n) < t), y, 5)` | 2 | 28 (25) | 46 (43) |
+| | the same | 3 | 17 (17) | 32 (31) |
 | The order $n$ | `piecewise(1/y != 1, y, x)` | `y: real` | 4 (4) | 11 (11) |
 | | `piecewise(1/(y - 1) < 1, 2, 2)` | `y: real` | 5 (4) | 7 (7) |
 
@@ -2062,9 +2070,9 @@ that they need, where the default limit is 100,000:
 | `piecewise(and(1/x <= 1, or(1/y == 0, acos(z) != 0)), y, 5)` | 1 | 43,248 | 43,248 | 106,746 |
 | `piecewise(and(or(acos(y) < 2, not(1/y != 0)), log(y) != x), x, x)` | 1, `y: real` | 87,352 | 87,352 | 110,629 |
 | `piecewise(and(or(log(1/y) == 1, log(x) >= x), acos(y) <= 1), 1/y, y)` | 2 | 67,772 | 67,772 | 104,578 |
-| `piecewise(or(1/(y - 1) == 0, or(y^2 == 0, log(x) > x)), y^2, 1)` | 2, `y: real` | 82,499 | 82,499 | 135,386 |
-| `piecewise(and(1/x > 1/2, y/(2*y) > 1/2), 1, abs(x))` | 3, `y: nonnegative` | 78,224 | 78,224 | 172,312 |
-| `asin(tan(exp(1/(y - 1))))` | 3, `y: real` | 81,093 | 81,093 | 106,367 |
+| `piecewise(or(1/(y - 1) == 0, or(y^2 == 0, log(x) > x)), y^2, 1)` | 2, `y: real` | 82,499 | 82,499 | 138,300 |
+| `piecewise(and(1/x > 1/2, y/(2*y) > 1/2), 1, abs(x))` | 3, `y: nonnegative` | 78,224 | 78,224 | 179,977 |
+| `asin(tan(exp(1/(y - 1))))` | 3, `y: real` | 81,093 | 81,093 | 108,006 |
 
 Another kind is a nesting that is multiplied by 0. There the first change makes
 the witness keep the whole nesting, and the two changes add up. For
@@ -2078,33 +2086,32 @@ $0 \cdot q_n$, the least $n$ without an answer is, computing only:
 | `piecewise(and(q > n - 1, x > n - 1), 1/(x - n), 1/(y - n + 1))` with $q_0 = x^{-1}$ | `y` | 1 | 8 | 6 | 5 |
 | the same | `y` | 2 | 6 | 5 | 4 |
 | `piecewise(and(or(q > n - 1, y > n - 1), x > n - 1), 1/(x - n), 1/(y - n + 1))` with $q_0 = x^{-1}$ | `y` | 1 | 5 | 4 | 3 |
-| the same | `y` | 3 | 4 | 3 | 1 |
+| the same | `y` | 3 | 4 | 3 | 3 |
 
 Of 23,100 random requests with an `order` of 1 to 3, most of whose operands are
-rational functions, 51 that have an answer in release 0.2 run out of a default
-limit now, and 263 that ran out have an answer: 32 and 9 of the 20,806 with an
-`order` of 1 or 2, and 19 and 254 of the 2,294 with the `order` 3. With the
+rational functions, 38 that have an answer in release 0.2 run out of a default
+limit now, and 275 that ran out have an answer: 22 and 15 of the 20,865 with an
+`order` of 1 or 2, and 16 and 260 of the 2,235 with the `order` 3. With the
 writing of the line included, the numbers against the build before this change
-are 45 and 310: 28 and 12, and 17 and 298. With functions in the operands, more
+are 43 and 347: 40 and 15, and 3 and 332. With functions in the operands, more
 answers are lost. That was measured with random requests that are one
 `piecewise` with two to four comparisons, 6,000 for each `order` and for each of
 two kinds of operands, computing only. Where all operands are rational
-functions, 0, 4 and 26 of them lose their answer with the `order` 1, 2 and 3,
-and 0, 1 and 801 get one. Where most operands hold `log`, `sqrt`, `acos`, `abs`
-or `exp`, 33, 90 and 92 lose it, and 1, 27 and 505 get one. Larger limits give
-the answers of the 23,100 requests back: 38 of the 51 with `max_work` 200,000,
-44 with `max_nodes` 16,384 as well, both twice the defaults, 50 with `max_work`
-1,000,000, `max_nodes` 65,536 and `max_output_bytes` 524,288, and the last one
-with `max_work` 2,000,000. All answers that the other requests lose are back
-with `max_work` 1,000,000, `max_nodes` 65,536, `max_output_bytes` 524,288 and
-`max_storage_bytes` 1,048,576. Among the 23,100, the requests with an answer in
-both releases need 0.99 times the work of release 0.2 on the whole and up to 37
-times for one of them, and one that runs out now would need 47 times. The work
-can also grow faster than before with the number of quotients in one another,
-with any `order`: for $n = 4$, 8 and 16, the request with `p != 1` above needs
-17,510, 41,039 and 142,418 units instead of 15,139, 17,739 and 22,953, and with
-the `order` 1 it needs 3,924, 9,152 and 32,954 instead of 2,111, 2,535 and
-3,397.
+functions, 0, 6 and 24 of them lose their answer with the `order` 1, 2 and 3,
+and 0, 0 and 762 get one. Where most operands hold `log`, `sqrt`, `acos`, `abs`
+or `exp`, 32, 82 and 68 lose it, and 1, 28 and 508 get one. Larger limits give
+the answers of the 23,100 requests back: 28 of the 38 with `max_work` 200,000,
+34 with `max_nodes` 16,384 as well, both twice the defaults, and all of them
+with `max_work` 1,000,000, `max_nodes` 65,536 and `max_output_bytes` 524,288.
+All answers that the other requests lose are back with `max_work` 1,000,000,
+`max_nodes` 65,536, `max_output_bytes` 524,288 and `max_storage_bytes`
+1,048,576. Among the 23,100, the requests with an answer in both releases need
+0.98 times the work of release 0.2 on the whole and up to 19 times for one of
+them, and one that runs out now would need 49 times. The work can also grow
+faster than before with the number of quotients in one another, with any
+`order`: for $n = 4$, 8 and 16, the request with `p != 1` above needs 19,308,
+47,035 and 172,640 units instead of 15,139, 17,739 and 22,953, and with the
+`order` 1 it needs 3,924, 9,152 and 32,954 instead of 2,111, 2,535 and 3,397.
 
 *Answers that were wrong and are right now (C9).* Where a rule of
 differentiation holds only at some points, `f-diff` writes a guard into the
@@ -2145,11 +2152,13 @@ A step also uses what is known around a guard, so that a value can have the
 derivative of a branch where it was the formal `derivative` of the whole, and a
 guard that is known to be true is not written again. Where the input has no
 derivative, a condition that had no truth value is often false now, and one that
-was false can have no truth value; neither gives an answer. A different text
-needs no `and` and no `or` in the input, since the operation writes such
-conditions itself, above all for an `order` of 2 or more and where the `scope`
-says that the variable is real. The table gives the number of answers that this
-change writes differently, for 1,008 inputs that are one `piecewise` with one
+was false can have no truth value, or hold where the value has none either, as
+that of `f-diff` in `y` of `2*piecewise(and(y == -1, 1/y^2 < -1), abs(y), 1/y)`
+does at $y = 0$; none of them gives an answer there. A different text needs no
+`and` and no `or` in the input, since the operation writes such conditions
+itself, above all for an `order` of 2 or more and where the `scope` says that
+the variable is real. The table gives the number of answers that this change
+writes differently, for 1,008 inputs that are one `piecewise` with one
 comparison or predicate, and for 990 inputs without a `piecewise`, among them
 `log(log(1/y))`:
 
@@ -2158,7 +2167,7 @@ comparison or predicate, and for 990 inputs without a `piecewise`, among them
 | none | 103, 199, 201 | 0, 0, 0 |
 | `y: real` | 163, 367, 369 | 59, 276, 306 |
 | `y: positive` | 162, 365, 367 | 20, 118, 132 |
-| `y: real, x: real` | 236, 510, 490 | 111, 507, 680 |
+| `y: real, x: real` | 236, 510, 490 | 111, 507, 678 |
 
 **What stays as it was.** These hold in release 0.2 and in release 0.3:
 
