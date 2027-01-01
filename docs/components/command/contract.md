@@ -128,7 +128,13 @@ this contract for:
   which the field of the text now refers for its exceptions, when the text of
   a collection or an iterator gives the value back; and, in the session
   contract, that step 9 credits a removed binding and replaced assumptions
-  too).
+  too); and
+- release 0.3 on 2027-01-01 (additions to the text that change no behavior:
+  in Table 2, in the rows `max_nodes` and `max_storage_bytes`, where a request
+  fails on a session that exceeds a limit by itself, and, in the row `max_work`,
+  the charges of the typed methods of `Session`; which checks of step 9 and of
+  storage these methods make; that removing nothing is by itself no error of
+  `session-clear`; and where `Value` is defined).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -602,7 +608,11 @@ re-exports.
   mismatch. `remove` and `clear` commit as `session-clear` does: on success
   each advances the version by one; on failure, or on a session whose
   version is `u64::MAX`, each leaves the session unchanged (the latter with
-  `Fault(Internal)`). `get` and `list_names` never commit. Every method of
+  `Fault(Internal)`). Of the two checks of step 9 they make only that of the
+  version, so they work on a session of any size. `get` and `list_names` never
+  commit, and check the storage of what they give back alone. The
+  [value model](../value/contract.md#extensible-value-kind-registry) defines the
+  `Value` that `get` gives back. Every method of
   `Session` that charges takes `context: &mut Context` last, and none
   creates a context. In step 9, a mutating request that ends step 8 in
   `Ok(Settled::Value(_))` on a session whose version is `u64::MAX` fails
@@ -1023,7 +1033,9 @@ release 0.3 session-only operations is:
   - `session-clear`: commits removing one named binding or all session
     bindings; fields 6 to 9 of its `committed` line carry kind `term`,
     text equal to the decimal integer count of removed bindings, condition
-    `-` and assumptions `-`.
+    `-` and assumptions `-`. Removing nothing is by itself no error: for a
+    valid name that has no binding, and in a session without bindings, the
+    count is 0, and the commit advances the version like any other.
   - `assume`: commits updated session-scoped assumptions; fields 6 to 9 of
     its `committed` line carry kind `assumption-scope`, text equal to the
     canonical scope display text (`-` if empty), condition `-` and
@@ -2473,12 +2485,12 @@ which is co-signed.
 
 | Limit | Enforced by | Checkpoints in this release |
 | --- | --- | --- |
-| `max_work` | kalyx | every charge: session context-version verification (step 2b, one unit), each entry of the operand table and each required role of a signature, the steps of the parser, the term core, the polynomials and the display of a term, every integer operation (such as `floor_log10`, powers of 10, midpoint scaling and `ties-to-even` rounding, and radius scaling and upward rounding, real part before imaginary part) computing the trailing decimal approximation of a `real-ball` or `complex-ball` line (field 9 on `answer` lines, field 10 on `committed` lines), and every output byte |
+| `max_work` | kalyx | every charge: session context-version verification (step 2b, one unit), the typed methods of `Session` (one unit for the same check in each of the four, then the name that `get` and `remove` take, one unit for the value that `get` gives back, and the names that `list_names` gives back), each entry of the operand table and each required role of a signature, the steps of the parser, the term core, the polynomials and the display of a term, every integer operation (such as `floor_log10`, powers of 10, midpoint scaling and `ties-to-even` rounding, and radius scaling and upward rounding, real part before imaginary part) computing the trailing decimal approximation of a `real-ball` or `complex-ball` line (field 9 on `answer` lines, field 10 on `committed` lines), and every output byte |
 | `max_input_bytes` | kalyx | with an empty operand table, the reader of the input, the parser or the operation, before it reads the input; with a nonempty table, the byte sum of every text operand, the input and each entry, which the entry checks before it reads the first operand and which is not a charge point; with an empty table, nothing checks the input of an operation that does not read it, such as `session-clear` without `name` |
 | `max_output_bytes` | kalyx | `charge_output`: every field of a line and every piece of display text |
 | `max_depth` | kalyx | every level of nesting of a text that the parser reads and of a term when it is built, in a literal together with the collections written around it, or when an operation checks it: the parser at every level of the input, the term core at every node, the building of a literal at every term that it builds, the expansion and some other operations at their entry or in their steps; a collection or an iterator that an operation builds can otherwise be nested deeper, within `max_nodes`, `max_storage_bytes` and `max_work`, as the [value model](../value/contract.md#depth-enforcement-and-explicit-stack-traversals) states |
-| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
-| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
+| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool). What the session holds can exceed this limit by itself. Then, in every operation but `session-clear`, the first check that would add a node fails the request. The error has the scope and the cause frames of that check, and its span if it has one. Its amount is the sum of what the session holds, what the request retains then and what the check would add, as `Required`, or `Bound(u64::MAX)` when this does not fit in a `u64`. A request without such a check does not fail for this limit |
+| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool). What the session holds can exceed this limit by itself. Then what the row `max_nodes` states for that case holds for the first check that would add a byte, apart from a check made only to see whether an order of a `derivative` [is 0](../session/contract.md#bound-names-in-operands), whose failure ends no request |
 | `max_integer_bits` | kalyx | every number that a literal, an operation of the exact numbers or the display of a number gives or reads (the endpoints and `bits` of a `real-ball` or `complex-ball` are checked on construction; the scratch integers of the trailing decimal approximation (field 9 on `answer` lines, field 10 on `committed` lines) are not checked against `max_integer_bits`; each integer operation of that trailing field charges `max_work` as the exact numbers charge it, and its bytes are charged with `charge_output`) |
 | `max_exponent` | kalyx | every exponent, degree and order: the exponents of the input and of the term core, and the degree of every polynomial |
 | `max_frames` | kalyx | `enter_frame`; an operation may open frames, in its own steps or in the reading of its operands, such as for a modular greatest common divisor of polynomials, on which factoring, the isolation of roots, algebraic numbers and the literals `root(p, k)`, `croot(p, k)` and `field(p, k)` rest, or for the recursion of the multivariate algorithms, as the contract of the component that opens a frame states; a step that would open one more frame while `max_frames` frames are open fails the request with `ResourceLimit` naming that field, unless cancellation, the deadline or `max_work` fails that step first; user-function calls of release 0.3 open frames bounded by `max_frames` without adding a nested error-frame category, and the cause frames of an error are records that do not count |
