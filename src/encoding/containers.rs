@@ -369,7 +369,11 @@ impl OpenValue {
             OpenContent::Function(definition, names, values) => {
                 let captures = names.into_iter().zip(values).collect();
                 let function = UserFunction::new(definition, captures, context)?;
-                Tree::Atom(Value::from_user_function(function, context)?)
+                // The body can be deeper than every captured value. The function knows
+                // the depth of its body, but not that of a term that it has captured.
+                let depth = larger(depth, function.closure.depth);
+                let tree = Tree::Atom(Value::from_user_function(function, context)?);
+                return Ok(Part { tree, depth });
             }
         };
         Ok(Part { tree, depth })

@@ -54,7 +54,7 @@ pub(crate) use iteration::{
 };
 pub(crate) use key::{Key, is_identifier};
 pub(crate) use literal::{LiteralItem, LiteralSource, finished};
-pub(crate) use tree::{Tree, compare_keys, container};
+pub(crate) use tree::{Tree, add_cost, compare_keys, container};
 
 pub use iteration::{IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue};
 pub use key::MapKey;
@@ -361,7 +361,7 @@ impl Map {
 
 /// `cost`, checked against the limits as the cost of one value; a sum beyond
 /// `u64::MAX` exceeds the limit of the component that overflowed.
-fn admitted(cost: CostSum, context: &Context) -> Result<Storage> {
+pub(crate) fn admitted(cost: CostSum, context: &Context) -> Result<Storage> {
     match cost {
         Ok(cost) => {
             context.check_storage(cost, LimitScope::Value)?;

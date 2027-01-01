@@ -1858,9 +1858,9 @@ fields is fixed jointly by the line kind and field 5 (the value kind), and a
   `condition_input` and `scope_input`. The condition and the scope of a
   value are fields of their own, so its display text never holds them; a
   value of the kind `assumption-scope` is itself a scope, which is its TEXT,
-  with `-` for one without facts. For a `list`, a `tuple`, a `record`, a `map`
-  and an `iterator`, CONDITION and ASSUMPTIONS are `-`, whatever values they
-  hold.
+  with `-` for one without facts. For a `list`, a `tuple`, a `record`, a `map`,
+  an `iterator`, a `user-function` and a `program`, CONDITION and ASSUMPTIONS
+  are `-`, whatever values they hold.
 - **The `error-at` line.** Fields 2 to 11 have the meaning and the form of
   fields 2 to 11 of an `error` line: the three versions, the kind, the
   span, the limit, the scope, the allowed value, the amount and the

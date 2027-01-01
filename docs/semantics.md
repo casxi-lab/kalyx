@@ -986,6 +986,9 @@ each layer for the nests that
 [FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
 `and` or an `or`.
 
+The condition and the assumptions of a `user-function` and of a `program` are
+`-`, also when the function has captured values that have some.
+
 For a `list`, a `tuple`, a `record`, a `map` and an `iterator` the condition
 and the assumptions are `-`, whatever values they hold: the line shows neither
 the conditions nor the assumptions of these values. To see those of a value in
@@ -1290,11 +1293,15 @@ display-only and exempt from this read-back rule. The text `-` of an
 `assume` and the role `scope` of `assumptions` and `approx` read it back. The
 text of a `list`, a `tuple`, a `record` or a `map` is read back as the same
 value only when a literal without the name of a binding can have every value
-in it. The text of an `iterator` can leave out the values that it holds, and that
-of a `user-function` names the values that it has captured and leaves them out, so
-different iterators and different functions can have the same text. The definition in
-the text of a `user-function` is a `fn_input`, and the text of a `program` a
-`program_input`; each reads back with a table of the functions that it calls.
+in it. The text of an `iterator` can leave out the values that it holds, so
+different iterators can have the same text.
+The text of a `user-function` names the values that it has captured and leaves
+them out, so different functions can have the same text. The definition in it is
+a `fn_input` and the text of a `program` a `program_input`, which read back, with
+a table of the functions that are called, whenever some text gives the same
+unit. A value that only a decoding gives can hold a unit that no text gives; it
+has a text too, which another unit can share, and only the
+[encoding](components/encoding/contract.md) tells them apart.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the

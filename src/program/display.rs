@@ -1,5 +1,6 @@
 //! The canonical display of user functions and programs: their definition as a
-//! source that compiles to the same unit.
+//! source that compiles to the same unit, if there is one. A unit that only a
+//! decoding gives is written by the same rules.
 //!
 //! The text holds the parentheses that the reading needs and no others. They
 //! stand around an operand that binds less tightly than its place asks for,

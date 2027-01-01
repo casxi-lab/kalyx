@@ -1713,8 +1713,10 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     from [validating a value again](#receiving-checks-limits-and-error-mapping), from the
     [number of the remaining values](#order-of-checks-and-charges) of a `Range`, an
     `Enumeration` or a `Zip`, from the terms of polynomials in several variables, which
-    charge one unit per variable of the ring, and in encoding from finding the index of a
-    real irrational root, integer widths against `max_integer_bits`, exponents/degrees
+    charge one unit per variable of the ring, in decoding from
+    [deciding whether a number is a decimal](#order-of-checks-and-charges) in a function or
+    a program, which grows with the square of its digits, and in encoding from finding the
+    index of a real irrational root, integer widths against `max_integer_bits`, exponents/degrees
     against `max_exponent`, and retained storage against `max_nodes` and
     `max_storage_bytes` before allocating variable-length containers.
   - Nesting depth across terms, collection containers, iterator stages, user
@@ -1785,7 +1787,9 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
   validated again or carries isolating data. The work of decoding can exceed that of
   encoding: for an unfinished `Enumeration` it includes the [number of the remaining
   values](#order-of-checks-and-charges), which for 200 positions spread evenly over a
-  source of 8,000 elements alone takes more than the default `max_work`. The work of
+  source of 8,000 elements alone takes more than the default `max_work`, and for a
+  program with many decimals of hundreds of digits it is that of deciding that each
+  of them is one. The work of
   encoding can exceed that of reading a [literal](../syntax/contract.md#charges): the
   default limits admit reading a list of 5,000 times the integer 1, but not encoding it.
 - **Order of the checks.** Within one value, decoding checks its fields, the
@@ -2086,8 +2090,10 @@ added here with their code. For the kinds that the code covers:
 
   - **Functions and programs.** Each node of the [syntax](#syntax-of-functions-and-programs)
     charges one unit when it is opened, and a number one more for the reduction of its
-    fraction and, unless it is an integer, the charges of a power of ten and of a quotient,
-    which decide whether it is a decimal. A name of a parameter, of a field of a record literal or of a variable that a
+    fraction and, unless it is an integer, the charges of the power $10^k$ and of its
+    quotient by the denominator, which decide whether it is a decimal. Here $k$ is the
+    larger of $a$ and $b$, where the denominator ends in $a$ zero bits and $b$ is the
+    least number for which $5^b$ has at least as many bits as what is before them. A name of a parameter, of a field of a record literal or of a variable that a
     `substitute` binds must differ from those before it in its list, and a key of a map
     literal from those before it: each of them charges one unit and one for each byte that
     it [costs](../value/contract.md#storage-cost-formulas).
@@ -2311,7 +2317,7 @@ The files of the last column are in `src/encoding/` unless their path says other
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. | `tests.rs::only_a_verifiable_result_is_verified_and_its_failure_is_reported`, `tests.rs::malformed_stored_values_are_rejected_before_verification`, `tests.rs::an_error_of_the_verifier_ends_the_decoding_as_it_is`, `round_trip_tests.rs::changed_bytes_fail_with_the_expected_digest_and_as_stored_values` |
 | `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via the sole internal wrapper `src/digest.rs` (`sha256`, `Sha256Hasher`) over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts, enforced by `guard` and `kalyx-symbols`). | `tests.rs::value_digests_are_the_sha_256_of_the_encoding_through_the_one_wrapper`, `tests.rs::a_canonical_value_with_another_digest_fails_verification`, `round_trip_tests.rs::changed_bytes_fail_with_the_expected_digest_and_as_stored_values`, `src/digest.rs::nist_cavp_sha256_empty`, `src/digest.rs::nist_cavp_sha256_abc`, `src/digest.rs::nist_cavp_sha256_448_bit`, `src/digest.rs::nist_cavp_sha256_896_bit`, `src/digest.rs::nist_cavp_sha256_one_million_a`, `src/digest.rs::incremental_streaming_matches_one_shot_across_chunk_boundaries` |
 | `ENC-R10` | Snapshot format | Deferred (release 1.0) | Format byte `0xE0` is reserved in the disjoint tag space; environment snapshot encoding and decoding land in release 1.0 ([Not yet](#not-yet)). | - |
-| `ENC-R11` | Context-accounted encode and decode | Active (adapted) | Context-taking encode and decode entry points for data values and stored values (those for data values are [public](#public-entries), those for stored values inside the crate) with deterministic work charging, linear apart from [validating a value again](#receiving-checks-limits-and-error-mapping), the [number of the remaining values](#order-of-checks-and-charges) of a `Range`, an `Enumeration` or a `Zip`, the terms of polynomials in several variables, which charge one unit per variable of the ring, the isolation named under `ENC-R07`, and, when a `complex-roots` is encoded, comparing the polynomial of each real irrational root with those of the entries before it; snapshot context entry points deferred to release 1.0 with `ENC-R10`. | `boundary_tests.rs::encoding_and_decoding_charge_by_the_size_of_the_encoding`, `boundary_tests.rs::output_that_was_charged_before_counts_against_an_encoding`, `term_boundary_tests.rs::encoding_a_real_value_of_the_complex_kind_isolates_its_roots`, `term_boundary_tests.rs::the_work_that_is_left_changes_no_other_check`, `term_boundary_tests.rs::a_context_with_an_open_frame_decodes_as_one_with_smaller_limits`, `collection_tests.rs::the_choices_left_of_a_wide_combination_take_little_work`, `collection_boundary_tests.rs::every_representative_value_fills_the_output_exactly`, `checks/allocation/src/encoding.rs::check_values` (run by the program of the check) |
+| `ENC-R11` | Context-accounted encode and decode | Active (adapted) | Context-taking encode and decode entry points for data values and stored values (those for data values are [public](#public-entries), those for stored values inside the crate) with deterministic work charging, linear apart from [validating a value again](#receiving-checks-limits-and-error-mapping), the [number of the remaining values](#order-of-checks-and-charges) of a `Range`, an `Enumeration` or a `Zip`, the terms of polynomials in several variables, which charge one unit per variable of the ring, in decoding [deciding whether a number is a decimal](#order-of-checks-and-charges) in a function or a program, the isolation named under `ENC-R07`, and, when a `complex-roots` is encoded, comparing the polynomial of each real irrational root with those of the entries before it; snapshot context entry points deferred to release 1.0 with `ENC-R10`. | `boundary_tests.rs::encoding_and_decoding_charge_by_the_size_of_the_encoding`, `boundary_tests.rs::output_that_was_charged_before_counts_against_an_encoding`, `term_boundary_tests.rs::encoding_a_real_value_of_the_complex_kind_isolates_its_roots`, `term_boundary_tests.rs::the_work_that_is_left_changes_no_other_check`, `term_boundary_tests.rs::a_context_with_an_open_frame_decodes_as_one_with_smaller_limits`, `collection_tests.rs::the_choices_left_of_a_wide_combination_take_little_work`, `collection_boundary_tests.rs::every_representative_value_fills_the_output_exactly`, `checks/allocation/src/encoding.rs::check_values` (run by the program of the check) |
 | `ENC-R12` | Error kinds and monotonicity | Active (adapted) | Maps rejections to `ResourceLimit`, `InvalidEncoding`, `VerificationFailure`, and `Unsupported` (for the reserved tags `0xC0..=0xC3`, and in encoding for a kind that a caller has registered) with strict limit monotonicity and check-order determinism. | `term_boundary_tests.rs::outcomes_are_monotone_in_every_limit`, `term_boundary_tests.rs::more_work_never_turns_a_rejected_term_into_an_exceeded_limit`, `term_boundary_tests.rs::a_rejected_term_needs_the_same_work_whatever_exponent_the_next_one_needs`, `collection_tests.rs::encoding_and_decoding_report_different_limits_of_one_value`, `tests.rs::every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported`, `tests/encoding_mutations.rs::the_seeds_decode_to_a_value_or_to_the_error_of_their_row` |
 
 ## Testing obligations

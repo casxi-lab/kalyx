@@ -12,7 +12,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::context::{Storage, StorageCost};
-use crate::value::{Value, check_depth, compare_keys, is_identifier, release_captures};
+use crate::value::{
+    Value, add_cost, admitted, check_depth, compare_keys, is_identifier, release_captures,
+};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
 use super::measure::{measure, program_cost};
@@ -88,8 +90,11 @@ impl UserFunction {
         context: &mut Context,
     ) -> Result<Self> {
         let (nodes, mut deepest) = measure(&definition.nodes, context)?;
-        let mut cost = definition.definition.own_cost().saturating_add(nodes);
-        let size = cost.nodes.saturating_add(cost.bytes);
+        // Exact: the nodes of the definition are in memory.
+        let own = definition.definition.own_cost().saturating_add(nodes);
+        let size = own.nodes.saturating_add(own.bytes);
+        // A captured value can be shared, so the sum can be beyond every limit.
+        let mut cost = Ok(own);
         for (name, value) in &captures {
             let bytes = name.len() as u64;
             context.charge(bytes.saturating_add(1))?;
@@ -100,13 +105,14 @@ impl UserFunction {
                     "the name of a captured value is not an identifier",
                 ));
             }
-            let key = Storage::new(0, bytes);
-            cost = cost.saturating_add(key).saturating_add(value.storage());
+            cost = cost
+                .and_then(|cost| add_cost(cost, Storage::new(0, bytes)))
+                .and_then(|cost| add_cost(cost, value.storage()));
             deepest = deepest.max(check_depth(value, context)?);
         }
         let depth = deepest.saturating_add(1);
         context.check(LimitField::Depth, depth)?;
-        context.check_storage(cost, LimitScope::Value)?;
+        let cost = admitted(cost, context)?;
         let (names, values) = captures.into_iter().unzip();
         Ok(Self {
             closure: Rc::new(Closure {

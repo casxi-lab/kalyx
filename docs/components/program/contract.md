@@ -148,7 +148,7 @@ the grammar keeps apart is not equal, even where it means the same:
 - records and maps with the same entries in another order; and
 - functions with other names of their parameters.
 
-The planned canonical wire encodings of equal units are byte-identical.
+The canonical wire encodings of equal units are byte-identical.
 
 ### Definition rules and built-in shadowing prohibitions
 
@@ -334,15 +334,15 @@ stack (zero native recursion):
 - **`program` (wire tag `0x4B`).**
   - Canonical display: `program { <stmts> }` with the [canonical
     text](#canonical-text-of-a-unit) of its statements. It is a `program_input`,
-    which reads back as the same program in the same way.
+    which reads back in the same way.
   - Canonical wire encoding: canonical binary encoding of the span-free
     `ProgramBody` AST with no raw source text, spans, or whitespace
     ([encoding](../encoding/contract.md#composite-iterators-user-functions-and-programs)).
 
 ### Canonical text of a unit
 
-The text of a unit depends only on its nodes. It is the source that reads back as
-these nodes, in one spelling:
+The text of a unit depends only on its nodes. When some source gives the unit, the
+text is such a source, in one spelling:
 
 - statements are separated by `; `, and a block is `{ s1; s2 }`; `fn g(x, y) = e`
   and `fn g() := { ... }`, `let a = e`, `for k in e do { ... }`, `return e` and
@@ -359,9 +359,18 @@ these nodes, in one spelling:
   includes a symbol with the spelling of a word and a truth value at a place where
   the grammar reads the word: `(let) + 1`, `if (true) + 1 then { 1 } else { 2 }`.
 
+Decoding also accepts units that no source gives, since it
+[checks less](../encoding/contract.md#syntax-of-functions-and-programs) than the
+compiler: a symbol `true` in a block, or a call with another number of arguments
+than another call of the same function. They have a text by the same rules, but it
+does not read back as the same unit, and two units can share it: a block with the
+symbol `true` and one with the truth value are both `{ true }`. Their encodings
+differ.
+
 Each step of the writer charges one unit, and every piece of text is charged by
 `Context::charge_output` before it is written. The numerator and the denominator of
-a number are checked against `max_integer_bits` before their conversion to decimal.
+a number are checked against `max_integer_bits` before their conversion to decimal,
+whose work grows with the square of the number of digits.
 A failure returns no part of the text.
 
 ## Command interface (planned)

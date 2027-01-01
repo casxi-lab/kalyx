@@ -3,11 +3,13 @@
 
 use std::collections::BTreeMap;
 
+use super::decimal::{decimal_text, is_decimal};
 use super::tests::{Entry, Unit, Writer, nested, on_a_small_stack, parse, under};
 use super::{
     CompiledFunction, CompiledNode, CompiledProgram, FunctionDefinition, Stmt, UserFunction,
 };
 use crate::context::{Storage, StorageCost};
+use crate::encoding::{decode_value, encode_value};
 use crate::number::{Integer, Rational};
 use crate::term::Term;
 use crate::value::{
@@ -248,6 +250,54 @@ fn a_long_decimal_is_written_with_every_digit() {
     assert_eq!(shown(&program_value(&long)), long);
 }
 
+// A reduced denominator belongs to a decimal when it is $2^a 5^b$, and the larger
+// exponent is the number of the digits after the point.
+#[test]
+fn a_denominator_of_twos_and_fives_belongs_to_a_decimal() {
+    let c = &mut wide();
+    let power = |base: i64, exponent: usize, c: &mut Context| {
+        let base = Integer::from(base);
+        (0..exponent).fold(Integer::from(1_i64), |power, _| {
+            power.multiply(&base, c).unwrap()
+        })
+    };
+    let exponents = (0..12).chain([63, 64, 65, 149, 302]);
+    for (twos, fives) in exponents
+        .clone()
+        .flat_map(|a| exponents.clone().map(move |b| (a, b)))
+    {
+        let denominator = power(2, twos, c).multiply(&power(5, fives, c), c).unwrap();
+        let value = Rational::new(Integer::from(1_i64), denominator.clone(), c).unwrap();
+        assert!(is_decimal(&value, c).unwrap(), "{twos} {fives}");
+        let text = decimal_text(&value, c).unwrap();
+        let digits = text.split_once('.').map_or(0, |(_, digits)| digits.len());
+        assert_eq!(digits, twos.max(fives), "{text}");
+        for factor in [3_i64, 7, 11, 13] {
+            let factor = Integer::from(factor);
+            let other = denominator.multiply(&factor, c).unwrap();
+            let value = Rational::new(Integer::from(1_i64), other, c).unwrap();
+            assert!(!is_decimal(&value, c).unwrap(), "{twos} {fives} {factor:?}");
+        }
+    }
+}
+
+// The default limits admit a program with some decimals of 1,000 digits wherever it
+// goes.
+#[test]
+fn long_decimals_are_read_and_written_under_the_default_limits() {
+    let number = format!("0.{}1", "0".repeat(1_000));
+    let source = format!("program {{ [{number}, {number}, {number}, {number}, {number}] }}");
+    let value = program_value(&source);
+    let limits = || under(Limits::new());
+    let bytes = encode_value(&value, &mut limits()).unwrap();
+    let read = decode_value(&bytes, &mut limits()).unwrap();
+    assert!(read.stored_eq(&value, &mut limits()).unwrap());
+    assert_eq!(
+        read.display(&mut limits()).unwrap().len(),
+        value.display(&mut wide()).unwrap().len()
+    );
+}
+
 /// The sources of `count` programs and as many definitions, made by the
 /// productions of the grammar.
 pub(crate) fn written_sources(seed: u64, count: usize) -> Vec<(String, String)> {
@@ -420,6 +470,48 @@ fn the_cost_and_the_depth_of_a_function_are_limited_exactly() {
             assert_eq!(exceeded(&error), Some(field), "{source}");
         }
     }
+    // A local function that is taken out of its unit has the same limits.
+    let unit = program("{ fn g(y) := { y }; 1 }");
+    let local = unit.nodes().iter().find_map(|node| match node {
+        CompiledNode::Statement(Stmt::LocalFn(local)) => Some(local),
+        _ => None,
+    });
+    let build = |captured: &Value, depth| {
+        let c = &mut under(Limits::new().with_max_depth(depth));
+        let local = CompiledFunction::from_local(local.unwrap(), unit.nodes(), &mut wide());
+        UserFunction::new(local.unwrap(), captures(&[("a", captured)]), c)
+    };
+    for (captured, depth) in [(&integer(1), 3), (&inner, 3), (&list(&[inner.clone()]), 4)] {
+        let value = Value::from_user_function(build(captured, depth).unwrap(), &mut wide());
+        assert_eq!(check_depth(&value.unwrap(), &mut wide()).unwrap(), depth);
+        let error = build(captured, depth - 1).unwrap_err();
+        assert_eq!(exceeded(&error), Some(LimitField::Depth));
+    }
+}
+
+// A value that is captured twice is counted twice, so the sum can be larger than
+// every limit, where it must not stop at the largest number.
+#[test]
+fn a_cost_beyond_every_limit_is_an_error() {
+    let largest = Limits::new()
+        .with_max_nodes(u64::MAX)
+        .with_max_storage_bytes(u64::MAX)
+        .with_max_depth(u64::MAX)
+        .with_max_work(u64::MAX);
+    let mut value = function("fn f() = 1", &[]);
+    let mut layers = 0;
+    let error = loop {
+        let entries = captures(&[("a", &value), ("b", &value)]);
+        match UserFunction::new(definition("fn f() = 1"), entries, &mut under(largest)) {
+            Ok(function) => {
+                value = Value::from_user_function(function, &mut under(largest)).unwrap();
+            }
+            Err(error) => break error,
+        }
+        layers += 1;
+    };
+    assert_eq!(exceeded(&error), Some(LimitField::StorageBytes));
+    assert!((55..64).contains(&layers), "{layers}");
 }
 
 #[test]

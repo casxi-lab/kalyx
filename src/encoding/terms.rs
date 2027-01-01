@@ -414,7 +414,7 @@ const fn constant_code(constant: NamedConstant) -> u8 {
 }
 
 /// The named constant of `code`.
-pub(super) fn constant_from_code(code: u8) -> Result<NamedConstant> {
+fn constant_from_code(code: u8) -> Result<NamedConstant> {
     match code {
         0x00 => Ok(NamedConstant::Pi),
         0x01 => Ok(NamedConstant::ImaginaryUnit),

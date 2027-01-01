@@ -2,6 +2,8 @@
 //! every shape, what is rejected and where, the limits, deep nesting and random
 //! units.
 
+use std::collections::BTreeSet;
+
 use super::containers::Input;
 use super::pieces::write_pieces;
 use super::programs::{
@@ -14,8 +16,8 @@ use crate::context::{CancelFlag, Storage, StorageCost};
 use crate::program::function_tests::{
     definition, function, program, program_value, wide, written_sources,
 };
-use crate::program::{CompiledFunction, CompiledProgram};
-use crate::value::{List, Value};
+use crate::program::{CompiledFunction, CompiledNode, CompiledProgram};
+use crate::value::{IteratorValue, List, Text, Value};
 use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result, parse};
 
 // ---------------------------------------------------------------------------
@@ -202,9 +204,18 @@ const SHAPES: [(&str, &str); 43] = [
     ),
 ];
 
+/// The variants that `node` is made of, without what they hold.
+fn variants(node: &CompiledNode) -> String {
+    let text = format!("{node:?}");
+    let is_held = |c: char| !(c.is_ascii_alphabetic() || c == '(');
+    let variants = text.split(is_held).next().unwrap();
+    let variants = variants.trim_end_matches("true");
+    String::from(variants.trim_end_matches("false"))
+}
+
 #[test]
 fn every_shape_has_its_bytes_and_reads_back() {
-    let mut codes = [false; 0x23];
+    let mut shapes = BTreeSet::new();
     for (source, expected) in SHAPES {
         let unit = program(&format!("{{ {source} }}"));
         let expected = bytes(&format!("01FF {expected}"));
@@ -212,13 +223,10 @@ fn every_shape_has_its_bytes_and_reads_back() {
         let (read, is_accepted, _) = read_as_program(&expected, &mut wide()).unwrap();
         assert!(is_accepted, "{source}");
         assert_eq!(read, unit, "{source}");
-        for code in &expected {
-            if let Some(code) = codes.get_mut(usize::from(*code)) {
-                *code = true;
-            }
-        }
+        shapes.extend(unit.nodes().iter().map(variants));
     }
-    assert!(codes.iter().all(|found| *found), "{codes:?}");
+    // Those of the 35 codes, and the block, which has none.
+    assert_eq!(shapes.len(), 36, "{shapes:?}");
     let unit = definition("fn h(x, y) = x^2");
     let expected = bytes("'h' 00 02FF 'x' 'y' 05 03 'x' 00 02FF 01FF");
     assert_eq!(encoded_function(&unit), expected);
@@ -519,14 +527,24 @@ fn a_condition_that_is_checked_last_comes_after_the_limits() {
 }
 
 // The levels of a function add to those of its captured values, and those of a
-// container around it to both.
+// container or an iterator around it to both. The body can be deeper than what is
+// captured.
 #[test]
 fn the_depth_goes_through_functions_and_containers() {
     let list = |value: &Value| {
         let list = List::from_values(std::slice::from_ref(value), &mut wide()).unwrap();
         Value::from_list(list, &mut wide()).unwrap()
     };
+    let repeat = |value: &Value| IteratorValue::repeat(value, &mut wide()).unwrap();
+    let zip = |left: &IteratorValue, right: &IteratorValue| {
+        let zip = left.zip(right, &mut wide()).unwrap();
+        Value::from_iterator(zip, &mut wide()).unwrap()
+    };
     let program = program_value("{ [x + 1] }");
+    let text = Text::new("t", &mut wide()).unwrap();
+    let text = repeat(&Value::from_text(text, &mut wide()).unwrap());
+    let flat = function("fn h() = 1", &[]);
+    let deep = function("fn h() = -(-(-x))", &[("a", &flat)]);
     let c = &mut wide();
     let term = Value::from_term(parse("(x + 1)^2*y", c).unwrap(), c).unwrap();
     for (value, depth) in [
@@ -539,6 +557,10 @@ fn the_depth_goes_through_functions_and_containers() {
         (wrapped(&list(&list(&wrapped(&program)))), 8),
         (function("fn f() = -(-(-x))", &[("a", &list(&program))]), 6),
         (function("fn f() = -(-(-(-(-x))))", &[("a", &program)]), 7),
+        (zip(&repeat(&flat), &text), 4),
+        (zip(&text, &repeat(&deep)), 7),
+        (zip(&text, &repeat(&wrapped(&term))), 7),
+        (list(&zip(&repeat(&list(&deep)), &text)), 9),
     ] {
         let bytes = encode_value(&value, &mut wide()).unwrap();
         let under = |depth| {
