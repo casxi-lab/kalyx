@@ -317,9 +317,10 @@ numerical evaluation on top of them. Its limits are:
   and line mode answer each request independently. The interactive session has no
   editing of a line beyond that of the terminal and no history, and after a
   Ctrl-C while it waits for a line it does not write its prompt again.
-- **Value encoding.** The library writes a value as canonical bytes and reads
-  them back (`kalyx::encoding::encode_value` and `decode_value`); no command
-  does so yet.
+- **Value encoding.** The library and the operations `encode-value`,
+  `decode-value` and `value-digest` cover the 50 value kinds that exist so far.
+  There is no key for a cache of results yet, and no public entry for stored
+  values.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.

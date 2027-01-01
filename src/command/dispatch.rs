@@ -227,10 +227,16 @@ pub(super) enum CommandOperation {
     IterCollect,
     /// `iter-step`: one step of an iterator, as a record with next, status and optional value.
     IterStep,
+    /// `encode-value`: canonical encoding of a value, as hexadecimal digits.
+    EncodeValue,
+    /// `decode-value`: value of an encoding that a string writes as hexadecimal digits.
+    DecodeValue,
+    /// `value-digest`: SHA-256 digest of the encoding of a value, as hexadecimal digits.
+    ValueDigest,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 95] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 98] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -326,6 +332,9 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 95] = [
     ("iter-combinations", CommandOperation::IterCombinations),
     ("iter-collect", CommandOperation::IterCollect),
     ("iter-step", CommandOperation::IterStep),
+    ("encode-value", CommandOperation::EncodeValue),
+    ("decode-value", CommandOperation::DecodeValue),
+    ("value-digest", CommandOperation::ValueDigest),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -663,7 +672,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect and iter-step",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value and value-digest",
     ))
 }
 
@@ -699,7 +708,10 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::IterRepeat
         | CommandOperation::IterList
         | CommandOperation::IterCollect
-        | CommandOperation::IterStep => Signature::INPUT_ONLY,
+        | CommandOperation::IterStep
+        | CommandOperation::EncodeValue
+        | CommandOperation::DecodeValue
+        | CommandOperation::ValueDigest => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd
         | CommandOperation::Gcdex
@@ -925,6 +937,9 @@ pub(super) fn run_checked(
             super::iterator::iter_collect(name, &table, request, context)
         }
         CommandOperation::IterStep => super::iterator::iter_step(name, &table, request, context),
+        CommandOperation::EncodeValue => super::encoding::encode(name, &table, request, context),
+        CommandOperation::DecodeValue => super::encoding::decode(name, &table, request, context),
+        CommandOperation::ValueDigest => super::encoding::digest(name, &table, request, context),
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars

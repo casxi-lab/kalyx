@@ -6345,9 +6345,9 @@ fn a_whole_operand_that_is_a_name_reads_its_binding() {
 // ---------------------------------------------------------------------------
 // The values of every kind
 
-/// For each value kind but `term` and `list` a request whose value has it. The
+/// For each value kind but `term` and `list` that an answer has a request whose value has it. The
 /// `list` of `session-vars` is another once the request has bound it.
-pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 33] = [
+pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 36] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
     ("squarefree", ("squarefree", "x^2", &[])),
@@ -6443,6 +6443,15 @@ pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 33] = [
     ("record", ("literal", "record(a: 1)", &[])),
     ("map", ("literal", "map(1: 2)", &[])),
     ("iterator", ("iter-range", "0", &[("end", "3")])),
+    ("evidence", ("decode-value", "\"012420\"", &[])),
+    (
+        "binary64",
+        ("decode-value", "\"014c3ff0000000000000\"", &[]),
+    ),
+    (
+        "polynomial",
+        ("decode-value", "\"014e0001ff7801ff01ff0001ff01ff\"", &[]),
+    ),
 ];
 
 // A value of each kind of an answer is bound, read back by both entries and
@@ -6485,7 +6494,7 @@ fn typed_values_are_stored_at_their_own_cost() {
         assert_eq!(value.storage(), other.storage(), "{kind}");
         assert_total(&session, &["v", "w"]);
     }
-    assert_eq!(kinds.len(), 34);
+    assert_eq!(kinds.len(), 37);
 
     let mut session = Session::new();
     bind(&mut session, "t", "simplify", "x + 1");

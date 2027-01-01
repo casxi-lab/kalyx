@@ -18,35 +18,33 @@ interface. Request accounting and limits belong to the
 [shared result types](../shared-results/contract.md), and the value-kind
 registry, `ErasedPolynomial`, `MapKey`, `binary64`, and collection/iterator
 semantics to [value model and collection values](../value/contract.md). The
-pure-computation cache key, the planned library entries `value_digest` and
-`compute_cache_key`, and the planned commands `encode-value`, `decode-value` and
-`value-digest` are specified in
+pure-computation cache key and its planned library entry `compute_cache_key` are
+specified in
 [dependency extraction and pure-computation cache keys](../dependencies/contract.md#pure-computation-cache-key-specification).
 
 **Status.** Implemented (`src/encoding.rs` and `src/encoding/`): the [public
-entries](#public-entries) `encode_value` and `decode_value`, the carrier primitives, the
-version byte, the tag dispatch, the five shared enum code tables, the framing of the
-three stored classes, the content digest, and all 50 value kinds that the [value-kind
+entries](#public-entries) `encode_value`, `decode_value` and `value_digest`, the
+[operations](#the-operations-of-the-command-entry) `encode-value`, `decode-value` and
+`value-digest` of the command entry, the carrier primitives, the version byte, the tag
+dispatch, the five shared enum code tables, the framing of the three stored classes, the
+content digest, and all 50 value kinds that the [value-kind
 registry](../value/contract.md#value-kind-registry-table) holds so far. These are the 44
-kinds of the [first part](#formal-specification-partition): `number` (`0x17`),
-`binary64` (`0x4C`), the four [numerical values](#numerical-values-0x40-to-0x43) (`0x40`
-to `0x43`), [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`),
-[`assumption-scope`](#assumption-scopes-0x4f) (`0x4F`), and the 36 kinds of [terms,
-algebra, roots and
-sets](#payload-layouts-of-terms-algebra-roots-and-sets) (`0x00` to `0x16`, `0x18` to
-`0x24`); and the six kinds of the second part: the [strings and
+kinds of the [first part](#formal-specification-partition): `number` (`0x17`), `binary64`
+(`0x4C`), the four [numerical values](#numerical-values-0x40-to-0x43) (`0x40` to `0x43`),
+[`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`),
+[`assumption-scope`](#assumption-scopes-0x4f) (`0x4F`), and the 36 kinds of [terms, algebra,
+roots and sets](#payload-layouts-of-terms-algebra-roots-and-sets) (`0x00` to `0x16`, `0x18`
+to `0x24`); and the six kinds of the second part: the [strings and
 containers](#strings-and-containers-0x44-to-0x48) (`0x44` to `0x48`) and
 [`iterator`](#composite-iterators-user-functions-and-programs) (`0x49`) with the stages
-`0x00` to `0x04` and `0x07`. The other three kinds of this release, `0x4A`, `0x4B`
-and `0x4D`, are not registered yet, and the code does not have the stages `0x05`
-and `0x06`, which apply a user function: until they are implemented, decoding rejects
-these tags like any unassigned one, with `FaultKind::InvalidEncoding`. The functions for
-stored values and for content digests are inside the crate, and no public entry calls
-them yet. The internal SHA-256 wrapper (`src/digest.rs`, exposing crate-internal
-`sha256` and `Sha256Hasher`) is implemented and verified against NIST CAVP test vectors.
-The requirement IDs `ENC-R01` through `ENC-R12` are carried from the
-reference stable-encoding
-contract at
+`0x00` to `0x04` and `0x07`. The other three kinds of this release, `0x4A`, `0x4B` and
+`0x4D`, are not registered yet, and the code does not have the stages `0x05` and `0x06`,
+which apply a user function: until they are implemented, decoding rejects these tags like
+any unassigned one, with `FaultKind::InvalidEncoding`. The functions for stored values are
+inside the crate, and no public entry calls them yet. The internal SHA-256 wrapper
+(`src/digest.rs`, exposing crate-internal `sha256` and `Sha256Hasher`) is implemented and
+verified against NIST CAVP test vectors. The requirement IDs `ENC-R01` through `ENC-R12` are
+carried from the reference stable-encoding contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/stable-encoding/requirements.md`
 and are never renumbered or reused.
 
@@ -82,11 +80,12 @@ and are never renumbered or reused.
 
 ## Public entries
 
-The module `kalyx::encoding` has two public functions:
+The module `kalyx::encoding` has three public functions:
 
 ```rust
 pub fn encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>>
 pub fn decode_value(bytes: &[u8], context: &mut Context) -> Result<Value>
+pub fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]>
 ```
 
 - `encode_value` returns the canonical encoding of `value`, from the version byte on, and
@@ -95,10 +94,103 @@ pub fn decode_value(bytes: &[u8], context: &mut Context) -> Result<Value>
   other bytes. It takes no digest and no stored value, so it never fails with
   `FaultKind::VerificationFailure`: a stored-value class byte (`0xD0` to `0xD2`) fails
   with `FaultKind::InvalidEncoding`.
+- `value_digest` returns the [content digest](#content-digests) of `value`. It checks
+  and charges as `encode_value` does, but charges the bytes of the encoding as work only,
+  since it returns none of them; the encoding must still fit in the output that is left.
 
-Both check the limits and charge the context in the [order stated
+The three check the limits and charge the context in the [order stated
 below](#order-of-checks-and-charges), and fail with the errors of the [error
-mapping](#receiving-checks-limits-and-error-mapping). No command calls them yet.
+mapping](#receiving-checks-limits-and-error-mapping).
+
+**The value of an answer.** A `Value` also comes from the result of a request, by the
+method of `kalyx::command::Answer`
+
+```rust
+pub fn to_value(&self, context: &mut Context) -> Result<Value>
+```
+
+It is the value that a session stores for the answer, and the session binds it with the
+same function. The kind of the value is that of the variant. A term, a truth value, a
+collection and an iterator are shared or copied for the charge of constructing a value;
+any other payload is copied after its cost is checked against `max_nodes` and
+`max_storage_bytes` and one work unit per node and byte of it is charged. The variants
+`Text`, `List`, `Tuple`, `Record`, `Map` and `Iterator` hold a `Value`, which the caller
+can build with any kind: `to_value` returns it as it is.
+
+**Coverage.** An integrator that receives typed values from this release can rely on the
+following kinds. The values of a later release have tags or ranges of their own in the
+[tag space](#tag-space), so no encoding of this release changes its meaning.
+
+| Values | Release 0.3 |
+| --- | --- |
+| Terms, with numbers, symbols, constants, calls, conditions; truth values and evidence | Encoded |
+| Results of the algebra, real and complex algebraic numbers, number fields, lists of roots, real sets and relations | Encoded |
+| Values of functions with their conditions, series, and answers of queries | Encoded |
+| Approximate values: real and complex balls, rounded numbers, precisions, binary64 numbers | Encoded |
+| Strings, lists, tuples, records, maps; iterators without a function; assumptions; erased polynomials | Encoded |
+| User functions, programs, random streams, and iterators that apply a function | Planned for this release ([Not yet](#not-yet)); `InvalidEncoding` until then |
+| Matrices; arrays of more dimensions; data columns and tables | Releases 0.4, 0.5 and 0.6; `InvalidEncoding` until then |
+| Distributions; quantities with units, dates and geometry | Releases 0.6 and 0.7; `Unsupported` until then |
+
+### The operations of the command entry
+
+Three operations of the [dispatch table](../command/contract.md#the-dispatch-table) give
+these functions to a host that sends requests. None has a role, none reads the variable,
+and none needs a session or changes one. Each reads `input` with `literal_input`, and in a
+[session](../session/contract.md#bound-names-in-operands) the whole input can be a bound
+name, which gives its stored value of any kind.
+
+| Operation | Reads | Returns |
+| --- | --- | --- |
+| `encode-value` | any value | `Answer::Text`: the bytes of `encode_value` |
+| `decode-value` | a `text` | the `Answer` of the value of `decode_value` |
+| `value-digest` | any value | `Answer::Text`: the 32 bytes of `value_digest` |
+
+- **Bytes in text.** Two digits stand for each byte, from `0` to `9` and from `a` to `f`,
+  without a prefix or spaces. `decode-value` accepts nothing else: an odd number of
+  characters, an uppercase letter or any other character fails with
+  `FaultKind::InvalidEncoding`, so that an encoding has one text. The output of
+  `encode-value` is, with its quotation marks, an input of `decode-value`.
+- **The input of `decode-value`.** A value of another kind than `text` fails with
+  `FaultKind::Unsupported`. An encoding without its quotation marks begins with the digits
+  `01`, so it is no string: it fails with `FaultKind::Syntax` at its first letter, and with
+  `FaultKind::Unsupported` when it has none, since it is then a number. A name without a
+  binding fails with `FaultKind::UnknownSymbol`, as for `col-len`.
+- **The answer of `decode-value`.** Every kind has an `Answer`. A value of one of the 12
+  kinds of a single term shape (`0x17` to `0x22`) becomes `Answer::Term`, whose value has
+  the kind `term` (`0x00`): encoding the answer again gives the encoding of the kind
+  `term` and not the bytes that were read. The other 38 kinds give back their bytes. Inside
+  a collection a value keeps its kind, so a decoded list with an element of the kind
+  `number` is encoded as it was. It displays like the list that a literal with this number
+  writes, whose element has the kind `term`, and `col-equal` of the two is false.
+- **What the answer claims.** The answer is what the bytes state. Evidence, a guarantee or a
+  completeness in it is the claim of whoever wrote the bytes: decoding [checks the fields
+  of a value](#common-rules-of-the-payloads) and computes no result again, and the line of
+  the answer, or a binding of it, does not show that the value was decoded. A host decodes
+  only bytes whose origin it trusts, or computes the result again.
+- **Errors.** A malformed input fails with `FaultKind::Syntax` and its span. The errors
+  of encoding, decoding and digits have no span. All of them carry the entry frame of the
+  operation with the index 0.
+- **Charges.** After the input is read, `encode-value` charges what `value_digest` does,
+  then one unit per digit and the cost of the string; `value-digest` charges
+  `value_digest`, the 64 digits and the string. `decode-value` charges one unit per digit
+  before it reads the first, then what `decode_value` does, then the conversion to an
+  answer. No operation charges output: a line charges its own bytes when it is written. An
+  encoding has two digits per byte, so its line needs more than twice its bytes of
+  `max_output_bytes`. Under the default limits `max_work` ends first. Of the strings without
+  escapes, the longest that one context reads as a literal, encodes and writes as a line is
+  a string of 11101 bytes, and its encoding has 11106 bytes. A host that exchanges longer
+  encodings uses the functions of the library or raises the limits.
+
+### Conversion of large integers
+
+Encoding writes an integer in base 255, and decoding reads it back. Each of these
+conversions is one primitive operation: it is charged before it begins, in proportion to
+the length of the integer, and it polls neither the cancellation nor the deadline until it
+ends. Its time grows faster than the length. Under the default `max_integer_bits` of 4,096
+this does not show. A caller that raises the limit should count on it: a release build on
+one development machine took about 0.01 s to encode, and as long to decode, a number of
+250,000 bits, 0.12 s for 1,000,000 bits and 1.6 s for 4,000,000 bits.
 
 ## Wire format and primitives
 
@@ -2342,7 +2434,14 @@ user functions with sorted captures, programs, random streams, and the stages `M
      ends with `FaultKind::Internal`, and `Context::retained()` is 0 after each. The value
      is encoded again with a `max_work` of 10,000,000, since [encoding can take more work
      than decoding](#receiving-checks-limits-and-error-mapping).
-5. **Allocation check.** The program in `checks/allocation/`, which has a counting global
+5. **Vectors and the public entries.** `vectors/value_encoding.tsv` has the 126 seeds as
+   plain bytes, each with its error or with the SHA-256 digest, computed outside the
+   library. `tests/encoding_commands.rs` reproduces every row by the functions of the
+   library and by the three operations in a session, encodes an answer of every variant of
+   `Answer`, and checks the inputs of `decode-value`, the parts of a decoded list, a number
+   of 1,000,000 bits, exact limits and cancellation at every charge point, values of the
+   greatest depth on a thread stack of 2 MiB, and 3,000 random requests of a fixed seed.
+6. **Allocation check.** The program in `checks/allocation/`, which has a counting global
    allocator, decodes and encodes too (`checks/allocation/src/encoding.rs`).
    - It decodes 2,000 mutations of the same seeds, those with the indices 0 to 1,999 of
      the run with the seed `0x5EED_0000_0014_0200`, each under the default and under the
@@ -2543,11 +2642,11 @@ error-kind monotonicity.
 | Capability | Planned release | Notes |
 | --- | --- | --- |
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
-| The kinds `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. |
+| The kinds `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. The change that registers a kind also gives it a variant of `Answer`, without which `decode-value` would fail with `Internal`, a row in the [coverage](#public-entries), and vectors. |
 | The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like the three kinds: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
-| Public entries for content digests and the cache key (`value_digest`, `compute_cache_key`), and the commands `encode-value`, `decode-value` and `value-digest` | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states them. The function for digests is implemented inside the crate. |
+| The public entry for the cache key (`compute_cache_key`) | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states it. |
 | Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |
-| Public entries for stored values | none assigned | The functions that write and read them are implemented inside the crate. |
+| Public entries for stored values, and decoding with an expected digest | 1.0 | The environment snapshots are the first format that stores values. Until then `encode_stored`, `decode_stored` and `decode_value_with_digest` are implemented and tested inside the crate, and no production code calls them. |
 
 ## Current deviations
 

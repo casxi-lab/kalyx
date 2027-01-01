@@ -230,7 +230,13 @@
 //! - `iter-collect` materializes all elements of a finite iterator as
 //!   [`Answer::List`];
 //! - `iter-step` advances an iterator by one step and returns a record with
-//!   `next`, `status` and optional `value` as [`Answer::Record`].
+//!   `next`, `status` and optional `value` as [`Answer::Record`];
+//! - `encode-value` writes the canonical encoding of the value of `input` in
+//!   lowercase hexadecimal digits, as [`Answer::Text`];
+//! - `decode-value` reads such a text, a string, and returns the value that it
+//!   encodes as its corresponding [`Answer`] variant;
+//! - `value-digest` writes the SHA-256 digest of the canonical encoding of the
+//!   value of `input` in the same digits, as [`Answer::Text`].
 //!
 //! `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
 //! `assumptions` and `series-coeff` need a session and run only through
@@ -277,6 +283,7 @@
 mod bindings;
 mod collection;
 mod dispatch;
+mod encoding;
 mod iterator;
 mod line;
 mod metadata;
@@ -308,7 +315,7 @@ use crate::real_roots::{
 };
 use crate::real_sets::{RealRelation, RealSet};
 use crate::term::Term;
-use crate::value::Value;
+use crate::value::{Binary64Value, ErasedPolynomial, Value};
 use crate::{Context, Error, Evidence, FaultKind, Guarantee, Result, Settled, Truth};
 
 /// The settings of a request: the choices that change the meaning of a
@@ -495,8 +502,9 @@ impl Request {
 /// `rat-diff`, `alg`, `minpoly`, `complex`, `complex-roots`, `conjugate`,
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
 /// `interval`, `set`, `set-complement`, `rel-not`, `session-vars`, `col-len`,
-/// `literal`, `iter-repeat`, `iter-list`, `iter-collect`, and `iter-step`)
-/// reject every entry as an unknown role.
+/// `literal`, `iter-repeat`, `iter-list`, `iter-collect`, `iter-step`,
+/// `encode-value`, `decode-value`, and `value-digest`) reject every entry as an
+/// unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -1274,7 +1282,8 @@ impl StorageCost for ComplexBallAnswer {
 /// Each variant is a value kind of the table of value kinds in
 /// `docs/semantics.md`. A term is written as a value line; the other kinds are
 /// written as answer lines. Code that reads an answer matches its variants
-/// with a wildcard arm, since later releases add variants.
+/// with a wildcard arm, since later releases add variants. `decode-value` gives
+/// a variant of any kind that an encoding can have.
 ///
 /// ```
 /// use kalyx::command::Answer;
@@ -1375,7 +1384,7 @@ pub enum Answer {
     Truth(Truth),
     /// A value of the kind `text`, whose string [`Value::as_text`] gives
     /// (`col-elem`, `col-slice`, `col-concat`, `col-field`, `col-lookup`,
-    /// `literal`).
+    /// `literal`, `encode-value`, `value-digest`).
     Text(Value),
     /// A value of the kind `tuple`, whose elements [`Value::as_tuple`] gives
     /// (`col-elem`, `col-slice`, `col-concat`, `col-field`, `col-lookup`,
@@ -1392,6 +1401,51 @@ pub enum Answer {
     /// `iter-product`, `iter-permutations`, `iter-combinations`, `col-elem`,
     /// `col-field`, `col-lookup`, `literal`).
     Iterator(Value),
+    /// The evidence of a decision on its own (`decode-value`, `col-elem`,
+    /// `col-field`, `col-lookup`, `literal`).
+    Evidence(Evidence),
+    /// A finite binary64 number (`decode-value`, `col-elem`, `col-field`,
+    /// `col-lookup`, `literal`).
+    Binary64Value(Binary64Value),
+    /// A univariate polynomial with its ring (`decode-value`, `col-elem`,
+    /// `col-field`, `col-lookup`, `literal`).
+    Polynomial(ErasedPolynomial),
+}
+
+impl Answer {
+    /// The value that this answer holds: what a session stores for it, and what
+    /// [`encode_value`](crate::encoding::encode_value) takes.
+    ///
+    /// The value has the kind of the variant. A term, a collection and an
+    /// iterator share their storage with the answer, and a truth value is
+    /// one code; any other payload is copied, for one work unit per node and
+    /// byte of its cost. A variant whose
+    /// payload is a [`Value`] gives that value as it is, whatever its kind.
+    ///
+    /// ```
+    /// use kalyx::context::CancelFlag;
+    /// use kalyx::encoding::encode_value;
+    /// use kalyx::{Context, Limits, Request, Settled, execute};
+    ///
+    /// let mut context = Context::new(Limits::new(), CancelFlag::new());
+    /// let outcome = execute(&Request::new("roots", "x", "x^2 - 2"), &mut context);
+    /// let Ok(Settled::Value(answer)) = outcome.result() else {
+    ///     panic!("the request gives a value");
+    /// };
+    /// let value = answer.to_value(&mut context)?;
+    /// assert_eq!(value.kind_name(), "roots");
+    /// assert_eq!(encode_value(&value, &mut context)?[..2], [0x01, 0x04]);
+    /// # Ok::<(), kalyx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when the value does not fit the storage limits or its
+    /// charge does not fit the work, both before anything is copied; and
+    /// `Cancelled` or `DeadlineExceeded` on interruption.
+    pub fn to_value(&self, context: &mut Context) -> Result<Value> {
+        values::value_of(self, context)
+    }
 }
 
 /// The outcome of a request: the versions of the request and its result.

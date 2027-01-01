@@ -443,7 +443,7 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
         }
         read += usize::from(meta.reads_input());
     }
-    assert_eq!(read, 86);
+    assert_eq!(read, 89);
 
     let mut session = session_with_a_name();
     let of_a_session = ["session-set", "assume", "series-coeff"]
@@ -2713,7 +2713,7 @@ fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
             }
         }
     }
-    assert_eq!(checked, 21);
+    assert_eq!(checked, 24);
 }
 
 // An operation that reads the variable, and requires no role, charges it
@@ -2797,10 +2797,10 @@ fn an_operation_with_a_required_role_stops_before_it_reads_anything() {
             }
         }
     }
-    // With the 21, the 15 and the 1 of the other three groups, every operation
+    // With the 24, the 15 and the 1 of the other three groups, every operation
     // that needs no session.
     assert_eq!(checked, 51);
-    assert_eq!(21 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
+    assert_eq!(24 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
 }
 
 // An operation that reads neither the variable nor the input and requires no
@@ -2981,7 +2981,7 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
         assert_eq!(fields(&line(&outcome)).len(), count, "{operation}");
         checked += 1;
     }
-    assert_eq!(checked, 87);
+    assert_eq!(checked, 90);
 }
 
 /// The operands by role of a request, each its role and its text.
@@ -15858,7 +15858,7 @@ fn numerical_field9_worked_examples_and_canonical_grammar() {
 #[test]
 fn numerical_commands_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_333_usize;
+    let max_fallback_bytes = 1_375_usize;
 
     let nested_tol = format!("{}1/100000{}", "1/100000+(".repeat(40), ")".repeat(40));
     let nested_sum = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
@@ -16860,7 +16860,7 @@ fn approx_field9_byte_bound_formula_and_live_upper_bounds() {
 #[test]
 fn approx_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_333_usize;
+    let max_fallback_bytes = 1_375_usize;
 
     let handle = std::thread::Builder::new()
         .name("approx-rb-2mib".to_owned())

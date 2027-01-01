@@ -1,5 +1,6 @@
-//! Canonical binary encoding of values: one byte string per value, and a strict
-//! decoder. The framing of stored values and the content digests are not public.
+//! Canonical binary encoding of values: one byte string per value, a strict
+//! decoder, and the content digest of a value. The framing of stored values is
+//! not public.
 //!
 //! An encoded value is the version byte, the wire tag of the value kind and
 //! the payload of the kind. The decoder accepts exactly the bytes that the
@@ -231,20 +232,43 @@ pub(crate) fn encode_stored(
 /// unit per encoded byte and no output, since it returns none of them. The
 /// encoding must still fit in the output that is left.
 ///
+/// ```
+/// use kalyx::context::CancelFlag;
+/// use kalyx::encoding::{encode_value, value_digest};
+/// use kalyx::value::{Value, truth_from_bool};
+/// use kalyx::{Context, Limits};
+///
+/// let mut context = Context::new(Limits::new(), CancelFlag::new());
+/// let value = Value::from_truth(truth_from_bool(true), &mut context)?;
+/// let digest = value_digest(&value, &mut context)?;
+/// assert_eq!(context.output_used(), 0);
+///
+/// // Equal values have equal encodings, and so equal digests.
+/// let same = Value::from_truth(truth_from_bool(true), &mut context)?;
+/// assert_eq!(value_digest(&same, &mut context)?, digest);
+/// assert_eq!(encode_value(&value, &mut context)?, [0x01, 0x23, 0x11]);
+/// # Ok::<(), kalyx::Error>(())
+/// ```
+///
 /// # Errors
 ///
 /// As [`encode_value`].
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "awaits the library entry for the digest of a value"
-    )
-)]
-pub(crate) fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]> {
+pub fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]> {
+    Ok(sha256(&unreturned_encoding(value, context)?))
+}
+
+/// The canonical encoding of `value` for a caller that does not return it as
+/// bytes: one work unit per encoded byte is charged, and no output. Otherwise as
+/// [`encode_value`], and the encoding must still fit in the output that is left.
+///
+/// # Errors
+///
+/// As [`encode_value`].
+pub(crate) fn unreturned_encoding(value: &Value, context: &mut Context) -> Result<Vec<u8>> {
     let bytes = write_encoding(None, value, context)?.into_bytes();
+    // `usize` is 64 bits wide on every target of the library.
     context.charge(bytes.len() as u64)?;
-    Ok(sha256(&bytes))
+    Ok(bytes)
 }
 
 /// The encoding of `value`, stored as `class` when there is one, not yet

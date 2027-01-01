@@ -185,3 +185,48 @@ fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
     }
     assert_eq!(c.retained(), Storage::ZERO);
 }
+
+// A decoded value of a kind of a single term shape gives the term that it
+// holds, and that answer is stored under the kind `term` again.
+#[test]
+fn the_kinds_that_only_an_encoding_gives_become_answers() {
+    use crate::encoding::decode_value;
+    use crate::value::Binary64Value;
+    use crate::{Evidence, Truth};
+
+    let c = &mut Context::new(Limits::new(), CancelFlag::new());
+    let half = decode_value(&[0x01, 0x17, 0x00, 0x01, 0xFF, 0x02, 0xFF], c).unwrap();
+    assert_eq!(
+        (half.kind_name(), half.as_term().is_none()),
+        ("number", true)
+    );
+    let Answer::Term(term) = answer_of(half, c).unwrap() else {
+        panic!("a number is no term");
+    };
+    assert_eq!(term.display(c).unwrap(), "1/2");
+    let stored = value_of(&Answer::Term(term), c).unwrap();
+    assert_eq!(stored.kind_name(), "term");
+
+    let evidence = value_of(&Answer::Evidence(Evidence::Refuted), c).unwrap();
+    assert_eq!(evidence.kind_name(), "evidence");
+    let read = answer_of(evidence, c).unwrap();
+    assert!(matches!(read, Answer::Evidence(Evidence::Refuted)));
+
+    let scalar = Binary64Value::from_bits(0x8000_0000_0000_0000, c).unwrap();
+    let value = value_of(&Answer::Binary64Value(scalar), c).unwrap();
+    assert_eq!(value.as_binary64(), Some(scalar));
+    let read = answer_of(value, c).unwrap();
+    assert!(matches!(read, Answer::Binary64Value(bits) if bits == scalar));
+
+    let bytes = [
+        0x01, 0x4E, 0x00, 0x01, 0xFF, 0x78, 0x01, 0xFF, 0x01, 0xFF, 0x00, 0x01, 0xFF, 0x01, 0xFF,
+    ];
+    let polynomial = decode_value(&bytes, c).unwrap();
+    let Answer::Polynomial(read) = answer_of(polynomial.clone(), c).unwrap() else {
+        panic!("no polynomial");
+    };
+    let value = value_of(&Answer::Polynomial(read), c).unwrap();
+    assert!(value.stored_eq(&polynomial, c).unwrap());
+    assert_eq!(value.equal(&polynomial, c).unwrap(), Truth::True);
+    assert_eq!(c.retained(), Storage::ZERO);
+}
