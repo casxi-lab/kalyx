@@ -389,7 +389,7 @@ fn with_every_kind() -> (Session, Vec<&'static str>) {
     let mut session = with(&[ID]);
     let no = &[][..];
     let order = ("monomial_order", "lex");
-    let values: [(&str, &str, &str, Roles); 24] = [
+    let values: [(&str, &str, &str, Roles); 25] = [
         ("a", "eval", "3", no),
         ("q", "simplify", "x^2 + 1", no),
         ("l", "literal", "[1, x]", no),
@@ -434,6 +434,12 @@ fn with_every_kind() -> (Session, Vec<&'static str>) {
         ("g", "factor", "x^2 - 1", no),
         ("o", "poly-ring", "", &[("variables", "x, y"), order]),
         ("j", "literal", "id", no),
+        (
+            "y0",
+            "decode-value",
+            "\"014d01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2d01ff02ffff07ff\"",
+            no,
+        ),
     ];
     for (name, operation, input, roles) in values {
         bind(&mut session, name, request(operation, input, roles));
