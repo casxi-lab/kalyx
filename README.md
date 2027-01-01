@@ -319,8 +319,9 @@ numerical evaluation on top of them. Its limits are:
   Ctrl-C while it waits for a line it does not write its prompt again.
 - **Value encoding.** The library and the operations `encode-value`,
   `decode-value` and `value-digest` cover the 52 value kinds that exist so far.
-  There is no key for a cache of results yet, and no public entry for stored
-  values.
+  `kalyx::encoding::compute_cache_key` gives the key under which a host can
+  store a result. The host lists the bindings that a request reads, since no
+  operation finds them yet, and there is no public entry for stored values.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.

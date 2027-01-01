@@ -1427,8 +1427,8 @@ impl Answer {
     /// The value has the kind of the variant. A term, a collection and an
     /// iterator share their storage with the answer, and a truth value is
     /// one code; any other payload is copied, for one work unit per node and
-    /// byte of its cost. A variant whose
-    /// payload is a [`Value`] gives that value as it is, whatever its kind.
+    /// byte of its cost. A variant whose payload is a [`Value`] gives that
+    /// value as it is, whatever its kind.
     ///
     /// ```
     /// use kalyx::context::CancelFlag;

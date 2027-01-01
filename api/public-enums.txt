@@ -24,11 +24,14 @@ ComplexKernel src/numerical/framework.rs
 CondShape src/term.rs
 CrtResult src/number/integer.rs
 Endpoint src/real_sets.rs
+EnvironmentAnchor src/encoding/cache_key.rs
 ErasedPolynomial src/value/polynomial.rs
 ErrorClass src/error.rs
 ErrorKind src/error.rs
+EvaluationMode src/encoding/cache_key.rs
 Evidence src/shared.rs
 ExactQuotient src/number/integer.rs
+ExternalDependency src/encoding/cache_key.rs
 FaultKind src/error.rs
 Guarantee src/shared.rs
 IntervalOutcome src/binary64/interval.rs
@@ -58,4 +61,5 @@ Settled src/error.rs
 TagClass src/value/kind.rs
 TermKind src/term.rs
 Truth src/shared.rs
+VariableBinding src/encoding/cache_key.rs
 ZeroTest src/coefficient.rs exhaustive

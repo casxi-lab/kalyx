@@ -52,6 +52,8 @@
 //! The [`encoding`] module holds the canonical bytes of a value:
 //! [`encoding::encode_value`] writes them, [`encoding::decode_value`] reads
 //! them, accepting no other bytes, and [`encoding::value_digest`] hashes them.
+//! [`encoding::compute_cache_key`] gives the key under which a host can store
+//! the result of a request.
 //! The [`command`] module holds the command entry:
 //! [`execute`] runs a [`Request`] under a context and returns its
 //! [`Outcome`], and [`command::serialize`] writes an outcome as the line

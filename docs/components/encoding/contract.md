@@ -18,7 +18,7 @@ interface. Request accounting and limits belong to the
 [shared result types](../shared-results/contract.md), and the value-kind
 registry, `ErasedPolynomial`, `MapKey`, `binary64`, and collection/iterator
 semantics to [value model and collection values](../value/contract.md). The
-pure-computation cache key and its planned library entry `compute_cache_key` are
+pure-computation cache key and its library entry `compute_cache_key` are
 specified in
 [dependency extraction and pure-computation cache keys](../dependencies/contract.md#pure-computation-cache-key-specification).
 
@@ -82,7 +82,7 @@ and are never renumbered or reused.
 
 ## Public entries
 
-The module `kalyx::encoding` has three public functions:
+The module `kalyx::encoding` has three public functions for values:
 
 ```rust
 pub fn encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>>
@@ -99,6 +99,10 @@ pub fn value_digest(value: &Value, context: &mut Context) -> Result<[u8; 32]>
 - `value_digest` returns the [content digest](#content-digests) of `value`. It checks
   and charges as `encode_value` does, but charges the bytes of the encoding as work only,
   since it returns none of them; the encoding must still fit in the output that is left.
+
+A fourth, `compute_cache_key`, hashes a request with the values that it depends on; the
+[dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification)
+states it and its types.
 
 The three check the limits and charge the context in the [order stated
 below](#order-of-checks-and-charges), and fail with the errors of the [error
@@ -2505,8 +2509,9 @@ code: random streams, and the stages `Map` and `Filter`.
      room is made for entries that are not read.
    - One value of each kind is encoded, decoded and encoded again; encoded with a
      `max_output_bytes` of one less than it needs, which fails with `ResourceLimit` and
-     charges no output; and cancelled in the middle and at the last check of its encoding
-     and of its decoding. Each of the three runs 100 times and leaves 0 bytes.
+     charges no output; cancelled in the middle and at the last check of its encoding
+     and of its decoding; and hashed into a cache key as a dependency, cancelled at the
+     same two places and then whole. Each of the four runs 100 times and leaves 0 bytes.
 
 ## Formal specification partition
 
@@ -2672,7 +2677,10 @@ src/encoding
 `src/digest.rs` isolates the external `sha2` dependency outside the pure
 specification core, and the conversion between integers and base-255 digits is
 in the `number` module, which wraps the arbitrary-precision integers; neither
-is in the block. The component is specified at tier A2 (specification checked;
+is in the block. `src/encoding/cache_key.rs` is in the block and keeps to the subset, but
+it is at tier A1 and outside the specification, as the
+[dependencies contract](../dependencies/contract.md#extractability) states. The rest of
+the component is specified at tier A2 (specification checked;
 not part of the tier A3 coverage ratchet), covering carrier primitives, tag
 dispatch, canonical round trip, unique spelling, receiving limit checks, and
 error-kind monotonicity.
@@ -2684,7 +2692,6 @@ error-kind monotonicity.
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
 | The kind `random-stream` (`0x4D`) | 0.3 | Its encoding is stated above and in the formal specification. The value-kind registry does not hold it yet, so its tag fails with `InvalidEncoding`. The change that registers it also gives it a variant of `Answer`, without which `decode-value` would fail with `Internal`, a row in the [coverage](#public-entries), and vectors. |
 | The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like this kind: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
-| The public entry for the cache key (`compute_cache_key`) | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states it. |
 | Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |
 | Public entries for stored values, and decoding with an expected digest | 1.0 | The environment snapshots are the first format that stores values. Until then `encode_stored`, `decode_stored` and `decode_value_with_digest` are implemented and tested inside the crate, and no production code calls them. |
 

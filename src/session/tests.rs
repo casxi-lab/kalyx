@@ -6345,8 +6345,9 @@ fn a_whole_operand_that_is_a_name_reads_its_binding() {
 // ---------------------------------------------------------------------------
 // The values of every kind
 
-/// For each value kind but `term` and `list` that an answer has a request whose value has it. The
-/// `list` of `session-vars` is another once the request has bound it.
+/// For each value kind but `term` and `list` that an answer has a request whose
+/// value has it. The `list` of `session-vars` is another once the request has
+/// bound it.
 pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 38] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
