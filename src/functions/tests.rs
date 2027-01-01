@@ -1408,6 +1408,13 @@ fn guards_of_a_step_have_a_truth_value_where_the_condition_has_one() {
         ),
         (&real, "and(y > 1, 1/y != 1)", "true", undecided),
         (&real, "not(or(y < 1, 1/y != 1))", "false", undecided),
+        // A predicate with the variable has to have a truth value beside the point, too.
+        (
+            &real,
+            "or(y <= 1, is_nonzero(1/y - 1))",
+            "or(and(y != 0, is_nonzero(-1 + y^(-1))), and(y < 1, y <= 1))",
+            undecided,
+        ),
         // The second operand is only true where `1/x` has a real value.
         (
             &real,
@@ -1602,6 +1609,20 @@ fn a_step_uses_what_holds_around_a_piecewise() {
             "piecewise(x > 1, 1, 0)",
             "or(x > 1, not(x > 1))",
         ),
+        (
+            &empty,
+            "piecewise(x > 1, y, piecewise(x > 1, 5, y^2))",
+            1,
+            "piecewise(x > 1, 1, 2*y)",
+            "or(x > 1, not(x > 1))",
+        ),
+        (
+            &y_real,
+            "piecewise(y > 1, piecewise(y > 1, y, 5), 2)",
+            1,
+            "piecewise(-1 + y != 0, piecewise(y > 1, 1, 0), derivative(piecewise(y > 1, piecewise(y > 1, y, 5), 2), y, 1))",
+            "or(-1 + y != 0, and(defined(derivative(piecewise(y > 1, piecewise(y > 1, y, 5), 2), y, 1)), not(-1 + y != 0)))",
+        ),
         // Only one of the two operands is known.
         (
             &empty,
@@ -1667,8 +1688,8 @@ fn a_step_keeps_the_formal_derivative_of_a_whole_term() {
         (
             "2*piecewise(and(x > 0, y > 0), x*y, 0)",
             1,
-            "piecewise(and(is_real(x), not(x > 0)), 0, derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1))",
-            "and(or(not(and(x > 0, y > 0)), and(x > 0, y > 0)), or(and(is_real(x), not(x > 0)), and(defined(derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1)), not(and(is_real(x), not(x > 0))))))",
+            "piecewise(and(is_real(x), not(x > 0), not(and(x > 0, y > 0))), 0, derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1))",
+            "and(or(not(and(x > 0, y > 0)), and(x > 0, y > 0)), or(and(is_real(x), not(x > 0), not(and(x > 0, y > 0))), and(defined(derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1)), not(and(is_real(x), not(x > 0), not(and(x > 0, y > 0)))))))",
         ),
         // Nothing is left out where the condition of the value decides the guard.
         (
@@ -1692,8 +1713,37 @@ fn a_step_keeps_the_formal_derivative_of_a_whole_term() {
     }
 }
 
+// `asin(y)` has a value at `y = 1` and none to the right of it. That it has one says
+// nothing about the values of a guard beside the point, where the input jumps.
 #[test]
-fn a_step_leaves_out_a_part_of_a_guard_that_the_others_make_true() {
+fn the_end_of_a_domain_selects_no_branch() {
+    let c = &mut ctx();
+    let y_real = Assumptions::new()
+        .with("y", Property::Real, true, c)
+        .unwrap();
+    for (input, inner) in [
+        (
+            "piecewise(and(x > 0, asin(y) < 1/2), 3, piecewise(y <= 1, y, 5*y))",
+            "piecewise(-1 + y != 0, piecewise(y <= 1, 1, 5), derivative(piecewise(y <= 1, y, 5*y), y, 1))",
+        ),
+        (
+            "piecewise(or(x > 0, asin(y) < 1/2), piecewise(y >= -1, y, 5*y), 3)",
+            "piecewise(1 + y != 0, piecewise(y >= -1, 1, 5), derivative(piecewise(y >= -1, y, 5*y), y, 1))",
+        ),
+        (
+            "piecewise(or(y > 0, acos(y) < 1/2), piecewise(y <= 1, 1, 2), 3)",
+            "piecewise(-1 + y != 0, 0, derivative(piecewise(y <= 1, 1, 2), y, 1))",
+        ),
+    ] {
+        let value = FunctionValue::parse(input, y_real.clone(), c).unwrap();
+        let value = value.differentiate("y", 1, c).unwrap();
+        let text = value.term().display(c).unwrap();
+        assert!(text.contains(inner), "{text}");
+    }
+}
+
+#[test]
+fn a_step_leaves_out_an_or_that_another_one_makes_true() {
     let c = &mut ctx();
     for (input, order, guard) in [
         // The guard of the first order, and nothing of the condition of its branches.
@@ -1702,11 +1752,12 @@ fn a_step_leaves_out_a_part_of_a_guard_that_the_others_make_true() {
             2,
             "and(-2 + y != 0, or(and(x != 1, y != 2), and(not(x != 1), not(and(x != 1, y != 2)))))",
         ),
-        // `not(y == 2)` and the negation of the whole `or` make each other true: one stays.
+        // `not(y == 2)` and the negation of the whole `or` make each other true: only an
+        // `or` is left out for another part, so that one of them stays.
         (
             "x + piecewise(or(y == 2, and(y == 2, y^2 >= -1)), 1/y, 3)",
             1,
-            "not(y == 2)",
+            "and(not(y == 2), not(or(y == 2, and(y == 2, y^2 >= -1))))",
         ),
     ] {
         let value = FunctionValue::parse(input, Assumptions::new(), c).unwrap();

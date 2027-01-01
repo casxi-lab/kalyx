@@ -124,7 +124,7 @@ fn answer_of(row: &Row) -> String {
 
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
-    for (table, count) in [(SUBSTITUTIONS, 281), (DERIVATIVES, 34)] {
+    for (table, count) in [(SUBSTITUTIONS, 281), (DERIVATIVES, 37)] {
         let rows = rows(table);
         assert_eq!(rows.len(), count);
         for row in rows {
@@ -215,7 +215,8 @@ fn with_every_derivative(condition: &str) -> String {
 // `approx` does not evaluate. The derivative exists at the points, so the
 // condition of the answer has to be true there once every derivative that it asks
 // for counts as one. The rows with a `derivative` or a `substitute` in the input,
-// which `approx` does not evaluate, are left out.
+// which `approx` does not evaluate, are left out, and those of the end of a domain,
+// whose conditions are too long for it under the default limits.
 #[test]
 fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
     let mut checked = 0;
@@ -223,7 +224,8 @@ fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
         let fields: Vec<&str> = row.answer.split(" | ").collect();
         let points = row.values.split("; ").map(|v| v.split_once(": ").unwrap());
         let input = &row.request.input;
-        if input.contains("derivative(") || input.contains("substitute(") {
+        let left_out = ["derivative(", "substitute(", "asin(", "acos("];
+        if left_out.iter().any(|name| input.contains(name)) {
             continue;
         }
         for (point, value) in points {
@@ -240,6 +242,33 @@ fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
         }
     }
     assert_eq!(checked, 33);
+}
+
+// Most answers of the fixture are the formal derivative of the whole input. With a
+// factor in front they hold the guard that the step writes, which has to have a truth
+// value where one operand of the `or` has none. The derivative is 2 at each point.
+#[test]
+fn a_guard_of_f_diff_has_a_truth_value_where_an_operand_has_none() {
+    let c = &mut context();
+    for (operand, point) in [
+        ("z < 1", "z = i, y = -1"),
+        ("is_positive(1/x)", "x = 0, y = -1"),
+        ("log(x) > 0", "x = -1, y = -1"),
+        ("piecewise(t > 0, 1/x, 1) != 1", "t = 1, x = 0, y = -1"),
+        (
+            "piecewise(or(y < 1, 1/(x - 1) != 1), y, 1) < 2, 1/(x - 2) != 1",
+            "x = 1, y = -1",
+        ),
+    ] {
+        let input = format!("2*piecewise(or(y < 1, {operand}), y, 5)");
+        let value = FunctionValue::parse(&input, Assumptions::new(), c).unwrap();
+        let value = value.differentiate("y", 1, c).unwrap();
+        let term = value.term().display(c).unwrap();
+        assert!(term.starts_with("piecewise("), "{input} gives {term}");
+        let condition = with_every_derivative(&value.condition().display(c).unwrap());
+        let holds = approximate(&format!("piecewise({condition}, 1, 0)"), point);
+        assert_eq!(holds.as_deref(), Some("[1, 1]"), "{input} at {point}");
+    }
 }
 
 // With the default limits. A step that wrote the part of the step before again would

@@ -380,15 +380,15 @@ pub(super) fn differentiate(
         let dom_int = domain_interior(&current_cond, variable, &var_term, scope, context)?;
         let raw_guard = domain::conjoin(&[assump_int, dom_int], context)?;
         let interior_guard = refine::simplify_condition_only(&raw_guard, scope, context)?;
-        let interior_guard = without_known(interior_guard, &current_cond, context)?;
+        let mut levels = Levels::default();
+        let known = levels.add(&current_cond, false, None);
+        let interior_guard = without_known(interior_guard, (&mut levels, known), context)?;
 
         let (step_term, step_cond) = if domain::is_truth(&interior_guard) == Some(false) {
             let formal = formal_derivative(&current_term, variable, context)?;
             let formal_cond = Term::defined(&formal, context)?;
             (formal, formal_cond)
         } else {
-            let mut levels = Levels::default();
-            let known = levels.add(&current_cond, false, None);
             let known = levels.add(&interior_guard, false, known);
             let known = (&mut levels, known);
             let diff = diff_term(&current_term, known, variable, &var_term, scope, context)?;
@@ -1322,15 +1322,14 @@ fn value_conditions<'a>(
     Ok(&memo[at].1)
 }
 
-/// What is true around a point wherever a guard is asked for a truth value, since the
-/// conditions around it have to be true there: each level names the one around it by its
-/// place.
+/// What is true at a point where a guard is asked for a truth value, since the conditions
+/// around it have to be true there: each level names the one around it by its place.
 #[derive(Default)]
 pub(super) struct Levels(Vec<Known>);
 
-/// Where each of `conds` is true, or false if `negated`, and where all of `outer` is.
+/// Where `cond` is true, or false if `negated`, and where all of `outer` is.
 struct Known {
-    conds: Vec<Term>,
+    cond: Term,
     negated: bool,
     /// Collected when they are asked for first.
     facts: Option<Facts>,
@@ -1348,10 +1347,10 @@ struct Facts {
 }
 
 impl Facts {
-    /// What follows where each of `conds` is true, or false if `negated`.
-    fn of(conds: &[Term], negated: bool, context: &mut Context) -> Result<Facts> {
+    /// What follows where `cond` is true, or false if `negated`.
+    fn of(cond: &Term, negated: bool, context: &mut Context) -> Result<Facts> {
         let mut facts = Facts::default();
-        let mut steps: Vec<_> = conds.iter().map(|cond| (cond.clone(), negated)).collect();
+        let mut steps = vec![(cond.clone(), negated)];
         while let Some((cond, negated)) = steps.pop() {
             context.charge(DIFF_CHARGE)?;
             match cond.as_condition() {
@@ -1392,12 +1391,8 @@ impl Facts {
 impl Levels {
     /// The place of a new level within `outer`.
     fn add(&mut self, cond: &Term, negated: bool, outer: Option<usize>) -> Option<usize> {
-        self.add_all(vec![cond.clone()], negated, outer)
-    }
-
-    fn add_all(&mut self, conds: Vec<Term>, negated: bool, outer: Option<usize>) -> Option<usize> {
         self.0.push(Known {
-            conds,
+            cond: cond.clone(),
             negated,
             facts: None,
             outer,
@@ -1405,10 +1400,9 @@ impl Levels {
         Some(self.0.len() - 1)
     }
 
-    /// Whether the conditions of the level can be false.
+    /// Whether the condition of the level can be false.
     fn leaves_a_part(&self, known: Option<usize>) -> bool {
-        let conds = known.map_or(&[][..], |known| &self.0[known].conds);
-        conds.iter().any(|cond| domain::is_truth(cond).is_none())
+        known.is_some_and(|known| domain::is_truth(&self.0[known].cond).is_none())
     }
 
     /// Whether `known` or a level around it holds `term` in the list that `list` takes.
@@ -1424,7 +1418,7 @@ impl Levels {
             let known = &mut self.0[known];
             let facts = match &mut known.facts {
                 Some(facts) => facts,
-                none => none.insert(Facts::of(&known.conds, known.negated, context)?),
+                none => none.insert(Facts::of(&known.cond, known.negated, context)?),
             };
             if holds(list(facts), term, context)? {
                 return Ok(true);
@@ -1499,23 +1493,26 @@ impl Levels {
     }
 }
 
-/// `guard` without the conjuncts that are true wherever `cond` and the ones that stay are.
-fn without_known(guard: Term, cond: &Term, context: &mut Context) -> Result<Term> {
-    if domain::is_truth(&guard).is_some() {
-        return Ok(guard);
-    }
-    let mut levels = Levels::default();
-    let around = levels.add(cond, false, None);
+/// `guard` without the conjuncts that are true wherever `known` is, and without each `or`
+/// that the other ones make true.
+fn without_known(
+    guard: Term,
+    (levels, known): (&mut Levels, Option<usize>),
+    context: &mut Context,
+) -> Result<Term> {
     let parts = conjuncts(&guard);
-    let all = parts
-        .iter()
-        .fold(around, |outer, part| levels.add(part, false, outer));
+    let beside = levels.add(&guard, false, known);
     let mut kept = Vec::new();
-    for (index, part) in parts.iter().enumerate().rev() {
-        // No part is a reason for itself, nor one that is left out for another one.
-        levels.0[index + 1].facts = Some(Facts::default());
-        if !levels.implies(all, part, false, context)? {
-            levels.0[index + 1].facts = None;
+    for part in parts {
+        let mut given = levels.implies(known, part, false, context)?;
+        if let Some((CondShape::Or, operands)) = part.as_condition() {
+            // What makes an operand true is smaller than `part`, so that no two parts
+            // are left out for each other.
+            for operand in operands {
+                given = given || levels.implies(beside, operand, false, context)?;
+            }
+        }
+        if !given {
             kept.push(part.clone());
         }
     }
@@ -2034,10 +2031,8 @@ fn diff_term(
                 let around = (&mut *levels, known);
                 let stab = stability(&guard, around, variable, var_term, scope, context)?;
                 let stab = refine::simplify_condition_only(&stab, scope, context)?;
-                results.push(match domain::is_truth(&stab) {
-                    Some(true) => res,
-                    _ => with_formal_fallback(&stab, res, &orig_node, variable, context)?,
-                });
+                let res = with_formal_fallback(&stab, res, &orig_node, variable, context)?;
+                results.push(res);
             }
             DiffStep::FinishPiecewiseIndependent {
                 guard,
@@ -2079,20 +2074,12 @@ fn diff_term(
                 if levels.implies(known, &inner_cond, false, context)? {
                     inner_cond = true_c.clone();
                 }
-                if domain::is_truth(&stab) == Some(true) {
-                    results.push(DiffResult {
-                        term: inner_term,
-                        cond: inner_cond,
-                    });
-                } else {
-                    let inner = DiffResult {
-                        term: inner_term,
-                        cond: inner_cond,
-                    };
-                    results.push(with_formal_fallback(
-                        &stab, inner, &orig_node, variable, context,
-                    )?);
-                }
+                let inner = DiffResult {
+                    term: inner_term,
+                    cond: inner_cond,
+                };
+                let res = with_formal_fallback(&stab, inner, &orig_node, variable, context)?;
+                results.push(res);
             }
         }
     }
@@ -2476,9 +2463,11 @@ fn visit_diff_call(
                                 results.push(DiffResult { term: formal, cond });
                                 Ok(())
                             } else {
-                                let known = levels.add(&stab, false, known);
                                 let then = levels.add(&g_simp, false, known);
                                 let or_else = levels.add(&g_simp, true, known);
+                                // It can hold at the point and not beside it, as `y <= 1`
+                                // of `asin(y)` does, so that it is not known in a branch.
+                                let known = levels.add(&stab, false, known);
                                 steps.push(DiffStep::FinishPiecewiseDependent {
                                     known,
                                     orig_node: node.clone(),
@@ -2513,6 +2502,9 @@ fn with_formal_fallback(
     variable: &str,
     context: &mut Context,
 ) -> Result<DiffResult> {
+    if domain::is_truth(stab) == Some(true) {
+        return Ok(inner);
+    }
     let formal = formal_derivative(node, variable, context)?;
     let formal_cond = Term::defined(&formal, context)?;
     if domain::is_truth(stab) == Some(false) {
