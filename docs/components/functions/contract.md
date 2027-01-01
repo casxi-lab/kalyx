@@ -727,9 +727,10 @@ differentiates `self` with respect to `variable` `order` times under
     `1/x <= 1` a real operand. In the same way, a comparison in an `or` inside
     the part is not joined where a comparison that has to be true gives it its
     operands. A part that then holds a condition and its negation is left out;
-  - in `stability(g)`, for each comparison and predicate with the variable in an
-    `and` or an `or` of `g`, but where its own part of the guard is `true` or
-    `false`. This guard has a truth value wherever `g` has one.
+  - in `stability(g)`, for each comparison with the variable in an `and` or an
+    `or` of `g`, but where its own part of the guard is `false`, and for each
+    such predicate, but where that part is `true` or `false`. This guard has a
+    truth value wherever `g` has one.
     A `g` that is one comparison or predicate, or the `not` of one, needs
     nothing: where it has no truth value, the `piecewise` has no value.
 
