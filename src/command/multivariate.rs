@@ -12,7 +12,7 @@ use crate::{Context, Error, FaultKind, Result, Settled, Span};
 
 use super::bindings::{ascii_trim_bounds, split_binding_entry};
 use super::dispatch::{extract_number, variable_error};
-use super::operands::{self, Entry, Table};
+use super::operands::{self, Entry, Reading, Table};
 use super::{Answer, MultivariatePolynomialAnswer, Request};
 
 /// Parses a comma-separated list of distinct, non-reserved ring variable
@@ -108,7 +108,7 @@ pub(super) fn poly_ring(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = read_multivariate_ring(name, table, request, context)?;
     Ok(Settled::Value(Answer::MultivariateRing(ring)))
 }
@@ -120,7 +120,7 @@ pub(super) fn mpoly(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = read_multivariate_ring(name, table, request, context)?;
     let poly = read_and_expand_input(name, table, &ring, &request.input, context)?;
     Ok(Settled::Value(Answer::MultivariatePolynomial(
@@ -135,7 +135,7 @@ pub(super) fn mdiv(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = read_multivariate_ring(name, table, request, context)?;
     let dividend = read_and_expand_input(name, table, &ring, &request.input, context)?;
     let divisor_entries = role_entries(table, 2, "missing divisor role table")?;
@@ -161,7 +161,7 @@ pub(super) fn mgcd(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = read_multivariate_ring(name, table, request, context)?;
     let left = read_and_expand_input(name, table, &ring, &request.input, context)?;
     let right_entry = required_entry(table, 2, "missing required right operand")?;
@@ -185,7 +185,7 @@ pub(super) fn mfactor(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = read_multivariate_ring(name, table, request, context)?;
     let poly = read_and_expand_input(name, table, &ring, &request.input, context)?;
     let fac = operands::in_operand(algebra::factor_multivariate(&ring, &poly, context), name, 0)?;
@@ -199,7 +199,7 @@ pub(super) fn mp_at(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = read_multivariate_ring(name, table, request, context)?;
     let poly = read_and_expand_input(name, table, &ring, &request.input, context)?;
     let value_entries = role_entries(table, 2, "missing value role table")?;
@@ -220,7 +220,7 @@ pub(super) fn msubs(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = read_multivariate_ring(name, table, request, context)?;
     let poly = read_and_expand_input(name, table, &ring, &request.input, context)?;
     let binding_entries = role_entries(table, 2, "missing binding role table")?;
@@ -245,10 +245,10 @@ pub(super) fn mdiff(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     // Step 5: validate and charge `request.variable` without building a univariate ring.
     if let Err(error) = crate::term::check_name(&request.variable) {
-        return Err(variable_error(error));
+        return Err(variable_error(error).into());
     }
     context.charge((request.variable.len() as u64).saturating_add(1))?;
     let ring = read_multivariate_ring(name, table, request, context)?;
@@ -318,10 +318,10 @@ fn read_and_expand_input(
     ring: &MultivariateRing<Rationals>,
     input: &str,
     context: &mut Context,
-) -> Result<MultivariatePolynomial<Rationals>> {
+) -> Reading<MultivariatePolynomial<Rationals>> {
     let term = operands::read_ring_term(table, ring, input, context);
     let term = operands::in_operand(term, name, 0)?;
-    operands::in_operand(ring.expand(&term, context), name, 0)
+    Ok(operands::in_operand(ring.expand(&term, context), name, 0)?)
 }
 
 /// Splits one `binding` operand (`name = expr`) as every binding is split, reads
@@ -335,7 +335,7 @@ fn read_ring_binding<'a>(
     entry: Entry<'a>,
     seen: &mut BTreeSet<&'a str>,
     context: &mut Context,
-) -> Result<(String, MultivariatePolynomial<Rationals>)> {
+) -> Reading<(String, MultivariatePolynomial<Rationals>)> {
     let parsed = split_binding_entry(name, entry, seen, context)?;
     let rhs_term = operands::read_ring_term(table, ring, parsed.rhs_text, context)
         .map_err(|error| error.with_span_offset(parsed.rhs_offset));
@@ -346,7 +346,8 @@ fn read_ring_binding<'a>(
                 FaultKind::UnknownSymbol,
                 None,
                 "binding variable does not belong to the multivariate ring",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         ));

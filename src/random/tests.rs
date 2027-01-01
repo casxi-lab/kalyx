@@ -13,11 +13,11 @@ use crate::{Context, ErrorKind, FaultKind, Limits};
 
 const VECTORS: &str = include_str!("../../vectors/random_stream.tsv");
 
-fn context() -> Context {
+pub(super) fn context() -> Context {
     Context::new(Limits::new(), CancelFlag::new())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -38,7 +38,7 @@ fn words<const N: usize>(text: &str) -> [u32; N] {
 }
 
 /// The integer that `text` spells in decimal, of any size.
-fn integer(text: &str) -> Integer {
+pub(super) fn integer(text: &str) -> Integer {
     let (negative, digits) = match text.strip_prefix('-') {
         Some(digits) => (true, digits),
         None => (false, text),
@@ -54,7 +54,7 @@ fn integer(text: &str) -> Integer {
     if negative { value.negated() } else { value }
 }
 
-fn seeded(seed: &str) -> RandomStream {
+pub(super) fn seeded(seed: &str) -> RandomStream {
     RandomStream::from_seed(&integer(seed), &mut context()).unwrap()
 }
 
@@ -170,7 +170,7 @@ fn the_block_function_reproduces_the_published_vectors() {
 
 /// The rows of the kind `kind` of `vectors/random_stream.tsv`: the name, the
 /// input and what it gives.
-fn rows(kind: &str) -> Vec<[&'static str; 3]> {
+pub(super) fn rows(kind: &str) -> Vec<[&'static str; 3]> {
     let mut lines = VECTORS.lines();
     assert_eq!(lines.next(), Some("id\tkind\tinput\texpected"));
     let rows = lines.map(|line| {
@@ -191,11 +191,20 @@ fn rows(kind: &str) -> Vec<[&'static str; 3]> {
 #[test]
 fn every_row_has_a_kind_that_a_test_reads() {
     assert!(VECTORS.ends_with('\n') && !VECTORS.contains('\r'));
-    let read: usize = ["seed", "block", "fork", "value"]
-        .iter()
-        .map(|kind| rows(kind).len())
-        .sum();
-    assert_eq!((read, VECTORS.lines().count()), (24, 25));
+    let kinds = [
+        ("seed", 9),
+        ("block", 5),
+        ("fork", 6),
+        ("value", 4),
+        ("integers", 15),
+        ("permute", 7),
+        ("chain", 1),
+    ];
+    assert_eq!(
+        kinds.map(|(kind, _)| rows(kind).len()),
+        kinds.map(|(_, count)| count)
+    );
+    assert_eq!(VECTORS.lines().count(), 1 + 47);
 }
 
 #[test]
@@ -372,6 +381,17 @@ fn the_text_is_charged_by_its_length_before_it_is_written() {
         let error = stream.display(c).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ResourceLimit);
         assert_eq!(c.output_used(), 0);
+    }
+}
+
+#[test]
+fn an_algorithm_is_read_from_its_keyword_alone() {
+    let chacha = RandomAlgorithm::ChaCha20;
+    assert_eq!(chacha.keyword().parse::<RandomAlgorithm>().unwrap(), chacha);
+    for text in ["", "chacha", "ChaCha20", " chacha20", "chacha20 ", "pcg64"] {
+        let error = text.parse::<RandomAlgorithm>().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax), "{text}");
+        assert_eq!(error.span(), None, "{text}");
     }
 }
 

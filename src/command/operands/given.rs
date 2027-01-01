@@ -1,16 +1,16 @@
 //! The operands of the operations on values of any kind, apart from how they
 //! were given.
 //!
-//! An operation of the `col-` and `iter-` families has two halves. The first
-//! reads the texts of a request into values, [`read`]. The second computes the
-//! answer from values alone. It knows no operation and no text, so an error of
+//! An operation of the `col-`, `iter-` and `rand-` families has two halves. The
+//! first reads the texts of a request into values, [`read`]. The second computes
+//! the answer from values alone. It knows no operation and no text, so an error of
 //! it says only which operand it is about, and [`on_given`] adds the entry
 //! frame.
 
 use crate::value::Value;
 use crate::{Context, Error, FaultKind, Result, Settled};
 
-use super::{Entry, Table, at_operand, read_literal_entry, read_literal_input, start};
+use super::{Entry, Reading, Table, at_operand, read_literal_entry, read_literal_input, start};
 use crate::command::{Answer, Request};
 
 /// An operand as a value, with its index in the request.
@@ -59,6 +59,14 @@ impl Given {
     /// `result` as one about this operand.
     pub(in crate::command) fn check<T>(&self, result: Result<T>) -> GivenResult<T> {
         about(self.index, result)
+    }
+
+    /// `error` as one about this operand.
+    pub(in crate::command) fn error(&self, error: Error) -> GivenError {
+        GivenError {
+            index: self.index,
+            error: Box::new(error),
+        }
     }
 
     /// The error `Fault(Unsupported)` with `message` about this operand.
@@ -113,7 +121,7 @@ fn read(
     request: &Request,
     reads: Reads,
     context: &mut Context,
-) -> Result<Vec<Given>> {
+) -> Reading<Vec<Given>> {
     let requires_value = reads != Reads::InputOrSymbol;
     let mut given = Vec::new();
     if reads != Reads::Entries {
@@ -137,8 +145,8 @@ pub(in crate::command) fn on_given(
     reads: Reads,
     compute: impl FnOnce(&[Given], &mut Context) -> GivenResult<Settled<Answer>>,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     start(name, table, request, context)?;
     let given = read(name, table, request, reads, context)?;
-    compute(&given, context).map_err(|error| error.in_operation(name))
+    compute(&given, context).map_err(|error| error.in_operation(name).into())
 }

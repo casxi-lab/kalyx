@@ -128,7 +128,13 @@ this contract for:
   which the field of the text now refers for its exceptions, when the text of
   a collection or an iterator gives the value back; and, in the session
   contract, that step 9 credits a removed binding and replaced assumptions
-  too).
+  too); and
+- release 0.3 on 2027-01-01 (additions to the text that change no behavior:
+  in Table 2, in the rows `max_nodes` and `max_storage_bytes`, where a request
+  fails on a session that exceeds a limit by itself, and, in the row `max_work`,
+  the charges of the typed methods of `Session`; which checks of step 9 and of
+  storage these methods make; that removing nothing is by itself no error of
+  `session-clear`; and where `Value` is defined).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -370,13 +376,13 @@ in [PORTING](../../../PORTING.md) say. Its first callers are the command-line
 program, `src/main.rs`, and the calculator job of krepi, built from a pinned
 commit of the library.
 
-The dispatch table holds 103 operations, and its
+The dispatch table holds 107 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 66 operations read roles of the operand table. 56 of them require at least
+- 70 operations read roles of the operand table. 59 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
-  `session-clear`, `assume`, `assumptions`, `iter-counter` and `iter-product`
-  read only roles that a request may leave out. The other 37 operations read no
+  `session-clear`, `assume`, `assumptions`, `iter-counter`, `iter-product` and
+  `rand-stream` read only roles that a request may leave out. The other 37 operations read no
   role, so every entry of their table is an unknown role.
 - 15 operations return only terms, written as `value` lines, and so does
   `simplify` outside a session. In a session, `simplify` returns a term or, for
@@ -386,11 +392,13 @@ The dispatch table holds 103 operations, and its
   it runs, and `session-get` the bound value, each a term or a value of another
   kind. `col-elem`, `col-field`, `col-lookup`, `literal`, `decode-value`, `program`
   and `call` return a term or a value of another kind, whichever the value that they
-  give is. The other 78 return values of other kinds, written as `answer` lines.
+  give is. The other 82 return values of other kinds, written as `answer` lines.
   The value of a request that commits, of whatever kind, is written as a
   `committed` line instead. `factor`, `apart`, `approx`, `program`, `call`,
   `iter-collect` and `iter-step` may also return a state, written as a `state` line,
-  and so may `session-set` when it runs one of them.
+  and so may `session-set` when it runs one of them. In a session so may every
+  operation with an operand that [calls a user
+  function](../session/contract.md#calls-in-operands).
 - `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
   enter a nested category of [the fallback line](#the-fallback-line), and so
   does `session-set` when it runs one of them.
@@ -601,7 +609,11 @@ re-exports.
   mismatch. `remove` and `clear` commit as `session-clear` does: on success
   each advances the version by one; on failure, or on a session whose
   version is `u64::MAX`, each leaves the session unchanged (the latter with
-  `Fault(Internal)`). `get` and `list_names` never commit. Every method of
+  `Fault(Internal)`). Of the two checks of step 9 they make only that of the
+  version, so they work on a session of any size. `get` and `list_names` never
+  commit, and check the storage of what they give back alone. The
+  [value model](../value/contract.md#extensible-value-kind-registry) defines the
+  `Value` that `get` gives back. Every method of
   `Session` that charges takes `context: &mut Context` last, and none
   creates a context. In step 9, a mutating request that ends step 8 in
   `Ok(Settled::Value(_))` on a session whose version is `u64::MAX` fails
@@ -1001,6 +1013,10 @@ message of an unknown operation are those of the table.
 | `program` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `program_input` | the `Answer` of the result, or `Settled::State` | `v0.3.0` |
 | `fn` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `fn_input`; `session only`, `mutating` | `Answer::UserFunction` | `v0.3.0` |
 | `call` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `call_input`; `session only` | the `Answer` of the result, or `Settled::State` | `v0.3.0` |
+| `rand-stream` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `algorithm`, optional (defaulting to `chacha20`), read with `random_algorithm`; `input`, required, read with `literal_input` | `Answer::RandomStream` | `v0.3.0` |
+| `rand-fork` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `label`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::RandomStream` | `v0.3.0` |
+| `rand-int` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | roles `low` and `high`, required, and `count`, optional (defaulting to `1`), read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
+| `rand-permute` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `stream`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -1022,7 +1038,9 @@ release 0.3 session-only operations is:
   - `session-clear`: commits removing one named binding or all session
     bindings; fields 6 to 9 of its `committed` line carry kind `term`,
     text equal to the decimal integer count of removed bindings, condition
-    `-` and assumptions `-`.
+    `-` and assumptions `-`. Removing nothing is by itself no error: for a
+    valid name that has no binding, and in a session without bindings, the
+    count is 0, and the commit advances the version like any other.
   - `assume`: commits updated session-scoped assumptions; fields 6 to 9 of
     its `committed` line carry kind `assumption-scope`, text equal to the
     canonical scope display text (`-` if empty), condition `-` and
@@ -1060,7 +1078,8 @@ which a command that they run ends; `iter-collect` and `iter-step`, and `program
 `call` with a `for` over an iterator, return `MathState::Undecided` when the function
 of an `iter-filter` gives `Truth::Unknown`, and the state in which a call of a
 function of the iterator ends; `session-set` returns the state in which the operation
-that it runs ends.
+that it runs ends; and every operation returns the state in which a call of a user
+function [in one of its operands](../session/contract.md#calls-in-operands) ends.
 `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: `eval` and `expand` read their input with `parse`, so
@@ -2086,9 +2105,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 1126$, the message of an unknown operation; $d = 1$;
+   $M = 1174$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1417$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1465$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -2471,12 +2490,12 @@ which is co-signed.
 
 | Limit | Enforced by | Checkpoints in this release |
 | --- | --- | --- |
-| `max_work` | kalyx | every charge: session context-version verification (step 2b, one unit), each entry of the operand table and each required role of a signature, the steps of the parser, the term core, the polynomials and the display of a term, every integer operation (such as `floor_log10`, powers of 10, midpoint scaling and `ties-to-even` rounding, and radius scaling and upward rounding, real part before imaginary part) computing the trailing decimal approximation of a `real-ball` or `complex-ball` line (field 9 on `answer` lines, field 10 on `committed` lines), and every output byte |
+| `max_work` | kalyx | every charge: session context-version verification (step 2b, one unit), the typed methods of `Session` (one unit for the same check in each of the four, then the name that `get` and `remove` take, one unit for the value that `get` gives back, and the names that `list_names` gives back), each entry of the operand table and each required role of a signature, the steps of the parser, the term core, the polynomials and the display of a term, every integer operation (such as `floor_log10`, powers of 10, midpoint scaling and `ties-to-even` rounding, and radius scaling and upward rounding, real part before imaginary part) computing the trailing decimal approximation of a `real-ball` or `complex-ball` line (field 9 on `answer` lines, field 10 on `committed` lines), and every output byte |
 | `max_input_bytes` | kalyx | with an empty operand table, the reader of the input, the parser or the operation, before it reads the input; with a nonempty table, the byte sum of every text operand, the input and each entry, which the entry checks before it reads the first operand and which is not a charge point; with an empty table, nothing checks the input of an operation that does not read it, such as `session-clear` without `name` |
 | `max_output_bytes` | kalyx | `charge_output`: every field of a line and every piece of display text |
 | `max_depth` | kalyx | every level of nesting of a text that the parser reads and of a term when it is built, in a literal together with the collections written around it, or when an operation checks it: the parser at every level of the input, the term core at every node, the building of a literal at every term that it builds, the expansion and some other operations at their entry or in their steps; a collection or an iterator that an operation builds can otherwise be nested deeper, within `max_nodes`, `max_storage_bytes` and `max_work`, as the [value model](../value/contract.md#depth-enforcement-and-explicit-stack-traversals) states |
-| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
-| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool) |
+| `max_nodes` | kalyx | `check_storage` at scope `Value`: the syntax nodes of the parser, every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool). What the session holds can exceed this limit by itself. Then, in every operation but `session-clear`, the first check that would add a node fails the request. The error has the scope and the cause frames of that check, and its span if it has one. Its amount is the sum of what the session holds, what the request retains then and what the check would add, as `Required`, or `Bound(u64::MAX)` when this does not fit in a `u64`. A request without such a check does not fail for this limit |
+| `max_storage_bytes` | kalyx: a logical quantity, computed from bit lengths and names by the formula of each value kind, and not the memory that a value occupies | `check_storage` at scope `Value`: every new term and every polynomial; the bindings and session-scoped assumptions that the session holds count against the limits of every request run through `Session::execute`, together with what the request adds, but in `session-clear` only what it keeps counts, and before step 9 not even that when it alone exceeds the limits; an excess is checked in step 9 before commit with `check_storage` at scope `Value` (no `LimitScope` is added; stateless `execute` has no session pool). What the session holds can exceed this limit by itself. Then what the row `max_nodes` states for that case holds for the first check that would add a byte, apart from a check made only to see whether an order of a `derivative` [is 0](../session/contract.md#bound-names-in-operands), whose failure ends no request |
 | `max_integer_bits` | kalyx | every number that a literal, an operation of the exact numbers or the display of a number gives or reads (the endpoints and `bits` of a `real-ball` or `complex-ball` are checked on construction; the scratch integers of the trailing decimal approximation (field 9 on `answer` lines, field 10 on `committed` lines) are not checked against `max_integer_bits`; each integer operation of that trailing field charges `max_work` as the exact numbers charge it, and its bytes are charged with `charge_output`) |
 | `max_exponent` | kalyx | every exponent, degree and order: the exponents of the input and of the term core, and the degree of every polynomial |
 | `max_frames` | kalyx | `enter_frame`; an operation may open frames, in its own steps or in the reading of its operands, such as for a modular greatest common divisor of polynomials, on which factoring, the isolation of roots, algebraic numbers and the literals `root(p, k)`, `croot(p, k)` and `field(p, k)` rest, or for the recursion of the multivariate algorithms, as the contract of the component that opens a frame states; a step that would open one more frame while `max_frames` frames are open fails the request with `ResourceLimit` naming that field, unless cancellation, the deadline or `max_work` fails that step first; user-function calls of release 0.3 open frames bounded by `max_frames` without adding a nested error-frame category, and the cause frames of an error are records that do not count |
@@ -2582,7 +2601,7 @@ baseline after every run.
   the role `scope` and the text `x: real`, a role that `eval` does not read, so
   that the request fails with `Unsupported` with the entry frame of the index 1
   and publishes an `error-at` line. It also builds cases of the number fields,
-  the numerical operations, the numerical kernel and the value model, and eight
+  the numerical operations, the numerical kernel and the value model, and nine
   sequences of requests, each run in a new session with a context for every
   request: one that assigns, replaces and reads values, lists their names,
   exceeds a limit and clears them, one whose `committed` line does not fit its
@@ -2592,14 +2611,16 @@ baseline after every run.
   values as whole operands and inside expressions, one that binds and queries
   collection and literal values by bound name, exceeds `max_nodes` while a
   `col-concat` builds its list and `max_work` at the last charge before the
-  commit, the unit for binding the finished list, and clears them, and one that
+  commit, the unit for binding the finished list, and clears them, one that
   binds iterators from the eight constructors without a function, steps a range
   and a zip, materializes finite iterators, refuses infinite ones, exceeds
   `max_work` in the middle of an `iter-collect` and again at the unit for binding
   its finished list, and clears them, and then binds functions and iterators of
   `iter-map` and `iter-filter`, steps and materializes these, ends one
   `iter-collect` in an error, one in a state and one at `max_work`, and clears
-  them too. It then tests its own
+  them too, and one that makes and forks random streams,
+  samples integers and a permutation from them, asks for an empty range, exceeds
+  `max_work` between two blocks, and clears its bindings. It then tests its own
   measurement and allocates the room in which it records the runs, and the live
   bytes after that are the baseline. Each case then runs 100 times. A run of a
   case with one request creates a context with the limits of the case, executes
@@ -2689,8 +2710,8 @@ to step 8.
 - **Implemented here.** `result_of` in `src/command.rs`, `run` and the
   operations in `src/command/dispatch.rs`, `src/command/multivariate.rs`,
   `src/command/numerical.rs`, `src/command/collection.rs`,
-  `src/command/iterator.rs`, `src/command/encoding.rs` and
-  `src/command/program.rs`, `check_set_table`
+  `src/command/iterator.rs`, `src/command/encoding.rs`,
+  `src/command/random.rs` and `src/command/program.rs`, `check_set_table`
   in `src/command/session.rs`, and `check_table`, `start` and `read` in
   `src/command/operands.rs`; steps 2b and 9 in `src/session.rs`.
 - **Evidence.** `operands_are_read_in_the_order_of_the_signature` in
@@ -2745,7 +2766,7 @@ with `Unsupported` before any work.
   operations in that file, in `src/command/multivariate.rs`, in
   `src/command/numerical.rs`, in `src/command/collection.rs`, in
   `src/command/iterator.rs`, in `src/command/encoding.rs`, in
-  `src/command/program.rs` and, with the
+  `src/command/random.rs`, in `src/command/program.rs` and, with the
   conversions of `src/command/values.rs`, in `src/command/session.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
   `expand_gives_the_polynomial_of_the_input_as_a_term`,
@@ -2906,8 +2927,8 @@ names, and an `error-at` line writes the frames as its location.
 - **Implemented here.** `at_operand` and `in_operand` in
   `src/command/operands.rs`, the operations in `src/command/dispatch.rs`,
   `src/command/collection.rs`, `src/command/iterator.rs`,
-  `src/command/encoding.rs`, `src/command/multivariate.rs`, `src/command/numerical.rs`,
-  `src/command/program.rs` and `src/command/session.rs`, the reading of a `binding` in
+  `src/command/encoding.rs`, `src/command/random.rs`, `src/command/multivariate.rs`,
+  `src/command/numerical.rs`, `src/command/program.rs` and `src/command/session.rs`, the reading of a `binding` in
   `src/command/bindings.rs`, and the location in `src/command/line.rs`; the
   frames themselves in the
   [errors](../errors/contract.md#cause-frames).
@@ -2966,7 +2987,11 @@ gives no bytes.
   `empty_table_iter_product_stops_at_first_charge_on_cancellation_and_deadline`,
   `iterator_commands_observe_limits_and_cancellation_at_every_charge_point`,
   `session_set_rolls_back_iter_collect_on_limit_and_cancellation` and
-  `iter_collect_observes_a_deadline_on_an_injected_clock`.
+  `iter_collect_observes_a_deadline_on_an_injected_clock`; and, for the operations on
+  random streams, in `tests/random_commands.rs`
+  `each_operation_observes_exact_limits_and_every_cancellation`,
+  `a_request_that_fails_changes_no_binding` and
+  `a_deadline_ends_the_rejections_of_a_request`.
 
 ### CMD-R12
 
@@ -3118,7 +3143,9 @@ $d$ nested frames.
   as many with operands that name stored values, and, in
   `seeded_random_requests_across_all_collection_and_iterator_operations_never_panic`
   of `tests/iterator_commands.rs`, 2,048 seeded random requests across all 21
-  collection, literal and iterator operations;
+  collection, literal and iterator operations, and, in
+  `four_thousand_random_requests_give_a_value_or_a_known_error` of
+  `tests/random_commands.rs`, 1,000 of each operation on random streams;
   `deep_nested_zips_stay_within_two_mib_stack_and_default_limits` of the same
   file steps 1,000 nested `iter-zip`s on a 2 MiB stack; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`; and
@@ -3259,16 +3286,7 @@ registered, and none of its code has been extracted.
 
 ## Current deviations
 
-The group below changes what a caller sees: the parts that are not
-implemented yet.
-
-One part of this contract is planned for release 0.3 and not implemented yet:
-
-- **Calls in operands.** A call of a user function of the session in an operand of an
-  operation other than `program`, `fn` and `call` is not read yet and fails with
-  `Fault(Syntax)`, as the
-  [program contract](../program/contract.md#current-deviations) says. `session-set`
-  reads an operand as the operation that it runs does.
+None: the code and the tests follow every rule above.
 
 The deviations that [the fallback line](#the-fallback-line) asks for here are
 the examples and the generated requests that an operation entering a listed

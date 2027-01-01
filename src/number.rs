@@ -320,6 +320,18 @@ impl Integer {
         }
     }
 
+    /// The natural number of `bytes`, the least significant first. Callers bound
+    /// their number and charge the context first.
+    pub(crate) fn from_little_endian(bytes: &[u8]) -> Self {
+        Self(BigInt::from(BigUint::from_bytes_le(bytes)))
+    }
+
+    /// The sum of two integers. Callers check the bits and charge the context
+    /// first.
+    pub(crate) fn add_unchecked(&self, other: &Self) -> Self {
+        Self(&self.0 + &other.0)
+    }
+
     /// The natural number of the base-255 `digits`, least significant first,
     /// or `None` when one of them is 255. Callers bound the number of digits
     /// and charge the context first.

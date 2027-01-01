@@ -32,7 +32,12 @@
 //! binds is a symbol, also in the arguments of a call there. The result of the
 //! call is then part of the operand, so `derivative(f(t), t, 1)` is the derivative
 //! of what `f` makes of `t`. A value with a symbol of that name of its own would
-//! be bound with it, so this is an error.
+//! be bound with it, so this is an error. What is assumed about a symbol of that name
+//! outside is no fact about the variable, so a frame knows the names that are bound
+//! around its call, and the host decides a condition without the facts about them.
+//!
+//! An operand of a session can have calls as well. There the machine runs them alone and
+//! builds nothing else, as the module `operand` says.
 //!
 //! # Iterators
 //!
@@ -60,10 +65,13 @@
 //! and the iterator of a loop are reserved.
 //! The machine gives all of it back, however the run ends.
 
-use std::collections::BTreeMap;
+mod operand;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::context::{Frame, Reserved, Storage, StorageCost};
+use crate::functions::Within;
 use crate::number::Rational;
 use crate::term::Term;
 use crate::value::{
@@ -77,6 +85,13 @@ use super::{
     CommandOperand, CompiledCall, CompiledFunction, CompiledNode, CompiledProgram, FnBody,
     LiteralExpr, ProgCond, ProgExpr, Stmt, SyntaxExpr, UserFunction,
 };
+
+pub(crate) use operand::{Decided, WithoutCalls, run_calls};
+use operand::{Found, Part};
+
+/// The message for a value that a `derivative` or a `substitute` around it would change.
+pub(crate) const CAPTURED: &str = "a value has the symbol that a `derivative` or a \
+     `substitute` around a call binds: give the variable another name";
 
 /// The work of one step of the machine.
 const STEP_CHARGE: u64 = 1;
@@ -108,16 +123,28 @@ pub(crate) trait Host {
     ) -> Result<Value>;
 
     /// Whether the condition holds for which the expression `text` is 1 and
-    /// otherwise 0, in which `names` stand for their values.
+    /// otherwise 0, in which `names` stand for their values. The names of `bound` are
+    /// variables, about which nothing is assumed.
     fn condition(
         &mut self,
         text: &str,
         names: &BTreeMap<String, Value>,
+        bound: &BTreeSet<String>,
         context: &mut Context,
     ) -> Result<Truth>;
 
     /// The term for which the name of `value` stands in an expression.
     fn term(&self, value: &Value, context: &mut Context) -> Result<Term>;
+
+    /// What `part` is in the operand that the host reads, which it is `within`. A
+    /// `derivative` or a `substitute` around it binds the names of `bound`.
+    fn decide(
+        &mut self,
+        part: &WithoutCalls,
+        bound: &BTreeSet<String>,
+        within: Within,
+        context: &mut Context,
+    ) -> Result<Decided>;
 
     /// The result of `command` with the values `given`, in their order, and with
     /// the `word` that it takes as well, if it takes one.
@@ -147,11 +174,18 @@ pub(crate) fn run_program(
     context: &mut Context,
 ) -> Result<Settled<Value>> {
     let root = program.nodes.len().saturating_sub(1);
-    run(&program.nodes, host, context, |machine, context| {
-        machine.frame.token = Some(context.enter_frame()?);
-        machine.block(root);
-        Ok(())
-    })
+    let nodes = &program.nodes;
+    run(
+        nodes,
+        Grammar::Literal,
+        host,
+        context,
+        |machine, context| {
+            machine.frame.token = Some(context.enter_frame()?);
+            machine.block(root);
+            Ok(())
+        },
+    )
 }
 
 /// The value of the call `call` with the names of `host`, or the state in which
@@ -167,9 +201,14 @@ pub(crate) fn run_call(
     host: &mut impl Host,
     context: &mut Context,
 ) -> Result<Settled<Value>> {
-    run(&call.nodes, host, context, |machine, context| {
-        machine.call(&call.name, &call.args, context)
-    })
+    let nodes = &call.nodes;
+    run(
+        nodes,
+        Grammar::Literal,
+        host,
+        context,
+        |machine, context| machine.call(&call.name, &call.args, context),
+    )
 }
 
 /// What `iteration` makes, whose functions run with `host`, or the state in which a
@@ -189,6 +228,7 @@ pub(crate) fn iterate(
         Ok(Progress::State(state)) => Ok(Settled::State(state)),
         Ok(Progress::Call(iteration, call)) => run_steps(
             &[],
+            Grammar::Literal,
             host,
             context,
             |machine, context| machine.suspend(iteration, call, Then::End, context),
@@ -222,18 +262,18 @@ pub(crate) fn define(
     Value::from_user_function(function, context)
 }
 
-/// Runs the steps that `start` schedules for the unit with `nodes`, and gives back
-/// what they have reserved.
+/// Runs the steps that `start` schedules for the unit with `nodes`, which was read by
+/// `grammar`, and gives back what they have reserved.
 fn run<'a, H: Host>(
     nodes: &'a [CompiledNode],
+    grammar: Grammar,
     host: &'a mut H,
     context: &mut Context,
     start: impl FnOnce(&mut Machine<'a, H>, &mut Context) -> Result<()>,
 ) -> Result<Settled<Value>> {
     let mark = context.mark();
-    let result = run_steps(nodes, host, context, start, |mut machine, context| {
-        machine.pop(context)
-    });
+    let end = |mut machine: Machine<'a, H>, context: &mut Context| machine.pop(context);
+    let result = run_steps(nodes, grammar, host, context, start, end);
     context.restore(mark);
     result
 }
@@ -254,20 +294,22 @@ pub(crate) fn with_step_peak<T>(run: impl FnOnce() -> T) -> (T, usize) {
 /// `end`.
 fn run_steps<'a, H: Host, T>(
     nodes: &'a [CompiledNode],
+    grammar: Grammar,
     host: &'a mut H,
     context: &mut Context,
     start: impl FnOnce(&mut Machine<'a, H>, &mut Context) -> Result<()>,
     end: impl FnOnce(Machine<'a, H>, &mut Context) -> Result<T>,
 ) -> Result<Settled<T>> {
     context.charge(nodes.len() as u64)?;
-    let code = Code::Unit(nodes, Rc::new(Calls::of(nodes)));
+    let code = Code::Unit(nodes, Rc::new(Calls::of(nodes)), grammar);
     let mut machine = Machine {
         host,
-        frame: LocalFrame::new(code, None),
+        frame: LocalFrame::new(code, None, Rc::default()),
         callers: Vec::new(),
         steps: Vec::new(),
         values: Vec::new(),
         iterated: None,
+        found: Found::default(),
     };
     start(&mut machine, context)?;
     while let Some(step) = machine.steps.pop() {
@@ -287,8 +329,9 @@ fn run_steps<'a, H: Host, T>(
 /// The nodes that a frame runs.
 #[derive(Clone)]
 enum Code<'a> {
-    /// Those of a program or a call, with the calls in them.
-    Unit(&'a [CompiledNode], Rc<Calls>),
+    /// Those of a program, a call or an expression, with the calls in them and the
+    /// grammar by which its source was read.
+    Unit(&'a [CompiledNode], Rc<Calls>, Grammar),
     /// Those of the body of a function, which is this value.
     Function(Value, UserFunction),
 }
@@ -296,14 +339,14 @@ enum Code<'a> {
 impl<'a> Code<'a> {
     fn nodes(&self) -> &[CompiledNode] {
         match self {
-            Self::Unit(nodes, _) => nodes,
+            Self::Unit(nodes, ..) => nodes,
             Self::Function(_, function) => &function.definition().nodes,
         }
     }
 
     fn calls(&self) -> &Calls {
         match self {
-            Self::Unit(_, calls) => calls,
+            Self::Unit(_, calls, _) => calls,
             Self::Function(_, function) => &function.closure.calls,
         }
     }
@@ -313,7 +356,8 @@ impl<'a> Code<'a> {
             Self::Function(_, function) if matches!(function.body(), FnBody::Immediate(_)) => {
                 Grammar::Expression
             }
-            _ => Grammar::Literal,
+            Self::Function(..) => Grammar::Literal,
+            Self::Unit(.., grammar) => *grammar,
         }
     }
 
@@ -362,6 +406,9 @@ struct LocalFrame<'a> {
     code: Code<'a>,
     scopes: Vec<Scope>,
     cost: Storage,
+    /// The names that a `derivative` or a `substitute` binds around the call of this
+    /// frame, in the frames below it. Frames share them where none is added.
+    bound: Rc<BTreeSet<String>>,
 }
 
 /// The cost of a local name with its value.
@@ -381,12 +428,13 @@ fn taken_out(value: Value, context: &mut Context) -> Result<Value> {
 }
 
 impl<'a> LocalFrame<'a> {
-    fn new(code: Code<'a>, token: Option<Frame>) -> Self {
+    fn new(code: Code<'a>, token: Option<Frame>, bound: Rc<BTreeSet<String>>) -> Self {
         let mut frame = Self {
             token,
             code,
             scopes: Vec::new(),
             cost: Storage::ZERO,
+            bound,
         };
         frame.enter(ScopeKind::Body);
         frame
@@ -508,6 +556,26 @@ impl<'a> LocalFrame<'a> {
         let scopes = self.scopes.iter();
         scopes.filter(|scope| scope.kind == ScopeKind::Binder)
     }
+
+    /// The names that a `derivative` or a `substitute` binds here or around the call of
+    /// this frame.
+    fn bound(&self, context: &mut Context) -> Result<Rc<BTreeSet<String>>> {
+        let mut bound = Rc::clone(&self.bound);
+        let mut is_copied = false;
+        for scope in self.binders() {
+            context.charge(scope.names.len() as u64)?;
+            if scope.names.keys().all(|name| bound.contains(name)) {
+                continue;
+            }
+            // The first name that is added copies the set.
+            if !is_copied {
+                context.charge(bound.len() as u64)?;
+                is_copied = true;
+            }
+            Rc::make_mut(&mut bound).extend(scope.names.keys().cloned());
+        }
+        Ok(bound)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -528,6 +596,12 @@ enum Step {
         parts: Vec<usize>,
         is_decided: bool,
     },
+    /// Find the calls in a part of an operand.
+    Scan(Part),
+    /// Go on in a part of an operand whose order or condition is found.
+    Decide(Part),
+    /// Let a name stand in the operand for a call, whose value is the last one.
+    Keep(usize),
     /// Make the last value the term for which it stands in an expression.
     Term,
     /// Make the names that a `derivative` binds symbols, unless the last value, its
@@ -591,6 +665,8 @@ struct Machine<'a, H> {
     values: Vec<(Value, Reserved)>,
     /// What the iteration of [`iterate`] has made.
     iterated: Option<Iterated>,
+    /// The calls in the operand of [`run_calls`].
+    found: Found,
 }
 
 impl<H: Host> Machine<'_, H> {
@@ -604,6 +680,9 @@ impl<H: Host> Machine<'_, H> {
                 parts,
                 is_decided,
             } => self.read(node, &parts, is_decided, context)?,
+            Step::Scan(part) => self.scan(part, context)?,
+            Step::Decide(part) => self.decide(part, context)?,
+            Step::Keep(node) => self.keep(node)?,
             Step::Term => {
                 let value = self.pop(context)?;
                 let term = self.host.term(&value, context)?;
@@ -815,28 +894,41 @@ impl<H: Host> Machine<'_, H> {
         is_decided: bool,
         context: &mut Context,
     ) -> Result<()> {
-        let code = self.frame.code.clone();
+        let (text, names) = self.text(node, parts, context)?;
+        let value = if is_decided {
+            let bound = self.frame.bound(context)?;
+            let truth = self.host.condition(&text, &names, &bound, context)?;
+            Value::from_truth(truth, context)?
+        } else {
+            let grammar = self.frame.code.grammar();
+            self.host.expression(&text, grammar, &names, context)?
+        };
+        self.release(parts.len(), context);
+        self.push(value, context)
+    }
+
+    /// The text of the expression or the condition `node`, in which the last values, which
+    /// stay, are those of `parts`, and the values of its names.
+    fn text(
+        &self,
+        node: usize,
+        parts: &[usize],
+        context: &mut Context,
+    ) -> Result<(String, BTreeMap<String, Value>)> {
+        let code = &self.frame.code;
         let given = self.last(parts.len())?;
         let parts = parts.iter().map(|part| (*part, code.calls().name(*part)));
         let parts: BTreeMap<usize, String> = parts.collect();
-        let (text, symbols) = expression_text(code.nodes(), node, &parts, context)?;
+        let written = expression_text(code.nodes(), node, &parts, context)?;
         let mut names = BTreeMap::new();
-        for name in symbols {
+        for name in written.symbols {
             if let Some(value) = self.lookup(name, false, context)? {
                 names.insert(String::from(name), value);
             }
         }
-        let count = given.len();
+        let text = written.text;
         names.extend(parts.into_values().zip(given));
-        let value = if is_decided {
-            let truth = self.host.condition(&text, &names, context)?;
-            Value::from_truth(truth, context)?
-        } else {
-            let grammar = code.grammar();
-            self.host.expression(&text, grammar, &names, context)?
-        };
-        self.release(count, context);
-        self.push(value, context)
+        Ok((text, names))
     }
 
     /// Schedules the steps for the expression `expr`, the node `node`, whose value is
@@ -986,8 +1078,9 @@ impl<H: Host> Machine<'_, H> {
         let (params, body) = (function.definition().params(), function.body());
         let args = self.last(params.len())?;
         self.release(args.len(), context);
+        let bound = self.frame.bound(context)?;
         let token = Some(context.enter_frame()?);
-        let mut frame = LocalFrame::new(Code::Function(value, function.clone()), token);
+        let mut frame = LocalFrame::new(Code::Function(value, function.clone()), token, bound);
         for (param, arg) in params.iter().zip(args) {
             frame.declare(param, Some(arg), context)?;
         }
@@ -1160,10 +1253,7 @@ impl<H: Host> Machine<'_, H> {
                 binders.any(|scope| scope.names.contains_key(name))
             };
             if symbols.iter().any(is_bound) {
-                return Err(unsupported(
-                    "a value has the symbol that a `derivative` or a `substitute` around a \
-                     call binds: give the variable another name",
-                ));
+                return Err(unsupported(CAPTURED));
             }
         }
         Ok(value)

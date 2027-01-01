@@ -1150,8 +1150,8 @@ expose controlled iteration through `execute`,
 are non-mutating and can be requested without a session. No literal writes an
 iterator, though, so `iter-map`, `iter-filter`, `iter-zip`, `iter-collect` and
 `iter-step` give a value
-only in a session that binds one; `execute` without a session always ends them
-with an error. `iter-product` reads only its repeatable
+only in a session that binds one or a function that gives one; `execute` without a
+session always ends them with an error. `iter-product` reads only its repeatable
 `source` role (`Reads::RolesOnly`) and ignores `input` in `Request` and line
 mode (while argument mode of the command-line program rejects any non-empty
 positional argument with a usage error); the other eleven read `input`. A program can
@@ -1163,7 +1163,7 @@ positional argument with a usage error); the other eleven read `input`. A progra
 | `iter-counter` | `input`, `step` (optional, default `1`), all `literal_input` | `Answer::Iterator` | Reads `input` and optional `step`; converts `start` (operand `0`) and `step` as exact integers, rejecting zero `step` with `FaultKind::InvalidInterval` at `step`'s index; constructs the unbounded counter via `IteratorValue::counter` |
 | `iter-repeat` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input` of any kind, keeping an unbound bare symbol as a symbol term; constructs the unbounded constant iterator via `IteratorValue::repeat` |
 | `iter-list` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input`; constructs the list cursor via `IteratorValue::list` (`FaultKind::Unsupported` if not a `list`) |
-| `iter-map` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `function`; verifies `input` is an `iterator` at operand `0`, then `function` is a `user-function` at `function`'s index, which only the name of a binding can give; constructs the iterator of its results via `IteratorValue::map` |
+| `iter-map` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `function`; verifies `input` is an `iterator` at operand `0`, then `function` is a `user-function` at `function`'s index, which only the name of a binding or a [call](../session/contract.md#calls-in-operands) can give; constructs the iterator of its results via `IteratorValue::map` |
 | `iter-filter` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads and checks its operands like `iter-map`; constructs the iterator of the accepted elements via `IteratorValue::filter` |
 | `iter-zip` | `input`, `right` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `right`; verifies `input` is an `iterator` at operand `0`, then `right` is an `iterator` at `right`'s index; constructs the paired iterator via `IteratorValue::zip` |
 | `iter-product` | `source` (repeatable `0+`, `literal_input`); `input` and `variable` ignored | `Answer::Iterator` | Reads every `source` entry in table order before any kind check; verifies each `source` is a `list` at its own operand index; constructs the Cartesian product via `IteratorValue::product` (zero sources yields the single empty tuple; any empty source short-circuits to an empty iterator without retaining all sources) |
@@ -1379,7 +1379,7 @@ and the [iterator commands](#iterator-commands), which return values of
 | 48 | `user-function` | User functions and programs | `0x4A` | Yes (`fn ...`) | [Canonical signature](../program/contract.md#canonical-display-and-wire-encoding) `fn <name>(<params>)`, mode (`=` or `:=`), canonical body, and `; captures: [<names>]` with the UTF-8 sorted names of the captures, without their values |
 | 49 | `program` | User functions and programs | `0x4B` | Yes (`program { ... }`) | [Canonical text](../program/contract.md#canonical-text-of-a-unit) of the compiled statement block `program { <stmts> }` |
 | 50 | `binary64` | Value model / scalar float | `0x4C` | No (`decode-value` command) | `binary64(0x<16-hex>)` (fixed 28 bytes, pure integer bit shifts, distinguishes `+0.0` and `-0.0`) |
-| 51 | `random-stream` | Reproducible randomness | `0x4D` | No (`decode-value` command; the random stream commands are planned) | [Deterministic descriptor](../random-stream/contract.md#canonical-display-and-wire-encoding) `random-stream(<alg>, key=..., counter=..., path=...)` |
+| 51 | `random-stream` | Reproducible randomness | `0x4D` | No (`rand-stream`, `rand-fork` and `decode-value` commands) | [Deterministic descriptor](../random-stream/contract.md#canonical-display-and-wire-encoding) `random-stream(<alg>, key=..., counter=..., path=...)` |
 | 52 | `polynomial` | Value model (`ErasedPolynomial`) | `0x4E` | No (`decode-value` command) | Canonical `<domain_header>:<var>:<sparse_terms>` with explicit parent domain header and canonical term order |
 | 53 | `assumption-scope` | Assumptions and sessions | `0x4F` | Yes (`scope_input`, and `-` for no facts) | The [text of the scope](../assumptions/contract.md#text-of-a-scope) without braces, sorted by symbol, as in the assumptions field of an answer line, and `-` for a scope without facts |
 

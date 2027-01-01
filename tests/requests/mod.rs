@@ -15,7 +15,7 @@ use kalyx::{Limits, Request};
 pub type Row = (&'static [&'static str], &'static str, i32, &'static str);
 
 /// The rows at the start of [`REQUESTS`] that hold one operation each.
-const OPERATIONS_WITH_A_ROW: usize = 102;
+const OPERATIONS_WITH_A_ROW: usize = 106;
 
 /// The request of `session-vars`, which reads nothing.
 const SESSION_VARS: Row = (
@@ -66,7 +66,7 @@ pub fn request(row: &Row) -> (Request, Limits) {
 }
 
 /// The requests.
-pub const REQUESTS: [Row; 128] = [
+pub const REQUESTS: [Row; 132] = [
     (
         &["eval", "1 + 2"],
         "eval\t\t1 + 2",
@@ -883,6 +883,37 @@ pub const REQUESTS: [Row; 128] = [
         "call\t\tcall f(2)",
         1,
         "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
+    ),
+    (
+        &["rand-stream", "42"],
+        "rand-stream\t\t42",
+        0,
+        "answer\t0\t0\t0\trandom-stream\trandom-stream(chacha20, key=0xc6f4e2dd40950b7ab9330441fa9e09451fec26b7227544b20910de3c50c18aaf, counter=0, path=[])\t-\t-\n",
+    ),
+    (
+        &["--operand", "label=1", "rand-fork", "42"],
+        "rand-fork\t\t42\t\tlabel=1",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected a random stream\n",
+    ),
+    (
+        &[
+            "--operand",
+            "low=1",
+            "--operand",
+            "high=6",
+            "rand-int",
+            "42",
+        ],
+        "rand-int\t\t42\t\tlow=1;high=6",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected a random stream\n",
+    ),
+    (
+        &["--operand", "stream=42", "rand-permute", "[1, 2, 3]"],
+        "rand-permute\t\t[1, 2, 3]\t\tstream=42",
+        1,
+        "error-at\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected a random stream\t1\n",
     ),
     (
         &[

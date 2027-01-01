@@ -577,7 +577,12 @@ where they are the name in an operand of the role `binding`, as
   its arguments are counted during reading only when the table holds the
   function and no local name hides it. An arity mismatch fails with `Syntax`,
   over the whole call for `f(a, b)` and from the name to the `)` for a call
-  form.
+  form. In a session an operand that is read with `input`, `literal_input` or
+  `binding` is read with the functions that the session binds, so `eval` of `f(3) + 1`
+  [calls `f`](components/session/contract.md#calls-in-operands). So are the numbers
+  after `abs:` and `rel:` in the operand `precision` of `approx`, and the inputs of
+  `program`, `fn` and `call`, but not those of `field-element` and `field-value`. No
+  other operand takes a call of a user function, and none does outside a session.
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
@@ -934,10 +939,12 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 `NotApplicable`. A `program` or a `call` ends in `Undecided` when the condition
 of an `if` is undecided, and in the state in which a command that it runs ends.
 An `iter-collect` or an `iter-step`, and a `program` or a `call` with a `for` over
-an iterator, ends in `Undecided` when the function of an `iter-filter` gives an
+an iterator, end in `Undecided` when the function of an `iter-filter` gives an
 undecided truth value, and in the state in which a call of a function of the
 iterator ends. A `session-set` ends in the state in which the operation that it
-runs ends.
+runs ends. In a session every operation ends in the state in which a call of a user
+function [in one of its operands](components/session/contract.md#calls-in-operands)
+ends.
 
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
@@ -1158,7 +1165,9 @@ and in fields 5 to 11 of an `error-at` line:
   the text that holds a name with a stored value, nor anywhere in an operand that
   is read a second time, as
   [the session contract](components/session/contract.md#bound-names-in-operands)
-  states. An error that has no single range of an operand has the span `-`. The
+  states, nor in one [with a call of a user
+  function](components/session/contract.md#calls-in-operands). An error that has no
+  single range of an operand has the span `-`. The
   table groups these errors by the part of the request; the
   [order of a request](components/command/contract.md#the-request-and-its-order)
   decides which of several is reported:
@@ -1233,7 +1242,7 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-map, iter-filter, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn and call
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-map, iter-filter, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn, call, rand-stream, rand-fork, rand-int and rand-permute
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 

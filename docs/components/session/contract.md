@@ -35,8 +35,9 @@ handling to [standalone interactive REPL](../repl/contract.md).
 in `src/command/values.rs` and the reading of operands in
 `src/command/operands.rs`, with the operands that are the name of a stored value
 in `src/command/operands/stored.rs`, the terms that stand for stored values in
-`src/command/operands/terms.rs` and the names in a `derivative` or a
-`substitute` in `src/command/operands/places.rs`. `Session` has all the methods
+`src/command/operands/terms.rs`, the names in a `derivative` or a
+`substitute` in `src/command/operands/places.rs` and the calls of user functions in
+`src/command/operands/calls.rs`. `Session` has all the methods
 of [the interface](#interface); the operations `session-set`, `session-get`,
 `session-vars`, `session-clear`, `assume`, `assumptions`, `fn`, `call` and
 `series-coeff`, the
@@ -198,11 +199,12 @@ and stops at the first failure:
    view of the session's current bindings, `UserCallTable`, and session-scoped
    assumptions. No mutation is applied to `Session` during steps 3 through 8.
 4. **Step 9 (Atomic commit, mutating operations only).** Entered only when a
-   mutating operation ends step 8 in `Ok(Settled::Value(_))`. If step 8 ends in
-   `Err(_)` or `Ok(Settled::State(_))`, `Session::execute` skips step 9, leaves
+   mutating operation ends step 8 in `Ok(Settled::Value(_))`. If step 7 or step 8
+   ends in `Err(_)` or `Ok(Settled::State(_))`, `Session::execute` skips step 9, leaves
    session bindings, assumptions, and version unchanged, and returns with
    `committed_context_version() == None` (`Settled::State` serializes as a
-   standard 5-field `state` line). Before mutating state, step 9 runs two
+   standard 5-field `state` line). Step 7 ends in a state only where a [call in an
+   operand](#calls-in-operands) does. Before mutating state, step 9 runs two
    non-charge pre-commit checks in fixed order, either of which leaves the
    session unchanged on failure:
    1. **Version overflow.** If `session.version() == u64::MAX`, fail with
@@ -316,8 +318,9 @@ and are never registered in the dispatch table.
   before it reads them.
 - **An unbound name.** `session-get` fails with `FaultKind::UnknownSymbol` at
   the operand index of `name`; `Session::get` returns `Ok(None)`.
-  `session-clear` of a name without a binding commits with the count 0, as
-  `Session::remove` commits with `false`.
+  `session-clear` of a name without a binding has the count 0 and commits if the
+  checks of storage pass, while `Session::remove`, which makes none, commits with
+  `false`.
 - **What `session-vars` returns.** A value of the kind `list` whose elements are
   the bound names, each of the kind `text`, in ascending UTF-8 byte order, and
   the empty list in a session without bindings. The operation reads neither the
@@ -583,7 +586,7 @@ stored value then is the operand:
 | the `precision` of `approx` | `precision` | an error |
 | the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` | an error |
 | the input of `series-coeff`, which can be nothing else | `series` | an error |
-| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`, `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-permutations`, `iter-combinations`, `iter-collect` and `iter-step`, the input of `col-field` and `decode-value`, and each `source` operand of `iter-product` (which ignores `input`) | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
+| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`, `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-permutations`, `iter-combinations`, `iter-collect`, `iter-step`, `rand-fork`, `rand-int` and `rand-permute`, the input of `col-field`, `decode-value` and `rand-stream`, and each `source` operand of `iter-product` (which ignores `input`) | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
 | the input of `literal`, `iter-repeat`, `encode-value` and `value-digest`, and the input and `right` of `col-equal` | any bound value; `true` and `false` are truth values | is a symbol term |
 
 The operands of `mpoly` and of the operations like it, in the last row of the
@@ -594,7 +597,8 @@ text, or in parentheses, it stands for its terms.
 
 - **What counts as a name.** One symbol name that is not reserved; `(r)` is an
   expression and not a name. Any other text is read as it is outside a session,
-  with the same result, spans and charges but for the names in an expression.
+  with the same result, spans and charges but for the names in an expression and
+  the [calls of user functions](#calls-in-operands).
   For an operand read with `literal_input`, `true` and `false` are always truth
   values even when the session binds `true` or `false`. Inside a collection
   literal, a bare bound name (such as `r` in `list(r)`) copies its stored value
@@ -614,13 +618,16 @@ text, or in parentheses, it stands for its terms.
   `literal_input` operand of `col-len`, `col-elem`, `col-slice`, `col-concat`,
   `col-field`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`,
   `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-permutations`, `iter-combinations`,
-  `iter-collect`, `iter-step` and `decode-value`, and each `source` operand of
+  `iter-collect`, `iter-step`, `decode-value`, `rand-stream`, `rand-fork`,
+  `rand-int` and `rand-permute`, and each `source` operand of
   `iter-product`), this `FaultKind::UnknownSymbol`
   for a bare unbound symbol happens as soon as the operand is read in step 7,
   without a span, at that operand's index — in both `Session::execute` and
   stateless `execute` (where no symbol has a binding); a name bound to a value
   of a wrong kind (including a bound symbol term) succeeds step 7 and fails in
-  step 8 with `FaultKind::Unsupported`. Where the table says "is a symbol term"
+  step 8 with `FaultKind::Unsupported`, but for the input of `rand-permute`, which
+  fails with [`FaultKind::OutsideDomain`](../random-stream/contract.md#the-operations-of-the-command-entry)
+  when it is not a list. Where the table says "is a symbol term"
   (`literal`, `col-equal`, `iter-repeat`, `encode-value` and `value-digest`), an
   unbound bare symbol is kept as a symbol term.
   A value in another variable, monomial order or number field than the operand
@@ -635,7 +642,8 @@ text, or in parentheses, it stands for its terms.
   error, has its span wherever it is. An error of building the operand has the
   span of its part of the text, as outside a session, when no name with a stored
   value is written there and the operand is not read a second time for
-  [the symbols that its calls bind](#bound-names-in-operands). In a collection
+  [the symbols that its calls bind](#bound-names-in-operands) or for
+  [the calls of user functions](#calls-in-operands) in it. In a collection
   literal this rule is for the element with that name alone. Every other
   error of building it, a limit, cancellation and the deadline included, has the
   entry frame of the operand and no span. The first error in the order of the
@@ -656,9 +664,12 @@ text, or in parentheses, it stands for its terms.
   `binding` with a contradiction at its index and those of `input` with one at
   the index 0. `approx` takes those of the bindings first, and `f-subs` those of
   `input`, from which it then drops the facts about the symbols that it
-  replaces. Two stored values in one `binding` that contradict each other fail
-  when that operand is read, so before the scope is merged. Each contradiction
-  is `FaultKind::ContradictoryAssumptions` without a span. `approx` checks all
+  replaces. A right side of `f-subs` with [a call](#calls-in-operands) brings the
+  assumptions of the session as a stored value brings its own. Two stored values in one
+  `binding` that contradict each other fail when that operand is read, so before the
+  scope is merged, and so does a stored value that contradicts the session in a right
+  side of `f-subs` with a call. Each contradiction is
+  `FaultKind::ContradictoryAssumptions` without a span. `approx` checks all
   facts of a stored value, like those that the request writes: a fact about a
   symbol is checked against the number that a `binding` gives it.
 - **Charges.** Looking up a name charges its bytes and one unit, once for each
@@ -735,8 +746,8 @@ text, or in parentheses, it stands for its terms.
   the binding that its `name` names, and `session-vars` on all bindings, also
   inside `session-set`; `session-clear`, which counts what it removes, depends on
   the binding of its `name`, or on all bindings without one. `program`, `fn` and
-  `call` depend on the free names of their text, the functions that it calls among
-  them. The
+  `call` depend on the free names of their text. The functions that a text or an
+  [operand](#calls-in-operands) calls are among its free names. The
   [dependencies contract](../dependencies/contract.md#session-projection-and-capture-by-freeze-alignment)
   states how the free names of an expression are found.
 
@@ -747,6 +758,142 @@ a session reading charges and returns what the parser does, and so does reading
 in a session without bindings, but for an operand that takes no expression and
 is written as a name, or that is read with `literal_input`, is one symbol
 without a binding and does not take every value.
+
+### Calls in operands
+
+An operand of a session can call the user functions that the session binds, as an
+expression of a program can: after `fn` of `fn f(x) = x^2`, `eval` of `f(3) + 1` is
+10. The [syntax](../syntax/contract.md#calls-of-user-functions) states how a call is
+read, and the [program
+contract](../program/contract.md#evaluation-of-expressions-commands-and-calls) what it
+does. Outside a session no operand has a function to call.
+
+- **Which operands.** Those that are read with `input`, `literal_input` or `binding`,
+  the input of an operation like its roles. In a `binding` this is the text behind its
+  `=`, and each end point of a ball there, which has no comma of its own, since a comma
+  ends it: `x = [add(1, 2), 9]` is no ball. In the `precision` of `approx` written in
+  full, the numbers behind `abs:` and `rel:` take a call as well. An operand of
+  `session-set` is one of the operation that it runs. `program`, `fn` and `call` have
+  texts of their own, in which calls stand as the
+  [syntax](../syntax/contract.md#programs-and-user-functions) states. Every other
+  operand is read as outside a session, where a call is an error: in a condition, such as
+  the input of `ineq`, in a set, a `field` and the input of `field-element` and
+  `field-value` it is `FaultKind::Syntax` at the name of the function, and in a scope, a
+  name, a word or a number of bits or of iterations, such as the input of `precision` and
+  `ball`, it is the error that the operand has for any text which it does not take.
+- **The value of a call.** In an expression it stands for what a [bound
+  name](#bound-names-in-operands) with this value stands for, so it has to be of a kind
+  that the operand takes. All that is not in a call means what it does without one. Its
+  names stand for values of every kind that the operand takes, and a function value
+  keeps every condition of it: where `log(x)` has no value, neither has `f(1) +
+  0*log(x)`, nor `piecewise(y > 0, f(1), 0*log(x))` where `y > 0` does not hold. In an
+  operand read with `literal_input` a call that is the whole operand, or a whole element
+  of a collection literal, is its value, of whatever kind: with `fn pair(x) := { [x, x +
+  1] }`, `col-len` of `pair(1)` is 2. Three things differ from a bound name:
+  - The inputs that [take the name of a value as a whole](#bound-names-in-operands)
+    without `literal_input` do not take a call so: for `refine`, `alg-root`,
+    `complex-root`, `complex-roots` and `simplify` a call is an expression, and
+    `simplify` of `pair(1)` fails with `FaultKind::Unsupported`.
+  - In an operand of a polynomial ring, such as the input of `mpoly`, a call as a whole
+    stands for its term, as a name in parentheses does: its value can have other
+    variables or another monomial order than the request.
+  - Each call gives a value of its own. In `approx`, the name `b` of a ball stands for
+    one number, so `b - b` is 0, and with `fn id(x) := { x }` the calls in `id(b) - id(b)`
+    give two balls.
+- **The domain of an argument.** A call has the values of its arguments and gives a
+  value, and no value but a function value has a condition. So what an argument, or the
+  body of the function, loses of its domain when its value is found is lost in the
+  operand: with `fn sq(x) = x^2`, `fexpr` of `sq(0*log(x))` is 0 with the condition
+  `true`, and that of `(0*log(x))^2` is 0 with `x != 0`. It is the same with a name that
+  `session-set` binds to the `literal` `0*log(x)`.
+- **Calls in `piecewise`, `derivative`, `substitute`, `root` and `croot`.** They run as
+  in an [expression of a
+  program](../program/contract.md#evaluation-of-expressions-commands-and-calls), and the
+  rules of the operand tell whether a condition is decided and whether an order is 0. Of
+  a `piecewise` with a decided condition only the calls of the chosen branch run, and
+  none of either branch when the condition has a fault, which is then that of the
+  operand. A `derivative` or a `substitute` binds its variables in the calls of its first
+  operand. A value with a symbol of that name could not be told from the variable there,
+  so these fail with `FaultKind::Unsupported`, and another name of the variable avoids it:
+  - a call of a function with such a symbol, or with a name in an argument that has such
+    a value;
+  - a condition or an order that decides which calls run, with a name that has such a
+    value; and
+  - a call whose result has the variable, in an expression in which a name elsewhere has
+    such a value in the first operand of a `derivative` or a `substitute` that binds the
+    same variable, or in the order of a `derivative` whose variable has a value itself.
+
+  The symbols of some values are not known, as those of a function value, a multivariate
+  polynomial and a ball. A call in such a first operand fails in the same way, whatever
+  the variable is, if its function has captured one of these or a name in an argument has
+  one. Outside the call the name can stand.
+- **Parentheses.** An operand with a call is compiled as an expression of a program is,
+  and keeps no parentheses around a value: `literal` of `(pair(1))` is the list, and so
+  is `(l)` beside a call for a list `l`, while `(l)` in an operand without a call [is an
+  expression](#bound-names-in-operands).
+- **When a call runs.** Where the names of the operand get their values: when the
+  operand is read, at step 7, or, for the input of `fexpr`, `f-refine`, `f-ask`,
+  `f-diff`, `f-series`, `f-subs` and `approx`, when the function value is built, at step
+  8. So an error of an operand that is read before comes first, and the error or the
+  state of the call before those of an operand that is read after it. A call that ends
+  in a state ends the request there: no operand after it is read.
+- **Assumptions.** A function runs under the assumptions of the session, as `call`
+  does. The facts of a `scope` that the request writes hold for the operation and not
+  in the function. In the first operand of a `derivative` or a `substitute` the variable
+  is another symbol than the one outside, so there an `if` of a function does not use
+  [the facts about it](../program/contract.md#program-blocks-and-control-flow). With
+  `t: positive` in the session and `fn a(x) := { if x > 0 then { x } else { 0 - x } }`,
+  `simplify` of `a(t)` is `t`, and that of `substitute(a(t), t = 0 - 2)` ends in
+  `Undecided`, as with a variable without a fact.
+
+  An operation binds its variable, or the variables of its ring, in the same way: in its
+  input and in its other operands that are polynomials in them, which are `right`,
+  `divisor`, `inner` and the `binding` of `msubs`. So does `subs` in its input with the
+  names before the `=` of its `binding`. With the same fact `subs` of `a(t)` with
+  `binding=t = 0 - 2` ends in `Undecided`, and so does `roots` of `a(t) - 1` in the
+  variable `t`. An operand that is a number has none of these symbols, so a call in it
+  uses the facts: the `point` of `at`, an `order`, and the input of `minpoly` and of
+  `complex-minpoly`. So does a call on the right side of a `binding` of `subs`.
+
+  `f-subs` and `approx` check the facts about a name of their `binding` with its value,
+  so a call in their input uses them: `f-subs` of `a(t)` is 2 with `binding=t = 2` and
+  fails with `FaultKind::OutsideDomain` with `binding=t = 0 - 2`.
+
+  A call on a right side of `f-subs` uses the facts of the session too. A right side with
+  a call has the assumptions of the session, whether the call has used them or not, as a
+  stored function value has those that it was computed under, and the answer names them,
+  also those about a symbol that is replaced. With `t: positive`, `f-subs` of `w - t` with
+  `binding=w = a(t)` and `binding=t = 1` is `-1 + t` under `t: positive`.
+- **States.** A call that ends in a state ends the operation in that state. The session
+  stays as it is then, also after `session-set` and `Session::define`.
+- **Errors.** An error of reading the text has its span, as in every operand, and so
+  has every limit, cancellation or deadline that stops the compiling of the
+  expression. Every other error of an operand with a call, in the function, of its
+  value or of any other part, has the entry frame of the operand and no span, since the
+  text that is built is not the one that the request has. An operand without a call
+  keeps the spans that it has in a session without functions.
+- **Frames.** Each call takes one frame while it runs, and the operand takes none:
+  `eval` of `f(1)` takes one, as `call f(1)` does.
+- **Charges.** In a session that binds a user function, the text of each of these
+  expressions and literals that has a `(`, whether it has a call or not, charges one unit
+  for each binding and the bytes of the names of the functions, as `program` does for its
+  input. An operand is one such text, but the end points of a ball in a `binding`, and
+  the numbers behind `abs:` and `rel:`, are one each. A text without a `(`, an operand of
+  another kind, and every operand in a session that binds no function charge nothing for
+  the functions. A text with a call also charges one unit for each node of the compiled
+  expression when it is compiled and one when its calls begin to run; the steps to its
+  calls and those of the functions, as the program contract states them; the reading and
+  the building of each condition and each order that decides which calls run; the
+  writing of the text in which a short new name stands for each call, by its steps and
+  its bytes; and the reading of that text with the names in it. That text has to fit in
+  `max_input_bytes`, `max_nodes` and `max_depth` [by
+  itself](../program/contract.md#evaluation-of-expressions-commands-and-calls). In a
+  session with assumptions, a text with a call in which the operation binds symbols also
+  charges the bytes of each text that names them and one unit for it, one unit, and one
+  for each symbol with a fact; the facts that are left have to fit in `max_nodes` and
+  `max_storage_bytes`. In such a session a right side of `f-subs` with a call charges one
+  unit and one for each symbol with a fact, and then [what a `binding` that brings facts
+  charges](#complexity).
 
 ### Session-scoped assumptions
 
@@ -771,7 +918,8 @@ against it.
   session they compute under the *effective scope*, the merge of the assumptions
   of the session with the facts that the request writes. A stored function value
   that the request names brings assumptions of its own, which are merged after
-  these two, as [above](#bound-names-in-operands). A request that leaves
+  these two, as [above](#bound-names-in-operands), and so does a right side of `f-subs`
+  with a call. A request that leaves
   `scope` out writes none, and neither does `-` in `approx`, whose `scope` is
   required, so both compute under the assumptions of the session alone. A
   request can add facts for itself and cannot leave out one of the session. Its
@@ -785,14 +933,17 @@ against it.
   iterator calls, an `if` decides its condition and an `approx` computes under the
   assumptions of the session, as the
   [program contract](../program/contract.md#evaluation-of-expressions-commands-and-calls)
-  states.
+  states. So they do in a function that an [operand](#calls-in-operands) of any
+  operation calls, but for the facts about the symbols that are bound there.
 - **When they are merged.** At the start of step 8, after the last operand is
   read and before the operation builds or computes its value. So a contradiction
   with the session comes after every error of the reading, those of the operands
   behind `scope` included, and before every error of the value of `input`, but
   for `ask`: it reads `input` first and as a term, not as a function value, so
   there `0^(-1)` fails with `FaultKind::DivisionByZero` before `property` and
-  `scope` are read. In a session with `x: positive` and with the `scope` `x:
+  `scope` are read. A right side of `f-subs` with a call gets the assumptions of the
+  session when it is read, so a stored value in it that contradicts them [fails
+  there](#bound-names-in-operands), before the operands behind it are read. In a session with `x: positive` and with the `scope` `x:
   negative`, `f-diff` with the `order` `1 +` fails with `FaultKind::Syntax` at
   the operand of `order`, and `fexpr` of `0^(-1)` with
   `FaultKind::ContradictoryAssumptions` instead of `FaultKind::DivisionByZero`.
@@ -843,7 +994,11 @@ against it.
   scope. Equal scopes give equal bytes, in whatever order their facts were
   assumed or written, and a change of the merged scope changes the key. The
   assumptions of a stored function value are part of that value, so they enter
-  the key with the dependencies in field class 2.
+  the key with the dependencies in field class 2. The field does not tell the facts
+  of the session from those of the `scope`, and a function that an operand calls
+  knows only the former. So such a request has the version of the session in its
+  [anchor](../dependencies/contract.md#filling-the-input-of-a-key) when it writes a
+  `scope` and the session assumes something.
 
 ## Unified storage pool and dependency-closure boundary
 
@@ -868,7 +1023,10 @@ against it.
   the reservation back and then checks the total after the commit, in which a
   replaced or removed binding no longer counts, its name included, nor do
   replaced assumptions. A session may hold more than the limits of a later
-  request allow. That request then fails at its first check of storage, and
+  request allow. That request then fails at its first check that would add a
+  node, for `max_nodes`, or a byte, for `max_storage_bytes`, as
+  [Table 2](../command/contract.md#table-2-the-limits-and-who-enforces-them)
+  states with its exceptions, and
   `Session::execute` adds what the reservation left out to the amount of the
   error, so `Required` is the exact sum of what the session holds and the new
   storage; a sum beyond `u64::MAX` is `Bound(u64::MAX)`. No check is added for
@@ -950,12 +1108,12 @@ for each distinct symbol of the two.
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name, each place of a bare name in a collection literal) | $m + 1$ units | $O(\log n)$ comparisons |
 | Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, a `defined` around a stored function value builds the terms that ask for its condition, and in the first operand of a `derivative` or a `substitute` the place of a `function-value` costs the walk that finds its domain, one pass over the parts of its condition and of this domain, and the summands of those that are new; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When a `derivative` or a `substitute` around a name binds a symbol, also one walk of its value; when such a call binds another symbol instead, also a walk of the values of all names, the bytes that are new in the text, and reading it a second time; and when the first operand of some `derivative` or `substitute` holds a name with a value, reading and building each order in the operand that is neither a numeral nor a single symbol, or is the name of a value that can stand there and is no number, and whose `derivative` has a symbol in its first operand, once more for each `derivative` in whose order it is | only through the lookups |
-| The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
+| The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding`. A right side of `f-subs` with [a call](#calls-in-operands) brings those of the session, if it has any, for one merge | no |
 | Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` and `program` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` or `program`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
-| The functions of the session, which `program`, `fn` and `call` need to read their input | $n$ and the bytes of the names of the functions | yes |
+| The functions of the session, which `program`, `fn` and `call` need to read their input, and every operation in a session with a function to read an operand that [can hold a call](#calls-in-operands) and has a `(` | $n$ and the bytes of the names of the functions, for each such text | yes |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
 | The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
@@ -964,7 +1122,7 @@ for each distinct symbol of the two.
 | `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, the reading of all coefficients for the bases of their negative powers, with their sorting and comparison and the condition that names them, one copy of the assumptions of the series, and one unit for the function value; without a term of that power also one for the term 0. The reading grows with the size of the series, so taking all its coefficients one after another reads each of them every time; in the measured series, one coefficient took at most the work of the `f-series` that gave the series | $O(\log n)$ comparisons |
 
 A read looks at no binding that it does not name, but for `session-vars` and the
-three operations that need the functions of the session, and checks none of them
+texts that need the functions of the session, and checks none of them
 again: a value that was admitted under the limits of one request stays bound under the
 limits of the next. The earlier implementation checked every binding again at
 each read, which made a session quadratic in its size.
@@ -1001,7 +1159,13 @@ in which a stored value has a pole or leaves a part without a value.
 hold no stored value with their recorded lines, but for the messages of the
 errors, and with their recorded work, and
 `published_simplify_requests_read_the_same_in_a_session` compares the requests
-of `simplify` in `vectors/library.tsv` with and without a session. The test
+of `simplify` in `vectors/library.tsv` with and without a session.
+`tests/calls_in_operands.rs` has the calls in operands,
+`tests/calls_in_operands_random.rs` 7,000 random operands with calls from a fixed seed,
+each against the one with the values of the calls, and
+`tests/programs_random.rs` 6,000 random requests from a fixed seed in a session with
+functions, each of them run twice: 3,000 programs, 2,000 definitions and calls, and
+1,000 iterators with functions. The test
 suites of the component must cover, where the
 [program contract](../program/contract.md#testing-obligations) has the tests of `fn`
 and `call`:
@@ -1081,6 +1245,20 @@ and `call`:
    the values out. A stored function value brings its assumptions, whose
    contradictions are at the operand that names it, and a ball stands for one
    number in each text of `approx`, whatever other symbols the request holds.
+9. **Calls in operands.** Every role and the input of every operation is read with a
+   call in it, and exactly the operands that the
+   [section](#calls-in-operands) names take one. With a function that returns its
+   argument, a call of it with a name gives in each of them the result of the name
+   alone, for a value of every kind, but for the five inputs and the operands of another
+   ring that the section names. All that is outside the calls keeps its names and its
+   domain, in every place of a `piecewise`, a `derivative` and a `substitute`, and random
+   operands with calls are compared with those that have the values of the calls.
+   The calls run where the names get their values; an error after that has the index
+   of the operand and no span; a state ends the operation and commits nothing; a
+   function decides under the assumptions of the session and not under those of the
+   request; an operand without a call charges the names of the functions at most, and
+   nothing without a `(` or without a function in the session; each call takes one
+   frame; and 100,000 calls inside each other run on a stack of 512 KiB.
 
 ## Extractability
 
@@ -1093,10 +1271,6 @@ of.
 
 ## Current deviations
 
-- A call of a user function in an operand of an operation other than `program`, `fn`
-  and `call` is not read yet, as the
-  [program contract](../program/contract.md#current-deviations) says. It is planned for
-  release 0.3.
 - The [repository guard](../../../CONTRIBUTING.md#guard) scans only the code of
   the package, for disallowed interfaces and for `std` paths that are not
   permitted, and checks the dependencies by the names of their packages. Of

@@ -114,7 +114,18 @@ pub(super) fn program_text(program: &CompiledProgram, context: &mut Context) -> 
     Ok(out.text)
 }
 
-/// The text of the expression `root` of `nodes` and its symbols. That of a
+/// The text of an expression that is no output, and what is in it.
+#[derive(Default)]
+pub(super) struct ExpressionText<'a> {
+    pub(super) text: String,
+    pub(super) symbols: BTreeSet<&'a str>,
+    /// The variables of each `derivative`, which are symbols around it too.
+    pub(super) variables: BTreeSet<&'a str>,
+    /// The nodes for which a name stands.
+    pub(super) parts: Vec<usize>,
+}
+
+/// The text of the expression `root` of `nodes`. That of a
 /// condition is an expression which is 1 where the condition holds and 0 where it
 /// does not. In the place of each node of `parts` stands its name, which is no
 /// symbol here.
@@ -127,10 +138,10 @@ pub(super) fn expression_text<'a>(
     root: usize,
     parts: &'a BTreeMap<usize, String>,
     context: &mut Context,
-) -> Result<(String, BTreeSet<&'a str>)> {
+) -> Result<ExpressionText<'a>> {
     let mut out = Writer {
         text: String::new(),
-        symbols: Some(BTreeSet::new()),
+        found: Some(ExpressionText::default()),
         parts: Some(parts),
     };
     let steps = match nodes.get(root) {
@@ -140,15 +151,18 @@ pub(super) fn expression_text<'a>(
         _ => vec![whole(root)],
     };
     out.write(nodes, steps, context)?;
-    Ok((out.text, out.symbols.unwrap_or_default()))
+    Ok(ExpressionText {
+        text: out.text,
+        ..out.found.unwrap_or_default()
+    })
 }
 
 /// A text that is being written.
 #[derive(Default)]
 struct Writer<'a> {
     text: String,
-    /// The symbols of a text that is no output, and `None` for one that is.
-    symbols: Option<BTreeSet<&'a str>>,
+    /// What is in a text that is no output, and `None` for one that is.
+    found: Option<ExpressionText<'a>>,
     /// The names that stand for nodes.
     parts: Option<&'a BTreeMap<usize, String>>,
 }
@@ -168,6 +182,9 @@ impl<'a> Writer<'a> {
                 && let Some(name) = self.parts.and_then(|parts| parts.get(&node))
             {
                 self.push(name, context)?;
+                if let Some(found) = &mut self.found {
+                    found.parts.push(node);
+                }
                 continue;
             }
             let parts = match step {
@@ -196,7 +213,7 @@ impl<'a> Writer<'a> {
                         continue;
                     }
                     Some(node) => {
-                        self.note_symbol(node);
+                        self.note_names(node);
                         node_steps(node, least, start)
                     }
                     None => return Err(internal()),
@@ -207,18 +224,21 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// Notes the name of `node` if it is a symbol of a text that is no output.
-    fn note_symbol(&mut self, node: &'a CompiledNode) {
-        if let Some(symbols) = &mut self.symbols
-            && let CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Expr(SyntaxExpr::Symbol(name)))) =
-                node
+    /// Notes the name of `node`, a symbol or a `derivative`, in a text that is no output.
+    fn note_names(&mut self, node: &'a CompiledNode) {
+        if let Some(found) = &mut self.found
+            && let CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Expr(expr))) = node
         {
-            symbols.insert(name);
+            _ = match expr {
+                SyntaxExpr::Symbol(name) => found.symbols.insert(name),
+                SyntaxExpr::Derivative { variable, .. } => found.variables.insert(variable),
+                _ => false,
+            };
         }
     }
 
     fn push(&mut self, text: &str, context: &mut Context) -> Result<()> {
-        if self.symbols.is_none() {
+        if self.found.is_none() {
             return push_charged(&mut self.text, text, context);
         }
         context.charge(text.len() as u64)?;
@@ -227,7 +247,7 @@ impl<'a> Writer<'a> {
     }
 
     fn push_integer(&mut self, value: &Integer, context: &mut Context) -> Result<()> {
-        if self.symbols.is_none() {
+        if self.found.is_none() {
             return write_integer(value, &mut self.text, context);
         }
         context.check(LimitField::IntegerBits, value.bits())?;
@@ -235,7 +255,7 @@ impl<'a> Writer<'a> {
     }
 
     fn push_quoted(&mut self, text: &str, context: &mut Context) -> Result<()> {
-        if self.symbols.is_none() {
+        if self.found.is_none() {
             return write_quoted(text, &mut self.text, context);
         }
         context.charge(text.len() as u64)?;

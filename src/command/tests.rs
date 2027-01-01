@@ -203,6 +203,10 @@ fn the_dispatch_table_holds_all_operations() {
             ("program", CommandOperation::Program),
             ("fn", CommandOperation::Fn),
             ("call", CommandOperation::Call),
+            ("rand-stream", CommandOperation::RandStream),
+            ("rand-fork", CommandOperation::RandFork),
+            ("rand-int", CommandOperation::RandInt),
+            ("rand-permute", CommandOperation::RandPermute),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -279,6 +283,8 @@ fn the_dispatch_table_holds_all_operations() {
             | "iter-filter" | "iter-zip" | "iter-product" | "iter-permutations"
             | "iter-combinations" => "`Answer::Iterator`",
             "iter-step" => "`Answer::Record`, or `Settled::State`",
+            "rand-int" | "rand-permute" => "`Answer::Record`",
+            "rand-stream" | "rand-fork" => "`Answer::RandomStream`",
             "encode-value" | "value-digest" => "`Answer::Text`",
             "program" | "call" => "the `Answer` of the result, or `Settled::State`",
             "fn" => "`Answer::UserFunction`",
@@ -430,6 +436,10 @@ value-digest | v0.3.0 | input | -
 program | v0.3.0 | input | -
 fn | v0.3.0 | input | -
 call | v0.3.0 | input | -
+rand-stream | v0.3.0 | input | algorithm optional random_algorithm
+rand-fork | v0.3.0 | input | label required literal_input
+rand-int | v0.3.0 | input | low required literal_input, high required literal_input, count optional literal_input
+rand-permute | v0.3.0 | input | stream required literal_input
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
@@ -769,7 +779,11 @@ const MIXED: Signature = Signature {
 /// not read the variable, as the dispatch table runs them.
 fn probe(signature: &Signature, request: &Request, context: &mut Context) -> Result<Operands> {
     let table = operands::check_table(PROBE, signature, &request.operands, context)?;
-    operands::read(PROBE, &table, request, context)
+    match operands::read(PROBE, &table, request, context) {
+        Ok(operands) => Ok(operands),
+        Err(operands::Stop::Error(error)) => Err(error),
+        Err(operands::Stop::State(state)) => panic!("{state:?}"),
+    }
 }
 
 /// The cause frames of `error`, each as its name and operand index.
@@ -1632,7 +1646,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 1_126;
+const M: u64 = 1_174;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -2056,9 +2070,14 @@ fn entry_sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The files that read operands: the module and the part of it that writes an
-/// operand again and builds an order of it, which reads by what the module gives it.
-const OPERANDS: [&str; 2] = ["command/operands.rs", "command/operands/places.rs"];
+/// The files that read operands: the module, the part of it that reads the calls of
+/// user functions, and the part that writes an operand again and builds an order of it,
+/// which reads by what the module gives it.
+const OPERANDS: [&str; 3] = [
+    "command/operands.rs",
+    "command/operands/calls.rs",
+    "command/operands/places.rs",
+];
 
 /// The files of `sources` other than those of [`OPERANDS`] that read a text by
 /// the grammar.
@@ -2074,7 +2093,8 @@ fn other_readers(sources: &[(String, String)]) -> Vec<&str> {
 
 // Every operand is read in `src/command/operands.rs`, which gives the names
 // that a session binds their values, so no operation can read an operand past
-// them. Its module `places` has the types of a syntax tree and names no reader.
+// them. Its module `calls` reads the operands that can have a call, and its module
+// `places` has the types of a syntax tree and names no reader.
 #[test]
 fn operands_are_read_in_one_place() {
     let sources = entry_sources();
@@ -2099,13 +2119,19 @@ fn operands_are_read_in_one_place() {
         );
         assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
     }
-    let (_, places) = sources
-        .iter()
-        .find(|(file, _)| file == "command/operands/places.rs")
-        .unwrap();
-    let mut readers = grammar_uses(places);
-    readers.retain(|word| word != "syntax");
-    assert_eq!(readers, Vec::<String>::new());
+    for (part, expected) in [
+        (
+            "calls",
+            &["read_tree_with_calls", "read_literal_tree", "read_tree"][..],
+        ),
+        ("places", &[]),
+    ] {
+        let path = format!("command/operands/{part}.rs");
+        let (_, source) = sources.iter().find(|(file, _)| *file == path).unwrap();
+        let mut readers = grammar_uses(source);
+        readers.retain(|word| word != "syntax");
+        assert_eq!(readers, expected, "{part}");
+    }
 }
 
 // The check finds a second place, however it names the reader.
@@ -2183,10 +2209,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_417);
+    assert_eq!(B, 1_465);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1417$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1465$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -3176,8 +3202,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 53 value kinds, all 103 registered operations, updated
-// fallback-line bounds (M = 1,126, B = 1,417 <= 65,536), and public API lists.
+// Checks the 53 value kinds, all 107 registered operations, updated
+// fallback-line bounds (M = 1,174, B = 1,465 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -3186,12 +3212,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     assert_eq!(rows.len(), 53);
-    assert_eq!(OPERATIONS.len(), 103);
-    assert_eq!((M, B), (1_126, 1_417));
+    assert_eq!(OPERATIONS.len(), 107);
+    assert_eq!((M, B), (1_174, 1_465));
 }
 
-// Verifies the 103-operation dispatch table, 53 value kinds, fallback-line
-// bounds (M = 1,126, B = 1,417 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 107-operation dispatch table, 53 value kinds, fallback-line
+// bounds (M = 1,174, B = 1,465 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]
