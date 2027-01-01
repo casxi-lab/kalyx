@@ -227,7 +227,9 @@ impl Host for ProgramHost<'_> {
             ("col-field", Some(field), [target]) => collection::field_of(target, field, context),
             ("precision", Some(rounding), _) => numerical::precision_of(&given, rounding, context),
             // It uses the facts only with a function value that has facts of its own, and
-            // no call that a `derivative` or a `substitute` is around gets one.
+            // no call that a `derivative` or a `substitute` is around gets one. Where the
+            // operation binds a symbol, a fact of the value about it fails either way,
+            // since the symbol has no number here.
             ("approx", None, _) => numerical::approx_of(&given, self.scope(), context),
             (_, None, _) => match compute(command) {
                 Some(compute) => compute(&given, context),

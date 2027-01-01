@@ -857,14 +857,16 @@ fn a_fact_about_a_bound_variable_decides_nothing_in_a_call() {
 
 /// The symbols that the operation of `request` has a variable, a ring or a left side for.
 fn symbols_of(request: &Request) -> Vec<String> {
+    let meta = operation(&request.operation).unwrap();
     let mut symbols = Vec::new();
-    if operation(&request.operation).unwrap().reads_variable() {
+    if meta.reads_variable() {
         symbols.push(request.variable.clone());
     }
     for operand in &request.operands {
-        let names = match operand.role.as_str() {
-            "variables" => operand.text.as_str(),
-            "binding" => operand.text.split('=').next().unwrap(),
+        let role = meta.roles().iter().find(|role| role.name() == operand.role);
+        let names = match role.map(|role| role.start_symbol()) {
+            Some("symbols") => operand.text.as_str(),
+            Some("binding") => operand.text.split('=').next().unwrap(),
             _ => continue,
         };
         symbols.extend(names.split(',').map(|name| name.trim().to_owned()));
@@ -1020,8 +1022,9 @@ fn an_operation_binds_its_own_symbols_in_the_calls_of_its_operands() {
     );
 }
 
-// The names before the `=` are looked at before their entries are read, which changes no
-// error of an entry: a text that names no symbol binds none.
+// The names before the `=` are looked at before their entries are read. An entry without
+// a name there binds none, and its error is the one that it has without a fact about `t`
+// in an input without a call.
 #[test]
 fn a_binding_that_is_wrong_fails_when_it_is_read() {
     let session = &mut with(&[OPEN]);

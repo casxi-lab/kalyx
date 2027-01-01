@@ -840,15 +840,18 @@ does. Outside a session no operand has a function to call.
   `simplify` of `a(t)` is `t`, and that of `substitute(a(t), t = 0 - 2)` ends in
   `Undecided`, as with a variable without a fact.
 
-  An operation with a variable or a ring binds these symbols in the same way, in its
-  input and in its other operands that are polynomials in them: `right`, `divisor`,
-  `inner` and the `binding` of `msubs`. So does `subs` in its input with the names
-  before the `=` of its `binding`. With the same fact `subs` of `a(t)` with
+  An operation binds its variable, or the variables of its ring, in the same way: in its
+  input and in its other operands that are polynomials in them, which are `right`,
+  `divisor`, `inner` and the `binding` of `msubs`. So does `subs` in its input with the
+  names before the `=` of its `binding`. With the same fact `subs` of `a(t)` with
   `binding=t = 0 - 2` ends in `Undecided`, and so does `roots` of `a(t) - 1` in the
-  variable `t`. An operand that is a number, such as the `point` of `at` or an `order`,
-  is outside. `f-subs` and `approx` check the facts about a name of their `binding` with
-  its value, so there a function uses them: `f-subs` of `a(t)` is 2 with
-  `binding=t = 2` and fails with `FaultKind::OutsideDomain` with `binding=t = 0 - 2`.
+  variable `t`. An operand that is a number has none of these symbols, so a call in it
+  uses the facts: the `point` of `at`, an `order`, and the input of `minpoly` and of
+  `complex-minpoly`. So does a call on the right side of a `binding` of `subs`.
+
+  `f-subs` and `approx` check the facts about a name of their `binding` with its value,
+  so a call in their input uses them: `f-subs` of `a(t)` is 2 with `binding=t = 2` and
+  fails with `FaultKind::OutsideDomain` with `binding=t = 0 - 2`.
 - **States.** A call that ends in a state ends the operation in that state. The session
   stays as it is then, also after `session-set` and `Session::define`.
 - **Errors.** An error of reading the text has its span, as in every operand, and so
@@ -872,7 +875,11 @@ does. Outside a session no operand has a function to call.
   writing of the text in which a short new name stands for each call, by its steps and
   its bytes; and the reading of that text with the names in it. That text has to fit in
   `max_input_bytes`, `max_nodes` and `max_depth` [by
-  itself](../program/contract.md#evaluation-of-expressions-commands-and-calls).
+  itself](../program/contract.md#evaluation-of-expressions-commands-and-calls). In a
+  session with assumptions, a text with a call in which the operation binds symbols also
+  charges the bytes of each text that names them and one unit for it, one unit, and one
+  for each symbol with a fact; the facts that are left have to fit in `max_nodes` and
+  `max_storage_bytes`.
 
 ### Session-scoped assumptions
 

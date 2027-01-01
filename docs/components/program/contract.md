@@ -301,7 +301,10 @@ it:
   - In a function that is called in the first operand of a `derivative` or a
     `substitute`, and in the functions that this one calls, the facts about the names
     that are bound there are not used. They are about the symbols of these names
-    outside, as [for a function value](../functions/contract.md#fex-r13).
+    outside, as [for a function value](../functions/contract.md#fex-r13). Nor are those
+    about the symbols that an operation binds [in an
+    operand](../session/contract.md#calls-in-operands) with the call, such as its
+    variable.
   - Only the branch that is chosen runs.
 - **Tail-only `return expr` and the value of a block.** The value of a block is that
   of its last statement: of the expression, also after `return`; of what a `let` or a
