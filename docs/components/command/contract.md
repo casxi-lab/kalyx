@@ -540,9 +540,7 @@ re-exports.
   `kalyx::value::Value` of the kind `map`, `Answer::Iterator` of a
   `kalyx::value::Value` of the kind `iterator`, `Answer::Evidence` of a
   `kalyx::Evidence`, `Answer::Binary64` of a `kalyx::value::Binary64Value`, and
-  `Answer::Polynomial` of a `kalyx::value::ErasedPolynomial`. Its method
-  `to_value(&self, context: &mut Context) -> Result<Value>` gives the
-  [value of the answer](../encoding/contract.md#public-entries).
+  `Answer::Polynomial` of a `kalyx::value::ErasedPolynomial`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
   `complex-equal`, and `contains`),

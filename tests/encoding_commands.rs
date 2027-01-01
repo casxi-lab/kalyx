@@ -610,15 +610,22 @@ fn the_default_limits_bound_the_encoding_that_a_line_holds() {
 #[test]
 fn a_number_of_a_million_bits_round_trips_for_linear_charges() {
     let work = |bits: u64| {
+        // A number of exactly `bits` bits; building the sum needs more room.
+        let source = format!("2^{} + 12345", bits - 1);
+        let roomy = &mut context(wide().with_max_integer_bits(bits + 64));
+        let value = parse_literal(&source, roomy).unwrap();
         let limits = wide().with_max_integer_bits(bits);
-        let source = format!("2^{} + 12345", bits - 3);
-        let value = parse_literal(&source, &mut context(limits)).unwrap();
         let encoder = &mut context(limits);
         let bytes = encode_value(&value, encoder).unwrap();
         let decoder = &mut context(limits);
         let decoded = decode_value(&bytes, decoder).unwrap();
         assert!(decoded.stored_eq(&value, &mut context(limits)).unwrap());
         assert!(8 * bytes.len() as u64 > bits);
+        let short = limits.with_max_integer_bits(bits - 1);
+        let error = encode_value(&value, &mut context(short)).unwrap_err();
+        assert_limit(&error, LimitField::IntegerBits);
+        let error = decode_value(&bytes, &mut context(short)).unwrap_err();
+        assert_limit(&error, LimitField::IntegerBits);
         (encoder.work_used(), decoder.work_used())
     };
     let (half, whole) = (work(500_000), work(1_000_000));
