@@ -1757,8 +1757,9 @@ fn f_subs(
     if bindings.is_empty() {
         return Ok(Settled::Value(Answer::FunctionValue(value)));
     }
-    // The assumptions of a stored value on a right side are merged once more in
-    // `substitute`, which does not say at which operand they contradict the scope.
+    // The assumptions of a stored value on a right side, or of the session with a call
+    // there, are merged once more in `substitute`, which does not say at which operand
+    // they contradict the scope.
     let mut rights = bindings.iter().map(|(_, right)| right.assumptions());
     if rights.any(|facts| !facts.is_empty()) {
         let replaced = bindings.iter().map(|(name, _)| name.clone()).collect();

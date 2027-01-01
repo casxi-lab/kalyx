@@ -664,9 +664,12 @@ text, or in parentheses, it stands for its terms.
   `binding` with a contradiction at its index and those of `input` with one at
   the index 0. `approx` takes those of the bindings first, and `f-subs` those of
   `input`, from which it then drops the facts about the symbols that it
-  replaces. Two stored values in one `binding` that contradict each other fail
-  when that operand is read, so before the scope is merged. Each contradiction
-  is `FaultKind::ContradictoryAssumptions` without a span. `approx` checks all
+  replaces. A right side of `f-subs` with [a call](#calls-in-operands) brings the
+  assumptions of the session as a stored value brings its own. Two stored values in one
+  `binding` that contradict each other fail when that operand is read, so before the
+  scope is merged, and so does a stored value that contradicts the session in a right
+  side of `f-subs` with a call. Each contradiction is
+  `FaultKind::ContradictoryAssumptions` without a span. `approx` checks all
   facts of a stored value, like those that the request writes: a fact about a
   symbol is checked against the number that a `binding` gives it.
 - **Charges.** Looking up a name charges its bytes and one unit, once for each
@@ -888,8 +891,9 @@ does. Outside a session no operand has a function to call.
   session with assumptions, a text with a call in which the operation binds symbols also
   charges the bytes of each text that names them and one unit for it, one unit, and one
   for each symbol with a fact; the facts that are left have to fit in `max_nodes` and
-  `max_storage_bytes`. A right side of `f-subs` with a call charges one unit and one for
-  each symbol with a fact.
+  `max_storage_bytes`. In such a session a right side of `f-subs` with a call charges one
+  unit and one for each symbol with a fact, and then [what a `binding` that brings facts
+  charges](#complexity).
 
 ### Session-scoped assumptions
 
@@ -914,7 +918,8 @@ against it.
   session they compute under the *effective scope*, the merge of the assumptions
   of the session with the facts that the request writes. A stored function value
   that the request names brings assumptions of its own, which are merged after
-  these two, as [above](#bound-names-in-operands). A request that leaves
+  these two, as [above](#bound-names-in-operands), and so does a right side of `f-subs`
+  with a call. A request that leaves
   `scope` out writes none, and neither does `-` in `approx`, whose `scope` is
   required, so both compute under the assumptions of the session alone. A
   request can add facts for itself and cannot leave out one of the session. Its
@@ -1101,7 +1106,7 @@ for each distinct symbol of the two.
 | Holding the bindings and the assumptions, the checks of step 9 | constant for the total, which is kept with the bindings, one lookup, for `assume` the symbols of both scopes, and for `clear` and `session-clear` without `name` those of the assumptions; uncharged | one lookup |
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name, each place of a bare name in a collection literal) | $m + 1$ units | $O(\log n)$ comparisons |
 | Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, a `defined` around a stored function value builds the terms that ask for its condition, and in the first operand of a `derivative` or a `substitute` the place of a `function-value` costs the walk that finds its domain, one pass over the parts of its condition and of this domain, and the summands of those that are new; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When a `derivative` or a `substitute` around a name binds a symbol, also one walk of its value; when such a call binds another symbol instead, also a walk of the values of all names, the bytes that are new in the text, and reading it a second time; and when the first operand of some `derivative` or `substitute` holds a name with a value, reading and building each order in the operand that is neither a numeral nor a single symbol, or is the name of a value that can stand there and is no number, and whose `derivative` has a symbol in its first operand, once more for each `derivative` in whose order it is | only through the lookups |
-| The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
+| The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding`. A right side of `f-subs` with [a call](#calls-in-operands) brings those of the session, if it has any, for one merge | no |
 | Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` and `program` also the nodes and bytes of the value, before its payload is copied | no |
 | Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` or `program`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |

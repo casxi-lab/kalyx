@@ -1445,8 +1445,10 @@ that holds the name, without a span.
      fail with `Fault(InvalidBinding)` carrying the operand's cause frame
      `("f-subs", entry.index)` and exact byte span; non-empty right-hand
      expressions are parsed with `FunctionValue::parse` under an empty
-     assumption scope, preserving the value's own `ErrorKind` with its span
-     shifted to the operand text and wrapped in `("f-subs", entry.index)`.
+     assumption scope, or under the assumptions of the session when they
+     [call a user function](../session/contract.md#calls-in-operands),
+     preserving the value's own `ErrorKind` with its span shifted to the operand
+     text and wrapped in `("f-subs", entry.index)`.
   3. Step 8 builds `FunctionValue` from `input` and `scope` (operand 0); when
      zero bindings are supplied, returns that `FunctionValue` directly;
      otherwise calls `FunctionValue::substitute(&bindings, context)` (operand 0)
