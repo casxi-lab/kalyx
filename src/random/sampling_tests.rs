@@ -132,6 +132,24 @@ fn a_chain_of_operations_has_the_results_of_its_vector() {
     assert_eq!(found.join("; "), expected, "{id}");
 }
 
+// The table of the contract. A call goes on in its last block, and the next call
+// starts at a new one.
+#[test]
+fn one_call_for_two_integers_is_not_two_calls_for_one() {
+    let (zero, million) = (integer("0"), integer("1000000"));
+    let c = &mut context();
+    let both = seeded("42").integers(&zero, &million, 2, c).unwrap();
+    assert_eq!(
+        (text_of(&both.value), both.consumed),
+        ("86981 849033".into(), 1)
+    );
+    let first = seeded("42").integers(&zero, &million, 1, c).unwrap();
+    let second = first.stream.integers(&zero, &million, 1, c).unwrap();
+    let singles = [&first.value[0], &second.value[0]].map(Integer::to_string);
+    assert_eq!(singles, ["86981", "571452"]);
+    assert_eq!((first.consumed, second.consumed), (1, 1));
+}
+
 // ---------------------------------------------------------------------------
 // Every result has the same probability
 

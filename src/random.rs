@@ -14,6 +14,10 @@
 //! a stream of their own and stay reproducible when one of them changes how much
 //! it draws.
 //!
+//! [`RandomStream::integers`] takes uniform integers between two bounds from a
+//! stream, and [`RandomStream::permute`] gives the elements of a list in a random
+//! order.
+//!
 //! ```
 //! use kalyx::context::CancelFlag;
 //! use kalyx::number::Integer;

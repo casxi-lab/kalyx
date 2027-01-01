@@ -399,6 +399,14 @@ fn an_operand_of_another_kind_is_refused_at_its_index() {
             3,
             Unsupported,
         ),
+        // The bounds are compared before the number of integers.
+        (
+            "rand-int",
+            "s",
+            &[("low", "6"), ("high", "1"), ("count", TWO_TO_64)],
+            0,
+            OutsideDomain,
+        ),
         ("rand-int", "e", &dice, 0, OutsideDomain),
         ("rand-int", "list(1)", &dice, 0, Unsupported),
         ("rand-int", "x", &dice, 0, UnknownSymbol),

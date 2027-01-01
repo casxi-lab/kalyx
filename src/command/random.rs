@@ -10,9 +10,9 @@ use crate::number::{Integer, Rational};
 use crate::random::{RandomAlgorithm, RandomStream, SampleResult, UNKNOWN_ALGORITHM};
 use crate::term::Term;
 use crate::value::{List, Record, Text, Value};
-use crate::{Context, Error, ErrorKind, FaultKind, LimitField, Result, Settled, Span};
+use crate::{Context, Error, ErrorKind, FaultKind, Result, Settled, Span};
 
-use super::operands::given::{Given, GivenResult, Reads, about, miscounted, on_given};
+use super::operands::given::{Given, GivenResult, Reads, miscounted, on_given};
 use super::operands::{self, Entry, Table};
 use super::{Answer, Request};
 
@@ -90,7 +90,7 @@ fn integers(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answe
     let bound = "a bound of random integers is an integer";
     let (low, high) = (integer_of(low, bound)?, integer_of(high, bound)?);
     let count = match count.first() {
-        Some(count) => count_of(count, context)?,
+        Some(count) => count_of(count)?,
         None => 1,
     };
     let drawn = stream.check(source.integers(low, high, count, context))?;
@@ -151,17 +151,12 @@ fn natural_of(given: &Given, message: &'static str) -> GivenResult<Option<u64>> 
     Ok(integer.magnitude_u64())
 }
 
-/// The number of integers that `given` asks for. One above $2^{64} - 1$ exceeds
-/// every `max_nodes`, as the integers would.
-fn count_of(given: &Given, context: &Context) -> GivenResult<u64> {
+/// The number of integers that `given` asks for, or `Fault(Unsupported)` about it.
+/// One above $2^{64} - 1$ stands for this number, which no limits admit: each
+/// integer takes a unit of work, and the difference of the bounds another one.
+fn count_of(given: &Given) -> GivenResult<u64> {
     let message = "the number of random integers is a non-negative integer";
-    match natural_of(given, message)? {
-        Some(count) => Ok(count),
-        None => {
-            about(0, context.check_bound_at(LimitField::Nodes, None, None))?;
-            Ok(u64::MAX)
-        }
-    }
+    Ok(natural_of(given, message)?.unwrap_or(u64::MAX))
 }
 
 /// Reads `entry`, the name of a generator with or without ASCII white space

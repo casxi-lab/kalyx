@@ -2014,9 +2014,62 @@ fn session_iterator_commands(context: &mut Context) -> (&'static str, Option<Vec
     )
 }
 
+/// A session that makes and forks random streams, samples integers with rejected
+/// words and a permutation, takes the stream out of a record, asks for an empty
+/// range and for another kind of stream, exceeds `max_work` between two blocks
+/// and clears its bindings.
+fn session_random_commands(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let integers = |name: &str, high: &str| {
+        assign(name, "rand-int", "s")
+            .with_operand("low", "0")
+            .with_operand("high", high)
+            .with_operand("count", "12")
+    };
+    session_case(
+        &[
+            (assign("s", "rand-stream", "42"), limits, "ok"),
+            (
+                assign("f", "rand-fork", "s").with_operand("label", "1"),
+                limits,
+                "ok",
+            ),
+            (integers("r", "9223372036854775808"), limits, "ok"),
+            (
+                assign("t", "col-field", "r").with_operand("field", "stream"),
+                limits,
+                "ok",
+            ),
+            (
+                assign(
+                    "p",
+                    "rand-permute",
+                    "[[1, 2], x, \"a\", 4, 5, 6, 7, 8, 9, 10]",
+                )
+                .with_operand("stream", "t"),
+                limits,
+                "ok",
+            ),
+            (integers("r", "-1"), limits, "OutsideDomain"),
+            (
+                Request::new("rand-permute", "", "[1, 2]").with_operand("stream", "r"),
+                limits,
+                "Unsupported",
+            ),
+            (
+                integers("r", "9223372036854775808"),
+                limits.with_max_work(200),
+                "ResourceLimit",
+            ),
+            (Request::new("session-clear", "", ""), limits, "ok"),
+        ],
+        0,
+    )
+}
+
 /// The session cases checked for zero leaked bytes across `RUNS` repeated
 /// runs.
-fn session_cases() -> [NumericCase; 8] {
+fn session_cases() -> [NumericCase; 9] {
     let limits = Limits::new();
     [
         NumericCase {
@@ -2066,6 +2119,12 @@ fn session_cases() -> [NumericCase; 8] {
             expected: "ok",
             limits,
             job: session_iterator_commands,
+        },
+        NumericCase {
+            id: "session_random_commands",
+            expected: "ok",
+            limits,
+            job: session_random_commands,
         },
     ]
 }
