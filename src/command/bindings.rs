@@ -22,7 +22,7 @@ use crate::functions::FunctionValue;
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, Result, Span};
 
-use super::operands::{self, Entry, Table};
+use super::operands::{self, Entry, Reading, Table};
 
 /// A validated `name = rhs` split of one `binding` operand entry.
 pub(super) struct ParsedBinding<'a> {
@@ -194,7 +194,7 @@ pub(super) fn parse_term_binding<'a>(
     entry: Entry<'a>,
     seen: &mut BTreeSet<&'a str>,
     context: &mut Context,
-) -> Result<(String, Term)> {
+) -> Reading<(String, Term)> {
     let parsed = split_binding_entry(op_name, entry, seen, context)?;
     let rhs_term = match operands::read_term(table, parsed.rhs_text, context) {
         Ok(term) => term,
@@ -219,7 +219,7 @@ pub(super) fn parse_function_binding<'a>(
     entry: Entry<'a>,
     seen: &mut BTreeSet<&'a str>,
     context: &mut Context,
-) -> Result<(String, FunctionValue)> {
+) -> Reading<(String, FunctionValue)> {
     let parsed = split_binding_entry(op_name, entry, seen, context)?;
     let rhs_value = match operands::read_function(table, parsed.rhs_text, context) {
         Ok(value) => value,

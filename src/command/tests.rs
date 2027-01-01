@@ -769,7 +769,11 @@ const MIXED: Signature = Signature {
 /// not read the variable, as the dispatch table runs them.
 fn probe(signature: &Signature, request: &Request, context: &mut Context) -> Result<Operands> {
     let table = operands::check_table(PROBE, signature, &request.operands, context)?;
-    operands::read(PROBE, &table, request, context)
+    match operands::read(PROBE, &table, request, context) {
+        Ok(operands) => Ok(operands),
+        Err(operands::Stop::Error(error)) => Err(error),
+        Err(operands::Stop::State(state)) => panic!("{state:?}"),
+    }
 }
 
 /// The cause frames of `error`, each as its name and operand index.

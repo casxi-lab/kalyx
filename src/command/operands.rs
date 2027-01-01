@@ -58,12 +58,15 @@ use crate::syntax::tree::{SyntaxLiteral, SyntaxRange, SyntaxShape, text_at};
 use crate::syntax::{self, SyntaxElement, SyntaxTerms, SyntaxTree, UserCallTable};
 use crate::term::Term;
 use crate::value::{LiteralItem, LiteralSource, Value, is_identifier};
-use crate::{CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, Result, Span};
+use crate::{
+    CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, MathState, Result, Settled,
+    Span,
+};
 
 use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
-use super::{Operand, Request};
+use super::{Answer, Operand, Request};
 use places::{Places, Read};
 use terms::{Takes, ball_of};
 
@@ -96,6 +99,64 @@ impl Signature {
     /// `iter-list`, `iter-collect`, `iter-step`, `encode-value`, `decode-value`,
     /// and `value-digest`.
     pub(super) const INPUT_ONLY: Self = Self { roles: &[] };
+}
+
+/// Why the reading of an operand, and with it the operation, ends early: an error, or
+/// the state in which the call of a user function in the operand has ended.
+#[derive(Debug)]
+pub(super) enum Stop {
+    Error(Error),
+    State(MathState),
+}
+
+impl From<Error> for Stop {
+    fn from(error: Error) -> Self {
+        Self::Error(error)
+    }
+}
+
+impl Stop {
+    /// This with the span of an error moved by `offset` bytes.
+    pub(super) fn with_span_offset(self, offset: usize) -> Self {
+        match self {
+            Self::Error(error) => Self::Error(error.with_span_offset(offset)),
+            Self::State(state) => Self::State(state),
+        }
+    }
+}
+
+/// What can get the entry frame of an operation: an error, and a stop that is one.
+pub(super) trait Framed {
+    /// This with `frame` as its outermost cause frame, if it is an error.
+    fn framed(self, frame: CauseFrame) -> Self;
+}
+
+impl Framed for Error {
+    fn framed(self, frame: CauseFrame) -> Self {
+        self.with_outer_frame(frame)
+    }
+}
+
+impl Framed for Stop {
+    fn framed(self, frame: CauseFrame) -> Self {
+        match self {
+            Self::Error(error) => Self::Error(error.framed(frame)),
+            Self::State(state) => Self::State(state),
+        }
+    }
+}
+
+/// The result of reading an operand, and of an operation that reads operands.
+pub(super) type Reading<T> = std::result::Result<T, Stop>;
+
+/// What the operation gives that has ended with `reading`: a state is a result of a
+/// request and no error.
+pub(super) fn settled(reading: Reading<Settled<Answer>>) -> Result<Settled<Answer>> {
+    match reading {
+        Ok(settled) => Ok(settled),
+        Err(Stop::State(state)) => Ok(Settled::State(state)),
+        Err(Stop::Error(error)) => Err(error),
+    }
 }
 
 /// An entry of the operand table that a role of the signature took: its
@@ -149,13 +210,17 @@ pub(super) struct Operands {
 
 /// The error `error` with the entry frame of the operation `name` at the
 /// operand `index` as its outermost cause frame.
-pub(super) fn at_operand(error: Error, name: &'static str, index: u64) -> Error {
-    error.with_outer_frame(CauseFrame::new(name, index))
+pub(super) fn at_operand<E: Framed>(error: E, name: &'static str, index: u64) -> E {
+    error.framed(CauseFrame::new(name, index))
 }
 
 /// The result `result` of a step at the operand `index` of the operation
 /// `name`, with the entry frame on its error.
-pub(super) fn in_operand<T>(result: Result<T>, name: &'static str, index: u64) -> Result<T> {
+pub(super) fn in_operand<T, E: Framed>(
+    result: std::result::Result<T, E>,
+    name: &'static str,
+    index: u64,
+) -> std::result::Result<T, E> {
     match result {
         Ok(value) => Ok(value),
         Err(error) => Err(at_operand(error, name, index)),
@@ -377,7 +442,7 @@ pub(super) fn read_entry(
     table: &Table<'_>,
     entry: Entry<'_>,
     context: &mut Context,
-) -> Result<Term> {
+) -> Reading<Term> {
     in_operand(read_term(table, entry.text, context), name, entry.index)
 }
 
@@ -396,9 +461,9 @@ type Grammar = (
 /// into `text` unless such a name is written there, and `Fault(Unsupported)`,
 /// without a span, for a value that no expression has. No error has a span when
 /// another text is read instead of `text`, as [`Names::read`] says.
-pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
+pub(super) fn read_term(table: &Table<'_>, text: &str, context: &mut Context) -> Reading<Term> {
     let grammar: Grammar = (syntax::parse, syntax::read_tree);
-    read_named(table, text, grammar, Takes::Term, context)
+    Ok(read_named(table, text, grammar, Takes::Term, context)?)
 }
 
 /// [`read_term`] for an operand in the polynomial ring `ring`, whose names may
@@ -409,17 +474,21 @@ pub(super) fn read_ring_term(
     ring: &MultivariateRing<Rationals>,
     text: &str,
     context: &mut Context,
-) -> Result<Term> {
+) -> Reading<Term> {
     let is_name = crate::term::check_name(trimmed(text).0).is_ok();
     let grammar: Grammar = (syntax::parse, syntax::read_tree);
     let takes = Takes::Ring(is_name.then_some(ring));
-    read_named(table, text, grammar, takes, context)
+    Ok(read_named(table, text, grammar, takes, context)?)
 }
 
 /// [`read_term`] for a condition, with the start symbol `condition_input`.
-pub(super) fn read_condition(table: &Table<'_>, text: &str, context: &mut Context) -> Result<Term> {
+pub(super) fn read_condition(
+    table: &Table<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Reading<Term> {
     let grammar: Grammar = (syntax::parse_condition, syntax::read_condition_tree);
-    read_named(table, text, grammar, Takes::Term, context)
+    Ok(read_named(table, text, grammar, Takes::Term, context)?)
 }
 
 /// Reads `text` by `grammar`, with values of the kinds of `takes` for its names.
@@ -730,7 +799,7 @@ impl<'a> FunctionText<'a> {
         table: &Table<'_>,
         scope: Assumptions,
         context: &mut Context,
-    ) -> Result<FunctionValue> {
+    ) -> Reading<FunctionValue> {
         Ok(self.build_numeric(table, scope, None, context)?.0)
     }
 
@@ -738,6 +807,17 @@ impl<'a> FunctionText<'a> {
     /// request has a value or a fact for: its names may also stand for rounded
     /// numbers and for balls, and the symbols of the balls are none of `taken`.
     pub(super) fn build_numeric(
+        self,
+        table: &Table<'_>,
+        scope: Assumptions,
+        taken: Option<&BTreeSet<String>>,
+        context: &mut Context,
+    ) -> Reading<NumericFunction> {
+        Ok(self.build_text(table, scope, taken, context)?)
+    }
+
+    /// [`FunctionText::build_numeric`] for a text that calls no user function.
+    pub(super) fn build_text(
         self,
         table: &Table<'_>,
         scope: Assumptions,
@@ -783,7 +863,7 @@ pub(super) fn read_function(
     table: &Table<'_>,
     text: &str,
     context: &mut Context,
-) -> Result<FunctionValue> {
+) -> Reading<FunctionValue> {
     FunctionText::read(text, context)?.build(table, Assumptions::new(), context)
 }
 
@@ -842,7 +922,7 @@ pub(super) fn read_literal_input(
     text: &str,
     require_bound_symbol: bool,
     context: &mut Context,
-) -> Result<Value> {
+) -> Reading<Value> {
     in_operand(
         read_literal_operand(table, text, require_bound_symbol, context),
         name,
@@ -857,7 +937,7 @@ pub(super) fn read_literal_entry(
     entry: Entry<'_>,
     require_bound_symbol: bool,
     context: &mut Context,
-) -> Result<Value> {
+) -> Reading<Value> {
     in_operand(
         read_literal_operand(table, entry.text, require_bound_symbol, context),
         name,
@@ -865,9 +945,24 @@ pub(super) fn read_literal_entry(
     )
 }
 
-/// Reads `text` with `literal_input`, restoring any temporary reservation on
-/// `context` before returning.
+/// Reads `text` with `literal_input`.
 fn read_literal_operand(
+    table: &Table<'_>,
+    text: &str,
+    require_bound_symbol: bool,
+    context: &mut Context,
+) -> Reading<Value> {
+    Ok(read_literal_text(
+        table,
+        text,
+        require_bound_symbol,
+        context,
+    )?)
+}
+
+/// The value of `text` with the start symbol `literal_input`, restoring any temporary
+/// reservation on `context` before returning.
+fn read_literal_text(
     table: &Table<'_>,
     text: &str,
     require_bound_symbol: bool,
@@ -994,9 +1089,11 @@ pub(super) fn read_program_text(
 ) -> Result<Value> {
     let table = Table::naming(names);
     let value = match grammar {
-        program::Grammar::Literal => read_literal_operand(&table, text, false, context),
+        program::Grammar::Literal => read_literal_text(&table, text, false, context),
         program::Grammar::Expression => {
-            read_term(&table, text, context).and_then(|term| Value::from_term(term, context))
+            let grammar: Grammar = (syntax::parse, syntax::read_tree);
+            read_named(&table, text, grammar, Takes::Term, context)
+                .and_then(|term| Value::from_term(term, context))
         }
     };
     value.map_err(Error::without_span)
@@ -1149,7 +1246,7 @@ pub(super) fn read(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Operands> {
+) -> Reading<Operands> {
     start(name, table, request, context)?;
     let input = in_operand(read_term(table, &request.input, context), name, 0)?;
     let roles = stored::read_roles(name, table, context)?;

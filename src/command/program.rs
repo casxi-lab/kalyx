@@ -28,7 +28,7 @@ use crate::value::{Iterated, Iteration, Value};
 use crate::{Context, Error, FaultKind, Result, Settled, Truth};
 
 use super::operands::given::{Compute, Given};
-use super::operands::{self, Table, program_term, read_program_text};
+use super::operands::{self, Reading, Table, program_term, read_program_text};
 use super::values::{answer_of, value_of};
 use super::{Answer, Request, collection, iterator, numerical};
 
@@ -39,7 +39,7 @@ pub(super) fn program(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     run_input(name, table, request, context, |text, host, context| {
         let program = operands::read_program(host.outer, text, context)?;
         run_program(&program, host, context)
@@ -53,7 +53,7 @@ pub(super) fn call(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     run_input(name, table, request, context, |text, host, context| {
         let call = operands::read_call(host.outer, text, context)?;
         run_call(&call, host, context)
@@ -106,7 +106,7 @@ fn run_input(
     request: &Request,
     context: &mut Context,
     run: impl FnOnce(&str, &mut ProgramHost<'_>, &mut Context) -> Result<Settled<Value>>,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let result = with_host(table, |host| run(&request.input, host, context));
     match operands::in_operand(result, name, 0)? {

@@ -10,7 +10,7 @@
 use crate::value::Value;
 use crate::{Context, Error, FaultKind, Result, Settled};
 
-use super::{Entry, Table, at_operand, read_literal_entry, read_literal_input, start};
+use super::{Entry, Reading, Table, at_operand, read_literal_entry, read_literal_input, start};
 use crate::command::{Answer, Request};
 
 /// An operand as a value, with its index in the request.
@@ -113,7 +113,7 @@ fn read(
     request: &Request,
     reads: Reads,
     context: &mut Context,
-) -> Result<Vec<Given>> {
+) -> Reading<Vec<Given>> {
     let requires_value = reads != Reads::InputOrSymbol;
     let mut given = Vec::new();
     if reads != Reads::Entries {
@@ -137,8 +137,8 @@ pub(in crate::command) fn on_given(
     reads: Reads,
     compute: impl FnOnce(&[Given], &mut Context) -> GivenResult<Settled<Answer>>,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     start(name, table, request, context)?;
     let given = read(name, table, request, reads, context)?;
-    compute(&given, context).map_err(|error| error.in_operation(name))
+    compute(&given, context).map_err(|error| error.in_operation(name).into())
 }
