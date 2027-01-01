@@ -5,8 +5,9 @@
 //!   decoding adds never exceed [`bound`], decoding gives a value whose encoding
 //!   is the input again or an error of the contract, and nothing is left behind.
 //! - **Values.** A value of every kind is encoded, decoded and encoded again;
-//!   encoded with one byte of output too few; and cancelled in the middle and at
-//!   the end of either direction, 100 times each. Nothing is left behind.
+//!   encoded with one byte of output too few; cancelled in the middle and at
+//!   the end of either direction; and hashed into a cache key, once cancelled
+//!   and once whole, 100 times each. Nothing is left behind.
 //! - **Declared counts.** Inputs of a few bytes that declare a count, a list of
 //!   $2^{64} - 1$ elements among them, and have nothing behind it are refused
 //!   within [`REFUSED_BYTES`]: no room is made for elements that are not read.
@@ -21,9 +22,11 @@
 use std::sync::atomic::Ordering;
 
 use kalyx::context::{CancelFlag, CancelProbe, Storage};
-use kalyx::encoding::{decode_value, encode_value};
+use kalyx::encoding::{
+    CacheKeyInput, EnvironmentAnchor, compute_cache_key, decode_value, encode_value,
+};
 use kalyx::value::{VALUE_KINDS, Value};
-use kalyx::{Context, Error, ErrorKind, Limits};
+use kalyx::{Context, Error, ErrorKind, Limits, Request};
 
 use crate::encoding_mutations::{
     Plan, SEEDS, Seed, Spelling, Verdict, judged, mutated, seeds, tight_limits,
@@ -237,8 +240,9 @@ struct ValueCase {
 type ValueJob = fn(&ValueCase) -> (&'static str, Option<Vec<u8>>);
 
 /// The jobs of each value, with the result that each must have.
-const JOBS: [(&str, &str, ValueJob); 3] = [
+const JOBS: [(&str, &str, ValueJob); 4] = [
     ("round trip", "ok", round_trip),
+    ("cache key", "ok", cache_key),
     ("output one byte short", "ResourceLimit", short_output),
     ("cancelled", "Cancelled", cancelled),
 ];
@@ -317,6 +321,26 @@ fn round_trip(case: &ValueCase) -> (&'static str, Option<Vec<u8>>) {
     match result {
         Ok(bytes) if bytes == case.bytes => ("ok", Some(bytes)),
         Ok(bytes) => ("another encoding", Some(bytes)),
+        Err(error) => (error_name(&error), None),
+    }
+}
+
+/// Gives the key of a request that depends on the value, after one that is
+/// cancelled before its preimage is whole.
+fn cache_key(case: &ValueCase) -> (&'static str, Option<Vec<u8>>) {
+    let request = Request::new("session-get", "", "").with_operand("name", "v");
+    let dependencies = [("v", &case.value)];
+    let input = CacheKeyInput::new(&request)
+        .with_dependencies(&dependencies)
+        .with_anchor(EnvironmentAnchor::CallTable(&[]));
+    let stopped = compute_cache_key(&input, &mut cancelled_after(case.reads[0]));
+    if !matches!(&stopped, Err(error) if error.kind() == ErrorKind::Cancelled) {
+        return ("not cancelled", None);
+    }
+    let mut context = Context::new(Limits::new(), CancelFlag::new());
+    match compute_cache_key(&input, &mut context) {
+        Ok(Some(key)) => ("ok", Some(key.as_bytes().to_vec())),
+        Ok(None) => ("no key", None),
         Err(error) => (error_name(&error), None),
     }
 }
@@ -405,7 +429,7 @@ fn check_values(seeds: &[Seed], lines: &mut Vec<String>) -> usize {
         }
     }
     lines.push(format!(
-        "values of {} kinds, encoded, decoded and encoded again, encoded with one byte of output too few, and cancelled, {RUNS} runs each, {} runs",
+        "values of {} kinds, encoded, decoded and encoded again, in a cache key, encoded with one byte of output too few, and cancelled, {RUNS} runs each, {} runs",
         cases.len(),
         runs.len()
     ));

@@ -18,7 +18,7 @@ interface. Request accounting and limits belong to the
 [shared result types](../shared-results/contract.md), and the value-kind
 registry, `ErasedPolynomial`, `MapKey`, `binary64`, and collection/iterator
 semantics to [value model and collection values](../value/contract.md). The
-pure-computation cache key and its planned library entry `compute_cache_key` are
+pure-computation cache key and its library entry `compute_cache_key` are
 specified in
 [dependency extraction and pure-computation cache keys](../dependencies/contract.md#pure-computation-cache-key-specification).
 
@@ -2644,7 +2644,6 @@ error-kind monotonicity.
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
 | The kinds `user-function` (`0x4A`), `program` (`0x4B`) and `random-stream` (`0x4D`) | 0.3 | Their encodings are stated above and in the formal specification. The value-kind registry does not hold them yet, so their tags fail with `InvalidEncoding`. The change that registers a kind also gives it a variant of `Answer`, without which `decode-value` would fail with `Internal`, a row in the [coverage](#public-entries), and vectors. |
 | The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like the three kinds: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
-| The public entry for the cache key (`compute_cache_key`) | 0.3 | The [dependencies contract](../dependencies/contract.md#pure-computation-cache-key-specification) states it. |
 | Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |
 | Public entries for stored values, and decoding with an expected digest | 1.0 | The environment snapshots are the first format that stores values. Until then `encode_stored`, `decode_stored` and `decode_value_with_digest` are implemented and tested inside the crate, and no production code calls them. |
 

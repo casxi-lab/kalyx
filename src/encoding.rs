@@ -36,6 +36,9 @@ mod answer_tests;
 mod answers;
 #[cfg(test)]
 mod boundary_tests;
+mod cache_key;
+#[cfg(test)]
+mod cache_key_tests;
 mod codes;
 #[cfg(test)]
 mod collection_boundary_tests;
@@ -81,6 +84,11 @@ use crate::value::{
     resolve_constructible_tag,
 };
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
+
+pub use cache_key::{
+    CacheKey, CacheKeyInput, CalledFunction, ENGINE_VERSION, EngineVersion, EnvironmentAnchor,
+    EvaluationMode, ExternalDependency, VariableBinding, compute_cache_key,
+};
 
 use answers::{AnswerKind, answer_codes, read_answer, write_answer};
 use codes::{
