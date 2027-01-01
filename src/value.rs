@@ -43,8 +43,6 @@ use collection::Collection;
 
 pub use atom::AtomPayload;
 pub use binary64::{BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, is_finite_bits};
-#[cfg(test)]
-pub(crate) use collection::with_calls;
 pub(crate) use collection::{
     EnumerationKind, Key, LiteralItem, LiteralSource, Node, Stage, Tree, add_cost, admitted,
     check_depth, compare_keys, container, finished, grow, is_identifier, own_cost, quoted,

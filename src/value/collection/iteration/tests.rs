@@ -22,7 +22,8 @@ use crate::term::Term;
 use crate::test_support::{Sequence, case};
 use crate::value::{List, Map, MapKey, Record, Text, Tuple, Value};
 use crate::{
-    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Result, Truth,
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Request,
+    Result, Truth, execute,
 };
 
 /// Limits that no request below reaches.
@@ -1656,6 +1657,22 @@ fn grows_with_the_steps(smaller: u64, larger: u64) {
 
 fn truths(length: usize) -> Value {
     list_of(&vec![truth(true); length])
+}
+
+// A loop of a program makes the steps that `iter-step` makes, and a program without a
+// loop makes none.
+#[test]
+fn a_loop_of_a_program_makes_the_steps_of_its_iterator() {
+    let steps = |input: &str| {
+        let request = Request::new("program", "", input);
+        let (outcome, calls) = with_calls(|| execute(&request, &mut wide()));
+        assert!(outcome.result().is_ok(), "{input}");
+        calls.nodes
+    };
+    assert_eq!(steps("{ [1, 2, 3] }"), 0);
+    let [three, six] = ["[1, 2, 3]", "[1, 2, 3, 4, 5, 6]"]
+        .map(|list| steps(&format!("{{ for x in {list} do {{ x }} }}")));
+    assert_eq!(six - three, 3);
 }
 
 #[test]

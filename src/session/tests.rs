@@ -19,7 +19,7 @@ use crate::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use crate::functions::{FunctionValue, substitute_term};
 use crate::numerical::{Precision, Rounding};
 use crate::term::Term;
-use crate::value::{List, Text, Value, find_kind, with_calls};
+use crate::value::{List, Text, Value, find_kind};
 use crate::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
     MathState, Outcome, Request, Result, Settled, Span, execute, parse,
@@ -4353,29 +4353,25 @@ fn a_read_does_not_grow_with_the_bindings() {
     assert_eq!(work[0], work[1]);
 }
 
-// A program reads the bindings where every request does, and a loop makes the steps
-// of an iterator where `iter-step` does.
+// A program reads the bindings where every request does.
 #[test]
-fn a_program_has_its_names_and_its_steps_from_their_components() {
+fn a_program_reads_names_where_every_request_does() {
     let run = |operation, input| {
         let mut session = with_functions(&[]);
         visits::take();
-        let result = with_calls(|| call(&mut session, (operation, input, &[]), &mut fresh()));
-        result.0.unwrap();
-        (visits::take(), result.1.nodes, session)
+        call(&mut session, (operation, input, &[]), &mut fresh()).unwrap();
+        (visits::take(), session)
     };
     // A name that is a whole value is looked up and read as no text.
-    let (once, steps, _) = run("program", "{ a }");
-    let (three_times, _, _) = run("program", "{ a; a; a }");
-    assert_eq!((three_times, steps), (once + 2, 0));
-    let (without, _, _) = run("fn", "fn affine(x) = x + 1");
-    let (captured, _, session) = run("fn", AFFINE);
+    let (once, _) = run("program", "{ a }");
+    let (three_times, _) = run("program", "{ a; a; a }");
+    assert_eq!(three_times, once + 2);
+    let (without, _) = run("fn", "fn affine(x) = x + 1");
+    let (captured, session) = run("fn", AFFINE);
     assert_eq!(captured, without + 1);
     let function = session.bindings.get("affine").unwrap().as_user_function();
     let captures = function.unwrap().captures().map(|(name, _)| name);
     assert_eq!(captures.collect::<Vec<_>>(), ["a"]);
-    let (_, steps, _) = run("program", "{ for x in [1, 2, 3] do { x } }");
-    assert!(steps >= 3, "{steps}");
 }
 
 // One unit for each binding and the bytes of the names of the functions, whatever

@@ -578,9 +578,9 @@ pub(super) fn collect(iterator: &IteratorValue, context: &mut Context) -> Result
 /// a list, for the tests of their growth.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Calls {
-    pub(crate) nodes: u64,
-    pub(crate) elements: u64,
+pub(super) struct Calls {
+    pub(super) nodes: u64,
+    pub(super) elements: u64,
 }
 
 #[cfg(test)]
@@ -599,7 +599,7 @@ fn count(change: impl FnOnce(&mut Calls)) {
 
 /// The result of `run` and the calls that it made.
 #[cfg(test)]
-pub(crate) fn with_calls<T>(run: impl FnOnce() -> T) -> (T, Calls) {
+pub(super) fn with_calls<T>(run: impl FnOnce() -> T) -> (T, Calls) {
     let before = CALLS.replace(Calls::default());
     let value = run();
     (value, CALLS.replace(before))
