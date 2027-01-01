@@ -41,7 +41,7 @@ use enumeration::{count_bytes, position_bytes};
 
 pub(crate) use driver::own_cost;
 pub(crate) use enumeration::EnumerationKind;
-pub(crate) use graph::check_depth;
+pub(crate) use graph::{check_depth, release_captures, same_closures};
 
 pub use driver::{IteratorAdvance, IteratorStep};
 

@@ -350,17 +350,7 @@ impl<'a> Reader<'a> {
     /// The rational with `numerator`, whose denominator is read here.
     fn fraction(&mut self, numerator: Integer, context: &mut Context) -> Result<Rational> {
         let denominator = self.natural(context)?;
-        if denominator.is_zero() {
-            return Err(invalid("a fraction has a zero denominator"));
-        }
-        let bits = denominator.bits();
-        let value = Rational::new(numerator, denominator, context)?;
-        // A common factor is at least 2, so cancelling it takes at least one
-        // bit off the denominator.
-        if value.denominator().bits() != bits {
-            return Err(invalid("a fraction is not in lowest terms"));
-        }
-        Ok(value)
+        reduced(numerator, denominator, context)
     }
 
     /// Eight bytes, the most significant first.
@@ -408,6 +398,30 @@ impl<'a> Reader<'a> {
             Err(_) => Err(not_an_identifier()),
         }
     }
+}
+
+/// The rational `numerator` over `denominator`, which is not negative.
+///
+/// # Errors
+///
+/// `Fault(InvalidEncoding)` for a zero denominator and for parts with a common
+/// factor; and the request failures of the charge of the reduction.
+pub(super) fn reduced(
+    numerator: Integer,
+    denominator: Integer,
+    context: &mut Context,
+) -> Result<Rational> {
+    if denominator.is_zero() {
+        return Err(invalid("a fraction has a zero denominator"));
+    }
+    let bits = denominator.bits();
+    let value = Rational::new(numerator, denominator, context)?;
+    // A common factor is at least 2, so cancelling it takes at least one bit off
+    // the denominator.
+    if value.denominator().bits() != bits {
+        return Err(invalid("a fraction is not in lowest terms"));
+    }
+    Ok(value)
 }
 
 /// The fault of an input that ends too early.

@@ -20,7 +20,8 @@
 //! value takes its fields as they are, without rounding them again, and is kept
 //! only when a constructor could have given it.
 //!
-//! A collection or an iterator is read part by part, with an explicit stack,
+//! A collection, an iterator or a function with the values that it has captured
+//! is read part by part, with an explicit stack,
 //! and each part is checked as it is read; the encoder first walks the value,
 //! which checks its fields and lists what to write, then checks the depth and
 //! the storage cost of the whole, and only then writes.
@@ -57,6 +58,9 @@ mod pieces;
 mod polynomial_tests;
 mod polynomials;
 mod positions;
+#[cfg(test)]
+mod program_tests;
+mod programs;
 mod reader;
 mod results;
 mod root_lists;
@@ -129,13 +133,14 @@ pub(crate) trait ResultVerifier {
 enum CoveredKind {
     /// A string.
     Text,
-    /// A kind whose values hold other values.
+    /// A kind whose values hold other values, or a program, whose syntax is read
+    /// and written like that of a function.
     Nesting(NestingKind),
     /// Any other kind.
     Atom(AtomKind),
 }
 
-/// The kinds whose values hold other values.
+/// The kinds whose values hold other values, and the programs.
 #[derive(Clone, Copy)]
 enum NestingKind {
     List,
@@ -143,6 +148,8 @@ enum NestingKind {
     Record,
     Map,
     Iterator,
+    Function,
+    Program,
 }
 
 /// The kinds whose values hold no other value.
@@ -299,6 +306,8 @@ fn covered_kind(kind: KindDescriptor) -> Result<CoveredKind> {
         0x47 => Ok(CoveredKind::Nesting(NestingKind::Record)),
         0x48 => Ok(CoveredKind::Nesting(NestingKind::Map)),
         0x49 => Ok(CoveredKind::Nesting(NestingKind::Iterator)),
+        0x4A => Ok(CoveredKind::Nesting(NestingKind::Function)),
+        0x4B => Ok(CoveredKind::Nesting(NestingKind::Program)),
         tag => Ok(CoveredKind::Atom(atom_kind(tag)?)),
     }
 }

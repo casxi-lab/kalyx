@@ -986,6 +986,9 @@ each layer for the nests that
 [FEX-R08](components/functions/contract.md#fex-r08) names, most of which hold an
 `and` or an `or`.
 
+The condition and the assumptions of a `user-function` and of a `program` are
+`-`, also when the function has captured values that have some.
+
 For a `list`, a `tuple`, a `record`, a `map` and an `iterator` the condition
 and the assumptions are `-`, whatever values they hold: the line shows neither
 the conditions nor the assumptions of these values. To see those of a value in
@@ -1292,6 +1295,13 @@ text of a `list`, a `tuple`, a `record` or a `map` is read back as the same
 value only when a literal without the name of a binding can have every value
 in it. The text of an `iterator` can leave out the values that it holds, so
 different iterators can have the same text.
+The text of a `user-function` names the values that it has captured and leaves
+them out, so different functions can have the same text. The definition in it is
+a `fn_input` and the text of a `program` a `program_input`, which read back, with
+a table of the functions that are called, whenever some text gives the same
+unit. A value that only a decoding gives can hold a unit that no text gives; it
+has a text too, which another unit can share, though their
+[encodings](components/encoding/contract.md) differ.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the
@@ -1357,6 +1367,8 @@ the table.
 | `record` | the answer `Answer::Record` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::record_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::record_value_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `map` | the answer `Answer::Map` | [value model](components/value/contract.md#collection-values) | `answer` | none | none | [display](components/value/contract.md#display-of-collection-values) | `tests/value.rs::map_value_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::map_value_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `iterator` | the answer `Answer::Iterator` | [value model](components/value/contract.md#iterators) | `answer` | none | none | [display](components/value/contract.md#display-of-iterators) | `tests/value.rs::iterator_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::iterator_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
+| `user-function` | the answer `Answer::UserFunction` | [user functions and programs](components/program/contract.md) | `answer` | none | none | [display](components/program/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::user_function_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::user_function_display_reads_back` | [encoding](components/encoding/contract.md) |
+| `program` | the answer `Answer::Program` | [user functions and programs](components/program/contract.md) | `answer` | none | none | [display](components/program/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::program_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::program_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `binary64` | the answer `Answer::Binary64Value` | [value model](components/value/contract.md) | `answer` | none | none | [display](components/value/contract.md#canonical-display-of-binary64-values) | `tests/value.rs::binary64_value_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::binary64_value_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `polynomial` | the answer `Answer::Polynomial` | [value model](components/value/contract.md) | `answer` | none | none | [display](components/value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial) | `tests/value.rs::erased_polynomial_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::erased_polynomial_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `assumption-scope` | the answer `Answer::AssumptionScope` | [assumption system](components/assumptions/contract.md) | `answer` | none | none | [display](components/assumptions/contract.md#text-of-a-scope) | `tests/value.rs::assumption_scope_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::assumption_scope_display_reads_back` | [encoding](components/encoding/contract.md) |

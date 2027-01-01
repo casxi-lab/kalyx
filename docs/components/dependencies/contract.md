@@ -297,7 +297,7 @@ capture-by-freeze calls, local functions, and commands:
 | Class | Name | Exact subfields and canonical wire encoding | Determinism and invalidation invariant |
 | --- | --- | --- | --- |
 | 1 | **Engine version** | (a) `kalyx_semver`: compile-time `env!("CARGO_PKG_VERSION")` as canonical UTF-8 wire string; (b) `wire_format_version: u8` (`0x01`); (c) `cache_key_schema_version: u8` (`0x01`). | Pure compile-time constants with zero runtime `git`, clock, or host-triple dependence. Any package version change (including prerelease tags), wire format version bump, or cache-key schema bump invalidates old keys automatically. |
-| 2 | **Source and resolved dependencies** | (a) `operation`: canonical UTF-8 string (`request.operation`); (b) `variable`: canonical UTF-8 string (`""` if unused); (c) `input`: 1-byte `input_kind_tag` (`0x00 = SourceText` + canonical UTF-8 string, or `0x01 = CompiledUnit` + the canonical encoding of one value of the kind `term`, with its version byte and its tag); (d) `operands`: base-255 count `k` + `k` pairs `(role, text)` in `request.operands` order (preserving repeatable-role order); (e) `dependencies`: base-255 count `m` + `m` pairs `(name, canonical_value_bytes)` in strictly ascending UTF-8 order by `name` (duplicate or unsorted names fail with `FaultKind::InvalidBinding`), covering every referenced session value including `list`, `map`, `iterator` (`0x49`), `user-function` (`0x4A`), `program` (`0x4B`), `binary64` (`0x4C`), and `random-stream` (`0x4D`). | Identical source/unit and resolved dependency values yield identical preimages regardless of construction order or node sharing; changing any operand, repeatable-role order, or dependency wire byte changes the key. |
+| 2 | **Source and resolved dependencies** | (a) `operation`: canonical UTF-8 string (`request.operation`); (b) `variable`: canonical UTF-8 string (`""` if unused); (c) `input`: 1-byte `input_kind_tag` (`0x00 = SourceText` + canonical UTF-8 string, or `0x01 = CompiledUnit` + the canonical encoding of one value of the kind `term`, `user-function` or `program`, with its version byte and its tag); (d) `operands`: base-255 count `k` + `k` pairs `(role, text)` in `request.operands` order (preserving repeatable-role order); (e) `dependencies`: base-255 count `m` + `m` pairs `(name, canonical_value_bytes)` in strictly ascending UTF-8 order by `name` (duplicate or unsorted names fail with `FaultKind::InvalidBinding`), covering every referenced session value including `list`, `map`, `iterator` (`0x49`), `user-function` (`0x4A`), `program` (`0x4B`), `binary64` (`0x4C`), and `random-stream` (`0x4D`). | Identical source/unit and resolved dependency values yield identical preimages regardless of construction order or node sharing; changing any operand, repeatable-role order, or dependency wire byte changes the key. |
 | 3 | **Variable scope** | `bound_variables`: base-255 count `v` + `v` pairs `(var_name, binding_kind: u8)` in strictly ascending UTF-8 order by `var_name` (as in class 2), where `0x00 = FreeSymbolic` and `0x01 = SessionBound`. | Prevents cache collisions between an expression treating `x` as a free symbolic variable and one where `x` is bound/shadowed in a session. |
 | 4 | **Domain and assumptions** | (a) `explicit_domain`: `0x00` (`None`) or `0x01` + canonical UTF-8 domain label; (b) `assumptions`: canonical binary `assumption-scope` (`0x4F`) encoding of merged session-scoped assumptions and request-level `scope` operand (empty scope encodes as canonical empty `0x4F`). | Adding, removing, or strengthening any assumption changes the canonical `0x4F` bytes and key; equivalent scopes written in different orders normalize to identical bytes. |
 | 5 | **Exact or approximate mode** | `mode_tag: u8`: `0x00 = Exact` (no payload) for exact symbolic, algebraic, set, and exact random operations; `0x01 = Approximate` + canonical binary `precision` (`0x40`) encoding (`bits`, `rounding`, `abs_tol`, `rel_tol`, `initial_guard_bits`, `max_guard_bits`, `max_iterations`). | Strictly separates exact and approximate evaluation; any change in precision bits, rounding mode, guard bits, tolerances, or iteration limit changes the `0x40` payload and key. |
@@ -320,15 +320,18 @@ get one key for one request:
   though their values are in classes 4 and 5: two spellings of one scope have two
   keys, which costs a computation and never gives a wrong result. The versions of
   the request are not in the key.
-- **A compiled input.** `with_compiled_input` takes a value of the kind `term` in
-  place of the text. A value of any other kind fails with
-  `FaultKind::Unsupported`, also one of the 12 kinds of a single term shape, since
-  one term would otherwise have two keys. A term was simplified when it was built:
-  `0*f` is the term `0`, which has neither the name `f` nor the condition under
-  which `f` has a value. A caller that must keep them passes the source text, and
-  so does one whose input is no value: an expression that is not simplified, a
-  `call`, or a function that is not bound yet. The kinds `user-function` and
-  `program` become compiled inputs too when the library registers them.
+- **A compiled input.** `with_compiled_input` takes a value of the kind `term`,
+  `user-function` or `program` in place of the text. A value of any other kind
+  fails with `FaultKind::Unsupported`, also one of the 12 kinds of a single term
+  shape, since one term would otherwise have two keys. A term was simplified when
+  it was built: `0*f` is the term `0`, which has neither the name `f` nor the
+  condition under which `f` has a value. A caller that must keep them passes the
+  source text, and so does one whose input is no value: an expression that is not
+  simplified, a `call`, or a definition that has not captured its values yet. The
+  encoding of a `user-function` holds the values that it has captured, so they are
+  not listed again, and their names do not stand among the variables. A `program`
+  has captured none: the bindings that it reads and the functions that it calls are
+  listed as for its text.
 - **Dependencies.** The list holds the name and the value of every binding that
   the request reads: the names that the
   [session contract](../session/contract.md#bound-names-in-operands) states for
@@ -441,7 +444,7 @@ External callers and command-line users access canonical value encoding,
 content digests, and pure-computation cache keys through these public entry
 names (all charging library functions take `context: &mut Context` last per
 [convention 1](../../conventions/public-api.md#1-request-context-last)).
-All are implemented, for the 50 value kinds that the registry holds so far:
+All are implemented, for the 52 value kinds that the registry holds so far:
 
 - **Library entries (`kalyx::encoding`):**
   - `encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>>`
@@ -500,7 +503,8 @@ of the other functions and of the commands:
 - **Vectors.** [`vectors/cache_key.tsv`](../../../vectors/README.md#cache-keys) holds
   55 inputs with their preimages and keys, which were computed outside the library.
   They vary every field that a request of this release can have, and hold a request
-  without a key and the lists of names that are refused.
+  without a key and the lists of names that are refused. Their compiled inputs are
+  all of the kind `term`.
   `the_vectors_give_their_preimages_and_keys` in `src/encoding/cache_key_tests.rs`
   reproduces them under the engine versions that they name.
 - **What the key holds.** In `tests/cache_key.rs`:
@@ -509,9 +513,12 @@ of the other functions and of the commands:
   `the_settings_of_an_approximate_request_are_in_its_key`,
   `a_stale_request_has_the_key_of_a_valid_one`,
   `the_dependencies_of_the_session_operations_change_their_keys`,
-  `a_rebound_list_of_roots_changes_the_key` and
-  `a_compiled_input_is_the_simplified_term`; for what has no key,
-  `only_a_term_is_a_compiled_input`, `a_request_that_reads_a_file_has_no_key` and
+  `a_rebound_list_of_roots_changes_the_key`,
+  `a_compiled_input_is_the_simplified_term` and
+  `a_function_with_its_values_and_a_program_are_compiled_inputs`, and in
+  `src/encoding/cache_key_tests.rs` `a_compiled_input_is_written_as_its_encoding`;
+  for what has no key, `only_a_term_a_function_or_a_program_is_a_compiled_input`,
+  `a_request_that_reads_a_file_has_no_key` and
   `a_dependency_above_the_limits_gives_no_key_and_the_request_runs`; and for the
   version, `the_engine_version_is_that_of_the_package` and, in
   `src/encoding/cache_key_tests.rs`, `a_preimage_begins_with_the_engine_version`.
@@ -538,8 +545,8 @@ When the planned modules land, their test suites must cover:
    returning `list()`.
 2. **Cache keys of later kinds.** Tests asserting that identical `RandomStream`
    (`0x4D`) states hit the same cache key while stepped counters and forked
-   streams produce distinct keys, and vectors of a compiled input of the kinds
-   `user-function` and `program`.
+   streams produce distinct keys. Vectors of a compiled input of the kinds
+   `user-function` and `program`, which `compute_cache_key` takes already.
 
 ## Extractability
 

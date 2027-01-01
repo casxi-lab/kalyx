@@ -1401,6 +1401,14 @@ pub enum Answer {
     /// `iter-product`, `iter-permutations`, `iter-combinations`, `col-elem`,
     /// `col-field`, `col-lookup`, `literal`).
     Iterator(Value),
+    /// A value of the kind `user-function`, a function with the values that it
+    /// has captured, which [`Value::as_user_function`] gives (`decode-value`,
+    /// `col-elem`, `col-field`, `col-lookup`, `literal`).
+    UserFunction(Value),
+    /// A value of the kind `program`, whose compiled form
+    /// [`Value::as_program`] gives (`decode-value`, `col-elem`, `col-field`,
+    /// `col-lookup`, `literal`).
+    Program(Value),
     /// The evidence of a decision on its own (`decode-value`, `col-elem`,
     /// `col-field`, `col-lookup`, `literal`).
     Evidence(Evidence),

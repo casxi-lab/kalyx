@@ -23,11 +23,11 @@ use super::polynomial::push_charged;
 use super::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, BaseScalarRing, Binary64Value,
     ErasedPolynomial, KIND_BINARY64, KIND_ITERATOR, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL,
-    KIND_RECORD, KIND_TERM, KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KindDescriptor, KindId, KindOrigin,
-    KindRegistry, List, RESERVED_SLOTS, TRUTH_STORAGE, TagClass, VALUE_KINDS, Value, classify_tag,
-    find_kind, find_kind_by_tag, find_reserved, find_reserved_by_tag, is_finite_bits, is_kind_name,
-    resolve_constructible_name, resolve_constructible_tag, truth_equal, truth_from_bool,
-    truth_stored_eq, truth_to_bool,
+    KIND_PROGRAM, KIND_RECORD, KIND_TERM, KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KIND_USER_FUNCTION,
+    KindDescriptor, KindId, KindOrigin, KindRegistry, List, RESERVED_SLOTS, TRUTH_STORAGE,
+    TagClass, VALUE_KINDS, Value, classify_tag, find_kind, find_kind_by_tag, find_reserved,
+    find_reserved_by_tag, is_finite_bits, is_kind_name, resolve_constructible_name,
+    resolve_constructible_tag, truth_equal, truth_from_bool, truth_stored_eq, truth_to_bool,
 };
 
 const SEMANTICS_DOC: &str = include_str!("../../docs/semantics.md");
@@ -80,15 +80,15 @@ fn make_number_field(
 }
 
 #[test]
-fn all_50_semantics_value_kinds_have_registry_entries() {
+fn all_52_semantics_value_kinds_have_registry_entries() {
     let semantics_kinds = semantics_value_kind_names();
     assert_eq!(
         semantics_kinds.len(),
-        50,
-        "expected 37 release 0.1-0.2 kinds, 4 numerical kinds, 5 collection kinds, iterator, binary64, polynomial and assumption-scope"
+        52,
+        "expected 37 release 0.1-0.2 kinds, 4 numerical kinds, 5 collection kinds, iterator, user-function, program, binary64, polynomial and assumption-scope"
     );
 
-    let expected_50: [(&str, u8, KindOrigin); 50] = [
+    let expected_52: [(&str, u8, KindOrigin); 52] = [
         ("term", 0x00, KindOrigin::Existing0102),
         ("divrem", 0x01, KindOrigin::Existing0102),
         ("gcdex", 0x02, KindOrigin::Existing0102),
@@ -136,18 +136,20 @@ fn all_50_semantics_value_kinds_have_registry_entries() {
         ("record", 0x47, KindOrigin::Release03),
         ("map", 0x48, KindOrigin::Release03),
         ("iterator", 0x49, KindOrigin::Release03),
+        ("user-function", 0x4A, KindOrigin::Release03),
+        ("program", 0x4B, KindOrigin::Release03),
         ("binary64", 0x4C, KindOrigin::Release03),
         ("polynomial", 0x4E, KindOrigin::Release03),
         ("assumption-scope", 0x4F, KindOrigin::Release03),
     ];
 
-    let expected_names: Vec<String> = expected_50
+    let expected_names: Vec<String> = expected_52
         .iter()
         .map(|(name, _, _)| (*name).to_owned())
         .collect();
     assert_eq!(semantics_kinds, expected_names);
 
-    for (name, tag, origin) in expected_50 {
+    for (name, tag, origin) in expected_52 {
         assert!(is_kind_name(name), "invalid kind name {name}");
         let by_name = find_kind(name).unwrap_or_else(|| panic!("missing kind {name}"));
         assert_eq!(by_name.name(), name);
@@ -161,11 +163,15 @@ fn all_50_semantics_value_kinds_have_registry_entries() {
         assert_eq!(KindId::from_name(name).unwrap(), by_name.id());
     }
 
-    // 50 active built-in kinds + 4 reserved slots = 54 slots total.
-    assert_eq!(VALUE_KINDS.len(), 50);
-    assert_eq!(VALUE_KINDS.len() + RESERVED_SLOTS.len(), 54);
+    // 52 active built-in kinds + 4 reserved slots = 56 slots total.
+    assert_eq!(VALUE_KINDS.len(), 52);
+    assert_eq!(VALUE_KINDS.len() + RESERVED_SLOTS.len(), 56);
     assert_eq!(find_kind("iterator"), Some(KIND_ITERATOR));
     assert!(!KIND_ITERATOR.has_input_syntax());
+    for written in [KIND_USER_FUNCTION, KIND_PROGRAM] {
+        assert_eq!(find_kind(written.name()), Some(written));
+        assert!(written.has_input_syntax(), "{}", written.name());
+    }
     assert_eq!(find_kind("binary64"), Some(KIND_BINARY64));
     assert_eq!(find_kind_by_tag(0x4C), Some(KIND_BINARY64));
     assert_eq!(KIND_BINARY64.origin(), KindOrigin::Release03);
@@ -417,7 +423,7 @@ fn all_four_reserved_slots_are_unconstructible_with_unsupported() {
 
     // Unassigned tags in every non-active partition fail with InvalidEncoding.
     for unassigned in [
-        0x25, 0x3F, 0x4A, 0x50, 0x60, 0xBF, 0xC4, 0xCF, 0xD0, 0xE0, 0xFF,
+        0x25, 0x3F, 0x4D, 0x50, 0x60, 0xBF, 0xC4, 0xCF, 0xD0, 0xE0, 0xFF,
     ] {
         assert_eq!(classify_tag(unassigned), TagClass::Unassigned);
         assert_eq!(

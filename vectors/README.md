@@ -37,8 +37,8 @@ rows of the pending slices. [Full vectors](#full-vectors) states where the
 files come from, how their fields are written, how their values map to kalyx
 and how the tests read them.
 
-`value_encoding.tsv` holds 126 vectors of the value encoding of release 0.3: 76 encodings
-and 50 malformed inputs. [Value encodings](#value-encodings) states its format.
+`value_encoding.tsv` holds 136 vectors of the value encoding of release 0.3: 80 encodings
+and 56 malformed inputs. [Value encodings](#value-encodings) states its format.
 
 `cache_key.tsv` holds 55 vectors of the keys under which a host stores results.
 [Cache keys](#cache-keys) states its format.
@@ -133,9 +133,10 @@ id	encoding	result	sha256
 | `sha256` | For `ok`, the SHA-256 digest of the bytes, in the same digits; for an error, `-`. |
 
 The bytes of an `ok` vector are the only encoding of their value: decoding and encoding
-again gives them back. They cover each of the 50 value kinds that the library encodes, the
+again gives them back. They cover each of the 52 value kinds that the library encodes, the
 rings of an erased polynomial, the stages and states of iterators, empty and nested
-containers, and values of the greatest default depth. The
+containers, functions that have captured functions, and values of the greatest default
+depth. The
 [contract of the encoding](../docs/components/encoding/contract.md) states the format of the
 bytes.
 

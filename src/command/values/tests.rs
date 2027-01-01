@@ -6,6 +6,7 @@ use std::cell::Cell;
 
 use crate::assumptions::Assumptions;
 use crate::context::{CancelFlag, Storage, StorageCost};
+use crate::program::function_tests::{function, program_value};
 use crate::syntax::parse_scope;
 use crate::{Context, ErrorKind, LimitAmount, LimitField, LimitId, LimitScope, Limits};
 
@@ -161,12 +162,21 @@ fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
     )
     .unwrap();
 
+    let function = function("fn h(x) = x + a", &[("a", &text_val)]);
+    let program = program_value("{ let a = 1; a }");
+
     for (kind, original, answer) in [
         ("text", text_val.clone(), Answer::Text(text_val)),
         ("tuple", tuple_val.clone(), Answer::Tuple(tuple_val)),
         ("record", record_val.clone(), Answer::Record(record_val)),
         ("map", map_val.clone(), Answer::Map(map_val)),
         ("iterator", iter_val.clone(), Answer::Iterator(iter_val)),
+        (
+            "user-function",
+            function.clone(),
+            Answer::UserFunction(function),
+        ),
+        ("program", program.clone(), Answer::Program(program)),
     ] {
         let expected_cost = original.storage();
         let value = value_of(&answer, c).unwrap();
@@ -178,6 +188,8 @@ fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
             Answer::Record(v) if kind == "record" => v,
             Answer::Map(v) if kind == "map" => v,
             Answer::Iterator(v) if kind == "iterator" => v,
+            Answer::UserFunction(v) if kind == "user-function" => v,
+            Answer::Program(v) if kind == "program" => v,
             other => panic!("{kind}: unexpected {other:?}"),
         };
         assert_eq!(round_tripped.storage(), expected_cost);

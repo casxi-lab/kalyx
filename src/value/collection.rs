@@ -42,15 +42,19 @@ use crate::context::{Storage, StorageCost};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Truth};
 
 use super::Value;
-use display::{Names, write_container, write_quoted};
+use display::{Names, write_container};
 use tree::{Atom, CostSum};
 
+pub(super) use iteration::same_closures;
+
+pub(crate) use display::{write_integer, write_quoted};
 pub(crate) use iteration::{
-    EnumerationKind, Node, Stage, check_depth, own_cost, range_count, zip_forecast,
+    EnumerationKind, Node, Stage, check_depth, own_cost, range_count, release_captures,
+    zip_forecast,
 };
 pub(crate) use key::{Key, is_identifier};
 pub(crate) use literal::{LiteralItem, LiteralSource, finished};
-pub(crate) use tree::{Tree, compare_keys, container};
+pub(crate) use tree::{Tree, add_cost, compare_keys, container};
 
 pub use iteration::{IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue};
 pub use key::MapKey;
@@ -357,7 +361,7 @@ impl Map {
 
 /// `cost`, checked against the limits as the cost of one value; a sum beyond
 /// `u64::MAX` exceeds the limit of the component that overflowed.
-fn admitted(cost: CostSum, context: &Context) -> Result<Storage> {
+pub(crate) fn admitted(cost: CostSum, context: &Context) -> Result<Storage> {
     match cost {
         Ok(cost) => {
             context.check_storage(cost, LimitScope::Value)?;

@@ -21,6 +21,7 @@ use super::*;
 use crate::Limits;
 use crate::context::Storage;
 use crate::number::Integer;
+use crate::program::function_tests::{function, program_value};
 use crate::syntax::parse_literal;
 use crate::test_support::{Sequence, case};
 use crate::value::{EnumerationKind, IteratorForecast, IteratorValue, MapKey, Stage, own_cost};
@@ -184,6 +185,27 @@ fn a_repeated_list_needs_exactly_its_resources_and_is_cancelled_at_every_charge(
     let bytes = "01 49 01 FF 07 45 02 FF 17 00 01 FF 01 FF 17 00 02 FF 01 FF";
     let value = valued(repeat(&ints(&[1, 2])));
     check_representative(&value, bytes, &needs(5, 43, 3, 2, 0));
+}
+
+// The function costs (2, 10) with its name and its parameter, its body (5, 12), the
+// captured number with its name (1, 8), and the captured function (4, 20).
+#[test]
+fn a_function_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let inner = function("fn g() := { \"é\" }", &[]);
+    let value = function("fn f(x) = a + 2*x", &[("b", &inner), ("a", &int(7))]);
+    let bytes = "01 4A 01 FF 66 00 01 FF 01 FF 78 \
+        06 02 FF 00 03 01 FF 61 07 02 FF 00 00 02 FF 01 FF 03 01 FF 78 \
+        02 FF 01 FF 61 17 00 07 FF 01 FF 01 FF 62 4A 01 FF 67 01 FF 01 FF 1B 0F 02 FF C3 A9 FF";
+    check_representative(&value, bytes, &needs(12, 50, 4, 3, 2));
+}
+
+#[test]
+fn a_program_needs_exactly_its_resources_and_is_cancelled_at_every_charge() {
+    let value = program_value("{ let ab = 1.5; for k in s do { ab }; run iter-list([k]) }");
+    let bytes = "01 4B 03 FF 1C 02 FF 61 62 00 03 FF 02 FF \
+        1E 01 FF 6B 03 01 FF 73 01 FF 1B 03 02 FF 61 62 \
+        1B 22 09 FF 69 74 65 72 2D 6C 69 73 74 01 FF 00 10 01 FF 03 01 FF 6B";
+    check_representative(&value, bytes, &needs(13, 39, 4, 2, 9));
 }
 
 /// A record of the real root of $x^3 - 2$ and a term, and of the pairs of a

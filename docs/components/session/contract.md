@@ -707,8 +707,8 @@ text, or in parentheses, it stands for its terms.
   storage and shares the stored value for one unit, without copying its
   payload. When returning a whole bound value as the answer, `simplify` and
   `literal` share a `term` (in `literal`), `text`, `list`, `tuple`, `record`,
-  `map` or `iterator` and copy a `truth` directly, each for that one unit
-  alone, and for any
+  `map`, `iterator`, `user-function` or `program` and copy a `truth` directly,
+  each for that one unit alone, and for any
   other kind also copy its payload for the answer, charging its nodes and bytes
   — so on such a kind `simplify` and `literal` charge one unit more than an
   operation such as `set` that copies the payload directly from the binding. Of
@@ -885,8 +885,8 @@ against it.
   assumptions are not bindings, so they stay and still count against the
   storage, and the number of removed bindings counts bindings only.
 - **Binding a value and reading it back.** A `term`, the collection values
-  (`text`, `list`, `tuple`, `record` and `map`) and an `iterator` are
-  reference-counted, so the answer of a request and the binding share them, and
+  (`text`, `list`, `tuple`, `record` and `map`), an `iterator`, a
+  `user-function` and a `program` are reference-counted, so the answer of a request and the binding share them, and
   a `truth` value is copied
   directly; binding or reading back any of these charges one unit without
   copying a payload. The payload of every other kind is copied once when
@@ -943,8 +943,8 @@ for each distinct symbol of the two.
 | Finding a name (`get`, `session-get`, each distinct name in an operand that is an expression, an operand that is written as a name, each place of a bare name in a collection literal) | $m + 1$ units | $O(\log n)$ comparisons |
 | Giving the names of an operand their values | writing each stored value as a term, one unit for each place of a name, and building the operand; in a function expression the place of a value that is no `function-value` also costs the walk that finds its domain, a `defined` around a stored function value builds the terms that ask for its condition, and in the first operand of a `derivative` or a `substitute` the place of a `function-value` costs the walk that finds its domain, one pass over the parts of its condition and of this domain, and the summands of those that are new; in `approx`, for each text that names a ball, a copy of each of its balls and a walk of the values of its names for their symbols; the walk of the $t$ nodes that finds the names is not charged. When a `derivative` or a `substitute` around a name binds a symbol, also one walk of its value; when such a call binds another symbol instead, also a walk of the values of all names, the bytes that are new in the text, and reading it a second time; and when the first operand of some `derivative` or `substitute` holds a name with a value, reading and building each order in the operand that is neither a numeral nor a single symbol, or is the name of a value that can stand there and is no number, and whose `derivative` has a symbol in its first operand, once more for each `derivative` in whose order it is | only through the lookups |
 | The assumptions of stored function values | one merge for each of these values that the building of a text comes to; for `approx` one more for each `binding` that brings facts; for `f-subs`, when a `binding` brings facts, also leaving out the facts about the replaced symbols and one merge for each `binding` | no |
-| Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record`, `map` and `iterator` also the nodes and bytes of the value, before its payload is copied | no |
-| Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map` or `iterator`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
+| Binding a value | one unit; for a kind other than `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` and `program` also the nodes and bytes of the value, before its payload is copied | no |
+| Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` or `program`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |

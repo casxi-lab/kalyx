@@ -223,10 +223,44 @@ fn a_compiled_input_is_the_simplified_term() {
     assert_ne!(sources[1], compiled(&zero));
 }
 
-// The kinds `user-function` and `program` get values later; until then no
-// bytes give one, and the test of a compiled input of theirs starts here.
+// The function `f` with the value that it has captured, and a program, from
+// their encodings. Each has a key of its own, which the text of the same unit
+// does not have.
 #[test]
-fn only_a_term_is_a_compiled_input() {
+fn a_function_with_its_values_and_a_program_are_compiled_inputs() {
+    let c = &mut context(wide());
+    let function = |a: u8, c: &mut Context| {
+        // `fn f() = a` with `a` as a number.
+        let head = [0x01, 0x4A, 0x01, 0xFF, b'f', 0x00, 0xFF];
+        let body = [0x03, 0x01, 0xFF, b'a'];
+        let values = [
+            0x01, 0xFF, 0x01, 0xFF, b'a', 0x17, 0x00, 0x01, 0xFF, a, 0xFF,
+        ];
+        decode_value(&[&head[..], &body, &values].concat(), c).unwrap()
+    };
+    // `{ a }`.
+    let program = [0x01, 0x4B, 0x01, 0xFF, 0x1B, 0x03, 0x01, 0xFF, b'a'];
+    let program = decode_value(&program, c).unwrap();
+    let (one, again, two) = (function(1, c), function(1, c), function(2, c));
+    assert_eq!(one.display(c).unwrap(), two.display(c).unwrap());
+
+    let request = Request::new("simplify", "", "");
+    let compiled = |value| key(&CacheKeyInput::new(&request).with_compiled_input(value));
+    assert_eq!(compiled(&one), compiled(&again));
+    let mut keys = vec![compiled(&one), compiled(&two), compiled(&program)];
+    for value in [&one, &program] {
+        let text = value.display(c).unwrap();
+        keys.push(key(&CacheKeyInput::new(&Request::new(
+            "simplify", "", &text,
+        ))));
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), 5);
+}
+
+#[test]
+fn only_a_term_a_function_or_a_program_is_a_compiled_input() {
     let request = Request::new("simplify", "", "x");
     let c = &mut context(wide());
     let number = decode_value(&[0x01, 0x17, 0x00, 0x01, 0xFF, 0x01, 0xFF], c).unwrap();
@@ -238,10 +272,6 @@ fn only_a_term_is_a_compiled_input() {
         let input = CacheKeyInput::new(&request).with_compiled_input(value);
         let error = compute_cache_key(&input, c).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
-    }
-    for tag in [0x4A, 0x4B] {
-        let error = decode_value(&[0x01, tag, 0xFF], c).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::InvalidEncoding));
     }
 }
 
