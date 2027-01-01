@@ -1005,6 +1005,10 @@ fn derive_session_cache_key(
                 var_owned.push((name, VariableBinding::SessionBound));
             }
         } else {
+            assert!(
+                session.get(&name, version, c).unwrap().is_none(),
+                "expected unbound free name {name:?}"
+            );
             var_owned.push((name, VariableBinding::FreeSymbolic));
         }
     }

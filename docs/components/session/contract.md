@@ -893,11 +893,13 @@ does. Outside a session no operand has a function to call.
   `eval` of `f(1)` takes one, as `call f(1)` does.
 - **Charges.** In a session that binds a user function, the text of each of these
   expressions and literals that has a `(`, whether it has a call or not, charges one unit
-  for each binding and the bytes of the names of the functions, as `program`,
-  `fn`, `call` and `deps` do for their input. An operand is one such text, but the end points of a ball in a `binding`, and
-  the numbers behind `abs:` and `rel:`, are one each. A text without a `(`, an operand of
-  another kind, and every operand in a session that binds no function charge nothing for
-  the functions. A text with a call also charges one unit for each node of the compiled
+  for each binding and the bytes of the names of the functions. An operand is one such
+  text, but the end points of a ball in a `binding`, and the numbers behind `abs:` and
+  `rel:`, are one each. A text without a `(`, an operand of another kind, and every
+  operand in a session that binds no function charge nothing for the functions.
+  `program`, `fn`, `call` and `deps` charge this for their input in every session with a
+  binding, whether or not the text has a `(` or the session binds a function. A text with
+  a call also charges one unit for each node of the compiled
   expression when it is compiled and one when its calls begin to run; the steps to its
   calls and those of the functions, as the program contract states them; the reading and
   the building of each condition and each order that decides which calls run; the
