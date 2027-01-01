@@ -49,12 +49,14 @@ iterator	G01	light	ok	01 t49 n01FF [ t00 ( t45 n02FF [ ( t17 c00 n01FF n01FF ) |
 user-function	G01	light	ok	01 t4A n01FF 66 c00 n01FF [ n01FF 78 ] t07 n02FF c00 t03 n01FF 61 t05 t03 n01FF 78 t00 n02FF n01FF n01FF [ n01FF 61 ( t17 c00 n01FF n02FF ) ]
 program	G01	light	ok	01 t4B n03FF [ t1C n01FF 73 t00 nFF n01FF | t1E n01FF 6B t10 n02FF [ t00 n01FF n01FF | t00 n02FF n01FF ] n01FF [ t1C n01FF 73 t06 n02FF c00 t03 n01FF 73 t03 n01FF 6B ] | t1B t03 n01FF 73 ]
 binary64	G01	light	ok	01 t4C 3FF8000000000000
+random-stream	G01	light	ok	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F n2D01FF n02FF [ nFF | n07FF ]
 polynomial	G01	light	ok	01 t4E c00 n01FF 78 n02FF [ nFF c01 n03FF n01FF | n02FF c00 n01FF n01FF ]
 assumption-scope	G01	light	ok	01 t4F n02FF [ n01FF 78 c0A | n01FF 79 c0A ]
 polynomial-prime-field	G02	light	ok	01 t4E c01 n07FF n01FF 78 n02FF [ nFF n03FF | n01FF n01FF ]
 polynomial-number-field	G02	heavy	ok	01 t4E c02 n02FF n01FF [ nFF c01 n02FF n01FF ] c01 n01FF n01FF 78 n02FF [ nFF n01FF [ nFF c00 n02FF n01FF ] | n01FF n01FF [ n01FF c00 n01FF n01FF ] ]
 polynomial-integers	G02	light	ok	01 t4E c03 n01FF 78 n02FF [ nFF c01 n03FF | n02FF c00 n01FF ]
 polynomial-residue-ring	G02	light	ok	01 t4E c04 n06FF n01FF 78 n02FF [ nFF n05FF | n01FF n01FF ]
+random-stream-of-greatest-numbers	G02	light	ok	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F n00081C3846381C0801FF n01FF [ n00081C3846381C0801FF ]
 iterator-range	G03	light	ok	01 t49 n01FF [ t01 c00 nFF c00 n02FF c00 n01FF ]
 iterator-counter	G03	light	ok	01 t49 n01FF [ t02 c00 nFF c00 n01FF ]
 iterator-zip	G03	light	ok	01 t49 n03FF [ t01 c00 nFF c00 n03FF c00 n01FF | t02 c00 nFF c00 n01FF | t03 nFF n01FF c00 ]
@@ -90,7 +92,7 @@ reserved-tag-c2	G09	malformed	Unsupported	01 tC2
 reserved-tag-c3	G09	malformed	Unsupported	01 tC3
 user-function-tag-alone	G09	malformed	InvalidEncoding	01 t4A
 program-tag-alone	G09	malformed	InvalidEncoding	01 t4B
-unassigned-tag-4d	G09	malformed	InvalidEncoding	01 t4D
+random-stream-tag-alone	G09	malformed	InvalidEncoding	01 t4D
 unassigned-tag-d0	G09	malformed	InvalidEncoding	01 tD0
 text-not-utf8	G10	malformed	InvalidEncoding	01 t44 n01FF C3
 text-length-one-more	G10	malformed	InvalidEncoding	01 t44 n02FF 61
@@ -103,7 +105,7 @@ map-key-twice	G10	malformed	InvalidEncoding	01 t48 n02FF [ t01 c00 n01FF ( t23 c
 map-key-tag-03	G10	malformed	InvalidEncoding	01 t48 n01FF [ t03 c00 ( t23 c11 ) ]
 map-key-boolean-02	G10	malformed	InvalidEncoding	01 t48 n01FF [ t00 c02 ( t23 c11 ) ]
 list-of-reserved-tag	G11	malformed	Unsupported	01 t45 n01FF [ ( tC0 ) ]
-list-of-unassigned-tag	G11	malformed	InvalidEncoding	01 t45 n01FF [ ( t4D ) ]
+list-of-unassigned-tag	G11	malformed	InvalidEncoding	01 t45 n01FF [ ( t50 ) ]
 list-of-reserved-name	G11	malformed	InvalidEncoding	01 t45 n01FF [ ( t1B n02FF 7069 ) ]
 list-of-unreadable-payload	G11	malformed	InvalidEncoding	01 t45 n01FF [ ( t00 l03FF { t17 c00 01 } ) ]
 cursor-beyond-the-end	G12	malformed	InvalidEncoding	01 t49 n01FF [ t00 ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) n03FF ]
@@ -139,3 +141,11 @@ function-with-a-built-in-name	G16	malformed	InvalidEncoding	01 t4A n03FF 73696E 
 function-body-with-a-string	G16	malformed	InvalidEncoding	01 t4A n01FF 66 c00 nFF t0F n01FF 61 nFF
 program-without-statements	G16	malformed	InvalidEncoding	01 t4B nFF
 program-return-before-the-end	G16	malformed	InvalidEncoding	01 t4B n02FF [ t1F t00 n01FF n01FF | t1B t00 n01FF n01FF ]
+random-stream-algorithm-00	G17	malformed	InvalidEncoding	01 t4D c00 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F nFF nFF
+random-stream-algorithm-02	G17	malformed	InvalidEncoding	01 t4D c02 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F nFF nFF
+random-stream-key-of-31-bytes	G17	malformed	InvalidEncoding	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E
+random-stream-counter-with-a-zero-digit	G17	malformed	InvalidEncoding	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F 0100FF nFF
+random-stream-counter-2-to-the-64	G17	malformed	ResourceLimit	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F n01081C3846381C0801FF nFF
+random-stream-label-2-to-the-64	G17	malformed	ResourceLimit	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F nFF n01FF [ n01081C3846381C0801FF ]
+random-stream-of-129-labels	G17	malformed	ResourceLimit	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F nFF n81FF
+random-stream-without-its-last-label	G17	malformed	InvalidEncoding	01 t4D c01 000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F nFF n02FF n07FF

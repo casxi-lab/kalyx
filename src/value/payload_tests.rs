@@ -17,6 +17,7 @@ use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRin
 use crate::number::{Integer, Rational};
 use crate::numerical::{ComplexBall, NumericMethod, Precision, RealBall, Rounding, round_rational};
 use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::random::RandomStream;
 use crate::real_roots::{
     ComplexRoots, FieldElement, RealRoots, isolate_complex_roots, isolate_real_roots,
 };
@@ -232,6 +233,11 @@ fn example(name: &str, other: bool) -> Value {
             );
             atom_of(name, parse_scope(source, context).unwrap())
         }
+        "random-stream" => {
+            let stream = RandomStream::from_key_bytes([0xA5; 32]);
+            let stream = stream.fork(pick(other, 1, 2), context).unwrap();
+            atom_of(name, stream.next_block(context).unwrap().stream)
+        }
         _ => panic!("no example of the kind {name}"),
     }
 }
@@ -313,6 +319,8 @@ payload_tests! {
         "union(Iio(-1), Ioi(1))", Truth::False;
     a_relation_is_a_payload: "relation",
         "completeness=unsolved; solutions=union(); domain=reals(); residual=sin(x) > 0", Truth::Unknown;
+    a_random_stream_is_a_payload: "random-stream",
+        "random-stream(chacha20, key=0x6d45af738e0186eddce04cbd0e0cf176b14ddf59a8e56d8d58ea3b0aaa1816eb, counter=1, path=[1])", Truth::False;
     a_scope_is_a_payload: "assumption-scope",
         "x: positive, x: !integer, y: !real", Truth::False;
 }

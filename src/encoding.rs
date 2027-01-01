@@ -70,6 +70,7 @@ mod round_trip_tests;
 mod seed_tests;
 mod sets;
 mod stages;
+mod streams;
 #[cfg(test)]
 mod term_boundary_tests;
 #[cfg(test)]
@@ -82,10 +83,11 @@ mod writer;
 use crate::context::StorageCost;
 use crate::digest::sha256;
 use crate::number::Rational;
+use crate::random::RandomStream;
 use crate::term::Term;
 use crate::value::{
-    AtomPayload, Binary64Value, ErasedPolynomial, KIND_BINARY64, KindDescriptor, Value,
-    resolve_constructible_tag,
+    AtomPayload, Binary64Value, ErasedPolynomial, KIND_BINARY64, KIND_RANDOM_STREAM,
+    KindDescriptor, Value, resolve_constructible_tag,
 };
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result};
 
@@ -107,6 +109,7 @@ use pieces::{Piece, list_pieces, write_pieces};
 use polynomials::{check_polynomial, read_polynomial, write_polynomial};
 use reader::Reader;
 use results::{LeafKind, join_structured, read_leaf_value, split_structured, write_leaf};
+use streams::{read_stream, write_stream};
 use terms::{
     CALL_SHAPE, COMPLEX_ROOT_SHAPE, CONDITION_SHAPE, FORMAL_SHAPE, NAMED_SHAPE, NUMBER_SHAPE,
     PIECEWISE_SHAPE, POWER_SHAPE, PRODUCT_SHAPE, REAL_ROOT_SHAPE, SUM_SHAPE, SYMBOL_SHAPE,
@@ -115,6 +118,9 @@ use writer::Writer;
 
 /// The wire tag of the kind `binary64`.
 const BINARY64_TAG: u8 = KIND_BINARY64.tag();
+
+/// The wire tag of the kind `random-stream`.
+const STREAM_TAG: u8 = KIND_RANDOM_STREAM.tag();
 
 /// The check that a receiver runs on the value of a stored verifiable result
 /// before it trusts it.
@@ -157,6 +163,8 @@ enum NestingKind {
 enum AtomKind {
     Number,
     Binary64,
+    /// The random streams, whose path counts against `max_depth`.
+    Stream,
     /// The other kinds whose payload has no length.
     Leaf(LeafKind),
     /// The numerical values, whose payload has no length either.
@@ -351,6 +359,7 @@ fn atom_kind(tag: u8) -> Result<AtomKind> {
         0x42 => Ok(AtomKind::Numeric(NumericKind::ComplexBall)),
         0x43 => Ok(AtomKind::Numeric(NumericKind::RoundedReal)),
         BINARY64_TAG => Ok(AtomKind::Binary64),
+        STREAM_TAG => Ok(AtomKind::Stream),
         0x4E => Ok(AtomKind::Polynomial),
         0x4F => Ok(AtomKind::Leaf(LeafKind::Scope)),
         _ => Err(Error::new(
@@ -385,8 +394,8 @@ fn admitted_payload<'a>(
 /// Charges nothing for a `number`, a `binary64`, a `truth` and an `evidence`,
 /// one unit per term that is written for a `polynomial`, also for those of its
 /// ring and its coefficients, and the charges of writing the payload for an
-/// `assumption-scope`; for the other kinds, these charges and one unit per byte
-/// for reading it once.
+/// `assumption-scope` and a `random-stream`; for the other kinds, these charges
+/// and one unit per byte for reading it once.
 fn checked_payload<'a>(
     atom: AtomKind,
     value: &'a Value,
@@ -397,6 +406,10 @@ fn checked_payload<'a>(
         AtomKind::Number => Ok((Payload::Number(checked_number(value, context)?), 1)),
         AtomKind::Binary64 => match value.as_binary64() {
             Some(scalar) => Ok((Payload::Binary64(scalar.to_bits()), 0)),
+            None => Err(foreign_payload()),
+        },
+        AtomKind::Stream => match value.downcast_atom::<RandomStream>() {
+            Some(stream) => Ok((Payload::Leaf(write_stream(stream, context)?), 0)),
             None => Err(foreign_payload()),
         },
         AtomKind::Leaf(kind) => match write_leaf(kind, value, is_whole, context)? {
@@ -622,6 +635,10 @@ fn read_atom(
             let scalar = Binary64Value::from_bits(bits, context)?;
             standing.admit(scalar.atom_storage(), context)?;
             Ok(AtomRead::of(Value::from_binary64(scalar, context)?, 0))
+        }
+        AtomKind::Stream => {
+            let stream = read_stream(standing, reader, context)?;
+            Ok(AtomRead::of(Value::from_random_stream(stream, context)?, 0))
         }
         AtomKind::Leaf(leaf) => read_leaf_value(leaf, kind, standing, reader, context),
         AtomKind::Numeric(numeric) => read_numeric(numeric, kind, standing, reader, context),

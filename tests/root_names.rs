@@ -47,6 +47,14 @@
 //! through another name of the module. Neither check follows the arguments
 //! from `main` through the program, and a function inside another item counts
 //! as part of that item. Both skip the items that only tests compile.
+//!
+//! The last check holds the pseudo-random sequences that tests draw their
+//! inputs from out of the library: no item that a build without tests compiles
+//! has one of the constants of [`GENERATOR_CONSTANTS`]. It reads the numbers of
+//! the files under `src/`, in any base and with any digit separators, and skips
+//! the items marked `#[cfg(test)]` and the files of the modules that such an
+//! item declares, with the files below them. A generator with other constants,
+//! or with one that is computed, is not seen.
 
 #![allow(
     clippy::expect_used,
@@ -81,13 +89,14 @@ const OPTIONS: [&str; 8] = [
     "-h",
 ];
 
-/// A token of Rust source: an identifier, a punctuation character or the
-/// text of a string literal, between its quotes and with its escapes as
-/// written.
+/// A token of Rust source: an identifier, a punctuation character, a number
+/// as written, or the text of a string literal, between its quotes and with
+/// its escapes as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
     Identifier(String),
     Punct(char),
+    Number(String),
     Text(String),
 }
 
@@ -95,12 +104,13 @@ enum Token {
 /// left out entirely, since no name of the crate root is one.
 fn tokens(source: &str) -> Result<Vec<Token>, String> {
     let mut tokens = tokens_with_text(source)?;
-    tokens.retain(|token| !matches!(token, Token::Text(_)));
+    tokens.retain(|token| !matches!(token, Token::Number(_) | Token::Text(_)));
     Ok(tokens)
 }
 
-/// The tokens of `source` with its string literals, raw strings and byte
-/// strings included, and without comments and the other literals.
+/// The tokens of `source` with its numbers and its string literals, raw
+/// strings and byte strings included, and without comments and the character
+/// literals.
 fn tokens_with_text(source: &str) -> Result<Vec<Token>, String> {
     let characters: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
@@ -136,11 +146,13 @@ fn tokens_with_text(source: &str) -> Result<Vec<Token>, String> {
             }
             tokens.push(Token::Identifier(characters[start..index].iter().collect()));
         } else if character.is_ascii_digit() {
+            let start = index;
             while index < characters.len()
                 && (characters[index] == '_' || characters[index].is_alphanumeric())
             {
                 index += 1;
             }
+            tokens.push(Token::Number(characters[start..index].iter().collect()));
         } else {
             tokens.push(Token::Punct(character));
             index += 1;
@@ -723,11 +735,9 @@ fn compare_enums(files: &[(String, String)], list: &str) -> Result<usize, String
     }
 }
 
-/// The top-level items of `source` with their tokens, string literals
-/// included. A function is given by its name and any other item by its first
-/// word, such as `const`. Items marked `#[cfg(test)]` are skipped; the file of
-/// a module that only tests declare is read as every other file.
-fn items(source: &str) -> Result<Vec<(String, Vec<Token>)>, String> {
+/// The top-level items of `source` with their tokens, numbers and string
+/// literals included, each with whether it is marked `#[cfg(test)]`.
+fn marked_items(source: &str) -> Result<Vec<(bool, Vec<Token>)>, String> {
     let word = |name: &str| Token::Identifier(name.to_owned());
     let test_only = [
         word("cfg"),
@@ -754,10 +764,21 @@ fn items(source: &str) -> Result<Vec<(String, Vec<Token>)>, String> {
         }
         let start = reader.index;
         reader.skip_item()?;
+        items.push((skipped, reader.tokens[start..reader.index].to_vec()));
+    }
+    Ok(items)
+}
+
+/// The top-level items of `source` with their tokens, string literals
+/// included. A function is given by its name and any other item by its first
+/// word, such as `const`. Items marked `#[cfg(test)]` are skipped; the file of
+/// a module that only tests declare is read as every other file.
+fn items(source: &str) -> Result<Vec<(String, Vec<Token>)>, String> {
+    let mut items = Vec::new();
+    for (skipped, item) in marked_items(source)? {
         if skipped {
             continue;
         }
-        let item = &reader.tokens[start..reader.index];
         let body = item
             .iter()
             .position(|token| *token == Token::Punct('{'))
@@ -773,9 +794,90 @@ fn items(source: &str) -> Result<Vec<(String, Vec<Token>)>, String> {
             (None, Token::Identifier(first)) => first.clone(),
             (None, token) => return Err(format!("an item that starts with {token:?}")),
         };
-        items.push((name, item.to_vec()));
+        items.push((name, item));
     }
     Ok(items)
+}
+
+/// The constants by which the generators of the tests are known: the increment
+/// and the two multipliers of SplitMix64, and the multiplier and the increment
+/// of a linear congruential sequence.
+const GENERATOR_CONSTANTS: [u128; 5] = [
+    0x9E37_79B9_7F4A_7C15,
+    0xBF58_476D_1CE4_E5B9,
+    0x94D0_49BB_1331_11EB,
+    6_364_136_223_846_793_005,
+    1_442_695_040_888_963_407,
+];
+
+/// The value of the integer literal `text`, whatever its base, its separators
+/// and its type are; `None` for a part of a floating-point literal.
+fn number_value(text: &str) -> Option<u128> {
+    let digits = text.replace('_', "");
+    let (base, digits) = match digits.get(..2) {
+        Some("0x") => (16, &digits[2..]),
+        Some("0o") => (8, &digits[2..]),
+        Some("0b") => (2, &digits[2..]),
+        _ => (10, &digits[..]),
+    };
+    let end = digits.find(|digit: char| !digit.is_digit(base));
+    u128::from_str_radix(&digits[..end.unwrap_or(digits.len())], base).ok()
+}
+
+/// The start of the paths of the files that a module declared in `file` has:
+/// `src/` for the two roots and the directory of its name for any other file.
+fn module_directory(file: &str) -> String {
+    match file {
+        "src/lib.rs" | "src/main.rs" => "src/".to_owned(),
+        _ => format!("{}/", file.strip_suffix(".rs").unwrap()),
+    }
+}
+
+/// The modules that only tests declare, each as the path of its files without
+/// the ending: an item `mod name;` marked `#[cfg(test)]`.
+fn test_modules(files: &[(String, String)]) -> Result<Vec<String>, String> {
+    let mut modules = Vec::new();
+    for (file, source) in files {
+        for (is_marked, item) in marked_items(source)? {
+            if let [
+                ..,
+                Token::Identifier(keyword),
+                Token::Identifier(name),
+                Token::Punct(';'),
+            ] = &item[..]
+                && is_marked
+                && keyword == "mod"
+            {
+                modules.push(format!("{}{name}", module_directory(file)));
+            }
+        }
+    }
+    Ok(modules)
+}
+
+/// The generator constants in the items of `files` that a build without tests
+/// compiles, each as its file and its value, and how many files were read.
+fn generators(files: &[(String, String)]) -> Result<(Vec<(String, u128)>, usize), String> {
+    let modules = test_modules(files)?;
+    let is_test = |file: &str| {
+        modules.iter().any(|module| {
+            let rest = file.strip_prefix(module.as_str());
+            rest.is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))
+        })
+    };
+    let (mut found, mut read) = (Vec::new(), 0);
+    for (file, source) in files.iter().filter(|(file, _)| !is_test(file)) {
+        read += 1;
+        for (is_marked, item) in marked_items(source)? {
+            let numbers = item.iter().filter_map(|token| match token {
+                Token::Number(text) if !is_marked => number_value(text),
+                _ => None,
+            });
+            let constants = numbers.filter(|number| GENERATOR_CONSTANTS.contains(number));
+            found.extend(constants.map(|number| (file.clone(), number)));
+        }
+    }
+    Ok((found, read))
 }
 
 /// Whether the string literal `text` names an option, of the program or not,
@@ -904,7 +1006,7 @@ fn compare(source: &str, list: &str) -> Result<(), String> {
 #[test]
 fn the_crate_root_has_exactly_the_listed_public_names() {
     compare(LIB, LIST).unwrap();
-    assert_eq!(root_names(LIB).unwrap().len(), 44);
+    assert_eq!(root_names(LIB).unwrap().len(), 45);
 }
 
 // A public name added to the crate root without the list changing fails the
@@ -1055,7 +1157,7 @@ fn every_public_enum_is_listed_and_non_exhaustive_but_the_exceptions() {
             .iter()
             .any(|(file, _)| file == "src/number/integer.rs")
     );
-    assert_eq!(compare_enums(&files, ENUMS).unwrap(), 50);
+    assert_eq!(compare_enums(&files, ENUMS).unwrap(), 51);
     let exceptions: Vec<String> = listed_enums(ENUMS)
         .unwrap()
         .into_iter()
@@ -1396,4 +1498,84 @@ fn a_second_place_that_reads_the_arguments_fails_the_check() {
     assert_eq!(source.matches(read).count(), 1);
     *source = source.replace(read, "Vec::new()");
     assert!(only_main_reads_the_arguments(&unread).is_err());
+}
+
+// The sequences that tests draw their inputs from are compiled by tests alone.
+#[test]
+fn no_generator_of_the_tests_is_in_the_library() {
+    let files = source_files();
+    let (found, read) = generators(&files).unwrap();
+    assert_eq!(found, []);
+    // Both files with tests and files without were told apart.
+    let modules = test_modules(&files).unwrap();
+    for module in [
+        "src/random/tests",
+        "src/session/tests",
+        "src/number/integer_tests",
+    ] {
+        assert!(modules.iter().any(|name| name == module), "{module}");
+    }
+    assert!(
+        read > 100 && read < files.len(),
+        "{read} of {}",
+        files.len()
+    );
+    assert!(files.iter().any(|(file, _)| file == "src/random/chacha.rs"));
+}
+
+// Each constant is found in a function, a constant, an inline module and the
+// file of a module, in another base and with a type, and a constant in an item
+// or a module that only tests compile is not. The quarter round of ChaCha20 has
+// none of them.
+#[test]
+fn a_generator_of_the_tests_in_the_library_fails_the_check() {
+    let quarter_round = "fn quarter(mut a: u32, b: u32, mut d: u32) -> u32 {\n\
+                         a = a.wrapping_add(b); d = (d ^ a).rotate_left(16); d }\n\
+                         const WORD: u32 = 0x6170_7865;\n";
+    let file = |name: &str, source: &str| (name.to_owned(), source.to_owned());
+    let with = |source: &str| {
+        let root = format!("{quarter_round}mod part;\n#[cfg(test)]\nmod tests;\n");
+        let files = [
+            file("src/lib.rs", &root),
+            file("src/part.rs", source),
+            file("src/tests.rs", "const M: u64 = 0x9E3779B97F4A7C15;"),
+            file("src/tests/inner.rs", "const M: u64 = 0x9E3779B97F4A7C15;"),
+        ];
+        generators(&files).unwrap()
+    };
+    assert_eq!(with(quarter_round), (Vec::new(), 2));
+    for constant in GENERATOR_CONSTANTS {
+        let spellings = [
+            format!("{constant}"),
+            format!("{constant}_u64"),
+            format!("{constant:#x}"),
+            format!("{constant:#X}").replace("0X", "0x"),
+            format!("{constant:#b}u64"),
+            format!(
+                "{}_{}",
+                constant / 1_000,
+                format_args!("{:03}", constant % 1_000)
+            ),
+        ];
+        for text in spellings {
+            let declared = format!("const M: u64 = {text};");
+            let used = format!("fn next(x: u64) -> u64 {{ x.wrapping_mul({text}) }}");
+            for source in [
+                declared.clone(),
+                used.clone(),
+                format!("mod inner {{ {used} }}"),
+                format!("#[must_use]\npub {used}"),
+            ] {
+                let expected = vec![("src/part.rs".to_owned(), constant)];
+                assert_eq!(with(&source), (expected, 2), "{source}");
+            }
+            for source in [
+                format!("#[cfg(test)]\n{declared}"),
+                format!("#[cfg(test)]\nmod inner {{ {used} }}"),
+                format!("// {text}\nconst M: &str = \"{text}\";"),
+            ] {
+                assert_eq!(with(&source), (Vec::new(), 2), "{source}");
+            }
+        }
+    }
 }
