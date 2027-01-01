@@ -241,12 +241,12 @@ fn a_function_with_its_values_and_a_program_are_compiled_inputs() {
     // `{ a }`.
     let program = [0x01, 0x4B, 0x01, 0xFF, 0x1B, 0x03, 0x01, 0xFF, b'a'];
     let program = decode_value(&program, c).unwrap();
-    let (one, two) = (function(1, c), function(2, c));
+    let (one, again, two) = (function(1, c), function(1, c), function(2, c));
     assert_eq!(one.display(c).unwrap(), two.display(c).unwrap());
 
     let request = Request::new("simplify", "", "");
     let compiled = |value| key(&CacheKeyInput::new(&request).with_compiled_input(value));
-    assert_eq!(compiled(&one), compiled(&function(1, c)));
+    assert_eq!(compiled(&one), compiled(&again));
     let mut keys = vec![compiled(&one), compiled(&two), compiled(&program)];
     for value in [&one, &program] {
         let text = value.display(c).unwrap();

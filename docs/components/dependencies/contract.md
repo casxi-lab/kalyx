@@ -327,10 +327,10 @@ get one key for one request:
   it was built: `0*f` is the term `0`, which has neither the name `f` nor the
   condition under which `f` has a value. A caller that must keep them passes the
   source text, and so does one whose input is no value: an expression that is not
-  simplified, a `call`, or a function that is not bound yet. The encoding of a `user-function`
-  holds the values that it has captured, so they are not listed again. A `program`
-  has captured none: the bindings that it reads and the functions that it calls
-  are listed as for its text.
+  simplified, a `call`, or a function that is not bound yet. The encoding of a
+  `user-function` holds the values that it has captured, so they are not listed
+  again. A `program` has captured none: the bindings that it reads and the
+  functions that it calls are listed as for its text.
 - **Dependencies.** The list holds the name and the value of every binding that
   the request reads: the names that the
   [session contract](../session/contract.md#bound-names-in-operands) states for
