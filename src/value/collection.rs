@@ -48,6 +48,8 @@ use tree::{Atom, CostSum};
 pub(super) use iteration::same_closures;
 
 pub(crate) use display::{quoted, write_integer, write_quoted};
+#[cfg(test)]
+pub(crate) use iteration::with_calls;
 pub(crate) use iteration::{
     EnumerationKind, Node, Stage, check_depth, own_cost, range_count, release_captures,
     zip_forecast,

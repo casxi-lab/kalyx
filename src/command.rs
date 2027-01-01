@@ -236,10 +236,17 @@
 //! - `decode-value` reads such a text, a string, and returns the value that it
 //!   encodes as its corresponding [`Answer`] variant;
 //! - `value-digest` writes the SHA-256 digest of the canonical encoding of the
-//!   value of `input` in the same digits, as [`Answer::Text`].
+//!   value of `input` in the same digits, as [`Answer::Text`];
+//! - `program` runs the program of `input` and returns its value as its
+//!   corresponding [`Answer`] variant, or the [`Settled::State`] in which it ends;
+//! - `fn` binds the user function that `input` defines to its name, with the values
+//!   that the session gives to its free names, and returns it as
+//!   [`Answer::UserFunction`];
+//! - `call` calls a user function of the session as `input` says and returns what
+//!   it gives, as `program` does.
 //!
 //! `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
-//! `assumptions` and `series-coeff` need a session and run only through
+//! `assumptions`, `series-coeff`, `fn` and `call` need a session and run only through
 //! [`Session::execute`](crate::session::Session::execute), which also reads
 //! the operands of the other operations with the names that its session binds
 //! and adds the assumptions of the session to every `scope`.

@@ -15,7 +15,7 @@ use kalyx::{Limits, Request};
 pub type Row = (&'static [&'static str], &'static str, i32, &'static str);
 
 /// The rows at the start of [`REQUESTS`] that hold one operation each.
-const OPERATIONS_WITH_A_ROW: usize = 97;
+const OPERATIONS_WITH_A_ROW: usize = 100;
 
 /// The request of `session-vars`, which reads nothing.
 const SESSION_VARS: Row = (
@@ -66,7 +66,7 @@ pub fn request(row: &Row) -> (Request, Limits) {
 }
 
 /// The requests.
-pub const REQUESTS: [Row; 123] = [
+pub const REQUESTS: [Row; 126] = [
     (
         &["eval", "1 + 2"],
         "eval\t\t1 + 2",
@@ -850,6 +850,27 @@ pub const REQUESTS: [Row; 123] = [
         "value-digest\t\t\"hi\"",
         0,
         "answer\t0\t0\t0\ttext\t\"33c7ccf78aaf83ec18a3e5d1b6d8d4a11ab8dca5fba5a74d8e1a4333e0f04e35\"\t-\t-\n",
+    ),
+    (
+        &[
+            "program",
+            "{ let a = 2; for k in [1, 2] do { let a = a*k }; a + x }",
+        ],
+        "program\t\t{ let a = 2; for k in [1, 2] do { let a = a*k }; a + x }",
+        0,
+        "value\t0\t0\t0\t4 + x\n",
+    ),
+    (
+        &["fn", "fn f(x) = a*x"],
+        "fn\t\tfn f(x) = a*x",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
+    ),
+    (
+        &["call", "call f(2)"],
+        "call\t\tcall f(2)",
+        1,
+        "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n",
     ),
     (
         &[

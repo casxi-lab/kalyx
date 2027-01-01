@@ -276,7 +276,7 @@ fn a_call_in_a_branch_runs_when_the_branch_can_be_the_value() {
     }
     // The call that does not run opens no frame.
     let one = &mut under(Limits::new().with_max_frames(1));
-    outer.run("{ piecewise(false, bad(0), 5) }", one).unwrap();
+    assert!(outer.run("{ piecewise(false, bad(0), 5) }", one).is_ok());
 }
 
 // The variable that a `derivative` or a `substitute` binds is a symbol in the
@@ -393,7 +393,7 @@ fn every_call_opens_one_frame() {
         assert_eq!((c.open_frames(), c.retained()), (0, Storage::ZERO));
         found
     };
-    call(7).unwrap();
+    assert!(call(7).is_ok());
     assert_eq!(exceeded(&call(6).unwrap_err()), Some(LimitField::Frames));
     // The program has one of its own.
     let c = &mut under(wide().with_max_frames(7));
@@ -410,7 +410,7 @@ fn a_context_is_as_before_after_an_error() {
     assert_eq!((c.open_frames(), c.retained()), (0, Storage::ZERO));
     outer.call("call f(\"abc\")", c).unwrap_err();
     assert_eq!((c.open_frames(), c.retained()), (0, Storage::ZERO));
-    outer.call("call fact(6)", c).unwrap();
+    assert!(outer.call("call fact(6)", c).is_ok());
 }
 
 // The parameters are counted with the frame, beside the result that waits.
@@ -427,6 +427,16 @@ fn parameters_and_the_result_fit_exactly() {
     run(needed).unwrap();
     let error = run(needed - 1).unwrap_err();
     assert_eq!(exceeded(&error), Some(LimitField::StorageBytes));
+}
+
+#[test]
+fn a_state_in_a_call_ends_the_program() {
+    let precision = "run precision(40, nearest, 1/1000000000000, 0, 16, 16, 1)";
+    let limited = format!("fn limited() := {{ run approx(exp(1), {precision}) }}");
+    let outer = Outer::with(&[], &[&limited]);
+    for source in ["{ call limited() }", "{ let y = call limited(); 1/0 }"] {
+        assert_eq!(outer.text(source), "IterationLimit", "{source}");
+    }
 }
 
 // Neither the steps nor the release of the frames recurse.

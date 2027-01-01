@@ -40,6 +40,8 @@ use crate::value::polynomial::push_charged;
 use enumeration::{count_bytes, position_bytes};
 
 pub(crate) use driver::own_cost;
+#[cfg(test)]
+pub(crate) use driver::with_calls;
 pub(crate) use enumeration::EnumerationKind;
 pub(crate) use graph::{check_depth, release_captures, same_closures};
 

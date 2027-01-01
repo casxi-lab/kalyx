@@ -1,5 +1,6 @@
-//! What a program needs from the command entry: the values of its expressions,
-//! the truth of its conditions and the results of its commands.
+//! The operations `program`, `fn` and `call`, and what a program needs from the
+//! command entry: the values of its expressions, the truth of its conditions and
+//! the results of its commands.
 //!
 //! An expression is read by the rules of the operand of `literal`, with the names
 //! of the program as the bindings, so an expression means the same in a program
@@ -17,16 +18,79 @@ use std::collections::BTreeMap;
 
 use crate::assumptions::Assumptions;
 use crate::functions::FunctionValue;
-use crate::program::Host;
+use crate::program::{Host, define, run_call, run_program};
 use crate::session::NamedValues;
 use crate::term::{CondShape, Term};
 use crate::value::Value;
 use crate::{Context, Error, FaultKind, Result, Settled, Truth};
 
 use super::operands::given::{Compute, Given};
-use super::operands::{program_term, read_program_text};
-use super::values::value_of;
-use super::{collection, iterator, numerical};
+use super::operands::{self, Table, program_term, read_program_text};
+use super::values::{answer_of, value_of};
+use super::{Answer, Request, collection, iterator, numerical};
+
+/// `program`: the result of the program of the input. It reads the bindings and the
+/// assumptions of the session, if there is one, and changes neither.
+pub(super) fn program(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    run_input(name, table, request, context, |text, names, context| {
+        let program = operands::read_program(names, text, context)?;
+        run_program(&program, &mut ProgramHost::new(names), context)
+    })
+}
+
+/// `call`: the result of the call of the input. The function is the one that the
+/// session binds to its name, and the arguments are expressions of a program.
+pub(super) fn call(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    run_input(name, table, request, context, |text, names, context| {
+        let call = operands::read_call(names, text, context)?;
+        run_call(&call, &mut ProgramHost::new(names), context)
+    })
+}
+
+/// The function that `text` defines, with the values that `names` give to its free
+/// names, and its name.
+pub(super) fn definition(
+    text: &str,
+    names: NamedValues<'_>,
+    context: &mut Context,
+) -> Result<(String, Value)> {
+    let definition = operands::read_user_function(names, text, context)?;
+    let name = String::from(definition.name());
+    let value = define(definition, |name, _| Ok(names.get(name).cloned()), context)?;
+    Ok((name, value))
+}
+
+/// The answer of what `run` gives for the input with the names of the session, and
+/// without one with none.
+fn run_input(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+    run: impl FnOnce(&str, NamedValues<'_>, &mut Context) -> Result<Settled<Value>>,
+) -> Result<Settled<Answer>> {
+    operands::start(name, table, request, context)?;
+    let (none, nothing) = (BTreeMap::new(), Assumptions::new());
+    let names = table.bindings.unwrap_or(NamedValues::new(&none, &nothing));
+    let result = run(&request.input, names, context);
+    match operands::in_operand(result, name, 0)? {
+        Settled::Value(value) => {
+            let answer = operands::in_operand(answer_of(value, context), name, 0)?;
+            Ok(Settled::Value(answer))
+        }
+        Settled::State(state) => Ok(Settled::State(state)),
+    }
+}
 
 /// The command entry for a program that runs with the names `outer` around it.
 pub(crate) struct ProgramHost<'a> {
@@ -98,6 +162,7 @@ impl Host for ProgramHost<'_> {
             ("col-field", Some(field), [target]) => collection::field_of(target, field, context),
             ("precision", Some(rounding), _) => numerical::precision_of(&given, rounding, context),
             ("approx", None, _) => numerical::approx_of(&given, self.scope(), context),
+            ("iter-map" | "iter-filter", ..) => return Err(planned()),
             (_, None, _) => match compute(command) {
                 Some(compute) => compute(&given, context),
                 None => return Err(no_result()),
@@ -144,6 +209,15 @@ fn compute(command: &str) -> Option<Compute> {
         _ => return None,
     };
     Some(compute)
+}
+
+/// The fault of a command that the syntax reads and that has no operation yet.
+fn planned() -> Error {
+    Error::new(
+        FaultKind::Unsupported,
+        None,
+        "`iter-map` and `iter-filter` are not implemented yet",
+    )
 }
 
 /// The fault of a command or a condition that the compiler does not make.

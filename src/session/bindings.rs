@@ -46,6 +46,19 @@ impl<'a> NamedValues<'a> {
         self.values.is_empty()
     }
 
+    /// The number of names.
+    pub(crate) fn len(self) -> usize {
+        self.values.len()
+    }
+
+    /// The names with their values, in the order of the bytes of the names.
+    pub(crate) fn iter(self) -> impl Iterator<Item = (&'a String, &'a Value)> {
+        self.values.iter().inspect(|_| {
+            #[cfg(test)]
+            visits::record();
+        })
+    }
+
     /// The assumptions about the symbols.
     pub(crate) const fn assumptions(self) -> &'a Assumptions {
         self.assumptions

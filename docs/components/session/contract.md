@@ -38,11 +38,11 @@ in `src/command/operands/stored.rs`, the terms that stand for stored values in
 `src/command/operands/terms.rs` and the names in a `derivative` or a
 `substitute` in `src/command/operands/places.rs`. `Session` has all the methods
 of [the interface](#interface); the operations `session-set`, `session-get`,
-`session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`, the
+`session-vars`, `session-clear`, `assume`, `assumptions`, `fn`, `call` and
+`series-coeff`, the
 session-scoped assumptions, the `committed` line and the storage pool are there,
-and a binding holds a value of any kind that an operation returns. The
-operations `fn` and `call` are planned for release 0.3. The code is written anew
-for kalyx; the environment of the earlier implementation served as a
+and a binding holds a value of any kind that an operation returns. The code is
+written anew for kalyx; the environment of the earlier implementation served as a
 [reference](../../../PORTING.md#read-as-a-reference-not-ported). The co-signed
 `Session` execution signatures, step 2b and step 9 rules,
 `Outcome::committed_context_version()`, and `committed` output line are fixed in
@@ -50,9 +50,8 @@ for kalyx; the environment of the earlier implementation served as a
 
 ## Scope
 
-- **Included in release 0.3.** The operations `fn` and `call` and the scan of
-  the dependencies of the library are still planned, as
-  [Current deviations](#current-deviations) states.
+- **Included in release 0.3.** The scan of the dependencies of the library is
+  still planned, as [Current deviations](#current-deviations) states.
   - Stateful `kalyx::session::Session` storing named `kalyx::value::Value`
     bindings (in deterministic UTF-8 byte order via `BTreeMap`), session-scoped
     `Assumptions`, and a monotonic `u64` version counter starting at `0`.
@@ -279,12 +278,14 @@ and are never registered in the dispatch table.
 | `session-clear` | `name`, optional: without it every binding is removed | none |
 | `assume` | `mode`, optional: `merge`, the default, or `replace` | the input: facts, `-` for no facts, or the name of a bound scope |
 | `assumptions` | `scope`, any number: each facts, `-` for no facts, or the name of a bound scope | none |
+| `fn` | none | the input: the definition of a user function, such as `fn f(x) = x + 1` |
+| `call` | none | the input: a call of a user function, such as `call f(2)` |
 | `series-coeff` | `power`, required: the exponent, an integer | the input: the name of a bound series |
 
 - **What `session-set` runs.** `operation` names an operation of the dispatch
   table that needs no session, or one that needs a session, commits nothing and
-  has no role `name` or `operation` of its own: `session-vars`, `assumptions`
-  and `series-coeff`. Any other name, such as `session-get`, `assume` or
+  has no role `name` or `operation` of its own: `session-vars`, `assumptions`,
+  `call` and `series-coeff`. Any other name, such as `session-get`, `assume`, `fn` or
   `session-set` itself, fails with `FaultKind::Unsupported` at the operand index
   of the `operation` entry. The operation takes the variable, the input and its
   own roles from the `session-set` request and sees the session as it is before
@@ -733,13 +734,15 @@ text, or in parentheses, it stands for its terms.
   So `0*f` depends on `f`, whose condition it keeps. `session-get` depends on
   the binding that its `name` names, and `session-vars` on all bindings, also
   inside `session-set`; `session-clear`, which counts what it removes, depends on
-  the binding of its `name`, or on all bindings without one. The
+  the binding of its `name`, or on all bindings without one. `program`, `fn` and
+  `call` depend on the free names of their text, the functions that it calls among
+  them. The
   [dependencies contract](../dependencies/contract.md#session-projection-and-capture-by-freeze-alignment)
   states how the free names of an expression are found.
 
 `src/command/operands.rs` and its submodules are the one place of the command
 entry that reads the text of an operand, and they take the bindings from the
-checked operand table; the user functions of a later change join there. Outside
+checked operand table. Outside
 a session reading charges and returns what the parser does, and so does reading
 in a session without bindings, but for an operand that takes no expression and
 is written as a name, or that is read with `literal_input`, is one symbol
@@ -777,7 +780,11 @@ against it.
   stated below. The operations without a role `scope`, such as `simplify` or
   `roots`, do not use the assumptions, and `assumptions` with the role `scope`
   is the exception stated [above](#roles-of-the-implemented-operations): it
-  leaves those of the session out.
+  leaves those of the session out. `program` and `call` have no role `scope` either:
+  an `if` decides its condition and an `approx` of the program computes under the
+  assumptions of the session, as the
+  [program contract](../program/contract.md#evaluation-of-expressions-commands-and-calls)
+  states.
 - **When they are merged.** At the start of step 8, after the last operand is
   read and before the operation builds or computes its value. So a contradiction
   with the session comes after every error of the reading, those of the operands
@@ -947,6 +954,7 @@ for each distinct symbol of the two.
 | Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` or `program`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
+| The functions of the session, which `program`, `fn` and `call` need to read their input | $n$ and the bytes of the names of the functions | yes |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
 | The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
@@ -954,8 +962,9 @@ for each distinct symbol of the two.
 | `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and one merge for each entry after the first | no |
 | `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, the reading of all coefficients for the bases of their negative powers, with their sorting and comparison and the condition that names them, one copy of the assumptions of the series, and one unit for the function value; without a term of that power also one for the term 0. The reading grows with the size of the series, so taking all its coefficients one after another reads each of them every time; in the measured series, one coefficient took at most the work of the `f-series` that gave the series | $O(\log n)$ comparisons |
 
-A read looks at no binding that it does not name and checks none of them again:
-a value that was admitted under the limits of one request stays bound under the
+A read looks at no binding that it does not name, but for `session-vars` and the
+three operations that need the functions of the session, and checks none of them
+again: a value that was admitted under the limits of one request stays bound under the
 limits of the next. The earlier implementation checked every binding again at
 each read, which made a session quadratic in its size.
 
@@ -992,8 +1001,9 @@ hold no stored value with their recorded lines, but for the messages of the
 errors, and with their recorded work, and
 `published_simplify_requests_read_the_same_in_a_session` compares the requests
 of `simplify` in `vectors/library.tsv` with and without a session. The test
-suites of the component must cover, with the user functions that are still
-planned:
+suites of the component must cover, where the
+[program contract](../program/contract.md#testing-obligations) has the tests of `fn`
+and `call`:
 
 1. **Versioning and `StaleEnvironment`.** `Session::new()` starts at version
    `0`; every mutating commit advances version by 1 and sets
@@ -1052,8 +1062,8 @@ planned:
    of `series-coeff` include a negative power, a missing term, a power at the
    order, a series that is not evaluated and, in a series with poles of its
    parameters, a coefficient that writes such a pole and one that does not.
-7. **What `session-set` runs.** `session-vars`, `assumptions` and `series-coeff`
-   are run and their values stored, also through `Session::define`; every
+7. **What `session-set` runs.** `session-vars`, `assumptions`, `call` and
+   `series-coeff` are run and their values stored, also through `Session::define`; every
    session-only operation that commits, and `session-get`, fails at the operand
    of `operation`.
 8. **Names inside expressions.** A request in a session has the value, the
@@ -1082,8 +1092,10 @@ of.
 
 ## Current deviations
 
-- The session operations `fn` and `call` have no implementation yet, as the
-  Status says; they are planned for release 0.3.
+- A call of a user function in an operand of an operation other than `program`, `fn`
+  and `call` is not read yet, as the
+  [program contract](../program/contract.md#current-deviations) says. It is planned for
+  release 0.3.
 - The [repository guard](../../../CONTRIBUTING.md#guard) scans only the code of
   the package, for disallowed interfaces and for `std` paths that are not
   permitted, and checks the dependencies by the names of their packages. Of

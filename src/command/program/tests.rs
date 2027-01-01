@@ -9,6 +9,7 @@ use crate::command::values::value_of;
 use crate::context::{CancelFlag, Storage, StorageCost};
 use crate::program::run_program;
 use crate::session::NamedValues;
+use crate::syntax::commands::{PROGRAM_COMMANDS, ProgramOperandKind};
 use crate::syntax::{UserCallTable, parse_program, parse_scope};
 use crate::value::Value;
 use crate::{
@@ -280,6 +281,88 @@ fn an_error_of_a_command_names_no_operand() {
     ] {
         assert_eq!(nothing().fault(source), kind, "{source}");
     }
+}
+
+#[test]
+fn a_command_without_an_operation_is_unsupported() {
+    let outer = Outer::new(&[("l", "[1, 2]")], "");
+    for source in [
+        "{ run iter-map(run iter-list(l), 1) }",
+        "{ fn big(x) = x - 1; run iter-filter(run iter-list(l), big) }",
+    ] {
+        let error = outer.run(source, &mut fresh()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+        assert_eq!((error.span(), error.frames().len()), (None, 0));
+    }
+    // The operands come first.
+    let error = outer.run("{ run iter-map(1/0, l) }", &mut fresh());
+    let kind = error.unwrap_err().kind();
+    assert_eq!(kind, ErrorKind::Fault(FaultKind::DivisionByZero));
+}
+
+// Every command that a program can write, with every number of operands, every word and
+// values of every kind: none of them reaches a fault of the library.
+#[test]
+fn no_command_ends_in_an_internal_error() {
+    let names = [
+        ("n", "2"),
+        ("z", "0"),
+        ("h", "1/2"),
+        ("s", "\"ab\""),
+        ("l", "[1, x]"),
+        ("t", "tuple(1, 2)"),
+        ("r", "record(x: 1)"),
+        ("m", "map(1: 2)"),
+        ("u", "x + 1"),
+    ];
+    let mut outer = Outer::new(&names, "x: real");
+    let with_operations = [
+        ("i", entry("iter-list", "[1, 2]", &[])),
+        ("c", entry("iter-counter", "0", &[])),
+        ("p", entry("precision", "32", &[("rounding", "nearest")])),
+        (
+            "b",
+            entry("ball", "8", &[("real_lower", "0"), ("real_upper", "1")]),
+        ),
+    ];
+    for (name, value) in with_operations {
+        outer.names.insert(name.to_owned(), value);
+    }
+    let values: Vec<String> = outer.names.keys().cloned().collect();
+    let mut runs = 0;
+    for command in PROGRAM_COMMANDS {
+        let words: &[&str] = match command.second {
+            ProgramOperandKind::Value => &[""],
+            ProgramOperandKind::AnyWord => &["x", "pi", "true"],
+            ProgramOperandKind::Word(words) => words,
+        };
+        for &count in command.counts.unwrap_or(&[0, 1, 2, 3]) {
+            for word in words {
+                // Two values in turn, which gives every pair of them.
+                for (first, second) in values
+                    .iter()
+                    .flat_map(|first| values.iter().map(move |second| (first, second)))
+                {
+                    let mut operands: Vec<&str> = [first, second]
+                        .into_iter()
+                        .cycle()
+                        .take(count)
+                        .map(String::as_str)
+                        .collect();
+                    if let (Some(second), false) = (operands.get_mut(1), word.is_empty()) {
+                        *second = word;
+                    }
+                    let source = format!("{{ run {}({}) }}", command.name, operands.join(", "));
+                    if let Err(error) = outer.run(&source, &mut fresh()) {
+                        let internal = ErrorKind::Fault(FaultKind::Internal);
+                        assert_ne!(error.kind(), internal, "{source}");
+                    }
+                    runs += 1;
+                }
+            }
+        }
+    }
+    assert!(runs > 5_000, "{runs}");
 }
 
 #[test]

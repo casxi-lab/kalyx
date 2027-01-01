@@ -13,7 +13,7 @@
 //!
 //! A [`UserFunction`] is a definition with the values that it has captured, and
 //! [`Value`](crate::value::Value) holds functions and programs. Compiling evaluates
-//! nothing, and nothing in the library runs a unit yet.
+//! nothing. The operations `program`, `fn` and `call` of [`crate::command`] run units.
 //!
 //! The nodes of a unit are one vector in postorder: a node comes after the
 //! nodes that it holds, which it names by their indices. When the whole text is

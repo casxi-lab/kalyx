@@ -49,8 +49,8 @@ values, strings, lists, tuples, records and maps, and expressions), and is
 implemented in `src/syntax.rs` and `src/syntax/`, with the building of the
 values of literals in `src/value/collection/literal.rs`. The grammar of
 [programs and user functions](#release-03-grammar-extensions) is implemented
-there as well, with the compiling of what it reads in `src/program/compile.rs`;
-nothing runs the compiled units yet. Later releases extend the grammar as
+there as well, with the compiling of what it reads in `src/program/compile.rs`.
+Later releases extend the grammar as
 [the single-grammar rule](#the-single-grammar-rule) states. The output lines
 are implemented in `src/command/line.rs`, and the command-line program in
 `src/main.rs`.

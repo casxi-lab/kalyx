@@ -51,10 +51,11 @@ use crate::context::{Context, StorageCost};
 use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
+use crate::program::{CompiledCall, CompiledFunction, CompiledProgram};
 use crate::real_sets::RealSet;
 use crate::session::NamedValues;
 use crate::syntax::tree::{SyntaxLiteral, SyntaxRange, SyntaxShape, text_at};
-use crate::syntax::{self, SyntaxElement, SyntaxTerms, SyntaxTree};
+use crate::syntax::{self, SyntaxElement, SyntaxTerms, SyntaxTree, UserCallTable};
 use crate::term::Term;
 use crate::value::{LiteralItem, LiteralSource, Value, is_identifier};
 use crate::{CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, Result, Span};
@@ -933,6 +934,53 @@ fn read_literal_operand_inner(
     };
     Value::from_literal_with(text, root, &mut source, context)
         .map_err(|error| strip_bound_span(error, &source.bound_ranges))
+}
+
+/// The program that `text` writes, which can call the functions of `names`.
+pub(super) fn read_program(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<CompiledProgram> {
+    syntax::parse_program(text, &user_calls(names, context)?, context)
+}
+
+/// The call form that `text` writes, in which the functions of `names` have the
+/// numbers of arguments that they take.
+pub(super) fn read_call(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<CompiledCall> {
+    syntax::parse_call(text, &user_calls(names, context)?, context)
+}
+
+/// The function that `text` defines, whose body can call the functions of `names`.
+pub(super) fn read_user_function(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<CompiledFunction> {
+    syntax::parse_user_function(text, &user_calls(names, context)?, context)
+}
+
+/// The functions that `names` have as values, which the reader of a program has to
+/// know. Charges one unit for each name and the bytes of those of the functions. Without
+/// a name nothing is charged, so the first charge is that of the text.
+fn user_calls(names: NamedValues<'_>, context: &mut Context) -> Result<UserCallTable> {
+    let mut calls = UserCallTable::new();
+    if names.is_empty() {
+        return Ok(calls);
+    }
+    // `usize` is 64 bits wide on every target of the library.
+    context.charge(names.len() as u64)?;
+    for (name, value) in names.iter() {
+        if let Some(function) = value.as_user_function() {
+            context.charge(name.len() as u64)?;
+            calls.insert(name, function.definition().params().len());
+        }
+    }
+    Ok(calls)
 }
 
 /// The value of the expression `text` of a program, in which the names of `names`
