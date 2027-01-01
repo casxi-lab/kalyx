@@ -902,16 +902,11 @@ fn extract_list_names(outcome: &Outcome) -> Vec<String> {
     let Ok(Settled::Value(Answer::List(value))) = outcome.result() else {
         panic!("expected Answer::List, got {:?}", outcome.result());
     };
-    let list = value.as_list().expect("Answer::List must hold a List");
+    let list = value.as_list().unwrap();
     let mut c = context(wide());
     list.iter(&mut c)
         .unwrap()
-        .map(|item| {
-            item.as_text()
-                .expect("deps list element must be Text")
-                .as_str()
-                .to_owned()
-        })
+        .map(|item| item.as_text().unwrap().as_str().to_owned())
         .collect()
 }
 

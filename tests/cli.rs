@@ -744,7 +744,7 @@ fn an_operation_without_a_form_fails_the_check() {
 
 #[test]
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
-    assert_eq!(REQUESTS.len(), 132);
+    assert_eq!(REQUESTS.len(), 133);
     assert_every_entry_gives(&REQUESTS);
 }
 
