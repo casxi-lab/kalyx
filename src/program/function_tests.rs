@@ -54,13 +54,13 @@ fn captures(entries: &[(&str, &Value)]) -> BTreeMap<String, Value> {
         .collect()
 }
 
-fn function(source: &str, entries: &[(&str, &Value)]) -> Value {
+pub(crate) fn function(source: &str, entries: &[(&str, &Value)]) -> Value {
     let c = &mut wide();
     let function = UserFunction::new(definition(source), captures(entries), c).unwrap();
     Value::from_user_function(function, c).unwrap()
 }
 
-fn program_value(source: &str) -> Value {
+pub(crate) fn program_value(source: &str) -> Value {
     Value::from_program(program(source), &mut wide()).unwrap()
 }
 

@@ -330,7 +330,7 @@ External callers and command-line users access canonical value encoding,
 content digests, and pure-computation cache keys through these public entry
 names (all charging library functions take `context: &mut Context` last per
 [convention 1](../../conventions/public-api.md#1-request-context-last)).
-All but `compute_cache_key` are implemented, for the 50 value kinds that the
+All but `compute_cache_key` are implemented, for the 52 value kinds that the
 registry holds so far:
 
 - **Library entries (`kalyx::encoding`):**

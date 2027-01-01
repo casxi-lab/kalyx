@@ -257,6 +257,10 @@ impl CompiledFunction {
     ///
     /// The request failures of the charges, and `Fault(Internal)` for nodes that
     /// the compiler does not make.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "awaits running a local `fn` statement")
+    )]
     pub(crate) fn from_local(
         definition: &FunctionDefinition,
         nodes: &[CompiledNode],

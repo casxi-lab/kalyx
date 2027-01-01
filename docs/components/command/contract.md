@@ -538,7 +538,9 @@ re-exports.
   of a `kalyx::value::Value` of the kind `tuple`, `Answer::Record` of a
   `kalyx::value::Value` of the kind `record`, `Answer::Map` of a
   `kalyx::value::Value` of the kind `map`, `Answer::Iterator` of a
-  `kalyx::value::Value` of the kind `iterator`, `Answer::Evidence` of a
+  `kalyx::value::Value` of the kind `iterator`, `Answer::UserFunction` of a
+  `kalyx::value::Value` of the kind `user-function`, `Answer::Program` of a
+  `kalyx::value::Value` of the kind `program`, `Answer::Evidence` of a
   `kalyx::Evidence`, `Answer::Binary64Value` of a `kalyx::value::Binary64Value`, and
   `Answer::Polynomial` of a `kalyx::value::ErasedPolynomial`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
@@ -1038,7 +1040,8 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::RealBall`, `Answer::ComplexBall`, `Answer::RoundedReal`,
 `Answer::List`, `Answer::AssumptionScope`, `Answer::Truth`, `Answer::Text`,
 `Answer::Tuple`, `Answer::Record`, `Answer::Map`, `Answer::Iterator`,
-`Answer::Evidence`, `Answer::Binary64Value` or `Answer::Polynomial`;
+`Answer::UserFunction`, `Answer::Program`, `Answer::Evidence`,
+`Answer::Binary64Value` or `Answer::Polynomial`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,

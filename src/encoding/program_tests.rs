@@ -9,11 +9,14 @@ use super::programs::{
 };
 use super::reader::Reader;
 use super::writer::Writer;
+use super::{decode_value, encode_value};
 use crate::context::{CancelFlag, Storage, StorageCost};
-use crate::program::function_tests::{definition, program, wide, written_sources};
+use crate::program::function_tests::{
+    definition, function, program, program_value, wide, written_sources,
+};
 use crate::program::{CompiledFunction, CompiledProgram};
-use crate::value::Value;
-use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result};
+use crate::value::{List, Value};
+use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result, parse};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -435,6 +438,141 @@ fn a_large_number_of_parts_is_not_allocated() {
         let c = &mut Context::new(limits, CancelFlag::new());
         assert!(is_invalid(&read_as_program(&bytes(&text), c).unwrap_err()));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Values
+
+fn wrapped(inner: &Value) -> Value {
+    function("fn f() = 1", &[("c", inner)])
+}
+
+// The captures stand behind the body, each with its name, in the order of the
+// names.
+#[test]
+fn a_function_is_written_with_its_captures() {
+    let one = decode_value(&bytes("01 17 00 01FF 01FF"), &mut wide()).unwrap();
+    let value = function("fn f(x) = a*x", &[("b", &wrapped(&one)), ("a", &one)]);
+    let inner = "4A 'f' 00 FF 00 01FF 01FF 01FF 'c' 17 00 01FF 01FF";
+    let text = format!(
+        "01 4A 'f' 00 01FF 'x' 07 02FF 00 03 'a' 03 'x' \
+         02FF 'a' 17 00 01FF 01FF 'b' {inner}"
+    );
+    let found = encode_value(&value, &mut wide()).unwrap();
+    assert_eq!(found, bytes(&text));
+    let copy = decode_value(&found, &mut wide()).unwrap();
+    assert!(copy.stored_eq(&value, &mut wide()).unwrap());
+    assert_eq!(copy.storage(), value.storage());
+    let names: Vec<_> = copy.as_user_function().unwrap().captures().collect();
+    assert_eq!(names[0].0, "a");
+    assert_eq!(names[1].1.kind_name(), "user-function");
+}
+
+#[test]
+fn captures_out_of_order_and_bytes_behind_a_value_are_rejected() {
+    let head = "01 4A 'f' 00 FF 00 01FF 01FF";
+    for rest in [
+        "",
+        "01FF",
+        "01FF 'a'",
+        "01FF 'a' 4D",
+        "01FF '1' 23 11",
+        "02FF 'b' 23 11 'a' 23 11",
+        "02FF 'a' 23 11 'a' 23 11",
+        "FF 00",
+    ] {
+        let found = decode_value(&bytes(&format!("{head} {rest}")), &mut wide());
+        assert!(is_invalid(&found.unwrap_err()), "{rest}");
+    }
+    let reserved = decode_value(&bytes(&format!("{head} 01FF 'a' C0")), &mut wide());
+    let reserved = reserved.unwrap_err().kind();
+    assert_eq!(reserved, ErrorKind::Fault(FaultKind::Unsupported));
+    for name in ["pi", "sin", "f", "if"] {
+        let text = format!("{head} 01FF '{name}' 23 11");
+        assert!(decode_value(&bytes(&text), &mut wide()).is_ok(), "{name}");
+    }
+}
+
+// A name that no function can have is reported last, after every limit that the
+// input reaches, wherever the function stands.
+#[test]
+fn a_condition_that_is_checked_last_comes_after_the_limits() {
+    let value = "4A 'sin' 00 FF 00 01FF 01FF FF";
+    let program = "4B 01FF 1C 'pi' 00 01FF 01FF";
+    for inner in [value, program] {
+        for text in [
+            format!("01 {inner}"),
+            format!("01 45 02FF {inner} 44 03FF 616263"),
+            format!("01 4A 'f' 00 FF 00 01FF 01FF 02FF 'a' {inner} 'b' 44 03FF 616263"),
+            format!("01 49 01FF 07 {inner}"),
+        ] {
+            let found = decode_value(&bytes(&text), &mut wide()).unwrap_err();
+            assert!(is_invalid(&found), "{text}");
+        }
+        let behind = bytes(&format!("01 45 02FF {inner} 44 03FF 616263"));
+        let limits = Limits::new().with_max_input_bytes(behind.len() as u64);
+        let narrow = limits.with_max_storage_bytes(32);
+        let c = &mut Context::new(narrow, CancelFlag::new());
+        let found = decode_value(&behind, c).unwrap_err();
+        assert_eq!(exceeded(&found), Some(LimitField::StorageBytes), "{inner}");
+    }
+}
+
+// The levels of a function add to those of its captured values, and those of a
+// container around it to both.
+#[test]
+fn the_depth_goes_through_functions_and_containers() {
+    let list = |value: &Value| {
+        let list = List::from_values(std::slice::from_ref(value), &mut wide()).unwrap();
+        Value::from_list(list, &mut wide()).unwrap()
+    };
+    let program = program_value("{ [x + 1] }");
+    let c = &mut wide();
+    let term = Value::from_term(parse("(x + 1)^2*y", c).unwrap(), c).unwrap();
+    for (value, depth) in [
+        (wrapped(&term), 5),
+        (list(&wrapped(&list(&term))), 7),
+        (program.clone(), 4),
+        (list(&program), 5),
+        (wrapped(&program), 5),
+        (wrapped(&list(&wrapped(&program))), 7),
+        (wrapped(&list(&list(&wrapped(&program)))), 8),
+        (function("fn f() = -(-(-x))", &[("a", &list(&program))]), 6),
+        (function("fn f() = -(-(-(-(-x))))", &[("a", &program)]), 7),
+    ] {
+        let bytes = encode_value(&value, &mut wide()).unwrap();
+        let under = |depth| {
+            let limits = Limits::new().with_max_depth(depth);
+            let c = &mut Context::new(limits, CancelFlag::new());
+            let written = encode_value(&value, c).map(|found| assert_eq!(found, bytes));
+            (written, decode_value(&bytes, c).map(|_| ()))
+        };
+        let (written, read) = under(depth);
+        assert!(written.is_ok() && read.is_ok(), "{value:?}");
+        let (written, read) = under(depth - 1);
+        for found in [written, read] {
+            let found = exceeded(&found.unwrap_err());
+            assert_eq!(found, Some(LimitField::Depth), "{value:?}");
+        }
+    }
+}
+
+#[test]
+fn a_chain_of_100000_functions_is_written_and_read_on_a_2_mib_stack() {
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    let test = || {
+        let mut value = program_value("{ 1 }");
+        for _ in 0..100_000 {
+            value = wrapped(&value);
+        }
+        let bytes = encode_value(&value, &mut wide()).unwrap();
+        let copy = decode_value(&bytes, &mut wide()).unwrap();
+        assert!(copy.stored_eq(&value, &mut wide()).unwrap());
+        // An input that ends inside the chain leaves the open functions.
+        let half = &bytes[..bytes.len() / 2];
+        assert!(is_invalid(&decode_value(half, &mut wide()).unwrap_err()));
+    };
+    thread.spawn(test).unwrap().join().unwrap();
 }
 
 // ---------------------------------------------------------------------------

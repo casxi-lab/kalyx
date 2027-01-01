@@ -11,7 +11,9 @@
 //! `f(2)` and the form `call f(2)`, or, after `if`, the condition `true` and the
 //! value `(true)`.
 //!
-//! Compiling evaluates nothing, and nothing in the library runs a unit yet.
+//! A [`UserFunction`] is a definition with the values that it has captured, and
+//! [`Value`](crate::value::Value) holds functions and programs. Compiling evaluates
+//! nothing, and nothing in the library runs a unit yet.
 //!
 //! The nodes of a unit are one vector in postorder: a node comes after the
 //! nodes that it holds, which it names by their indices. When the whole text is

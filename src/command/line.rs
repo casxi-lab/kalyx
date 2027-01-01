@@ -135,6 +135,15 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
         Ok(Settled::Value(Answer::Iterator(iterator))) => {
             write_precharged_answer_line(outcome, b"iterator", |ctx| iterator.display(ctx), context)
         }
+        Ok(Settled::Value(Answer::UserFunction(function))) => write_precharged_answer_line(
+            outcome,
+            b"user-function",
+            |ctx| function.display(ctx),
+            context,
+        ),
+        Ok(Settled::Value(Answer::Program(program))) => {
+            write_precharged_answer_line(outcome, b"program", |ctx| program.display(ctx), context)
+        }
         Ok(Settled::Value(Answer::AssumptionScope(scope))) => write_precharged_answer_line(
             outcome,
             b"assumption-scope",

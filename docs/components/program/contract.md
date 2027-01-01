@@ -1,9 +1,10 @@
 # User functions and programs
 
 This contract specifies the compiled units of expressions, user functions,
-programs and calls, which are implemented, and the planned execution component
-of release 0.3 of kalyx for user-defined functions (`user-function`, wire tag
-`0x4A`) and statement-block programs (`program`, wire tag `0x4B`). It fixes
+programs and calls and the values of user-defined functions (`user-function`,
+wire tag `0x4A`) and statement-block programs (`program`, wire tag `0x4B`),
+which are implemented, and the planned component of release 0.3 of kalyx that
+runs them. It fixes
 capture-by-freeze closure semantics, program control-flow statements (`let`,
 local `fn`, `for`, `if`, `return`), call-frame bounding against `max_frames`
 without adding a nested error-frame category, canonical display and binary wire
@@ -36,13 +37,19 @@ dispatch and fallback error-frame bounds to
 **Status.** The compiled units are implemented in `src/program.rs`,
 `src/program/compile.rs` and `src/program/free.rs`, at tier A1 (tested with a
 written contract): their types, their equality, the compiling of the syntax
-trees into them and, crate-internal, their free names. The rest is planned for
-release 0.3: nothing captures a value, evaluates, displays or encodes a unit
-yet, and no command and no method of the session takes one.
+trees into them and, crate-internal, their free names. So are the values of both
+kinds, in `src/program/function.rs`, `src/program/measure.rs`,
+`src/program/display.rs` and `src/program/decimal.rs`: a `UserFunction` with the
+values that it has captured, a program, their costs and depths, their equality
+and their display; their encoding is in `src/encoding/programs.rs`. The rest is
+planned for release 0.3: nothing looks up the values that a definition captures,
+evaluates a unit or calls a function yet, and no command makes a value of these
+kinds but `decode-value`.
 
 ## Scope
 
-- **Included in release 0.3 (planned, but for the first item).**
+- **Included in release 0.3.** The first and the last item are implemented, the
+  others planned.
   - Span-free compiled AST units (`CompiledExpr`, `CompiledFunction`,
     `CompiledProgram`, `CompiledCall`, and the types of their nodes), which
     parsing returns, and which evaluation, dependency extraction and canonical
@@ -168,15 +175,29 @@ When defining a user function `fn NAME(p1, ..., pk)`:
 
 ### Capture-by-freeze closure semantics
 
-Nothing captures a value yet, so this section is a plan. The library already
-finds the free names of a function that `parse_user_function` returns, but those
-of a local function only as far as they are free in the whole unit that holds it.
+`UserFunction::new` makes the value of a function of its definition and the
+values that it is given to capture, and `UserFunction::definition` and
+`UserFunction::captures` give both back. That the values of the free names are
+looked up when a function is defined is a plan: the library already finds the
+free names of a function that `parse_user_function` returns, but those of a local
+function only as far as they are free in the whole unit that holds it.
 
+- **What a function holds.** `UserFunction::new` checks that the name of each
+  captured value is an identifier (`FaultKind::InvalidBinding`), and the depth and
+  the cost below against their limits. It does not compare the names with those
+  that are free in the definition: a captured value that the body does not read is
+  kept, belongs to the stored form of the function and changes nothing in a call.
+- **Equality.** Two functions have equal stored forms when their definitions are
+  equal and they have captured equal stored forms under the same names, and two
+  programs when their blocks are equal, in the sense of the [equality of the
+  units](#span-free-compiled-ast). For different stored forms of one kind
+  `Value::equal` is [`Truth::Unknown`](../value/contract.md#equality-of-atoms).
 - **Frozen value captures.** When a `user-function` value is created (whether
   at session level via `fn` or inside a program block via `Stmt::LocalFn`), the
   free names of its definition that are bound in the enclosing lexical or
   session scope are captured by value as an immutable snapshot stored in
-  strictly ascending UTF-8 key order (`BTreeMap<String, Value>`).
+  strictly ascending UTF-8 key order. `UserFunction::new` takes them as a
+  `BTreeMap<String, Value>`.
 - **Which names are free.** The
   [rules of direct extraction](../dependencies/contract.md#formal-direct-extraction-rules)
   say it, and the crate-internal `CompiledFunction::free_names` of
@@ -212,7 +233,8 @@ of a local function only as far as they are free in the whole unit that holds it
   parameters, and the cost of its body. Every captured `Value` contributes its
   cached `Storage` plus key bytes to the `user-function`'s cached `Storage`,
   checked via `Context::check_storage` before admission and session commit. A
-  `program` costs $(1, 8)$ and the cost of its block. The cost of a body or a block
+  `program` costs $(1, 8)$ and the cost of its block. Both are computed once, when
+  the value is made, for one unit of work for each node. The cost of a body or a block
   is the sum of the costs of its nodes, which the
   [table of the syntax](../encoding/contract.md#syntax-of-functions-and-programs)
   states.
@@ -220,7 +242,11 @@ of a local function only as far as they are free in the whole unit that holds it
   `Limits::max_depth` than the deepest of its body and its captured values, so
   nested closure capture layers count, and a `program` has the depth of its block.
   In a body or a block every expression, condition, block and local `fn` is a level,
-  and the other statements are none. The limit is enforced at the wire
+  and the other statements are none. `UserFunction::new` and `Value::from_program`
+  compare this depth with the limit, where a captured term counts no level, as in the
+  [check of the levels of a
+  value](../value/contract.md#depth-enforcement-and-explicit-stack-traversals). The
+  limit is enforced with the levels of the terms at the wire
   encoding/decoding boundary, whose contract has the
   [rule in full](../encoding/contract.md#receiving-checks-limits-and-error-mapping).
   The depth and the nodes of the definition alone, without its captures, are checked
@@ -287,9 +313,14 @@ stack (zero native recursion):
 ## Canonical display and wire encoding
 
 - **`user-function` (wire tag `0x4A`).**
-  - Canonical display: signature `fn <name>(<params>)`, mode (`=` or `:=`),
-    canonical body, and UTF-8 sorted frozen captures
-    ([value-kind registry table](../value/contract.md#new-constructible-kinds-in-release-03-16-kinds-tags-0x400x4f)).
+  - Canonical display: signature `fn <name>(<params>)`, mode (`=` or `:=`) and
+    [canonical body](#canonical-text-of-a-unit), and then `; captures: [<names>]`
+    with the names of the captured values in ascending order of their UTF-8 bytes:
+    `fn f(x) = a*x + 1; captures: [a]`, and `; captures: []` without any. The text
+    leaves out the captured values, so different functions can have the same text.
+    What stands in front of `; captures:` is a `fn_input`, which reads back as the
+    same definition when the functions that it calls as `g(x)` are in the table of
+    the reader.
   - Canonical wire encoding: `(name, mode, parameter_list, canonical_body_ast,
     frozen_captures)` with `mode` in `{Immediate, Delayed}`, distinct valid
     identifiers in `parameter_list`, span-free canonical AST, and
@@ -301,11 +332,37 @@ stack (zero native recursion):
     exclude. Decoding does not check which names are captured: a capture that the
     body does not read is accepted and changes nothing in a call.
 - **`program` (wire tag `0x4B`).**
-  - Canonical display: `program { <stmts> }` formatted canonically from the
-    compiled AST.
+  - Canonical display: `program { <stmts> }` with the [canonical
+    text](#canonical-text-of-a-unit) of its statements. It is a `program_input`,
+    which reads back as the same program in the same way.
   - Canonical wire encoding: canonical binary encoding of the span-free
     `ProgramBody` AST with no raw source text, spans, or whitespace
     ([encoding](../encoding/contract.md#composite-iterators-user-functions-and-programs)).
+
+### Canonical text of a unit
+
+The text of a unit depends only on its nodes. It is the source that reads back as
+these nodes, in one spelling:
+
+- statements are separated by `; `, and a block is `{ s1; s2 }`; `fn g(x, y) = e`
+  and `fn g() := { ... }`, `let a = e`, `for k in e do { ... }`, `return e` and
+  `if c then { ... } else { ... }` are the statements with words;
+- one space stands on both sides of `+`, `-` between two operands, the relations
+  and `=`, and behind a comma, and none beside `*`, `/`, `^` and a sign;
+- a number is the shortest decimal without a leading or a closing zero that is not
+  needed: `1.5` for `1.50`;
+- a string is written as the [display of a
+  `text`](../value/contract.md#display-of-collection-values), a list and a tuple as
+  `list(...)` and `tuple(...)`, and a record or a map as `record(k: e)` or
+  `map(k: e)` in the order of the source;
+- parentheses stand only where the text would be another unit without them, which
+  includes a symbol with the spelling of a word and a truth value at a place where
+  the grammar reads the word: `(let) + 1`, `if (true) + 1 then { 1 } else { 2 }`.
+
+Each step of the writer charges one unit, and every piece of text is charged by
+`Context::charge_output` before it is written. The numerator and the denominator of
+a number are checked against `max_integer_bits` before their conversion to decimal.
+A failure returns no part of the text.
 
 ## Command interface (planned)
 
@@ -337,6 +394,21 @@ operations fail with `FaultKind::Unsupported`. The free names of the units are
 tested in `src/program/free_tests.rs`, whose tests the
 [dependencies contract](../dependencies/contract.md#testing-obligations) lists.
 
+The values of both kinds are tested in `src/program/function_tests.rs`: the text of
+every form of a unit and the places of the parentheses, in
+`a_program_is_written_in_its_canonical_form` and
+`parentheses_stay_where_a_word_or_a_truth_value_needs_them`, and that the texts of
+2,000 random units of a fixed seed read back as the same units, in
+`seeded_2000_written_units_read_back_from_their_display`; the formulas of the costs
+and the exact limits of cost and depth, in
+`a_unit_costs_its_names_its_numbers_and_its_nodes` and
+`the_cost_and_the_depth_of_a_function_are_limited_exactly`; the equalities, in
+`functions_and_programs_are_equal_by_their_stored_forms`; and a chain of 100,000
+functions that have captured each other, on a stack of 2 MiB, in
+`a_chain_of_100000_closures_is_used_and_dropped_on_a_2_mib_stack`. The round trips
+through bytes are in `src/encoding/program_tests.rs`, which the
+[encoding contract](../encoding/contract.md#testing-obligations) describes.
+
 When the modules of the planned parts land, their test suites must cover:
 
 1. **Capture-by-freeze isolation.** Defining `fn f(x) = a*x + 1` with `a = 3`,
@@ -356,25 +428,20 @@ When the modules of the planned parts land, their test suites must cover:
    charging / cancellation, `if` branch isolation, `Truth::Unknown` settling to
    `Settled::State(MathState::Undecided)`, and non-`Truth` failing with
    `FaultKind::Unsupported`.
-4. **Canonical wire round trip and explicit deferrals.** Canonical wire
-   encode/decode round-trip and unique spelling tests for `user-function`
-   (`0x4A`, including sorted captures) and `program` (`0x4B`), rejection of
-   unsorted/duplicate captures with `FaultKind::InvalidEncoding`, and
-   confirmation that `member` and `promote` are absent from the release 0.3
-   dispatch table (failing with `FaultKind::Unsupported`).
+4. **Explicit deferrals.** Confirmation that `member` and `promote` are absent
+   from the release 0.3 dispatch table (failing with `FaultKind::Unsupported`).
 
 ## Extractability
 
 The compiled units are at tier A1 (tested with a written contract) with no
-upgrade to tier A3 planned, so their files, `src/program.rs`,
-`src/program/compile.rs` and `src/program/free.rs`, are no proof targets and
+upgrade to tier A3 planned, and so are the values of functions and programs, so
+their files, `src/program.rs` and those of `src/program/`, are no proof targets and
 this contract has no `paths` block. The provable subset of Rust is not required
 of them: the compiler and the walk for the free names pass closures to the
 adapters of iterators. Program and user-function evaluation is planned for the
 same tier, while the canonical binary encodings of `user-function` (`0x4A`) and
 `program` (`0x4B`) are part of the tier A2 specification of [stable value
-encoding and digests](../encoding/contract.md#extractability), and no code
-writes or reads them yet.
+encoding and digests](../encoding/contract.md#extractability).
 
 ## Current deviations
 

@@ -216,7 +216,7 @@ fn the_vector_file_has_the_rows_of_the_seed_table() {
         assert_eq!(vector.sha256 == "-", !vector.is_valid(), "{}", vector.id);
     }
     let valid = vectors.iter().filter(|vector| vector.is_valid());
-    assert_eq!(valid.count(), 76);
+    assert_eq!(valid.count(), 80);
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn the_operations_reproduce_every_vector_in_a_session() {
     // A kind that the registry gets needs a vector and an answer.
     let registered: BTreeSet<&str> = VALUE_KINDS.iter().map(|kind| kind.name()).collect();
     assert_eq!(kinds, registered);
-    assert_eq!(kinds.len(), 50);
+    assert_eq!(kinds.len(), 52);
 }
 
 // ---------------------------------------------------------------------------
@@ -356,10 +356,10 @@ const COMPUTED: [Computed; 34] = [
     ("iterator", "iter-range", "", "0", &[("end", "3")]),
 ];
 
-/// The other kinds: one that only a session gives, and three that only an
+/// The other kinds: one that only a session gives, and five that only an
 /// encoding gives, each with its display text.
 const SCOPE: (&str, &str) = ("assumption-scope", "x: positive");
-const DECODED: [(&str, &str, &str); 3] = [
+const DECODED: [(&str, &str, &str); 5] = [
     ("evidence", "012420", "proved"),
     (
         "binary64",
@@ -367,6 +367,16 @@ const DECODED: [(&str, &str, &str); 3] = [
         "binary64(0x3ff0000000000000)",
     ),
     ("polynomial", "014e0001ff7801ff01ff0001ff01ff", "Q:x:(1,1)"),
+    (
+        "user-function",
+        "014a01ff660001ff01ff780702ff000301ff61050301ff780002ff01ff01ff01ff61170001ff02ff",
+        "fn f(x) = a*x^2; captures: [a]",
+    ),
+    (
+        "program",
+        "014b03ff1c01ff7300ff01ff1e01ff6b1002ff0001ff01ff0002ff01ff01ff1c01ff730602ff000301ff730301ff6b1b0301ff73",
+        "program { let s = 0; for k in list(1, 2) do { let s = s + k }; s }",
+    ),
 ];
 
 #[test]
@@ -406,7 +416,7 @@ fn an_answer_of_every_variant_is_encoded_as_the_value_that_a_session_stores() {
             assert_eq!(c.retained(), Storage::ZERO);
         });
     }
-    assert_eq!(kinds.len(), 38);
+    assert_eq!(kinds.len(), 40);
 }
 
 #[test]

@@ -313,12 +313,12 @@ numerical evaluation on top of them. Its limits are:
   about symbols. A name can stand in an expression for a value that an
   expression can express, such as an algebraic number or a rational function,
   and for a whole operand that takes its kind, such as a set, a list of roots, a
-  scope or a precision. There is no user-defined function yet, and argument mode
+  scope or a precision. No command defines or calls a function yet, and argument mode
   and line mode answer each request independently. The interactive session has no
   editing of a line beyond that of the terminal and no history, and after a
   Ctrl-C while it waits for a line it does not write its prompt again.
 - **Value encoding.** The library and the operations `encode-value`,
-  `decode-value` and `value-digest` cover the 50 value kinds that exist so far.
+  `decode-value` and `value-digest` cover the 52 value kinds that exist so far.
   There is no key for a cache of results yet, and no public entry for stored
   values.
 - **Line buffering.** The command-line program reads one line into memory at a
