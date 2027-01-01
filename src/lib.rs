@@ -45,7 +45,8 @@
 //! certified real and complex enclosures, the evaluation target trait and
 //! elementary kernel dispatch, and numerical result types.
 //! The [`program`] module holds the compiled forms of user functions, programs
-//! and calls, which the [`syntax`] module reads; nothing runs them yet.
+//! and calls, which the [`syntax`] module reads, and runs them for the operations
+//! `program`, `fn` and `call` of the command entry.
 //! The [`value`] module holds the extensible value-kind registry, reserved
 //! future slots, closed five-ring erased univariate polynomials, unified
 //! three-valued truth helpers, and cached-cost runtime values.

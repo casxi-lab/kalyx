@@ -1051,7 +1051,9 @@ when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,
 `MathState::Undecided`, `MathState::IterationLimit`, or
 `MathState::NotApplicable` (emitted as a 5-field `state` line) when certified
-enclosure evaluation does not converge; `session-set` returns the state of the
+enclosure evaluation does not converge; `program` and `call` return
+`MathState::Undecided` when the condition of an `if` is undecided, and the state of
+a command that they run when it ends in one; `session-set` returns the state of the
 operation that it runs when that operation ends in one.
 `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
@@ -2895,8 +2897,8 @@ names, and an `error-at` line writes the frames as its location.
 - **Implemented here.** `at_operand` and `in_operand` in
   `src/command/operands.rs`, the operations in `src/command/dispatch.rs`,
   `src/command/collection.rs`, `src/command/iterator.rs`,
-  `src/command/encoding.rs`, `src/command/multivariate.rs`, `src/command/numerical.rs` and
-  `src/command/session.rs`, the reading of a `binding` in
+  `src/command/encoding.rs`, `src/command/multivariate.rs`, `src/command/numerical.rs`,
+  `src/command/program.rs` and `src/command/session.rs`, the reading of a `binding` in
   `src/command/bindings.rs`, and the location in `src/command/line.rs`; the
   frames themselves in the
   [errors](../errors/contract.md#cause-frames).
@@ -2912,7 +2914,8 @@ names, and an `error-at` line writes the frames as its location.
   `every_nested_category_writes_its_frame_in_the_location`, one example of
   each nested category;
   `session_set_enters_the_nested_categories_of_the_operation_it_runs` in
-  `src/session/tests.rs`, for the entry frame of `session-set`; and
+  `src/session/tests.rs`, for the entry frame of `session-set`;
+  `the_line_of_an_error_does_not_grow_with_the_calls` in `tests/programs.rs`; and
   `causal_frames_are_records_without_charges` in `src/error.rs`.
 
 ### CMD-R11
@@ -3255,7 +3258,8 @@ One part of this contract is planned for release 0.3 and not implemented yet:
 - **Calls in operands.** A call of a user function of the session in an operand of an
   operation other than `program`, `fn` and `call` is not read yet and fails with
   `Fault(Syntax)`, as the
-  [program contract](../program/contract.md#current-deviations) says.
+  [program contract](../program/contract.md#current-deviations) says. `session-set`
+  reads an operand as the operation that it runs does.
 
 The deviations that [the fallback line](#the-fallback-line) asks for here are
 the examples and the generated requests that an operation entering a listed

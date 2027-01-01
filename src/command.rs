@@ -511,8 +511,8 @@ impl Request {
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
 /// `interval`, `set`, `set-complement`, `rel-not`, `session-vars`, `col-len`,
 /// `literal`, `iter-repeat`, `iter-list`, `iter-collect`, `iter-step`,
-/// `encode-value`, `decode-value`, and `value-digest`) reject every entry as an
-/// unknown role.
+/// `encode-value`, `decode-value`, `value-digest`, `program`, `fn`, and `call`)
+/// reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -1410,12 +1410,12 @@ pub enum Answer {
     /// `col-field`, `col-lookup`, `literal`).
     Iterator(Value),
     /// A value of the kind `user-function`, a function with the values that it
-    /// has captured, which [`Value::as_user_function`] gives (`decode-value`,
-    /// `col-elem`, `col-field`, `col-lookup`, `literal`).
+    /// has captured, which [`Value::as_user_function`] gives (`fn`, `program`,
+    /// `call`, `decode-value`, `col-elem`, `col-field`, `col-lookup`, `literal`).
     UserFunction(Value),
     /// A value of the kind `program`, whose compiled form
-    /// [`Value::as_program`] gives (`decode-value`, `col-elem`, `col-field`,
-    /// `col-lookup`, `literal`).
+    /// [`Value::as_program`] gives (`decode-value`, `program`, `call`, `col-elem`,
+    /// `col-field`, `col-lookup`, `literal`).
     Program(Value),
     /// The evidence of a decision on its own (`decode-value`, `col-elem`,
     /// `col-field`, `col-lookup`, `literal`).
