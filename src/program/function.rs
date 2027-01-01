@@ -245,6 +245,56 @@ impl CompiledFunction {
         Self { definition, nodes }
     }
 
+    /// The local function `definition` of a unit with `nodes` as a function of its
+    /// own, equal to the one that the same definition gives as the whole input.
+    /// So its free names are its own and not those of the unit.
+    ///
+    /// The nodes of its body stand together in `nodes`, from the one that comes
+    /// first in the order of the source up to the body. Charges one unit for each
+    /// of them and for each level down to the first one.
+    ///
+    /// # Errors
+    ///
+    /// The request failures of the charges, and `Fault(Internal)` for nodes that
+    /// the compiler does not make.
+    pub(crate) fn from_local(
+        definition: &FunctionDefinition,
+        nodes: &[CompiledNode],
+        context: &mut Context,
+    ) -> Result<Self> {
+        let root = definition.body.root();
+        let mut first = root;
+        loop {
+            context.charge(1)?;
+            let held = nodes.get(first).ok_or_else(not_compiled)?.held();
+            match held.first() {
+                Some(below) if **below < first => first = **below,
+                Some(_) => return Err(not_compiled()),
+                None => break,
+            }
+        }
+        let body = nodes.get(first..=root).ok_or_else(not_compiled)?;
+        context.charge(body.len() as u64)?;
+        let mut body = body.to_vec();
+        for (index, node) in body.iter_mut().enumerate() {
+            for place in node.held_mut() {
+                *place = match place.checked_sub(first) {
+                    Some(below) if below < index => below,
+                    _ => return Err(not_compiled()),
+                };
+            }
+        }
+        let definition = FunctionDefinition {
+            name: definition.name.clone(),
+            params: definition.params.clone(),
+            body: definition.body.at(root - first),
+        };
+        Ok(Self {
+            definition,
+            nodes: body,
+        })
+    }
+
     /// The definition and the nodes of its body.
     pub(crate) fn parts(&self) -> (&FunctionDefinition, &[CompiledNode]) {
         (&self.definition, &self.nodes)
@@ -262,6 +312,15 @@ impl CompiledProgram {
     pub(crate) fn nodes(&self) -> &[CompiledNode] {
         &self.nodes
     }
+}
+
+/// The fault of a unit that the compiler does not make.
+fn not_compiled() -> Error {
+    Error::new(
+        FaultKind::Internal,
+        None,
+        "a local function has nodes that the compiler does not make",
+    )
 }
 
 impl FnBody {

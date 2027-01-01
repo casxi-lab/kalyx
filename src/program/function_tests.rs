@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use super::tests::{Entry, Unit, Writer, nested, on_a_small_stack, parse, under};
-use super::{CompiledFunction, CompiledProgram, UserFunction};
+use super::{
+    CompiledFunction, CompiledNode, CompiledProgram, FunctionDefinition, Stmt, UserFunction,
+};
 use crate::context::{Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::term::Term;
@@ -268,6 +270,85 @@ fn seeded_2000_written_units_read_back_from_their_display() {
         let text = text.strip_suffix("; captures: []").unwrap();
         assert_eq!(definition(text), definition(&other), "{other:?}: {text:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Local functions
+
+/// The functions that the nodes of `unit` define, in their order.
+fn local_functions(nodes: &[CompiledNode]) -> Vec<&FunctionDefinition> {
+    let definitions = nodes.iter().filter_map(|node| match node {
+        CompiledNode::Statement(Stmt::LocalFn(definition)) => Some(definition),
+        _ => None,
+    });
+    definitions.collect()
+}
+
+// Taken out of its unit, a local function is the one that its text defines, and
+// it has the free names of its own.
+#[test]
+fn a_local_function_is_a_unit_of_its_own() {
+    for (source, expected) in [
+        (
+            "{ let k = 1; fn h(u) = u + k; k }",
+            &[("fn h(u) = u + k", "k")][..],
+        ),
+        (
+            "{ [a, 2]; fn f(u) := { fn g(v) = u*v + c; g }; b }",
+            &[
+                ("fn g(v) = u*v + c", "c u"),
+                ("fn f(u) := { fn g(v) = u*v + c; g }", "c"),
+            ],
+        ),
+        (
+            "{ for k in s do { fn h() := { call h(k) } } }",
+            &[("fn h() := { call h(k) }", "k")],
+        ),
+    ] {
+        let unit = program(source);
+        let found = local_functions(&unit.nodes);
+        assert_eq!(found.len(), expected.len(), "{source}");
+        for (found, (text, names)) in found.into_iter().zip(expected) {
+            let c = &mut wide();
+            let local = CompiledFunction::from_local(found, &unit.nodes, c).unwrap();
+            assert_eq!(local, definition(text), "{source}");
+            assert_eq!(local.free_names(c).unwrap().join(" "), *names, "{text}");
+        }
+    }
+}
+
+#[test]
+fn nodes_out_of_their_order_make_no_local_function() {
+    let unit = program("{ fn h(u) = u + 1; h }");
+    let [found] = local_functions(&unit.nodes)[..] else {
+        panic!("one function");
+    };
+    for (root, nodes) in [(unit.nodes.len(), &unit.nodes[..]), (1, &unit.nodes[2..])] {
+        let found = FunctionDefinition {
+            body: found.body.at(root),
+            ..found.clone()
+        };
+        let error = CompiledFunction::from_local(&found, nodes, &mut wide()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Internal));
+    }
+}
+
+#[test]
+fn seeded_written_local_functions_read_back_from_their_display() {
+    let mut count = 0;
+    for (source, _) in written_sources(0x5EED_0000_0306_0103, 1_000) {
+        let unit = program(&source);
+        for found in local_functions(&unit.nodes) {
+            let c = &mut wide();
+            let local = CompiledFunction::from_local(found, &unit.nodes, c).unwrap();
+            let value = UserFunction::new(local.clone(), BTreeMap::new(), c).unwrap();
+            let text = value.format_display(c).unwrap();
+            let text = text.strip_suffix("; captures: []").unwrap();
+            assert_eq!(definition(text), local, "{text:?}");
+            count += 1;
+        }
+    }
+    assert!(count > 50, "{count}");
 }
 
 // ---------------------------------------------------------------------------
