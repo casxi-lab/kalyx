@@ -628,10 +628,27 @@ fn a_call_that_ends_in_a_state_ends_the_operation() {
     assert_eq!(shown(&outcome), "Undecided");
 }
 
-// The end points of a ball in a `binding` are expressions, and can have a call.
+// The bounds of a ball and the tolerances of a precision are expressions, and can have a
+// call, and so can the end points of a ball in a `binding`.
 #[test]
-fn an_end_point_of_a_ball_calls_a_function() {
+fn a_bound_and_a_tolerance_call_a_function() {
     let session = &mut with(&[SQ]);
+    let bounds = |upper| vec![("real_lower", "1"), ("real_upper", upper)];
+    let tolerance = |text| {
+        vec![
+            ("rounding", "nearest"),
+            ("abs_tolerance", text),
+            ("rel_tolerance", "0"),
+        ]
+    };
+    for (operation, called, written) in [
+        ("ball", bounds("sq(3)"), bounds("9")),
+        ("precision", tolerance("1/sq(3)"), tolerance("1/9")),
+    ] {
+        let called = value(session, operation, "30", &called);
+        let written = value(session, operation, "30", &written);
+        assert_eq!(called, written, "{operation}");
+    }
     let roles = |ball| [("precision", "20"), ("scope", "-"), ("binding", ball)];
     let written = value(session, "approx", "x + 1", &roles("x = [4, 4]"));
     let called = value(

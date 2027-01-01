@@ -765,8 +765,9 @@ does. Outside a session no operand has a function to call.
   the input of an operation like its roles, and in a `binding` the text behind its
   `=`. In every other operand a call fails with `FaultKind::Syntax` at its name, as it
   does outside a session: in a condition, such as the input of `ineq`, in a set, a
-  `field` or the input of `field-element` and `field-value`, in a scope, and in the
-  numbers of `precision` and `ball`. An operand of `session-set` is one of the
+  `field` or the input of `field-element` and `field-value`, in a scope, and in a
+  number of bits or of iterations, such as the input of `precision` and `ball`, whose
+  tolerances and bounds are expressions. An operand of `session-set` is one of the
   operation that it runs.
 - **The value of a call.** In an expression it stands for what a [bound
   name](#bound-names-in-operands) with this value stands for, so it has to be of a kind
