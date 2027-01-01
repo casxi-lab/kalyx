@@ -12,6 +12,8 @@
 #[cfg(test)]
 mod function_tests;
 #[cfg(test)]
+mod iterator_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -19,10 +21,10 @@ use std::collections::BTreeMap;
 use crate::assumptions::Assumptions;
 use crate::context::StorageCost;
 use crate::functions::FunctionValue;
-use crate::program::{Grammar, Host, define, run_call, run_program};
+use crate::program::{Grammar, Host, define, iterate, run_call, run_program};
 use crate::session::NamedValues;
 use crate::term::{CondShape, Term};
-use crate::value::Value;
+use crate::value::{Iterated, Iteration, Value};
 use crate::{Context, Error, FaultKind, Result, Settled, Truth};
 
 use super::operands::given::{Compute, Given};
@@ -38,9 +40,9 @@ pub(super) fn program(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    run_input(name, table, request, context, |text, names, context| {
-        let program = operands::read_program(names, text, context)?;
-        run_program(&program, &mut ProgramHost::new(names), context)
+    run_input(name, table, request, context, |text, host, context| {
+        let program = operands::read_program(host.outer, text, context)?;
+        run_program(&program, host, context)
     })
 }
 
@@ -52,9 +54,9 @@ pub(super) fn call(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    run_input(name, table, request, context, |text, names, context| {
-        let call = operands::read_call(names, text, context)?;
-        run_call(&call, &mut ProgramHost::new(names), context)
+    run_input(name, table, request, context, |text, host, context| {
+        let call = operands::read_call(host.outer, text, context)?;
+        run_call(&call, host, context)
     })
 }
 
@@ -75,19 +77,38 @@ pub(super) fn definition(
     Ok((name, value))
 }
 
-/// The answer of what `run` gives for the input with the names of the session, and
-/// without one with none.
+/// What `run` gives with the host of the session of `table`, and without one with a host
+/// that has no names.
+pub(super) fn with_host<T>(table: &Table<'_>, run: impl FnOnce(&mut ProgramHost<'_>) -> T) -> T {
+    let (none, nothing) = (BTreeMap::new(), Assumptions::new());
+    let names = table.bindings.unwrap_or(NamedValues::new(&none, &nothing));
+    run(&mut ProgramHost::new(names))
+}
+
+/// What `iteration` makes outside a session, as [`iterate`].
+///
+/// # Errors
+///
+/// As [`iterate`].
+pub(crate) fn iterate_alone(
+    iteration: Iteration,
+    context: &mut Context,
+) -> Result<Settled<Iterated>> {
+    let (none, nothing) = (BTreeMap::new(), Assumptions::new());
+    let mut host = ProgramHost::new(NamedValues::new(&none, &nothing));
+    iterate(iteration, &mut host, context)
+}
+
+/// The answer of what `run` gives for the input with the host of the session of `table`.
 fn run_input(
     name: &'static str,
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-    run: impl FnOnce(&str, NamedValues<'_>, &mut Context) -> Result<Settled<Value>>,
+    run: impl FnOnce(&str, &mut ProgramHost<'_>, &mut Context) -> Result<Settled<Value>>,
 ) -> Result<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let (none, nothing) = (BTreeMap::new(), Assumptions::new());
-    let names = table.bindings.unwrap_or(NamedValues::new(&none, &nothing));
-    let result = run(&request.input, names, context);
+    let result = with_host(table, |host| run(&request.input, host, context));
     match operands::in_operand(result, name, 0)? {
         Settled::Value(value) => {
             let answer = operands::in_operand(answer_of(value, context), name, 0)?;
@@ -174,7 +195,6 @@ impl Host for ProgramHost<'_> {
             ("col-field", Some(field), [target]) => collection::field_of(target, field, context),
             ("precision", Some(rounding), _) => numerical::precision_of(&given, rounding, context),
             ("approx", None, _) => numerical::approx_of(&given, self.scope(), context),
-            ("iter-map" | "iter-filter", ..) => return Err(planned()),
             (_, None, _) => match compute(command) {
                 Some(compute) => compute(&given, context),
                 None => return Err(no_result()),
@@ -185,6 +205,10 @@ impl Host for ProgramHost<'_> {
             Settled::Value(answer) => value_of(&answer, context).map(Settled::Value),
             Settled::State(state) => Ok(Settled::State(state)),
         }
+    }
+
+    fn iterated(&mut self, done: Iterated, context: &mut Context) -> Result<Value> {
+        value_of(&iterator::answer_of(done, context)?, context)
     }
 }
 
@@ -204,7 +228,8 @@ fn truth_of(term: &Term) -> Truth {
     }
 }
 
-/// The function of a command whose operands are all values of any kind.
+/// The function of a command whose operands are all values of any kind. The machine runs
+/// `iter-collect` and `iter-step` itself.
 fn compute(command: &str) -> Option<Compute> {
     let compute: Compute = match command {
         "col-len" => collection::length,
@@ -218,24 +243,15 @@ fn compute(command: &str) -> Option<Compute> {
         "iter-counter" => iterator::counter,
         "iter-repeat" => iterator::repetition,
         "iter-list" => iterator::elements,
+        "iter-map" => iterator::mapping,
+        "iter-filter" => iterator::filtering,
         "iter-zip" => iterator::pairs,
         "iter-product" => iterator::product,
         "iter-permutations" => iterator::arrangements,
         "iter-combinations" => iterator::selections,
-        "iter-collect" => iterator::collection,
-        "iter-step" => iterator::step,
         _ => return None,
     };
     Some(compute)
-}
-
-/// The fault of a command that the syntax reads and that has no operation yet.
-fn planned() -> Error {
-    Error::new(
-        FaultKind::Unsupported,
-        None,
-        "`iter-map` and `iter-filter` are not implemented yet",
-    )
 }
 
 /// The fault of a command or a condition that the compiler does not make.

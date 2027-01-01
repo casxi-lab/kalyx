@@ -581,13 +581,10 @@ where they are the name in an operand of the role `binding`, as
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
-  Of them, `precision`, `approx`, the `col-` commands and the ten `iter-`
-  commands without a user function are operations of the
-  [command entry](components/command/contract.md) now (together with `literal`,
-  which is not in the program list), and `iter-map` and `iter-filter` remain
-  planned: the list states how the operands of a command are written and
-  registers no operation. The operands are values of the
-  program, but for two that are words and stand for themselves: the field of
+  All of them are operations of the
+  [command entry](components/command/contract.md) too. The list only states how the
+  operands of a command are written and registers no operation. The operands are
+  values of the program, but for two that are words and stand for themselves: the field of
   `col-field` and the rounding mode of `precision`. A name outside the list
   fails with `Unsupported` at the name. In the place of a word, a token that is
   no word that the command takes fails with `Syntax`, and so
@@ -935,8 +932,12 @@ their canonical terms, never by this text.
 (`factor` and `apart`) can end in `NotApplicable`. An `approx` that does not
 converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 `NotApplicable`. A `program` or a `call` ends in `Undecided` when the condition
-of an `if` is undecided, and in the state of a command that it runs when that
-ends in one.
+of an `if` is undecided, and in the state in which a command that it runs ends.
+An `iter-collect` or an `iter-step`, and a `program` or a `call` with a `for` over
+an iterator, ends in `Undecided` when the function of an `iter-filter` gives an
+undecided truth value, and in the state in which a call of a function of the
+iterator ends. A `session-set` ends in the state in which the operation that it
+runs ends.
 
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,
@@ -1232,14 +1233,14 @@ error⇥0⇥0⇥0⇥DivisionByZero⇥3..6⇥-⇥-⇥-⇥-⇥division by zero
 error⇥3⇥2⇥1⇥ResourceLimit⇥2..5⇥Field(max_exponent)⇥-⇥256⇥Required(257)⇥resource limit exceeded: max_exponent
 error⇥0⇥0⇥0⇥ResourceLimit⇥-⇥Field(max_nodes)⇥Value⇥12⇥Required(17)⇥resource limit exceeded: max_nodes
 error⇥0⇥0⇥0⇥UnknownSymbol⇥-⇥-⇥-⇥-⇥-⇥eval requires a closed term, and the input holds a free symbol, which has no value
-error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn and call
+error⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-map, iter-filter, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn, call, rand-stream, rand-fork, rand-int and rand-permute
 error-at⇥0⇥0⇥0⇥Unsupported⇥-⇥-⇥-⇥-⇥-⇥unknown role: the operation reads no operand of this role⇥1
 ```
 
 They are the lines of `eval` of `1/3 + 1/6`; `expand` of `(x+1)^5` in `x`
 with the input version 7; the state of an `approx` whose evaluation reaches
-its iteration limit (**State lines** above names the states of `factor`,
-`apart` and `approx`); `eval` of the empty input, whose operand is missing;
+its iteration limit (**State lines** above says which operations end in a
+state); `eval` of the empty input, whose operand is missing;
 `eval` of `0*(1/0)`; `expand` of `x^257` under `max_exponent = 256`, with the
 input, context and settings versions 3, 2 and 1; `expand` of `(x+1)^5` under
 `max_nodes = 12`, whose power $(x + 1)^3$ needs 17 nodes; `eval` of `x`;
@@ -1305,16 +1306,14 @@ unit. A value that only a decoding gives can hold a unit that no text gives; it
 has a text too, which another unit can share, though their
 [encodings](components/encoding/contract.md) differ.
 
-The planned release 0.3 [value model](components/value/contract.md) introduces
+The release 0.3 [value model](components/value/contract.md) has
 an extensible static value-kind registry with 53 constructible value kinds (the
-37 existing kinds below plus 16 new kinds for release 0.3, unifying `Boolean`
-into `Truth`) and 4 reserved non-constructible slots (`quantity`, `date`,
+37 kinds of the earlier releases and 16 new kinds of release 0.3, unifying `Boolean`
+into `Truth`), which are the rows of the table below, and 4 reserved non-constructible slots (`quantity`, `date`,
 `distribution`, and `geometry`), paired with canonical wire tags in
-[stable value encoding and digests](components/encoding/contract.md). New
-constructible kinds are appended as rows to the table below in the changes that
-implement their modules, display rules, and tests; the four reserved slots are
-non-constructible in release 0.3 and receive rows only when their implementing
-releases land. The input grammar reads the five collection kinds `text`, `list`,
+[stable value encoding and digests](components/encoding/contract.md). The four
+reserved slots are non-constructible in release 0.3 and receive rows only when
+their implementing releases land. The input grammar reads the five collection kinds `text`, `list`,
 `tuple`, `record` and `map` through `parse_literal`, as long as their elements
 are values that a literal can have.
 The last cell of a row links to the contract of the encoding, which covers every kind of
@@ -1372,6 +1371,7 @@ the table.
 | `user-function` | the answer `Answer::UserFunction` | [user functions and programs](components/program/contract.md) | `answer` | none | none | [display](components/program/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::user_function_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::user_function_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `program` | the answer `Answer::Program` | [user functions and programs](components/program/contract.md) | `answer` | none | none | [display](components/program/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::program_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::program_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `binary64` | the answer `Answer::Binary64Value` | [value model](components/value/contract.md) | `answer` | none | none | [display](components/value/contract.md#canonical-display-of-binary64-values) | `tests/value.rs::binary64_value_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::binary64_value_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
+| `random-stream` | the answer `Answer::RandomStream` | [random streams](components/random-stream/contract.md) | `answer` | none | none | [display](components/random-stream/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::random_stream_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::random_stream_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `polynomial` | the answer `Answer::Polynomial` | [value model](components/value/contract.md) | `answer` | none | none | [display](components/value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial) | `tests/value.rs::erased_polynomial_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::erased_polynomial_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `assumption-scope` | the answer `Answer::AssumptionScope` | [assumption system](components/assumptions/contract.md) | `answer` | none | none | [display](components/assumptions/contract.md#text-of-a-scope) | `tests/value.rs::assumption_scope_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::assumption_scope_display_reads_back` | [encoding](components/encoding/contract.md) |
 

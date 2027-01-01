@@ -37,11 +37,14 @@ rows of the pending slices. [Full vectors](#full-vectors) states where the
 files come from, how their fields are written, how their values map to kalyx
 and how the tests read them.
 
-`value_encoding.tsv` holds 136 vectors of the value encoding of release 0.3: 80 encodings
-and 56 malformed inputs. [Value encodings](#value-encodings) states its format.
+`value_encoding.tsv` holds 150 vectors of the value encoding of release 0.3: 84 encodings
+and 66 malformed inputs. [Value encodings](#value-encodings) states its format.
 
 `cache_key.tsv` holds 55 vectors of the keys under which a host stores results.
 [Cache keys](#cache-keys) states its format.
+
+`random_stream.tsv` holds 47 vectors of the random streams: the keys of seeds and of
+forks, blocks, values, integers and permutations. [Random streams](#random-streams) states its format.
 
 ## Format
 
@@ -133,7 +136,7 @@ id	encoding	result	sha256
 | `sha256` | For `ok`, the SHA-256 digest of the bytes, in the same digits; for an error, `-`. |
 
 The bytes of an `ok` vector are the only encoding of their value: decoding and encoding
-again gives them back. They cover each of the 52 value kinds that the library encodes, the
+again gives them back. They cover each of the 53 value kinds of the library, the
 rings of an erased polynomial, the stages and states of iterators, empty and nested
 containers, functions that have captured functions, and values of the greatest default
 depth. The
@@ -173,6 +176,26 @@ The preimages and keys were computed outside the library, from the
 A unit test in `src/encoding/cache_key_tests.rs` reproduces each row, since only code inside
 the library can set another engine version. A row whose `id` begins with `F` differs from
 another row in one field, and the digit after the letter is the class of that field.
+
+## Random streams
+
+`random_stream.tsv` has the same plain form as `r02.tsv`, with the header row
+
+```text
+id	kind	input	expected
+```
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the vector. |
+| `kind` | What the vector gives: `seed`, `block`, `fork`, `value`, `integers`, `permute` or `chain`. |
+| `input` | For `seed`, the seed in decimal. For `block`, the seed of a root stream and the number of the block, and for `fork`, the seed of a root stream and the labels of the forks in their order, separated by a space; a `;` and a space stand between the two parts. For `value`, the display text of a stream. For `integers`, the seed of a root stream, the number of its next block, the two bounds and the number of integers; for `permute`, the seed, the number of the next block and the length $n$ of the list of the integers from 0 to $n - 1$; these parts are separated in the same way. For `chain`, operations one after the other: three integers from 1 to 6 from the stream of the seed 42, the fork of the stream after them with the label 5, a permutation of six elements from the fork, and three more integers from the stream after the first ones. |
+| `expected` | In lowercase hexadecimal digits: for `seed` and `fork`, the 32 bytes of the key; for `block`, its 64 bytes; for `value`, the encoding of the value. For `integers` and `permute`, the number of blocks used, then a `;`, a space and the integers, separated by a space, or `-` when there are none. For `chain`, the first integers, the key of the fork, the permutation, the last integers and the counter at the end, separated by `; `. |
+
+The vectors were computed outside the library, from the
+[contract of the streams](../docs/components/random-stream/contract.md). The tests in
+`src/random/tests.rs` and `src/random/sampling_tests.rs` reproduce every row. The
+published vectors of ChaCha20 stand in the first of these files, with the sections of RFC 8439 that state them.
 
 ## Full vectors
 
@@ -814,8 +837,7 @@ of `integration_tests.tsv`: 20 have a test of the same name in
 is planned for a later release. The slice `collections` also covers 80 rows of
 `integration_tests.tsv` (`environment::collections` 51,
 `environment::iterators_commands` 12, `environment::arrays_commands` 10 and
-`environment::data_commands` 7): 56 have a test of the same name in
-`tests/collections_slice.rs`, 7 need user functions or programs, planned later
-in release 0.3, 10 (`arrays_commands`) are deferred to release 0.5 and 7
+`environment::data_commands` 7): 63 have a test of the same name in
+`tests/collections_slice.rs`, 10 (`arrays_commands`) are deferred to release 0.5 and 7
 (`data_commands`) to release 0.6. A test in `tests/slices.rs` parses the table
 above and asserts that it matches `SLICES` row for row.

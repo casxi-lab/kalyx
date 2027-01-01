@@ -447,7 +447,7 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
         }
         read += usize::from(meta.reads_input());
     }
-    assert_eq!(read, 90);
+    assert_eq!(read, 96);
 
     let mut session = session_with_a_name();
     let of_a_session = ["session-set", "assume", "series-coeff", "fn", "call"]
@@ -506,7 +506,7 @@ fn an_operation_without_an_operand_never_falls_back_to_a_result() {
             format!("{first}\t0\t0\t0\tSyntax\t0..0\t-\t-\t-\t-")
         );
     }
-    assert_eq!(without_a_role, 51);
+    assert_eq!(without_a_role, 56);
     // Of the operations of a session, `session-set`, `session-get` and
     // `series-coeff` require roles; `session-vars`, `fn` and `call` have no role,
     // and those of the others are optional.
@@ -594,11 +594,51 @@ fn an_unknown_role_is_unsupported_at_its_index() {
     assert_eq!(frames(error(&outcome)), [("session-set", 3)]);
 }
 
+/// A session at version 4 with two iterators `it1` and `it2` and a random stream
+/// `rs`, kinds that have no input syntax, and a function `f`.
+fn session_with_stored_values() -> Session {
+    let mut session = Session::new();
+    let definitions = [
+        ("it1", Request::new("iter-list", "", "[1, 2]")),
+        ("it2", Request::new("iter-list", "", "[3, 4]")),
+        ("rs", Request::new("rand-stream", "", "42")),
+    ];
+    for (name, request) in definitions {
+        let request = request.with_context_version(session.version());
+        let outcome = session.define(name, &request, &mut context(wide()));
+        assert!(outcome.result().is_ok(), "{name}");
+    }
+    let function = Request::new("fn", "", "fn f(x) = x").with_context_version(session.version());
+    let outcome = session.execute(&function, &mut context(wide()));
+    assert!(outcome.result().is_ok());
+    assert_eq!(session.version(), 4);
+    session
+}
+
+/// A request of `operation` on the names of [`session_with_stored_values`], or
+/// `None` for an operation that some request without a session gives a value.
+fn of_stored_values(operation: &str) -> Option<Request> {
+    let request = match operation {
+        "iter-map" | "iter-filter" => {
+            Request::new(operation, "", "it1").with_operand("function", "f")
+        }
+        "iter-zip" => Request::new(operation, "", "it1").with_operand("right", "it2"),
+        "iter-collect" | "iter-step" => Request::new(operation, "", "it1"),
+        "rand-fork" => Request::new(operation, "", "rs").with_operand("label", "1"),
+        "rand-int" => Request::new(operation, "", "rs")
+            .with_operand("low", "1")
+            .with_operand("high", "6"),
+        "rand-permute" => Request::new(operation, "", "[1, 2]").with_operand("stream", "rs"),
+        _ => return None,
+    };
+    Some(request)
+}
+
 /// For each way to read a role, as the metadata of the dispatch table names
 /// it, a text that it reads, with the other ways whose texts it reads too. No
 /// two ways read the same of these texts, so what a role reads and rejects
 /// shows how it is read.
-const WITNESSES: [(&str, &str, &[&str]); 18] = [
+const WITNESSES: [(&str, &str, &[&str]); 19] = [
     (
         "input",
         "0 + 1",
@@ -608,6 +648,7 @@ const WITNESSES: [(&str, &str, &[&str]); 18] = [
             "u32",
             "usize",
             "rounding",
+            "random_algorithm",
             "symbol",
             "operation",
             "assume_mode",
@@ -623,6 +664,7 @@ const WITNESSES: [(&str, &str, &[&str]); 18] = [
             "property",
             "monomial_order",
             "rounding",
+            "random_algorithm",
             "symbol",
             "operation",
             "assume_mode",
@@ -637,6 +679,7 @@ const WITNESSES: [(&str, &str, &[&str]); 18] = [
     ("u32", "8", &[]),
     ("usize", "4294967296", &["u32"]),
     ("rounding", "down", &[]),
+    ("random_algorithm", "chacha20", &[]),
     (
         "precision",
         "bits: 30; rounding: nearest; abs: 1/1000; rel: 1/1000; guards: 8..16; iterations: 100",
@@ -649,6 +692,7 @@ const WITNESSES: [(&str, &str, &[&str]); 18] = [
             "property",
             "monomial_order",
             "rounding",
+            "random_algorithm",
             "operation",
             "assume_mode",
         ],
@@ -665,6 +709,7 @@ const WITNESSES: [(&str, &str, &[&str]); 18] = [
             "u32",
             "usize",
             "rounding",
+            "random_algorithm",
             "symbol",
             "operation",
             "assume_mode",
@@ -678,6 +723,7 @@ const WITNESSES: [(&str, &str, &[&str]); 18] = [
             "property",
             "monomial_order",
             "rounding",
+            "random_algorithm",
             "symbol",
             "operation",
             "assume_mode",
@@ -706,39 +752,19 @@ fn every_role_is_read_as_its_metadata_says() {
         .chain(&requests::REQUESTS)
         .map(requests::request)
         .collect();
-    let session_with_iterators = || {
-        let mut session = Session::new();
-        let first = Request::new("iter-list", "", "[1, 2]");
-        assert!(
-            session
-                .define("it1", &first, &mut context(wide()))
-                .result()
-                .is_ok()
-        );
-        let second = Request::new("iter-list", "", "[3, 4]").with_context_version(1);
-        assert!(
-            session
-                .define("it2", &second, &mut context(wide()))
-                .result()
-                .is_ok()
-        );
-        assert_eq!(session.version(), 2);
-        session
-    };
-    const NEEDS_STORED_ITERATOR: [&str; 3] = ["iter-zip", "iter-collect", "iter-step"];
     let mut checked = [0, 0];
     for meta in operations() {
         if meta.roles().is_empty() {
             continue;
         }
-        let needs_iterator = NEEDS_STORED_ITERATOR.contains(&meta.name());
+        let stored = of_stored_values(meta.name());
         let execute = |request: &Request, limits: Limits| {
             if meta.requires_session() {
                 let request = request.clone().with_context_version(3);
                 session_with_a_name().execute(&request, &mut context(limits))
-            } else if needs_iterator {
-                let request = request.clone().with_context_version(2);
-                session_with_iterators().execute(&request, &mut context(limits))
+            } else if stored.is_some() {
+                let request = request.clone().with_context_version(4);
+                session_with_stored_values().execute(&request, &mut context(limits))
             } else {
                 run(request, limits).0
             }
@@ -748,13 +774,9 @@ fn every_role_is_read_as_its_metadata_says() {
             let mut operands = request.operands.iter();
             operands.any(|operand| operand.role == role)
         };
-        let (base, limits) = if needs_iterator {
-            let req = match meta.name() {
-                "iter-zip" => Request::new("iter-zip", "", "it1").with_operand("right", "it2"),
-                other => Request::new(other, "", "it1"),
-            };
-            assert!(execute(&req, Limits::new()).result().is_ok());
-            (req, Limits::new())
+        let (base, limits) = if let Some(request) = &stored {
+            assert!(execute(request, Limits::new()).result().is_ok());
+            (request.clone(), Limits::new())
         } else {
             let (base, limits) = rows
                 .iter()
@@ -815,7 +837,7 @@ fn every_role_is_read_as_its_metadata_says() {
             checked[usize::from(meta.requires_session())] += 1;
         }
     }
-    assert_eq!(checked, [90, 7]);
+    assert_eq!(checked, [98, 7]);
 }
 
 // The command entry adds the entry frame, the operation of the request and
@@ -950,7 +972,7 @@ fn the_default_settings_are_the_only_settings_and_are_accepted() {
         assert_eq!(given, plain);
     };
     for (meta, request, limits) in stateless_operations() {
-        let expect_ok = !matches!(meta.name(), "iter-zip" | "iter-collect" | "iter-step");
+        let expect_ok = of_stored_values(meta.name()).is_none();
         let (plain, _) = run(&request, limits);
         for settings in [Settings::new(), Settings::default()] {
             let request = request
@@ -961,34 +983,11 @@ fn the_default_settings_are_the_only_settings_and_are_accepted() {
             same_but_for_the_version(&outcome, &plain, expect_ok);
         }
     }
-    let session_with_iterators = || {
-        let mut session = Session::new();
-        let first = Request::new("iter-list", "", "[1, 2]");
-        assert!(
-            session
-                .define("it1", &first, &mut context(wide()))
-                .result()
-                .is_ok()
-        );
-        let second = Request::new("iter-list", "", "[3, 4]").with_context_version(1);
-        assert!(
-            session
-                .define("it2", &second, &mut context(wide()))
-                .result()
-                .is_ok()
-        );
-        assert_eq!(session.version(), 2);
-        session
-    };
-    for request in [
-        Request::new("iter-zip", "", "it1")
-            .with_operand("right", "it2")
-            .with_context_version(2),
-        Request::new("iter-collect", "", "it1").with_context_version(2),
-        Request::new("iter-step", "", "it1").with_context_version(2),
-    ] {
+    let of_stored = operations().iter().map(OperationMeta::name);
+    for request in of_stored.filter_map(of_stored_values) {
+        let request = request.with_context_version(4);
         let execute = |request: &Request| {
-            session_with_iterators().execute(request, &mut context(Limits::new()))
+            session_with_stored_values().execute(request, &mut context(Limits::new()))
         };
         let plain = execute(&request);
         for settings in [Settings::new(), Settings::default()] {
@@ -2719,7 +2718,7 @@ fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
             }
         }
     }
-    assert_eq!(checked, 25);
+    assert_eq!(checked, 26);
 }
 
 // An operation that reads the variable, and requires no role, charges it
@@ -2803,10 +2802,10 @@ fn an_operation_with_a_required_role_stops_before_it_reads_anything() {
             }
         }
     }
-    // With the 25, the 15 and the 1 of the other three groups, every operation
+    // With the 26, the 15 and the 1 of the other three groups, every operation
     // that needs no session.
-    assert_eq!(checked, 51);
-    assert_eq!(25 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
+    assert_eq!(checked, 56);
+    assert_eq!(26 + 15 + 56 + 1 + SESSION_OPERATIONS, operations().len());
 }
 
 // An operation that reads neither the variable nor the input and requires no
@@ -2989,7 +2988,7 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
         assert_eq!(fields(&line(&outcome)).len(), count, "{operation}");
         checked += 1;
     }
-    assert_eq!(checked, 91);
+    assert_eq!(checked, 97);
 }
 
 /// The operands by role of a request, each its role and its text.
@@ -15866,7 +15865,7 @@ fn numerical_field9_worked_examples_and_canonical_grammar() {
 #[test]
 fn numerical_commands_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_394_usize;
+    let max_fallback_bytes = 1_465_usize;
 
     let nested_tol = format!("{}1/100000{}", "1/100000+(".repeat(40), ")".repeat(40));
     let nested_sum = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
@@ -16868,7 +16867,7 @@ fn approx_field9_byte_bound_formula_and_live_upper_bounds() {
 #[test]
 fn approx_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_394_usize;
+    let max_fallback_bytes = 1_465_usize;
 
     let handle = std::thread::Builder::new()
         .name("approx-rb-2mib".to_owned())

@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 
 use super::invalid;
 use crate::numerical::{NumericMethod, Rounding};
+use crate::random::RandomAlgorithm;
 use crate::value::EnumerationKind;
 use crate::{Completeness, Evidence, Guarantee, MathState, Result, Truth};
 
@@ -40,9 +41,11 @@ pub(super) const COUNT_STAGE: u8 = 0x02;
 pub(super) const ZIP_STAGE: u8 = 0x03;
 /// The tag of a stage over the choices of positions.
 pub(super) const ENUMERATION_STAGE: u8 = 0x04;
-/// The tag of a stage that gives one value again and again. The two tags
-/// before it are those of the stages that apply a function, which the encoding
-/// does not cover yet.
+/// The tag of a stage over the results of a function.
+pub(super) const MAP_STAGE: u8 = 0x05;
+/// The tag of a stage over the values that a function accepts.
+pub(super) const FILTER_STAGE: u8 = 0x06;
+/// The tag of a stage that gives one value again and again.
 pub(super) const REPEAT_STAGE: u8 = 0x07;
 
 /// The class of a stored value, which says how far a receiver trusts it.
@@ -214,6 +217,21 @@ pub(super) fn rounding_from_code(code: u8) -> Result<Rounding> {
         0x03 => Ok(Rounding::TowardZero),
         0x04 => Ok(Rounding::AwayFromZero),
         _ => Err(invalid("unassigned code of a rounding mode")),
+    }
+}
+
+/// The code of the generator of a random stream.
+pub(super) const fn algorithm_code(algorithm: RandomAlgorithm) -> u8 {
+    match algorithm {
+        RandomAlgorithm::ChaCha20 => 0x01,
+    }
+}
+
+/// The generator of `code`.
+pub(super) fn algorithm_from_code(code: u8) -> Result<RandomAlgorithm> {
+    match code {
+        0x01 => Ok(RandomAlgorithm::ChaCha20),
+        _ => Err(invalid("unassigned code of a random generator")),
     }
 }
 

@@ -14,11 +14,12 @@ use super::term_boundary_tests::{TWO_ENTRIES, WRONG_MASK, computes, depth_of};
 use super::term_tests::{KINDS, built, hex, root, term, value_of};
 use super::tests::{
     assert_rejected, assert_same, binary64, context_with, decoded, default_context, encoded,
-    exceeded_field, fault, number,
+    exceeded_field, fault, number, stream,
 };
 use super::*;
 use crate::context::Storage;
 use crate::number::Integer;
+use crate::program::function_tests::function;
 use crate::syntax::parse_literal;
 use crate::value::{
     EnumerationKind, IteratorForecast, IteratorStep, IteratorValue, List, Map, MapKey, Record,
@@ -107,6 +108,16 @@ pub(super) fn repeat(value: &Value) -> IteratorValue {
 
 pub(super) fn zip(left: &IteratorValue, right: &IteratorValue) -> IteratorValue {
     left.zip(right, &mut wide()).unwrap()
+}
+
+/// The results of `function` for the values of `source`.
+pub(super) fn mapped(source: &IteratorValue, function: &Value) -> IteratorValue {
+    source.map(function, &mut wide()).unwrap()
+}
+
+/// The values of `source` that `function` accepts.
+pub(super) fn filtered(source: &IteratorValue, function: &Value) -> IteratorValue {
+    source.filter(function, &mut wide()).unwrap()
 }
 
 /// The enumeration of `kind` over `sources` at its first positions.
@@ -297,7 +308,7 @@ fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
         }
     }
     // The kinds and the stages that no release has yet are unassigned.
-    for tag in ["4D", "60", "D0", "FF"] {
+    for tag in ["50", "60", "D0", "FF"] {
         assert_invalid(&format!("45 01 FF {tag}"));
         assert_invalid(tag);
     }
@@ -305,7 +316,7 @@ fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
     let tight = Limits::new().with_max_depth(1).with_max_nodes(2);
     for (tag, kind) in [
         ("C0", FaultKind::Unsupported),
-        ("4D", FaultKind::InvalidEncoding),
+        ("50", FaultKind::InvalidEncoding),
     ] {
         let bytes = hex(&format!("01 45 01 FF {tag}"));
         let result = decode_value(&bytes, &mut context_with(tight));
@@ -458,9 +469,10 @@ fn states_that_no_iterator_has_are_rejected_as_no_encoding() {
         format!("49 01 FF 04 00 01 FF {source} FF 01 FF 02"),
         format!("49 01 FF 04 03 01 FF {source} FF FF 00"),
         format!("49 01 FF 04 C0 01 FF {source} FF FF 00"),
-        // The stages of functions, an unassigned one, and a reserved tag there.
-        String::from("49 01 FF 05 FF"),
-        String::from("49 01 FF 06 FF"),
+        // A function without a stage below it, an unassigned stage, and a reserved tag
+        // there.
+        format!("49 01 FF 05 FF {ID}"),
+        format!("49 01 FF 06 FF {ID}"),
         String::from("49 01 FF 08 00 FF 00 01 FF"),
         String::from("49 01 FF C0 00 FF 00 01 FF"),
     ];
@@ -521,6 +533,71 @@ fn a_stage_table_is_the_post_order_of_one_tree() {
     decoded(&hex(&format!("01 49 03 FF {row}")));
 }
 
+/// The body of the function `fn id(x) = x`, which a stage holds without its tag.
+const ID: &str = "02 FF 69 64 00 01 FF 01 FF 78 03 01 FF 78 FF";
+
+#[test]
+fn a_stage_holds_its_function_without_a_tag() {
+    let id = function("fn id(x) = x", &[]);
+    assert_eq!(encoded(&id), hex(&format!("01 4A {ID}")));
+    // The function costs (3, 12) and has two levels.
+    let bytes = format!("01 49 02 FF 01 00 FF 00 02 FF 00 01 FF 05 FF {ID}");
+    assert_needs(&valued(mapped(&range(0, 2, 1), &id)), &bytes, 9, 69, 3);
+    let bytes = format!("01 49 02 FF 02 00 FF 00 01 FF 06 FF {ID}");
+    assert_needs(&valued(filtered(&counter(0, 1), &id)), &bytes, 8, 61, 3);
+
+    // The captured values stand behind the body, and further rows behind them.
+    let add = function("fn a(x) = k", &[("k", &ints(&[1, 2]))]);
+    let inner = mapped(&repeat(&truth(true)), &add);
+    let outer = zip(&filtered(&inner, &id), &counter(0, 1));
+    let bytes = format!(
+        "01 49 05 FF 07 {YES} \
+         05 FF 01 FF 61 00 01 FF 01 FF 78 03 01 FF 6B 01 FF 01 FF 6B 45 02 FF {ONE} {TWO} \
+         06 01 FF {ID} 02 00 FF 00 01 FF 03 02 FF 03 FF 00"
+    );
+    // The list costs (3, 19) and the function around it (3, 12).
+    assert_needs(&valued(outer), &bytes, 18, 141, 6);
+
+    // A function of any number of parameters can stand there, and is read back.
+    let none = function("fn f() := { 1 }", &[]);
+    let value = valued(mapped(&counter(0, 1), &none));
+    assert_same(&decoded(&encoded(&value)), &value);
+}
+
+#[test]
+fn a_stage_with_a_function_stands_on_the_row_before_it() {
+    let leaf = "02 00 FF 00 01 FF";
+    for tag in ["05", "06"] {
+        let read = |source: &str, function: &str, limits: Limits| {
+            let bytes = format!("01 49 03 FF {leaf} {leaf} {tag} {source} {function}");
+            decode_value(&hex(&bytes), &mut context_with(limits))
+        };
+        // The row names the last one, and then the first one is left over.
+        assert_eq!(
+            fault(read("01 FF", ID, Limits::new())),
+            FaultKind::InvalidEncoding
+        );
+        let whole = format!("49 03 FF {leaf} 05 FF {ID} {tag} 01 FF {ID}");
+        decoded(&hex(&format!("01 {whole}")));
+        for source in ["FF", "02 FF", "03 FF"] {
+            assert_invalid(&format!("49 03 FF {leaf} 05 FF {ID} {tag} {source} {ID}"));
+        }
+        // A row that does not exist fails where it is read, and every other wrong one
+        // after the function.
+        // The table, both counts and the function have ten nodes.
+        let tight = Limits::new().with_max_nodes(9);
+        assert_eq!(fault(read("03 FF", ID, tight)), FaultKind::InvalidEncoding);
+        for source in ["FF", "02 FF"] {
+            assert_eq!(exceeded_field(read(source, ID, tight)), LimitField::Nodes);
+        }
+        // What stands there is the body of a function.
+        for function in ["4A", "", "FF", "01 FF 66 02 FF 00 01 FF 01 FF FF"] {
+            assert_invalid(&format!("49 02 FF {leaf} {tag} FF {function}"));
+        }
+        assert_invalid(&format!("49 02 FF {leaf} {tag} FF 4A {ID}"));
+    }
+}
+
 #[test]
 fn the_second_source_of_an_enumeration_is_a_list_or_fails_at_its_tag() {
     let bytes = |tag: &str| {
@@ -575,6 +652,11 @@ fn check_every_state(iterator: &IteratorValue, steps: usize) {
 fn decoded_iterators_go_on_like_the_encoded_ones() {
     let sources = [ints(&[1, 2]), list(&[text("a"), truth(true), int(3)])];
     let letters = elements(&sources[1]);
+    let pair = function("fn pair(x) := { [x, k] }", &[("k", &sources[0])]);
+    let big = function(
+        "fn big(x) := { if x > m then { true } else { false } }",
+        &[("m", &int(1))],
+    );
     let finite = [
         letters.clone(),
         range(-5, 5, 4),
@@ -587,6 +669,10 @@ fn decoded_iterators_go_on_like_the_encoded_ones() {
         zip(&repeat(&sources[0]), &letters),
         zip(&range(0, 3, 1), &range(0, 1, 1)),
         zip(&zip(&letters, &range(0, 9, 2)), &elements(&sources[0])),
+        mapped(&letters, &pair),
+        filtered(&range(0, 5, 1), &big),
+        zip(&filtered(&range(0, 5, 1), &big), &mapped(&letters, &pair)),
+        mapped(&filtered(&range(0, 4, 1), &big), &pair),
     ];
     for iterator in finite {
         check_every_state(&iterator, 64);
@@ -595,6 +681,10 @@ fn decoded_iterators_go_on_like_the_encoded_ones() {
         counter(7, -3),
         repeat(&sources[1]),
         zip(&counter(0, 1), &counter(9, 9)),
+        filtered(
+            &mapped(&counter(0, 1), &function("fn f(x) = x - 2", &[])),
+            &big,
+        ),
     ] {
         check_every_state(&endless, 9);
     }
@@ -903,7 +993,8 @@ fn a_payload_of_every_kind_with_a_length_is_rejected_after_what_follows_it() {
 fn every_kind_of_atom_has_its_cost_and_its_depth_inside_a_list_and_a_stage() {
     let yes = truth(true);
     let atoms = KINDS.iter().map(|kind| built(kind, false));
-    for atom in atoms.chain([number(-7, 2), binary64(0)]) {
+    // The path of the stream has one label, which the depth of the list lets in.
+    for atom in atoms.chain([number(-7, 2), binary64(0), stream(300, &[7])]) {
         let depth = depth_of(&atom) + 1;
         let [encoder_computes, decoder_computes] = computes(&atom);
         for value in [list(&[yes.clone(), atom.clone()]), valued(repeat(&atom))] {
@@ -1456,6 +1547,7 @@ fn every_stage_counts_one_level_beside_the_values_in_it() {
     let inner = list(&[text("a")]);
     let source = list(std::slice::from_ref(&inner));
     let waiting = after(1, &zip(&elements(&source), &counter(0, 1)));
+    let flat = function("fn f(x) = x", &[]);
     let stages = [
         (elements(&source), 3),
         (range(0, 2, 1), 1),
@@ -1467,6 +1559,13 @@ fn every_stage_counts_one_level_beside_the_values_in_it() {
             3,
         ),
         (repeat(&inner), 2),
+        (mapped(&repeat(&inner), &flat), 3),
+        (filtered(&counter(0, 1), &flat), 3),
+        (mapped(&counter(0, 1), &function("fn f(x) = -(-x)", &[])), 5),
+        (
+            filtered(&counter(0, 1), &function("fn f(x) = x", &[("a", &source)])),
+            4,
+        ),
     ];
     for (stage, depth) in stages {
         let value = valued(stage);

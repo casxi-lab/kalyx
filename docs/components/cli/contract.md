@@ -122,8 +122,9 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   `iter-product`, or form with more than two positional operands after
   `OPERATION` is a usage error (exit `2`).
 
-Because no literal writes an iterator, `iter-zip`, `iter-collect`, and
-`iter-step` produce a value only in a session that binds one and always return
+Because no literal writes an iterator or a random stream, `iter-map`, `iter-filter`,
+`iter-zip`, `iter-collect`, `iter-step`, `rand-fork`, `rand-int`, and `rand-permute`
+produce a value only in a session that binds one and always return
 an error in stateless argument and line modes.
 
 ### `kalyx repl` subcommand dispatch
@@ -350,7 +351,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   that the grammar reads, it is the
   [start symbol](../../semantics.md#grammar) (`input`, `literal_input`,
   `scope_input`, `condition_input`, `set_input` or `field_input`). For any
-  other text it is one of twelve names, which are not start symbols:
+  other text it is one of thirteen names, which are not start symbols:
 
   | Name | What the text is |
   | --- | --- |
@@ -360,6 +361,7 @@ pub fn operation(name: &str) -> Option<&'static OperationMeta>;
   | `binding` | `NAME = VALUE`, where `VALUE` is an expression or, for `approx`, also a ball literal |
   | `u32`, `usize` | the decimal digits of a number of that Rust type, without a sign |
   | `rounding` | `nearest`, `down`, `up`, `zero` or `away` |
+  | `random_algorithm` | the keyword of a random generator, `chacha20`, with or without ASCII whitespace around it |
   | `precision` | a number of bits, or the display text of a `precision` value |
   | `symbol` | one symbol name, without white space |
   | `operation` | the name of an operation that `session-set` runs: one that needs no session, or one that needs a session, commits nothing and has no role `name` or `operation` |

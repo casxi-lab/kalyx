@@ -1,4 +1,4 @@
-//! Random values of every kind, encoded and decoded: for each of the 52 kinds a
+//! Random values of every kind, encoded and decoded: for each of the 53 kinds a
 //! fixed seed and a fixed number of values. Each value and its copy have the same
 //! structure, kind and cost, and the copy has the same encoding. The cost of the
 //! kinds in [`ISOLATED`] can differ, by the bytes of intervals that no encoding
@@ -21,7 +21,8 @@ use super::boundary_tests::{random_integer, random_word};
 use super::codes::StoredClass;
 use super::collection_boundary_tests::random_nested;
 use super::collection_tests::{
-    after, choices, counter, elements, list, map, range, record, repeat, text, tuple, valued, zip,
+    after, choices, counter, elements, filtered, list, map, mapped, range, record, repeat, text,
+    tuple, valued, zip,
 };
 use super::numeric_tests::{METHODS, ROUNDINGS};
 use super::polynomial_tests::{self, element_value, field, field_value};
@@ -41,6 +42,7 @@ use crate::numerical::{
 };
 use crate::polynomial::PolynomialRing;
 use crate::program::function_tests::{function, program_value, written_sources};
+use crate::random::RandomAlgorithm;
 use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots, RootCount};
 use crate::real_sets::{Endpoint, RealRelation, RealSet};
 use crate::term::{CondShape, Relation, TermPart, check_name};
@@ -84,7 +86,7 @@ struct Plan {
 macro_rules! round_trips {
     ($($test:ident: $name:literal, $tag:literal, $count:literal, $distinct:literal,
         $variants:expr, $draw:expr;)*) => {
-        const PLANS: [Plan; 52] = [$(Plan {
+        const PLANS: [Plan; 53] = [$(Plan {
             name: $name,
             tag: $tag,
             count: $count,
@@ -300,7 +302,7 @@ round_trips! {
     ], any_map;
     iterator: "iterator", 0x49, 256, 200, [
         "range", "count", "repeat", "list", "zip", "Product", "Permutation", "Combination",
-        "a moved cursor", "a waiting value", "a finished enumeration",
+        "map", "filter", "a moved cursor", "a waiting value", "a finished enumeration",
     ], any_iterator;
     user_function: "user-function", 0x4A, 128, 112, [
         "an immediate body", "a delayed body", "0 entries", "1 entries", "2 entries",
@@ -313,6 +315,9 @@ round_trips! {
     binary64: "binary64", 0x4C, 128, 120, [
         "a negative sign", "a positive sign", "an odd exponent", "an even exponent",
     ], any_binary64;
+    random_stream: "random-stream", 0x4D, 128, 120, [
+        "a root", "a fork", "an unused stream", "a used stream", "a used-up stream",
+    ], any_stream;
     polynomial: "polynomial", 0x4E, 80, 64, [
         "Rationals", "PrimeField", "NumberField", "Integers", "ResidueRing",
     ], |random, index| {
@@ -508,7 +513,7 @@ fn check_roots(copy: &Value, value: &Value) {
 }
 
 #[test]
-fn the_plans_are_the_registered_kinds_and_draw_3380_values() {
+fn the_plans_are_the_registered_kinds_and_draw_3508_values() {
     let plans: BTreeSet<_> = PLANS.iter().map(|plan| (plan.tag, plan.name)).collect();
     let kinds: BTreeSet<_> = VALUE_KINDS
         .iter()
@@ -516,7 +521,7 @@ fn the_plans_are_the_registered_kinds_and_draw_3380_values() {
         .collect();
     assert_eq!(plans, kinds);
     assert_eq!(plans.len(), PLANS.len());
-    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_380);
+    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_508);
 }
 
 #[test]
@@ -1027,6 +1032,29 @@ fn any_binary64(random: &mut Sequence, _index: usize) -> Option<Drawn> {
     Some((binary64(bits), variants.to_vec()))
 }
 
+/// A stream with any key, whose counter is 0, anything or the greatest number,
+/// and whose path has up to four labels.
+fn any_stream(random: &mut Sequence, _index: usize) -> Option<Drawn> {
+    let mut key = [0; 32];
+    for part in key.chunks_mut(8) {
+        part.copy_from_slice(&random_word(random).to_le_bytes());
+    }
+    let word = random_word(random);
+    let (counter, use_of) = *random.pick(&[
+        (0, "an unused stream"),
+        (word, "a used stream"),
+        (u64::MAX, "a used-up stream"),
+    ]);
+    let labels = random.index(5);
+    let path: Vec<u64> = (0..labels)
+        .map(|_| random_word(random) >> random.index(64))
+        .collect();
+    let origin = if path.is_empty() { "a root" } else { "a fork" };
+    let stream = RandomStream::from_fields(RandomAlgorithm::ChaCha20, key, counter, path);
+    let value = Value::from_random_stream(stream, &mut default_context()).unwrap();
+    Some((value, [use_of, origin].map(String::from).to_vec()))
+}
+
 // ---------------------------------------------------------------------------
 // Strings, collections and iterators
 
@@ -1185,10 +1213,30 @@ fn any_side(random: &mut Sequence) -> IteratorValue {
     }
 }
 
-/// An iterator of each of the eight constructors in turn, after up to eight
+/// The results of a function that has captured a value, or the values of a source for
+/// which one gives true.
+fn any_applied(random: &mut Sequence, is_filter: bool) -> IteratorValue {
+    let source = any_side(random);
+    let captured = random_nested(random, 1).0;
+    if is_filter {
+        let sources = ["fn f(x) := { true }", "fn g(k) := { let t = [k]; false }"];
+        let function = function(random.pick(&sources), &[("k", &captured)]);
+        filtered(&source, &function)
+    } else {
+        let sources = [
+            "fn f(x) := { [x, k] }",
+            "fn g(y) := { k }",
+            "fn h(x) := { x }",
+        ];
+        let function = function(random.pick(&sources), &[("k", &captured)]);
+        mapped(&source, &function)
+    }
+}
+
+/// An iterator of each of the ten constructors in turn, after up to eight
 /// steps. An enumeration without a choice is an iterator over the empty list.
 fn any_iterator(random: &mut Sequence, index: usize) -> Option<Drawn> {
-    let start = match index % 8 {
+    let start = match index % 10 {
         0 => any_range(random),
         1 => any_counter(random),
         2 => repeat(&random_nested(random, 1).0),
@@ -1199,6 +1247,7 @@ fn any_iterator(random: &mut Sequence, index: usize) -> Option<Drawn> {
             let sources: Vec<Value> = (0..count).map(|_| any_source(random, 3)).collect();
             choices(EnumerationKind::Product, &sources, 0)
         }
+        constructor @ (8 | 9) => any_applied(random, constructor == 9),
         constructor => {
             let kind = match constructor {
                 6 => EnumerationKind::Permutation,
@@ -1226,6 +1275,8 @@ fn any_iterator(random: &mut Sequence, index: usize) -> Option<Drawn> {
                 variants.push(String::from("a waiting value"));
             }
         }
+        Stage::Map { .. } => variants.push(String::from("map")),
+        Stage::Filter { .. } => variants.push(String::from("filter")),
         Stage::Enumeration { kind, done, .. } => {
             variants.push(format!("{kind:?}"));
             if *done {

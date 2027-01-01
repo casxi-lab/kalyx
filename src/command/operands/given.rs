@@ -1,9 +1,9 @@
 //! The operands of the operations on values of any kind, apart from how they
 //! were given.
 //!
-//! An operation of the `col-` and `iter-` families has two halves. The first
-//! reads the texts of a request into values, [`read`]. The second computes the
-//! answer from values alone. It knows no operation and no text, so an error of
+//! An operation of the `col-`, `iter-` and `rand-` families has two halves. The
+//! first reads the texts of a request into values, [`read`]. The second computes
+//! the answer from values alone. It knows no operation and no text, so an error of
 //! it says only which operand it is about, and [`on_given`] adds the entry
 //! frame.
 
@@ -59,6 +59,14 @@ impl Given {
     /// `result` as one about this operand.
     pub(in crate::command) fn check<T>(&self, result: Result<T>) -> GivenResult<T> {
         about(self.index, result)
+    }
+
+    /// `error` as one about this operand.
+    pub(in crate::command) fn error(&self, error: Error) -> GivenError {
+        GivenError {
+            index: self.index,
+            error: Box::new(error),
+        }
     }
 
     /// The error `Fault(Unsupported)` with `message` about this operand.
@@ -135,7 +143,7 @@ pub(in crate::command) fn on_given(
     table: &Table<'_>,
     request: &Request,
     reads: Reads,
-    compute: Compute,
+    compute: impl FnOnce(&[Given], &mut Context) -> GivenResult<Settled<Answer>>,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
     start(name, table, request, context)?;

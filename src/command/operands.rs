@@ -696,7 +696,7 @@ pub(super) fn payload_of<T: 'static>(value: &Value) -> Result<&T> {
 
 /// `text` without the ASCII white space around it, and the offset of what is
 /// left.
-fn trimmed(text: &str) -> (&str, usize) {
+pub(super) fn trimmed(text: &str) -> (&str, usize) {
     let (start, end) = ascii_trim_bounds(text, 0, text.len());
     (text.get(start..end).unwrap_or_default(), start)
 }

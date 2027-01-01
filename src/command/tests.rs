@@ -189,6 +189,8 @@ fn the_dispatch_table_holds_all_operations() {
             ("iter-counter", CommandOperation::IterCounter),
             ("iter-repeat", CommandOperation::IterRepeat),
             ("iter-list", CommandOperation::IterList),
+            ("iter-map", CommandOperation::IterMap),
+            ("iter-filter", CommandOperation::IterFilter),
             ("iter-zip", CommandOperation::IterZip),
             ("iter-product", CommandOperation::IterProduct),
             ("iter-permutations", CommandOperation::IterPermutations),
@@ -201,6 +203,10 @@ fn the_dispatch_table_holds_all_operations() {
             ("program", CommandOperation::Program),
             ("fn", CommandOperation::Fn),
             ("call", CommandOperation::Call),
+            ("rand-stream", CommandOperation::RandStream),
+            ("rand-fork", CommandOperation::RandFork),
+            ("rand-int", CommandOperation::RandInt),
+            ("rand-permute", CommandOperation::RandPermute),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -261,7 +267,8 @@ fn the_dispatch_table_holds_all_operations() {
                 "the result of the operation that it runs, an `Answer` or `Settled::State`"
             }
             "session-get" => "the `Answer` of the bound value",
-            "session-vars" | "iter-collect" => "`Answer::List`",
+            "session-vars" => "`Answer::List`",
+            "iter-collect" => "`Answer::List`, or `Settled::State`",
             "assume" | "assumptions" => "`Answer::AssumptionScope`",
             "simplify" => {
                 "`Answer::Term`; in a session, for an input that is the name of a stored value, also the `Answer` of that value"
@@ -272,9 +279,12 @@ fn the_dispatch_table_holds_all_operations() {
             "col-field" => "the `Answer` of the field value",
             "col-lookup" => "the `Answer` of the entry value",
             "literal" | "decode-value" => "the `Answer` of the value",
-            "iter-range" | "iter-counter" | "iter-repeat" | "iter-list" | "iter-zip"
-            | "iter-product" | "iter-permutations" | "iter-combinations" => "`Answer::Iterator`",
-            "iter-step" => "`Answer::Record`",
+            "iter-range" | "iter-counter" | "iter-repeat" | "iter-list" | "iter-map"
+            | "iter-filter" | "iter-zip" | "iter-product" | "iter-permutations"
+            | "iter-combinations" => "`Answer::Iterator`",
+            "iter-step" => "`Answer::Record`, or `Settled::State`",
+            "rand-int" | "rand-permute" => "`Answer::Record`",
+            "rand-stream" | "rand-fork" => "`Answer::RandomStream`",
             "encode-value" | "value-digest" => "`Answer::Text`",
             "program" | "call" => "the `Answer` of the result, or `Settled::State`",
             "fn" => "`Answer::UserFunction`",
@@ -412,6 +422,8 @@ iter-range | v0.3.0 | input | end required literal_input, step optional literal_
 iter-counter | v0.3.0 | input | step optional literal_input
 iter-repeat | v0.3.0 | input | -
 iter-list | v0.3.0 | input | -
+iter-map | v0.3.0 | input | function required literal_input
+iter-filter | v0.3.0 | input | function required literal_input
 iter-zip | v0.3.0 | input | right required literal_input
 iter-product | v0.3.0 | - | source repeatable literal_input
 iter-permutations | v0.3.0 | input | count required literal_input
@@ -424,6 +436,10 @@ value-digest | v0.3.0 | input | -
 program | v0.3.0 | input | -
 fn | v0.3.0 | input | -
 call | v0.3.0 | input | -
+rand-stream | v0.3.0 | input | algorithm optional random_algorithm
+rand-fork | v0.3.0 | input | label required literal_input
+rand-int | v0.3.0 | input | low required literal_input, high required literal_input, count optional literal_input
+rand-permute | v0.3.0 | input | stream required literal_input
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
@@ -1626,7 +1642,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 1_103;
+const M: u64 = 1_174;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -2177,10 +2193,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_394);
+    assert_eq!(B, 1_465);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1394$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1465$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -2332,6 +2348,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::Program(_) => "Program",
         Answer::Evidence(_) => "Evidence",
         Answer::Binary64Value(_) => "Binary64Value",
+        Answer::RandomStream(_) => "RandomStream",
         Answer::Polynomial(_) => "Polynomial",
     }
 }
@@ -2388,6 +2405,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Program(_) => "program",
         Answer::Evidence(_) => "evidence",
         Answer::Binary64Value(_) => "binary64",
+        Answer::RandomStream(_) => "random-stream",
         Answer::Polynomial(_) => "polynomial",
     }
 }
@@ -2833,6 +2851,9 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         ),
         decoded_answer("012420"),
         decoded_answer("014c3ff0000000000000"),
+        decoded_answer(
+            "014d01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2d01ff02ffff07ff",
+        ),
         decoded_answer("014e0001ff7801ff01ff0001ff01ff"),
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
@@ -2866,7 +2887,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 11] = [
+    const VALUE_MODEL_KINDS: [&str; 12] = [
         "text",
         "list",
         "tuple",
@@ -2876,6 +2897,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "user-function",
         "program",
         "binary64",
+        "random-stream",
         "polynomial",
         "assumption-scope",
     ];
@@ -3057,6 +3079,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::Binary64Value`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`random-stream`" => (
+                "the answer `Answer::RandomStream`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`polynomial`" => (
                 "the answer `Answer::Polynomial`".to_owned(),
                 "a display grammar reads it back",
@@ -3125,7 +3151,7 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"numerical"));
     assert!(listed_roots.contains(&"value"));
     assert!(listed_roots.contains(&"Guarantee"));
-    assert_eq!(listed_roots.len(), 43);
+    assert_eq!(listed_roots.len(), 44);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list
@@ -3154,8 +3180,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 52 value kinds, all 101 registered operations, updated
-// fallback-line bounds (M = 1,103, B = 1,394 <= 65,536), and public API lists.
+// Checks the 53 value kinds, all 107 registered operations, updated
+// fallback-line bounds (M = 1,174, B = 1,465 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -3163,13 +3189,13 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 52);
-    assert_eq!(OPERATIONS.len(), 101);
-    assert_eq!((M, B), (1_103, 1_394));
+    assert_eq!(rows.len(), 53);
+    assert_eq!(OPERATIONS.len(), 107);
+    assert_eq!((M, B), (1_174, 1_465));
 }
 
-// Verifies the 101-operation dispatch table, 52 value kinds, fallback-line
-// bounds (M = 1,103, B = 1,394 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 107-operation dispatch table, 53 value kinds, fallback-line
+// bounds (M = 1,174, B = 1,465 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]

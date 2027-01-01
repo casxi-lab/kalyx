@@ -215,6 +215,10 @@ pub(super) enum CommandOperation {
     IterRepeat,
     /// `iter-list`: lazy sequence of the elements of a list.
     IterList,
+    /// `iter-map`: lazy sequence of the results of a user function.
+    IterMap,
+    /// `iter-filter`: lazy sequence of the elements that a user function accepts.
+    IterFilter,
     /// `iter-zip`: lazy sequence of pairs from two iterators.
     IterZip,
     /// `iter-product`: lazy Cartesian product of zero or more lists.
@@ -239,10 +243,18 @@ pub(super) enum CommandOperation {
     Fn,
     /// `call`: result of a call of a user function of the session.
     Call,
+    /// `rand-stream`: random stream of a seed.
+    RandStream,
+    /// `rand-fork`: random stream of a label of a stream.
+    RandFork,
+    /// `rand-int`: uniform random integers between two bounds.
+    RandInt,
+    /// `rand-permute`: random permutation of a list.
+    RandPermute,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 101] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 107] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -332,6 +344,8 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 101] = [
     ("iter-counter", CommandOperation::IterCounter),
     ("iter-repeat", CommandOperation::IterRepeat),
     ("iter-list", CommandOperation::IterList),
+    ("iter-map", CommandOperation::IterMap),
+    ("iter-filter", CommandOperation::IterFilter),
     ("iter-zip", CommandOperation::IterZip),
     ("iter-product", CommandOperation::IterProduct),
     ("iter-permutations", CommandOperation::IterPermutations),
@@ -344,6 +358,10 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 101] = [
     ("program", CommandOperation::Program),
     ("fn", CommandOperation::Fn),
     ("call", CommandOperation::Call),
+    ("rand-stream", CommandOperation::RandStream),
+    ("rand-fork", CommandOperation::RandFork),
+    ("rand-int", CommandOperation::RandInt),
+    ("rand-permute", CommandOperation::RandPermute),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -607,6 +625,16 @@ const COL_KEY_SIGNATURE: Signature = Signature {
     )],
 };
 
+/// The signature of `iter-map` and `iter-filter`: required `"function"`, a literal
+/// input.
+const ITER_FUNCTION_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "function",
+        RolePresence::Required,
+        "literal_input",
+    )],
+};
+
 /// The signature of `iter-range`: required `"end"` and optional `"step"`,
 /// literal inputs.
 const ITER_RANGE_SIGNATURE: Signature = Signature {
@@ -639,6 +667,44 @@ const ITER_PRODUCT_SIGNATURE: Signature = Signature {
 const ITER_COUNT_SIGNATURE: Signature = Signature {
     roles: &[RoleMeta::new(
         "count",
+        RolePresence::Required,
+        "literal_input",
+    )],
+};
+
+/// The signature of `rand-stream`: optional `"algorithm"`, the name of a
+/// generator.
+const RAND_STREAM_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "algorithm",
+        RolePresence::Optional,
+        "random_algorithm",
+    )],
+};
+
+/// The signature of `rand-fork`: required `"label"`, a literal input.
+const RAND_FORK_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "label",
+        RolePresence::Required,
+        "literal_input",
+    )],
+};
+
+/// The signature of `rand-int`: required `"low"` and `"high"` and optional
+/// `"count"`, literal inputs.
+const RAND_INT_SIGNATURE: Signature = Signature {
+    roles: &[
+        RoleMeta::new("low", RolePresence::Required, "literal_input"),
+        RoleMeta::new("high", RolePresence::Required, "literal_input"),
+        RoleMeta::new("count", RolePresence::Optional, "literal_input"),
+    ],
+};
+
+/// The signature of `rand-permute`: required `"stream"`, a literal input.
+const RAND_PERMUTE_SIGNATURE: Signature = Signature {
+    roles: &[RoleMeta::new(
+        "stream",
         RolePresence::Required,
         "literal_input",
     )],
@@ -681,7 +747,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn and call",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-map, iter-filter, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn, call, rand-stream, rand-fork, rand-int and rand-permute",
     ))
 }
 
@@ -776,6 +842,11 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::ColField => COL_FIELD_SIGNATURE,
         CommandOperation::ColLookup | CommandOperation::ColContains => COL_KEY_SIGNATURE,
         CommandOperation::IterRange => ITER_RANGE_SIGNATURE,
+        CommandOperation::RandStream => RAND_STREAM_SIGNATURE,
+        CommandOperation::RandFork => RAND_FORK_SIGNATURE,
+        CommandOperation::RandInt => RAND_INT_SIGNATURE,
+        CommandOperation::RandPermute => RAND_PERMUTE_SIGNATURE,
+        CommandOperation::IterMap | CommandOperation::IterFilter => ITER_FUNCTION_SIGNATURE,
         CommandOperation::IterCounter => ITER_STEP_SIGNATURE,
         CommandOperation::IterProduct => ITER_PRODUCT_SIGNATURE,
         CommandOperation::IterPermutations | CommandOperation::IterCombinations => {
@@ -940,6 +1011,10 @@ pub(super) fn run_checked(
             super::iterator::iter_repeat(name, &table, request, context)
         }
         CommandOperation::IterList => super::iterator::iter_list(name, &table, request, context),
+        CommandOperation::IterMap => super::iterator::iter_map(name, &table, request, context),
+        CommandOperation::IterFilter => {
+            super::iterator::iter_filter(name, &table, request, context)
+        }
         CommandOperation::IterZip => super::iterator::iter_zip(name, &table, request, context),
         CommandOperation::IterProduct => {
             super::iterator::iter_product(name, &table, request, context)
@@ -958,6 +1033,12 @@ pub(super) fn run_checked(
         CommandOperation::DecodeValue => super::encoding::decode(name, &table, request, context),
         CommandOperation::ValueDigest => super::encoding::digest(name, &table, request, context),
         CommandOperation::Program => super::program::program(name, &table, request, context),
+        CommandOperation::RandStream => super::random::rand_stream(name, &table, request, context),
+        CommandOperation::RandFork => super::random::rand_fork(name, &table, request, context),
+        CommandOperation::RandInt => super::random::rand_int(name, &table, request, context),
+        CommandOperation::RandPermute => {
+            super::random::rand_permute(name, &table, request, context)
+        }
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars

@@ -583,7 +583,7 @@ stored value then is the operand:
 | the `precision` of `approx` | `precision` | an error |
 | the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` | an error |
 | the input of `series-coeff`, which can be nothing else | `series` | an error |
-| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`, `iter-list`, `iter-zip`, `iter-permutations`, `iter-combinations`, `iter-collect` and `iter-step`, the input of `col-field` and `decode-value`, and each `source` operand of `iter-product` (which ignores `input`) | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
+| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`, `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-permutations`, `iter-combinations`, `iter-collect`, `iter-step`, `rand-fork`, `rand-int` and `rand-permute`, the input of `col-field`, `decode-value` and `rand-stream`, and each `source` operand of `iter-product` (which ignores `input`) | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
 | the input of `literal`, `iter-repeat`, `encode-value` and `value-digest`, and the input and `right` of `col-equal` | any bound value; `true` and `false` are truth values | is a symbol term |
 
 The operands of `mpoly` and of the operations like it, in the last row of the
@@ -613,14 +613,17 @@ text, or in parentheses, it stands for its terms.
   For an operand read with `literal_input` whose row says "an error" (every
   `literal_input` operand of `col-len`, `col-elem`, `col-slice`, `col-concat`,
   `col-field`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`,
-  `iter-list`, `iter-zip`, `iter-permutations`, `iter-combinations`,
-  `iter-collect`, `iter-step` and `decode-value`, and each `source` operand of
+  `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-permutations`, `iter-combinations`,
+  `iter-collect`, `iter-step`, `decode-value`, `rand-stream`, `rand-fork`,
+  `rand-int` and `rand-permute`, and each `source` operand of
   `iter-product`), this `FaultKind::UnknownSymbol`
   for a bare unbound symbol happens as soon as the operand is read in step 7,
   without a span, at that operand's index — in both `Session::execute` and
   stateless `execute` (where no symbol has a binding); a name bound to a value
   of a wrong kind (including a bound symbol term) succeeds step 7 and fails in
-  step 8 with `FaultKind::Unsupported`. Where the table says "is a symbol term"
+  step 8 with `FaultKind::Unsupported`, but for the input of `rand-permute`, which
+  fails with [`FaultKind::OutsideDomain`](../random-stream/contract.md#the-operations-of-the-command-entry)
+  when it is not a list. Where the table says "is a symbol term"
   (`literal`, `col-equal`, `iter-repeat`, `encode-value` and `value-digest`), an
   unbound bare symbol is kept as a symbol term.
   A value in another variable, monomial order or number field than the operand
@@ -780,8 +783,9 @@ against it.
   stated below. The operations without a role `scope`, such as `simplify` or
   `roots`, do not use the assumptions, and `assumptions` with the role `scope`
   is the exception stated [above](#roles-of-the-implemented-operations): it
-  leaves those of the session out. `program` and `call` have no role `scope` either:
-  an `if` decides its condition and an `approx` of the program computes under the
+  leaves those of the session out. `program`, `call`, `iter-collect` and `iter-step`
+  have no role `scope` either: in the program, and in the functions that it or the
+  iterator calls, an `if` decides its condition and an `approx` computes under the
   assumptions of the session, as the
   [program contract](../program/contract.md#evaluation-of-expressions-commands-and-calls)
   states.

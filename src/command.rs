@@ -219,6 +219,10 @@
 //!   [`Answer::Iterator`];
 //! - `iter-list` builds a lazy sequence of the elements of a list as
 //!   [`Answer::Iterator`];
+//! - `iter-map` builds a lazy sequence of the results of the user function
+//!   `function` for the elements of an iterator as [`Answer::Iterator`];
+//! - `iter-filter` builds a lazy sequence of the elements of an iterator for
+//!   which the user function `function` gives true as [`Answer::Iterator`];
 //! - `iter-zip` builds a lazy sequence of pairs from two iterators (`input`
 //!   and `right`) as [`Answer::Iterator`];
 //! - `iter-product` builds a lazy Cartesian product of zero or more `source`
@@ -243,7 +247,18 @@
 //!   that the session gives to its free names, and returns it as
 //!   [`Answer::UserFunction`];
 //! - `call` calls a user function of the session as `input` says and returns what
-//!   it gives, as `program` does.
+//!   it gives, as `program` does;
+//! - `rand-stream` makes the random stream of the integer seed `input` with the
+//!   generator that the optional `algorithm` names (default `chacha20`), as
+//!   [`Answer::RandomStream`];
+//! - `rand-fork` derives the stream of the required `label` from the stream
+//!   `input`, as [`Answer::RandomStream`];
+//! - `rand-int` takes the optional `count` (default `1`) uniform integers between
+//!   the required `low` and `high`, both included, from the stream `input`, and
+//!   returns a record with `algorithm`, `consumed`, the `stream` after them and the
+//!   list `values` as [`Answer::Record`];
+//! - `rand-permute` gives the elements of the list `input` in a random order from
+//!   the required `stream`, in such a record with the list `value`.
 //!
 //! `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
 //! `assumptions`, `series-coeff`, `fn` and `call` need a session and run only through
@@ -298,6 +313,7 @@ mod multivariate;
 mod numerical;
 mod operands;
 mod program;
+mod random;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -306,6 +322,7 @@ mod values;
 pub use line::serialize;
 pub use metadata::{OperationMeta, RoleMeta, RolePresence, operation, operations};
 pub(crate) use numerical::{format_precision, format_rounded_real};
+pub(crate) use program::iterate_alone;
 pub(crate) use session::run as run_in_session;
 
 use crate::algebra::{
@@ -318,6 +335,7 @@ use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::{MultivariatePolynomial, MultivariateRing};
 use crate::numerical::{ComplexBall, NumericMethod, Precision, RealBall, RoundedReal};
+use crate::random::RandomStream;
 use crate::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
 };
@@ -1399,15 +1417,16 @@ pub enum Answer {
     /// `literal`).
     Tuple(Value),
     /// A value of the kind `record`, whose entries [`Value::as_record`] gives
-    /// (`col-elem`, `col-field`, `col-lookup`, `literal`, `iter-step`).
+    /// (`col-elem`, `col-field`, `col-lookup`, `literal`, `iter-step`, `rand-int`,
+    /// `rand-permute`).
     Record(Value),
     /// A value of the kind `map`, whose entries [`Value::as_map`] gives
     /// (`col-elem`, `col-field`, `col-lookup`, `literal`).
     Map(Value),
     /// A value of the kind `iterator`, whose state [`Value::as_iterator`] gives
-    /// (`iter-range`, `iter-counter`, `iter-repeat`, `iter-list`, `iter-zip`,
-    /// `iter-product`, `iter-permutations`, `iter-combinations`, `col-elem`,
-    /// `col-field`, `col-lookup`, `literal`).
+    /// (`iter-range`, `iter-counter`, `iter-repeat`, `iter-list`, `iter-map`,
+    /// `iter-filter`, `iter-zip`, `iter-product`, `iter-permutations`,
+    /// `iter-combinations`, `col-elem`, `col-field`, `col-lookup`, `literal`).
     Iterator(Value),
     /// A value of the kind `user-function`, a function with the values that it
     /// has captured, which [`Value::as_user_function`] gives (`fn`, `program`,
@@ -1423,6 +1442,9 @@ pub enum Answer {
     /// A finite binary64 number (`decode-value`, `col-elem`, `col-field`,
     /// `col-lookup`, `literal`).
     Binary64Value(Binary64Value),
+    /// The state of a reproducible random stream (`rand-stream`, `rand-fork`,
+    /// `decode-value`, `col-elem`, `col-field`, `col-lookup`, `literal`).
+    RandomStream(RandomStream),
     /// A univariate polynomial with its ring (`decode-value`, `col-elem`,
     /// `col-field`, `col-lookup`, `literal`).
     Polynomial(ErasedPolynomial),

@@ -319,10 +319,14 @@ numerical evaluation on top of them. Its limits are:
   editing of a line beyond that of the terminal and no history, and after a
   Ctrl-C while it waits for a line it does not write its prompt again.
 - **Value encoding.** The library and the operations `encode-value`,
-  `decode-value` and `value-digest` cover the 52 value kinds that exist so far.
+  `decode-value` and `value-digest` cover all 53 value kinds of the library.
   `kalyx::encoding::compute_cache_key` gives the key under which a host can
   store a result. The host lists the bindings that a request reads, since no
   operation finds them yet, and there is no public entry for stored values.
+- **Random numbers.** The library (`kalyx::random`) and the operations
+  `rand-stream`, `rand-fork`, `rand-int` and `rand-permute` give reproducible
+  random streams, uniform integers and permutations from a seed. There are no
+  probability distributions yet, and the streams are not for keys or passwords.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.

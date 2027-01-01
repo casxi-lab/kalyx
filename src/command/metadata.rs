@@ -102,6 +102,8 @@ impl RoleMeta {
     /// - `rounding`: `nearest`, `down`, `up`, `zero` or `away`;
     /// - `precision`: a number of bits, or the display text of a
     ///   [`Precision`](crate::numerical::Precision);
+    /// - `random_algorithm`: the keyword of a
+    ///   [`RandomAlgorithm`](crate::random::RandomAlgorithm), which is `chacha20`;
     /// - `symbol`: one symbol name, without white space;
     /// - `operation`: the name of an operation that `session-set` runs: one that
     ///   needs no session, or one that commits nothing and has no role `name` or
@@ -602,6 +604,18 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             V0_3,
             "result of a call of a user function that the session binds",
         ),
+        Op::RandStream => (Input, V0_3, "random stream of an integer seed"),
+        Op::RandFork => (Input, V0_3, "child of a random stream for a label"),
+        Op::RandInt => (
+            Input,
+            V0_3,
+            "uniform random integers between two bounds, with the stream after them",
+        ),
+        Op::RandPermute => (
+            Input,
+            V0_3,
+            "random permutation of a list, with the stream after it",
+        ),
         Op::IterRange => (
             Input,
             V0_3,
@@ -614,6 +628,16 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
         ),
         Op::IterRepeat => (Input, V0_3, "unbounded lazy sequence repeating one value"),
         Op::IterList => (Input, V0_3, "lazy sequence of the elements of a list"),
+        Op::IterMap => (
+            Input,
+            V0_3,
+            "lazy sequence of the results of a user function",
+        ),
+        Op::IterFilter => (
+            Input,
+            V0_3,
+            "lazy sequence of the elements that a user function accepts",
+        ),
         Op::IterZip => (Input, V0_3, "lazy sequence of pairs from two iterators"),
         Op::IterProduct => (
             RolesOnly,

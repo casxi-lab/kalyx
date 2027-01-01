@@ -259,7 +259,7 @@ fn usage_errors_exit_with_2_and_write_no_line() {
 
 /// The operations that require operands beside the input, each with these
 /// roles, written out apart from the dispatch table.
-const REQUIRED_ROLES: [(&str, &[&str]); 54] = [
+const REQUIRED_ROLES: [(&str, &[&str]); 59] = [
     ("divrem", &["divisor"]),
     ("gcd", &["right"]),
     ("gcdex", &["right"]),
@@ -311,9 +311,14 @@ const REQUIRED_ROLES: [(&str, &[&str]); 54] = [
     ("col-lookup", &["key"]),
     ("col-contains", &["key"]),
     ("iter-range", &["end"]),
+    ("iter-map", &["function"]),
+    ("iter-filter", &["function"]),
     ("iter-zip", &["right"]),
     ("iter-permutations", &["count"]),
     ("iter-combinations", &["count"]),
+    ("rand-fork", &["label"]),
+    ("rand-int", &["low", "high"]),
+    ("rand-permute", &["stream"]),
 ];
 
 /// The operations that read no input.
@@ -681,12 +686,21 @@ fn without_a_form(rows: &[Row]) -> Vec<&'static str> {
 
 // Every operation of the dispatch table can be written in argument mode and in
 // a line, whatever operands by role it requires. Each gives a value or a state
-// there, except for the operations that need a session and for `iter-zip`,
-// `iter-collect`, and `iter-step` (which need a stored iterator), all of which
-// return errors in both stateless modes.
+// there, except for the operations that need a session and for those that take a
+// stored iterator or a stored random stream, which have no input syntax. All of
+// these return errors in both stateless modes.
 #[test]
 fn every_operation_can_be_written_in_both_modes() {
-    const NEEDS_STORED_ITERATOR: [&str; 3] = ["iter-zip", "iter-collect", "iter-step"];
+    const NEEDS_STORED_VALUE: [&str; 8] = [
+        "iter-map",
+        "iter-filter",
+        "iter-zip",
+        "iter-collect",
+        "iter-step",
+        "rand-fork",
+        "rand-int",
+        "rand-permute",
+    ];
     let rows = forms();
     assert!(without_a_form(&rows).is_empty());
     assert_eq!(rows.len(), operations().len());
@@ -695,9 +709,13 @@ fn every_operation_can_be_written_in_both_modes() {
         assert_eq!(row.1.split('\t').next(), Some(&*request.operation));
         let meta = operation(&request.operation).unwrap();
         let result = row.3;
-        if meta.requires_session() || NEEDS_STORED_ITERATOR.contains(&meta.name()) {
+        if meta.requires_session() || NEEDS_STORED_VALUE.contains(&meta.name()) {
             assert_eq!(row.2, 1);
-            assert!(result.starts_with("error\t0\t0\t0\tUnsupported\t-\t"));
+            // The stream of `rand-permute` is an operand by role.
+            let (kind, rest) = result.split_once('\t').unwrap();
+            let by_role = meta.name() == "rand-permute";
+            assert_eq!(kind, if by_role { "error-at" } else { "error" });
+            assert!(rest.starts_with("0\t0\t0\tUnsupported\t-\t"));
         } else {
             assert_eq!(row.2, 0);
             assert!(!result.starts_with("error") && !result.is_empty());
@@ -726,7 +744,7 @@ fn an_operation_without_a_form_fails_the_check() {
 
 #[test]
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
-    assert_eq!(REQUESTS.len(), 126);
+    assert_eq!(REQUESTS.len(), 132);
     assert_every_entry_gives(&REQUESTS);
 }
 

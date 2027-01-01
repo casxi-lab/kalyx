@@ -49,8 +49,8 @@ pub(super) use iteration::same_closures;
 
 pub(crate) use display::{quoted, write_integer, write_quoted};
 pub(crate) use iteration::{
-    EnumerationKind, Node, Stage, check_depth, own_cost, range_count, release_captures,
-    zip_forecast,
+    Call, EnumerationKind, Iterated, Iteration, Node, Progress, Stage, applied_forecast,
+    check_depth, own_cost, range_count, release_captures, zip_forecast,
 };
 pub(crate) use key::{Key, is_identifier};
 pub(crate) use literal::{LiteralItem, LiteralSource, finished};
@@ -177,6 +177,22 @@ impl List {
     /// otherwise as [`Text::new`], for the cost of the element.
     pub fn get(&self, position: usize, context: &mut Context) -> Result<Value> {
         element(&self.0, position, context)
+    }
+
+    /// A copy of the list.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of the list.
+    pub(crate) fn copied(&self, context: &mut Context) -> Result<Self> {
+        let cost = admitted(sequence_cost(&self.0, context)?, context)?;
+        charge_copy(cost, context)?;
+        Ok(Self(tree::copy_items(&self.0, context)?))
+    }
+
+    /// Exchanges the elements at two positions of the list.
+    pub(crate) fn swap(&mut self, first: usize, second: usize) {
+        self.0.swap(first, second);
     }
 
     /// Copies of the elements, in their order.

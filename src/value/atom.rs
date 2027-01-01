@@ -27,6 +27,7 @@ use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::{Precision, RoundedReal};
 use crate::program::{StoredProgram, UserFunction};
+use crate::random::RandomStream;
 use crate::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
     number_field_text,
@@ -390,6 +391,14 @@ atom_payload!(
     FieldElement::same_stored,
     Truth::False,
     FieldElement::stored_text
+);
+
+// A stream is its state: the algorithm, the key, the counter and the path.
+atom_payload!(
+    RandomStream,
+    RandomStream::same_fields,
+    Truth::False,
+    RandomStream::display
 );
 
 // The classes that a scope leaves to each symbol decide it.
