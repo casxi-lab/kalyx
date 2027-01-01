@@ -11,7 +11,7 @@ use crate::encoding::{decode_value, unreturned_encoding, value_digest};
 use crate::value::{Text, Value};
 use crate::{Context, Error, FaultKind, Result, Settled};
 
-use super::operands::{self, Table};
+use super::operands::{self, Reading, Table};
 use super::values::answer_of;
 use super::{Answer, Request};
 
@@ -25,7 +25,7 @@ pub(super) fn encode(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let value = operands::read_literal_input(name, table, &request.input, false, context)?;
     let digits = unreturned_encoding(&value, context).and_then(|bytes| text_of(&bytes, context));
@@ -41,7 +41,7 @@ pub(super) fn decode(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let digits = operands::read_literal_input(name, table, &request.input, true, context)?;
     let answer = bytes_of(&digits, context)
@@ -57,7 +57,7 @@ pub(super) fn digest(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let value = operands::read_literal_input(name, table, &request.input, false, context)?;
     let digits = value_digest(&value, context).and_then(|digest| text_of(&digest, context));

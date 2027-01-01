@@ -13,7 +13,7 @@ use crate::value::{List, Record, Text, Value};
 use crate::{Context, Error, ErrorKind, FaultKind, Result, Settled, Span};
 
 use super::operands::given::{Given, GivenResult, Reads, miscounted, on_given};
-use super::operands::{self, Entry, Table};
+use super::operands::{self, Entry, Reading, Table};
 use super::{Answer, Request};
 
 /// `rand-stream`: the root stream of the integer `input` with the generator that
@@ -24,14 +24,15 @@ pub(super) fn rand_stream(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let value = operands::read_literal_input(name, table, &request.input, true, context)?;
     let algorithm = match table.roles.first().and_then(|entries| entries.first()) {
         Some(&entry) => read_algorithm(name, entry, context)?,
         None => RandomAlgorithm::ChaCha20,
     };
-    root(&Given { index: 0, value }, algorithm, context).map_err(|error| error.in_operation(name))
+    let stream = root(&Given { index: 0, value }, algorithm, context);
+    Ok(stream.map_err(|error| error.in_operation(name))?)
 }
 
 fn root(
@@ -53,7 +54,7 @@ pub(super) fn rand_fork(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, child, context)
 }
 
@@ -78,7 +79,7 @@ pub(super) fn rand_int(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, integers, context)
 }
 
@@ -107,7 +108,7 @@ pub(super) fn rand_permute(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, permutation, context)
 }
 

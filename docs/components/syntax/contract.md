@@ -47,8 +47,10 @@ and the iterator commands in the [command entry](../command/contract.md) read
 `literal_input` through its crate-internal reader `read_literal_tree`. The four entry points of
 [programs and user functions](#programs-and-user-functions), which compile what
 they read, are implemented too. The operations `program`, `fn` and `call` use
-`parse_program`, `parse_user_function` and `parse_call`, and no command uses
-`parse_with_calls` yet.
+`parse_program`, `parse_user_function` and `parse_call`. The [operands that can call
+the functions of a session](../session/contract.md#calls-in-operands) are read through
+the crate-internal readers `read_tree_with_calls` and `read_literal_tree`, with the
+grammar of `parse_with_calls` and of `parse_literal` with calls.
 `parse_scope` reads `&` and unary `!` in
 [assumption scopes](#assumption-scopes) since release 0.3.
 

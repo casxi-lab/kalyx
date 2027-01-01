@@ -191,6 +191,56 @@ fn the_dependencies_of_the_session_operations_change_their_keys() {
     }
 }
 
+// A function that an operand calls decides under the assumptions of the session, and the
+// scope of the key does not tell them from the facts of the request. So a request with a
+// `scope` has the version of a session with assumptions in its key.
+#[test]
+fn a_call_in_an_operand_ties_a_key_with_a_scope_to_a_session_with_assumptions() {
+    let request = Request::new("fexpr", "x", "open(x) + y").with_operand("scope", "x: positive");
+    let scope = parse_scope("x: positive", &mut context(wide())).unwrap();
+    let define = "fn open(x) := { if x > 0 then { 1 } else { 2 } }";
+    let runs = [true, false].map(|is_assumed| {
+        let mut session = Session::new();
+        let mut run = |request: &Request| {
+            let request = request.clone().with_context_version(session.version());
+            let outcome = session.execute(&request, &mut context(wide()));
+            assert!(outcome.result().is_ok(), "{outcome:?}");
+            matches!(outcome.result(), Ok(Settled::State(_)))
+        };
+        run(&Request::new("fn", "", define));
+        if is_assumed {
+            run(&Request::new("assume", "", "x: positive"));
+        }
+        let is_state = run(&request);
+        let c = &mut context(wide());
+        let open = session.get("open", session.version(), c).unwrap().unwrap();
+        let calls = [CalledFunction::new(
+            "open",
+            1,
+            value_digest(&open, c).unwrap(),
+        )];
+        let variables = ["x", "y"].map(|name| (name, VariableBinding::FreeSymbolic));
+        let of = |anchor| {
+            let input = CacheKeyInput::new(&request)
+                .with_bound_variables(&variables)
+                .with_assumptions(&scope);
+            key(&input.with_anchor(anchor))
+        };
+        let by_calls = of(EnvironmentAnchor::CallTable(&calls));
+        let by_version = of(EnvironmentAnchor::SessionVersion {
+            version: session.version(),
+            call_table: Some(&calls),
+        });
+        // By the rule, and without it.
+        let ruled = if is_assumed { by_version } else { by_calls };
+        (is_state, ruled, by_calls)
+    });
+    // The results differ, and so do the keys, which the table of the calls leaves equal.
+    assert_eq!(runs.map(|run| run.0), [false, true]);
+    assert_ne!(runs[0].1, runs[1].1);
+    assert_eq!(runs[0].2, runs[1].2);
+}
+
 #[test]
 fn a_rebound_list_of_roots_changes_the_key() {
     let request = Request::new("refine", "", "r").with_operand("width", "1/100");

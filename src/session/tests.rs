@@ -303,6 +303,17 @@ fn session_clear_removes_every_binding() {
     assert!(session.is_empty());
     assert_eq!(session.version(), 3);
     assert_eq!(session.bindings.total(), Storage::ZERO);
+    // A session without bindings has nothing to remove, and commits all the same.
+    let named = |request: Request| request.with_operand("name", "a");
+    let request = at(&session, "session-clear", "");
+    let lines = [
+        "committed\t0\t3\t0\t4\tterm\t0\t-\t-",
+        "committed\t0\t4\t0\t5\tterm\t0\t-\t-",
+    ];
+    assert_eq!(run(&mut session, &request), lines[0]);
+    let request = named(at(&session, "session-clear", ""));
+    assert_eq!(run(&mut session, &request), lines[1]);
+    assert_eq!(session.version(), 5);
 }
 
 #[test]
@@ -315,9 +326,12 @@ fn session_clear_refuses_an_invalid_name() {
         ("", FaultKind::InvalidBinding),
         ("i", FaultKind::Unsupported),
     ] {
-        let request = at(&session, "session-clear", "").with_operand("name", name);
-        let found = error(session.execute(&request, &mut fresh()));
-        assert_fault(&found, kind, &[("session-clear", 1)]);
+        // A session without bindings refuses it too.
+        for session in [&mut session, &mut Session::new()] {
+            let request = at(session, "session-clear", "").with_operand("name", name);
+            let found = error(session.execute(&request, &mut fresh()));
+            assert_fault(&found, kind, &[("session-clear", 1)]);
+        }
     }
     assert_eq!(state(&session), before);
 }
@@ -4950,9 +4964,19 @@ fn a_session_over_the_limits_can_be_cleared() {
     );
     assert_eq!((found.span(), found.frames().len()), (None, 0));
     assert_eq!(state(&session), before);
+
+    // So it does when the name has no binding, while `remove` checks no storage.
+    let held = session.bindings.total().nodes;
+    let request = at(&session, "session-clear", "").with_operand("name", "c");
+    let found = error(session.execute(&request, &mut context(limits)));
+    assert_eq!(exceeded(&found).2, LimitAmount::Required(held));
+    assert_eq!((found.span(), found.frames().len()), (None, 0));
+    assert_eq!(state(&session), before);
+    assert!(!session.remove("c", 2, &mut context(limits)).unwrap());
+    assert_eq!(session.version(), 3);
 }
 
-// A session over the limits of a request fails it at its first check of
+// A session over the limits of a request fails it at the first check that would add
 // storage, and the amount counts all that the session holds. The typed methods
 // check what they return alone.
 #[test]
@@ -4964,7 +4988,7 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
     let held = session.bindings.total().nodes;
     let before = state(&session);
     let limits = Limits::new().with_max_nodes(held - 1);
-    let cases: [(RequestTexts, u64, u64, bool); 13] = [
+    let cases: [(RequestTexts, u64, u64, bool); 14] = [
         (("eval", "1", &[]), 1, 0, true),
         (("eval", "b", &[]), 1, 0, true),
         (("simplify", "x + 1", &[]), 1, 0, true),
@@ -4988,6 +5012,7 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
         (("program", "{ 1 }", &[]), 1, 0, true),
         (("fn", "fn g(x) = x", &[]), 1, 0, true),
         (("call", "call inc(1)", &[]), 1, 0, true),
+        (("eval", "inc(1)", &[]), 1, 0, true),
     ];
     for (texts, added, index, has_span) in cases {
         let request = request(&session, texts);
@@ -5005,10 +5030,39 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
         assert_eq!(found.span().is_some(), has_span, "{texts:?}");
         assert_eq!(state(&session), before, "{texts:?}");
     }
+    // The bytes alike: a check that adds none passes, and the next one fails.
+    let held = session.bindings.total().bytes;
+    let few = Limits::new().with_max_storage_bytes(held - 1);
+    for (texts, _, index, _) in cases {
+        let request = request(&session, texts);
+        let found = error(session.execute(&request, &mut context(few)));
+        let (field, _, amount) = exceeded(&found);
+        assert_eq!(field, LimitField::StorageBytes, "{texts:?}");
+        assert!(
+            matches!(amount, LimitAmount::Required(sum) if sum > held),
+            "{texts:?}"
+        );
+        let frames: Vec<_> = found
+            .frames()
+            .iter()
+            .map(|frame| (frame.name(), frame.operand_index()))
+            .collect();
+        assert_eq!(frames, [(texts.0, index)], "{texts:?}");
+        assert_eq!(state(&session), before, "{texts:?}");
+    }
+    for limits in [limits, few] {
+        let version = session.version();
+        let c = &mut context(limits);
+        assert!(session.get("a", version, c).is_ok());
+        assert!(session.list_names(version, c).is_ok());
+    }
+    let few = Limits::new().with_max_storage_bytes(1).with_max_nodes(1);
     let version = session.version();
-    let c = &mut context(limits);
-    assert!(session.get("a", version, c).is_ok());
-    assert!(session.list_names(version, c).is_ok());
+    assert!(session.remove("b", version, &mut context(few)).unwrap());
+    assert!(!session.remove("b", version + 1, &mut context(few)).unwrap());
+    assert_eq!(session.clear(version + 2, &mut context(few)).unwrap(), 2);
+    assert_eq!(session.clear(version + 3, &mut context(few)).unwrap(), 0);
+    assert_eq!(session.version(), version + 4);
 }
 
 #[test]
@@ -7113,7 +7167,7 @@ fn with_applied() -> Session {
     session
 }
 
-const REPRESENTATIVES: [Representative; 50] = [
+const REPRESENTATIVES: [Representative; 51] = [
     Representative {
         id: "B01",
         build: Session::new,
@@ -7614,6 +7668,14 @@ const REPRESENTATIVES: [Representative; 50] = [
         call: |session, c| call(session, ("iter-step", "f", &[]), c),
         points: 252,
         least: (102, 523),
+        ..VALUE
+    },
+    Representative {
+        id: "RB14",
+        build: || with_functions(&["fn sq(x) = x^2"]),
+        call: |session, c| call(session, ("eval", "sq(3) + 1", &[]), c),
+        points: 99,
+        least: (10, 43),
         ..VALUE
     },
 ];
