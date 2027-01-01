@@ -2098,29 +2098,29 @@ operands has no answer from $n = 85$ (77) on instead of 65 (56), and
 on instead of 4 (4).
 
 Of 23,100 random requests with an `order` of 1 to 3, most of whose operands are
-rational functions, 61 that have an answer in release 0.2 run out of a default
-limit now, and 158 that ran out have an answer: 37 and 3 of the 20,707 with an
-`order` of 1 or 2, and 24 and 155 of the 2,393 with the `order` 3. With the
+rational functions, 58 that have an answer in release 0.2 run out of a default
+limit now, and 154 that ran out have an answer: 30 and 3 of the 20,843 with an
+`order` of 1 or 2, and 28 and 151 of the 2,257 with the `order` 3. With the
 writing of the line included, the numbers against the build before this change
-are 51 and 213: 42 and 7, and 9 and 206. With functions in the operands, more
+are 55 and 191: 43 and 4, and 12 and 187. With functions in the operands, more
 answers are lost. That was measured with random requests that are one
 `piecewise` with two to four comparisons, 6,000 for each `order` and for each of
 two kinds of operands, computing only. Where all operands are rational
 functions, 0, 12 and 61 of them lose their answer with the `order` 1, 2 and 3,
 and 0, 0 and 386 get one. Where most operands hold `log`, `sqrt`, `acos`, `abs`
 or `exp`, 74, 145 and 117 lose it, and 0, 25 and 200 get one. Larger limits give
-the answers of the 23,100 requests back: 41 of the 61 with `max_work` 200,000
-and 52 with `max_nodes` 16,384 as well, both twice the defaults, 60 with
-`max_work` 1,000,000, `max_nodes` 65,536 and `max_output_bytes` 524,288, and the
-last one with `max_storage_bytes` 1,048,576 too. These last limits together give
-back all answers that the other requests lose, too. Among the 23,100, the work
-of the requests with an answer in both releases grew by a factor of 1.10 on the
-whole and of up to 28 for one of them, and one that runs out now would need 103
-times the work that it needed in release 0.2. The work can also grow faster than
-before with the number of quotients in one another, with any `order`: for
-$n = 4$, 8 and 16, the request with `p != 1` above needs 33,445, 91,016 and
-390,163 units instead of 15,139, 17,739 and 22,953, and with the `order` 1 it
-needs 3,601, 8,146 and 29,301 instead of 2,111, 2,535 and 3,397.
+the answers of the 23,100 requests back: 34 of the 58 with `max_work` 200,000
+and 47 with `max_nodes` 16,384 as well, both twice the defaults, and all of them
+with `max_work` 1,000,000, `max_nodes` 65,536 and `max_output_bytes` 524,288.
+These last limits give back all answers that the other random requests lose,
+too. Among the 23,100, the work of the requests with an answer in both releases
+grew by a factor of 1.10 on the whole and of up to 62 for one of them, and one
+that runs out now would need 109 times the work that it needed in release 0.2.
+The work can also grow faster than before with the number of quotients in one
+another, with any `order`: for $n = 4$, 8 and 16, the request with `p != 1`
+above needs 33,445, 91,016 and 390,163 units instead of 15,139, 17,739 and
+22,953, and with the `order` 1 it needs 3,601, 8,146 and 29,301 instead of
+2,111, 2,535 and 3,397.
 
 *Answers that were wrong and are right now (C9).* Where a rule of
 differentiation holds only at some points, `f-diff` writes a guard into the
