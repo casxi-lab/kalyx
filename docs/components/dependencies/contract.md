@@ -693,18 +693,26 @@ and `checks/allocation/src/main.rs`:
   `session_dependent_parsing_includes_called_user_function_name`,
   `substitute_and_root_variables_do_not_hide_same_named_user_functions`, and
   `cancelling_names_whole_operands_and_conditions_invalidate_cache_keys_without_session_version`
-  verify determinism, direct calls, and cache-key invalidation; and the command
-  tests verify all 13 worked examples through `deps`, the four `kind` modes,
-  `{ [a, b] }` under `kind=program`, stateless `deps`, reading order,
-  non-substitution, and `deps` cache-key dependencies.
+  verify determinism, direct calls, and cache-key invalidation;
+  `deps_command_replays_all_thirteen_worked_examples_and_exclusion_rules`,
+  `deps_command_handles_all_kinds_invalid_kinds_reading_order_and_stateless_mode`,
+  `deps_command_never_substitutes_or_evaluates_and_accepts_every_value_kind`,
+  and `deps_command_cancelling_names_and_cache_key_dependencies` verify all 13
+  worked examples through `deps`, the four `kind` modes, `{ [a, b] }` under
+  `kind=program`, stateless `deps`, reading order, non-substitution, and
+  `deps` cache-key dependencies.
 - **Resource limits, cancellation, depth, and allocation.**
   `library_entry_points_respect_exact_limits_and_cancellation`,
   `dependency_set_encode_respects_all_limits_and_leaves_no_partial_output`,
   `fake_clock_deadline_stops_extraction_and_encoding_mid_flight`,
-  `deep_nesting_passes_on_a_2_mib_thread_stack` (1,000-level `Program`, `Term`,
-  and `Expr` on a 2 MiB stack), the `deps` command boundary, rollback, and
-  500-request seeded random tests, and `checks/allocation/src/main.rs` (0 B
-  leakage across 100 iterations).
+  `deep_nesting_passes_on_a_2_mib_thread_stack`,
+  `deps_command_respects_exact_limits_cancellation_and_deadlines`,
+  `deps_command_deep_nesting_passes_on_a_2_mib_thread_stack` (1,000-level
+  `Program`, `Term`, and `Expr` on a 2 MiB stack),
+  `session_set_wrapping_deps_rolls_back_on_limit_and_cancellation`,
+  `seeded_500_random_deps_requests_never_panic_and_stay_within_bounds`, and
+  `checks/allocation/src/main.rs` (`session_dependencies`, 0 B leakage across
+  100 iterations).
 
 Remaining planned test obligations:
 

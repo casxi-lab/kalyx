@@ -297,6 +297,7 @@ fn the_operands_that_take_a_call_are_those_of_expressions_and_literals() {
             "ball",
             "call",
             "contains",
+            "deps",
             "field-element",
             "field-value",
             "fn",
@@ -461,7 +462,7 @@ fn the_value_of_a_call_means_what_that_of_a_name_does() {
         let meta = operation(&base.operation).unwrap();
         if matches!(
             meta.name(),
-            "session-set" | "session-clear" | "assume" | "fn" | "program" | "call"
+            "session-set" | "session-clear" | "assume" | "fn" | "program" | "call" | "deps"
         ) {
             continue;
         }

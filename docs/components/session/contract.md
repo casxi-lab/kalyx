@@ -386,7 +386,9 @@ table, inside `session-set` as well. For the input of `fexpr`, `f-refine`,
 `f-ask`, `f-diff`, `f-series`, `f-subs` and `approx`, step 7 only reads the
 text: its names get their values at step 8, when the function value is built,
 after the other operands are read and the scope is merged with the assumptions
-of the session.
+of the session. `deps` compiles `input` under the session's user-function call
+table without substituting stored values or evaluating calls, intersecting
+direct free read names with the session binding key set only.
 
 - A symbol of a stored value is not looked up again: after `a` is bound to
   `x + 1` and `x` to `2`, `a + x` is `x + 3`.
@@ -567,7 +569,10 @@ These names are not looked up:
   evaluated while they are read, so a name in them fails as it does outside a
   session;
 - the role `field` of `col-field`, which names a record field as an identifier
-  and is never looked up as a session binding.
+  and is never looked up as a session binding;
+- the role `kind` of `deps` (a keyword) and its `input`, whose names are never
+  substituted or evaluated (only checked for membership in the session binding
+  key set, with user-function names and arities supplied to the parser).
 
 Some operands also take, or only take, a stored value as a whole, such as a set,
 which no expression has. In a session the whole text of such an operand may be
@@ -746,7 +751,16 @@ text, or in parentheses, it stands for its terms.
   the binding that its `name` names, and `session-vars` on all bindings, also
   inside `session-set`; `session-clear`, which counts what it removes, depends on
   the binding of its `name`, or on all bindings without one. `program`, `fn` and
-  `call` depend on the free names of their text. The functions that a text or an
+  `call` depend on the free names of their text. `deps` depends on the names
+  written in its text in the same way: ordinary bound names enter `dependencies`
+  and are marked `SessionBound` in `bound_variables`, while unbound free names
+  enter `bound_variables` as `FreeSymbolic`; in `call f(...)`, a called name `f`
+  bound to a user function enters the call table, one bound to a non-function
+  value enters `dependencies` as `SessionBound`, and an unbound one is marked
+  `FreeSymbolic`. Thus rebinding an unrelated name leaves the cache key
+  unchanged, whereas binding a previously unbound name appearing in the text
+  (or binding `f` in `call f(...)` to a non-function value) changes the key.
+  The functions that a text or an
   [operand](#calls-in-operands) calls are among its free names. The
   [dependencies contract](../dependencies/contract.md#session-projection-and-capture-by-freeze-alignment)
   states how the free names of an expression are found.
@@ -775,7 +789,9 @@ does. Outside a session no operand has a function to call.
   full, the numbers behind `abs:` and `rel:` take a call as well. An operand of
   `session-set` is one of the operation that it runs. `program`, `fn` and `call` have
   texts of their own, in which calls stand as the
-  [syntax](../syntax/contract.md#programs-and-user-functions) states. Every other
+  [syntax](../syntax/contract.md#programs-and-user-functions) states; `deps`
+  likewise compiles user-function calls in its `input` (under `expr`, `fn`,
+  `program` or `call`) without evaluating them. Every other
   operand is read as outside a session, where a call is an error: in a condition, such as
   the input of `ineq`, in a set, a `field` and the input of `field-element` and
   `field-value` it is `FaultKind::Syntax` at the name of the function, and in a scope, a
