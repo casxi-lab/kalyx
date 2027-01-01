@@ -135,7 +135,7 @@ this contract for:
   the charges of the typed methods of `Session`; which checks of step 9 and of
   storage these methods make; that removing nothing is by itself no error of
   `session-clear`; and where `Value` is defined); and
-- release 0.3 on 2026-12-31, after the item before this one (a third change of
+- release 0.3 on 2027-01-01, after the item before this one (a third change of
   results of released operations, of `f-diff` alone and also where nothing
   cancels: requests that run out of a default limit earlier, with any `order`
   from 1 on, also without a `scope`, and also small ones, as one `piecewise`
