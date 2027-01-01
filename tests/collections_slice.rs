@@ -390,7 +390,7 @@ fn define_fail(session: &mut Session, name: &str, request: Request) -> Error {
 fn define_functions(session: &mut Session, sources: &[&str]) {
     for source in sources {
         let version = session.version();
-        let (out, _) = exec_with(session, Request::new("fn", "", *source), generous());
+        let (out, _) = exec_with(session, Request::new("fn", "", source), generous());
         assert!(out.result().is_ok(), "{source}: {:?}", out.result());
         assert_eq!(session.version(), version + 1, "{source}");
     }
