@@ -27,8 +27,8 @@ entries](#public-entries) `encode_value`, `decode_value` and `value_digest`, the
 [operations](#the-operations-of-the-command-entry) `encode-value`, `decode-value` and
 `value-digest` of the command entry, the carrier primitives, the version byte, the tag
 dispatch, the five shared enum code tables, the framing of the three stored classes, the
-content digest, and all 52 value kinds that the [value-kind
-registry](../value/contract.md#value-kind-registry-table) holds so far. These are the 44
+content digest, and all 53 value kinds that the [value-kind
+registry](../value/contract.md#value-kind-registry-table) holds. These are the 44
 kinds of the [first part](#formal-specification-partition): `number` (`0x17`), `binary64`
 (`0x4C`), the four [numerical values](#numerical-values-0x40-to-0x43) (`0x40` to `0x43`),
 [`polynomial`](#erased-polynomials-0x4e-and-algebraic-numbers) (`0x4E`),
@@ -37,9 +37,9 @@ roots and sets](#payload-layouts-of-terms-algebra-roots-and-sets) (`0x00` to `0x
 to `0x24`); the six kinds of the second part: the [strings and
 containers](#strings-and-containers-0x44-to-0x48) (`0x44` to `0x48`) and
 [`iterator`](#composite-iterators-user-functions-and-programs) (`0x49`) with the stages
-`0x00` to `0x04` and `0x07`; and two kinds of the third part, `user-function` (`0x4A`) and
-`program` (`0x4B`), with their [syntax](#syntax-of-functions-and-programs). The last kind
-of this release, `0x4D`, is not registered yet, and the code does not have the stages
+`0x00` to `0x04` and `0x07`; and the three kinds of the third part, `user-function` (`0x4A`)
+and `program` (`0x4B`), with their [syntax](#syntax-of-functions-and-programs), and
+[`random-stream`](#random-streams-0x4d) (`0x4D`). The code does not have the stages
 `0x05` and `0x06`, which apply a user function: until they are implemented, decoding
 rejects these tags like any unassigned one, with `FaultKind::InvalidEncoding`. The
 functions for stored values are inside the crate, and no public entry calls them yet.
@@ -56,10 +56,10 @@ and are never renumbered or reused.
   - Canonical binary data-value encoding and decoding for the 53 constructible
     value kinds of the
     [value-kind registry table](../value/contract.md#value-kind-registry-table).
-    52 of them are implemented, among them the collections, `iterator`,
-    `user-function`, `program`, `binary64`, `polynomial` and `assumption-scope`.
-    `random-stream` (`0x4D`) is [planned](#not-yet), and so are the stages `Map` and
-    `Filter` of an iterator.
+    All of them are implemented, among them the collections, `iterator`,
+    `user-function`, `program`, `binary64`, `random-stream`, `polynomial` and
+    `assumption-scope`. The stages `Map` and `Filter` of an iterator are
+    [planned](#not-yet).
   - Recognition and deterministic `FaultKind::Unsupported` rejection of the 4
     reserved non-constructible value tags (`0xC0..=0xC3`).
   - Stored-value framing for the three stored classes (`Data`,
@@ -136,7 +136,8 @@ following kinds. The values of a later release have tags or ranges of their own 
 | Approximate values: real and complex balls, rounded numbers, precisions, binary64 numbers | Encoded |
 | Strings, lists, tuples, records, maps; iterators without a function; assumptions; erased polynomials | Encoded |
 | User functions with the values that they have captured; programs | Encoded |
-| Random streams, and iterators that apply a function | Planned for this release ([Not yet](#not-yet)); `InvalidEncoding` until then |
+| Random streams | Encoded |
+| Iterators that apply a function | Planned for this release ([Not yet](#not-yet)); `InvalidEncoding` until then |
 | Matrices; arrays of more dimensions; data columns and tables | Releases 0.4, 0.5 and 0.6; `InvalidEncoding` until then |
 | Distributions; quantities with units, dates and geometry | Releases 0.6 and 0.7; `Unsupported` until then |
 
@@ -167,7 +168,7 @@ name, which gives its stored value of any kind.
 - **The answer of `decode-value`.** Every kind has an `Answer`. A value of one of the 12
   kinds of a single term shape (`0x17` to `0x22`) becomes `Answer::Term`, whose value has
   the kind `term` (`0x00`): encoding the answer again gives the encoding of the kind
-  `term` and not the bytes that were read. The other 40 kinds give back their bytes. Inside
+  `term` and not the bytes that were read. The other 41 kinds give back their bytes. Inside
   a collection a value keeps its kind, so a decoded list with an element of the kind
   `number` is encoded as it was. It displays like the list that a literal with this number
   writes, whose element has the kind `term`, and `col-equal` of the two is false.
@@ -1977,8 +1978,7 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
 The implemented entries check and charge in a fixed order, so the same input
 under the same limits gives the same outcome. Within one value, decoding follows
 the [order for every kind](#receiving-checks-limits-and-error-mapping), which also
-states the order for functions, programs and streams. The charges of streams will be
-added here with their code. For the kinds that the code covers:
+states the order for functions, programs and streams:
 
 - **Decoding** reads the version byte, the class byte of a stored value, and
   the tag; a fault there does not depend on any limit and charges nothing. It
@@ -1995,6 +1995,9 @@ added here with their code. For the kinds that the code covers:
   - A `binary64` reads its eight bytes, rejects a non-finite pattern, and
     checks the storage $(1, 8)$, for one unit in `Binary64Value::from_bits`
     and one in `Value::from_binary64`.
+  - A [`random-stream`](#random-streams-0x4d) reads its fields and compares its storage,
+    for no other unit. `Value::from_random_stream` then checks the storage again, for one
+    unit.
   - A [numerical value](#numerical-values-0x40-to-0x43) reads its fields, for one
     unit for the reduction of each fraction and the work of comparing the endpoints
     of a ball. `Value::from_atom` then checks its storage, for one unit.
@@ -2143,7 +2146,9 @@ added here with their code. For the kinds that the code covers:
   in a coefficient over a number field. Encoding validates no modulus and no minimal
   polynomial again. An `assumption-scope` is not read again either: the length of each
   name is compared with `max_input_bytes` in the order of the wire, for no unit, before
-  the payload is written.
+  the payload is written. Neither is a `random-stream`: the number of its labels is
+  compared with `max_depth` first, and the counter, this number and each label take one
+  unit each.
 
   A string, a container, an iterator, a function or a program is gone through once
   before anything is written,
@@ -2262,9 +2267,9 @@ the value model.
 
 | Specification | Rust | Notes |
 | --- | --- | --- |
-| `DataValue`, `Stage`, `LeafStage`, `StageRow`, `EnumKind`, `Forecast` | `Value` with `Tree`, `UserFunction`, `CompiledProgram`, `Stage`, `OpenRow`, `EnumerationKind`, `IteratorForecast` | The variants of streams and of `apply` have no counterpart yet. |
+| `DataValue`, `Stage`, `LeafStage`, `StageRow`, `EnumKind`, `Forecast` | `Value` with `Tree`, `UserFunction`, `CompiledProgram`, `Stage`, `OpenRow`, `EnumerationKind`, `IteratorForecast` | The variant of `apply` has no counterpart yet. |
 | `Measure`, `DataValue.fold`, `foldList`, `foldFields`, `foldEntries`, `foldSources`, `foldLeaf`, `foldPending`, `foldStage`, `LeafStage.map`, `LeafStage.held`, `Stage.held`, `Stage.subtrees`, `Stage.size` | `Walk` of `src/encoding/pieces.rs`; `NestedReader` and `StageTable` | The walk of the encoder and the stack of the decoder replace the recursion. |
-| `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | `isDataTag` holds for `0x4D` too. The registry does not hold this kind yet, so its tag is unassigned under all limits, also when the input is longer than `max_input_bytes`. |
+| `DataValue.kind`, `DataValue.tag`, `isNestingTag`, `isDataTag` | `covered_kind`, `NestingKind`, `resolve_constructible_tag` | |
 | `DataValue.encodeBody`, `encodeParts`, `encodeRow`, `encodeLeaf`, `Stage.rows` | `list_pieces`, `write_pieces`, `RowTable` | The walk lists the pieces of the encoding, and the number of the rows is filled in when the table ends. |
 | `encodeMapKey`, `decodeMapKey`, `MapKey.ltDec`, `Ident.ltDec`, `readEntries` | `write_key`, `read_key_after`, `read_name_after`, `check_ascending` | |
 | `encodeText`, `decodeText` | `Writer::text`, `Reader::text` | |
@@ -2296,9 +2301,10 @@ charge a context. `src/encoding/programs.rs` and `src/program/measure.rs` are th
 counterpart of `Programs.lean` and of the readers and writers of syntax in
 `ProgramCodec.lean`, with one loop over a stack of open nodes in place of the recursion,
 and `NestedReader::begin_function` and `Visit::Captures` that of `readFunction` and
-`encodeFunction`. What the files define for streams and the stages `Map` and `Filter` has
-no counterpart yet: the readers and writers of streams in `ProgramCodec.lean`,
-`readApply`, and what `Stages.lean` and `Collections.lean` define for them.
+`encodeFunction`. `src/encoding/streams.rs` is the counterpart of the reader and the writer
+of streams in `ProgramCodec.lean`. What the files define for the stages `Map` and `Filter`
+has no counterpart yet: `readApply`, and what `Stages.lean` and `Collections.lean` define
+for them.
 
 ## Requirements disposition (`ENC-R01` through `ENC-R12`)
 
@@ -2311,12 +2317,12 @@ The files of the last column are in `src/encoding/` unless their path says other
 
 | Requirement | Summary | Release 0.3 status | Notes and disposition | Tests |
 | --- | --- | --- | --- | --- |
-| `ENC-R01` | Classes and sameness | Active (adapted) | Covers the 53 constructible data-value kinds of releases 0.1 to 0.3 (plus 4 reserved slots), of which 52 are implemented and `random-stream` is [planned](#not-yet), and stored classes `Data` (`0xD0`), `VerifiableResult` (`0xD1`), and `ExpensiveResult` (`0xD2`). Exact matrices deferred to 0.4, arrays to 0.5, typed tables and `distribution` to 0.6, `quantity`/`date`/`geometry` to 0.7. | `tests.rs::every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported`, `tests.rs::every_kind_of_one_value_can_be_stored_and_encoded`, `tests.rs::the_class_bytes_of_stored_values_are_fixed`, `tests.rs::stored_values_have_a_class_byte_and_round_trip`, `tests.rs::the_reserved_quantity_tag_is_unsupported`, `tests.rs::the_reserved_date_tag_is_unsupported`, `tests.rs::the_reserved_distribution_tag_is_unsupported`, `tests.rs::the_reserved_geometry_tag_is_unsupported` |
-| `ENC-R02` | Canonical encoder | Active | Total canonical encoder for the 53 constructible value kinds, implemented for the 52 that the registry holds; equal canonical values produce byte-identical codes and equal codes imply equal values. | `tests.rs::equal_numbers_have_equal_encodings_however_they_were_built`, `tests.rs::a_binary64_value_from_its_bits_and_from_a_scalar_has_one_encoding`, `term_tests.rs::two_orders_of_construction_have_one_encoding` (one for each of 42 kinds), `collection_tests.rs::equal_values_have_equal_bytes_however_they_were_made`, `program_tests.rs::every_shape_has_its_bytes_and_reads_back`, `program_tests.rs::a_function_is_written_with_its_captures` |
+| `ENC-R01` | Classes and sameness | Active (adapted) | Covers the 53 constructible data-value kinds of releases 0.1 to 0.3 (plus 4 reserved slots), and stored classes `Data` (`0xD0`), `VerifiableResult` (`0xD1`), and `ExpensiveResult` (`0xD2`). Exact matrices deferred to 0.4, arrays to 0.5, typed tables and `distribution` to 0.6, `quantity`/`date`/`geometry` to 0.7. | `tests.rs::every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported`, `tests.rs::every_kind_of_one_value_can_be_stored_and_encoded`, `tests.rs::the_class_bytes_of_stored_values_are_fixed`, `tests.rs::stored_values_have_a_class_byte_and_round_trip`, `tests.rs::the_reserved_quantity_tag_is_unsupported`, `tests.rs::the_reserved_date_tag_is_unsupported`, `tests.rs::the_reserved_distribution_tag_is_unsupported`, `tests.rs::the_reserved_geometry_tag_is_unsupported` |
+| `ENC-R02` | Canonical encoder | Active | Total canonical encoder for the 53 constructible value kinds; equal canonical values produce byte-identical codes and equal codes imply equal values. | `tests.rs::equal_numbers_have_equal_encodings_however_they_were_built`, `tests.rs::a_binary64_value_from_its_bits_and_from_a_scalar_has_one_encoding`, `term_tests.rs::two_orders_of_construction_have_one_encoding` (one for each of 42 kinds), `collection_tests.rs::equal_values_have_equal_bytes_however_they_were_made`, `program_tests.rs::every_shape_has_its_bytes_and_reads_back`, `program_tests.rs::a_function_is_written_with_its_captures` |
 | `ENC-R03` | Three formats | Active (partial; snapshots deferred to 1.0) | Version byte fixed at `0x01`; disjoint 1-byte second-byte space (`0x00..=0xBF` data values, `0xC0..=0xCF` reserved slots, `0xD0..=0xDF` stored classes, `0xE0..=0xEF` envelopes/snapshots, `0xFF` reserved escape). Supersedes earlier draft bytes `16..=18` and `32`. | `tests.rs::the_byte_after_the_version_has_one_meaning`, `tests.rs::an_unknown_version_is_rejected`, `tests.rs::an_unassigned_tag_of_the_first_releases_is_rejected`, `tests.rs::a_tag_of_a_later_release_is_rejected`, `tests.rs::an_unassigned_reserved_slot_is_rejected`, `tests.rs::a_stored_class_byte_is_not_a_value_tag`, `tests.rs::an_unassigned_stored_class_byte_is_rejected`, `tests.rs::the_environment_snapshot_byte_is_rejected`, `tests.rs::the_multibyte_escape_byte_is_rejected`, `collection_tests.rs::reserved_and_unassigned_tags_inside_a_value_are_told_apart` |
-| `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. | `round_trip_tests.rs::random_values_round_trip` (a module with one test for each of 52 kinds), `round_trip_tests.rs::the_plans_are_the_registered_kinds_and_draw_3380_values`, `program_tests.rs::seeded_2000_written_units_read_back_from_their_bytes`, `seed_tests.rs::every_valid_seed_is_the_encoding_of_its_value`, `term_tests.rs::a_value_round_trips` (one for each of 42 kinds), `collection_tests.rs::decoded_iterators_go_on_like_the_encoded_ones` |
+| `ENC-R04` | Round trip | Active | Every canonical value within receiving `Limits` decodes to an equal value; prefix-free body decoding preserves trailing bytes. | `round_trip_tests.rs::random_values_round_trip` (a module with one test for each of 53 kinds), `round_trip_tests.rs::the_plans_are_the_registered_kinds_and_draw_3508_values`, `program_tests.rs::seeded_2000_written_units_read_back_from_their_bytes`, `seed_tests.rs::every_valid_seed_is_the_encoding_of_its_value`, `term_tests.rs::a_value_round_trips` (one for each of 42 kinds), `collection_tests.rs::decoded_iterators_go_on_like_the_encoded_ones` |
 | `ENC-R05` | Unique spelling | Active | Every accepted byte string equals the canonical re-encoding of the decoded value byte for byte; all non-canonical spellings are rejected, with `FaultKind::InvalidEncoding` unless a limit is exceeded first. | `tests.rs::every_proper_prefix_of_an_encoding_is_rejected`, `tests.rs::a_byte_after_the_value_is_rejected`, `tests.rs::a_number_with_a_zero_as_last_digit_is_rejected`, `tests.rs::a_negative_zero_is_rejected`, `tests.rs::a_fraction_with_a_common_factor_is_rejected`, `term_tests.rs::a_term_that_its_constructor_does_not_return_is_rejected`, `term_tests.rs::every_proper_prefix_and_every_longer_input_is_rejected`, `collection_tests.rs::keys_out_of_order_or_of_an_unknown_form_are_rejected`, `collection_tests.rs::states_that_no_iterator_has_are_rejected_as_no_encoding`, `collection_tests.rs::a_stage_table_is_the_post_order_of_one_tree`, `program_tests.rs::captures_out_of_order_and_bytes_behind_a_value_are_rejected`, `seed_tests.rs::every_malformed_seed_fails_with_the_error_of_its_row`, and the tests of `ENC-R06` |
-| `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors. The tests decode 10,000 deterministic mutations of 136 seeds, and the allocation check 2,000 others under a counting allocator, with a bound on the live bytes of each decoding and none left behind. | `tests/encoding_mutations.rs::mutations_0_to_2499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_2500_to_4999_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_5000_to_7499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_7500_to_9999_give_a_value_or_a_known_error`, `boundary_tests.rs::random_values_round_trip_and_random_mutations_are_rejected_without_a_panic`, `term_boundary_tests.rs::random_values_of_every_kind_round_trip_and_mutations_never_panic`, `collection_boundary_tests.rs::random_collections_round_trip_and_random_mutations_are_rejected_without_a_panic`, `checks/allocation/src/encoding.rs::check_mutations` and `checks/allocation/src/encoding.rs::check_declared_counts` (run by the program of the check) |
+| `ENC-R06` | Rejection without panics | Active | Total panic-free decoder using checked constructors. The tests decode 10,000 deterministic mutations of 146 seeds, and the allocation check 2,000 others under a counting allocator, with a bound on the live bytes of each decoding and none left behind. | `tests/encoding_mutations.rs::mutations_0_to_2499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_2500_to_4999_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_5000_to_7499_give_a_value_or_a_known_error`, `tests/encoding_mutations.rs::mutations_7500_to_9999_give_a_value_or_a_known_error`, `boundary_tests.rs::random_values_round_trip_and_random_mutations_are_rejected_without_a_panic`, `term_boundary_tests.rs::random_values_of_every_kind_round_trip_and_mutations_never_panic`, `collection_boundary_tests.rs::random_collections_round_trip_and_random_mutations_are_rejected_without_a_panic`, `checks/allocation/src/encoding.rs::check_mutations` and `checks/allocation/src/encoding.rs::check_declared_counts` (run by the program of the check) |
 | `ENC-R07` | Receiving limits | Active (adapted) | Enforces receiving bounds strictly through kalyx's 9-field `Limits` (`max_input_bytes`, `max_output_bytes`, `max_depth`, `max_nodes`, `max_storage_bytes`, `max_integer_bits`, `max_exponent`, `max_work`) before allocation. Encoders and decoders use explicit stacks and open no frame, so `max_frames` bounds only [validating a value again](#receiving-checks-limits-and-error-mapping) and the isolation that finds the index of a real irrational `complex-algebraic`. | `boundary_tests.rs::a_wide_number_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `boundary_tests.rs::a_wide_integer_without_room_for_its_least_bytes_fails_before_its_charge`, `numeric_tests.rs::the_fixed_widths_of_numerical_fields_hold_under_every_limit`, `term_boundary_tests.rs::a_term_of_every_layer_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `term_boundary_tests.rs::a_sum_at_the_depth_limit_round_trips_and_a_deeper_one_fails_on_a_two_mebibyte_stack`, `term_boundary_tests.rs::the_encoder_the_decoder_and_the_value_model_use_one_storage_cost`, `collection_tests.rs::decoding_reports_the_first_limit_that_a_part_exceeds`, `collection_tests.rs::an_encoding_reports_all_fields_and_then_the_depth_the_nodes_the_bytes_and_the_output`, `collection_tests.rs::every_literal_that_the_default_depth_admits_is_encoded_and_read_back`, `collection_tests.rs::a_literal_one_level_deeper_is_refused_by_the_reader_and_by_the_encoding`, `collection_tests.rs::a_large_declared_count_ends_at_the_nodes`, `collection_boundary_tests.rs::a_value_of_most_kinds_needs_exactly_its_resources_and_is_cancelled_at_every_charge`, `collection_boundary_tests.rs::a_hundred_thousand_levels_round_trip_on_a_two_mebibyte_stack`, `program_tests.rs::a_condition_that_is_checked_last_comes_after_the_limits`, `program_tests.rs::the_depth_goes_through_functions_and_containers`, `program_tests.rs::a_chain_of_100000_functions_is_written_and_read_on_a_2_mib_stack` |
 | `ENC-R08` | Re-verification of results | Active | Decoding a `VerifiableResult` (`0xD1`) runs the receiver's verifier; verification failure returns `FaultKind::VerificationFailure`, distinct from `InvalidEncoding` and `ResourceLimit`. | `tests.rs::only_a_verifiable_result_is_verified_and_its_failure_is_reported`, `tests.rs::malformed_stored_values_are_rejected_before_verification`, `tests.rs::an_error_of_the_verifier_ends_the_decoding_as_it_is`, `round_trip_tests.rs::changed_bytes_fail_with_the_expected_digest_and_as_stored_values` |
 | `ENC-R09` | Content digests | Active | Fixed to SHA-256 (FIPS 180-4) over canonical data-value encoding bytes via the sole internal wrapper `src/digest.rs` (`sha256`, `Sha256Hasher`) over pinned `sha2 = "=0.11.1"` (`default-features = false`, compile-time software backend on hosts, enforced by `guard` and `kalyx-symbols`). | `tests.rs::value_digests_are_the_sha_256_of_the_encoding_through_the_one_wrapper`, `tests.rs::a_canonical_value_with_another_digest_fails_verification`, `round_trip_tests.rs::changed_bytes_fail_with_the_expected_digest_and_as_stored_values`, `src/digest.rs::nist_cavp_sha256_empty`, `src/digest.rs::nist_cavp_sha256_abc`, `src/digest.rs::nist_cavp_sha256_448_bit`, `src/digest.rs::nist_cavp_sha256_896_bit`, `src/digest.rs::nist_cavp_sha256_one_million_a`, `src/digest.rs::incremental_streaming_matches_one_shot_across_chunk_boundaries` |
@@ -2330,7 +2336,7 @@ The unit tests in `src/encoding/tests.rs` and `src/encoding/boundary_tests.rs` c
 what is implemented: the byte examples of
 `verification/Kalyx/SpecTests/Encoding/Tests.lean` for the primitives, `number`,
 `binary64` and stored values; one test per rejected spelling; the code tables
-of the shared types and of the payload fields; one value of each of the 47 kinds other than
+of the shared types and of the payload fields; one value of each of the 48 kinds other than
 the collections, each with a round trip; and, for a `number` of 4,000 bits and the
 `binary64` value $-0.0$, the exact limits and one less, cancellation at every charge, a
 passed deadline, the state after a failure, and 256 fixed-seed random values with
@@ -2387,13 +2393,17 @@ exact limits, 2,000 random units of a fixed seed, and a body of 20,000 levels on
 are checked last behind the limits that the input reaches, the depth through functions and
 containers, and a chain of 100,000 functions on a stack of 2 MiB.
 
-Of the following suites, 1, 4 and 5 cover all 52 kinds that the library holds. Their
-lists are compared with `VALUE_KINDS`, so they fail when a kind is registered without its
-tests. The kind and the stages that are [not there yet](#not-yet) join them with their
-code: random streams, and the stages `Map` and `Filter`.
+`tests/random_streams.rs` has the streams: one input for each field that is missing, that
+no stream has or that is above its limit, the storage that is compared before the first
+label is read, alone and inside a list, a path longer than `max_depth` in both directions,
+and the exact limits and the cancellation at every charge.
+
+Of the following suites, 1, 4 and 5 cover all 53 kinds. Their lists are compared with
+`VALUE_KINDS`, so they fail when a kind is registered without its tests. The stages that
+are [not there yet](#not-yet), `Map` and `Filter`, join them with their code.
 
 1. **Full value-kind round trip and unique spelling.**
-   `src/encoding/round_trip_tests.rs` draws 3,380 random values, 8 to 256 of each kind.
+   `src/encoding/round_trip_tests.rs` draws 3,508 random values, 8 to 256 of each kind.
    The seed of a kind is `0x4B41_4C59_5856_0000` plus its tag.
    - Each value is encoded, decoded and encoded again. The copy equals the value and has
      its kind and its cost, the two encodings are the same bytes, and their number is at
@@ -2423,18 +2433,18 @@ code: random streams, and the stages `Map` and `Filter`.
    16-code ranges (`MathState`, `Truth`, `Evidence`, `Completeness`, `Guarantee`), in the
    [payload code tables](#payload-code-tables), among the [codes of the
    payloads](#codes-of-these-payloads) and among the class bytes of stored values, and
-   tries every other byte, which fails with `FaultKind::InvalidEncoding`. The codes of
-   `random-stream` join them with that kind.
+   tries every other byte, which fails with `FaultKind::InvalidEncoding`.
 3. **SHA-256 known-answer tests.** `src/digest.rs` has the NIST CAVP SHA-256 test vectors
    (the empty message, one block, several blocks and a million bytes) and compares a
    message given in parts with the whole one. `src/encoding/tests.rs` compares the digest
    of a value with that of its encoding, computed outside the library.
 4. **Deterministic mutations on the stable toolchain.** `tests/encoding_mutations.rs`
-   changes the 136 seeds of `tests/support/encoding_seeds.tsv`: 80 encodings, with one of
-   each kind, the other rings of a `polynomial`, the stages and states of iterators, empty
+   changes the 146 seeds of `tests/support/encoding_seeds.tsv`: 82 encodings, with one of
+   each kind, the other rings of a `polynomial`, a `random-stream` with the greatest
+   numbers, the stages and states of iterators, empty
    and nested containers, functions that have captured functions, and values of depth 128;
-   and 56 malformed inputs. `src/encoding/seed_tests.rs` compares each of the 80 with the
-   encoding of a value that it constructs, and each of the 56 with its error.
+   and 64 malformed inputs. `src/encoding/seed_tests.rs` compares each of the 82 with the
+   encoding of a value that it constructs, and each of the 64 with its error.
    `tests/support/encoding_mutations.rs` has the six operators:
    1. flip a bit, or replace a byte;
    2. truncate, half of the time at the start of a field;
@@ -2453,9 +2463,9 @@ code: random streams, and the stages `Map` and `Filter`.
    payload that has a length, it corrects the length half of the time, but for operators
    1 and 4, which keep the number of bytes.
    - The random choices of mutation $i$ depend on the seed of the run plus $i$ only. It
-     uses operator $i \bmod 6 + 1$ and row $\lfloor i / 6 \rfloor \bmod 136 + 1$ of the
+     uses operator $i \bmod 6 + 1$ and row $\lfloor i / 6 \rfloor \bmod 146 + 1$ of the
      seeds. It is decoded under the tight limits when $\lfloor i / 6 \rfloor + \lfloor i /
-     816 \rfloor$ is odd, and otherwise under the default ones, so every 1,632 mutations in
+     876 \rfloor$ is odd, and otherwise under the default ones, so every 1,752 mutations in
      a row go through all operators with all seeds under both. The tight limits are the
      default ones but for these:
 
@@ -2478,7 +2488,7 @@ code: random streams, and the stages `Map` and `Filter`.
      ends with `FaultKind::Internal`, and `Context::retained()` is 0 after each. The value
      is encoded again with a `max_work` of 10,000,000, since [encoding can take more work
      than decoding](#receiving-checks-limits-and-error-mapping).
-5. **Vectors and the public entries.** `vectors/value_encoding.tsv` has the 136 seeds as
+5. **Vectors and the public entries.** `vectors/value_encoding.tsv` has the 146 seeds as
    plain bytes, each with its error or with the SHA-256 digest, computed outside the
    library. `tests/encoding_commands.rs` reproduces every row by the functions of the
    library and by the three operations in a session, encodes an answer of every variant of
@@ -2690,8 +2700,7 @@ error-kind monotonicity.
 | Capability | Planned release | Notes |
 | --- | --- | --- |
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
-| The kind `random-stream` (`0x4D`) | 0.3 | Its encoding is stated above and in the formal specification. The value-kind registry does not hold it yet, so its tag fails with `InvalidEncoding`. The change that registers it also gives it a variant of `Answer`, without which `decode-value` would fail with `Internal`, a row in the [coverage](#public-entries), and vectors. |
-| The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like this kind: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
+| The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Their encoding is stated above and in the formal specification. Until they are implemented, the bytes of the stages fail with `InvalidEncoding`. |
 | Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |
 | Public entries for stored values, and decoding with an expected digest | 1.0 | The environment snapshots are the first format that stores values. Until then `encode_stored`, `decode_stored` and `decode_value_with_digest` are implemented and tested inside the crate, and no production code calls them. |
 

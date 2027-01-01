@@ -22,6 +22,7 @@ use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::{Precision, RoundedReal};
+use crate::random::RandomStream;
 use crate::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
 };
@@ -147,6 +148,7 @@ conversions! {
     AssumptionScope(Assumptions) = "assumption-scope",
     Evidence(Evidence) = "evidence",
     Binary64Value(Binary64Value) = "binary64",
+    RandomStream(RandomStream) = "random-stream",
     Polynomial(ErasedPolynomial) = "polynomial",
 }
 

@@ -1,4 +1,4 @@
-//! Random values of every kind, encoded and decoded: for each of the 52 kinds a
+//! Random values of every kind, encoded and decoded: for each of the 53 kinds a
 //! fixed seed and a fixed number of values. Each value and its copy have the same
 //! structure, kind and cost, and the copy has the same encoding. The cost of the
 //! kinds in [`ISOLATED`] can differ, by the bytes of intervals that no encoding
@@ -41,6 +41,7 @@ use crate::numerical::{
 };
 use crate::polynomial::PolynomialRing;
 use crate::program::function_tests::{function, program_value, written_sources};
+use crate::random::RandomAlgorithm;
 use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots, RootCount};
 use crate::real_sets::{Endpoint, RealRelation, RealSet};
 use crate::term::{CondShape, Relation, TermPart, check_name};
@@ -84,7 +85,7 @@ struct Plan {
 macro_rules! round_trips {
     ($($test:ident: $name:literal, $tag:literal, $count:literal, $distinct:literal,
         $variants:expr, $draw:expr;)*) => {
-        const PLANS: [Plan; 52] = [$(Plan {
+        const PLANS: [Plan; 53] = [$(Plan {
             name: $name,
             tag: $tag,
             count: $count,
@@ -313,6 +314,9 @@ round_trips! {
     binary64: "binary64", 0x4C, 128, 120, [
         "a negative sign", "a positive sign", "an odd exponent", "an even exponent",
     ], any_binary64;
+    random_stream: "random-stream", 0x4D, 128, 120, [
+        "a root", "a fork", "an unused stream", "a used stream", "a used-up stream",
+    ], any_stream;
     polynomial: "polynomial", 0x4E, 80, 64, [
         "Rationals", "PrimeField", "NumberField", "Integers", "ResidueRing",
     ], |random, index| {
@@ -508,7 +512,7 @@ fn check_roots(copy: &Value, value: &Value) {
 }
 
 #[test]
-fn the_plans_are_the_registered_kinds_and_draw_3380_values() {
+fn the_plans_are_the_registered_kinds_and_draw_3508_values() {
     let plans: BTreeSet<_> = PLANS.iter().map(|plan| (plan.tag, plan.name)).collect();
     let kinds: BTreeSet<_> = VALUE_KINDS
         .iter()
@@ -516,7 +520,7 @@ fn the_plans_are_the_registered_kinds_and_draw_3380_values() {
         .collect();
     assert_eq!(plans, kinds);
     assert_eq!(plans.len(), PLANS.len());
-    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_380);
+    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_508);
 }
 
 #[test]
@@ -1025,6 +1029,29 @@ fn any_binary64(random: &mut Sequence, _index: usize) -> Option<Drawn> {
     let exponent = ["an even exponent", "an odd exponent"][((bits >> 52) & 1) as usize];
     let variants = [sign, exponent].map(String::from);
     Some((binary64(bits), variants.to_vec()))
+}
+
+/// A stream with any key, whose counter is 0, anything or the greatest number,
+/// and whose path has up to four labels.
+fn any_stream(random: &mut Sequence, _index: usize) -> Option<Drawn> {
+    let mut key = [0; 32];
+    for part in key.chunks_mut(8) {
+        part.copy_from_slice(&random_word(random).to_le_bytes());
+    }
+    let word = random_word(random);
+    let (counter, use_of) = *random.pick(&[
+        (0, "an unused stream"),
+        (word, "a used stream"),
+        (u64::MAX, "a used-up stream"),
+    ]);
+    let labels = random.index(5);
+    let path: Vec<u64> = (0..labels)
+        .map(|_| random_word(random) >> random.index(64))
+        .collect();
+    let origin = if path.is_empty() { "a root" } else { "a fork" };
+    let stream = RandomStream::from_fields(RandomAlgorithm::ChaCha20, key, counter, path);
+    let value = Value::from_random_stream(stream, &mut default_context()).unwrap();
+    Some((value, [use_of, origin].map(String::from).to_vec()))
 }
 
 // ---------------------------------------------------------------------------

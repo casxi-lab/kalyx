@@ -1305,16 +1305,14 @@ unit. A value that only a decoding gives can hold a unit that no text gives; it
 has a text too, which another unit can share, though their
 [encodings](components/encoding/contract.md) differ.
 
-The planned release 0.3 [value model](components/value/contract.md) introduces
+The release 0.3 [value model](components/value/contract.md) has
 an extensible static value-kind registry with 53 constructible value kinds (the
-37 existing kinds below plus 16 new kinds for release 0.3, unifying `Boolean`
-into `Truth`) and 4 reserved non-constructible slots (`quantity`, `date`,
+37 kinds of the earlier releases and 16 new kinds of release 0.3, unifying `Boolean`
+into `Truth`), which are the rows of the table below, and 4 reserved non-constructible slots (`quantity`, `date`,
 `distribution`, and `geometry`), paired with canonical wire tags in
-[stable value encoding and digests](components/encoding/contract.md). New
-constructible kinds are appended as rows to the table below in the changes that
-implement their modules, display rules, and tests; the four reserved slots are
-non-constructible in release 0.3 and receive rows only when their implementing
-releases land. The input grammar reads the five collection kinds `text`, `list`,
+[stable value encoding and digests](components/encoding/contract.md). The four
+reserved slots are non-constructible in release 0.3 and receive rows only when
+their implementing releases land. The input grammar reads the five collection kinds `text`, `list`,
 `tuple`, `record` and `map` through `parse_literal`, as long as their elements
 are values that a literal can have.
 The last cell of a row links to the contract of the encoding, which covers every kind of
@@ -1372,6 +1370,7 @@ the table.
 | `user-function` | the answer `Answer::UserFunction` | [user functions and programs](components/program/contract.md) | `answer` | none | none | [display](components/program/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::user_function_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::user_function_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `program` | the answer `Answer::Program` | [user functions and programs](components/program/contract.md) | `answer` | none | none | [display](components/program/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::program_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::program_display_reads_back` | [encoding](components/encoding/contract.md) |
 | `binary64` | the answer `Answer::Binary64Value` | [value model](components/value/contract.md) | `answer` | none | none | [display](components/value/contract.md#canonical-display-of-binary64-values) | `tests/value.rs::binary64_value_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::binary64_value_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
+| `random-stream` | the answer `Answer::RandomStream` | [random streams](components/random-stream/contract.md) | `answer` | none | none | [display](components/random-stream/contract.md#canonical-display-and-wire-encoding) | `tests/value.rs::random_stream_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::random_stream_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `polynomial` | the answer `Answer::Polynomial` | [value model](components/value/contract.md) | `answer` | none | none | [display](components/value/contract.md#heterogeneous-polynomial-erasure-erasedpolynomial) | `tests/value.rs::erased_polynomial_display_determinism_and_output_bounds` | a display grammar reads it back | `tests/value.rs::erased_polynomial_display_grammar_parses_back` | [encoding](components/encoding/contract.md) |
 | `assumption-scope` | the answer `Answer::AssumptionScope` | [assumption system](components/assumptions/contract.md) | `answer` | none | none | [display](components/assumptions/contract.md#text-of-a-scope) | `tests/value.rs::assumption_scope_display_determinism_and_output_bounds` | the input grammar reads it back | `tests/value.rs::assumption_scope_display_reads_back` | [encoding](components/encoding/contract.md) |
 

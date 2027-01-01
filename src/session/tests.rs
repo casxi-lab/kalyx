@@ -6459,7 +6459,7 @@ fn a_whole_operand_that_is_a_name_reads_its_binding() {
 /// For each value kind but `term` and `list` that an answer has a request whose
 /// value has it. The `list` of `session-vars` is another once the request has
 /// bound it.
-pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 38] = [
+pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 39] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
     ("squarefree", ("squarefree", "x^2", &[])),
@@ -6561,6 +6561,14 @@ pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 38] = [
         ("decode-value", "\"014c3ff0000000000000\"", &[]),
     ),
     (
+        "random-stream",
+        (
+            "decode-value",
+            "\"014d01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2d01ff02ffff07ff\"",
+            &[],
+        ),
+    ),
+    (
         "polynomial",
         ("decode-value", "\"014e0001ff7801ff01ff0001ff01ff\"", &[]),
     ),
@@ -6622,7 +6630,7 @@ fn typed_values_are_stored_at_their_own_cost() {
         assert_eq!(value.storage(), other.storage(), "{kind}");
         assert_total(&session, &["v", "w"]);
     }
-    assert_eq!(kinds.len(), 39);
+    assert_eq!(kinds.len(), 40);
 
     let mut session = Session::new();
     bind(&mut session, "t", "simplify", "x + 1");

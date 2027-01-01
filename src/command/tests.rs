@@ -2332,6 +2332,7 @@ fn answer_variant(answer: &Answer) -> &'static str {
         Answer::Program(_) => "Program",
         Answer::Evidence(_) => "Evidence",
         Answer::Binary64Value(_) => "Binary64Value",
+        Answer::RandomStream(_) => "RandomStream",
         Answer::Polynomial(_) => "Polynomial",
     }
 }
@@ -2388,6 +2389,7 @@ fn answer_kind(answer: &Answer) -> &'static str {
         Answer::Program(_) => "program",
         Answer::Evidence(_) => "evidence",
         Answer::Binary64Value(_) => "binary64",
+        Answer::RandomStream(_) => "random-stream",
         Answer::Polynomial(_) => "polynomial",
     }
 }
@@ -2833,6 +2835,9 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         ),
         decoded_answer("012420"),
         decoded_answer("014c3ff0000000000000"),
+        decoded_answer(
+            "014d01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2d01ff02ffff07ff",
+        ),
         decoded_answer("014e0001ff7801ff01ff0001ff01ff"),
     ];
     let listed: Vec<&str> = answers.iter().map(answer_variant).collect();
@@ -2866,7 +2871,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "every TermKind has at least one row"
     );
     const SUB_VALUE_KINDS: [&str; 2] = ["truth", "evidence"];
-    const VALUE_MODEL_KINDS: [&str; 11] = [
+    const VALUE_MODEL_KINDS: [&str; 12] = [
         "text",
         "list",
         "tuple",
@@ -2876,6 +2881,7 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
         "user-function",
         "program",
         "binary64",
+        "random-stream",
         "polynomial",
         "assumption-scope",
     ];
@@ -3057,6 +3063,10 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
                 "the answer `Answer::Binary64Value`".to_owned(),
                 "a display grammar reads it back",
             ),
+            "`random-stream`" => (
+                "the answer `Answer::RandomStream`".to_owned(),
+                "a display grammar reads it back",
+            ),
             "`polynomial`" => (
                 "the answer `Answer::Polynomial`".to_owned(),
                 "a display grammar reads it back",
@@ -3125,7 +3135,7 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"numerical"));
     assert!(listed_roots.contains(&"value"));
     assert!(listed_roots.contains(&"Guarantee"));
-    assert_eq!(listed_roots.len(), 43);
+    assert_eq!(listed_roots.len(), 44);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list
@@ -3154,7 +3164,7 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 52 value kinds, all 101 registered operations, updated
+// Checks the 53 value kinds, all 101 registered operations, updated
 // fallback-line bounds (M = 1,103, B = 1,394 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
@@ -3163,12 +3173,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         SEMANTICS,
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
-    assert_eq!(rows.len(), 52);
+    assert_eq!(rows.len(), 53);
     assert_eq!(OPERATIONS.len(), 101);
     assert_eq!((M, B), (1_103, 1_394));
 }
 
-// Verifies the 101-operation dispatch table, 52 value kinds, fallback-line
+// Verifies the 101-operation dispatch table, 53 value kinds, fallback-line
 // bounds (M = 1,103, B = 1,394 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).

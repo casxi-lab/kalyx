@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 
 use super::invalid;
 use crate::numerical::{NumericMethod, Rounding};
+use crate::random::RandomAlgorithm;
 use crate::value::EnumerationKind;
 use crate::{Completeness, Evidence, Guarantee, MathState, Result, Truth};
 
@@ -214,6 +215,21 @@ pub(super) fn rounding_from_code(code: u8) -> Result<Rounding> {
         0x03 => Ok(Rounding::TowardZero),
         0x04 => Ok(Rounding::AwayFromZero),
         _ => Err(invalid("unassigned code of a rounding mode")),
+    }
+}
+
+/// The code of the generator of a random stream.
+pub(super) const fn algorithm_code(algorithm: RandomAlgorithm) -> u8 {
+    match algorithm {
+        RandomAlgorithm::ChaCha20 => 0x01,
+    }
+}
+
+/// The generator of `code`.
+pub(super) fn algorithm_from_code(code: u8) -> Result<RandomAlgorithm> {
+    match code {
+        0x01 => Ok(RandomAlgorithm::ChaCha20),
+        _ => Err(invalid("unassigned code of a random generator")),
     }
 }
 

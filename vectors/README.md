@@ -37,11 +37,14 @@ rows of the pending slices. [Full vectors](#full-vectors) states where the
 files come from, how their fields are written, how their values map to kalyx
 and how the tests read them.
 
-`value_encoding.tsv` holds 136 vectors of the value encoding of release 0.3: 80 encodings
-and 56 malformed inputs. [Value encodings](#value-encodings) states its format.
+`value_encoding.tsv` holds 146 vectors of the value encoding of release 0.3: 82 encodings
+and 64 malformed inputs. [Value encodings](#value-encodings) states its format.
 
 `cache_key.tsv` holds 55 vectors of the keys under which a host stores results.
 [Cache keys](#cache-keys) states its format.
+
+`random_stream.tsv` holds 24 vectors of the random streams: the keys of seeds and of
+forks, blocks, and values. [Random streams](#random-streams) states its format.
 
 ## Format
 
@@ -133,7 +136,7 @@ id	encoding	result	sha256
 | `sha256` | For `ok`, the SHA-256 digest of the bytes, in the same digits; for an error, `-`. |
 
 The bytes of an `ok` vector are the only encoding of their value: decoding and encoding
-again gives them back. They cover each of the 52 value kinds that the library encodes, the
+again gives them back. They cover each of the 53 value kinds of the library, the
 rings of an erased polynomial, the stages and states of iterators, empty and nested
 containers, functions that have captured functions, and values of the greatest default
 depth. The
@@ -173,6 +176,26 @@ The preimages and keys were computed outside the library, from the
 A unit test in `src/encoding/cache_key_tests.rs` reproduces each row, since only code inside
 the library can set another engine version. A row whose `id` begins with `F` differs from
 another row in one field, and the digit after the letter is the class of that field.
+
+## Random streams
+
+`random_stream.tsv` has the same plain form as `r02.tsv`, with the header row
+
+```text
+id	kind	input	expected
+```
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the vector. |
+| `kind` | What the vector gives: `seed`, `block`, `fork` or `value`. |
+| `input` | For `seed`, the seed in decimal. For `block`, the seed of a root stream and the number of the block, and for `fork`, the seed of a root stream and the labels of the forks in their order, separated by a space; a `;` and a space stand between the two parts. For `value`, the display text of a stream. |
+| `expected` | In lowercase hexadecimal digits: for `seed` and `fork`, the 32 bytes of the key; for `block`, its 64 bytes; for `value`, the encoding of the value. |
+
+The vectors were computed outside the library, from the
+[contract of the streams](../docs/components/random-stream/contract.md). The tests in
+`src/random/tests.rs` reproduce every row. The published vectors of ChaCha20 stand in the
+same file, with the sections of RFC 8439 that state them.
 
 ## Full vectors
 
