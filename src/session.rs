@@ -42,7 +42,7 @@ mod bindings;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use bindings::{Bindings, Change};
+pub(crate) use bindings::{Bindings, Change, NamedValues};
 
 use crate::command::{self, Answer};
 use crate::context::Storage;
@@ -102,8 +102,8 @@ impl Session {
     ///
     /// The steps are those of the stateless [`execute`](crate::execute) with
     /// two more: after the operation is found, one unit is charged and the
-    /// versions are compared, and `session-set`, `session-clear` and `assume`
-    /// commit a value at the end, which advances the version by one and gives
+    /// versions are compared, and `session-set`, `session-clear`, `assume` and
+    /// `fn` commit a value at the end, which advances the version by one and gives
     /// the outcome its [committed version](Outcome::committed_context_version).
     /// A commit stays when the line of the outcome does not fit its limits.
     ///

@@ -82,7 +82,7 @@ pub(super) fn ball_of(value: &Value, context: &mut Context) -> Result<Option<Com
 ///
 /// `Fault(Unsupported)` for a value of another kind and `Fault(VariableMismatch)`
 /// for one of another ring, both without a span, and those of the construction.
-fn term_of(value: &Value, takes: Takes<'_>, context: &mut Context) -> Result<Term> {
+pub(super) fn term_of(value: &Value, takes: Takes<'_>, context: &mut Context) -> Result<Term> {
     if let Some(term) = value.as_term() {
         return Ok(term.clone());
     }

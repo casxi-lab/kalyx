@@ -72,16 +72,16 @@ the command-line program `kalyx`:
   [output lines](docs/semantics.md#output-lines).
 
 The command-line program `kalyx` runs every operation of the dispatch table
-except the seven that need a session, `session-set`, `session-get`,
-`session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`,
-which fail with `Unsupported` there. An
+except the nine that need a session, `session-set`, `session-get`,
+`session-vars`, `session-clear`, `assume`, `assumptions`, `fn`, `call` and
+`series-coeff`, which fail with `Unsupported` there. An
 operation name, an optional variable and one input expression make a
 request; operations that take additional operands (such as scopes, properties,
 bindings, second polynomials, multivariate ring specifications, root indices
 or interval bounds) take each by its role, with the option `--operand` or in
 the fifth field of a line in line mode, as the library does with
 `Request::with_operand`. `kalyx repl` starts the
-[interactive session](#the-interactive-session), in which the seven run too.
+[interactive session](#the-interactive-session), in which the nine run too.
 
 The repository holds the Rust package `kalyx` (library and `kalyx` binary);
 the crate `repl/` of the interactive session, the program `kalyx-repl`;
@@ -313,7 +313,8 @@ numerical evaluation on top of them. Its limits are:
   about symbols. A name can stand in an expression for a value that an
   expression can express, such as an algebraic number or a rational function,
   and for a whole operand that takes its kind, such as a set, a list of roots, a
-  scope or a precision. No command defines or calls a function yet, and argument mode
+  scope or a precision. `fn` defines a function in a session, `call` and `program` call
+  it, and the operands of other operations cannot call it yet. Argument mode
   and line mode answer each request independently. The interactive session has no
   editing of a line beyond that of the terminal and no history, and after a
   Ctrl-C while it waits for a line it does not write its prompt again.

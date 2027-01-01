@@ -32,7 +32,7 @@ system, function values (including local normalization, substitution,
 differentiation and Taylor/Laurent series), real root isolation and algebraic
 numbers, real sets and univariate rational inequalities, the command entry
 with its [output lines](semantics.md#output-lines), the session environment in
-part, the compiled units of user functions and programs, the command-line
+part, user functions and programs, the command-line
 program `kalyx`, the interactive session `kalyx-repl`, the repository checks,
 and the [formal verification](formal-verification.md)
 tooling with four A2 (specification-checked) specifications (coefficient fields,
@@ -197,8 +197,8 @@ when each release is planned, except where the plan already fixes them.
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, positive normalization and directed/interval, proved for 42 functions under the formal targets `binary64-eft`, `binary64-positive-normalization`, `binary64-directed` and `binary64-interval`, with the behaviour of the functions that the extraction leaves without a body as a premise for the functions that reach them; double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
 | Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, with the public functions `encode_value`, `decode_value`, `value_digest` and `compute_cache_key`, and `digest`, crate-internal; implemented for every value kind that the library registers, [contract](components/encoding/contract.md)) | 0.3 | A2 | the operations `encode-value`, `decode-value` and `value-digest` (implemented in the command entry); the cache key (implemented), 0.3 |
-| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation returns and for the session-scoped assumptions, with `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`; `fn` and `call` planned, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
-| User functions and programs (`program`; implemented for the compiled units, which the parser returns, for the values of functions and programs with their display and encoding, and, crate-internal, for the free names of the units; defining, calling and running them planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
+| Session environment (`session`; implemented for bindings that hold a value of any kind that an operation returns and for the session-scoped assumptions, with `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`, `assumptions`, `fn`, `call` and `series-coeff`, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
+| User functions and programs (`program`; implemented for the compiled units, which the parser returns, for the values of functions and programs with their display and encoding, for defining, calling and running them with `program`, `fn` and `call`, and, crate-internal, for the free names of the units; calls in the operands of other operations planned, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
 | Dependency extraction and pure-computation cache keys (`dependencies`, planned; the key in `encoding`, implemented, [contract](components/dependencies/contract.md)) | 0.3 | A1 (wire encoding at A2 alongside `encoding`); no A3 upgrade | direct lexical dependency queries (`deps`) and host pure-computation caching (`compute_cache_key`), 0.3 |
 | Standalone interactive REPL (`repl/Cargo.toml`; implemented, [contract](components/repl/contract.md)) | 0.3 | A0/A1 (separate binary crate); no A3 upgrade | interactive terminal sessions via `kalyx repl` or `kalyx-repl`, 0.3 |
 | Coefficient-field extensions: $K(t)$, arbitrary-precision prime and extension fields, matrices over $\mathbb{Z}$ and $K[x]$, differential towers | 0.4 | set when planned | the algebra and number theory features, 0.4 |
@@ -2090,8 +2090,8 @@ derived limits are:
   `max_storage_bytes`;
 - the bits of a working precision from `max_integer_bits`;
 - the frames that an operation opens in its own steps or in the reading of
-  its operands, and the frames of user-function calls and program blocks,
-  planned for 0.3, from `max_frames`. Entering a nested operation opens no
+  its operands, and the frames of user-function calls and programs, from
+  `max_frames`. Entering a nested operation opens no
   frame and does not count; the frames that the nested steps open themselves
   do.
 

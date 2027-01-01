@@ -95,8 +95,7 @@ and the notation `krepi@` of a source.
   Of the notation of the source, `|` between statements, `call f; a`, `if-zero`
   and operations without the word `run` and parentheses are not read. The
   values of the captures and the substitution of parameters in `create` belong to
-  the [component](docs/components/program/contract.md) that runs functions,
-  planned.
+  the [component](docs/components/program/contract.md) that runs functions.
 - `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/user.rs`
   (lines 22 to 106 and 161 to 176: the two modes of a definition, a function
   with its equality, and its accessors) and lines 1 to 31 of
@@ -110,7 +109,7 @@ and the notation `krepi@` of a source.
   source nests its programs and keeps the text of every statement; here the
   nodes of a unit are one vector without text. A function of the source keeps the
   texts of its captures; here it keeps their values, and finding them belongs to the
-  component that runs functions, planned. The targets of `promote`, which the
+  component that runs functions. The targets of `promote`, which the
   source lists beside the modes, have no counterpart, since release 0.3 has no
   such operation.
 - `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/user.rs`

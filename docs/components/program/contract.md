@@ -1,15 +1,14 @@
 # User functions and programs
 
 This contract specifies the compiled units of expressions, user functions,
-programs and calls and the values of user-defined functions (`user-function`,
-wire tag `0x4A`) and statement-block programs (`program`, wire tag `0x4B`),
-which are implemented, and the planned component of release 0.3 of kalyx that
-runs them. It fixes
+programs and calls, the values of user-defined functions (`user-function`,
+wire tag `0x4A`) and statement-block programs (`program`, wire tag `0x4B`), and
+the component that runs them. It fixes
 capture-by-freeze closure semantics, program control-flow statements (`let`,
-local `fn`, `for`, `if`, `return`), call-frame bounding against `max_frames`
+local `fn`, `for`, `if`, `return`), the evaluation of expressions and calls,
+call-frame bounding against `max_frames`
 without adding a nested error-frame category, canonical display and binary wire
-encoding, and explicit deferrals out of release 0.3 ahead of the modules that
-implement them.
+encoding, and explicit deferrals out of release 0.3.
 
 The [architecture](../../architecture.md#later-foundations) places user
 functions and programs among the release 0.3 session-layer components at tier
@@ -41,19 +40,20 @@ trees into them and, crate-internal, their free names. So are the values of both
 kinds, in `src/program/function.rs`, `src/program/measure.rs`,
 `src/program/display.rs` and `src/program/decimal.rs`: a `UserFunction` with the
 values that it has captured, a program, their costs and depths, their equality
-and their display; their encoding is in `src/encoding/programs.rs`. The rest is
-planned for release 0.3: nothing looks up the values that a definition captures,
-evaluates a unit or calls a function yet, and no command makes a value of these
-kinds but `decode-value`.
+and their display; their encoding is in `src/encoding/programs.rs`. The units are run by
+`src/program/machine.rs` with `src/program/calls.rs`, and the operations
+`program`, `fn` and `call` with the values of expressions are in
+`src/command/program.rs`. A call of a user function in an operand of another
+operation is planned for release 0.3, as the
+[deviations](#current-deviations) say.
 
 ## Scope
 
-- **Included in release 0.3.** The first and the last item are implemented, the
-  others planned.
+- **Included in release 0.3.**
   - Span-free compiled AST units (`CompiledExpr`, `CompiledFunction`,
     `CompiledProgram`, `CompiledCall`, and the types of their nodes), which
     parsing returns, and which evaluation, dependency extraction and canonical
-    wire encoding are to share.
+    wire encoding share.
   - User-defined functions (`fn` command and local `fn` statements; value kind
     `user-function`, wire tag `0x4A`) in immediate (`=`) and delayed (`:=`)
     modes with capture-by-freeze closures.
@@ -177,10 +177,9 @@ When defining a user function `fn NAME(p1, ..., pk)`:
 
 `UserFunction::new` makes the value of a function of its definition and the
 values that it is given to capture, and `UserFunction::definition` and
-`UserFunction::captures` give both back. That the values of the free names are
-looked up when a function is defined is a plan: the library already finds the
-free names of a function that `parse_user_function` returns, but those of a local
-function only as far as they are free in the whole unit that holds it.
+`UserFunction::captures` give both back. The operation `fn` and a local `fn` look
+up the values of the free names when the function is defined, each for one unit, one
+more for every scope around it in the program and the bytes of the name.
 
 - **What a function holds.** `UserFunction::new` checks that the name of each
   captured value is an identifier (`FaultKind::InvalidBinding`), and the depth and
@@ -255,54 +254,155 @@ function only as far as they are free in the whole unit that holds it.
 
 ## Program blocks and control flow
 
-A `ProgramBody` is a non-empty sequence of statements `[s_1; ...; s_n]`
-executed sequentially in a fresh local frame using an explicit heap evaluation
-stack (zero native recursion):
+A `ProgramBody` is a non-empty sequence of statements `[s_1; ...; s_n]`. They run one
+after the other on explicit stacks in the heap, without native recursion, and each
+step charges one unit of work. The arguments of a call, the operands of a command and
+the parts of an expression that run first charge one unit each before they are
+scheduled as well. These steps are work and no storage; of a block only the next
+statement waits, so what a call leaves behind does not grow with the statements after
+it:
 
-- **Frame-local `let NAME = expr`.** Evaluates `expr` in the current lexical
-  scope first (so `let a = a + 1` reads any outer `a` before shadowing it),
-  then binds `NAME` in the current frame only. Program-local `let` never
-  mutates `Session` bindings or `Session::version()`, keeping a strict boundary
-  from top-level REPL `let`. Reserved names fail with `FaultKind::Unsupported`.
-- **Local `fn`.** Compiles and binds a frame-local `user-function` (capturing
-  current frame and session bindings by freeze) visible to subsequent
-  statements in the same block; never mutates `Session`.
+- **Scopes.** The body of a program or a function, each branch of an `if` and each
+  round of a loop is a scope, and the names of a scope end with it. An expression sees
+  the innermost scope that has a name, then what the function has captured or, in a
+  program, the session. Nothing that a program binds changes a binding, the assumptions
+  or the version of the `Session`.
+- **`let NAME = expr`.** Evaluates `expr` first, so `let a = a + 1` reads any outer
+  `a`, and then binds `NAME` in the innermost scope. In a loop it changes the name that
+  is there already:
+  - a name that a round of the loop or the scope around the loop has keeps its place
+    and gets the new value, so a loop can add up:
+    `let s = 0; for k in [1, 2, 3] do { let s = s + k }; s` is 6;
+  - a name that only a scope outside that one has, as when the loop is in a branch,
+    starts in the scope around the loop with the new value, and the outer one stays as
+    it is; and
+  - any other name lives for the round, and the next round does not see it.
+
+  The variable of a loop and the parameters are names like any other. Reserved names
+  fail with `FaultKind::Unsupported` when the program is read.
+- **Local `fn`.** Makes a `user-function` that has captured the values which its
+  [free names](#capture-by-freeze-closure-semantics) have at that place, and binds it
+  as a `let` does.
 - **`for VAR in SOURCE do { BODY }`.**
-  - Evaluates `SOURCE` in the enclosing scope into an iterable collection or
-    iterator (non-iterable values fail with `FaultKind::Unsupported`).
-  - Binds `VAR` strictly inside `BODY`; `VAR` never leaks into statements after
-    the loop.
-  - Every iteration step charges work through `Context::charge`, polls
-    cancellation and deadline, and checks retained frame/value storage
-    (`COL-R12`).
-  - Any request error (`Fault`, `ResourceLimit`, `Cancelled`,
-    `DeadlineExceeded`) is uncatchable, aborts execution immediately, unwinds
-    frames cleanly, and leaves `Session` unchanged.
+  - Evaluates `SOURCE` once. It is an iterator, a list or a tuple, and a value of any
+    other kind, a string, a record or a map among them, fails with
+    `FaultKind::Unsupported`.
+  - Each round makes one [step of the
+    iterator](../value/contract.md#iterators), which charges its work and
+    sees a cancellation and the deadline, and binds `VAR` to the element in the scope
+    of the round.
+  - A `return` in the body ends the round and not the loop, and its value is dropped
+    like that of any last statement of a round.
 - **Tail-only `if COND then { THEN } else { ELSE }`.**
-  - Evaluates `COND` to a `Truth` value: `Truth::True` evaluates `THEN`,
-    `Truth::False` evaluates `ELSE`, and `Truth::Unknown` settles cleanly to
-    `Settled::State(MathState::Undecided)` (never an error). Any non-`Truth`
-    condition result fails with `FaultKind::Unsupported`.
-  - Both branches are isolated scopes: local bindings in `THEN` or `ELSE` never
-    leak out of the branch.
-- **Tail-only `return expr` and block result.** `return expr` evaluates `expr`
-  and yields its value as the result of the enclosing program block or delayed
-  function call. A block whose final statement is an expression yields that
-  expression's value; a block whose final statement is a `let`, local `fn`, or
-  `for` yields its defined settled result without mutating `Session`.
+  - A condition is decided as [`f-refine`](../functions/contract.md) decides it under
+    the assumptions of the session, and a value has to be a truth value, or it fails
+    with `FaultKind::Unsupported`. `Truth::Unknown` ends the whole program with
+    `Settled::State(MathState::Undecided)`, which is no error.
+  - Only the branch that is chosen runs.
+- **Tail-only `return expr` and the value of a block.** The value of a block is that
+  of its last statement: of the expression, also after `return`; of what a `let` or a
+  local `fn` binds; of the branch that an `if` chooses; and the empty tuple for a `for`.
+- **States and errors.** A command that ends in a state, such as `approx`, ends the
+  whole program in that state. An error is uncatchable and ends the program. Either way
+  the frames are closed, what the program has reserved is given back, and the
+  `Session` stays as it is.
+
+## Evaluation of expressions, commands and calls
+
+- **Expressions.** An expression of a program is read by the rules of the operand of
+  [`literal`](../value/contract.md#collection-commands) in a session, with the names of
+  the program as the
+  [bound names](../session/contract.md#bound-names-in-operands). So a name as a whole
+  stands for its value of whatever kind, a name without a value is a symbol, and
+  `program { e }` gives for an expression without calls what `literal` gives for `e`.
+  There is one exception: a compiled unit keeps no parentheses around a value, so
+  `(NAME)` is the name as a whole. With `l` bound to `[1, 2]`, `program { (l) }` gives
+  the list, and `literal (l)`, where `(l)` is an expression, fails with
+  `Fault(Unsupported)`.
+  In particular a `substitute` does not reach the symbols inside the value of a name:
+  with `R` bound to `x + 2`, `substitute(R, x = 7)` keeps them, while
+  `substitute(x + 2, x = 7)` is another expression.
+- **The body of an immediate function.** It is an
+  [`expression`](../syntax/contract.md#the-body-of-an-immediate-function), and is read
+  by the rules of an operand that is one, such as the input of `eval`. So `true` and
+  `false` are symbols in it, which can be parameters: with `fn f(true) = true + 1`,
+  `call f(5)` is 6. Everywhere else they are truth values, also for a unit with such
+  symbols that [only a decoding gives](#canonical-text-of-a-unit), which means what its
+  text does.
+- **The text that is read.** It is the [canonical text](#canonical-text-of-a-unit) of
+  the expression, in which a short new name stands for each part that has run. As in a
+  [session](../session/contract.md#bound-names-in-operands), this text has to fit in
+  `max_input_bytes`, `max_nodes` and `max_depth` by itself, though the request does not
+  send it: `call f(1)` fails with `ResourceLimit` under a `max_input_bytes` that is
+  smaller than the text of the body of `f`. The canonical text can be longer than the
+  source, `1 + 2` for `1+2`, so a function whose definition just fits in the limit can
+  be one that no call under the same limit can run.
+- **The names of a body.** In the body of a function a name that is no parameter, no
+  local name and not captured is a symbol, whatever the session binds to it when the
+  function is called.
+- **Commands.** `run NAME(...)` and a command without `run` give what the operation of
+  that name gives for these values, in the order of the
+  [table of the commands](../syntax/contract.md#commands-that-a-program-may-run). `approx`
+  has no bindings and no scope of its own in a program and uses the assumptions of the
+  session, [as in a session](../session/contract.md#session-scoped-assumptions); its
+  second operand is a precision or a number of bits, as in `run approx(sqrt(2), 40)`.
+- **Calls.** `f(a, b)` is an expression and can call only a function of the session
+  that no local name hides; `call f(a, b)` is a value of its own and can call every
+  function: also a local one, a parameter and, in its own block, the function itself, as
+  the [syntax](../syntax/contract.md#calls-of-user-functions) states. So a recursion
+  binds the result of the call first: `let r = call fact(n - 1); n*r`. Both find the
+  function first, then check the number of its arguments, then evaluate the arguments
+  from left to right and then open a frame:
+
+  | What is wrong | Error |
+  | --- | --- |
+  | the name has no value | `Fault(UnknownSymbol)` |
+  | its value is no function | `Fault(Unsupported)` |
+  | another number of arguments, for a function of the session that no local name hides | `Fault(Syntax)`, when the input is read |
+  | another number of arguments, for any other function | `Fault(InvalidBinding)`, when the call runs |
+
+- **Calls inside an expression.** They run before the expression is built, the inner
+  ones first and otherwise from left to right, but for the order of a `derivative`,
+  and the expression is built with their
+  results as it is with the values of names. Three operators take a call in them apart:
+  - **`piecewise`** with a call in a branch runs the calls of its condition first. When
+    the constructors reduce the condition to `true` or `false`, only the chosen branch
+    runs. They reduce the truth values and what `and`, `or` and `not` make of them and
+    compare no numbers, so both branches of `piecewise(0 > 1, f(0), 5)` run and an error
+    of `f(0)` is the result, as `piecewise(0 > 1, 1/0, 5)` is an error of `literal`. An
+    `if` decides more: `if 0 > 1 then { call f(0) } else { 5 }` is 5.
+  - **`derivative` and `substitute`** with a call in the first operand bind the variable
+    there: in `derivative(f(t), t, 1)` the argument is the variable, and the result is
+    that of the derivative with the body of `f` written out. When the variable also has
+    a value and the calls leave no variable in the operand, the result is the
+    derivative alone, without the `substitute` of the value around it, which changes
+    nothing. The order of a `derivative` runs before its first operand, which binds
+    nothing when the order is 0. A function that is called
+    there, or a value that is read there, can itself have a symbol of that name, which
+    cannot be told from the variable. That fails with `FaultKind::Unsupported`, and
+    another name of the variable avoids it.
+  - **`root` and `croot`** with a call in the polynomial fail with
+    `FaultKind::Unsupported`. Their index can hold calls.
+- **No spans.** An error while a program runs has no span, since the text that is read
+  again is not that of the input. An error when the input is read has the span there.
 
 ## Call frames, `max_frames`, and unchanged error-frame bound
 
-- **Explicit frame bounding via `Context::enter_frame`.** Entering a program
-  block or calling a user function opens a frame through
-  `Context::enter_frame` ([context](../context/contract.md#frames-and-temporaries)),
-  bounding call depth strictly by `Limits::max_frames` (default `32`) and
-  accounting for frame-scoped storage against `max_nodes` and
-  `max_storage_bytes`. Exiting a frame (on normal return, `Settled::State`, or
-  `Err`) releases its frame mark and local storage cleanly.
+- **Explicit frame bounding via `Context::enter_frame`.** A program opens one frame
+  and every call of a user function opens one
+  ([context](../context/contract.md#frames-and-temporaries)), so `Limits::max_frames`
+  (default `32`) bounds the depth of the calls. A loop, a branch, a command and the
+  request `call` itself open none: `call f(1)` takes one frame and `program { f(1) }`
+  two.
+- **Storage of a frame.** A frame costs, for each name of its scopes, the bytes of the
+  name and the storage of its value, a parameter like a local name. What a function has
+  captured is part of the function and is not counted again. The values that wait, such
+  as the arguments before the call and the iterator of a loop, are reserved as
+  temporaries. Both count toward `max_nodes` and `max_storage_bytes` with the bindings
+  of the session, and are released when the frame closes or the value is used.
 - **Limit excess.** Exceeding `Limits::max_frames` fails with
   `ErrorKind::ResourceLimit` naming `LimitField::Frames` (`max_frames`) and
-  leaves `Session` unchanged.
+  leaves `Session` unchanged. The same `Context` can run another request then.
 - **No new nested error-frame category ($d = 1$ unchanged).** Consistent with
   [command entry](../command/contract.md#the-fallback-line), user-function
   calls do **not** attach nested error frames to `Error::frames()`. Recursive
@@ -374,21 +474,28 @@ a number are checked against `max_integer_bits` before their conversion to decim
 whose work grows with the square of the number of digits.
 A failure returns no part of the text.
 
-## Command interface (planned)
+## Command interface
 
-- **`fn` (`session only`, `mutating`).** Compiles a `fn_def` against the
-  session's current `UserCallTable`, captures free session bindings by freeze,
-  and binds the resulting `user-function` (`0x4A`) under its name in `Session`,
-  committing atomically via step 9 and emitting a `committed` line (`kind =
-  user-function`, `condition = -`, `assumptions = -`).
-- **`call` (`session only`, read-only).** Parses a `call_form` (`call
-  name(arg1, ...)`), looks up `name` in `Session`, checks argument arity, opens
-  a frame via `Context::enter_frame`, evaluates the function body against its
-  frozen captures and bound arguments, and returns its `Settled` result without
-  mutating `Session`.
-- **Program execution.** Evaluates a compiled `ProgramBody` inside a frame
-  against a read-only snapshot of `Session` bindings and assumptions; mutating
-  `Session` requires an explicit `session-set` / `Session::define` wrapper.
+The [dispatch table](../command/contract.md#the-dispatch-table) has three operations
+of this component. None has a role or reads the variable, and each reads its input
+with a `UserCallTable` of the functions that the session binds, for which it charges
+one unit for each binding and the bytes of the names of the functions:
+
+- **`program`.** Reads a `program_input` and gives the result of the program, a value
+  of any kind or a state. It runs without a session too, where no name has a value and
+  nothing is assumed. In a session it reads the bindings and the assumptions and changes
+  neither; `session-set` with the operation `program` binds its result.
+- **`fn` (`session only`, `mutating`).** Reads a `fn_input` and binds the function, with
+  the values that the session binds to its free names, to its own name, in place of any
+  earlier value. The body is compiled and not run: `fn bad(x) = 1/0` is a definition, and
+  `call bad(1)` has the error. Its line is a `committed` line with the kind
+  `user-function`, the display text, the condition `-` and the assumptions `-`.
+- **`call` (`session only`, read-only).** Reads a `call_input`, evaluates the arguments
+  as the expressions of a program with the names of the session, and gives the result of
+  the function, a value of any kind or a state.
+
+No operation gives a value of the kind `program` but `decode-value` and those that
+return a stored value.
 
 ## Testing obligations
 
@@ -419,7 +526,12 @@ functions that have captured each other, on a stack of 2 MiB, in
 through bytes are in `src/encoding/program_tests.rs`, which the
 [encoding contract](../encoding/contract.md#testing-obligations) describes.
 
-When the modules of the planned parts land, their test suites must cover:
+The machine is tested in three places. `src/command/program/tests.rs` has the
+statements, the scopes, the commands, the conditions, the states, the limits and the
+cancellation of programs without functions, and `src/command/program/function_tests.rs`
+the definitions and calls in a program, the order of the calls, the three operators that
+take calls apart, and a recursion of 100,000 calls on a stack of 2 MiB.
+`tests/programs.rs` has the three operations as a caller sees them. Together they cover:
 
 1. **Capture-by-freeze isolation.** Defining `fn f(x) = a*x + 1` with `a = 3`,
    rebinding `a = 99` or removing `a` in `Session`, and asserting `call f(2)`
@@ -438,8 +550,8 @@ When the modules of the planned parts land, their test suites must cover:
    charging / cancellation, `if` branch isolation, `Truth::Unknown` settling to
    `Settled::State(MathState::Undecided)`, and non-`Truth` failing with
    `FaultKind::Unsupported`.
-4. **Explicit deferrals.** Confirmation that `member` and `promote` are absent
-   from the release 0.3 dispatch table (failing with `FaultKind::Unsupported`).
+4. **Explicit deferrals.** `member` and `promote` are absent from the dispatch table
+   of release 0.3 (failing with `FaultKind::Unsupported`).
 
 ## Extractability
 
@@ -448,11 +560,16 @@ upgrade to tier A3 planned, and so are the values of functions and programs, so
 their files, `src/program.rs` and those of `src/program/`, are no proof targets and
 this contract has no `paths` block. The provable subset of Rust is not required
 of them: the compiler and the walk for the free names pass closures to the
-adapters of iterators. Program and user-function evaluation is planned for the
-same tier, while the canonical binary encodings of `user-function` (`0x4A`) and
+adapters of iterators. Program and user-function evaluation is at the same tier,
+while the canonical binary encodings of `user-function` (`0x4A`) and
 `program` (`0x4B`) are part of the tier A2 specification of [stable value
 encoding and digests](../encoding/contract.md#extractability).
 
 ## Current deviations
 
-None.
+- A call `f(a)` of a user function in an operand of another operation of a session, as
+  in `eval` of `f(3) + 1`, is not read yet and fails with `Fault(Syntax)`. It is planned
+  for release 0.3. Until then `program` gives the value of such an expression.
+- `run iter-map(s, f)` and `run iter-filter(s, f)` are read, and fail with
+  `Fault(Unsupported)` once their operands have values, since the two commands have no
+  operation yet. They are planned for release 0.3.

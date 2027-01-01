@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::functions::{Within, build_part};
 use crate::number::Rational;
-use crate::session::Bindings;
+use crate::session::NamedValues;
 use crate::syntax::SyntaxTree;
 use crate::syntax::tree::{SyntaxNode, SyntaxRange, SyntaxShape, text_at};
 use crate::term::Term;
@@ -319,10 +319,13 @@ impl<'t> Places<'t> {
     }
 
     /// Where the names that `bindings` binds are written.
-    pub(super) fn bound_ranges(&self, bindings: &Bindings) -> impl Iterator<Item = SyntaxRange> {
+    pub(super) fn bound_ranges(
+        &self,
+        bindings: NamedValues<'_>,
+    ) -> impl Iterator<Item = SyntaxRange> {
         let bound = self
             .names()
-            .filter(|symbol| bindings.get(symbol.name).is_some());
+            .filter(move |symbol| bindings.get(symbol.name).is_some());
         bound.map(|symbol| symbol.range)
     }
 
@@ -677,7 +680,7 @@ impl<'a> Names<'a> {
     /// first operand of its `derivative`. Another text is charged as every text is, and for
     /// each byte that is new. Only a request failure is an error.
     pub(super) fn read(
-        bindings: &'a Bindings,
+        bindings: NamedValues<'a>,
         mut places: Places<'_>,
         (read, read_part): (Read, Read),
         takes: Takes<'_>,

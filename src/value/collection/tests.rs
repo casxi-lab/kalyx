@@ -2548,6 +2548,10 @@ mod formulas {
 mod incremental {
     use super::values::{list, map, number, record, string, truth, tuple, wide};
     use super::*;
+    use std::collections::BTreeMap;
+
+    use crate::program::UserFunction;
+    use crate::program::function_tests::definition;
 
     /// A value of any kind, nested at most `depth` deep.
     pub(super) fn generate_value(sequence: &mut Sequence, depth: u32) -> Value {
@@ -2878,6 +2882,21 @@ mod incremental {
                 values: items(),
             };
             let error = Value::from_map(map, &mut unlimited()).unwrap_err();
+            overflows(&error, field);
+        }
+    }
+
+    // A function adds the costs of what it has captured by the same rule.
+    #[test]
+    fn a_function_beyond_u64_exceeds_every_limit() {
+        for (nodes, bytes, field) in [
+            (1, u64::MAX, LimitField::StorageBytes),
+            (u64::MAX, 1, LimitField::Nodes),
+            (u64::MAX, u64::MAX, LimitField::Nodes),
+        ] {
+            let captures = BTreeMap::from([("a".to_owned(), weight(nodes, bytes))]);
+            let function = definition("fn f() = 1");
+            let error = UserFunction::new(function, captures, &mut unlimited()).unwrap_err();
             overflows(&error, field);
         }
     }

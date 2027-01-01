@@ -1,0 +1,248 @@
+//! The operations `program`, `fn` and `call`, and what a program needs from the
+//! command entry: the values of its expressions, the truth of its conditions and
+//! the results of its commands.
+//!
+//! An expression is read by the rules of the operand of `literal`, with the names
+//! of the program as the bindings, so an expression means the same in a program
+//! and in a session. A command gets the values of its operands and takes the half
+//! of its operation that knows no text. An error of either has neither a span nor
+//! an entry frame of its own: the source of a program is no operand of the
+//! command.
+
+#[cfg(test)]
+mod function_tests;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use crate::assumptions::Assumptions;
+use crate::context::StorageCost;
+use crate::functions::FunctionValue;
+use crate::program::{Grammar, Host, define, run_call, run_program};
+use crate::session::NamedValues;
+use crate::term::{CondShape, Term};
+use crate::value::Value;
+use crate::{Context, Error, FaultKind, Result, Settled, Truth};
+
+use super::operands::given::{Compute, Given};
+use super::operands::{self, Table, program_term, read_program_text};
+use super::values::{answer_of, value_of};
+use super::{Answer, Request, collection, iterator, numerical};
+
+/// `program`: the result of the program of the input. It reads the bindings and the
+/// assumptions of the session, if there is one, and changes neither.
+pub(super) fn program(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    run_input(name, table, request, context, |text, names, context| {
+        let program = operands::read_program(names, text, context)?;
+        run_program(&program, &mut ProgramHost::new(names), context)
+    })
+}
+
+/// `call`: the result of the call of the input. The function is the one that the
+/// session binds to its name, and the arguments are expressions of a program.
+pub(super) fn call(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    run_input(name, table, request, context, |text, names, context| {
+        let call = operands::read_call(names, text, context)?;
+        run_call(&call, &mut ProgramHost::new(names), context)
+    })
+}
+
+/// The function that `text` defines, with the values that `names` give to its free
+/// names, and its name.
+pub(super) fn definition(
+    text: &str,
+    names: NamedValues<'_>,
+    context: &mut Context,
+) -> Result<(String, Value)> {
+    let definition = operands::read_user_function(names, text, context)?;
+    let name = String::from(definition.name());
+    let value_of = |name: &str, context: &mut Context| {
+        context.charge((name.len() as u64).saturating_add(1))?;
+        Ok(names.get(name).cloned())
+    };
+    let value = define(definition, value_of, context)?;
+    Ok((name, value))
+}
+
+/// The answer of what `run` gives for the input with the names of the session, and
+/// without one with none.
+fn run_input(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+    run: impl FnOnce(&str, NamedValues<'_>, &mut Context) -> Result<Settled<Value>>,
+) -> Result<Settled<Answer>> {
+    operands::start(name, table, request, context)?;
+    let (none, nothing) = (BTreeMap::new(), Assumptions::new());
+    let names = table.bindings.unwrap_or(NamedValues::new(&none, &nothing));
+    let result = run(&request.input, names, context);
+    match operands::in_operand(result, name, 0)? {
+        Settled::Value(value) => {
+            let answer = operands::in_operand(answer_of(value, context), name, 0)?;
+            Ok(Settled::Value(answer))
+        }
+        Settled::State(state) => Ok(Settled::State(state)),
+    }
+}
+
+/// The command entry for a program that runs with the names `outer` around it.
+pub(crate) struct ProgramHost<'a> {
+    outer: NamedValues<'a>,
+}
+
+impl<'a> ProgramHost<'a> {
+    pub(crate) const fn new(outer: NamedValues<'a>) -> Self {
+        Self { outer }
+    }
+
+    const fn scope(&self) -> &'a Assumptions {
+        self.outer.assumptions()
+    }
+}
+
+impl Host for ProgramHost<'_> {
+    fn outer(&self, name: &str) -> Option<Value> {
+        self.outer.get(name).cloned()
+    }
+
+    fn expression(
+        &mut self,
+        text: &str,
+        grammar: Grammar,
+        names: &BTreeMap<String, Value>,
+        context: &mut Context,
+    ) -> Result<Value> {
+        read_program_text(
+            NamedValues::new(names, self.scope()),
+            text,
+            grammar,
+            context,
+        )
+    }
+
+    /// The condition as its constructors decide it, and otherwise as `f-refine`
+    /// does under the assumptions, which may be none.
+    fn condition(
+        &mut self,
+        text: &str,
+        names: &BTreeMap<String, Value>,
+        context: &mut Context,
+    ) -> Result<Truth> {
+        let value = self.expression(text, Grammar::Literal, names, context)?;
+        let Some(term) = value.as_term() else {
+            return Err(no_result());
+        };
+        let truth = truth_of(term);
+        if truth != Truth::Unknown {
+            return Ok(truth);
+        }
+        charge_scope(self.scope(), context)?;
+        let function = FunctionValue::from_term(term, self.scope().clone(), context)?;
+        let refined = function.refine(&Assumptions::new(), context)?;
+        // Where the condition of the value is open, so is whether it has one.
+        match refined.condition().as_condition() {
+            Some((CondShape::Truth(true), _)) => Ok(truth_of(refined.term())),
+            _ => Ok(Truth::Unknown),
+        }
+    }
+
+    fn term(&self, value: &Value, context: &mut Context) -> Result<Term> {
+        program_term(value, context)
+    }
+
+    fn command(
+        &mut self,
+        command: &str,
+        given: &[Value],
+        word: Option<&str>,
+        context: &mut Context,
+    ) -> Result<Settled<Value>> {
+        let given = Given::all(given);
+        let result = match (command, word, given.as_slice()) {
+            ("col-field", Some(field), [target]) => collection::field_of(target, field, context),
+            ("precision", Some(rounding), _) => numerical::precision_of(&given, rounding, context),
+            ("approx", None, _) => numerical::approx_of(&given, self.scope(), context),
+            ("iter-map" | "iter-filter", ..) => return Err(planned()),
+            (_, None, _) => match compute(command) {
+                Some(compute) => compute(&given, context),
+                None => return Err(no_result()),
+            },
+            _ => return Err(no_result()),
+        };
+        match result.map_err(|error| error.in_program())? {
+            Settled::Value(answer) => value_of(&answer, context).map(Settled::Value),
+            Settled::State(state) => Ok(Settled::State(state)),
+        }
+    }
+}
+
+/// Charges for a copy of `scope`.
+pub(super) fn charge_scope(scope: &Assumptions, context: &mut Context) -> Result<()> {
+    let cost = scope.storage();
+    context.charge(cost.nodes.saturating_add(cost.bytes))
+}
+
+/// What the expression of a condition says, which is 1 or 0 where the condition
+/// is decided.
+fn truth_of(term: &Term) -> Truth {
+    match term.as_number() {
+        Some(number) if number.is_zero() => Truth::False,
+        Some(_) => Truth::True,
+        None => Truth::Unknown,
+    }
+}
+
+/// The function of a command whose operands are all values of any kind.
+fn compute(command: &str) -> Option<Compute> {
+    let compute: Compute = match command {
+        "col-len" => collection::length,
+        "col-elem" => collection::element,
+        "col-slice" => collection::slice,
+        "col-concat" => collection::concatenation,
+        "col-equal" => collection::equality,
+        "col-lookup" => collection::lookup,
+        "col-contains" => collection::membership,
+        "iter-range" => iterator::range,
+        "iter-counter" => iterator::counter,
+        "iter-repeat" => iterator::repetition,
+        "iter-list" => iterator::elements,
+        "iter-zip" => iterator::pairs,
+        "iter-product" => iterator::product,
+        "iter-permutations" => iterator::arrangements,
+        "iter-combinations" => iterator::selections,
+        "iter-collect" => iterator::collection,
+        "iter-step" => iterator::step,
+        _ => return None,
+    };
+    Some(compute)
+}
+
+/// The fault of a command that the syntax reads and that has no operation yet.
+fn planned() -> Error {
+    Error::new(
+        FaultKind::Unsupported,
+        None,
+        "`iter-map` and `iter-filter` are not implemented yet",
+    )
+}
+
+/// The fault of a command or a condition that the compiler does not make.
+fn no_result() -> Error {
+    Error::new(
+        FaultKind::Internal,
+        None,
+        "a program runs a command or decides a condition that the compiler does not make",
+    )
+}

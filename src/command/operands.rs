@@ -37,6 +37,7 @@
 //! a scope once the operands are read. What else a session brings to an operand,
 //! such as its user functions, belongs here and in the table.
 
+pub(super) mod given;
 mod places;
 pub(super) mod stored;
 mod terms;
@@ -50,10 +51,11 @@ use crate::context::{Context, StorageCost};
 use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
+use crate::program::{self, CompiledCall, CompiledFunction, CompiledProgram};
 use crate::real_sets::RealSet;
-use crate::session::Bindings;
+use crate::session::NamedValues;
 use crate::syntax::tree::{SyntaxLiteral, SyntaxRange, SyntaxShape, text_at};
-use crate::syntax::{self, SyntaxElement, SyntaxTerms, SyntaxTree};
+use crate::syntax::{self, SyntaxElement, SyntaxTerms, SyntaxTree, UserCallTable};
 use crate::term::Term;
 use crate::value::{LiteralItem, LiteralSource, Value, is_identifier};
 use crate::{CauseFrame, Error, ErrorKind, FaultKind, LimitField, LimitScope, Result, Span};
@@ -116,10 +118,21 @@ pub(super) struct Table<'a> {
     pub(super) roles: Vec<Vec<Entry<'a>>>,
     /// The bindings and the assumptions of the session that runs the request, or
     /// `None` for the stateless entry.
-    pub(super) bindings: Option<&'a Bindings>,
+    pub(super) bindings: Option<NamedValues<'a>>,
     /// The entry with the name of a session operation, which [`start`] checks
     /// before the first operand is read.
     pub(super) bound_name: Option<Entry<'a>>,
+}
+
+impl<'a> Table<'a> {
+    /// The table without entries whose operands can use `names`.
+    pub(super) const fn naming(names: NamedValues<'a>) -> Self {
+        Self {
+            roles: Vec::new(),
+            bindings: Some(names),
+            bound_name: None,
+        }
+    }
 }
 
 /// The operands of a request after they are read: the term of the input and,
@@ -479,7 +492,7 @@ impl<'a> Names<'a> {
     /// make it none of `taken`, no word of `text` and no symbol of a value.
     fn name_balls(
         &mut self,
-        bindings: &Bindings,
+        bindings: NamedValues<'_>,
         text: &str,
         taken: &BTreeSet<String>,
         context: &mut Context,
@@ -923,6 +936,77 @@ fn read_literal_operand_inner(
         .map_err(|error| strip_bound_span(error, &source.bound_ranges))
 }
 
+/// The program that `text` writes, which can call the functions of `names`.
+pub(super) fn read_program(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<CompiledProgram> {
+    syntax::parse_program(text, &user_calls(names, context)?, context)
+}
+
+/// The call form that `text` writes, in which the functions of `names` have the
+/// numbers of arguments that they take.
+pub(super) fn read_call(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<CompiledCall> {
+    syntax::parse_call(text, &user_calls(names, context)?, context)
+}
+
+/// The function that `text` defines, whose body can call the functions of `names`.
+pub(super) fn read_user_function(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<CompiledFunction> {
+    syntax::parse_user_function(text, &user_calls(names, context)?, context)
+}
+
+/// The functions that `names` have as values, which the reader of a program has to
+/// know. Charges one unit for each name and the bytes of those of the functions. Without
+/// a name nothing is charged, so the first charge is that of the text.
+fn user_calls(names: NamedValues<'_>, context: &mut Context) -> Result<UserCallTable> {
+    let mut calls = UserCallTable::new();
+    if names.is_empty() {
+        return Ok(calls);
+    }
+    // `usize` is 64 bits wide on every target of the library.
+    context.charge(names.len() as u64)?;
+    for (name, value) in names.iter() {
+        if let Some(function) = value.as_user_function() {
+            context.charge(name.len() as u64)?;
+            calls.insert(name, function.definition().params().len());
+        }
+    }
+    Ok(calls)
+}
+
+/// The value of the expression `text` of a program, in which the names of `names`
+/// stand for their values: that of an operand with the start symbol of `grammar` in a
+/// session which binds them. An error has no span, since nobody wrote the text.
+pub(super) fn read_program_text(
+    names: NamedValues<'_>,
+    text: &str,
+    grammar: program::Grammar,
+    context: &mut Context,
+) -> Result<Value> {
+    let table = Table::naming(names);
+    let value = match grammar {
+        program::Grammar::Literal => read_literal_operand(&table, text, false, context),
+        program::Grammar::Expression => {
+            read_term(&table, text, context).and_then(|term| Value::from_term(term, context))
+        }
+    };
+    value.map_err(Error::without_span)
+}
+
+/// The term for which the name of `value` stands in an expression of a program.
+pub(super) fn program_term(value: &Value, context: &mut Context) -> Result<Term> {
+    terms::term_of(value, Takes::Term, context).map_err(Error::without_span)
+}
+
 /// Whether the symbol at `range` is wrapped in grouping parentheses inside
 /// `source[..enclosing_end]`: true iff the first non-ASCII-whitespace byte
 /// after `range.end` before `enclosing_end` is `b')'`.
@@ -990,7 +1074,7 @@ fn scan_literal_tree<'t>(
 /// expression subtrees against the active session's bindings.
 struct SessionLiteral<'a, 't> {
     terms: SyntaxTerms,
-    bindings: &'a Bindings,
+    bindings: NamedValues<'a>,
     whole_slots: BTreeMap<usize, SyntaxRange>,
     expressions: BTreeMap<usize, Places<'t>>,
     bound_ranges: Vec<SyntaxRange>,

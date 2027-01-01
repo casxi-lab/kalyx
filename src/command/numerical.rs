@@ -14,12 +14,16 @@ use crate::numerical::framework::{ApproxInput, approximate_function_value};
 use crate::numerical::{
     ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, Rounding, round_rational,
 };
-use crate::term::CondShape;
+use crate::session::NamedValues;
+use crate::term::{CondShape, Term};
+use crate::value::Value;
 use crate::{Context, Error, FaultKind, Guarantee, LimitField, Result, Settled, Span};
 
 use super::bindings::{ascii_trim_bounds, split_binding_entry};
-use super::dispatch::extract_number;
+use super::dispatch::{extract_number, number_of};
+use super::operands::given::{Given, GivenResult, miscounted};
 use super::operands::{self, Entry, FunctionText, Table};
+use super::program::charge_scope;
 use super::{Answer, ComplexBallAnswer, RealBallAnswer, Request, guarantee_keyword};
 
 /// `floor(log10(2) * 10^27)`, used to compute exact midpoint significant digits
@@ -100,17 +104,49 @@ pub(super) fn precision(
         None => None,
     };
 
-    let mut value = operands::in_operand(Precision::new(bits, rounding, context), name, 0)?;
-    if let Some((abs, rel)) = tolerances {
-        value = operands::in_operand(value.with_tolerances(&abs, &rel, context), name, 0)?;
-    }
-    if let Some((initial, maximum)) = guards {
-        value = operands::in_operand(value.with_guard_bits(initial, maximum, context), name, 0)?;
-    }
-    if let Some(maximum) = iterations {
-        value = operands::in_operand(value.with_max_iterations(maximum, context), name, 0)?;
-    }
+    let parts = PrecisionParts {
+        bits,
+        rounding,
+        tolerances,
+        guards,
+        iterations,
+    };
+    let value = operands::in_operand(parts.build(context), name, 0)?;
     Ok(Settled::Value(Answer::Precision(value)))
+}
+
+/// What the operands of `precision` say, with `None` for a part that they leave
+/// at its default.
+struct PrecisionParts {
+    bits: u32,
+    rounding: Rounding,
+    /// The absolute tolerance and the relative one.
+    tolerances: Option<(Rational, Rational)>,
+    /// The initial number of guard bits and the largest one.
+    guards: Option<(u32, u32)>,
+    iterations: Option<usize>,
+}
+
+impl PrecisionParts {
+    /// The precision with these parts.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Precision::new`] and of its methods that set a part, in the
+    /// order of the parts.
+    fn build(&self, context: &mut Context) -> Result<Precision> {
+        let mut value = Precision::new(self.bits, self.rounding, context)?;
+        if let Some((absolute, relative)) = &self.tolerances {
+            value = value.with_tolerances(absolute, relative, context)?;
+        }
+        if let Some((initial, maximum)) = self.guards {
+            value = value.with_guard_bits(initial, maximum, context)?;
+        }
+        if let Some(maximum) = self.iterations {
+            value = value.with_max_iterations(maximum, context)?;
+        }
+        Ok(value)
+    }
 }
 
 /// `ball`: constructs a certified [`RealBall`] (arity 3: `input`=`bits`,
@@ -213,7 +249,7 @@ pub(super) fn round(
 ///
 /// What the session of the request assumes is merged with `scope`, `-`
 /// included, and checked as `scope` is, but only for the symbols that the
-/// evaluation or the request names: [`with_needed_facts`] drops the others,
+/// request names or gives a value: [`with_needed_facts`] drops the others,
 /// which have no value to check. The assumptions of the stored function values
 /// that `binding` operands name join this scope and are all checked, as are those
 /// of the ones that `input` names.
@@ -255,14 +291,25 @@ pub(super) fn approx(
     bindings.extend(balls);
     if operands::session_scope(table).is_some() {
         named.extend(facts);
-        value = operands::in_operand(with_needed_facts(&value, named, context), name, 0)?;
+        value = operands::in_operand(with_needed_facts(&value, &named, context), name, 0)?;
     }
-    let result = operands::in_operand(
-        approximate_function_value(&value, &bindings, &precision, context),
-        name,
-        0,
-    )?;
+    let enclosed = enclosure(&value, &bindings, &precision, context);
+    operands::in_operand(enclosed, name, 0)
+}
 
+/// The ball around `value` at `bindings`, which are values of its symbols, or the
+/// state in which the evaluation ended.
+///
+/// # Errors
+///
+/// Those of [`approximate_function_value`].
+fn enclosure(
+    value: &FunctionValue,
+    bindings: &BTreeMap<String, ApproxInput>,
+    precision: &Precision,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let result = approximate_function_value(value, bindings, precision, context)?;
     let guarantee = result.guarantee();
     let requested_bits = result.requested_bits();
     let working_bits = result.working_bits();
@@ -291,15 +338,125 @@ pub(super) fn approx(
     }
 }
 
-/// `value` with the assumptions about the symbols of `named` and the free
-/// symbols of its term and of its condition alone.
+/// `precision` for the values `given` and the rounding mode `rounding`.
+///
+/// # Errors
+///
+/// `Fault(Unsupported)` for a value that is no number of its place,
+/// `Fault(UnknownSymbol)` for a tolerance that is a term and no number, and those of
+/// [`PrecisionParts::build`].
+pub(super) fn precision_of(
+    given: &[Given],
+    rounding: &str,
+    context: &mut Context,
+) -> GivenResult<Settled<Answer>> {
+    let (Some(bits), Ok(rounding)) = (given.first(), rounding.parse::<Rounding>()) else {
+        return Err(miscounted());
+    };
+    let (tolerances, guards, iterations) = match &given[1..] {
+        [] => (None, None, None),
+        [absolute, relative, rest @ ..] => {
+            let tolerances = (
+                rational_of(absolute, context)?,
+                rational_of(relative, context)?,
+            );
+            match rest {
+                [] => (Some(tolerances), None, None),
+                [initial, maximum, rest @ ..] if rest.len() < 2 => {
+                    let guards = (integer_of(initial)?, integer_of(maximum)?);
+                    let iterations = rest.first().map(integer_of).transpose()?;
+                    (Some(tolerances), Some(guards), iterations)
+                }
+                _ => return Err(miscounted()),
+            }
+        }
+        [_] => return Err(miscounted()),
+    };
+    let parts = PrecisionParts {
+        bits: integer_of(bits)?,
+        rounding,
+        tolerances,
+        guards,
+        iterations,
+    };
+    let value = bits.check(parts.build(context))?;
+    Ok(Settled::Value(Answer::Precision(value)))
+}
+
+/// `approx` for the value and the precision that `given` are, under the
+/// assumptions `scope`. An integer is a precision of as many bits.
+///
+/// # Errors
+///
+/// `Fault(Unsupported)` for a value that is no precision, and those of an operand
+/// of `approx` that is one name with the value.
+pub(super) fn approx_of(
+    given: &[Given],
+    scope: &Assumptions,
+    context: &mut Context,
+) -> GivenResult<Settled<Answer>> {
+    let [function, precision] = given else {
+        return Err(miscounted());
+    };
+    let precision = match precision.value.downcast_atom::<Precision>() {
+        Some(stored) => {
+            precision.check(check_total_bits(stored, context))?;
+            stored.clone()
+        }
+        None => {
+            let bits = integer_of(precision)?;
+            precision.check(Precision::new(bits, Rounding::NearestEven, context))?
+        }
+    };
+    function.check(named_enclosure(&function.value, &precision, scope, context))
+}
+
+/// The ball around `value`, as `approx` finds it for an input that is one name
+/// with this value.
+fn named_enclosure(
+    value: &Value,
+    precision: &Precision,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    const NAME: &str = "v";
+    let names = BTreeMap::from([(String::from(NAME), value.clone())]);
+    let table = Table::naming(NamedValues::new(&names, scope));
+    charge_scope(scope, context)?;
+    let taken: BTreeSet<String> = scope
+        .entries()
+        .map(|(symbol, _)| String::from(symbol))
+        .collect();
+    let function = FunctionText::read(NAME, context)?;
+    let built = function.build_numeric(&table, scope.clone(), Some(&taken), context);
+    let (value, balls, facts) = built.map_err(Error::without_span)?;
+    let value = with_needed_facts(&value, &facts, context)?;
+    enclosure(&value, &balls, precision, context)
+}
+
+/// The rational number for which the name of `given` stands in an expression.
+fn rational_of(given: &Given, context: &mut Context) -> GivenResult<Rational> {
+    let term = given.check(operands::program_term(&given.value, context))?;
+    given.check(number_of(&term))
+}
+
+/// The integer that `given` is, in the range of `T`.
+fn integer_of<T: TryFrom<u64>>(given: &Given) -> GivenResult<T> {
+    let number = given.value.as_term().and_then(Term::as_number);
+    let integer = number.filter(|number| number.is_integer() && !number.is_negative());
+    let integer = integer.and_then(|number| number.numerator().magnitude_u64());
+    match integer.map(T::try_from) {
+        Some(Ok(integer)) => Ok(integer),
+        _ => Err(given.unsupported("expected a nonnegative bounded integer")),
+    }
+}
+
+/// `value` with the assumptions about the symbols of `named` alone.
 fn with_needed_facts(
     value: &FunctionValue,
-    mut named: BTreeSet<String>,
+    named: &BTreeSet<String>,
     context: &mut Context,
 ) -> Result<FunctionValue> {
-    named.extend(value.term().free_symbols(context)?);
-    named.extend(value.condition().free_symbols(context)?);
     let mut unneeded = BTreeSet::new();
     for (symbol, _) in value.assumptions().entries() {
         if !named.contains(symbol) {

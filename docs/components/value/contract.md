@@ -75,7 +75,8 @@ of `literal` and of `iter-collect`, holds a `Value` of the kind `list`;
 `Answer::Binary64Value` and `Answer::Polynomial`, which `decode-value` and the
 commands that take a part out of a decoded collection give, hold an `Evidence`, a
 `Binary64Value` and an `ErasedPolynomial`, and `Answer::UserFunction` and
-`Answer::Program`, which the same commands give, a `Value` of their kind. The
+`Answer::Program`, which the same commands and `program` and `call` give, and the
+first of which `fn` gives, a `Value` of their kind. The
 requirement IDs `COL-R01` through `COL-R20` are carried from the reference
 collection contract at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`

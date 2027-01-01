@@ -46,8 +46,9 @@ texts of a request that the grammar reads. The entry point of
 and the iterator commands in the [command entry](../command/contract.md) read
 `literal_input` through its crate-internal reader `read_literal_tree`. The four entry points of
 [programs and user functions](#programs-and-user-functions), which compile what
-they read, are implemented too; no command uses those four yet, and nothing
-runs a compiled unit.
+they read, are implemented too. The operations `program`, `fn` and `call` use
+`parse_program`, `parse_user_function` and `parse_call`, and no command uses
+`parse_with_calls` yet.
 `parse_scope` reads `&` and unary `!` in
 [assumption scopes](#assumption-scopes) since release 0.3.
 
@@ -1089,8 +1090,8 @@ definition of a user function, a program and a call of a user function, and
 `input` takes calls of user functions as well when its reader has a table of
 them. The parser reads each into a [syntax tree](#the-trees-of-programs), and
 [compiling](#compiling) turns the tree into a unit of
-[user functions and programs](../program/contract.md). Nothing runs a unit yet:
-the evaluation of functions and programs is planned there.
+[user functions and programs](../program/contract.md), which states how the units
+run.
 
 ### Entry points with a table
 

@@ -233,10 +233,16 @@ pub(super) enum CommandOperation {
     DecodeValue,
     /// `value-digest`: SHA-256 digest of the encoding of a value, as hexadecimal digits.
     ValueDigest,
+    /// `program`: result of a program, which changes no session.
+    Program,
+    /// `fn`: user function bound to its name in the session.
+    Fn,
+    /// `call`: result of a call of a user function of the session.
+    Call,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 98] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 101] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -335,6 +341,9 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 98] = [
     ("encode-value", CommandOperation::EncodeValue),
     ("decode-value", CommandOperation::DecodeValue),
     ("value-digest", CommandOperation::ValueDigest),
+    ("program", CommandOperation::Program),
+    ("fn", CommandOperation::Fn),
+    ("call", CommandOperation::Call),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -672,7 +681,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value and value-digest",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn and call",
     ))
 }
 
@@ -711,7 +720,10 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         | CommandOperation::IterStep
         | CommandOperation::EncodeValue
         | CommandOperation::DecodeValue
-        | CommandOperation::ValueDigest => Signature::INPUT_ONLY,
+        | CommandOperation::ValueDigest
+        | CommandOperation::Program
+        | CommandOperation::Fn
+        | CommandOperation::Call => Signature::INPUT_ONLY,
         CommandOperation::Divrem => DIVREM_SIGNATURE,
         CommandOperation::Gcd
         | CommandOperation::Gcdex
@@ -784,6 +796,8 @@ pub(super) const fn requires_session(operation: CommandOperation) -> bool {
             | CommandOperation::Assume
             | CommandOperation::Assumptions
             | CommandOperation::SeriesCoeff
+            | CommandOperation::Fn
+            | CommandOperation::Call
     )
 }
 
@@ -791,7 +805,10 @@ pub(super) const fn requires_session(operation: CommandOperation) -> bool {
 pub(super) const fn mutates(operation: CommandOperation) -> bool {
     matches!(
         operation,
-        CommandOperation::SessionSet | CommandOperation::SessionClear | CommandOperation::Assume
+        CommandOperation::SessionSet
+            | CommandOperation::SessionClear
+            | CommandOperation::Assume
+            | CommandOperation::Fn
     )
 }
 
@@ -940,13 +957,16 @@ pub(super) fn run_checked(
         CommandOperation::EncodeValue => super::encoding::encode(name, &table, request, context),
         CommandOperation::DecodeValue => super::encoding::decode(name, &table, request, context),
         CommandOperation::ValueDigest => super::encoding::digest(name, &table, request, context),
+        CommandOperation::Program => super::program::program(name, &table, request, context),
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars
         | CommandOperation::SessionClear
         | CommandOperation::Assume
         | CommandOperation::Assumptions
-        | CommandOperation::SeriesCoeff => Err(session_required()),
+        | CommandOperation::SeriesCoeff
+        | CommandOperation::Fn
+        | CommandOperation::Call => Err(session_required()),
     }
 }
 
@@ -2880,16 +2900,17 @@ fn read_required_number(
 /// number: if it holds a symbol, or is a closed term that does not reduce to a
 /// number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
 pub(super) fn extract_number(name: &'static str, index: u64, term: &Term) -> Result<Rational> {
+    operands::in_operand(number_of(term), name, index)
+}
+
+/// As [`extract_number`], for an operand without a cause frame.
+pub(super) fn number_of(term: &Term) -> Result<Rational> {
     match term.as_number() {
         Some(number) => Ok(number.clone()),
-        None => Err(operands::at_operand(
-            Error::new(
-                FaultKind::UnknownSymbol,
-                None,
-                "the operand needs a number, and it holds a symbol, which has no value",
-            ),
-            name,
-            index,
+        None => Err(Error::new(
+            FaultKind::UnknownSymbol,
+            None,
+            "the operand needs a number, and it holds a symbol, which has no value",
         )),
     }
 }
