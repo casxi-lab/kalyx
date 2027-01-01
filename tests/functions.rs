@@ -4888,6 +4888,10 @@ fn function_differentiation_obeys_exact_limits_and_cancellation() {
         ("x: real", "log(1 + x^2)"),
         ("x: real", "asin(x)"),
         ("x: real", "abs(x)"),
+        (
+            "x: real",
+            "piecewise(or(x <= 1, 1/x != 1, 1/y != 1), piecewise(x <= 1, x, 5), 2)",
+        ),
     ];
 
     for (idx, &(scope_src, input)) in cases.iter().enumerate() {
@@ -5003,7 +5007,7 @@ fn function_differentiation_obeys_exact_limits_and_cancellation() {
             );
             assert_eq!(probe.polls(), k);
             assert_eq!(cancel_ctx.retained(), Storage::ZERO);
-            assert!(fv.equals(&fv_snapshot, &mut setup).unwrap());
+            assert!(fv.equals(&fv_snapshot, &mut default_context()).unwrap());
         }
 
         // Exact poll budget succeeds identically.
