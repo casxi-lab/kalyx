@@ -19,6 +19,7 @@ BaseScalarRing src/value/polynomial.rs
 Binary64Class src/binary64.rs
 Binary64ScalarOutcome src/binary64/elementary.rs
 CallClass src/term.rs
+CompiledUnit src/dependencies.rs
 Completeness src/shared.rs
 ComplexKernel src/numerical/framework.rs
 CondShape src/term.rs
