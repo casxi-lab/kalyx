@@ -327,10 +327,11 @@ get one key for one request:
   it was built: `0*f` is the term `0`, which has neither the name `f` nor the
   condition under which `f` has a value. A caller that must keep them passes the
   source text, and so does one whose input is no value: an expression that is not
-  simplified, a `call`, or a function that is not bound yet. The encoding of a
-  `user-function` holds the values that it has captured, so they are not listed
-  again. A `program` has captured none: the bindings that it reads and the
-  functions that it calls are listed as for its text.
+  simplified, a `call`, or a definition that has not captured its values yet. The
+  encoding of a `user-function` holds the values that it has captured, so they are
+  not listed again, and their names do not stand among the variables. A `program`
+  has captured none: the bindings that it reads and the functions that it calls are
+  listed as for its text.
 - **Dependencies.** The list holds the name and the value of every binding that
   the request reads: the names that the
   [session contract](../session/contract.md#bound-names-in-operands) states for
@@ -502,7 +503,8 @@ of the other functions and of the commands:
 - **Vectors.** [`vectors/cache_key.tsv`](../../../vectors/README.md#cache-keys) holds
   55 inputs with their preimages and keys, which were computed outside the library.
   They vary every field that a request of this release can have, and hold a request
-  without a key and the lists of names that are refused.
+  without a key and the lists of names that are refused. Their compiled inputs are
+  all of the kind `term`.
   `the_vectors_give_their_preimages_and_keys` in `src/encoding/cache_key_tests.rs`
   reproduces them under the engine versions that they name.
 - **What the key holds.** In `tests/cache_key.rs`:
@@ -543,8 +545,8 @@ When the planned modules land, their test suites must cover:
    returning `list()`.
 2. **Cache keys of later kinds.** Tests asserting that identical `RandomStream`
    (`0x4D`) states hit the same cache key while stepped counters and forked
-   streams produce distinct keys, and vectors of a compiled input of the kinds
-   `user-function` and `program`.
+   streams produce distinct keys. Vectors of a compiled input of the kinds
+   `user-function` and `program`, which `compute_cache_key` takes already.
 
 ## Extractability
 
