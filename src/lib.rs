@@ -47,6 +47,8 @@
 //! The [`program`] module holds the compiled forms of user functions, programs
 //! and calls, which the [`syntax`] module reads, and runs them for the operations
 //! `program`, `fn` and `call` of the command entry.
+//! The [`random`] module holds reproducible random streams: immutable streams
+//! that a seed or a key determines and that can be forked.
 //! The [`value`] module holds the extensible value-kind registry, reserved
 //! future slots, closed five-ring erased univariate polynomials, unified
 //! three-valued truth helpers, and cached-cost runtime values.
@@ -87,6 +89,7 @@ pub mod number;
 pub mod numerical;
 pub mod polynomial;
 pub mod program;
+pub mod random;
 pub mod real_roots;
 pub mod real_sets;
 mod registry;

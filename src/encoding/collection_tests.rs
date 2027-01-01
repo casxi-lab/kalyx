@@ -14,7 +14,7 @@ use super::term_boundary_tests::{TWO_ENTRIES, WRONG_MASK, computes, depth_of};
 use super::term_tests::{KINDS, built, hex, root, term, value_of};
 use super::tests::{
     assert_rejected, assert_same, binary64, context_with, decoded, default_context, encoded,
-    exceeded_field, fault, number,
+    exceeded_field, fault, number, stream,
 };
 use super::*;
 use crate::context::Storage;
@@ -308,7 +308,7 @@ fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
         }
     }
     // The kinds and the stages that no release has yet are unassigned.
-    for tag in ["4D", "60", "D0", "FF"] {
+    for tag in ["50", "60", "D0", "FF"] {
         assert_invalid(&format!("45 01 FF {tag}"));
         assert_invalid(tag);
     }
@@ -316,7 +316,7 @@ fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
     let tight = Limits::new().with_max_depth(1).with_max_nodes(2);
     for (tag, kind) in [
         ("C0", FaultKind::Unsupported),
-        ("4D", FaultKind::InvalidEncoding),
+        ("50", FaultKind::InvalidEncoding),
     ] {
         let bytes = hex(&format!("01 45 01 FF {tag}"));
         let result = decode_value(&bytes, &mut context_with(tight));
@@ -993,7 +993,8 @@ fn a_payload_of_every_kind_with_a_length_is_rejected_after_what_follows_it() {
 fn every_kind_of_atom_has_its_cost_and_its_depth_inside_a_list_and_a_stage() {
     let yes = truth(true);
     let atoms = KINDS.iter().map(|kind| built(kind, false));
-    for atom in atoms.chain([number(-7, 2), binary64(0)]) {
+    // The path of the stream has one label, which the depth of the list lets in.
+    for atom in atoms.chain([number(-7, 2), binary64(0), stream(300, &[7])]) {
         let depth = depth_of(&atom) + 1;
         let [encoder_computes, decoder_computes] = computes(&atom);
         for value in [list(&[yes.clone(), atom.clone()]), valued(repeat(&atom))] {

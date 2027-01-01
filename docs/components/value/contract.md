@@ -25,12 +25,12 @@ and canonical wire serialization and digests to
 `src/value/polynomial.rs`, `src/value/binary64.rs`, and the isolated private
 atom adapter `src/value/atom.rs`) is implemented at tier A2 (specification
 checked against `verification/Kalyx/Spec/Value/*`) for the extensible
-value-kind registry (52 active built-in kinds matching all 52 rows of
+value-kind registry (53 active built-in kinds matching all 53 rows of
 `docs/semantics.md#value-kinds`: the 37 existing release 0.1--0.2 kinds, the 4
 numerical kinds, the 5 collection kinds `0x44..=0x48`, `iterator` `0x49`,
-`user-function` `0x4A`, `program` `0x4B`, `binary64` `0x4C`, `polynomial` `0x4E`,
-and `assumption-scope` `0x4F`, together with the 4 reserved non-constructible
-slots in `RESERVED_SLOTS` for 56 slots total),
+`user-function` `0x4A`, `program` `0x4B`, `binary64` `0x4C`, `random-stream`
+`0x4D`, `polynomial` `0x4E`, and `assumption-scope` `0x4F`, together with the 4
+reserved non-constructible slots in `RESERVED_SLOTS` for 57 slots total),
 closed five-ring `ErasedPolynomial` (including canonical display), finite
 `Binary64Value` with pure-integer 28-byte display, unified `Truth` helpers,
 cached $O(1)$ `Storage` accounting on `Value`, and zero-leak coverage in
@@ -46,7 +46,7 @@ every kind. Only ten functions of `src/value/collection/tree.rs` and
 `src/value/collection/text.rs` are at tier A3 (implementation proved), under the
 formal target `collection-tree-text`; what is proved of six of them rests on
 [assumptions](#proof-target-of-the-tree-and-text-core) that are not proved. The
-other 47 active kinds each have a payload type, so an answer of every kind can be
+other 48 active kinds each have a payload type, so an answer of every kind can be
 held in a `Value`, inside a collection too. The values of
 [literals](../syntax/contract.md#the-values-of-literals)
 (`src/value/collection/literal.rs`), the second stage of
@@ -71,9 +71,10 @@ of `literal` and of `iter-collect`, holds a `Value` of the kind `list`;
 [iterator commands](#iterator-commands)) hold a `Value` of their kind, and
 `Answer::Truth` holds a `Truth`; `Answer::AssumptionScope`, the answer of
 `assume` and `assumptions`, holds an `Assumptions`; `Answer::Evidence`,
-`Answer::Binary64Value` and `Answer::Polynomial`, which `decode-value` and the
-commands that take a part out of a decoded collection give, hold an `Evidence`, a
-`Binary64Value` and an `ErasedPolynomial`, and `Answer::UserFunction` and
+`Answer::Binary64Value`, `Answer::RandomStream` and `Answer::Polynomial`, which
+`decode-value` and the commands that take a part out of a decoded collection give,
+hold an `Evidence`, a `Binary64Value`, a `RandomStream` and an `ErasedPolynomial`,
+and `Answer::UserFunction` and
 `Answer::Program`, which the same commands and `program` and `call` give, and the
 first of which `fn` gives, a `Value` of their kind. The
 requirement IDs `COL-R01` through `COL-R20` are carried from the reference
@@ -228,7 +229,7 @@ and are never renumbered or reused.
   kinds in the [numerical contract](../numerical/contract.md#charging-formulas).
   Those of `user-function` and `program` are in the
   [program contract](../program/contract.md#capture-by-freeze-closure-semantics) and
-  that of the planned kind `random-stream` in the [contract of random
+  that of `random-stream` in the [contract of random
   streams](../random-stream/contract.md#stream-state-randomstream-and-sampleresultt).
   `truth` costs `(1, 1)` and `binary64` `(1, 8)`, and the collection kinds have
   their [formulas](#storage-cost-formulas) below. The
@@ -294,6 +295,7 @@ different stored forms.
 | `number` | the number | `False` |
 | `term` and the kinds of its shapes | the canonical term | `False` when both terms are numbers, otherwise `Unknown`: symbols, named and algebraic constants, calls, conditions and compound terms may have equal values, also against a number |
 | `polynomial`, `binary64`, `evidence` | the ring with its variable and the terms; the bit pattern; the evidence | `False` |
+| `random-stream` | the algorithm, the key, the counter and the path | `False`: the state is the value, also when two states give the same blocks |
 | `real-algebraic`, `complex-algebraic` | the number, which its minimal polynomial and its root index name; not the isolating data | `False` |
 | `precision`, `rounded-real` | every field | `False` |
 | `number-field` | the minimal polynomial and the optional embedding | `False` |
@@ -641,15 +643,17 @@ its debug form shows the whole string, without a charge
 The tests are
 `src/value/tests.rs::algebraic_numbers_and_results_display_as_in_their_answers`
 for the payloads of algebraic numbers, evidence and results made of terms, one test
-for each of the 19 kinds of `src/value/payload_tests.rs` for the numerical values,
-the number fields and the other results, and
+for each of the 20 kinds of `src/value/payload_tests.rs` for the numerical values,
+the number fields, the random streams and the other results, and
 `values::displays_determine_the_kind`,
 `resources::displays_are_written_within_their_exact_bounds` and
 `operations::deep_values_are_operated_on_without_native_recursion` in
 `src/value/collection/tests.rs`, and one test for each kind in `tests/value.rs`,
 `<kind>_value_display_determinism_and_output_bounds`; for `iterator` they are
 `iterator_display_determinism_and_output_bounds` and
-`iterator_display_grammar_parses_back`, and those of `user-function` and `program` are
+`iterator_display_grammar_parses_back`, for `random-stream`
+`random_stream_display_determinism_and_output_bounds` and
+`random_stream_display_grammar_parses_back`, and those of `user-function` and `program` are
 `<kind>_display_determinism_and_output_bounds` and `<kind>_display_reads_back`.
 
 #### Storage cost formulas
@@ -1301,15 +1305,14 @@ positional argument with a usage error); the other eleven read `input`. A progra
 
 Release 0.3 freezes 53 constructible value kinds (37 existing kinds from
 releases 0.1 and 0.2 plus 16 new kinds for release 0.3) and 4 reserved
-non-constructible slots, totaling 57 registered slots. Rows for the 16 new
-kinds are added to [the table of value kinds](../../semantics.md#value-kinds)
-as their implementing modules land; that table currently lists 52 constructible
-kinds (the 37 existing kinds from releases 0.1 and 0.2 plus the 15 implemented
-release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
+non-constructible slots, totaling 57 registered slots. All of them are
+implemented: [the table of value kinds](../../semantics.md#value-kinds) lists the
+53 constructible kinds (the 37 existing kinds from releases 0.1 and 0.2 plus the
+16 release 0.3 kinds: `precision`, `real-ball`, `complex-ball`, `rounded-real`,
 `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function`, `program`,
-`binary64`, `polynomial`, and `assumption-scope`), matching the 52 active built-in
-entries in `VALUE_KINDS` alongside the 4 reserved non-constructible slots in
-`RESERVED_SLOTS` (56 slots total). The
+`binary64`, `random-stream`, `polynomial`, and `assumption-scope`), matching the
+53 active built-in entries in `VALUE_KINDS` alongside the 4 reserved
+non-constructible slots in `RESERVED_SLOTS` (57 slots total). The
 input syntax of the five collection kinds in the table below is read by
 [`parse_literal`](../syntax/contract.md#collection-and-string-literals) and, in
 the command entry, by the [collection commands](#collection-commands), `literal`
@@ -1376,7 +1379,7 @@ and the [iterator commands](#iterator-commands), which return values of
 | 48 | `user-function` | User functions and programs | `0x4A` | Yes (`fn ...`) | [Canonical signature](../program/contract.md#canonical-display-and-wire-encoding) `fn <name>(<params>)`, mode (`=` or `:=`), canonical body, and `; captures: [<names>]` with the UTF-8 sorted names of the captures, without their values |
 | 49 | `program` | User functions and programs | `0x4B` | Yes (`program { ... }`) | [Canonical text](../program/contract.md#canonical-text-of-a-unit) of the compiled statement block `program { <stmts> }` |
 | 50 | `binary64` | Value model / scalar float | `0x4C` | No (`decode-value` command) | `binary64(0x<16-hex>)` (fixed 28 bytes, pure integer bit shifts, distinguishes `+0.0` and `-0.0`) |
-| 51 | `random-stream` | Reproducible randomness | `0x4D` | No (random stream commands) | Deterministic descriptor `random-stream(<alg>, key=..., counter=..., path=...)` |
+| 51 | `random-stream` | Reproducible randomness | `0x4D` | No (`decode-value` command; the random stream commands are planned) | [Deterministic descriptor](../random-stream/contract.md#canonical-display-and-wire-encoding) `random-stream(<alg>, key=..., counter=..., path=...)` |
 | 52 | `polynomial` | Value model (`ErasedPolynomial`) | `0x4E` | No (`decode-value` command) | Canonical `<domain_header>:<var>:<sparse_terms>` with explicit parent domain header and canonical term order |
 | 53 | `assumption-scope` | Assumptions and sessions | `0x4F` | Yes (`scope_input`, and `-` for no facts) | The [text of the scope](../assumptions/contract.md#text-of-a-scope) without braces, sorted by symbol, as in the assumptions field of an answer line, and `-` for a scope without facts |
 
@@ -1404,12 +1407,12 @@ values and iterators (`src/value/collection.rs`,
 | Rust item (`src/value*`) | Formal specification counterpart (`verification/Kalyx/Spec/Value/`) | Notes |
 | --- | --- | --- |
 | `Value` (`src/value.rs`) | `Cost.lean`: `CachedValue A` | Runtime envelope caching `(KindDescriptor, Storage, AtomBox)` so `StorageCost::storage` is $O(1)$ (`CachedValue.Consistent`). |
-| `Value::from_truth`, `Value::from_term`, `Value::from_polynomial`, `Value::from_binary64`, `Value::from_atom` | `Cost.lean`: `CachedValue.mk`, `checkStorage`, `Costing.nodes_pos`; `Kinds.lean`: `resolveConstructibleTag` | Rejects reserved slots and, in `from_atom`, the collection kinds and `iterator`, `0x44..=0x49` (`FaultKind::Unsupported`), tags `> 0xBF` (`FaultKind::InvalidEncoding`), and zero-node payloads (`FaultKind::Internal`); checks `LimitScope::Value` and charges 1 work unit. |
+| `Value::from_truth`, `Value::from_term`, `Value::from_polynomial`, `Value::from_binary64`, `Value::from_random_stream`, `Value::from_atom` | `Cost.lean`: `CachedValue.mk`, `checkStorage`, `Costing.nodes_pos`; `Kinds.lean`: `resolveConstructibleTag` | Rejects reserved slots and, in `from_atom`, the collection kinds and `iterator`, `0x44..=0x49` (`FaultKind::Unsupported`), tags `> 0xBF` (`FaultKind::InvalidEncoding`), and zero-node payloads (`FaultKind::Internal`); checks `LimitScope::Value` and charges 1 work unit. |
 | `Value::from_text`, `Value::from_list`, `Value::from_tuple`, `Value::from_record`, `Value::from_map` | `Cost.lean`: `cost`, `CachedValue.Consistent`, `checkStorage` | Compute the cost of the stored form once, cache it, and admit it as `from_atom` does. |
 | `Value::from_iterator` | `Cost.lean`: `CachedValue.mk`, `checkStorage` | Admits the cost that the iterator caches, as `from_atom` does. |
 | `Value::clone_checked` | `Cost.lean`: `checkStorage` | $O(1)$ reference-counted clone checking cached `Storage` and charging 1 work unit. |
 | `Value::descriptor`, `Value::kind_id`, `Value::kind_name`, `Value::kind_tag` | `Cost.lean`: `CachedValue.kind`; `Kinds.lean`: `ValueKind.descriptor` | Accessors over cached static descriptor metadata. |
-| `Value::as_truth`, `Value::as_term`, `Value::as_polynomial`, `Value::as_binary64`, `Value::downcast_atom` | `Kinds.lean`: `ErasedPoly.downcast` (for `ErasedPolynomial`); runtime `TypeId` downcast for atoms | Checked concrete-type recovery returning `None` on kind or type mismatch. |
+| `Value::as_truth`, `Value::as_term`, `Value::as_polynomial`, `Value::as_binary64`, `Value::as_random_stream`, `Value::downcast_atom` | `Kinds.lean`: `ErasedPoly.downcast` (for `ErasedPolynomial`); runtime `TypeId` downcast for atoms | Checked concrete-type recovery returning `None` on kind or type mismatch. |
 | `Value::as_text`, `Value::as_list`, `Value::as_tuple`, `Value::as_record`, `Value::as_map` | `Collections.lean`: the constructors of `Val` | Borrow the payload of a collection kind, or `None` for another kind. |
 | `Value::as_iterator` | Runtime `TypeId` downcast | Borrows the iterator, or `None` for another kind. |
 | `Text` (`new`, `as_str`) | `Collections.lean`: `Val.text`; `Cost.lean`: `stringCost` | A string as UTF-8 bytes without normalization. |
@@ -1435,7 +1438,7 @@ values and iterators (`src/value/collection.rs`,
 | `KindDescriptor`, `KindDescriptor::extension`, `id`, `name`, `tag`, `origin`, `has_input_syntax` | `Kinds.lean`: `KindDescriptor`, `ValueKind.descriptor` | Static descriptor entry; `extension` validates `0x60..=0xBF` without enum churn. |
 | `ReservedSlot`, `RESERVED_SLOTS`, `name`, `tag`, `target_release` | `Kinds.lean`: `reservedSlotTags` (`[0xC0, 0xC1, 0xC2, 0xC3]`) | Four reserved non-constructible future slots (`quantity`, `date`, `distribution`, `geometry`). |
 | `TagClass`, `classify_tag` | `Kinds.lean`: `TagClass`, `classifyTag` | Partitions 1-byte tags into `Active`, `Reserved`, or `Unassigned`. |
-| `KIND_TERM`, `KIND_TRUTH`, `KIND_TEXT`, `KIND_LIST`, `KIND_TUPLE`, `KIND_RECORD`, `KIND_MAP`, `KIND_ITERATOR`, `KIND_USER_FUNCTION`, `KIND_PROGRAM`, `KIND_BINARY64`, `KIND_POLYNOMIAL`, `VALUE_KINDS` | `Kinds.lean`: `ValueKind.all`, `ValueKind.descriptor`, `totalRegisteredSlots` | Active built-in descriptor constants and table (52 active built-ins + 4 reserved = 56 slots; reaches 53 + 4 = 57 with `random-stream`). |
+| `KIND_TERM`, `KIND_TRUTH`, `KIND_TEXT`, `KIND_LIST`, `KIND_TUPLE`, `KIND_RECORD`, `KIND_MAP`, `KIND_ITERATOR`, `KIND_USER_FUNCTION`, `KIND_PROGRAM`, `KIND_BINARY64`, `KIND_RANDOM_STREAM`, `KIND_POLYNOMIAL`, `VALUE_KINDS` | `Kinds.lean`: `ValueKind.all`, `ValueKind.descriptor`, `totalRegisteredSlots` | Active built-in descriptor constants and table (53 active built-ins + 4 reserved = 57 slots). |
 | `is_kind_name` | `Kinds.lean`: `isKindName`, `isAsciiLower`, `isAsciiDigit` | Canonical lowercase ASCII kind-name syntax predicate. |
 | `find_kind`, `find_kind_by_tag`, `find_reserved`, `find_reserved_by_tag` | `Kinds.lean`: `ValueKind.ofTag?`, `reservedSlotTags` | Total table lookup helpers on `VALUE_KINDS` and `RESERVED_SLOTS`. |
 | `resolve_constructible_tag`, `resolve_constructible_name` | `Kinds.lean`: `resolveConstructibleTag` | Construction/decode boundary: active succeeds, reserved fails `Unsupported`, unassigned tag fails `InvalidEncoding`. |
@@ -1723,8 +1726,8 @@ The value-model test suites (`src/value/tests.rs`,
 
 1. **Extensible kind registration.** Adding a test-only value kind via the
    descriptor table and isolated atom adapter without modifying a central enum;
-   verifying all implemented constructible kinds (currently 52 in `VALUE_KINDS`
-   and `docs/semantics.md#value-kinds`, growing to 53 with `random-stream`) are
+   verifying all constructible kinds (53 in `VALUE_KINDS` and
+   `docs/semantics.md#value-kinds`) are
    registered and all 4 reserved slots reject construction and decoding with
    `FaultKind::Unsupported`. One value of each kind other than the collections is
    stored, displayed, compared and encoded

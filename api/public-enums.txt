@@ -50,6 +50,7 @@ MonomialOrder src/multivariate/order.rs
 NumericMethod src/numerical/result.rs
 NumericStatus src/numerical/result.rs
 Property src/assumptions.rs
+RandomAlgorithm src/random.rs
 RealKernel src/numerical/framework.rs
 Relation src/term.rs
 RingInverse src/coefficient.rs

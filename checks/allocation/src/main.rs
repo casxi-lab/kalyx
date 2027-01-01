@@ -80,6 +80,7 @@ use kalyx::binary64::Binary64;
 use kalyx::coefficient::{Integers, NumberField, PrimeField, Rationals, ResidueRing};
 use kalyx::command::serialize;
 use kalyx::context::{CancelFlag, CancelProbe, Clock, StorageCost};
+use kalyx::encoding::{decode_value, encode_value};
 use kalyx::number::{Integer, Rational};
 use kalyx::numerical::{
     ComplexBall, ComplexBallTarget, ComplexKernel, EvalTarget, NumericMethod, NumericResult,
@@ -87,6 +88,7 @@ use kalyx::numerical::{
     dispatch_complex, dispatch_complex_power, dispatch_real, dispatch_real_pi,
 };
 use kalyx::polynomial::PolynomialRing;
+use kalyx::random::RandomStream;
 use kalyx::session::Session;
 use kalyx::syntax::parse_scope;
 use kalyx::value::{
@@ -800,6 +802,44 @@ fn value_binary64_display_and_equality(context: &mut Context) -> (&'static str, 
     ("ok", Some(summary.into_bytes()))
 }
 
+/// Makes a stream from a seed, forks it and takes two blocks, as values that are
+/// displayed, encoded, decoded and compared, and asks a used-up stream for a
+/// block.
+fn value_random_stream(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let run = |context: &mut Context| -> kalyx::Result<(bool, String)> {
+        let root = RandomStream::from_seed(&Integer::from(-42_i64), context)?;
+        let first = root.next_block(context)?;
+        let child = first.stream.fork(7, context)?.fork(0, context)?;
+        let second = child.next_block(context)?;
+        let value = Value::from_random_stream(second.stream, context)?;
+        let bytes = encode_value(&value, context)?;
+        let copy = decode_value(&bytes, context)?;
+        let other = Value::from_random_stream(child, context)?;
+        // The key `00 … 00`, the counter 2^64 - 1 and no labels.
+        let spent = [
+            &[0x01, 0x4D, 0x01][..],
+            &[0; 32],
+            &[
+                0x00, 0x08, 0x1C, 0x38, 0x46, 0x38, 0x1C, 0x08, 0x01, 0xFF, 0xFF,
+            ],
+        ];
+        let spent = decode_value(&spent.concat(), context)?;
+        let is_refused = spent
+            .as_random_stream()
+            .is_some_and(|stream| stream.next_block(context).is_err());
+        let is_right = is_refused
+            && copy.stored_eq(&value, context)?
+            && value.equal(&other, context)? == Truth::False
+            && first.value != second.value;
+        Ok((is_right, value.display(context)?))
+    };
+    match run(context) {
+        Ok((true, text)) => ("ok", Some(text.into_bytes())),
+        Ok((false, _)) => ("mismatch", None),
+        Err(_) => ("error", None),
+    }
+}
+
 fn value_erased_polynomial_all_five_rings(
     context: &mut Context,
 ) -> (&'static str, Option<Vec<u8>>) {
@@ -1406,7 +1446,7 @@ fn value_collection_and_iterator_commands(
     ("ok", Some(lines))
 }
 
-fn value_model_cases() -> [NumericCase; 14] {
+fn value_model_cases() -> [NumericCase; 15] {
     let limits = Limits::new().with_max_work(5_000_000);
     [
         NumericCase {
@@ -1420,6 +1460,12 @@ fn value_model_cases() -> [NumericCase; 14] {
             expected: "ok",
             limits,
             job: value_binary64_display_and_equality,
+        },
+        NumericCase {
+            id: "value_random_stream",
+            expected: "ok",
+            limits,
+            job: value_random_stream,
         },
         NumericCase {
             id: "value_erased_polynomial_all_five_rings",
@@ -3347,7 +3393,7 @@ mod tests {
         }
     }
 
-    // Verifies the value-model cases (`Value`, `Binary64Value`,
+    // Verifies the value-model cases (`Value`, `Binary64Value`, `RandomStream`,
     // `ErasedPolynomial`, `Truth`, the five collection kinds, iterators,
     // collection and iterator commands, `Assumptions`) produce deterministic
     // summaries (zero-leak accounting runs in the single-threaded

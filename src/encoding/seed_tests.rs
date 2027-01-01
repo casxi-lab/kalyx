@@ -11,7 +11,7 @@ use super::collection_tests::{
 };
 use super::polynomial_tests::field;
 use super::term_tests::{hex, real_root, root, series_value, term, value_of};
-use super::tests::{binary64, decoded, default_context, encoded, number};
+use super::tests::{binary64, decoded, default_context, encoded, number, stream};
 use super::*;
 use crate::algebra::{
     RationalFunction, factor_univariate, multivariate_divide, partial_fractions, yun_squarefree,
@@ -392,6 +392,8 @@ fn seed_value(name: &str) -> Value {
     match name {
         "number" => number(-7, 2),
         "binary64" => binary64(0x3FF8_0000_0000_0000),
+        "random-stream" => stream(300, &[0, 7]),
+        "random-stream-of-greatest-numbers" => stream(u64::MAX, &[u64::MAX]),
         "precision" | "real-ball" | "complex-ball" | "rounded-real" => numeric(name),
         "assumption-scope" => value_of(name, positive(&["y", "x"])),
         "term"
@@ -473,7 +475,7 @@ fn spelled(bytes: &[u8]) -> String {
 fn every_valid_seed_is_the_encoding_of_its_value() {
     let rows = rows();
     let valid: Vec<_> = rows.iter().filter(|row| row.1 == "ok").collect();
-    assert_eq!(valid.len(), 82);
+    assert_eq!(valid.len(), 84);
     let mut wrong = String::new();
     for (name, _, bytes) in valid {
         let value = seed_value(name);
@@ -493,7 +495,7 @@ fn every_valid_seed_is_the_encoding_of_its_value() {
 fn every_malformed_seed_fails_with_the_error_of_its_row() {
     let rows = rows();
     let malformed: Vec<_> = rows.iter().filter(|row| row.1 != "ok").collect();
-    assert_eq!(malformed.len(), 58);
+    assert_eq!(malformed.len(), 66);
     let mut wrong = String::new();
     for (name, expected, bytes) in malformed {
         let found = match decode_value(bytes, &mut default_context()) {
