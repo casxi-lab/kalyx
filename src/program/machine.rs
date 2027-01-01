@@ -561,12 +561,17 @@ impl<'a> LocalFrame<'a> {
     /// this frame.
     fn bound(&self, context: &mut Context) -> Result<Rc<BTreeSet<String>>> {
         let mut bound = Rc::clone(&self.bound);
+        let mut is_copied = false;
         for scope in self.binders() {
             context.charge(scope.names.len() as u64)?;
             if scope.names.keys().all(|name| bound.contains(name)) {
                 continue;
             }
-            context.charge(bound.len() as u64)?;
+            // The first name that is added copies the set.
+            if !is_copied {
+                context.charge(bound.len() as u64)?;
+                is_copied = true;
+            }
             Rc::make_mut(&mut bound).extend(scope.names.keys().cloned());
         }
         Ok(bound)
