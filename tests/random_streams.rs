@@ -1,6 +1,6 @@
 //! Integration tests of the random streams through the public interface:
-//! forking, equality, the encoding and its errors, exact limits and
-//! cancellation at every charge point. The published vectors of the generator
+//! forking, sampling from several streams in turn, equality, the encoding and its
+//! errors, exact limits and cancellation at every charge point. The published vectors of the generator
 //! and the vectors of `vectors/random_stream.tsv` are in `src/random/tests.rs`,
 //! next to the code that only the library sees.
 
@@ -24,6 +24,7 @@ use kalyx::context::{CancelFlag, Storage, StorageCost};
 use kalyx::encoding::{decode_value, encode_value};
 use kalyx::number::Integer;
 use kalyx::random::RandomStream;
+use kalyx::syntax::parse_literal;
 use kalyx::value::{List, Value};
 use kalyx::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Truth};
 use support::{Sequence, case};
@@ -152,6 +153,105 @@ fn the_order_of_the_labels_matters() {
         assert_ne!(ab.key(), ba.key());
         assert_eq!((ab.fork_path(), ba.fork_path()), (&[a, b][..], &[b, a][..]));
     }
+}
+
+/// The list of the integers from 0 to `length - 1`.
+fn positions(length: usize) -> List {
+    let numbers: Vec<String> = (0..length).map(|number| number.to_string()).collect();
+    let text = format!("[{}]", numbers.join(", "));
+    let value = parse_literal(&text, &mut default_context()).unwrap();
+    value.as_list().unwrap().clone()
+}
+
+/// What `steps` operations of `stream` give, one after the other: integers and
+/// orders in turn.
+fn sampled(stream: &RandomStream, steps: usize) -> Vec<String> {
+    let (mut stream, mut results) = (stream.clone(), Vec::new());
+    for step in 0..steps {
+        let result;
+        (stream, result) = sample(&stream, step);
+        results.push(result);
+    }
+    results
+}
+
+/// The stream after the operation number `step` of [`sampled`] on `stream`, and
+/// what it gives.
+fn sample(stream: &RandomStream, step: usize) -> (RandomStream, String) {
+    let c = &mut default_context();
+    if step.is_multiple_of(2) {
+        let (low, high) = (Integer::from(-1_000_000_i64), Integer::from(1_000_000_i64));
+        let result = stream.integers(&low, &high, 3, c).unwrap();
+        (result.stream, format!("{:?}", result.value))
+    } else {
+        let result = stream.permute(&positions(12), c).unwrap();
+        let order = Value::from_list(result.value, c).unwrap();
+        (result.stream, order.display(c).unwrap())
+    }
+}
+
+// Operations that take turns on a stream and two forks of it give what each of
+// the three gives alone.
+#[test]
+fn streams_that_are_used_in_turn_do_not_change_each_other() {
+    const STEPS: usize = 6;
+    let mut sequence = Sequence::new(0x5712_0013);
+    for _ in 0..STREAMS {
+        let root = any_root(&mut sequence);
+        let first = sequence.next();
+        let roots = [root.clone(), fork(&root, first), fork(&root, !first)];
+        let alone = roots.each_ref().map(|stream| sampled(stream, STEPS));
+        assert!(alone[0] != alone[1] && alone[0] != alone[2] && alone[1] != alone[2]);
+
+        let mut streams = roots;
+        let mut taken = [0; 3];
+        let mut together = [const { Vec::new() }; 3];
+        while taken.iter().sum::<usize>() < 3 * STEPS {
+            let at = sequence.index(3);
+            if taken[at] < STEPS {
+                let result;
+                (streams[at], result) = sample(&streams[at], taken[at]);
+                together[at].push(result);
+                taken[at] += 1;
+            }
+        }
+        assert_eq!(together, alone);
+    }
+}
+
+// A shared state would show here: the stream, the bounds and the list are as
+// they were after an operation that succeeds, one that is cut off and one that
+// has no blocks left.
+#[test]
+fn an_operation_leaves_its_arguments_as_they_were() {
+    let stream = stream_of(u64::MAX - 2, &[3]);
+    let (one, six, list) = (Integer::from(1_i64), Integer::from(6_i64), positions(12));
+    let shown = |list: &List| {
+        let c = &mut default_context();
+        let value = Value::from_list(list.clone(), c).unwrap();
+        value.display(c).unwrap()
+    };
+    let copies = (stream.clone(), one.clone(), six.clone(), shown(&list));
+    let short = || context(Limits::new().with_max_work(70));
+    let c = &mut default_context();
+    let first = stream.integers(&one, &six, 12, c).unwrap();
+    assert_eq!((first.consumed, first.stream.counter()), (2, u64::MAX));
+    for error in [
+        stream.integers(&one, &six, 12, &mut short()).unwrap_err(),
+        stream.permute(&list, &mut short()).unwrap_err(),
+    ] {
+        assert_limit(&error, LimitField::Work);
+    }
+    for error in [
+        stream.integers(&one, &six, 17, c).unwrap_err(),
+        stream.permute(&positions(18), c).unwrap_err(),
+    ] {
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    }
+    assert!(stream.permute(&list, c).is_ok());
+    let after = (stream.clone(), one.clone(), six.clone(), shown(&list));
+    assert_eq!(after, copies);
+    assert_eq!(stream.integers(&one, &six, 12, c).unwrap(), first);
 }
 
 #[test]
@@ -367,6 +467,11 @@ fn the_operations_observe_exact_limits_and_every_cancellation() {
         let first = child.next_block(c)?;
         first.stream.next_block(c).map(drop)
     });
+    let (low, high) = (Integer::from(-3_i64), Integer::from(1_i64 << 40));
+    let list = positions(12);
+    let sampled = stream_of(u64::MAX - 3, &[0, 7]);
+    assert_boundaries(|c| sampled.integers(&low, &high, 12, c).map(drop));
+    assert_boundaries(|c| sampled.permute(&list, c).map(drop));
     // No failure changed the stream.
     assert_eq!(stream, copy);
 }

@@ -432,9 +432,9 @@ takes those choices from an explicit input, or its result names the method
 and the choices that it used. The random streams of the library,
 [`kalyx::random`](../components/random-stream/contract.md), are such inputs: a
 function that takes random bytes from a stream returns the stream that goes on
-after them. The operations of the command entry that use them are planned for
-release 0.3. The guard of
-`cargo xtask check` already rejects `RandomState` and `SystemTime` in library
+after them, and so do the operations `rand-int` and `rand-permute` of the command
+entry. The guard of
+`cargo xtask check` rejects `RandomState` and `SystemTime` in library
 code, and the `rand` family of packages in `Cargo.lock`.
 
 **Counterexample in the earlier implementation.**
@@ -556,6 +556,9 @@ does not name it, and the contract of its component says so at its rule:
   one side only, first the left one, and `Value::display`, for the bits of a
   number that it checks against `max_integer_bits` and, for an iterator, the
   positions that count from 0;
+- in the [random streams](../components/random-stream/contract.md#unbiased-uniform-integer-sampling-on-low-high),
+  `RandomStream::integers` and `execute("rand-int")`, for bounds that are both
+  included;
 - in the [parser](../components/syntax/contract.md), `parse`, for its
   grammar, for powers with the exponent 0 and for its measures of depth and
   nodes;
