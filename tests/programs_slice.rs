@@ -426,6 +426,7 @@ fn exact_success_budget_includes_the_last_round_and_outer_commit() {
     }
 }
 
+// The last element is kept in a name outside the loop.
 #[test]
 fn loops_do_not_allocate_call_frames_or_native_frames_per_iteration() {
     on_stack(256 * 1024, || {
@@ -484,7 +485,7 @@ fn loop_keywords_inside_strings_and_nested_blocks_are_data() {
 
 #[test]
 fn program_loop_builds_steps_materializes_copies_and_drops_100000_maps() {
-    on_stack(2 * 1024 * 1024, || {
+    on_stack(256 * 1024, || {
         let limits = Limits::new()
             .with_max_nodes(20_000_000)
             .with_max_storage_bytes(200_000_000)
@@ -510,6 +511,7 @@ fn program_loop_builds_steps_materializes_copies_and_drops_100000_maps() {
     });
 }
 
+// The variable of the loops is `k`, since `i` is a reserved name.
 #[test]
 fn map_accumulator_preserves_aliases_and_stricter_receiving_checks() {
     let session = &mut Session::new();
@@ -819,18 +821,21 @@ fn a_captured_precision_decides_the_enclosure_width() {
 // User functions: boundaries
 
 // The part about a function with a captured value that has a hole. The others need the
-// members of a value, promotion, matrices or equations. `rat-diff` gives the value.
+// members of a value, promotion, matrices or equations. `rat-diff` gives the values: one
+// has a pole, and only its condition takes the point from the other, `1 + x`.
 #[test]
 fn typed_members_promotions_domains_and_frame_lifetime() {
     let session = &mut Session::new();
-    let derivative = request("rat-diff", "1/(x - 1)", &[]);
-    bind_to(session, "H", derivative);
-    value(session, "fn hole(t) = H + t");
-    bind(session, "V", "call hole(0)");
-    assert_eq!(replaced(session, "V", &["x = 3"]), "-1/4");
-    let at_the_hole = request("f-subs", "V", &[("binding", "x = 1")]);
-    let found = error(run(session, at_the_hole, &mut context(wide())));
-    assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::OutsideDomain));
+    for (input, beside) in [("1/(x - 1)", "-1/4"), ("((x^2 - 1)/(x - 1))^2/2", "4")] {
+        bind_to(session, "H", request("rat-diff", input, &[]));
+        value(session, "fn hole(t) = H + t");
+        bind(session, "V", "call hole(0)");
+        assert_eq!(replaced(session, "V", &["x = 3"]), beside, "{input}");
+        let at_the_hole = request("f-subs", "V", &[("binding", "x = 1")]);
+        let found = error(run(session, at_the_hole, &mut context(wide())));
+        let outside = ErrorKind::Fault(FaultKind::OutsideDomain);
+        assert_eq!(found.kind(), outside, "{input}");
+    }
 }
 
 // Six of the ten programs; the others need operations of later releases. An immediate
@@ -934,8 +939,9 @@ fn long_text() -> String {
     format!("\"{}\"", "a".repeat(20_000))
 }
 
-// The parameter costs one node and 20,009 bytes with its name. A name that a program
-// gives the value again, and the argument of a call, hold it a second time.
+// The parameter costs one node and 20,009 bytes with its name. The value that a function
+// reads or returns holds it a second time beside the parameter, and a name that a program
+// gives the value again, and the argument of a call, a third time.
 #[test]
 fn copies_of_collection_values_inside_calls_are_checked_with_the_frames() {
     let session = &mut Session::new();
@@ -944,40 +950,52 @@ fn copies_of_collection_values_inside_calls_are_checked_with_the_frames() {
         "fn simplified(s) := { s }",
         "fn inner(t) := { run col-len(t) }",
         "fn passed(s) := { call inner(s) }",
+        "fn unread(s) := { 1 }",
     ] {
         value(session, source);
     }
-    for name in ["assigned", "simplified", "passed"] {
+    for (name, too_little, enough) in [
+        ("unread", 15_000, 35_000),
+        ("inner", 35_000, 50_000),
+        ("simplified", 35_000, 50_000),
+        ("assigned", 50_000, 100_000),
+        ("passed", 50_000, 100_000),
+    ] {
         let call = format!("call {name}({})", long_text());
-        let found = failure_under(session, &call, &mut context(storage(35_000)));
+        let found = failure_under(session, &call, &mut context(storage(too_little)));
         assert_eq!(limit(&found), LimitField::StorageBytes, "{name}");
-        let outcome = run(session, of(&call), &mut context(storage(200_000)));
+        let outcome = run(session, of(&call), &mut context(storage(enough)));
         assert!(outcome.result().is_ok(), "{name}: {outcome:?}");
     }
 }
 
 // What a function has captured belongs to the function and is not counted again in a
-// frame, so only the local name of `reader` does not fit.
+// frame, but a local name that has the value holds it once more: under 70,000 bytes only
+// the function without such a name fits.
 #[test]
 fn captures_bound_in_a_nested_frame_are_checked_with_the_frames() {
-    let session = &mut Session::new();
-    let list = format!("list({})", long_text());
-    let outcome = define(session, "L", of(&list), &mut context(storage(1 << 20)));
-    assert!(outcome.result().is_ok(), "{outcome:?}");
-    for source in [
-        "fn reader() := { let M = L; run col-len(M) }",
-        "fn outer() := { call reader() }",
-    ] {
-        value(session, source);
-    }
-    let version = session.version();
-    assert!(session.remove("L", version, &mut context(wide())).unwrap());
-    let found = failure_under(session, "call outer()", &mut context(storage(50_000)));
+    let with = |reader: &str| {
+        let mut session = Session::new();
+        let list = format!("list({})", long_text());
+        let outcome = define(&mut session, "L", of(&list), &mut context(storage(1 << 20)));
+        assert!(outcome.result().is_ok(), "{outcome:?}");
+        value(&mut session, reader);
+        value(&mut session, "fn outer() := { call reader() }");
+        let version = session.version();
+        assert!(session.remove("L", version, &mut context(wide())).unwrap());
+        session
+    };
+    let mut named = with("fn reader() := { let M = L; run col-len(M) }");
+    let mut unnamed = with("fn reader() := { run col-len(L) }");
+    let found = failure_under(&mut named, "call outer()", &mut context(storage(70_000)));
     assert_eq!(limit(&found), LimitField::StorageBytes);
-    let outcome = run(session, of("call outer()"), &mut context(storage(100_000)));
-    assert_eq!(shown(&outcome), "1");
+    for (session, bytes) in [(&mut unnamed, 70_000), (&mut named, 100_000)] {
+        let outcome = run(session, of("call outer()"), &mut context(storage(bytes)));
+        assert_eq!(shown(&outcome), "1");
+    }
 }
 
+// A captured value is shared, so there is no charge for a copy that could come too early.
 #[test]
 fn captured_collection_values_count_toward_function_storage() {
     let session = &mut Session::new();
@@ -1210,7 +1228,7 @@ fn ordinary_record_and_map_names_and_callable_names_keep_their_captures() {
     assert_eq!(value(session, "call invoke()"), "4");
 }
 
-// The three strings take 60,040 bytes, and the function that captures none of them fits
+// The three strings take 60,038 bytes, and the function that captures none of them fits
 // beside them.
 #[test]
 fn irrelevant_large_key_bindings_do_not_inflate_closure_storage() {

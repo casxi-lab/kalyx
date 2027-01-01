@@ -722,9 +722,10 @@ for the rows about the command line, which run through the program
   case with `--work N` for an `N` other than 0 is not compared, but for six
   that run through the program.
 - A case of `program` is written in the syntax of kalyx: `WRITTEN_PROGRAMS` in
-  `tests/slices.rs` holds the text of each program that differs, in which `;` stands
-  between the statements, a call has its arguments in parentheses and `run` stands
-  before a command.
+  `tests/slices.rs` holds the text of the two programs that are compared as requests
+  and differ, in which `;` stands between the statements, a call has its arguments in
+  parentheses and `run` stands before a command. The text of a third one is among the
+  [rows that run through the program](#rows-that-run-through-the-program).
 - A case of `assume` or `assumptions` runs in a new session under the default
   limits. The scope that `assumptions` takes becomes an entry of its role
   `scope`. The arguments of `assume` are a scope, a name, a property and `true`
@@ -816,14 +817,15 @@ itself, and six are requests with `--work 1000000`, five with an answer and one
 with an error.
 `PROGRAM_CASES` in `tests/slices.rs` names them, and the replay runs the
 program `kalyx` on each, with an empty standard input, and checks its exit
-status and what it writes. 17 of them are usage errors with the same
-arguments in both programs. The other 17 differ, for one of three reasons,
+status and what it writes. 16 of them are usage errors with the same
+arguments in both programs. The other 18 differ, for one of three reasons,
 and the file keeps them as they are:
 
 | Reason | Cases | What kalyx does |
 | --- | --- | --- |
 | Options are read only before the operation; every argument after it is an operand. | the three `algebra/mfactor-...` cases with `--work 1000000`, `algebra/complex-equal-principal-square-root`, `algebra/field-value-with-named-variable` | The replay writes the options before the operation and the operands of the roles as `--operand ROLE=TEXT`; in `algebra/complex-equal-principal-square-root` it also writes `principal(3+4*i,2)` as `rootn(3+4*i,2)`, by the rewrites of literals above. The status is 0, the answer is that of the case, and the line is the one that `execute` and `serialize` give for the same request under the same `max_work`. |
 | The same | `environment/program-rejects-missing-argument` with `--work 1000000` | The replay writes the option before the operation and the program as `{ fn f(x) = x; call f() }`, which fails with `InvalidBinding` and status 1, as in the case. |
+| The same | `environment/program-invalid-work-is-a-usage-error` | The replay writes `--work bad` before the operation, which is a usage error, status 2, as in the case. |
 | The same | `algebra/factor-missing-variable-name-is-a-usage-error` | `factor x --var` factors the input `--var` in the variable `x` and fails with `UnknownSymbol`, status 1. |
 | The help is written from the dispatch table and lists only the operations of this release. | the six `interface/help-lists-...` cases | The help has status 0 and does not name the matrix operation of the case. |
 | The [contract of the command line](../docs/components/cli/contract.md) states another behavior. | `equations/count-roots-missing-bound-is-a-usage-error` | The bounds of `count-roots` are optional roles, so `count-roots x 0` counts the roots of the polynomial 0 and fails with `OutsideDomain`, status 1. |

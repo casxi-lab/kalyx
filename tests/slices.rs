@@ -1701,8 +1701,8 @@ const fn rewritten(id: &'static str, arguments: &'static [&'static str]) -> Prog
     }
 }
 
-/// The programs of the rows of `program` that kalyx writes in another way, each
-/// with its text in kalyx: `;` separates statements, a call has its arguments in
+/// The programs of the rows of `program` that the replay compares as requests and that
+/// kalyx writes in another way, each with its text in kalyx: `;` separates statements, a call has its arguments in
 /// parentheses, and `run` stands before a command.
 const WRITTEN_PROGRAMS: [(&str, &str); 2] = [
     (
@@ -1832,7 +1832,12 @@ static PROGRAM_CASES: [ProgramCase; 34] = [
         ProgramOutcome::Error("Syntax"),
         ProgramDifference::Contract,
     ),
-    usage_error("environment/program-invalid-work-is-a-usage-error"),
+    ProgramCase {
+        id: "environment/program-invalid-work-is-a-usage-error",
+        arguments: Some(&["--work", "bad", "program", "{}"]),
+        outcome: ProgramOutcome::UsageError,
+        difference: Some(ProgramDifference::OptionsBeforeTheOperation),
+    },
     usage_error("environment/program-without-body-is-a-usage-error"),
     ProgramCase {
         id: "environment/program-rejects-missing-argument",
@@ -6078,7 +6083,10 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
         let (status, stdout) = (row.text("status"), row.get("stdout"));
         let is_rewritten = case.arguments.is_some_and(|new| new != row_arguments(row));
         let changed = match case.outcome {
-            ProgramOutcome::UsageError => (status, stdout) != ("2", None),
+            ProgramOutcome::UsageError => {
+                assert_eq!((status, stdout), ("2", None), "{id}");
+                is_rewritten
+            }
             ProgramOutcome::Answer => {
                 assert_eq!(status, "0", "{id}");
                 is_rewritten
@@ -6097,7 +6105,7 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
     }
     // Options before the operation, the generated help, the contract, a later
     // release.
-    assert_eq!(differences, [7, 6, 4, 0]);
+    assert_eq!(differences, [8, 6, 4, 0]);
 }
 
 // The replay through the program finds a wrong expectation: an answer that
