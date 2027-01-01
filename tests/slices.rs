@@ -1701,9 +1701,10 @@ const fn rewritten(id: &'static str, arguments: &'static [&'static str]) -> Prog
     }
 }
 
-/// The programs of the rows of `program` that the replay compares as requests and that
-/// kalyx writes in another way, each with its text in kalyx: `;` separates statements, a call has its arguments in
-/// parentheses, and `run` stands before a command.
+/// The programs of the rows of `program` that the replay compares as requests and
+/// that kalyx writes in another way, each with its text in kalyx: `;` separates
+/// statements, a call has its arguments in parentheses, and `run` stands before a
+/// command.
 const WRITTEN_PROGRAMS: [(&str, &str); 2] = [
     (
         "{ let s = \"x --work 1\" | col-elem s; 2 }",
@@ -6062,7 +6063,7 @@ fn numerical_evaluation_slice_replays_327_rows_with_accounted_differences() {
 // `PROGRAM_CASES` holds 34 rows of the enabled slices, each once. A case
 // without a difference is a usage error for the arguments of its row, as in
 // the row; a case with one gives another status than its row, takes other
-// arguments for the same answer, or lacks in the help what the row finds
+// arguments for the same outcome, or lacks in the help what the row finds
 // there. The replay reports a usage error that the table does not hold.
 #[test]
 fn the_program_cases_are_rows_of_the_enabled_slices() {
