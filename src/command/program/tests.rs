@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::assumptions::Assumptions;
 use crate::command::values::value_of;
+use crate::command::{RoleMeta, RolePresence, operation};
 use crate::context::{CancelFlag, Storage, StorageCost};
 use crate::program::run_program;
 use crate::session::NamedValues;
@@ -223,6 +224,42 @@ fn a_command_gives_what_the_command_entry_gives() {
     }
 }
 
+// Each of the 22 commands is an operation of the dispatch table, and may have as many
+// values as that reads: the input, if it has one, and its roles in their order. A word is
+// where the operation reads an identifier or a rounding mode. `approx` alone leaves roles
+// out: a program writes neither its scope nor its bindings.
+#[test]
+fn every_command_is_an_operation_with_these_operands() {
+    for command in PROGRAM_COMMANDS {
+        let name = command.name;
+        let meta = operation(name).unwrap_or_else(|| panic!("{name}"));
+        assert!(!meta.requires_session() && !meta.reads_variable(), "{name}");
+        let input = usize::from(meta.reads_input());
+        let required = |role: &&RoleMeta| role.presence() == RolePresence::Required;
+        let least = input + meta.roles().iter().filter(required).count();
+        let most = input + meta.roles().len();
+        match (name, command.counts) {
+            ("approx", counts) => {
+                let roles: Vec<&str> = meta.roles().iter().map(RoleMeta::name).collect();
+                assert_eq!(roles, ["precision", "scope", "binding"]);
+                assert_eq!(counts, Some(&[2][..]));
+            }
+            (_, Some(counts)) => {
+                assert_eq!(counts.first(), Some(&least), "{name}");
+                assert_eq!(counts.last(), Some(&most), "{name}");
+            }
+            (_, None) => {
+                let repeats = |role: &RoleMeta| role.presence() == RolePresence::Repeatable;
+                assert!(input == 0 && meta.roles().iter().all(repeats), "{name}");
+            }
+        }
+        let second = meta.roles().get(1 - input).map(RoleMeta::start_symbol);
+        let is_word = matches!(second, Some("identifier" | "rounding"));
+        let words = !matches!(command.second, ProgramOperandKind::Value);
+        assert_eq!(words, is_word, "{name}: {second:?}");
+    }
+}
+
 #[test]
 fn a_precision_and_a_ball_are_those_of_the_command_entry() {
     for (command, operands) in [
@@ -286,6 +323,9 @@ fn a_tolerance_is_the_number_for_which_a_name_stands() {
         let source = format!("{{ run precision(40, nearest, {tolerance}, 1/4) }}");
         assert_eq!(outer.fault(&source), kind, "{source}");
     }
+    // The number of bits comes first, as at the command entry.
+    let source = "{ run precision(l, nearest, x, 1/4) }";
+    assert_eq!(outer.fault(source), FaultKind::Unsupported);
 }
 
 // The compiled form keeps no parentheses, in which `literal` takes expressions alone.
@@ -342,23 +382,6 @@ fn an_error_of_a_command_names_no_operand() {
     ] {
         assert_eq!(nothing().fault(source), kind, "{source}");
     }
-}
-
-#[test]
-fn a_command_without_an_operation_is_unsupported() {
-    let outer = Outer::new(&[("l", "[1, 2]")], "");
-    for source in [
-        "{ run iter-map(run iter-list(l), 1) }",
-        "{ fn big(x) = x - 1; run iter-filter(run iter-list(l), big) }",
-    ] {
-        let error = outer.run(source, &mut fresh()).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
-        assert_eq!((error.span(), error.frames().len()), (None, 0));
-    }
-    // The operands come first.
-    let error = outer.run("{ run iter-map(1/0, l) }", &mut fresh());
-    let kind = error.unwrap_err().kind();
-    assert_eq!(kind, ErrorKind::Fault(FaultKind::DivisionByZero));
 }
 
 // Every command that a program can write, with every number of operands, every word and

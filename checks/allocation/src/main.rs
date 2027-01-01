@@ -1886,11 +1886,13 @@ fn session_collection_commands(context: &mut Context) -> (&'static str, Option<V
     )
 }
 
-/// A session that binds iterators from all eight iterator constructors, steps
+/// A session that binds iterators from the eight constructors without a function, steps
 /// a range (`yield`, `done`) and a zip (`skip`, `yield`, `done`), materializes
 /// finite iterators, refuses infinite ones, exceeds `max_work` in the middle of
 /// an `iter-collect` and again at the unit for binding its finished list, and
-/// clears its bindings.
+/// clears its bindings. Then it binds user functions, steps and materializes a
+/// map and a filter by them, ends in an error and in a state in the middle of a
+/// materialization, and clears its bindings again.
 fn session_iterator_commands(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
     let limits = *context.limits();
     session_case(
@@ -2006,6 +2008,67 @@ fn session_iterator_commands(context: &mut Context) -> (&'static str, Option<Vec
             (
                 assign("rolled", "iter-collect", "p"),
                 limits.with_max_work(657),
+                "ResourceLimit",
+            ),
+            (Request::new("session-clear", "", ""), limits, "ok"),
+            (
+                assign("s", "iter-range", "0").with_operand("end", "4"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("fn", "", "fn half(x) = 1/(x - 2)"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("fn", "", "fn pair(x) := { [x, x^2] }"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("fn", "", "fn last(x) := { run col-equal(x, 3) }"),
+                limits,
+                "ok",
+            ),
+            (
+                Request::new("fn", "", "fn open(x) := { run col-equal(x, w) }"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("m", "iter-map", "s").with_operand("function", "pair"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("o", "iter-filter", "s").with_operand("function", "last"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("h", "iter-map", "s").with_operand("function", "half"),
+                limits,
+                "ok",
+            ),
+            (
+                assign("u", "iter-filter", "s").with_operand("function", "open"),
+                limits,
+                "ok",
+            ),
+            (Request::new("iter-step", "", "m"), limits, "ok"),
+            (Request::new("iter-step", "", "o"), limits, "ok"),
+            (Request::new("iter-collect", "", "m"), limits, "ok"),
+            (Request::new("iter-collect", "", "o"), limits, "ok"),
+            (
+                Request::new("iter-collect", "", "h"),
+                limits,
+                "DivisionByZero",
+            ),
+            (Request::new("iter-collect", "", "u"), limits, "state"),
+            (
+                Request::new("iter-collect", "", "m"),
+                limits.with_max_work(400),
                 "ResourceLimit",
             ),
             (Request::new("session-clear", "", ""), limits, "ok"),

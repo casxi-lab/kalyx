@@ -218,7 +218,7 @@ fn the_vector_file_has_the_rows_of_the_seed_table() {
         assert_eq!(vector.sha256 == "-", !vector.is_valid(), "{}", vector.id);
     }
     let valid = vectors.iter().filter(|vector| vector.is_valid());
-    assert_eq!(valid.count(), 82);
+    assert_eq!(valid.count(), 84);
 }
 
 #[test]

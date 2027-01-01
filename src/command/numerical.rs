@@ -353,6 +353,7 @@ pub(super) fn precision_of(
     let (Some(bits), Ok(rounding)) = (given.first(), rounding.parse::<Rounding>()) else {
         return Err(miscounted());
     };
+    let count = integer_of(bits)?;
     let (tolerances, guards, iterations) = match &given[1..] {
         [] => (None, None, None),
         [absolute, relative, rest @ ..] => {
@@ -373,7 +374,7 @@ pub(super) fn precision_of(
         [_] => return Err(miscounted()),
     };
     let parts = PrecisionParts {
-        bits: integer_of(bits)?,
+        bits: count,
         rounding,
         tolerances,
         guards,

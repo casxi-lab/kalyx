@@ -143,7 +143,7 @@ pub(in crate::command) fn on_given(
     table: &Table<'_>,
     request: &Request,
     reads: Reads,
-    compute: Compute,
+    compute: impl FnOnce(&[Given], &mut Context) -> GivenResult<Settled<Answer>>,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
     start(name, table, request, context)?;

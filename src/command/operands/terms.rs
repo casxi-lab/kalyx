@@ -76,14 +76,15 @@ pub(super) fn ball_of(value: &Value, context: &mut Context) -> Result<Option<Com
     ComplexBall::from_real(&ball, context).map(Some)
 }
 
-/// The term of `value` in an operand that takes `takes`.
+/// The term of `value` in an operand that takes `takes`. An element of a decoded
+/// collection can be of a kind of a single term shape, which holds its term.
 ///
 /// # Errors
 ///
 /// `Fault(Unsupported)` for a value of another kind and `Fault(VariableMismatch)`
 /// for one of another ring, both without a span, and those of the construction.
 pub(super) fn term_of(value: &Value, takes: Takes<'_>, context: &mut Context) -> Result<Term> {
-    if let Some(term) = value.as_term() {
+    if let Some(term) = value.downcast_atom::<Term>() {
         return Ok(term.clone());
     }
     if let Some(number) = value.downcast_atom::<RealAlgebraic>() {

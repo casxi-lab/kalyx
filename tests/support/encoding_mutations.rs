@@ -22,9 +22,9 @@
 //! empty input.
 //!
 //! The random choices of mutation `index` depend on the seed of the run plus
-//! `index` only. Its operator is `index mod 6`, its seed row `index / 6 mod 146`,
+//! `index` only. Its operator is `index mod 6`, its seed row `index / 6 mod 150`,
 //! and it is decoded under the default or under the tight limits, by the parity of
-//! `index / 6 + index / 876`. Every 1,752 mutations in a row thus go through all
+//! `index / 6 + index / 900`. Every 1,800 mutations in a row thus go through all
 //! operators, all seeds and both limits.
 
 use std::fmt;
@@ -40,7 +40,7 @@ use crate::support::Sequence;
 const TABLE: &str = include_str!("encoding_seeds.tsv");
 
 /// The number of seeds.
-pub const SEEDS: usize = 146;
+pub const SEEDS: usize = 150;
 
 /// The names of the six operators, in the order of their numbers.
 pub const OPERATORS: [&str; 6] = [
@@ -284,8 +284,9 @@ pub fn number_value(bytes: &[u8]) -> u128 {
 
 /// Values with a place `@` for another one: a list, a tuple, a record, a map
 /// with a key of each form, a repeated value, a cursor over a list, a product of
-/// one list, a zip in which the value waits, and a function that has captured it.
-pub const SHELLS: [&str; 11] = [
+/// one list, a zip in which the value waits, a function that has captured it, and a
+/// map by such a function.
+pub const SHELLS: [&str; 12] = [
     "t45 n01FF [ ( @ ) ]",
     "t46 n01FF [ ( @ ) ]",
     "t47 n01FF [ n01FF 61 ( @ ) ]",
@@ -298,6 +299,8 @@ pub const SHELLS: [&str; 11] = [
     "t49 n03FF [ t01 c00 nFF c00 n02FF c00 n01FF | t01 c00 nFF c00 n02FF c00 n01FF \
      | t03 nFF n01FF c01 ( @ ) ]",
     "t4A n01FF 66 c00 nFF t00 n01FF n01FF n01FF [ n01FF 61 ( @ ) ]",
+    "t49 n02FF [ t02 c00 nFF c00 n01FF \
+     | t05 nFF n01FF 66 c00 nFF t00 n01FF n01FF n01FF [ n01FF 61 ( @ ) ] ]",
 ];
 
 /// The marked fields of `body` inside `shell`.

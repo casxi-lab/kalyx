@@ -628,6 +628,16 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
         ),
         Op::IterRepeat => (Input, V0_3, "unbounded lazy sequence repeating one value"),
         Op::IterList => (Input, V0_3, "lazy sequence of the elements of a list"),
+        Op::IterMap => (
+            Input,
+            V0_3,
+            "lazy sequence of the results of a user function",
+        ),
+        Op::IterFilter => (
+            Input,
+            V0_3,
+            "lazy sequence of the elements that a user function accepts",
+        ),
         Op::IterZip => (Input, V0_3, "lazy sequence of pairs from two iterators"),
         Op::IterProduct => (
             RolesOnly,

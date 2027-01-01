@@ -2302,7 +2302,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 73);
+        assert_eq!(checked, 75);
     }
 
     #[test]

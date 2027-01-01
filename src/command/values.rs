@@ -70,9 +70,9 @@ macro_rules! conversions {
         ///
         /// # Errors
         ///
-        /// As [`value_of`], and `Fault(Internal)` for a value of a kind that no
-        /// answer has: a kind that a caller has registered, which no operation
-        /// builds and no encoding gives.
+        /// As [`value_of`], and `Fault(Unsupported)` for a value of a kind that a
+        /// caller has registered, which no answer has. No operand and no encoding
+        /// gives one, but a caller can put it into an iterator with a function.
         pub(crate) fn answer_of(value: Value, context: &mut Context) -> Result<Answer> {
             // The kind `term` and the kinds of a single term shape.
             if let Some(term) = value.downcast_atom::<Term>() {
@@ -112,7 +112,11 @@ macro_rules! conversions {
                     }
                     None => Err(no_answer()),
                 },)+
-                _ => Err(no_answer()),
+                _ => Err(Error::new(
+                    FaultKind::Unsupported,
+                    None,
+                    "no operation gives a value of an extension kind",
+                )),
             }
         }
     };

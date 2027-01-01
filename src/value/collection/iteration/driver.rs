@@ -1,11 +1,17 @@
 //! The steps of an iterator, and the list of all its elements.
 //!
 //! A step opens one path of stages, from the root through the side that every
-//! `zip` asks to the stage that yields, and on the way back each opened node
-//! gets the state after the step. The path is a list in the [`Cursor`] and not
-//! the native stack, so nesting costs memory only, and a step could stop at any
-//! stage and go on later. What the path does not open is shared and not read,
-//! whatever it holds.
+//! `zip` asks and the source of every `map` and `filter` to the stage that yields,
+//! and on the way back each opened node gets the state after the step. The path is
+//! a list in the [`Cursor`] and not the native stack, so nesting costs memory only.
+//! What the path does not open is shared and not read, whatever it holds.
+//!
+//! On the way back a step stops at every `map` and `filter` that gets an element,
+//! since it calls no function itself. [`Iteration`] is a step, or the list of all
+//! elements, that can stop there and go on with the result of the call. It reserves
+//! nothing while it waits, and its caller keeps [`Iteration::retained`] reserved
+//! instead. So a function that goes through an iterator of its own takes no native
+//! recursion either.
 //!
 //! A node that nothing else holds is opened in place, and any other one stays as
 //! it is and gets a changed copy that shares its parts. The work does not depend
@@ -17,7 +23,9 @@
 //! way up. Unless it ends the iterator, it also charges for each opened node its
 //! own nodes and bytes, which are its state and forecast without the stages and
 //! values below it, and the arithmetic of its new forecast, and it charges the
-//! value that the leaf yields and the pair of each `zip` that completes one.
+//! value that the leaf yields and the pair of each `zip` that completes one. A
+//! result of a function takes one unit more, and the copy of the element with which
+//! a `filter` calls its function another one.
 //!
 //! # Storage
 //!
@@ -30,17 +38,18 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use super::super::tree::{self, container};
+use super::super::tree::{self, Tree, container};
 use super::super::{List, Tuple, admitted, charge_copy, element, grow, to_tree};
 use super::enumeration::{self, EnumerationKind};
 use super::{
-    IteratorForecast, IteratorValue, Node, STAGE, Stage, forecast_bytes, list_of, zip_forecast,
+    IteratorForecast, IteratorValue, Node, STAGE, Stage, applied_forecast, forecast_bytes, list_of,
+    zip_forecast,
 };
 use crate::context::{Mark, Storage, StorageCost};
 use crate::number::{Integer, Rational};
 use crate::term::Term;
 use crate::value::Value;
-use crate::{Context, LimitField, LimitScope, Result};
+use crate::{Context, Error, FaultKind, LimitField, LimitScope, MathState, Result, Settled, Truth};
 
 /// What one step of an iterator gives.
 #[derive(Clone, Debug)]
@@ -50,7 +59,7 @@ pub enum IteratorStep {
     Done,
     /// The step gives no element, and a later one may: a `zip` asks one of its
     /// sides in each step, and the element of the left side waits for the right
-    /// one.
+    /// one; and a `filter` leaves out an element.
     Skip,
     /// The next element.
     Yield(Value),
@@ -67,11 +76,20 @@ pub struct IteratorAdvance {
     pub outcome: IteratorStep,
 }
 
-/// How far [`Cursor::poll`] has come. The iterators over user functions will
-/// add a stop at the call of a function.
+/// How far [`Cursor::poll`] has come.
 pub(super) enum Poll {
     /// The step is complete, and the next poll makes the next step.
-    Complete(IteratorStep),
+    Complete(Cursor, IteratorStep),
+    /// The step goes on once [`Cursor::answer`] has got the result of this call.
+    Call(Cursor, Call),
+    /// The step ends in this state.
+    State(MathState),
+}
+
+/// A user function and the one argument with which a step calls it.
+pub(crate) struct Call {
+    pub(crate) function: Value,
+    pub(crate) argument: Value,
 }
 
 /// An iterator that is being stepped.
@@ -89,20 +107,36 @@ enum Flow {
     Down(Rc<Node>),
     /// This node, in the state after the step, has given the outcome.
     Up(Rc<Node>, IteratorStep),
+    /// A `map` or a `filter` waits for the result of its function.
+    Waiting(Waiting),
+    /// It has got this result.
+    Answered(Waiting, Value),
 }
 
-/// An opened `zip`, without the side that the step asks.
+/// An opened `map` or `filter` whose source has given an element.
+struct Waiting {
+    opened: Opened,
+    /// The source in the state after the step.
+    source: Rc<Node>,
+    function: Value,
+    /// The element, which a `filter` keeps and a `map` has given to its function.
+    kept: Option<Value>,
+}
+
+/// An opened stage without the one below it that the step asks.
 struct Open {
     opened: Opened,
     side: Side,
 }
 
-/// The side that an opened `zip` asks, by what the `zip` keeps meanwhile.
+/// What the step asks below an opened stage, by what the stage keeps meanwhile.
 enum Side {
-    /// The left side.
+    /// The left side of a `zip`.
     Left { right: Rc<Node> },
-    /// The right side, for the partner of `pending`.
+    /// The right side of a `zip`, for the partner of `pending`.
     Right { left: Rc<Node>, pending: Value },
+    /// The source of a `map` or a `filter` with this function.
+    Source { function: Value, is_filter: bool },
 }
 
 /// A node whose stage is taken out for the step.
@@ -221,43 +255,99 @@ impl Cursor {
         }
     }
 
-    /// The cost of the iterator, which the caller keeps reserved between two
-    /// polls while it reserves anything else, and gives up during a poll.
+    /// The cost of the iterator with the element that a `filter` keeps, which the
+    /// caller keeps reserved between two polls while it reserves anything else, and
+    /// gives up during a poll.
     fn retained(&self) -> Storage {
-        self.total
-    }
-
-    /// The iterator after the last complete step.
-    pub(super) fn finish(self) -> IteratorValue {
-        match self.flow {
-            Flow::Down(root) | Flow::Up(root, _) => IteratorValue { root },
+        match &self.flow {
+            Flow::Waiting(Waiting {
+                kept: Some(kept), ..
+            }) => self.total.saturating_add(kept.storage()),
+            _ => self.total,
         }
     }
 
-    /// Makes the next step. It reserves the iterator itself and gives that up
-    /// before it returns; after an error the caller returns to its own mark.
-    pub(super) fn poll(mut self, context: &mut Context) -> Result<(Self, Poll)> {
+    /// The iterator after the last complete step.
+    pub(super) fn finish(self) -> Result<IteratorValue> {
+        match self.flow {
+            Flow::Down(root) => Ok(IteratorValue { root }),
+            _ => Err(unasked()),
+        }
+    }
+
+    /// Goes on with the step that has stopped at a call, whose result is `value`.
+    fn answer(mut self, value: Value) -> Result<Self> {
+        self.flow = match self.flow {
+            Flow::Waiting(waiting) => Flow::Answered(waiting, value),
+            _ => return Err(unasked()),
+        };
+        Ok(self)
+    }
+
+    /// Makes the next step, or goes on with the one that has stopped at a call. It
+    /// reserves the iterator itself and gives that up before it returns; after an
+    /// error the caller returns to its own mark.
+    pub(super) fn poll(mut self, context: &mut Context) -> Result<Poll> {
         let mut hold = Hold::new(self.total, context)?;
         loop {
             context.charge(1)?;
             self.flow = match self.flow {
                 Flow::Down(node) => descend(node, &mut self.path, &mut hold, context)?,
-                Flow::Up(node, outcome) => match self.path.pop() {
-                    Some(open) => ascend(open, node, outcome, &mut hold, context)?,
-                    None => {
+                Flow::Up(node, outcome) => match (self.path.pop(), outcome) {
+                    (None, outcome) => {
                         context.restore(hold.mark);
                         self.flow = Flow::Down(node);
                         self.total = hold.iterator;
-                        return Ok((self, Poll::Complete(outcome)));
+                        return Ok(Poll::Complete(self, outcome));
                     }
+                    (
+                        Some(Open {
+                            opened,
+                            side:
+                                Side::Source {
+                                    function,
+                                    is_filter,
+                                },
+                        }),
+                        IteratorStep::Yield(element),
+                    ) => {
+                        let call = Call {
+                            function: function.clone(),
+                            argument: if is_filter {
+                                element.clone_checked(context)?
+                            } else {
+                                element.clone()
+                            },
+                        };
+                        context.restore(hold.mark);
+                        self.flow = Flow::Waiting(Waiting {
+                            opened,
+                            source: node,
+                            function,
+                            kept: is_filter.then_some(element),
+                        });
+                        self.total = hold.iterator;
+                        return Ok(Poll::Call(self, call));
+                    }
+                    (Some(open), outcome) => ascend(open, node, outcome, &mut hold, context)?,
                 },
+                Flow::Waiting(_) => return Err(unasked()),
+                Flow::Answered(waiting, value) => {
+                    match conclude(waiting, value, &mut hold, context)? {
+                        Settled::Value(flow) => flow,
+                        Settled::State(state) => {
+                            context.restore(hold.mark);
+                            return Ok(Poll::State(state));
+                        }
+                    }
+                }
             };
         }
     }
 }
 
-/// Asks `node`: a `zip` goes on the path and passes the question to one of its
-/// sides, and any other stage answers.
+/// Asks `node`: a `zip`, a `map` or a `filter` goes on the path and passes the
+/// question to one of its sides or to its source, and any other stage answers.
 fn descend(
     node: Rc<Node>,
     path: &mut Vec<Open>,
@@ -267,12 +357,32 @@ fn descend(
     if has_ended(&node.stage, context)? {
         return Ok(Flow::Up(node, IteratorStep::Done));
     }
-    if let Stage::Enumeration { sources, .. } = &node.stage {
-        // For the sources and their lengths, which a shared node copies.
-        context.charge(sources.len() as u64)?;
+    if let Stage::Enumeration {
+        sources, positions, ..
+    } = &node.stage
+    {
+        // For the sources with their lengths and the positions, which a shared node
+        // copies. Exact: both are in memory.
+        context.charge((sources.len() as u64).saturating_add(positions.len() as u64))?;
     }
     let (opened, stage) = Opened::new(node);
     let (value, stage) = match stage {
+        Stage::Map { source, function } => {
+            let is_filter = false;
+            let side = Side::Source {
+                function,
+                is_filter,
+            };
+            return Ok(ask(source, Open { opened, side }, path));
+        }
+        Stage::Filter { source, function } => {
+            let is_filter = true;
+            let side = Side::Source {
+                function,
+                is_filter,
+            };
+            return Ok(ask(source, Open { opened, side }, path));
+        }
         Stage::Zip {
             left,
             right,
@@ -282,10 +392,7 @@ fn descend(
                 None => (left, Side::Left { right }),
                 Some(pending) => (right, Side::Right { left, pending }),
             };
-            path.push(Open { opened, side });
-            #[cfg(test)]
-            super::graph::record_work_peak(path.len());
-            return Ok(Flow::Down(asked));
+            return Ok(ask(asked, Open { opened, side }, path));
         }
         Stage::Range { next, end, step } => {
             let value = integer_value(&next, hold, context)?;
@@ -350,7 +457,16 @@ fn descend(
     Ok(Flow::Up(node, IteratorStep::Yield(value)))
 }
 
-/// Closes the `zip` of `open`, whose side `asked` has given `outcome`.
+/// Puts `open` on the path and asks the node `asked` below it.
+fn ask(asked: Rc<Node>, open: Open, path: &mut Vec<Open>) -> Flow {
+    path.push(open);
+    #[cfg(test)]
+    super::graph::record_work_peak(path.len());
+    Flow::Down(asked)
+}
+
+/// Closes the stage of `open`, for which the node `asked` has given `outcome`, unless
+/// a function has to be called for it.
 fn ascend(
     open: Open,
     asked: Rc<Node>,
@@ -359,6 +475,21 @@ fn ascend(
     context: &mut Context,
 ) -> Result<Flow> {
     let (left, right, pending, outcome) = match (open.side, outcome) {
+        (
+            Side::Source {
+                function,
+                is_filter,
+            },
+            outcome,
+        ) => {
+            let node = if matches!(outcome, IteratorStep::Done) {
+                open.opened
+                    .unchanged(Stage::applied(asked, function, is_filter))
+            } else {
+                apply(open.opened, asked, function, is_filter, hold, context)?
+            };
+            return Ok(Flow::Up(node, outcome));
+        }
         (Side::Left { right }, IteratorStep::Yield(value)) => {
             // The value goes over to the iterator, and the sum stays the same.
             let iterator = hold.iterator.saturating_add(value.storage());
@@ -396,6 +527,59 @@ fn ascend(
     Ok(Flow::Up(node, outcome))
 }
 
+/// Closes the stage that waits, whose function has given `value`. The state is that of
+/// a `filter` whose function does not decide.
+fn conclude(
+    waiting: Waiting,
+    value: Value,
+    hold: &mut Hold,
+    context: &mut Context,
+) -> Result<Settled<Flow>> {
+    let is_filter = waiting.kept.is_some();
+    let outcome = match waiting.kept {
+        None => IteratorStep::Yield(value),
+        Some(element) => match value.as_truth() {
+            Some(Truth::True) => IteratorStep::Yield(element),
+            Some(Truth::False) => IteratorStep::Skip,
+            Some(Truth::Unknown) => return Ok(Settled::State(MathState::Undecided)),
+            None => {
+                return Err(Error::new(
+                    FaultKind::Unsupported,
+                    None,
+                    "a `filter` decides by a truth value",
+                ));
+            }
+        },
+    };
+    if let IteratorStep::Yield(value) = &outcome {
+        hold.set(hold.iterator, value.storage(), context)?;
+    }
+    let Waiting {
+        opened,
+        source,
+        function,
+        ..
+    } = waiting;
+    let node = apply(opened, source, function, is_filter, hold, context)?;
+    Ok(Settled::Value(Flow::Up(node, outcome)))
+}
+
+/// The opened `map` or `filter` over `source` in its new state.
+fn apply(
+    opened: Opened,
+    source: Rc<Node>,
+    function: Value,
+    is_filter: bool,
+    hold: &mut Hold,
+    context: &mut Context,
+) -> Result<Rc<Node>> {
+    let forecast = applied_forecast(&source.forecast, is_filter, context)?;
+    // Exact: both are parts of the cost that was checked.
+    let below = source.cost.saturating_add(function.storage());
+    let stage = Stage::applied(source, function, is_filter);
+    settle(opened, stage, below, forecast, hold, context)
+}
+
 /// The opened node with its new `stage` and `forecast`, over parts of the cost
 /// `below`, after its own cost is checked in the place of the old one and
 /// charged. The parts below are neither read nor charged.
@@ -428,7 +612,11 @@ pub(crate) fn own_cost(stage: &Stage, forecast: &IteratorForecast) -> Storage {
         Stage::Count { next, step } => own
             .saturating_add(next.storage())
             .saturating_add(step.storage()),
-        Stage::Repeat(_) | Stage::List { .. } | Stage::Zip { .. } => own,
+        Stage::Repeat(_)
+        | Stage::List { .. }
+        | Stage::Zip { .. }
+        | Stage::Map { .. }
+        | Stage::Filter { .. } => own,
         Stage::Enumeration {
             sources, positions, ..
         } => {
@@ -440,11 +628,15 @@ pub(crate) fn own_cost(stage: &Stage, forecast: &IteratorForecast) -> Storage {
 }
 
 /// Whether `stage` has no further element of its own. A `zip` ends with the side
-/// that it asks.
+/// that it asks, and a `map` or a `filter` with its source.
 fn has_ended(stage: &Stage, context: &mut Context) -> Result<bool> {
     match stage {
         Stage::Range { next, end, step } => has_passed(next, end, step, context),
-        Stage::Count { .. } | Stage::Repeat(_) | Stage::Zip { .. } => Ok(false),
+        Stage::Count { .. }
+        | Stage::Repeat(_)
+        | Stage::Zip { .. }
+        | Stage::Map { .. }
+        | Stage::Filter { .. } => Ok(false),
         Stage::List { source, position } => Ok(*position >= list_of(source)?.len()),
         Stage::Enumeration { done, .. } => Ok(*done),
     }
@@ -529,49 +721,139 @@ fn chosen(
     Value::from_tuple(Tuple(items), context)
 }
 
-/// One step of `iterator`, which keeps its state. The caller returns to the mark
-/// that it took before.
-pub(super) fn step(iterator: &IteratorValue, context: &mut Context) -> Result<IteratorAdvance> {
-    context.charge(1)?;
-    let (cursor, Poll::Complete(outcome)) = Cursor::new(iterator).poll(context)?;
-    Ok(IteratorAdvance {
-        next: cursor.finish(),
-        outcome,
-    })
+/// One step of an iterator, or the list of all its elements, as far as it has come.
+/// Between two calls of [`go_on`](Self::go_on) it reserves nothing.
+pub(crate) struct Iteration {
+    cursor: Cursor,
+    /// The elements so far, of a list.
+    list: Option<Elements>,
 }
 
-/// The list of all elements of `iterator`, whose forecast the caller has
-/// checked. The caller returns to the mark that it took before.
-pub(super) fn collect(iterator: &IteratorValue, context: &mut Context) -> Result<Value> {
-    let mark = context.mark();
-    context.charge(1)?;
-    // The empty list fits: the check of the forecast counts it.
-    let mut total = container();
-    charge_copy(total, context)?;
-    let _ = context.reserve(total)?;
-    let mut items = Vec::new();
-    let mut cursor = Cursor::new(iterator);
-    loop {
-        let (next, Poll::Complete(outcome)) = cursor.poll(context)?;
-        cursor = next;
-        match outcome {
-            IteratorStep::Done => break,
-            IteratorStep::Skip => {}
-            IteratorStep::Yield(value) => {
-                context.restore(mark);
-                let live = context.reserve(cursor.retained())?;
-                total = grow(total, value.storage(), context)?;
-                charge_copy(value.storage(), context)?;
-                items.push(to_tree(&value, context)?);
-                context.release(live);
-                let _ = context.reserve(total)?;
+/// The elements of a list that is being made, and the cost of this list.
+struct Elements {
+    items: Vec<Tree<Value>>,
+    total: Storage,
+}
+
+/// What an [`Iteration`] has made.
+pub(crate) enum Iterated {
+    Step(IteratorAdvance),
+    List(Value),
+}
+
+/// How far [`Iteration::go_on`] has come.
+pub(crate) enum Progress {
+    Done(Iterated),
+    /// It goes on once [`Iteration::answer`] has got the result of this call.
+    Call(Box<Iteration>, Call),
+    /// It ends in this state.
+    State(MathState),
+}
+
+impl Iteration {
+    /// The start of one step of `iterator`, which keeps its state.
+    pub(crate) fn step(iterator: &IteratorValue, context: &mut Context) -> Result<Self> {
+        context.charge(1)?;
+        Ok(Self {
+            cursor: Cursor::new(iterator),
+            list: None,
+        })
+    }
+
+    /// The start of the list of all elements of `iterator`, after the check of its
+    /// forecast.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` for an iterator whose list cannot fit under the limits.
+    pub(crate) fn list(iterator: &IteratorValue, context: &mut Context) -> Result<Self> {
+        iterator.preflight(context)?;
+        context.charge(1)?;
+        // The empty list fits: the check of the forecast counts it.
+        let total = container();
+        charge_copy(total, context)?;
+        Ok(Self {
+            cursor: Cursor::new(iterator),
+            list: Some(Elements {
+                items: Vec::new(),
+                total,
+            }),
+        })
+    }
+
+    /// What the caller keeps reserved while a function runs: the iterator, the element
+    /// that a `filter` keeps and the list so far.
+    pub(crate) fn retained(&self) -> Storage {
+        let list = self.list.as_ref().map_or(Storage::ZERO, |list| list.total);
+        // Beyond a `u64` it exceeds every limit that the caller can have.
+        self.cursor.retained().saturating_add(list)
+    }
+
+    /// This with `value` as the result of the call at which it has stopped.
+    pub(crate) fn answer(self, value: Value) -> Result<Self> {
+        let cursor = self.cursor.answer(value)?;
+        Ok(Self { cursor, ..self })
+    }
+
+    /// Goes on up to the next call of a function or to the end. It gives back what it
+    /// has reserved; after an error the caller returns to its own mark.
+    pub(crate) fn go_on(mut self, context: &mut Context) -> Result<Progress> {
+        let mark = context.mark();
+        if let Some(list) = &self.list {
+            let _ = context.reserve(list.total)?;
+        }
+        loop {
+            let outcome = match self.cursor.poll(context)? {
+                Poll::Complete(cursor, outcome) => {
+                    self.cursor = cursor;
+                    outcome
+                }
+                Poll::Call(cursor, call) => {
+                    context.restore(mark);
+                    self.cursor = cursor;
+                    return Ok(Progress::Call(Box::new(self), call));
+                }
+                Poll::State(state) => {
+                    context.restore(mark);
+                    return Ok(Progress::State(state));
+                }
+            };
+            let Some(list) = &mut self.list else {
+                let next = self.cursor.finish()?;
+                let advance = IteratorAdvance { next, outcome };
+                return Ok(Progress::Done(Iterated::Step(advance)));
+            };
+            match outcome {
+                IteratorStep::Done => break,
+                IteratorStep::Skip => {}
+                IteratorStep::Yield(value) => {
+                    context.restore(mark);
+                    let live = context.reserve(self.cursor.retained())?;
+                    list.total = grow(list.total, value.storage(), context)?;
+                    charge_copy(value.storage(), context)?;
+                    list.items.push(to_tree(&value, context)?);
+                    context.release(live);
+                    let _ = context.reserve(list.total)?;
+                }
             }
         }
+        // The constructor of the list counts it once more beside what is reserved.
+        drop(self.cursor);
+        context.restore(mark);
+        let items = self.list.map_or_else(Vec::new, |list| list.items);
+        let list = Value::from_list(List(items), context)?;
+        Ok(Progress::Done(Iterated::List(list)))
     }
-    // The constructor of the list counts it once more beside what is reserved.
-    drop(cursor);
-    context.restore(mark);
-    Value::from_list(List(items), context)
+}
+
+/// The fault of an iteration that goes on in another way than it has stopped, which
+/// its callers do not do.
+pub(super) fn unasked() -> Error {
+    Error::new(
+        FaultKind::Internal,
+        None,
+        "an iteration goes on in another way than it has stopped",
+    )
 }
 
 /// How often the steps have computed the cost of a node and read an element of

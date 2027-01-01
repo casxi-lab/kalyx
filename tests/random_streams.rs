@@ -395,8 +395,6 @@ fn the_storage_is_compared_before_the_labels_are_read() {
     assert!(decode_value(&readable, &mut context(limits(least as u64))).is_ok());
 }
 
-// The path counts against `max_depth` in writing as in reading, though the
-// depth of the value is 0.
 // The cost of 2^61 - 6 labels is 2^64 bytes, which no limit admits; that of one
 // label less fits under the greatest one, and the labels are then missing.
 #[test]
@@ -432,6 +430,8 @@ fn the_cost_of_a_declared_number_of_labels_is_exact() {
     }
 }
 
+// The path counts against `max_depth` in writing as in reading, though the
+// depth of the value is 0.
 #[test]
 fn a_path_longer_than_the_greatest_depth_has_no_encoding() {
     let value = Value::from_random_stream(stream_of(0, &[1, 2, 3]), &mut default_context());

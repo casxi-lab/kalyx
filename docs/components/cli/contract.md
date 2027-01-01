@@ -122,9 +122,9 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   `iter-product`, or form with more than two positional operands after
   `OPERATION` is a usage error (exit `2`).
 
-Because no literal writes an iterator or a random stream, `iter-zip`,
-`iter-collect`, `iter-step`, `rand-fork`, `rand-int`, and `rand-permute` produce a
-value only in a session that binds one and always return
+Because no literal writes an iterator or a random stream, `iter-map`, `iter-filter`,
+`iter-zip`, `iter-collect`, `iter-step`, `rand-fork`, `rand-int`, and `rand-permute`
+produce a value only in a session that binds one and always return
 an error in stateless argument and line modes.
 
 ### `kalyx repl` subcommand dispatch

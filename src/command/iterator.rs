@@ -1,20 +1,25 @@
 //! The iterator operations of the command entry: `iter-range`, `iter-counter`,
-//! `iter-repeat`, `iter-list`, `iter-zip`, `iter-product`, `iter-permutations`,
-//! `iter-combinations`, `iter-collect` and `iter-step`.
+//! `iter-repeat`, `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-product`,
+//! `iter-permutations`, `iter-combinations`, `iter-collect` and `iter-step`.
 //!
 //! Each operation reads all its operands as values, by
 //! [`on_given`](super::operands::given::on_given), and computes its answer from
 //! these alone in the function below it, which does not depend on how they were
-//! given.
+//! given. The last two go through an iterator, whose functions run under the
+//! assumptions of the session.
 
 use crate::context::StorageCost;
 use crate::number::Integer;
+use crate::program::iterate;
 use crate::term::Term;
-use crate::value::{IteratorAdvance, IteratorStep, IteratorValue, Record, Text, Value};
+use crate::value::{
+    Iterated, Iteration, IteratorAdvance, IteratorStep, IteratorValue, Record, Text, Value,
+};
 use crate::{Context, Error, FaultKind, Result, Settled};
 
 use super::operands::Table;
 use super::operands::given::{Given, GivenResult, Reads, about, miscounted, on_given};
+use super::program::with_host;
 use super::{Answer, Request};
 
 /// `iter-range`: lazy sequence of integers from `input` to `end` in steps of
@@ -100,6 +105,50 @@ pub(super) fn elements(given: &[Given], context: &mut Context) -> GivenResult<Se
         return Err(miscounted());
     };
     answer(IteratorValue::list(&source.value, context), context)
+}
+
+/// `iter-map`: lazy sequence of the results of a user function, the required
+/// `function`, for the elements of an iterator, returned as [`Answer::Iterator`].
+pub(super) fn iter_map(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    on_given(name, table, request, Reads::Input, mapping, context)
+}
+
+pub(super) fn mapping(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let (source, function) = applied(given)?;
+    answer(source.map(function, context), context)
+}
+
+/// `iter-filter`: lazy sequence of the elements of an iterator for which a user
+/// function, the required `function`, gives true, returned as [`Answer::Iterator`].
+pub(super) fn iter_filter(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    on_given(name, table, request, Reads::Input, filtering, context)
+}
+
+pub(super) fn filtering(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+    let (source, function) = applied(given)?;
+    answer(source.filter(function, context), context)
+}
+
+/// The iterator and the user function that are the operands `given`.
+fn applied(given: &[Given]) -> GivenResult<(&IteratorValue, &Value)> {
+    let [source, function] = given else {
+        return Err(miscounted());
+    };
+    let source = source.check(iterator_of(&source.value))?;
+    if function.value.as_user_function().is_none() {
+        return Err(function.unsupported("expected a user function"));
+    }
+    Ok((source, &function.value))
 }
 
 /// `iter-zip`: lazy sequence of pairs from two iterators (`input` and
@@ -196,18 +245,7 @@ pub(super) fn iter_collect(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    on_given(name, table, request, Reads::Input, collection, context)
-}
-
-pub(super) fn collection(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
-    let [source] = given else {
-        return Err(miscounted());
-    };
-    let iterator = source.check(iterator_of(&source.value))?;
-    match source.check(iterator.materialize(context))? {
-        Settled::Value(list) => Ok(Settled::Value(Answer::List(list))),
-        Settled::State(state) => Ok(Settled::State(state)),
-    }
+    go_through(name, table, request, Iteration::list, context)
 }
 
 /// `iter-step`: advances an iterator by one step and returns a record with
@@ -219,20 +257,40 @@ pub(super) fn iter_step(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
-    on_given(name, table, request, Reads::Input, step, context)
+    go_through(name, table, request, Iteration::step, context)
 }
 
-pub(super) fn step(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
-    let [source] = given else {
-        return Err(miscounted());
-    };
-    let iterator = source.check(iterator_of(&source.value))?;
-    match source.check(iterator.step(context))? {
-        Settled::Value(advance) => {
-            let record = source.check(step_record(advance, context))?;
-            Ok(Settled::Value(Answer::Record(record)))
+/// The answer of the iteration that `start` begins with the iterator of the input.
+fn go_through(
+    name: &'static str,
+    table: &Table<'_>,
+    request: &Request,
+    start: impl FnOnce(&IteratorValue, &mut Context) -> Result<Iteration>,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    let compute = |given: &[Given], context: &mut Context| {
+        let [source] = given else {
+            return Err(miscounted());
+        };
+        let iterator = source.check(iterator_of(&source.value))?;
+        let iteration = source.check(start(iterator, context))?;
+        let done = with_host(table, |host| iterate(iteration, host, context));
+        match source.check(done)? {
+            Settled::Value(done) => {
+                let answer = source.check(answer_of(done, context))?;
+                Ok(Settled::Value(answer))
+            }
+            Settled::State(state) => Ok(Settled::State(state)),
         }
-        Settled::State(state) => Ok(Settled::State(state)),
+    };
+    on_given(name, table, request, Reads::Input, compute, context)
+}
+
+/// The answer of `iter-collect` or `iter-step` for what the iteration has made.
+pub(super) fn answer_of(done: Iterated, context: &mut Context) -> Result<Answer> {
+    match done {
+        Iterated::Step(advance) => step_record(advance, context).map(Answer::Record),
+        Iterated::List(list) => Ok(Answer::List(list)),
     }
 }
 

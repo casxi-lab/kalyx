@@ -1,16 +1,17 @@
-//! Controlled iteration: lazy sequences of integers, list elements and
-//! positional choices.
+//! Controlled iteration: lazy sequences of integers, list elements, positional
+//! choices and the results of user functions.
 //!
 //! An [`IteratorValue`] is an immutable tree of nodes that are shared by
 //! reference counting. A node pairs a [`Stage`], which says what is yielded
 //! next, with the forecast of the elements that remain and the storage cost of
 //! its subtree, so that neither is computed again from the values that the
-//! stage retains. No stage holds a function.
+//! stage retains. The stages `map` and `filter` hold a user function as a value.
 //!
 //! Every constructor computes the cost of its result first, checks it against
 //! the limits of the context, charges it, and only then allocates the result.
-//! It computes no element. The elements come from the steps in `driver`, and the
-//! positions of an enumeration from `enumeration`.
+//! It computes no element and calls no function. The elements come from the steps
+//! in `driver`, which stop where a function has to be called, and the positions of
+//! an enumeration from `enumeration`.
 //!
 //! An iterator can hold iterators, in its stages and in the values that these
 //! retain, so its equality and its release walk what it holds with one explicit
@@ -31,7 +32,7 @@ use std::rc::Rc;
 
 use crate::context::{Storage, StorageCost};
 use crate::number::Integer;
-use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled};
+use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled, command};
 
 use super::display::write_integer;
 use super::tree::container;
@@ -39,7 +40,7 @@ use super::{List, Value, charge_copy, grow};
 use crate::value::polynomial::push_charged;
 use enumeration::{count_bytes, position_bytes};
 
-pub(crate) use driver::own_cost;
+pub(crate) use driver::{Call, Iterated, Iteration, Progress, own_cost};
 pub(crate) use enumeration::EnumerationKind;
 pub(crate) use graph::{check_depth, release_captures, same_closures};
 
@@ -68,9 +69,10 @@ pub enum IteratorForecast {
 ///
 /// An iterator is immutable. It is made by one of its checked constructors and
 /// becomes a value by [`Value::from_iterator`]. Its storage cost counts
-/// everything that it retains, such as the whole list that it goes through, and
-/// a copy takes constant time and shares it. [`step`](Self::step) yields one
-/// element after another, and [`materialize`](Self::materialize) all of them.
+/// everything that it retains, such as the whole list that it goes through and the
+/// functions that it applies, and a copy takes constant time and shares it.
+/// [`step`](Self::step) yields one element after another, and
+/// [`materialize`](Self::materialize) all of them.
 ///
 /// ```
 /// use kalyx::context::CancelFlag;
@@ -154,6 +156,10 @@ pub(crate) enum Stage {
         right: Rc<Node>,
         pending: Option<Value>,
     },
+    /// The results of `function`, a user function, for the elements of `source`.
+    Map { source: Rc<Node>, function: Value },
+    /// The elements of `source` for which `function`, a user function, gives true.
+    Filter { source: Rc<Node>, function: Value },
     /// Tuples of the elements at chosen positions of the lists `sources`,
     /// whose lengths are `lengths`. The next choice is `positions`; once
     /// `done`, they are those of the last one. `k` is zero for a product, and
@@ -167,6 +173,17 @@ pub(crate) enum Stage {
         positions: Vec<usize>,
         done: bool,
     },
+}
+
+impl Stage {
+    /// The `filter`, or else the `map`, of `source` by `function`.
+    pub(crate) const fn applied(source: Rc<Node>, function: Value, is_filter: bool) -> Self {
+        if is_filter {
+            Self::Filter { source, function }
+        } else {
+            Self::Map { source, function }
+        }
+    }
 }
 
 impl IteratorValue {
@@ -266,6 +283,45 @@ impl IteratorValue {
             right: Rc::clone(&other.root),
             pending: None,
         };
+        Ok(Self::new(stage, cost, forecast))
+    }
+
+    /// The results of the user function `function` for the elements of `self`, which
+    /// is shared and not copied. Nothing is called before a step needs the result, and
+    /// then with the element as the only argument.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Unsupported)` when `function` is no user function; otherwise as
+    /// [`Text::new`](super::Text::new).
+    pub fn map(&self, function: &Value, context: &mut Context) -> Result<Self> {
+        self.apply(function, false, context)
+    }
+
+    /// The elements of `self` for which the user function `function` gives
+    /// [`Truth::True`](crate::Truth::True). Otherwise as [`map`](Self::map).
+    ///
+    /// # Errors
+    ///
+    /// As [`map`](Self::map).
+    pub fn filter(&self, function: &Value, context: &mut Context) -> Result<Self> {
+        self.apply(function, true, context)
+    }
+
+    fn apply(&self, function: &Value, is_filter: bool, context: &mut Context) -> Result<Self> {
+        context.charge(1)?;
+        if function.as_user_function().is_none() {
+            return Err(Error::new(
+                FaultKind::Unsupported,
+                None,
+                "an iteration applies user functions only",
+            ));
+        }
+        let held = grow(self.root.cost, function.storage(), context)?;
+        let forecast = applied_forecast(self.forecast(), is_filter, context)?;
+        let cost = admit_stage(&forecast, held, context)?;
+        let (source, function) = (Rc::clone(&self.root), function.clone());
+        let stage = Stage::applied(source, function, is_filter);
         Ok(Self::new(stage, cost, forecast))
     }
 
@@ -381,10 +437,14 @@ impl IteratorValue {
     ///
     /// A `zip` asks one of its sides in each step, first the left one and then
     /// the right one, so a step that gets an element from the left side only
-    /// answers [`IteratorStep::Skip`]. The bits of an integer are checked against
-    /// `max_integer_bits` by the step that yields it. The outcome is always
-    /// [`Settled::Value`]; the state is left for a planned stage whose predicate
-    /// may be undecided.
+    /// answers [`IteratorStep::Skip`], and so does a step in which the function of a
+    /// `filter` gives false. The bits of an integer are checked against
+    /// `max_integer_bits` by the step that yields it.
+    ///
+    /// The functions of a `map` and a `filter` run as in a program outside a session.
+    /// The step ends in a state when a function does, and with
+    /// [`MathState::Undecided`](crate::MathState::Undecided) when that of a `filter`
+    /// gives [`Truth::Unknown`](crate::Truth::Unknown).
     ///
     /// ```
     /// use kalyx::context::CancelFlag;
@@ -414,31 +474,34 @@ impl IteratorValue {
     /// `ResourceLimit` when the iterator and what the step makes do not fit
     /// beside what the context retains, naming `max_nodes` or
     /// `max_storage_bytes`, or naming `max_integer_bits`, `max_depth` or
-    /// `max_work`; `Cancelled` or `DeadlineExceeded` on interruption.
+    /// `max_work`; `Cancelled` or `DeadlineExceeded` on interruption. With a function,
+    /// also the errors of its call, `Fault(InvalidBinding)` when it has not one
+    /// parameter, and `Fault(Unsupported)` when that of a `filter` gives no truth value.
     pub fn step(&self, context: &mut Context) -> Result<Settled<IteratorAdvance>> {
-        let mark = context.mark();
-        let result = driver::step(self, context);
-        context.restore(mark);
-        result.map(Settled::Value)
+        match command::iterate_alone(Iteration::step(self, context)?, context)? {
+            Settled::Value(Iterated::Step(advance)) => Ok(Settled::Value(advance)),
+            Settled::Value(Iterated::List(_)) => Err(driver::unasked()),
+            Settled::State(state) => Ok(Settled::State(state)),
+        }
     }
 
     /// The list of all elements, in their order.
     ///
     /// The forecast is checked before the first step and without a charge, so an
     /// iterator that never ends is refused at once. Every element is then
-    /// admitted beside the iterator and the elements before it. As for
-    /// [`step`](Self::step), the outcome is always [`Settled::Value`].
+    /// admitted beside the iterator and the elements before it. A state ends the
+    /// list as it does a [`step`](Self::step), and no part of the list is given.
     ///
     /// # Errors
     ///
     /// As [`step`](Self::step), and `ResourceLimit` naming `max_nodes` for an
     /// iterator that never ends.
     pub fn materialize(&self, context: &mut Context) -> Result<Settled<Value>> {
-        self.preflight(context)?;
-        let mark = context.mark();
-        let result = driver::collect(self, context);
-        context.restore(mark);
-        result.map(Settled::Value)
+        match command::iterate_alone(Iteration::list(self, context)?, context)? {
+            Settled::Value(Iterated::List(list)) => Ok(Settled::Value(list)),
+            Settled::Value(Iterated::Step(_)) => Err(driver::unasked()),
+            Settled::State(state) => Ok(Settled::State(state)),
+        }
     }
 
     /// Refuses to materialize an iterator whose list of elements cannot fit
@@ -469,8 +532,9 @@ impl IteratorValue {
     }
 
     /// The display text, which names the root stage and its state. A value that
-    /// the stage holds is written as the name of its kind, and the sides of a
-    /// zip are left out, so the text neither walks nor shows what is nested.
+    /// the stage holds is written as the name of its kind, a function as its own name,
+    /// and the stages below are left out, so the text neither walks nor shows what is
+    /// nested.
     pub(in crate::value) fn format_display(&self, context: &mut Context) -> Result<String> {
         let mut out = String::new();
         write_stage(&self.root.stage, &mut out, context)?;
@@ -569,6 +633,23 @@ pub(crate) fn zip_forecast(
     };
     context.charge(forecast_bytes(smaller))?;
     Ok(smaller.clone())
+}
+
+/// The forecast of a `map` over a source with the forecast `source`, which is the
+/// same, or of a `filter`, which can leave out any element.
+pub(crate) fn applied_forecast(
+    source: &IteratorForecast,
+    is_filter: bool,
+    context: &mut Context,
+) -> Result<IteratorForecast> {
+    let forecast = match source {
+        IteratorForecast::Exact(count) if is_filter && !count.is_zero() => {
+            &IteratorForecast::Unknown
+        }
+        _ => source,
+    };
+    context.charge(forecast_bytes(forecast))?;
+    Ok(forecast.clone())
 }
 
 /// The bytes of a forecast in the cost of its stage: those of the number of
@@ -704,6 +785,14 @@ fn write_stage(stage: &Stage, out: &mut String, context: &mut Context) -> Result
             push_charged(out, "iterator(zip, pending=", context)?;
             push_charged(out, pending, context)?;
         }
+        Stage::Map { function, .. } => {
+            push_charged(out, "iterator(map, function=", context)?;
+            push_charged(out, function_name(function)?, context)?;
+        }
+        Stage::Filter { function, .. } => {
+            push_charged(out, "iterator(filter, function=", context)?;
+            push_charged(out, function_name(function)?, context)?;
+        }
         Stage::Enumeration {
             kind,
             lengths,
@@ -722,6 +811,18 @@ fn write_stage(stage: &Stage, out: &mut String, context: &mut Context) -> Result
         }
     }
     push_charged(out, ")", context)
+}
+
+/// The name of the user function `value`.
+fn function_name(value: &Value) -> Result<&str> {
+    match value.as_user_function() {
+        Some(function) => Ok(function.definition().name()),
+        None => Err(Error::new(
+            FaultKind::Internal,
+            None,
+            "a stage applies a value that is no function",
+        )),
+    }
 }
 
 /// Appends lengths or positions as `[2, 3]`, charging one unit for each beside

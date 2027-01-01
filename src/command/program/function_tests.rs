@@ -32,7 +32,7 @@ impl Outer {
     }
 
     /// The names, and then the functions, each of which sees those before it.
-    fn with(names: &[(&str, &str)], functions: &[&str]) -> Self {
+    pub(super) fn with(names: &[(&str, &str)], functions: &[&str]) -> Self {
         let mut outer = Self::new(names, "");
         for source in functions {
             outer.define(source);

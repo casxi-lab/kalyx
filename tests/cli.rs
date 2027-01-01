@@ -259,7 +259,7 @@ fn usage_errors_exit_with_2_and_write_no_line() {
 
 /// The operations that require operands beside the input, each with these
 /// roles, written out apart from the dispatch table.
-const REQUIRED_ROLES: [(&str, &[&str]); 57] = [
+const REQUIRED_ROLES: [(&str, &[&str]); 59] = [
     ("divrem", &["divisor"]),
     ("gcd", &["right"]),
     ("gcdex", &["right"]),
@@ -311,6 +311,8 @@ const REQUIRED_ROLES: [(&str, &[&str]); 57] = [
     ("col-lookup", &["key"]),
     ("col-contains", &["key"]),
     ("iter-range", &["end"]),
+    ("iter-map", &["function"]),
+    ("iter-filter", &["function"]),
     ("iter-zip", &["right"]),
     ("iter-permutations", &["count"]),
     ("iter-combinations", &["count"]),
@@ -689,7 +691,9 @@ fn without_a_form(rows: &[Row]) -> Vec<&'static str> {
 // these return errors in both stateless modes.
 #[test]
 fn every_operation_can_be_written_in_both_modes() {
-    const NEEDS_STORED_VALUE: [&str; 6] = [
+    const NEEDS_STORED_VALUE: [&str; 8] = [
+        "iter-map",
+        "iter-filter",
         "iter-zip",
         "iter-collect",
         "iter-step",
@@ -740,7 +744,7 @@ fn an_operation_without_a_form_fails_the_check() {
 
 #[test]
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
-    assert_eq!(REQUESTS.len(), 130);
+    assert_eq!(REQUESTS.len(), 132);
     assert_every_entry_gives(&REQUESTS);
 }
 
