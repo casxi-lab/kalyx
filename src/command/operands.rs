@@ -91,7 +91,8 @@ impl Signature {
     /// `complex`, `complex-roots`, `conjugate`, `norm2`, `complex-minpoly`,
     /// `complex-real`, `complex-imag`, `ineq`, `interval`, `set`,
     /// `set-complement`, `rel-not`, `col-len`, `literal`, `iter-repeat`,
-    /// `iter-list`, `iter-collect`, and `iter-step`.
+    /// `iter-list`, `iter-collect`, `iter-step`, `encode-value`, `decode-value`,
+    /// and `value-digest`.
     pub(super) const INPUT_ONLY: Self = Self { roles: &[] };
 }
 

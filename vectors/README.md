@@ -37,6 +37,9 @@ rows of the pending slices. [Full vectors](#full-vectors) states where the
 files come from, how their fields are written, how their values map to kalyx
 and how the tests read them.
 
+`value_encoding.tsv` holds 126 vectors of the value encoding of release 0.3: 76 encodings
+and 50 malformed inputs. [Value encodings](#value-encodings) states its format.
+
 ## Format
 
 `r02.tsv` is plain TSV: UTF-8 text with tab-separated columns, no comment
@@ -110,6 +113,34 @@ the limit it exceeds, so it does not depend on a default value:
 `max_depth=32` for `right_depth_limit_1` is below the default of 128 (of
 `Limits` and of the earlier implementation), so that 64 right-nested sums
 exceed it however nesting depth is counted.
+
+## Value encodings
+
+`value_encoding.tsv` has the same plain form as `r02.tsv`, with the header row
+
+```text
+id	encoding	result	sha256
+```
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the vector. |
+| `encoding` | The bytes, in lowercase hexadecimal digits, from the version byte on; `-` for the input without bytes. |
+| `result` | `ok` for bytes that encode a value, or the error kind that decoding them under `Limits::default()` ends with. |
+| `sha256` | For `ok`, the SHA-256 digest of the bytes, in the same digits; for an error, `-`. |
+
+The bytes of an `ok` vector are the only encoding of their value: decoding and encoding
+again gives them back. They cover each of the 50 value kinds that the library encodes, the
+rings of an erased polynomial, the stages and states of iterators, empty and nested
+containers, and values of the greatest default depth. The
+[contract of the encoding](../docs/components/encoding/contract.md) states the format of the
+bytes.
+
+The rows are those of `tests/support/encoding_seeds.tsv`, which marks the fields of each
+input for the mutation tests, and the digests were computed outside the library.
+`tests/encoding_commands.rs` compares the two files and reproduces every vector by the
+functions of the library and by the operations `encode-value`, `decode-value` and
+`value-digest`.
 
 ## Full vectors
 

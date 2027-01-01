@@ -1222,7 +1222,7 @@ fn value_collection_and_iterator_commands(
     context: &mut Context,
 ) -> (&'static str, Option<Vec<u8>>) {
     let limits = *context.limits();
-    let steps: [(Request, Limits, &str, bool); 23] = [
+    let steps: [(Request, Limits, &str, bool); 27] = [
         (
             Request::new("literal", "", "list(1, \"a\", true)"),
             limits,
@@ -1357,6 +1357,30 @@ fn value_collection_and_iterator_commands(
             Request::new("col-len", "", "missing"),
             limits,
             "UnknownSymbol",
+            true,
+        ),
+        (
+            Request::new("encode-value", "", "[1, {a: \"x\"}, (2, true)]"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("value-digest", "", "[1, {a: \"x\"}, (2, true)]"),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("decode-value", "", "\"014402ff6869\""),
+            limits,
+            "ok",
+            true,
+        ),
+        (
+            Request::new("decode-value", "", "\"014403ff6869\""),
+            limits,
+            "InvalidEncoding",
             true,
         ),
         (
@@ -2168,6 +2192,7 @@ fn result_kind(outcome: &Outcome) -> &'static str {
             ErrorKind::Fault(FaultKind::Internal) => "Internal",
             ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain",
             ErrorKind::Fault(FaultKind::InvalidInterval) => "InvalidInterval",
+            ErrorKind::Fault(FaultKind::InvalidEncoding) => "InvalidEncoding",
             ErrorKind::Fault(FaultKind::ContradictoryAssumptions) => "ContradictoryAssumptions",
             _ => "another kind",
         },

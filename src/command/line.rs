@@ -373,6 +373,25 @@ pub fn serialize(outcome: &Outcome, context: &mut Context) -> Result<Vec<u8>> {
             |ctx| super::numerical::format_rounded_real(rounded, ctx),
             context,
         ),
+        Ok(Settled::Value(Answer::Evidence(evidence))) => write_precharged_answer_line(
+            outcome,
+            b"evidence",
+            |ctx| {
+                let keyword = super::evidence_keyword(*evidence);
+                ctx.charge_output(keyword.len() as u64)?;
+                Ok(String::from(keyword))
+            },
+            context,
+        ),
+        Ok(Settled::Value(Answer::Binary64Value(scalar))) => {
+            write_precharged_answer_line(outcome, b"binary64", |ctx| scalar.display(ctx), context)
+        }
+        Ok(Settled::Value(Answer::Polynomial(polynomial))) => write_precharged_answer_line(
+            outcome,
+            b"polynomial",
+            |ctx| polynomial.display(ctx),
+            context,
+        ),
         Ok(Settled::State(state)) => {
             write_line(b"state", outcome, &[state_name(*state).to_vec()], context)
         }

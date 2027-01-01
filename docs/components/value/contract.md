@@ -68,7 +68,10 @@ of `literal` and of `iter-collect`, holds a `Value` of the kind `list`;
 `iter-step`), `Answer::Map` and `Answer::Iterator` (returned by the
 [iterator commands](#iterator-commands)) hold a `Value` of their kind, and
 `Answer::Truth` holds a `Truth`; `Answer::AssumptionScope`, the answer of
-`assume` and `assumptions`, holds an `Assumptions`. The requirement IDs
+`assume` and `assumptions`, holds an `Assumptions`; `Answer::Evidence`,
+`Answer::Binary64Value` and `Answer::Polynomial`, which `decode-value` and the
+commands that take a part out of a decoded collection give, hold an `Evidence`, a
+`Binary64Value` and an `ErasedPolynomial`. The requirement IDs
 `COL-R01` through `COL-R20` are carried from the reference collection contract
 at
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:docs/domains/cross-cutting/collections/requirements.md`
@@ -1297,7 +1300,7 @@ and the [iterator commands](#iterator-commands), which return values of
 | 34 | `sum` | `TermKind::Sum` | `0x21` | Yes | Canonically ordered monomial sum |
 | 35 | `condition` | `TermKind::Condition` | `0x22` | Yes | Canonical boolean combination of atomic relations and predicates |
 | 36 | `truth` | `Truth` (unified with `Boolean` in 0.3) | `0x23` | Yes (`true`, `false`; `unknown` display only) | `true`, `false`, or `unknown` |
-| 37 | `evidence` | `Evidence` (sub-value) | `0x24` | No | `proved`, `refuted`, `numeric-evidence`, or `unknown` (display grammar) |
+| 37 | `evidence` | `Answer::Evidence`, and a sub-value of `Answer::Query` | `0x24` | No (`decode-value` command) | `proved`, `refuted`, `numeric-evidence`, or `unknown` (display grammar) |
 
 ### New constructible kinds in release 0.3 (16 kinds, tags `0x40..=0x4F`)
 
@@ -1315,9 +1318,9 @@ and the [iterator commands](#iterator-commands), which return values of
 | 47 | `iterator` | Controlled iteration | `0x49` | No (`iter-*` commands) | [Root stage with its state](#display-of-iterators), without the values that it holds; no element is computed |
 | 48 | `user-function` | User functions and programs | `0x4A` | Yes (`fn ...`) | Canonical signature `fn <name>(<params>)`, mode (`=` or `:=`), canonical body, and UTF-8 sorted captures |
 | 49 | `program` | User functions and programs | `0x4B` | Yes (`program { ... }`) | Compiled canonical statement-block AST `program { <stmts> }` |
-| 50 | `binary64` | Value model / scalar float | `0x4C` | No (library API / wire decode) | `binary64(0x<16-hex>)` (fixed 28 bytes, pure integer bit shifts, distinguishes `+0.0` and `-0.0`) |
+| 50 | `binary64` | Value model / scalar float | `0x4C` | No (`decode-value` command) | `binary64(0x<16-hex>)` (fixed 28 bytes, pure integer bit shifts, distinguishes `+0.0` and `-0.0`) |
 | 51 | `random-stream` | Reproducible randomness | `0x4D` | No (random stream commands) | Deterministic descriptor `random-stream(<alg>, key=..., counter=..., path=...)` |
-| 52 | `polynomial` | Value model (`ErasedPolynomial`) | `0x4E` | No (library / erased polynomial) | Canonical `<domain_header>:<var>:<sparse_terms>` with explicit parent domain header and canonical term order |
+| 52 | `polynomial` | Value model (`ErasedPolynomial`) | `0x4E` | No (`decode-value` command) | Canonical `<domain_header>:<var>:<sparse_terms>` with explicit parent domain header and canonical term order |
 | 53 | `assumption-scope` | Assumptions and sessions | `0x4F` | Yes (`scope_input`, and `-` for no facts) | The [text of the scope](../assumptions/contract.md#text-of-a-scope) without braces, sorted by symbol, as in the assumptions field of an answer line, and `-` for a scope without facts |
 
 ### Reserved non-constructible slots (4 slots, tags `0xC0..=0xC3`)

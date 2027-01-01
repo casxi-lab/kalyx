@@ -322,7 +322,7 @@ mod tests {
     use super::*;
 
     // Evidence, positive: each of the four kinds of evidence comes out of a
-    // conjunction. No public entry of the library produces numerical
+    // conjunction. No public entry of the library computes numerical
     // evidence yet except by combining evidence that is already numerical,
     // so this test gives it to the conjunction as an operand.
     #[test]
