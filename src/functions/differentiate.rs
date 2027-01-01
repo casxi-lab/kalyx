@@ -8,6 +8,8 @@
 //! differentiation never invokes [`FunctionValue::refine`]'s value-rewriting
 //! rules.
 
+use std::cmp::Ordering;
+
 use crate::assumptions::{Assumptions, Property};
 use crate::number::{Integer, Rational};
 use crate::registry::{
@@ -394,10 +396,14 @@ pub(super) fn differentiate(
                     && diff.term.children().len() == 3
                     && diff.term.children()[0].equals(&interior_guard, context)?
                     && diff.term.children()[2].equals(&formal, context)?;
-                if already_guarded {
+                // Where both sides are the formal derivative of the whole, the guard
+                // would only ask for a truth value of its own.
+                let formal_cond = Term::defined(&formal, context)?;
+                let formal_alone = diff.term.equals(&formal, context)?
+                    && diff.cond.equals(&formal_cond, context)?;
+                if already_guarded || formal_alone {
                     (diff.term, diff.cond)
                 } else {
-                    let formal_cond = Term::defined(&formal, context)?;
                     let true_cond = Term::truth(true, context)?;
                     let guarded_term =
                         Term::piecewise(&interior_guard, &diff.term, &formal, context)?;
@@ -748,6 +754,9 @@ enum InteriorStep {
 
 /// Iteratively computes the interior condition of `cond` with respect to
 /// `variable` under `scope`, using an explicit heap stack.
+///
+/// Where `cond` is true, the result is true or false: an operand of an `or` that can
+/// have no truth value beside a true one is written as [`decided`] does.
 pub(super) fn domain_interior(
     cond: &Term,
     variable: &str,
@@ -868,10 +877,27 @@ pub(super) fn domain_interior(
                 }
                 let start = vals.len() - count;
                 let interiors: Vec<Term> = vals.drain(start..).collect();
+                let mut known = Vec::with_capacity(count);
+                for (branch, interior) in branches.iter().zip(&interiors) {
+                    known.push(match domain::is_truth(interior) {
+                        Some(true) => None,
+                        _ => Some(operands(branch, true, context)?),
+                    });
+                }
+                let given = given_by_each(&known, context)?;
                 let mut disjuncts = Vec::with_capacity(count);
-                for (branch, interior) in branches.into_iter().zip(interiors) {
+                for (index, interior) in interiors.iter().enumerate() {
                     context.charge(DIFF_CHARGE)?;
-                    disjuncts.push(Term::and(&[branch, interior], context)?);
+                    let mut branch = branches[index].clone();
+                    if domain::is_truth(interior) != Some(false)
+                        && can_be_undecided(index, &branches, &known, &given, scope, context)?
+                    {
+                        branch = decided(&branch, scope, context)?;
+                        if refutes(&branch, &branch, context)? {
+                            continue; // It is true nowhere.
+                        }
+                    }
+                    disjuncts.push(Term::and(&[branch, interior.clone()], context)?);
                 }
                 vals.push(Term::or(&disjuncts, context)?);
             }
@@ -885,6 +911,323 @@ pub(super) fn domain_interior(
     }
     vals.pop()
         .ok_or_else(|| domain::internal("missing root result in domain_interior"))
+}
+
+/// Whether the branch at `index` can have no truth value where another one is true and
+/// has another interior than `true`, which are the ones with `known` operands.
+///
+/// It cannot where its operands have the values that they need everywhere, or where the
+/// other one, being true, gives them: an operand of an order comparison has to be one of
+/// an order comparison there, too, since it has to be real. It cannot either where one
+/// of the two refutes the other. The operands that each of the others gives are `given`.
+fn can_be_undecided(
+    index: usize,
+    branches: &[Term],
+    known: &[Option<Vec<Operand>>],
+    given: &[Operand],
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<bool> {
+    let branch = &branches[index];
+    let mut needed = Vec::new();
+    for operand in operands(branch, false, context)? {
+        let total = refine::is_domain_total_untracked(&operand.0, context)?
+            && (!operand.1 || is_proved_real(&operand.0, scope, context)?);
+        if !total && !holds_operands(given, std::slice::from_ref(&operand), context)? {
+            needed.push(operand);
+        }
+    }
+    if needed.is_empty() {
+        return Ok(false);
+    }
+    for (at, (other, known)) in branches.iter().zip(known).enumerate() {
+        context.charge(DIFF_CHARGE)?;
+        let Some(known) = known.as_ref().filter(|_| at != index) else {
+            continue;
+        };
+        if !refutes(other, branch, context)?
+            && !refutes(branch, other, context)?
+            && !holds_operands(known, &needed, context)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// An operand of a comparison or a predicate, and whether it has to be real.
+type Operand = (Term, bool);
+
+/// The operands of the comparisons and predicates of `cond`, but for rational numbers;
+/// with `when_true`, only of those that have a truth value wherever `cond` is true.
+fn operands(cond: &Term, when_true: bool, context: &mut Context) -> Result<Vec<Operand>> {
+    let mut steps = vec![(cond.clone(), false)];
+    let mut found = Vec::new();
+    while let Some((cond, negated)) = steps.pop() {
+        context.charge(DIFF_CHARGE)?;
+        match cond.as_condition() {
+            Some((CondShape::Not, [inner])) => steps.push((inner.clone(), !negated)),
+            Some((shape @ (CondShape::And | CondShape::Or), children)) => {
+                if !when_true || matches!(shape, CondShape::And) ^ negated {
+                    steps.extend(children.iter().map(|child| (child.clone(), negated)));
+                }
+            }
+            _ => {
+                if let Some((operands, real)) = operands_with_a_value(&cond) {
+                    let terms = operands.iter().filter(|term| term.as_number().is_none());
+                    found.extend(terms.map(|term| (term.clone(), real)));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The operands of the shortest of `known` that each of the others holds, too, so that
+/// the work does not grow with the square of the number of branches where all of them give
+/// the same operand; none for a few of them, where comparing each two is less work.
+fn given_by_each(known: &[Option<Vec<Operand>>], context: &mut Context) -> Result<Vec<Operand>> {
+    if known.iter().flatten().count() < 5 {
+        return Ok(Vec::new());
+    }
+    let shortest = known.iter().flatten().min_by_key(|operands| operands.len());
+    let mut given = shortest.cloned().unwrap_or_default();
+    for other in known.iter().flatten() {
+        let mut held = Vec::new();
+        for operand in given {
+            if holds_operands(other, std::slice::from_ref(&operand), context)? {
+                held.push(operand);
+            }
+        }
+        given = held;
+    }
+    Ok(given)
+}
+
+/// Whether each operand of `needed` is one of `known`, and a real one where it has to be.
+fn holds_operands(known: &[Operand], needed: &[Operand], context: &mut Context) -> Result<bool> {
+    for (operand, real) in needed {
+        let mut held = false;
+        for (other, other_real) in known {
+            context.charge(DIFF_CHARGE)?;
+            if (*other_real || !real) && other.equals(operand, context)? {
+                held = true;
+                break;
+            }
+        }
+        if !held {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn is_proved_real(term: &Term, scope: &Assumptions, context: &mut Context) -> Result<bool> {
+    Ok(scope.query(term, Property::Real, context)? == (Truth::True, Evidence::Proved))
+}
+
+/// The operands of the comparison or the predicate `atom`, which need a value for it to
+/// have a truth value, and whether they also have to be real.
+fn operands_with_a_value(atom: &Term) -> Option<(&[Term], bool)> {
+    match atom.as_condition() {
+        Some((CondShape::Comparison(relation), operands)) => {
+            Some((operands, !matches!(relation, Relation::Eq | Relation::Ne)))
+        }
+        Some((CondShape::Predicate(_), operands)) => Some((operands, false)),
+        _ => None,
+    }
+}
+
+/// The operands of an `and`, or `cond` itself: sorted, as every connective holds them.
+fn conjuncts(cond: &Term) -> &[Term] {
+    match cond.as_condition() {
+        Some((CondShape::And, parts)) => parts,
+        _ => std::slice::from_ref(cond),
+    }
+}
+
+/// Whether the sorted `terms` hold `part`.
+fn holds(terms: &[Term], part: &Term, context: &mut Context) -> Result<bool> {
+    let (mut low, mut high) = (0, terms.len());
+    while low < high {
+        context.charge(DIFF_CHARGE)?;
+        let middle = low + (high - low) / 2;
+        match terms[middle].compare(part, context)? {
+            Ordering::Equal => return Ok(true),
+            Ordering::Less => low = middle + 1,
+            Ordering::Greater => high = middle,
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `cond` is false wherever `other` is true, or the reverse, since a conjunct
+/// `not(c)` of `cond` negates `other` or a part of it: `c`, or every operand of the
+/// `and` `c`, is a conjunct of `other`, or `other` or a conjunct of it is an operand of
+/// the `or` `c`.
+fn refutes(cond: &Term, other: &Term, context: &mut Context) -> Result<bool> {
+    let parts = conjuncts(other);
+    for conjunct in conjuncts(cond) {
+        context.charge(DIFF_CHARGE)?;
+        let Some((CondShape::Not, [inner])) = conjunct.as_condition() else {
+            continue;
+        };
+        let whole = std::slice::from_ref(inner);
+        let (every, any): (&[Term], &[Term]) = match inner.as_condition() {
+            Some((CondShape::And, operands)) => (operands, &[]),
+            Some((CondShape::Or, operands)) => (whole, operands),
+            _ => (whole, &[]),
+        };
+        let mut negated = true;
+        for part in every {
+            negated = negated && holds(parts, part, context)?;
+        }
+        if !any.is_empty() {
+            for part in std::iter::once(other).chain(parts) {
+                negated = negated || holds(any, part, context)?;
+            }
+        }
+        if negated {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// One step on the explicit heap stack of [`decided`].
+enum DecidedStep {
+    /// `in_or`: the condition is a part of an `or`, so that it can be false where the
+    /// whole is true.
+    Visit {
+        cond: Term,
+        negated: bool,
+        in_or: bool,
+    },
+    Finish {
+        is_and: bool,
+        count: usize,
+    },
+}
+
+/// A condition that is true where `cond` is and false elsewhere, also where `cond` has
+/// no truth value: each comparison and each predicate is joined with the condition that
+/// it has a truth value. A part of an `or` is not where the parts of `cond` that have to
+/// be true share its operands: where one of these has no value, the whole is false.
+fn decided(cond: &Term, scope: &Assumptions, context: &mut Context) -> Result<Term> {
+    let known = operands(cond, true, context)?;
+    let mut steps = vec![DecidedStep::Visit {
+        cond: cond.clone(),
+        negated: false,
+        in_or: false,
+    }];
+    let mut vals: Vec<Term> = Vec::new();
+    let mut joined = false;
+    while let Some(step) = steps.pop() {
+        context.charge(DIFF_CHARGE)?;
+        match step {
+            DecidedStep::Visit {
+                cond,
+                negated,
+                in_or,
+            } => match cond.as_condition() {
+                Some((CondShape::Not, [inner])) => steps.push(DecidedStep::Visit {
+                    cond: inner.clone(),
+                    negated: !negated,
+                    in_or,
+                }),
+                Some((shape @ (CondShape::And | CondShape::Or), children)) => {
+                    let is_and = matches!(shape, CondShape::And) ^ negated;
+                    steps.push(DecidedStep::Finish {
+                        is_and,
+                        count: children.len(),
+                    });
+                    for child in children.iter().rev() {
+                        steps.push(DecidedStep::Visit {
+                            cond: child.clone(),
+                            negated,
+                            in_or: in_or || !is_and,
+                        });
+                    }
+                }
+                _ => {
+                    let mut parts = Vec::new();
+                    if !in_or
+                        || !holds_operands(&known, &operands(&cond, false, context)?, context)?
+                    {
+                        parts = truth_conditions(&cond, scope, context)?;
+                    }
+                    joined |= !parts.is_empty();
+                    parts.push(if negated {
+                        Term::not(&cond, context)?
+                    } else {
+                        cond
+                    });
+                    vals.push(domain::conjoin(&parts, context)?);
+                }
+            },
+            DecidedStep::Finish { is_and, count } => {
+                if vals.len() < count {
+                    return Err(domain::internal("stack underflow in decided"));
+                }
+                let parts: Vec<Term> = vals.drain(vals.len() - count..).collect();
+                vals.push(if is_and {
+                    Term::and(&parts, context)?
+                } else {
+                    Term::or(&parts, context)?
+                });
+            }
+        }
+    }
+    match vals.pop() {
+        Some(whole) if joined => Ok(whole),
+        _ => Ok(cond.clone()),
+    }
+}
+
+/// `cond`, joined with the conditions that `atom` has a truth value: false where it has
+/// none.
+fn with_truth_conditions(
+    cond: Term,
+    atom: &Term,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<Term> {
+    let mut parts = truth_conditions(atom, scope, context)?;
+    parts.push(cond);
+    domain::conjoin(&parts, context)
+}
+
+/// Where the comparison or the predicate `atom` has a truth value: the conjuncts of
+/// that condition under `scope`, none where it always has one.
+///
+/// An operand that holds a `piecewise`, a `substitute` or a `derivative` counts as
+/// `defined(...)`, since the domain of nested ones can be exponentially longer than
+/// they are. An order comparison also needs real operands.
+fn truth_conditions(atom: &Term, scope: &Assumptions, context: &mut Context) -> Result<Vec<Term>> {
+    let Some((operands, ordered)) = operands_with_a_value(atom) else {
+        return Ok(Vec::new());
+    };
+    let mut parts = Vec::new();
+    for operand in operands {
+        context.charge(DIFF_CHARGE)?;
+        if super::series::contains_formal(operand, context)? {
+            parts.push(Term::defined(operand, context)?);
+        } else {
+            parts.extend(refine::erased_term_domain(
+                std::slice::from_ref(operand),
+                context,
+            )?);
+        }
+        if ordered && !is_proved_real(operand, scope, context)? {
+            parts.push(Term::property("real", operand, context)?);
+        }
+    }
+    let domain = domain::conjoin(&parts, context)?;
+    let domain = refine::simplify_condition_only(&domain, scope, context)?;
+    Ok(match domain::is_truth(&domain) {
+        Some(true) => Vec::new(),
+        _ => conjuncts(&domain).to_vec(),
+    })
 }
 
 /// Computes the interior of a comparison atom `lhs relation rhs` (or its
@@ -1070,12 +1413,23 @@ fn predicate_interior(
 
 /// One step on the explicit heap stack of [`stability`].
 enum StabilityStep {
-    Visit(Term),
-    FinishConjoin { count: usize },
+    /// `joined`: the condition is a part of an `and` or an `or`.
+    Visit {
+        cond: Term,
+        joined: bool,
+    },
+    FinishConjoin {
+        count: usize,
+    },
 }
 
 /// Iteratively computes a condition guaranteeing that `cond` is locally constant
 /// with respect to `variable`, using only legal release-0.2 condition grammar.
+///
+/// Where `cond` has a truth value, the result is true or false: a part of an `and` or an
+/// `or` can have none there, and its stability then is false where it can change with
+/// `variable`. It is true for a part without `variable`, which has the same truth value,
+/// or none, beside the point, and for `is_complex`, which is never false.
 pub(super) fn stability(
     cond: &Term,
     variable: &str,
@@ -1083,13 +1437,16 @@ pub(super) fn stability(
     scope: &Assumptions,
     context: &mut Context,
 ) -> Result<Term> {
-    let mut steps = vec![StabilityStep::Visit(cond.clone())];
+    let mut steps = vec![StabilityStep::Visit {
+        cond: cond.clone(),
+        joined: false,
+    }];
     let mut vals: Vec<Term> = Vec::new();
 
     while let Some(step) = steps.pop() {
         context.charge(DIFF_CHARGE)?;
         match step {
-            StabilityStep::Visit(node) => {
+            StabilityStep::Visit { cond: node, joined } => {
                 let Some((shape, children)) = node.as_condition() else {
                     return Err(domain::internal("non-condition term in stability"));
                 };
@@ -1106,14 +1463,20 @@ pub(super) fn stability(
                         let Some(inner) = children.first() else {
                             return Err(domain::internal("not condition without child"));
                         };
-                        steps.push(StabilityStep::Visit(inner.clone()));
+                        steps.push(StabilityStep::Visit {
+                            cond: inner.clone(),
+                            joined,
+                        });
                     }
                     CondShape::And | CondShape::Or => {
                         steps.push(StabilityStep::FinishConjoin {
                             count: children.len(),
                         });
                         for child in children.iter().rev() {
-                            steps.push(StabilityStep::Visit(child.clone()));
+                            steps.push(StabilityStep::Visit {
+                                cond: child.clone(),
+                                joined: true,
+                            });
                         }
                     }
                     CondShape::Comparison(relation) => {
@@ -1148,7 +1511,12 @@ pub(super) fn stability(
                         {
                             let diff = lhs.subtract(rhs, context)?;
                             let zero = Term::number(Rational::from(0_i64), context)?;
-                            vals.push(Term::comparison(Relation::Ne, &diff, &zero, context)?);
+                            let stab = Term::comparison(Relation::Ne, &diff, &zero, context)?;
+                            vals.push(if joined {
+                                with_truth_conditions(stab, &node, scope, context)?
+                            } else {
+                                stab
+                            });
                         } else {
                             vals.push(Term::truth(false, context)?);
                         }
@@ -1187,7 +1555,11 @@ pub(super) fn stability(
                             "integer" | "real" => Term::truth(false, context)?,
                             _ => Term::truth(false, context)?,
                         };
-                        vals.push(stab);
+                        vals.push(if joined && domain::is_truth(&stab).is_none() {
+                            with_truth_conditions(stab, &node, scope, context)?
+                        } else {
+                            stab
+                        });
                     }
                     CondShape::Defined => {
                         vals.push(Term::truth(false, context)?);

@@ -258,7 +258,11 @@
 //!   returns a record with `algorithm`, `consumed`, the `stream` after them and the
 //!   list `values` as [`Answer::Record`];
 //! - `rand-permute` gives the elements of the list `input` in a random order from
-//!   the required `stream`, in such a record with the list `value`.
+//!   the required `stream`, in such a record with the list `value`;
+//! - `deps` compiles `input` according to the optional `kind` (`expr`, `fn`,
+//!   `program` or `call`; default `expr`) without substituting or evaluating
+//!   bindings, and returns the direct session binding names read by it in UTF-8
+//!   byte order as [`Answer::List`].
 //!
 //! `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
 //! `assumptions`, `series-coeff`, `fn` and `call` need a session and run only through
@@ -304,6 +308,7 @@
 
 mod bindings;
 mod collection;
+mod dependencies;
 mod dispatch;
 mod encoding;
 mod iterator;
@@ -1401,7 +1406,7 @@ pub enum Answer {
     RoundedReal(RoundedReal),
     /// A value of the kind `list`, whose elements [`Value::as_list`] gives
     /// (`session-vars`, `col-elem`, `col-slice`, `col-concat`, `col-field`,
-    /// `col-lookup`, `literal`, `iter-collect`).
+    /// `col-lookup`, `literal`, `iter-collect`, `deps`).
     List(Value),
     /// An assumption scope: what is assumed of each symbol (`assume`,
     /// `assumptions`).

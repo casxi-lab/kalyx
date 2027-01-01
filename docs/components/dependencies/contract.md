@@ -29,42 +29,43 @@ random streams to
 to [terms](../terms/contract.md#conditions-formal-calls-and-free-symbols), and
 request accounting to [context](../context/contract.md).
 
-**Status.** Planned for release 0.3, but for two parts. The library entries
-`encode_value`, `decode_value`, `value_digest` and `compute_cache_key` of
-`kalyx::encoding` and the commands `encode-value`, `decode-value` and `value-digest` are
-implemented: the key in `src/encoding/cache_key.rs`, as [stated
+**Status.** Implemented for release 0.3. Static lexical-scope dependency
+extraction (`kalyx::dependencies` in `src/dependencies.rs` and command `deps`
+in `src/command/dependencies.rs`, built on the crate-internal free-name walk of
+`src/program/free.rs` and `Term::free_symbols`) is implemented at tier A1, with
+canonical binary wire encoding delegated to `kalyx::encoding::encode_value`
+(tier A2). The library entries `encode_value`, `decode_value`, `value_digest`
+and `compute_cache_key` of `kalyx::encoding` and the commands `encode-value`,
+`decode-value` and `value-digest` are implemented: the key in
+`src/encoding/cache_key.rs`, as [stated
 below](#pure-computation-cache-key-specification), and the others as the
-[encoding contract](../encoding/contract.md#public-entries) states. So are the
-[rules of direct extraction](#formal-direct-extraction-rules) on the four
-compiled units: the crate-internal methods `free_names` in
-`src/program/free.rs`, of [user functions and programs](../program/contract.md),
-follow them, and only their tests call them yet. No Rust implementation module
-exists yet for `kalyx::dependencies`, so the caller of `compute_cache_key` lists the
-bindings that a request reads.
+[encoding contract](../encoding/contract.md#public-entries) states.
 
 ## Scope
 
-- **Included in release 0.3 (planned, but for what the Status states).**
+- **Included in release 0.3.**
   - Direct static lexical-scope dependency extraction over compiled units
     (`CompiledUnit`), producing UTF-8 sorted session binding names only (never
     session values) and canonical binary wire encoding as `list` (`0x45`) of
     `text` (`0x44`).
-  - Library API `kalyx::dependencies::{free_read_names, extract_dependencies, DependencySet}`
+  - Library API
+    `kalyx::dependencies::{CompiledUnit, DependencySet, free_read_names, extract_dependencies}`
     and dispatch-table command `deps`.
   - Pure-computation cache key specification (`"kalyx-cache-key-v1\0"` prefix
     plus seven ordered field classes hashed with SHA-256), `Ok(None)` for
     external file/device requests, and `RandomStream` (`0x4D`) canonical wire
     bytes included in the key.
   - Public external encoding and cache-key entry names in `kalyx::encoding`
-    (`encode_value`, `decode_value`, `value_digest` and `compute_cache_key`,
-    implemented) and in the single dispatch table (`encode-value`,
-    `decode-value`, `value-digest`, implemented).
+    (`encode_value`, `decode_value`, `value_digest` and `compute_cache_key`)
+    and in the single dispatch table (`encode-value`, `decode-value`,
+    `value-digest`).
 - **Excluded or deferred, with owners.**
+  - Release 0.3 extracts direct name-level dependencies only.
   - Multi-hop dependency DAG assembly, dirty propagation, cache storage and
     eviction, reactive recomputation, multi-step transactions, and undo:
     external document and job hosts.
   - Purity checking/annotations (`pure fn`) and user-configurable settings
-    context: release 0.7.
+    context as dependencies: release 0.7.
 
 ## Static lexical-scope dependency extraction
 
@@ -107,10 +108,38 @@ bindings that a request reads.
   - The names together cost one node for each name and the bytes of its UTF-8
     text. The check has the scope `LimitScope::Value` and comes after the walk.
     Nothing stays reserved in the context, whether the walk succeeds or fails.
-  - A failure has no span, since a unit has none.
-
-  How a `Term` is walked, and what a `DependencySet` costs as a value, is part
-  of the planned interface.
+  - For `CompiledUnit::Term(&Term)`, extraction delegates to
+    [`Term::free_symbols`](../terms/contract.md#conditions-formal-calls-and-free-symbols)
+    (explicit heap stack, one work unit per `Visit`/`Unbind` step, one work unit
+    plus byte comparisons per bound `substitute` symbol check, and bottom-up
+    merge sort work), then runs the same filtering and storage admission below.
+  - In `extract_dependencies`, each candidate free read name is charged one
+    work unit (polling cancellation and deadline) while checking membership in
+    `bound_names`. On the four compiled program units, filtering operates on
+    borrowed `&str` slices before any `String` is copied, so unbound symbols
+    never count against `max_nodes` or `max_storage_bytes`.
+  - A `DependencySet` implements `StorageCost` as the sum over its retained
+    names of `Storage::new(1, name.len())` (`Storage::ZERO` when empty), checked
+    at `LimitScope::Value`; on the four compiled program units this admission
+    check runs before copying the retained names (on `CompiledUnit::Term`,
+    `Term::free_symbols` allocates the candidate names first, then filtering
+    and `DependencySet` storage admission run).
+  - For the `deps` command, an explicit `kind` role charges `text.len() + 1`
+    work units before matching the keyword; inside a session with bindings,
+    building the parser's `UserCallTable` charges one unit per session binding
+    plus the UTF-8 byte lengths of bound user-function names, matching
+    `program`, `fn`, and `call`
+    ([session complexity](../session/contract.md#complexity)).
+  - `DependencySet::encode(&self, context: &mut Context) -> Result<Vec<u8>>`
+    charges `self.len()` work units, checks the `list`-of-`text` value storage
+    (`Storage::new(1, 8)` plus `Storage::new(1, 8 + name.len())` per name at
+    `LimitScope::Value`), constructs the canonical `Value` via checked `Text`
+    and `List` constructors, and delegates to `kalyx::encoding::encode_value`,
+    which checks depth, work, and `max_output_bytes` before committing output.
+    On any limit excess, cancellation, or deadline expiry, no partial bytes are
+    returned and `context.output_used()` and `context.retained()` remain
+    unchanged.
+  - A failure from the library API has no span, since a compiled unit has none.
 
 ### Formal direct-extraction rules
 
@@ -224,9 +253,18 @@ states. So `0*f` depends on `f`.
   extraction is therefore sound, exact, and completely deterministic even if
   `f`'s body changes across session versions.
 
-### Library API and `deps` command (planned)
+### Library API and `deps` command
 
 ```rust
+#[non_exhaustive]
+pub enum CompiledUnit<'a> {
+    Term(&'a Term),
+    Expr(&'a CompiledExpr),
+    Function(&'a CompiledFunction),
+    Program(&'a CompiledProgram),
+    Call(&'a CompiledCall),
+}
+
 pub fn free_read_names(
     unit: CompiledUnit<'_>,
     context: &mut Context,
@@ -239,13 +277,37 @@ pub fn extract_dependencies(
 ) -> Result<DependencySet>;
 ```
 
-- `DependencySet` exposes `names(&self) -> &BTreeSet<String>`,
-  `is_empty(&self) -> bool`, `len(&self) -> usize`, and canonical binary wire
-  encoding to `list` (`0x45`) of `text` (`0x44`).
-- Command `deps` in `OPERATIONS`: takes optional role `kind` in
-  `{expr, fn, program, call}` (default `expr`) and returns a UTF-8 sorted
-  `list` of `text`. Under stateless `execute` (where `bound_names` is empty),
-  `deps` returns the empty list `list()`.
+- `DependencySet` implements `StorageCost` and exposes
+  `names(&self) -> &BTreeSet<String>`, `is_empty(&self) -> bool`,
+  `len(&self) -> usize`, and
+  `encode(&self, context: &mut Context) -> Result<Vec<u8>>`, writing the
+  canonical binary wire encoding (`list` `0x45` of `text` `0x44`, empty set
+  `[0x01, 0x45, 0xFF]`).
+- Command `deps` in `OPERATIONS`:
+  - Takes optional role `kind` (default `"expr"`, validated by non-grammar
+    `start_symbol` `"deps_kind"`): leading and trailing ASCII whitespace is
+    trimmed and the keyword is matched case-sensitively against `expr`, `fn`,
+    `program`, and `call`. Any other text (including empty text) fails with
+    `FaultKind::Syntax` and a span pointing to the trimmed role text.
+  - **Order of reading:** `deps` reads optional role `kind` first, then reads
+    required `input` with the grammar selected by `kind` (`input` with the
+    session's `UserCallTable` for `expr`, `fn_input` for `fn`, `program_input`
+    for `program`, `call_input` for `call`), without substituting bound session
+    values or evaluating user functions. Inside a session, it projects free
+    read names against the session binding key set only (never reading values)
+    and returns `Answer::List` holding the UTF-8 sorted `text` names.
+  - **Extracting from `literal_input` operands:** `kind=expr` accepts only the
+    `input` expression grammar, not `literal_input` forms such as `[a, b]` or
+    `"s"` used by collection or encoding commands. To extract dependencies from
+    a `literal_input` operand, wrap it in braces under `kind=program` (for
+    example, `kind=program` with `{ [a, b] }`, which yields `list("a", "b")`
+    when `a` and `b` are bound).
+  - **Stateless execution:** Under stateless `execute` (empty `bound_names` and
+    empty `UserCallTable`), `deps` is not in the session-only list; it still
+    validates `kind` and parses `input` (failing with `FaultKind::Syntax` on
+    unknown `kind`, syntax errors, or undefined bare calls such as `f(z)` under
+    `kind=expr`), then projects against the empty binding set and returns
+    `Answer::List` containing the empty list `list()`.
 
 ### Thirteen worked examples
 
@@ -617,29 +679,67 @@ of the other functions and of the commands:
   depends on a value of each kind in the allocation check
   (`checks/allocation/src/encoding.rs`).
 
-When the planned modules land, their test suites must cover:
+The public library API `kalyx::dependencies`, command `deps`, contract vectors,
+property tests, and resource boundaries are tested in `tests/dependencies.rs`
+and `checks/allocation/src/main.rs`:
 
-1. **Worked dependency-extraction examples and equivalence.** The session
-   projection of all 13 worked examples frozen as fixture tests; property tests
-   asserting
-   `SessionDeps(CompiledUnit::Term(t), S) == Term::free_symbols(t) intersect S`;
-   determinism across session redefinitions of callees; the traversal of a deep
-   `Term` on a 2 MiB stack, with its `max_work`, `max_nodes`,
-   `max_storage_bytes` and cancellation checks; canonical wire encoding
-   `[0x01, 0x45, ...]` and empty set `[0x01, 0x45, 0xFF]`; and stateless `deps`
-   returning `list()`.
-2. **Cache keys of other compiled inputs.** Vectors of a compiled input of the kinds
+- **Contract vectors.** [`vectors/dependency_extraction.tsv`](../../../vectors/README.md#dependency-extraction)
+  holds 29 independently computed vectors (`E01`–`E29`), covering all 13 worked
+  examples, 4 command-call inputs (`E11`, `E12`, `E13`, `E23`),
+  `CompiledUnit::Term`, built-in-spelled symbols, `substitute`/`root` shadowing
+  with same-named user functions, cancelling terms in `CompiledExpr`, immediate
+  non-recursion, `if`-branch isolation, UTF-8 byte order, stateless empty
+  projection, collection keys, and `{ [a, b] }`.
+  `contract_vectors_replay_every_row_and_wire_encoding` replays every row and
+  `vector_format_rejects_malformed_rows` verifies TSV and canonical-wire
+  rejections.
+- **Equivalence, direct calls, cancelling names, and `deps`.**
+  `property_thousand_random_terms_match_free_symbols_intersection` checks
+  `SessionDeps(CompiledUnit::Term(t), S) == Term::free_symbols(t) intersect S`
+  and canonical encoding round-trips on 1,000 fixed-seed random terms;
+  `stable_utf8_order_and_wire_encoding_match_encode_value`,
+  `direct_user_function_calls_exclude_captured_names_and_respect_local_shadowing`,
+  `session_dependent_parsing_includes_called_user_function_name`,
+  `substitute_and_root_variables_do_not_hide_same_named_user_functions`, and
+  `cancelling_names_whole_operands_and_conditions_invalidate_cache_keys_without_session_version`
+  verify determinism, direct calls, and cache-key invalidation;
+  `deps_command_replays_all_thirteen_worked_examples_and_exclusion_rules`,
+  `deps_command_handles_all_kinds_invalid_kinds_reading_order_and_stateless_mode`,
+  `deps_command_never_substitutes_or_evaluates_and_accepts_every_value_kind`,
+  and `deps_command_cancelling_names_and_cache_key_dependencies` verify all 13
+  worked examples through `deps`, the four `kind` modes, `{ [a, b] }` under
+  `kind=program`, stateless `deps`, reading order, non-substitution, and
+  `deps` cache-key dependencies.
+- **Resource limits, cancellation, depth, and allocation.**
+  `library_entry_points_respect_exact_limits_and_cancellation`,
+  `dependency_set_encode_respects_all_limits_and_leaves_no_partial_output`,
+  `fake_clock_deadline_stops_extraction_and_encoding_mid_flight`,
+  `deep_nesting_passes_on_a_2_mib_thread_stack`,
+  `deps_command_respects_exact_limits_cancellation_and_deadlines`,
+  `deps_command_deep_nesting_passes_on_a_2_mib_thread_stack` (1,000-level
+  `Program`, `Term`, and `Expr` on a 2 MiB stack),
+  `session_set_wrapping_deps_rolls_back_on_limit_and_cancellation`,
+  `seeded_500_random_deps_requests_never_panic_and_stay_within_bounds`, and
+  `checks/allocation/src/main.rs` (`session_dependencies`, 0 B leakage across
+  100 iterations).
+
+Remaining planned test obligations:
+
+1. **Cache keys of other compiled inputs.** Vectors of a compiled input of the kinds
    `user-function` and `program`, which `compute_cache_key` takes already.
 
 ## Extractability
 
-No Rust module `kalyx::dependencies` exists yet, so this contract has no
-`paths` block at this stage. Of its rules, those of direct extraction are
-implemented on the compiled units in `src/program/free.rs`, a file of
-[user functions and programs](../program/contract.md#extractability) at tier A1.
-The rest of dependency extraction is planned for tier A1 (tested with a written
-contract and property-tested against the tier-A2 `Term::free_symbols`
-specification). Cache-key computation is at tier A1 too. Its file,
+Dependency extraction (`src/dependencies.rs` and `src/command/dependencies.rs`,
+built on `src/program/free.rs` of
+[user functions and programs](../program/contract.md#extractability)) is at tier
+A1 (tested with a written contract and property-tested against the tier-A2
+`Term::free_symbols` specification), with no upgrade to tier A3 planned. Its
+canonical binary wire encoding delegates directly to
+`kalyx::encoding::encode_value` (tier A2, listed in the module list of
+[stable value encoding and digests](../encoding/contract.md#extractability)).
+Because `kalyx::dependencies` has no proof targets of its own, this contract
+has no `paths` block. Cache-key computation is at tier A1 too. Its file,
 `src/encoding/cache_key.rs`, stands in the directory that the module list of
 [stable value encoding and digests](../encoding/contract.md#extractability)
 names, so the `subset` step reads it, but the tier-A2 specification there covers

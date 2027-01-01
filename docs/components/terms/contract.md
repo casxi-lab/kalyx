@@ -1226,17 +1226,18 @@ call stands in the condition of another call whose domain an operation computes:
 `x = 0` fails under the default limits with `ResourceLimit` naming `max_nodes`.
 
 Two kinds of nesting are heavier. An `and` or an `or` in a condition repeats the
-conditions of its operands in its own domain, and a layer can write the inner one
-more than once, for example in its condition and in a branch. There each layer
-multiplies the work by a factor, also where nothing cancels, so no power of the
-number of layers bounds it. For `f-refine` and `f-subs` the factor is about 8
-with one `and` or one `or` in every condition, and about 40 with an `or` in an
-`and`; for `f-diff` and `f-series` without a scope it is about 4 in the last
-case ([FEX-R08](../functions/contract.md#fex-r08) names what makes it larger).
-With $(q_n \gt n \lor y \gt n) \land x \gt n$ in the place of the condition
+conditions of its operands in its own domain, and a layer can write the inner
+one more than once, for example in its condition and in a branch. There each
+layer multiplies the work by a factor, also where nothing cancels, so no power
+of the number of layers bounds it. For `f-refine` and `f-subs` the factor is
+about 8 with one `and` or one `or` in every condition, and about 40 with an `or`
+in an `and`; for `f-diff` and `f-series` without a scope it is about 4 in the
+last case, and about 5 for `f-diff` in `y`
+([FEX-R08](../functions/contract.md#fex-r08) names what makes it larger). With
+$(q_n \gt n \lor y \gt n) \land x \gt n$ in the place of the condition
 $q_n \gt n$, `f-subs` of $0 \cdot q_n$ fails under the default limits for
-$n = 2$, `f-refine` for $n = 3$, and `fexpr`, `f-ask`, `f-diff` and `f-series`
-for $n = 4$.
+$n = 2$, `f-refine` and `f-diff` in $y$ for $n = 3$, and `fexpr`, `f-ask`,
+`f-series` and `f-diff` in $x$ for $n = 4$.
 
 ### Traversal and drop
 

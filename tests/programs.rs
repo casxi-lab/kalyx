@@ -17,7 +17,7 @@ use kalyx::{
 };
 
 /// The longest line of an error whose own line does not fit.
-const MAX_FALLBACK_LINE_BYTES: usize = 1_465;
+const MAX_FALLBACK_LINE_BYTES: usize = 1_471;
 
 fn context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
