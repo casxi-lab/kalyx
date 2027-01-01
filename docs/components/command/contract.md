@@ -134,7 +134,11 @@ this contract for:
   fails on a session that exceeds a limit by itself, and, in the row `max_work`,
   the charges of the typed methods of `Session`; which checks of step 9 and of
   storage these methods make; that removing nothing is by itself no error of
-  `session-clear`; and where `Value` is defined).
+  `session-clear`; and where `Value` is defined); and
+- release 0.3 on 2027-01-01 (an addition to the text: that step 7 of the
+  order of a request can end in the state of a call of a user function in an
+  operand, which ends the request as the state of step 8 does; and that the
+  order of reading decides whether an error or such a state comes first).
 
 A change to any part of this list is reviewed
 as a change of a contract, co-signed by krepi and approved by the owner:
@@ -652,7 +656,7 @@ default or repeatable, and how its text is
 symbol of the input syntax, or by the command entry itself.
 `operation` and `variable` stay typed fields. `execute` and
 `Session::execute` check a request in this fixed order and stop at the
-first failure, which the outcome holds:
+first failure or state, which the outcome holds:
 
 1. **Settings.** Settings other than the default fail with
    `Fault(Unsupported)`, without a span and before any charge. The check
@@ -728,13 +732,14 @@ first failure, which the outcome holds:
 7. **The operands** are read, `input` first and then the roles in the order
    of the signature, unless the operation takes another order, as
    [the order of reading](#the-order-of-reading) states; an error carries
-   the index of its operand.
+   the index of its operand. This step ends in a state only where a call of a
+   user function [in an operand](../session/contract.md#calls-in-operands) does.
 8. **The operation itself.** Some operations take a part of this step before
    they have read every operand, as that section states.
 9. **Commit (`Session::execute`, mutating operations only).** After step 8
    ends in `Ok(Settled::Value(_))` (an `Err(_)` or `Ok(Settled::State(_))`
-   from step 8 returns directly without entering step 9 and leaves the
-   session unchanged), the entry runs two pre-commit checks in fixed order,
+   from step 7 or step 8 returns directly without entering step 9 and leaves
+   the session unchanged), the entry runs two pre-commit checks in fixed order,
    neither of which is a charge point and either of which leaves the session
    bindings, assumptions and version unchanged on failure
    (`committed_context_version() == None`): first, **version overflow** --
@@ -810,7 +815,9 @@ are bounded whatever the length of the name.
 
 Step 7 reads `input`, the operand 0, and then the roles of the table in the
 order of the signature, and step 8 follows. The order decides which error a
-request with several errors has. These operations take another order, and
+request with several errors has, and whether an error or the state of a call
+[in an operand](../session/contract.md#calls-in-operands) comes first.
+These operations take another order, and
 `session-set` takes steps 5 to 8 in the order of the operation that it runs:
 
 - **The name of a binding.** `session-set`, `session-get` and
@@ -861,7 +868,8 @@ request with several errors has. These operations take another order, and
 - **The value of the input after the roles.** `fexpr`, `f-refine`, `f-ask`,
   `f-diff`, `f-series`, `f-subs` and `approx` read `input` in its place only
   as a syntax tree, and build its value in step 8. So an error of that
-  value, such as a division by zero, comes after the errors of the roles:
+  value, such as a division by zero, and the state of a call in it come after
+  the errors of the roles:
   `fexpr` of `0^(-1)` with `scope` of `x: foo` fails with `Syntax` at the
   operand 1, and without `scope` with `DivisionByZero` at the operand 0.
 - **The optional roles together.** `precision` and `ball` check, after they
@@ -2704,8 +2712,8 @@ the entries of the operand table, the required roles, the variable, the
 byte sum, the operands and the operation itself in
 [the order of reading](#the-order-of-reading), and, for a mutating operation
 that gives a value in `Session::execute`, the version overflow and then the
-session storage pool of step 9. The first failure ends the request. A request
-run through `execute` with an empty table and a signature
+session storage pool of step 9. The first failure or state ends the request.
+A request run through `execute` with an empty table and a signature
 without a required role of the table takes the steps of release 0.1 with
 their charges, except that the parser also charges a token that release 0.1
 does not have, that a session-only operation fails at step 2, and that any
@@ -2735,7 +2743,9 @@ to step 8.
   `an_old_context_version_is_stale`, `a_future_context_version_is_stale` and
   `the_charge_of_the_version_check_fails_first`; and for step 9,
   `a_version_at_the_maximum_fails_as_internal_before_storage`, with the order of
-  its two checks, and `assignment_storage_is_exact_at_max_storage_bytes`.
+  its two checks, and `assignment_storage_is_exact_at_max_storage_bytes`; and,
+  for a state of step 7, `a_call_that_ends_in_a_state_ends_the_operation` in
+  `tests/calls_in_operands.rs`.
 
 ### CMD-R03
 
