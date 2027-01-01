@@ -1477,8 +1477,11 @@ impl Answer {
 /// and `apart`) can return [`Settled::State`] with
 /// [`MathState::NotApplicable`](crate::MathState::NotApplicable). `approx`
 /// returns the state `NotConverged`, `Undecided`, `IterationLimit` or
-/// `NotApplicable` when its evaluation does not converge, and `session-set`
-/// the state of the operation that it runs. Only [`execute`] and
+/// `NotApplicable` when its evaluation does not converge. `program`, `call`,
+/// `iter-collect` and `iter-step` return the state in which a condition, a command
+/// or a function ends that they run, `session-set` that of the operation that it
+/// runs, and in a session every operation that of a call of a user function in one of
+/// its operands. Only [`execute`] and
 /// [`Session::execute`](crate::session::Session::execute) build an outcome,
 /// and [`serialize`] writes it as a line.
 #[derive(Clone, Debug)]

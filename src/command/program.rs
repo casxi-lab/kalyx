@@ -16,19 +16,21 @@ mod iterator_tests;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
 use crate::context::StorageCost;
-use crate::functions::FunctionValue;
-use crate::program::{Grammar, Host, define, iterate, run_call, run_program};
+use crate::functions::{FunctionValue, Within};
+use crate::program::{
+    Decided, Grammar, Host, WithoutCalls, define, iterate, run_call, run_program,
+};
 use crate::session::NamedValues;
 use crate::term::{CondShape, Term};
 use crate::value::{Iterated, Iteration, Value};
 use crate::{Context, Error, FaultKind, Result, Settled, Truth};
 
 use super::operands::given::{Compute, Given};
-use super::operands::{self, Reading, Table, program_term, read_program_text};
+use super::operands::{self, Reading, Table, Takes, program_term, read_program_text};
 use super::values::{answer_of, value_of};
 use super::{Answer, Request, collection, iterator, numerical};
 
@@ -121,11 +123,22 @@ fn run_input(
 /// The command entry for a program that runs with the names `outer` around it.
 pub(crate) struct ProgramHost<'a> {
     outer: NamedValues<'a>,
+    /// What the names in the operand stand for whose calls run.
+    takes: Takes<'static>,
 }
 
 impl<'a> ProgramHost<'a> {
     pub(crate) const fn new(outer: NamedValues<'a>) -> Self {
-        Self { outer }
+        Self {
+            outer,
+            takes: Takes::Term,
+        }
+    }
+
+    /// This host for the calls in an operand that takes `takes`.
+    pub(super) const fn reading(&mut self, takes: Takes<'static>) -> &mut Self {
+        self.takes = takes;
+        self
     }
 
     const fn scope(&self) -> &'a Assumptions {
@@ -181,6 +194,17 @@ impl Host for ProgramHost<'_> {
 
     fn term(&self, value: &Value, context: &mut Context) -> Result<Term> {
         program_term(value, context)
+    }
+
+    fn decide(
+        &mut self,
+        part: &WithoutCalls,
+        bound: &BTreeSet<String>,
+        within: Within,
+        context: &mut Context,
+    ) -> Result<Decided> {
+        let names = NamedValues::new(&part.names, self.scope()).with_open(&part.open);
+        operands::decide(names, &part.text, self.takes, (bound, within), context)
     }
 
     fn command(

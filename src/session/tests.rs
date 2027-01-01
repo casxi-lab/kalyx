@@ -4976,7 +4976,7 @@ fn a_session_over_the_limits_can_be_cleared() {
     assert_eq!(session.version(), 3);
 }
 
-// A session over the limits of a request fails it at its first check of
+// A session over the limits of a request fails it at the first check that would add
 // storage, and the amount counts all that the session holds. The typed methods
 // check what they return alone.
 #[test]
@@ -4988,7 +4988,7 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
     let held = session.bindings.total().nodes;
     let before = state(&session);
     let limits = Limits::new().with_max_nodes(held - 1);
-    let cases: [(RequestTexts, u64, u64, bool); 13] = [
+    let cases: [(RequestTexts, u64, u64, bool); 14] = [
         (("eval", "1", &[]), 1, 0, true),
         (("eval", "b", &[]), 1, 0, true),
         (("simplify", "x + 1", &[]), 1, 0, true),
@@ -5012,6 +5012,7 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
         (("program", "{ 1 }", &[]), 1, 0, true),
         (("fn", "fn g(x) = x", &[]), 1, 0, true),
         (("call", "call inc(1)", &[]), 1, 0, true),
+        (("eval", "inc(1)", &[]), 1, 0, true),
     ];
     for (texts, added, index, has_span) in cases {
         let request = request(&session, texts);
@@ -7665,7 +7666,7 @@ const REPRESENTATIVES: [Representative; 51] = [
         id: "RB14",
         build: || with_functions(&["fn sq(x) = x^2"]),
         call: |session, c| call(session, ("eval", "sq(3) + 1", &[]), c),
-        points: 100,
+        points: 99,
         least: (10, 43),
         ..VALUE
     },

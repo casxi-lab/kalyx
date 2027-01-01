@@ -34,8 +34,10 @@
 //! and the operations that need a value reject one unbound name, also outside
 //! a session. The table also
 //! gives the assumptions of the session, which [`with_session_scope`] merges with
-//! a scope once the operands are read. What else a session brings to an operand,
-//! such as its user functions, belongs here and in the table.
+//! a scope once the operands are read. The module `calls` runs the calls of the user
+//! functions of the session in an operand, and then another text is read here, in which
+//! names stand for their values. What else a session brings to an operand belongs here
+//! and in the table.
 
 mod calls;
 pub(super) mod given;
@@ -68,8 +70,10 @@ use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
 use super::{Answer, Operand, Request};
+pub(super) use calls::decide;
 use places::{Places, Read};
-use terms::{Takes, ball_of};
+pub(super) use terms::Takes;
+use terms::ball_of;
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
@@ -492,6 +496,7 @@ fn read_calling(
     match calls::read(table, text, by, context)? {
         None => Ok(read_named(table, text, grammar, takes, context)?),
         Some(tree) if calls::has_call(&tree) => {
+            let by = (by, takes);
             calls::read_without(table, (text, tree), by, context, |table, text, context| {
                 read_named(table, text, grammar, takes, context)
             })
@@ -575,6 +580,31 @@ impl<'a> Names<'a> {
             terms.place(node, value.map_err(Error::clone))?;
         }
         Ok(())
+    }
+
+    /// Whether a value of a name that is not open in `bindings` has one of `symbols`.
+    fn has_symbol_of(
+        &self,
+        bindings: NamedValues<'_>,
+        symbols: &BTreeSet<String>,
+        context: &mut Context,
+    ) -> Result<bool> {
+        for (name, value) in &self.values {
+            let Ok(value) = value else {
+                continue;
+            };
+            if bindings.is_open(name) {
+                continue;
+            }
+            let condition = value.stored.as_ref().map(|(condition, _)| condition);
+            for term in std::iter::once(&value.term).chain(condition) {
+                let free = term.free_symbols(context)?;
+                if free.iter().any(|symbol| symbols.contains(symbol)) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The symbols of these values, also those that a call in one binds.
@@ -866,7 +896,8 @@ impl<'a> FunctionText<'a> {
             return Ok(self.build_text(table, scope, taken, context)?);
         }
         let operand = (self.text, self.tree);
-        let by = program::Grammar::Expression;
+        let takes = taken.map_or(Takes::Function, |_| Takes::Numeric);
+        let by = (program::Grammar::Expression, takes);
         calls::read_without(table, operand, by, context, |table, text, context| {
             FunctionText::read_text(text, context)?.build_text(table, scope, taken, context)
         })
@@ -1017,6 +1048,7 @@ fn read_literal_operand(
             context,
         )?),
         Some(tree) if calls::has_call(&tree) => {
+            let by = (by, Takes::Term);
             calls::read_without(table, (text, tree), by, context, |table, text, context| {
                 read_literal_text(table, text, false, context)
             })

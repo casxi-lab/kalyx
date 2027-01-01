@@ -245,7 +245,10 @@ fn undecided(text: &str) -> String {
 #[test]
 fn the_operands_that_take_a_call_are_those_of_expressions_and_literals() {
     let session = &mut with(&[OPEN]);
-    let (mut roles, mut taken, mut others) = (0, BTreeSet::new(), BTreeSet::new());
+    let series = [("center", "0"), ("order", "5")];
+    bind(session, "e", request("f-series", "sin(x)", &series));
+    let (mut roles, mut expressions) = (BTreeSet::new(), BTreeSet::new());
+    let (mut taken, mut others) = (BTreeSet::new(), BTreeSet::new());
     for row in requests::forms().iter().chain(&requests::REQUESTS) {
         let (base, _) = requests::request(row);
         let Some(meta) = operation(&base.operation) else {
@@ -258,14 +261,21 @@ fn the_operands_that_take_a_call_are_those_of_expressions_and_literals() {
             };
             let mut request = base.clone();
             request.operands[position].text = undecided(&operand.text);
+            if meta.name() == "series-coeff" {
+                request.input = String::from("e");
+            }
             let outcome = run(session, &request, &mut context(Limits::new()));
             let is_state = matches!(outcome.result(), Ok(Settled::State(_)));
             let start = role.start_symbol();
             let is_expression = matches!(start, "input" | "literal_input" | "binding");
-            // In some rows the base request fails at an operand before this one.
+            // In some rows the base request fails at an operand before this one, but not in
+            // all rows with the role.
+            if is_expression {
+                expressions.insert((meta.name(), role.name()));
+            }
             if is_state {
                 assert!(is_expression, "{request:?}: {outcome:?}");
-                roles += 1;
+                roles.insert((meta.name(), role.name()));
             }
         }
         let mut request = base.clone();
@@ -276,7 +286,8 @@ fn the_operands_that_take_a_call_are_those_of_expressions_and_literals() {
             _ => others.insert(meta.name()),
         };
     }
-    assert!(roles >= 40, "{roles}");
+    assert_eq!(roles, expressions);
+    assert_eq!(roles.len(), 52);
     let others: Vec<_> = others.difference(&taken).copied().collect();
     assert_eq!(
         others,
@@ -313,7 +324,7 @@ fn the_operands_that_take_a_call_are_those_of_expressions_and_literals() {
 }
 
 // A condition, a set, a field, an element of one, a scope and the bits of a precision
-// are read as before: a call there is a syntax error at its name.
+// are read as before: a call there is a syntax error, at its name or behind it.
 #[test]
 fn a_call_in_another_operand_is_a_syntax_error() {
     let session = &mut with(&[SQ]);
@@ -510,6 +521,275 @@ fn the_value_of_a_call_means_what_that_of_a_name_does() {
     );
 }
 
+/// A session with functions and names of several kinds for the operands beside calls.
+fn with_names() -> Session {
+    let mut session = with(&[SQ, ID, OPEN, "fn two(s) = 2"]);
+    let ring = [("variables", "x, y"), ("monomial_order", "lex")];
+    let ends = [("real_lower", "1"), ("real_upper", "2")];
+    for (name, request) in [
+        ("k", request("fexpr", "0*log(x)", &[])),
+        ("m", request("fexpr", "1 + 0*log(x)", &[])),
+        ("b", request("ball", "16", &ends)),
+        ("p", request("mpoly", "x*y + 1", &ring)),
+        (
+            "g",
+            request("field-element", "a + 1", &[("field", "field(x^2 + 1, 1)")]),
+        ),
+        ("r", request("literal", "t + 1", &[])),
+        ("u", request("literal", "3", &[])),
+        ("zero", request("literal", "0", &[])),
+    ] {
+        bind(&mut session, name, request);
+    }
+    session
+}
+
+const APPROX: Roles = &[
+    ("precision", "20"),
+    ("scope", "-"),
+    ("binding", "x = 0"),
+    ("binding", "y = -1"),
+    ("binding", "t = 2"),
+];
+
+// All that is not in a call means what it does without one: the domain of what stands
+// beside a call, `undefined`, and the names of every kind that the operand takes.
+#[test]
+fn the_rest_of_an_operand_with_a_call_means_what_it_does_without_one() {
+    let session = &mut with_names();
+    let ring: Roles = &[("variables", "x, y"), ("monomial_order", "lex")];
+    // By the operand with calls and the one with what they stand for.
+    let functions = [
+        (
+            "piecewise(y > 0, sq(1), 0*log(x))",
+            "piecewise(y > 0, 1, 0*log(x))",
+        ),
+        (
+            "piecewise(y > 0, 7 + 0*log(x), sq(1))",
+            "piecewise(y > 0, 7 + 0*log(x), 1)",
+        ),
+        (
+            "piecewise(true, sq(1) + 0*log(x), 2)",
+            "piecewise(true, 1 + 0*log(x), 2)",
+        ),
+        (
+            "piecewise(0*log(x) == 0, sq(1), sq(2))",
+            "piecewise(0*log(x) == 0, 1, 4)",
+        ),
+        (
+            "piecewise(x > 0, sq(x), undefined)",
+            "piecewise(x > 0, x^2, undefined)",
+        ),
+        (
+            "piecewise(x > 0, undefined, sq(x))",
+            "piecewise(x > 0, undefined, x^2)",
+        ),
+        ("piecewise(x > 0, sq(1), k)", "piecewise(x > 0, 1, k)"),
+        (
+            "piecewise(defined(k), sq(1), 2)",
+            "piecewise(defined(k), 1, 2)",
+        ),
+        ("piecewise(k == 0, sq(y), 2)", "piecewise(k == 0, y^2, 2)"),
+        ("piecewise(y > 0, sq(1), p)", "piecewise(y > 0, 1, p)"),
+        ("piecewise(y > 0, sq(1), g)", "piecewise(y > 0, 1, g)"),
+        (
+            "derivative(sq(x) + 0*log(x), t, 0)",
+            "derivative(x^2 + 0*log(x), t, 0)",
+        ),
+        (
+            "derivative(sq(t), t, 1 + 0*log(x))",
+            "derivative(t^2, t, 1 + 0*log(x))",
+        ),
+        (
+            "derivative(sq(t), t, zero + 0*log(x))",
+            "derivative(t^2, t, zero + 0*log(x))",
+        ),
+        ("derivative(sq(t)*k, t, 1)", "derivative(t^2*k, t, 1)"),
+        ("derivative(sq(t)*k, t, sq(1))", "derivative(t^2*k, t, 1)"),
+        ("derivative(sq(s)*r, s, 1)", "derivative(s^2*r, s, 1)"),
+        ("derivative(sq(t)*p, t, 1)", "derivative(t^2*p, t, 1)"),
+        (
+            "derivative(derivative(sq(t), t, 1)*sq(t), t, 1)",
+            "derivative(derivative(t^2, t, 1)*t^2, t, 1)",
+        ),
+        (
+            "derivative(piecewise(t > 0, sq(t), t), t, 1)",
+            "derivative(piecewise(t > 0, t^2, t), t, 1)",
+        ),
+        // The variable has a value, which the call does not show, also with a condition.
+        ("derivative(sq(u), u, 1)", "derivative(u^2, u, 1)"),
+        ("derivative(sq(m), m, 1)", "derivative(m^2, m, 1)"),
+        ("derivative(sq(u), u, u - 1)", "derivative(u^2, u, u - 1)"),
+        ("derivative(sq(u), u, zero)", "derivative(u^2, u, zero)"),
+        (
+            "derivative(derivative(sq(u), u, 1)*sq(u), u, 1)",
+            "derivative(derivative(u^2, u, 1)*u^2, u, 1)",
+        ),
+        (
+            "derivative(substitute(sq(u), u = 5), u, 1)",
+            "derivative(substitute(u^2, u = 5), u, 1)",
+        ),
+        (
+            "substitute(derivative(sq(u), u, 1), u = y)",
+            "substitute(derivative(u^2, u, 1), u = y)",
+        ),
+        (
+            "substitute(sq(t), t = 0*log(x))",
+            "substitute(t^2, t = 0*log(x))",
+        ),
+        ("substitute(sq(t)*k, t = y)", "substitute(t^2*k, t = y)"),
+        ("substitute(sq(t)*k, t = k)", "substitute(t^2*k, t = k)"),
+        (
+            "substitute(sq(t) + t*s, t = s, s = sq(t))",
+            "substitute(t^2 + t*s, t = s, s = t^2)",
+        ),
+        (
+            "piecewise(defined(piecewise(k == 0, sq(1), 2)), 1, 2)",
+            "piecewise(defined(piecewise(k == 0, 1, 2)), 1, 2)",
+        ),
+    ];
+    let binding: Roles = &[("binding", "x = 0")];
+    let scope: Roles = &[("property", "real"), ("scope", "-")];
+    let series: Roles = &[("center", "0"), ("order", "3")];
+    let mut values = 0;
+    let mut same = |operation: &str, roles: Roles, called: &str, written: &str| {
+        let mut lines = [called, written].map(|input| {
+            let limits = Limits::new().with_max_work(10_000_000);
+            let request = request(operation, input, roles);
+            let outcome = run(session, &request, &mut context(limits));
+            values += u64::from(matches!(outcome.result(), Ok(Settled::Value(_))));
+            match outcome.result() {
+                Ok(_) => shown(&outcome),
+                Err(error) => format!("{:?} {:?}", error.kind(), frames(error)),
+            }
+        });
+        let [called_line, written_line] = &mut lines;
+        assert_eq!(
+            called_line, written_line,
+            "{operation}: {called} and {written}"
+        );
+    };
+    for (called, written) in functions {
+        for (operation, roles) in [
+            ("fexpr", &[][..]),
+            ("approx", APPROX),
+            ("f-subs", binding),
+            ("f-ask", scope),
+            ("f-diff", &[]),
+            ("f-series", series),
+        ] {
+            same(operation, roles, called, written);
+        }
+    }
+    for (called, written) in [
+        ("piecewise(x == 0, sq(1), b)", "piecewise(x == 0, 1, b)"),
+        ("piecewise(x > 0, sq(1), b)", "piecewise(x > 0, 1, b)"),
+        ("derivative(sq(t)*b, t, 1)", "derivative(t^2*b, t, 1)"),
+    ] {
+        same("approx", APPROX, called, written);
+    }
+    for (called, written) in [
+        ("piecewise(true, p, sq(1))", "p + 0"),
+        ("piecewise(true, id(p), 1)", "p + 0"),
+        ("piecewise(true, sq(x)*p, 1)", "x^2*p"),
+    ] {
+        same("mpoly", ring, called, written);
+    }
+    for (called, written) in [
+        ("[piecewise(x > 0, sq(x), 1)]", "[piecewise(x > 0, x^2, 1)]"),
+        (
+            "[derivative(sq(u), u, 1), sq(u)]",
+            "[derivative(u^2, u, 1), u^2]",
+        ),
+    ] {
+        same("literal", &[], called, written);
+    }
+    assert!(values >= 250, "{values}");
+}
+
+// Where no value can be had without mistaking a symbol for a variable, there is none, and
+// another name of the variable avoids it.
+#[test]
+fn a_variable_that_is_a_symbol_of_a_value_is_not_supported() {
+    let session = &mut with_names();
+    for (input, other) in [
+        // The value of a name in the argument, and beside the call.
+        ("derivative(sq(t*r), t, 1)", "derivative(sq(s*r), s, 1)"),
+        ("derivative(sq(t)*r, t, 1)", "derivative(sq(s)*r, s, 1)"),
+        ("substitute(sq(t)*r, t = 2)", "substitute(sq(s)*r, s = 2)"),
+        // The value in a condition and in an order that decide which call runs.
+        (
+            "derivative(piecewise(r == 2, sq(t), 1), t, 1)",
+            "derivative(piecewise(r == 2, sq(s), 1), s, 1)",
+        ),
+        (
+            "substitute(derivative(sq(s), s, r - t), t = 2)",
+            "substitute(derivative(sq(s), s, r - t), y = 2)",
+        ),
+    ] {
+        for operation in ["fexpr", "simplify"] {
+            let found = error(session, operation, input, &[]);
+            assert_eq!(found.kind(), UNSUPPORTED, "{operation} {input}: {found:?}");
+            assert_eq!(frames(&found), [(operation, 0)], "{input}");
+            value(session, operation, other, &[]);
+        }
+    }
+    // The symbols of a function value are not known in an argument there.
+    let found = error(session, "fexpr", "derivative(id(k)*t, t, 1)", &[]);
+    assert_eq!(found.kind(), UNSUPPORTED);
+}
+
+// A call gives a value, and that of an argument has lost what its expression says of its
+// domain, as the value of a name has.
+#[test]
+fn an_argument_and_a_body_keep_no_domain() {
+    let session = &mut with(&[SQ, "fn nought(x) = 0*log(x)"]);
+    bind(session, "n", request("literal", "0*log(x)", &[]));
+    for (input, condition) in [
+        ("sq(0*log(x))", "true"),
+        ("n^2", "true"),
+        ("nought(x)", "true"),
+        ("(0*log(x))^2", "x != 0"),
+        ("sq(0) + 0*log(x)", "x != 0"),
+    ] {
+        let expected = format!("function-value\t0\t{condition}\t-");
+        assert_eq!(value(session, "fexpr", input, &[]), expected, "{input}");
+    }
+}
+
+// The call of a branch that is not chosen does not run, and neither does one behind a
+// condition that has a fault, which is that of the operand. So is the fault of an order.
+#[test]
+fn a_call_that_is_not_reached_does_not_run() {
+    let session = &mut with(&[SQ, BAD, OPEN]);
+    for operation in ["simplify", "fexpr"] {
+        for (called, written) in [
+            ("piecewise(true, 1, bad(0))", "1"),
+            ("piecewise(false, open(x), sq(2))", "4"),
+            ("piecewise(true, sq(3), root(open(x) - t^2, 1))", "9"),
+            (
+                "piecewise(true, piecewise(false, bad(0), 1), derivative(open(t), t, 1))",
+                "1",
+            ),
+        ] {
+            let called = value(session, operation, called, &[]);
+            assert_eq!(called, value(session, operation, written, &[]));
+        }
+        for (input, kind) in [
+            ("piecewise(1/0 > 0, open(x), 1)", FaultKind::DivisionByZero),
+            ("derivative(sq(t), t, 1/0)", FaultKind::DivisionByZero),
+            (
+                "derivative(root(sq(t) - 2, 1), t, 1)",
+                FaultKind::Unsupported,
+            ),
+        ] {
+            let found = error(session, operation, input, &[]);
+            assert_eq!(found.kind(), ErrorKind::Fault(kind), "{operation} {input}");
+            assert_eq!(found.span(), None, "{operation} {input}");
+        }
+    }
+}
+
 // Where the input is a function value that an operation builds once it has read its
 // operands, the calls in the input run then, so a fault of a later operand comes first.
 // In every other operation they run where the operand is read.
@@ -623,13 +903,24 @@ fn a_call_that_ends_in_a_state_ends_the_operation() {
         error(session, "gcd", "(", &[("right", "open(x)")]).kind(),
         SYNTAX
     );
-    let request = request("gcd", "open(x)", &[("right", "(")]);
-    let outcome = run(session, &request, &mut context(Limits::new()));
+    let gcd = request("gcd", "open(x)", &[("right", "(")]);
+    let outcome = run(session, &gcd, &mut context(Limits::new()));
     assert_eq!(shown(&outcome), "Undecided");
+
+    // `define` keeps the value that the name had.
+    bind(session, "n", request("eval", "7", &[]));
+    let version = session.version();
+    let request = request("eval", "open(x)", &[]).with_context_version(version);
+    let outcome = session.define("n", &request, &mut context(Limits::new()));
+    assert_eq!(shown(&outcome), "Undecided");
+    assert_eq!(outcome.committed_context_version(), None);
+    assert_eq!(session.version(), version);
+    assert_eq!(value(session, "simplify", "n", &[]), "7");
 }
 
 // The bounds of a ball and the tolerances of a precision are expressions, and can have a
-// call, and so can the end points of a ball in a `binding`.
+// call, and so can the end points of a ball in a `binding`, but for one with a comma, and
+// the tolerances in the whole text of the precision of `approx`.
 #[test]
 fn a_bound_and_a_tolerance_call_a_function() {
     let session = &mut with(&[SQ]);
@@ -658,6 +949,49 @@ fn a_bound_and_a_tolerance_call_a_function() {
         &roles("x = [sq(2), 2*sq(2) - 4]"),
     );
     assert_eq!(called, written);
+    value(session, "fn", "fn add(x, y) = x + y", &[]);
+    let found = error(session, "approx", "x", &roles("x = [add(1, 2), 9]"));
+    assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::InvalidBinding));
+
+    let whole = |number| {
+        format!(
+            "bits: 40; rounding: nearest; abs: {number}; rel: 1; guards: 16..64; \
+             iterations: 100"
+        )
+    };
+    let mut line = |number| {
+        let roles = [("precision", &*whole(number)), ("scope", "-")];
+        value(session, "approx", "sqrt(2)", &roles)
+    };
+    assert_eq!(line("1/sq(3)"), line("1/9"));
+}
+
+// In an operand of a ring a call stands for its term, as a name in parentheses does, so
+// its value can be of another ring.
+#[test]
+fn a_call_in_a_ring_is_an_expression() {
+    let session = &mut with_names();
+    let other = [("variables", "x, y, z"), ("monomial_order", "grevlex")];
+    let found = error(session, "mpoly", "p", &other);
+    assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::VariableMismatch));
+    let called = value(session, "mpoly", "id(p)", &other);
+    assert_eq!(called, value(session, "mpoly", "(p)", &other));
+}
+
+// Where `input` reads an operand, `true` is a symbol, also as an argument, and a literal
+// reads the truth value.
+#[test]
+fn the_word_true_is_what_the_operand_makes_of_it() {
+    let session = &mut with(&[SQ, ID]);
+    assert_eq!(value(session, "simplify", "sq(true)", &[]), "true^2");
+    assert_eq!(
+        value(session, "literal", "id(true)", &[]),
+        "truth\ttrue\t-\t-"
+    );
+    assert_eq!(
+        error(session, "literal", "sq(true)", &[]).kind(),
+        UNSUPPORTED
+    );
 }
 
 // The names that stand for the values of calls are none of the operand's own.
@@ -676,6 +1010,47 @@ fn a_name_of_the_operand_is_not_that_of_a_call() {
         value(session, "simplify", "v0_3 + v1_3 + sq(z)", &[]),
         "v0_3 + v1_3 + z^2"
     );
+}
+
+// Under every limit an operand with a call has its value or the error of the limit, also
+// where the limit stops the finding of a condition or an order that decides what runs.
+#[test]
+fn a_limit_gives_an_error_and_no_other_value() {
+    let session = &mut with_names();
+    for input in [
+        "derivative(sq(u) + u, u, id(zero) + (zero + 2 - 2)*y)",
+        "derivative(sq(u) + u, u, id(zero) + 2)",
+        "piecewise(id(zero) + 2 == 2, sq(u), undefined)",
+        "derivative(piecewise(sq(u) > id(u)*u, 1, sq(u)*u), u, 1)",
+    ] {
+        let request = request("fexpr", input, &[]);
+        let full = run(session, &request, &mut context(Limits::new()));
+        assert!(
+            matches!(full.result(), Ok(Settled::Value(_))),
+            "{input}: {full:?}"
+        );
+        let full = shown(&full);
+        let (mut values, mut errors) = (0, 0);
+        let bounds: [(fn(u64) -> Limits, u64); 3] = [
+            (|bound| Limits::new().with_max_nodes(bound), 400),
+            (|bound| Limits::new().with_max_storage_bytes(bound), 6_000),
+            (|bound| Limits::new().with_max_work(bound), 4_000),
+        ];
+        for (limits, end) in bounds {
+            for bound in 0..end {
+                let outcome = run(session, &request, &mut context(limits(bound)));
+                if let Err(error) = outcome.result() {
+                    let kind = error.kind();
+                    assert_eq!(kind, ErrorKind::ResourceLimit, "{input} {bound}: {error:?}");
+                    errors += 1;
+                } else {
+                    assert_eq!(shown(&outcome), full, "{input} {bound}");
+                    values += 1;
+                }
+            }
+        }
+        assert!(values > 100 && errors > 100, "{input}: {values} {errors}");
+    }
 }
 
 /// The work of `operation` on `input`.

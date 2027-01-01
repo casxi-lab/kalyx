@@ -2110,7 +2110,10 @@ fn operands_are_read_in_one_place() {
         assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
     }
     for (part, expected) in [
-        ("calls", &["read_tree_with_calls", "read_literal_tree"][..]),
+        (
+            "calls",
+            &["read_tree_with_calls", "read_literal_tree", "read_tree"][..],
+        ),
         ("places", &[]),
     ] {
         let path = format!("command/operands/{part}.rs");
