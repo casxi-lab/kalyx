@@ -657,6 +657,18 @@ fn each_operation_observes_exact_limits_and_every_cancellation() {
     }
 }
 
+/// A context whose only tight limit is that of its work.
+fn limited(work: u64) -> Context {
+    context(wide().with_max_work(work))
+}
+
+/// A context with wide limits that is cancelled after a number of polls. Its clock
+/// moves at each reading.
+fn observed(polls: u64) -> Context {
+    let probe = Box::new(Probe::after(polls));
+    Context::with_observers(wide(), Box::new(Ticking::default()), probe)
+}
+
 /// The operand of the error of `request` under each context that `under` makes,
 /// from the first one to the last one that stops it, without repetitions and
 /// without the errors that have no operand.
@@ -681,27 +693,62 @@ fn stopped_at(
 #[test]
 fn what_stops_an_operation_is_about_its_input() {
     let mut session = session();
-    let observed = |polls: u64| {
-        let probe = Box::new(Probe::after(polls));
-        Context::with_observers(wide(), Box::new(Ticking::default()), probe)
-    };
     for request in representative() {
         let expected = match request.operands.len() as u64 {
             0 => vec![0],
             last => vec![last, 0],
         };
-        let worked = |work| context(wide().with_max_work(work));
         for operands in [
-            stopped_at(&mut session, &request, worked),
+            stopped_at(&mut session, &request, limited),
             stopped_at(&mut session, &request, observed),
         ] {
             assert!(operands.ends_with(&expected), "{request:?}: {operands:?}");
         }
     }
-    // The clock is read at the charge of a block.
+}
+
+// Only the end of the stream is about the operand `stream` of `rand-permute`. What
+// stops it at the charge of a block is about the list.
+#[test]
+fn what_stops_a_permutation_at_its_block_is_about_the_list() {
+    let mut session = session();
     let request = request("rand-permute", "[1, 2, 3]", &[("stream", "s")]);
+    let request = request.with_context_version(session.version());
+    // The errors under the contexts of one kind, each with the work before it.
+    let mut errors = |under: &dyn Fn(u64) -> Context| {
+        let mut found = Vec::new();
+        for step in 0.. {
+            let c = &mut under(step);
+            let Err(error) = session.execute(&request, c).into_result() else {
+                break;
+            };
+            found.push((c.work_used(), error));
+        }
+        found
+    };
+    let work = errors(&limited);
+    // The block is the only charge of 64 units, and each of the 64 limits below it
+    // stops the request there.
+    let blocks: Vec<u64> = work
+        .iter()
+        .filter(|(used, error)| {
+            error.exceeded().unwrap().amount() == LimitAmount::Required(used + 64)
+        })
+        .map(|(used, _)| *used)
+        .collect();
+    assert_eq!(blocks.len(), 64, "{blocks:?}");
     let expired = |deadline| observed(u64::MAX).with_deadline(deadline);
-    assert!(stopped_at(&mut session, &request, expired).ends_with(&[0]));
+    for stopped in [work, errors(&observed), errors(&expired)] {
+        let at_the_block: Vec<&Error> = stopped
+            .iter()
+            .filter(|(used, _)| *used == blocks[0])
+            .map(|(_, error)| error)
+            .collect();
+        assert!(!at_the_block.is_empty());
+        for error in at_the_block {
+            assert_operand(error, "rand-permute", 0);
+        }
+    }
 }
 
 // A request that the allocation check runs in a session too, to end it after one

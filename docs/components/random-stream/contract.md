@@ -334,8 +334,9 @@ release 0.3. Every operand but `algorithm` is read with `literal_input`:
 - **Order.** All operands are read before the kind of any of them is checked: `input`,
   then the roles in the order of the table. Then the kinds are checked in the same
   order, and the operation of the library runs.
-- **Errors.** Each error names the operand that it is about by its index in the request,
-  which is 0 for `input`. Only an error in the text of an operand has a span:
+- **Errors.** From the reading of the operands on, each error names the operand that it
+  is about by its index in the request, which is 0 for `input`. Only an error in the text
+  of an operand has a span:
 
 | Case | Error | Operand |
 | --- | --- | --- |
