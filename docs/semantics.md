@@ -1300,8 +1300,8 @@ them out, so different functions can have the same text. The definition in it is
 a `fn_input` and the text of a `program` a `program_input`, which read back, with
 a table of the functions that are called, whenever some text gives the same
 unit. A value that only a decoding gives can hold a unit that no text gives; it
-has a text too, which another unit can share, and only the
-[encoding](components/encoding/contract.md) tells them apart.
+has a text too, which another unit can share, though their
+[encodings](components/encoding/contract.md) differ.
 
 The planned release 0.3 [value model](components/value/contract.md) introduces
 an extensible static value-kind registry with 53 constructible value kinds (the

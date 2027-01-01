@@ -318,9 +318,10 @@ stack (zero native recursion):
     with the names of the captured values in ascending order of their UTF-8 bytes:
     `fn f(x) = a*x + 1; captures: [a]`, and `; captures: []` without any. The text
     leaves out the captured values, so different functions can have the same text.
-    What stands in front of `; captures:` is a `fn_input`, which reads back as the
-    same definition when the functions that it calls as `g(x)` are in the table of
-    the reader.
+    What stands in front of `; captures:` is a `fn_input`. When
+    [some source gives the definition](#canonical-text-of-a-unit) and the functions
+    that it calls as `g(x)` are in the table of the reader, it reads back as the
+    same definition.
   - Canonical wire encoding: `(name, mode, parameter_list, canonical_body_ast,
     frozen_captures)` with `mode` in `{Immediate, Delayed}`, distinct valid
     identifiers in `parameter_list`, span-free canonical AST, and
@@ -334,7 +335,7 @@ stack (zero native recursion):
 - **`program` (wire tag `0x4B`).**
   - Canonical display: `program { <stmts> }` with the [canonical
     text](#canonical-text-of-a-unit) of its statements. It is a `program_input`,
-    which reads back in the same way.
+    which reads back under the same conditions.
   - Canonical wire encoding: canonical binary encoding of the span-free
     `ProgramBody` AST with no raw source text, spans, or whitespace
     ([encoding](../encoding/contract.md#composite-iterators-user-functions-and-programs)).
@@ -361,11 +362,11 @@ text is such a source, in one spelling:
 
 Decoding also accepts units that no source gives, since it
 [checks less](../encoding/contract.md#syntax-of-functions-and-programs) than the
-compiler: a symbol `true` in a block, or a call with another number of arguments
-than another call of the same function. They have a text by the same rules, but it
-does not read back as the same unit, and two units can share it: a block with the
-symbol `true` and one with the truth value are both `{ true }`. Their encodings
-differ.
+compiler. Examples are a program with the symbol `true` outside the body of an
+`=` function, and one that calls one function both as `f(x)` and as `f(x, y)`. Such
+a unit has a text by the same rules, but the text does not read back as the same
+unit, and two units can share it: a block with the symbol `true` and one with the
+truth value are both `{ true }`. Their encodings differ.
 
 Each step of the writer charges one unit, and every piece of text is charged by
 `Context::charge_output` before it is written. The numerator and the denominator of

@@ -1715,8 +1715,8 @@ disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
     `Enumeration` or a `Zip`, from the terms of polynomials in several variables, which
     charge one unit per variable of the ring, in decoding from
     [deciding whether a number is a decimal](#order-of-checks-and-charges) in a function or
-    a program, which grows with the square of its digits, and in encoding from finding the
-    index of a real irrational root, integer widths against `max_integer_bits`, exponents/degrees
+    a program, which grows with the square of the number of its digits, and in encoding
+    from finding the index of a real irrational root, integer widths against `max_integer_bits`, exponents/degrees
     against `max_exponent`, and retained storage against `max_nodes` and
     `max_storage_bytes` before allocating variable-length containers.
   - Nesting depth across terms, collection containers, iterator stages, user

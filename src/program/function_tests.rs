@@ -510,9 +510,10 @@ fn a_cost_beyond_every_limit_is_an_error() {
             Err(error) => break error,
         }
         layers += 1;
+        assert!(layers < 64, "no error after {layers} layers");
     };
     assert_eq!(exceeded(&error), Some(LimitField::StorageBytes));
-    assert!((55..64).contains(&layers), "{layers}");
+    assert!(layers >= 55, "{layers}");
 }
 
 #[test]
