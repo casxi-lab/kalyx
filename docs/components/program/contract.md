@@ -303,9 +303,10 @@ it:
   of its last statement: of the expression, also after `return`; of what a `let` or a
   local `fn` binds; of the branch that an `if` chooses; and the empty tuple for a `for`.
 - **States and errors.** A command that ends in a state, such as `approx`, ends the
-  whole program in that state. An error is uncatchable and ends the program. Either way
-  the frames are closed, what the program has reserved is given back, and the
-  `Session` stays as it is.
+  whole program in that state, and so does a `filter` whose function gives
+  `Truth::Unknown`, with `MathState::Undecided`. An error is uncatchable and ends the
+  program. Either way the frames are closed, what the program has reserved is given
+  back, and the `Session` stays as it is.
 
 ## Evaluation of expressions, commands and calls
 
@@ -322,6 +323,11 @@ it:
   In particular a `substitute` does not reach the symbols inside the value of a name:
   with `R` bound to `x + 2`, `substitute(R, x = 7)` keeps them, while
   `substitute(x + 2, x = 7)` is another expression.
+  A `derivative` and a `substitute` are kept as they are written and not worked out, as
+  `literal` keeps them: `program { substitute(x + 2, x = 7) }` gives
+  `substitute(2 + x, x = 7)` and not 9. For a substitution that is worked out, call a
+  function with that parameter, as in `{ fn g(x) = x + 2; call g(7) }`. No command of a
+  program works out a derivative; in a session `diff` and `f-diff` do.
 - **The body of an immediate function.** It is an
   [`expression`](../syntax/contract.md#the-body-of-an-immediate-function), and is read
   by the rules of an operand that is one, such as the input of `eval`. So `true` and
@@ -337,6 +343,11 @@ it:
   smaller than the text of the body of `f`. The canonical text can be longer than the
   source, `1 + 2` for `1+2`, so a function whose definition just fits in the limit can
   be one that no call under the same limit can run.
+- **The value of a name.** A name holds a value as
+  [`col-elem`](../value/contract.md#collection-commands) gives it. An element of a
+  decoded collection and what a decoded function has captured can be of a kind of a
+  single term shape, such as `number`; once a name has it, it is the `term` of that
+  value, and can stand in an expression.
 - **The names of a body.** In the body of a function a name that is no parameter, no
   local name and not captured is a symbol, whatever the session binds to it when the
   function is called.
@@ -346,6 +357,11 @@ it:
   has no bindings and no scope of its own in a program and uses the assumptions of the
   session, [as in a session](../session/contract.md#session-scoped-assumptions); its
   second operand is a precision or a number of bits, as in `run approx(sqrt(2), 40)`.
+- **Functions of iterators.** A `for`, an `iter-collect` and an `iter-step` call the
+  functions of the `map` and `filter` stages of their iterator, as [its
+  steps](../value/contract.md#steps-and-materialization) state. Such a call is like
+  `call f(a)` with the element as its argument and takes one frame. What waits for it,
+  the iterator and the list of the elements so far, is reserved meanwhile.
 - **Calls.** `f(a, b)` is an expression and can call only a function of the session
   that no local name hides; `call f(a, b)` is a value of its own and can call every
   function: also a local one, a parameter and, in its own block, the function itself, as
@@ -526,11 +542,14 @@ functions that have captured each other, on a stack of 2 MiB, in
 through bytes are in `src/encoding/program_tests.rs`, which the
 [encoding contract](../encoding/contract.md#testing-obligations) describes.
 
-The machine is tested in three places. `src/command/program/tests.rs` has the
+The machine is tested in four places. `src/command/program/tests.rs` has the
 statements, the scopes, the commands, the conditions, the states, the limits and the
 cancellation of programs without functions, and `src/command/program/function_tests.rs`
 the definitions and calls in a program, the order of the calls, the three operators that
 take calls apart, and a recursion of 100,000 calls on a stack of 2 MiB.
+`src/command/program/iterator_tests.rs` has the iterators with functions in programs:
+their results, states and errors, their frames and limits, and a chain of 100,000
+stages that a loop builds.
 `tests/programs.rs` has the three operations as a caller sees them. Together they cover:
 
 1. **Capture-by-freeze isolation.** Defining `fn f(x) = a*x + 1` with `a = 3`,
@@ -570,6 +589,3 @@ encoding and digests](../encoding/contract.md#extractability).
 - A call `f(a)` of a user function in an operand of another operation of a session, as
   in `eval` of `f(3) + 1`, is not read yet and fails with `Fault(Syntax)`. It is planned
   for release 0.3. Until then `program` gives the value of such an expression.
-- `run iter-map(s, f)` and `run iter-filter(s, f)` are read, and fail with
-  `Fault(Unsupported)` once their operands have values, since the two commands have no
-  operation yet. They are planned for release 0.3.

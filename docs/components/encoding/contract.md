@@ -36,12 +36,11 @@ kinds of the [first part](#formal-specification-partition): `number` (`0x17`), `
 roots and sets](#payload-layouts-of-terms-algebra-roots-and-sets) (`0x00` to `0x16`, `0x18`
 to `0x24`); the six kinds of the second part: the [strings and
 containers](#strings-and-containers-0x44-to-0x48) (`0x44` to `0x48`) and
-[`iterator`](#composite-iterators-user-functions-and-programs) (`0x49`) with the stages
-`0x00` to `0x04` and `0x07`; and two kinds of the third part, `user-function` (`0x4A`) and
+[`iterator`](#composite-iterators-user-functions-and-programs) (`0x49`) with all its
+stages, `0x00` to `0x07`; and two kinds of the third part, `user-function` (`0x4A`) and
 `program` (`0x4B`), with their [syntax](#syntax-of-functions-and-programs). The last kind
-of this release, `0x4D`, is not registered yet, and the code does not have the stages
-`0x05` and `0x06`, which apply a user function: until they are implemented, decoding
-rejects these tags like any unassigned one, with `FaultKind::InvalidEncoding`. The
+of this release, `0x4D`, is not registered yet: until it is, decoding
+rejects its tag like any unassigned one, with `FaultKind::InvalidEncoding`. The
 functions for stored values are inside the crate, and no public entry calls them yet.
 The internal SHA-256 wrapper (`src/digest.rs`, exposing crate-internal `sha256` and
 `Sha256Hasher`) is implemented and verified against NIST CAVP test vectors. The
@@ -58,8 +57,7 @@ and are never renumbered or reused.
     [value-kind registry table](../value/contract.md#value-kind-registry-table).
     52 of them are implemented, among them the collections, `iterator`,
     `user-function`, `program`, `binary64`, `polynomial` and `assumption-scope`.
-    `random-stream` (`0x4D`) is [planned](#not-yet), and so are the stages `Map` and
-    `Filter` of an iterator.
+    `random-stream` (`0x4D`) is [planned](#not-yet).
   - Recognition and deterministic `FaultKind::Unsupported` rejection of the 4
     reserved non-constructible value tags (`0xC0..=0xC3`).
   - Stored-value framing for the three stored classes (`Data`,
@@ -134,9 +132,9 @@ following kinds. The values of a later release have tags or ranges of their own 
 | Results of the algebra, real and complex algebraic numbers, number fields, lists of roots, real sets and relations | Encoded |
 | Values of functions with their conditions, series, and answers of queries | Encoded |
 | Approximate values: real and complex balls, rounded numbers, precisions, binary64 numbers | Encoded |
-| Strings, lists, tuples, records, maps; iterators without a function; assumptions; erased polynomials | Encoded |
+| Strings, lists, tuples, records, maps; iterators; assumptions; erased polynomials | Encoded |
 | User functions with the values that they have captured; programs | Encoded |
-| Random streams, and iterators that apply a function | Planned for this release ([Not yet](#not-yet)); `InvalidEncoding` until then |
+| Random streams | Planned for this release ([Not yet](#not-yet)); `InvalidEncoding` until then |
 | Matrices; arrays of more dimensions; data columns and tables | Releases 0.4, 0.5 and 0.6; `InvalidEncoding` until then |
 | Distributions; quantities with units, dates and geometry | Releases 0.6 and 0.7; `Unsupported` until then |
 
@@ -2073,7 +2071,8 @@ added here with their code. For the kinds that the code covers:
     [costs](../value/contract.md#storage-cost-formulas). A value of the first part
     inside charges what it charges as the whole value, and one that the library cannot
     hold one unit more for the `truth` that takes its place until the end.
-    - A stage charges one unit, and one for each position that it reads. An
+    - A stage charges one unit, and one for each position that it reads. The function of
+      a `Map` or a `Filter` charges what the next item says. An
       `Enumeration` then charges one unit per position to check its state, for a
       permutation also one per 64 elements of the source, and when it is `done` one more
       per position.
@@ -2081,7 +2080,8 @@ added here with their code. For the kinds that the code covers:
       of the cost of the stage have been compared with their limits, with the charges of
       the operations on integers. That of a `Range` takes a constant number of
       operations, one of them a quotient; that of a `Zip` at most one comparison, one
-      addition when a value is pending, and one unit per byte of the smaller number.
+      addition when a value is pending, and one unit per byte of the smaller number; and that
+      of a `Map` or a `Filter` one unit per byte of its number.
       That of a product or a permutation takes one product and one sum per position, and
       for a permutation also one unit for each 64 elements of the source at the start,
       and at each position one for each 64 elements of the source from that position on.
@@ -2296,9 +2296,10 @@ charge a context. `src/encoding/programs.rs` and `src/program/measure.rs` are th
 counterpart of `Programs.lean` and of the readers and writers of syntax in
 `ProgramCodec.lean`, with one loop over a stack of open nodes in place of the recursion,
 and `NestedReader::begin_function` and `Visit::Captures` that of `readFunction` and
-`encodeFunction`. What the files define for streams and the stages `Map` and `Filter` has
-no counterpart yet: the readers and writers of streams in `ProgramCodec.lean`,
-`readApply`, and what `Stages.lean` and `Collections.lean` define for them.
+`encodeFunction`; `OpenRow::Applied` and `Walk::visit_applied` are that of `readApply` and
+of the rows of `Map` and `Filter`. What the files define for streams has
+no counterpart yet: their readers and writers in `ProgramCodec.lean`, and what
+`Collections.lean` defines for them.
 
 ## Requirements disposition (`ENC-R01` through `ENC-R12`)
 
@@ -2375,7 +2376,7 @@ a table of inputs and values that holds the order of the checks limit by limit; 
 integers that a range and a count give, as pending values and as elements of a list,
 each read back; literals of exactly the default `max_depth` and one more; and a list of
 as many numbers as the default `max_nodes` admits.
-`src/encoding/collection_boundary_tests.rs` holds the boundaries of 18 representative
+`src/encoding/collection_boundary_tests.rs` holds the boundaries of 20 representative
 values, a function with two captured values and a program among them, in all six
 entries, chains of 100,000 levels and of 20,000 mixed levels on a stack of 2 MiB, and
 256 fixed-seed random values with mutated encodings.
@@ -2389,8 +2390,7 @@ containers, and a chain of 100,000 functions on a stack of 2 MiB.
 
 Of the following suites, 1, 4 and 5 cover all 52 kinds that the library holds. Their
 lists are compared with `VALUE_KINDS`, so they fail when a kind is registered without its
-tests. The kind and the stages that are [not there yet](#not-yet) join them with their
-code: random streams, and the stages `Map` and `Filter`.
+tests. Random streams, which are [not there yet](#not-yet), join them with their code.
 
 1. **Full value-kind round trip and unique spelling.**
    `src/encoding/round_trip_tests.rs` draws 3,380 random values, 8 to 256 of each kind.
@@ -2430,10 +2430,10 @@ code: random streams, and the stages `Map` and `Filter`.
    message given in parts with the whole one. `src/encoding/tests.rs` compares the digest
    of a value with that of its encoding, computed outside the library.
 4. **Deterministic mutations on the stable toolchain.** `tests/encoding_mutations.rs`
-   changes the 136 seeds of `tests/support/encoding_seeds.tsv`: 80 encodings, with one of
+   changes the 138 seeds of `tests/support/encoding_seeds.tsv`: 82 encodings, with one of
    each kind, the other rings of a `polynomial`, the stages and states of iterators, empty
    and nested containers, functions that have captured functions, and values of depth 128;
-   and 56 malformed inputs. `src/encoding/seed_tests.rs` compares each of the 80 with the
+   and 56 malformed inputs. `src/encoding/seed_tests.rs` compares each of the 82 with the
    encoding of a value that it constructs, and each of the 56 with its error.
    `tests/support/encoding_mutations.rs` has the six operators:
    1. flip a bit, or replace a byte;
@@ -2453,7 +2453,7 @@ code: random streams, and the stages `Map` and `Filter`.
    payload that has a length, it corrects the length half of the time, but for operators
    1 and 4, which keep the number of bytes.
    - The random choices of mutation $i$ depend on the seed of the run plus $i$ only. It
-     uses operator $i \bmod 6 + 1$ and row $\lfloor i / 6 \rfloor \bmod 136 + 1$ of the
+     uses operator $i \bmod 6 + 1$ and row $\lfloor i / 6 \rfloor \bmod 138 + 1$ of the
      seeds. It is decoded under the tight limits when $\lfloor i / 6 \rfloor + \lfloor i /
      816 \rfloor$ is odd, and otherwise under the default ones, so every 1,632 mutations in
      a row go through all operators with all seeds under both. The tight limits are the
@@ -2478,7 +2478,7 @@ code: random streams, and the stages `Map` and `Filter`.
      ends with `FaultKind::Internal`, and `Context::retained()` is 0 after each. The value
      is encoded again with a `max_work` of 10,000,000, since [encoding can take more work
      than decoding](#receiving-checks-limits-and-error-mapping).
-5. **Vectors and the public entries.** `vectors/value_encoding.tsv` has the 136 seeds as
+5. **Vectors and the public entries.** `vectors/value_encoding.tsv` has the 138 seeds as
    plain bytes, each with its error or with the SHA-256 digest, computed outside the
    library. `tests/encoding_commands.rs` reproduces every row by the functions of the
    library and by the three operations in a session, encodes an answer of every variant of
@@ -2691,7 +2691,6 @@ error-kind monotonicity.
 | --- | --- | --- |
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
 | The kind `random-stream` (`0x4D`) | 0.3 | Its encoding is stated above and in the formal specification. The value-kind registry does not hold it yet, so its tag fails with `InvalidEncoding`. The change that registers it also gives it a variant of `Answer`, without which `decode-value` would fail with `Internal`, a row in the [coverage](#public-entries), and vectors. |
-| The iterator stages `Map` (`0x05`) and `Filter` (`0x06`) | 0.3 | Like this kind: stated and specified, and the bytes of the stages fail with `InvalidEncoding`. |
 | Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |
 | Public entries for stored values, and decoding with an expected digest | 1.0 | The environment snapshots are the first format that stores values. Until then `encode_stored`, `decode_stored` and `decode_value_with_digest` are implemented and tested inside the crate, and no production code calls them. |
 

@@ -1,7 +1,7 @@
 //! Integration tests for the iterator commands of the command entry:
-//! `iter-range`, `iter-counter`, `iter-repeat`, `iter-list`, `iter-zip`,
-//! `iter-product`, `iter-permutations`, `iter-combinations`, `iter-collect`,
-//! and `iter-step`.
+//! `iter-range`, `iter-counter`, `iter-repeat`, `iter-list`, `iter-map`,
+//! `iter-filter`, `iter-zip`, `iter-product`, `iter-permutations`,
+//! `iter-combinations`, `iter-collect`, and `iter-step`.
 //!
 //! Covers functional semantics and error ordering, pre-cancelled and expired
 //! empty-table `iter-product`, bare unbound symbol rejection in operand-reading
@@ -10,7 +10,7 @@
 //! value-model registry and checked storage invariants, exact resource limits
 //! and per-charge-point cancellation, `session-set` rollback, deep zip nesting
 //! on a 2 MiB thread stack, injected-clock deadlines, and seeded randomized
-//! requests across all nineteen collection, literal, and iterator operations.
+//! requests across all 21 collection, literal, and iterator operations.
 
 #![allow(
     clippy::expect_used,
@@ -29,11 +29,11 @@ use kalyx::number::Integer;
 use kalyx::session::Session;
 use kalyx::value::{IteratorForecast, KIND_ITERATOR, KindDescriptor, find_kind};
 use kalyx::{
-    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled,
-    Span, execute,
+    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, MathState, Outcome, Request,
+    Settled, Span, execute,
 };
 
-const MAX_FALLBACK_LINE_BYTES: usize = 1_394;
+const MAX_FALLBACK_LINE_BYTES: usize = 1_417;
 const TWO_TO_64: &str = "18446744073709551616";
 const TWO_TO_100: &str = "1267650600228229401496703205376";
 
@@ -304,7 +304,7 @@ where
 }
 
 // ---------------------------------------------------------------------------
-// 1. Functional positive and negative coverage for all ten iter-* commands
+// 1. Functional positive and negative coverage for all twelve iter-* commands
 
 #[test]
 fn iter_range_covers_signed_bounds_steps_empty_ranges_and_errors() {
@@ -533,6 +533,146 @@ fn iter_list_materializes_identically_and_rejects_non_lists() {
         let err = error(&out);
         assert_fault(err, FaultKind::Unsupported, None);
         assert_eq!(frames(err), [("iter-list", 0)]);
+    }
+}
+
+/// Binds the function `source`.
+fn define_function(session: &mut Session, source: &str) {
+    let (outcome, _) = session_run(session, Request::new("fn", "", source), wide());
+    assert!(outcome.result().is_ok(), "{source}: {outcome:?}");
+}
+
+/// A session with the iterator `it` over 0, 1 and 2, a function that squares, one that
+/// accepts numbers above 0, and others that do not decide.
+fn function_session() -> Session {
+    let mut session = Session::new();
+    for source in [
+        "fn square(x) := { x^2 }",
+        "fn some(x) := { if x > 0 then { true } else { false } }",
+        "fn open(x) := { run col-equal(w, x) }",
+        "fn number(x) := { 1 }",
+        "fn two(x, y) := { x }",
+        "fn bad(x) := { 1/(x - 1) }",
+    ] {
+        define_function(&mut session, source);
+    }
+    let range = Request::new("iter-range", "", "0").with_operand("end", "3");
+    define_in(&mut session, "it", range);
+    session
+}
+
+fn applied(operation: &str, source: &str, function: &str) -> Request {
+    Request::new(operation, "", source).with_operand("function", function)
+}
+
+#[test]
+fn iter_map_and_iter_filter_apply_a_bound_function_and_reject_other_operands() {
+    let mut session = function_session();
+    for (operation, function, shown, all) in [
+        (
+            "iter-map",
+            "square",
+            "iterator(map, function=square)",
+            "list(0, 1, 4)",
+        ),
+        (
+            "iter-filter",
+            "some",
+            "iterator(filter, function=some)",
+            "list(1, 2)",
+        ),
+    ] {
+        let request = applied(operation, "it", function);
+        let (outcome, _) = session_run(&mut session, request.clone(), Limits::new());
+        assert!(matches!(answer(&outcome), Answer::Iterator(_)));
+        assert_answer_value_display(&outcome, "iterator", shown);
+        define_in(&mut session, "applied", request);
+        let collect = Request::new("iter-collect", "", "applied");
+        let (outcome, _) = session_run(&mut session, collect, Limits::new());
+        assert_answer_value_display(&outcome, "list", all);
+
+        for (source, function, kind, index) in [
+            ("it", "it", FaultKind::Unsupported, 1),
+            ("it", "1", FaultKind::Unsupported, 1),
+            ("list(1)", "square", FaultKind::Unsupported, 0),
+            // Both operands are read before the kind of one is checked.
+            ("list(1)", "missing", FaultKind::UnknownSymbol, 1),
+            ("missing", "1", FaultKind::UnknownSymbol, 0),
+        ] {
+            let request = applied(operation, source, function);
+            let (outcome, _) = session_run(&mut session, request, Limits::new());
+            assert_fault(error(&outcome), kind, None);
+            assert_eq!(frames(error(&outcome)), [(operation, index)]);
+        }
+        let (outcome, _) = session_run(
+            &mut session,
+            Request::new(operation, "", "it"),
+            Limits::new(),
+        );
+        assert_fault(error(&outcome), FaultKind::Syntax, None);
+    }
+    // No text is a function.
+    let (outcome, _) = run(&applied("iter-map", "1", "square"), Limits::new());
+    assert_fault(error(&outcome), FaultKind::UnknownSymbol, None);
+    assert_eq!(frames(error(&outcome)), [("iter-map", 1)]);
+}
+
+// The state of a `filter` and the errors of a function come from `iter-collect` and
+// `iter-step`. They commit nothing, and the error is about the operand 0.
+#[test]
+fn an_iteration_ends_in_the_state_or_the_error_of_its_function() {
+    let mut session = function_session();
+    for operation in ["iter-collect", "iter-step"] {
+        define_in(&mut session, "f", applied("iter-filter", "it", "open"));
+        let version = session.version();
+        let request = Request::new(operation, "", "f").with_context_version(version);
+        let outcome = session.define("new", &request, &mut context(wide()));
+        assert!(matches!(
+            outcome.result(),
+            Ok(Settled::State(MathState::Undecided))
+        ));
+        assert_eq!(session.version(), version);
+        let line = line(&outcome);
+        assert_eq!(fields(&line)[0], "state", "{line:?}");
+
+        for (kind, function) in [
+            (FaultKind::Unsupported, "number"),
+            (FaultKind::InvalidBinding, "two"),
+        ] {
+            define_in(&mut session, "f", applied("iter-filter", "it", function));
+            let request = Request::new(operation, "", "f");
+            let (outcome, _) = session_run(&mut session, request, Limits::new());
+            assert_fault(error(&outcome), kind, None);
+            assert_eq!(frames(error(&outcome)), [(operation, 0)]);
+        }
+    }
+    // The first element is there before the second one fails.
+    define_in(&mut session, "f", applied("iter-map", "it", "bad"));
+    let collect = Request::new("iter-collect", "", "f");
+    let (outcome, _) = session_run(&mut session, collect, Limits::new());
+    assert_fault(error(&outcome), FaultKind::DivisionByZero, None);
+    define_in(&mut session, "s", Request::new("iter-step", "", "f"));
+    assert_answer_term_text(&field_of(&mut session, "s", "value"), "-1");
+}
+
+// Going through an iterator opens no frame, and a call of its function opens one.
+#[test]
+fn a_step_with_a_function_opens_the_frame_of_a_call() {
+    let mut session = function_session();
+    define_in(&mut session, "one", applied("iter-map", "it", "square"));
+    define_function(&mut session, "fn outer(x) := { square(x) + 1 }");
+    define_in(&mut session, "two", applied("iter-map", "it", "outer"));
+    for (name, frames) in [("it", 0), ("one", 1), ("two", 2)] {
+        for operation in ["iter-collect", "iter-step"] {
+            let request = Request::new(operation, "", name);
+            let limits = wide().with_max_frames(frames);
+            let (outcome, _) = session_run(&mut session, request.clone(), limits);
+            assert!(outcome.result().is_ok(), "{name}: {outcome:?}");
+            if let Some(less) = frames.checked_sub(1) {
+                let (outcome, _) = session_run(&mut session, request, limits.with_max_frames(less));
+                assert_limit(error(&outcome), LimitField::Frames);
+            }
+        }
     }
 }
 
@@ -1316,9 +1456,23 @@ fn iterator_answers_serialize_deterministically_within_output_bounds() {
         Request::new("iter-list", "", "[3, 4]"),
     );
 
-    // Covers all six iterator stage shapes: range, count, repeat, list, zip,
-    // and enumeration (product, permutation, combination).
-    let cases: [(&str, Request, bool, &str); 8] = [
+    define_function(&mut session, "fn square(x) := { x^2 }");
+
+    // Covers all eight iterator stage shapes: range, count, repeat, list, map,
+    // filter, zip, and enumeration (product, permutation, combination).
+    let cases: [(&str, Request, bool, &str); 10] = [
+        (
+            "map",
+            applied("iter-map", "z_left", "square"),
+            true,
+            "iterator(map, function=square)",
+        ),
+        (
+            "filter",
+            applied("iter-filter", "z_left", "square"),
+            true,
+            "iterator(filter, function=square)",
+        ),
         (
             "range",
             Request::new("iter-range", "", "0")
@@ -1611,7 +1765,8 @@ fn iterator_commands_observe_limits_and_cancellation_at_every_charge_point() {
         assert!(execute(&req, &mut ctx).result().is_ok());
     }
 
-    // Session cases: iter-zip, iter-collect, iter-step.
+    // Session cases: iter-zip, iter-map, iter-filter, and iter-collect and iter-step
+    // without and with a function.
     let mut zip_session = Session::new();
     define_in(
         &mut zip_session,
@@ -1642,7 +1797,47 @@ fn iterator_commands_observe_limits_and_cancellation_at_every_charge_point() {
             .with_operand("step", "2"),
     );
 
-    let session_cases: [(&str, &mut Session, Request); 3] = [
+    let mut map_session = function_session();
+    let mut filter_session = function_session();
+    let mut collect_function = function_session();
+    define_in(
+        &mut collect_function,
+        "chosen",
+        applied("iter-filter", "it", "some"),
+    );
+    define_in(
+        &mut collect_function,
+        "squares",
+        applied("iter-map", "chosen", "square"),
+    );
+    let mut step_function = function_session();
+    define_in(
+        &mut step_function,
+        "squares",
+        applied("iter-map", "it", "square"),
+    );
+
+    let session_cases: [(&str, &mut Session, Request); 7] = [
+        (
+            "iter-map",
+            &mut map_session,
+            applied("iter-map", "it", "square"),
+        ),
+        (
+            "iter-filter",
+            &mut filter_session,
+            applied("iter-filter", "it", "some"),
+        ),
+        (
+            "iter-collect with functions",
+            &mut collect_function,
+            Request::new("iter-collect", "", "squares"),
+        ),
+        (
+            "iter-step with a function",
+            &mut step_function,
+            Request::new("iter-step", "", "squares"),
+        ),
         (
             "iter-zip",
             &mut zip_session,
@@ -2040,7 +2235,7 @@ fn iter_collect_observes_a_deadline_on_an_injected_clock() {
 // ---------------------------------------------------------------------------
 // 8. Seeded random requests across all 19 collection and iterator operations
 
-const ALL_COLLECTION_AND_ITERATOR_OPS: [&str; 19] = [
+const ALL_COLLECTION_AND_ITERATOR_OPS: [&str; 21] = [
     "col-len",
     "col-elem",
     "col-slice",
@@ -2054,6 +2249,8 @@ const ALL_COLLECTION_AND_ITERATOR_OPS: [&str; 19] = [
     "iter-counter",
     "iter-repeat",
     "iter-list",
+    "iter-map",
+    "iter-filter",
     "iter-zip",
     "iter-product",
     "iter-permutations",
@@ -2163,6 +2360,9 @@ fn random_valid_request(op: &str, rng: &mut SplitMix64) -> Request {
         }
         "iter-repeat" => Request::new(op, "", rng.pick(&["1", "list(1, 2)", "missing", "\"a\""])),
         "iter-list" => Request::new(op, "", rng.pick(&["[]", "[1, 2]", "list(1, \"x\", true)"])),
+        "iter-map" | "iter-filter" => {
+            Request::new(op, "", "list(1)").with_operand("function", "list(2)")
+        }
         "iter-zip" => Request::new(op, "", "list(1)").with_operand("right", "list(2)"),
         "iter-product" => match rng.index(3) {
             0 => Request::new(op, "", ""),
@@ -2194,6 +2394,7 @@ fn random_noisy_request(op: &str, rng: &mut SplitMix64) -> Request {
         "key",
         "step",
         "source",
+        "function",
         "count",
         "unknown-role",
     ];
@@ -2304,11 +2505,11 @@ fn seeded_random_requests_across_all_collection_and_iterator_operations_never_pa
             const REQUEST_COUNT: usize = 2_048;
 
             let mut rng = SplitMix64::new(SEED);
-            let mut ok_counts = [0_usize; 19];
-            let mut err_counts = [0_usize; 19];
+            let mut ok_counts = [0_usize; 21];
+            let mut err_counts = [0_usize; 21];
 
             for i in 0..REQUEST_COUNT {
-                // Guarantee early full coverage across all 19 operations, then sample uniformly.
+                // Guarantee early full coverage across all 21 operations, then sample uniformly.
                 let op_idx = if i < ALL_COLLECTION_AND_ITERATOR_OPS.len() * 2 {
                     i % ALL_COLLECTION_AND_ITERATOR_OPS.len()
                 } else {
@@ -2340,7 +2541,7 @@ fn seeded_random_requests_across_all_collection_and_iterator_operations_never_pa
                 }
             }
 
-            // Session fuzzing for the three iterator-consuming operations so all 19
+            // Session fuzzing for the five iterator-consuming operations so all 21
             // operations observe both Ok and Err outcomes without panicking.
             let mut session = Session::new();
             define_in(
@@ -2354,6 +2555,10 @@ fn seeded_random_requests_across_all_collection_and_iterator_operations_never_pa
                 Request::new("iter-list", "", "[10, 20]"),
             );
             define_in(&mut session, "inf", Request::new("iter-counter", "", "0"));
+            define_function(&mut session, "fn square(x) := { x^2 }");
+            define_function(&mut session, "fn bad(x) := { 1/(x - 1) }");
+            define_in(&mut session, "it3", applied("iter-map", "it1", "square"));
+            define_in(&mut session, "fails", applied("iter-map", "it1", "bad"));
             define_in(
                 &mut session,
                 "not_it",
@@ -2361,22 +2566,36 @@ fn seeded_random_requests_across_all_collection_and_iterator_operations_never_pa
             );
 
             let session_ops = [
-                (13_usize, "iter-zip"),
-                (17_usize, "iter-collect"),
-                (18_usize, "iter-step"),
+                (13_usize, "iter-map"),
+                (14_usize, "iter-filter"),
+                (15_usize, "iter-zip"),
+                (19_usize, "iter-collect"),
+                (20_usize, "iter-step"),
             ];
-            for i in 0..96 {
+            for i in 0..160 {
                 let (op_idx, op) = session_ops[i % session_ops.len()];
                 let req = if i % 2 == 0 {
                     match op {
+                        "iter-map" | "iter-filter" => {
+                            applied(op, rng.pick(&["it1", "inf"]), "square")
+                        }
                         "iter-zip" => Request::new(op, "", "it1").with_operand("right", "it2"),
-                        _ => Request::new(op, "", rng.pick(&["it1", "it2"])),
+                        _ => Request::new(op, "", rng.pick(&["it1", "it2", "it3"])),
                     }
                 } else {
                     match op {
+                        "iter-map" | "iter-filter" => applied(
+                            op,
+                            rng.pick(&["it1", "not_it", "missing"]),
+                            rng.pick(&["it1", "missing", "["]),
+                        ),
                         "iter-zip" => Request::new(op, "", rng.pick(&["it1", "not_it", "missing"]))
                             .with_operand("right", rng.pick(&["not_it", "missing", "["])),
-                        _ => Request::new(op, "", rng.pick(&["inf", "not_it", "missing", "["])),
+                        _ => Request::new(
+                            op,
+                            "",
+                            rng.pick(&["inf", "fails", "not_it", "missing", "["]),
+                        ),
                     }
                 }
                 .with_context_version(session.version());

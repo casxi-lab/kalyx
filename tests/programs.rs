@@ -17,7 +17,7 @@ use kalyx::{
 };
 
 /// The longest line of an error whose own line does not fit.
-const MAX_FALLBACK_LINE_BYTES: usize = 1_394;
+const MAX_FALLBACK_LINE_BYTES: usize = 1_417;
 
 fn context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
@@ -279,6 +279,59 @@ fn an_expression_of_a_program_is_read_as_a_literal_is() {
         let program = value(&mut session, "program", &format!("program {{ {input} }}"));
         assert_eq!(program, value(&mut session, "literal", input), "{input}");
     }
+}
+
+// The elements of a decoded list have the kind `number`, which no literal gives.
+// Every name that can hold one of them stands in an expression like the name of the
+// element of a list that was written out.
+#[test]
+fn a_decoded_element_stands_in_an_expression() {
+    let mut session = Session::new();
+    bind(&mut session, "written", "literal", "[1, 2]");
+    let digits = "\"014502ff170001ff01ff170002ff01ff\"";
+    bind(&mut session, "decoded", "decode-value", digits);
+    bind(&mut session, "one", "decode-value", "\"01170001ff01ff\"");
+    define(
+        &mut session,
+        &[
+            "fn next(x) = x + 1",
+            "fn pair(x) := { [x, x + 1] }",
+            "fn first() := { let e = run col-elem(decoded, 0); fn g() := { e + 1 }; return call g() }",
+        ],
+    );
+    for (program, expected) in [
+        (
+            "{ let t = 0; for x in LIST do { let t = t + x^2 }; t }",
+            "5",
+        ),
+        ("{ let e = run col-elem(LIST, 1); e + 1 }", "3"),
+        ("{ let e = run col-elem(LIST, 1); next(e) }", "3"),
+        (
+            "{ let e = run col-elem(LIST, 1); [e, e + 1] }",
+            "list\tlist(2, 3)\t-\t-",
+        ),
+        (
+            "{ let t = []; for x in run iter-map(run iter-list(LIST), pair) do { let t = run col-concat(t, x) }; t }",
+            "list\tlist(1, 2, 2, 3)\t-\t-",
+        ),
+        (
+            "{ fn big(x) := { run col-equal(x - 1, 1) }; run iter-collect(run iter-filter(run iter-list(LIST), big)) }",
+            "list\tlist(2)\t-\t-",
+        ),
+        (
+            "{ fn g(x) := { fn h() := { x + 1 }; return h }; let h = call g(1); call h() }",
+            "2",
+        ),
+    ] {
+        for list in ["written", "decoded"] {
+            let program = program.replace("LIST", list);
+            let given = value(&mut session, "program", &program);
+            assert_eq!(given, expected, "{program}");
+        }
+    }
+    assert_eq!(value(&mut session, "call", "call first()"), "2");
+    assert_eq!(value(&mut session, "program", "{ one + 1 }"), "2");
+    assert_eq!(value(&mut session, "call", "call next(one)"), "2");
 }
 
 #[test]

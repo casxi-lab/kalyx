@@ -67,6 +67,8 @@ iterator-product-without-sources	G04	light	ok	01 t49 n01FF [ t04 c00 nFF nFF c00
 iterator-zip-waiting	G05	light	ok	01 t49 n03FF [ t00 ( t45 n01FF [ ( t17 c00 n01FF n01FF ) ] ) n01FF | t00 ( t45 n01FF [ ( t17 c00 n07FF n01FF ) ] ) nFF | t03 nFF n01FF c01 ( t17 c00 n01FF n01FF ) ]
 iterator-zip-nested	G05	light	ok	01 t49 n05FF [ t01 c00 nFF c00 n03FF c00 n01FF | t02 c00 nFF c00 n01FF | t03 nFF n01FF c00 | t07 ( t44 n01FF 61 ) | t03 n02FF n03FF c00 ]
 iterator-zip-finished-waiting	G05	light	ok	01 t49 n03FF [ t00 ( t45 n02FF [ ( t17 c00 n01FF n01FF ) | ( t17 c00 n02FF n01FF ) ] ) n02FF | t00 ( t45 n01FF [ ( t17 c00 n07FF n01FF ) ] ) n01FF | t03 nFF n01FF c01 ( t17 c00 n02FF n01FF ) ]
+iterator-map	G05	light	ok	01 t49 n02FF [ t01 c00 nFF c00 n02FF c00 n01FF | t05 nFF n02FF 6964 c00 n01FF [ n01FF 78 ] t03 n01FF 78 nFF ]
+iterator-filter	G05	light	ok	01 t49 n02FF [ t02 c00 nFF c00 n01FF | t06 nFF n02FF 6F6B c01 n01FF [ n01FF 78 ] n01FF [ t1B t03 n01FF 6B ] n01FF [ n01FF 6B ( t23 c11 ) ] ]
 text-empty	G06	light	ok	01 t44 nFF
 list-empty	G06	light	ok	01 t45 nFF
 tuple-empty	G06	light	ok	01 t46 nFF

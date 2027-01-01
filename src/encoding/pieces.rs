@@ -12,8 +12,8 @@
 //! value above its storage limits are not kept.
 
 use super::codes::{
-    COUNT_STAGE, CURSOR_STAGE, ENUMERATION_STAGE, RANGE_STAGE, REPEAT_STAGE, ZIP_STAGE,
-    enumeration_code,
+    COUNT_STAGE, CURSOR_STAGE, ENUMERATION_STAGE, FILTER_STAGE, MAP_STAGE, RANGE_STAGE,
+    REPEAT_STAGE, ZIP_STAGE, enumeration_code,
 };
 use super::fields::larger;
 use super::keys::{check_key, write_key};
@@ -23,6 +23,7 @@ use super::writer::Writer;
 use super::{CoveredKind, Payload, checked_payload, covered_kind, write_content};
 use crate::context::StorageCost;
 use crate::number::Integer;
+use crate::program::UserFunction;
 use crate::value::{
     KIND_LIST, KIND_MAP, KIND_RECORD, KIND_TEXT, KIND_TUPLE, MapKey, Node, Stage, Tree, Value,
     check_depth,
@@ -66,7 +67,7 @@ enum Visit<'a> {
     Captures(&'a [String], &'a [Value], usize, u64),
     /// The stages of a tree.
     Stages(&'a Node, u64),
-    /// The row of a stage whose sides were visited.
+    /// The row of a stage whose sides or whose source were visited.
     Row(&'a Node, u64),
     /// The end of the table of an iterator.
     TableEnd,
@@ -182,10 +183,16 @@ impl<'a> Walk<'a> {
             Visit::Trees(..) | Visit::Values(..) | Visit::Captures(..) => Ok(()),
             Visit::Stages(node, around) => {
                 self.work.push(Visit::Row(node, around));
-                if let Stage::Zip { left, right, .. } = &node.stage {
-                    let inside = around.saturating_add(1);
-                    self.work.push(Visit::Stages(right, inside));
-                    self.work.push(Visit::Stages(left, inside));
+                let inside = around.saturating_add(1);
+                match &node.stage {
+                    Stage::Zip { left, right, .. } => {
+                        self.work.push(Visit::Stages(right, inside));
+                        self.work.push(Visit::Stages(left, inside));
+                    }
+                    Stage::Map { source, .. } | Stage::Filter { source, .. } => {
+                        self.work.push(Visit::Stages(source, inside));
+                    }
+                    _ => {}
                 }
                 Ok(())
             }
@@ -255,14 +262,7 @@ impl<'a> Walk<'a> {
             self.open(tag, &map.values, Keys::Typed(&map.keys), around);
         } else if let Some(function) = value.as_user_function() {
             self.add(Piece::Byte(tag));
-            let (definition, nodes) = function.definition().parts();
-            let mut add = |piece| self.add(piece);
-            list_head(definition, &mut add, context)?;
-            list_syntax(nodes, definition.body.root(), &mut add, context)?;
-            let (names, values) = (&function.closure.names, &function.closure.values);
-            self.add(Piece::Size(values.len() as u64));
-            let inside = around.saturating_add(1);
-            self.work.push(Visit::Captures(names, values, 0, inside));
+            self.visit_function(function, around, context)?;
         } else if let Some(program) = value.as_program() {
             self.add(Piece::Byte(tag));
             let nodes = program.nodes();
@@ -271,6 +271,24 @@ impl<'a> Walk<'a> {
         } else {
             return Err(broken("a value with parts of an unknown form"));
         }
+        Ok(())
+    }
+
+    /// Lists a function without its tag, and leaves its captured values to be visited.
+    fn visit_function(
+        &mut self,
+        function: &'a UserFunction,
+        around: u64,
+        context: &mut Context,
+    ) -> Result<()> {
+        let (definition, nodes) = function.definition().parts();
+        let mut add = |piece| self.add(piece);
+        list_head(definition, &mut add, context)?;
+        list_syntax(nodes, definition.body.root(), &mut add, context)?;
+        let (names, values) = (&function.closure.names, &function.closure.values);
+        self.add(Piece::Size(values.len() as u64));
+        let inside = around.saturating_add(1);
+        self.work.push(Visit::Captures(names, values, 0, inside));
         Ok(())
     }
 
@@ -326,6 +344,12 @@ impl<'a> Walk<'a> {
                     self.work.push(Visit::Value(value, inside));
                 }
             }
+            Stage::Map { function, .. } => {
+                self.visit_applied(MAP_STAGE, function, inside, context)?;
+            }
+            Stage::Filter { function, .. } => {
+                self.visit_applied(FILTER_STAGE, function, inside, context)?;
+            }
             Stage::Enumeration {
                 kind,
                 sources,
@@ -350,6 +374,23 @@ impl<'a> Walk<'a> {
         }
         self.table()?.add_row();
         Ok(())
+    }
+
+    /// Lists the row with the tag `stage`, which applies `function` to its source.
+    fn visit_applied(
+        &mut self,
+        stage: u8,
+        function: &'a Value,
+        inside: u64,
+        context: &mut Context,
+    ) -> Result<()> {
+        let source = self.table()?.source()?;
+        self.add(Piece::Byte(stage));
+        self.add(Piece::Size(source));
+        match function.as_user_function() {
+            Some(function) => self.visit_function(function, inside, context),
+            None => Err(broken("a stage that applies a value of another kind")),
+        }
     }
 
     /// The innermost open table.
@@ -379,6 +420,13 @@ impl RowTable {
     fn add_row(&mut self) {
         self.roots.push(self.rows);
         self.rows += 1;
+    }
+
+    /// The last row of the latest tree, on which the next row stands.
+    fn source(&mut self) -> Result<u64> {
+        self.roots
+            .pop()
+            .ok_or_else(|| broken("a stage without its source"))
     }
 
     /// The last rows of the two latest trees, which the next row joins.

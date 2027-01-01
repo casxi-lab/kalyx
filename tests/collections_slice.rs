@@ -1,5 +1,5 @@
-//! Integration tests for the `collections` slice, adapted from the 47
-//! carried-over tests of `tests/environment/collections.rs` and 9 carried-over
+//! Integration tests for the `collections` slice, adapted from the 51
+//! carried-over tests of `tests/environment/collections.rs` and the 12 carried-over
 //! tests of `tests/environment/iterators_commands.rs` in
 //! `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78`, together with an
 //! inventory completeness check covering all 80 rows of the slice in
@@ -36,8 +36,8 @@ use kalyx::syntax::parse_literal;
 use kalyx::term::Term;
 use kalyx::value::{List, Map, MapKey, Record, Tuple, Value};
 use kalyx::{
-    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Outcome,
-    Request, Settled, Span, Truth, execute,
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
+    MathState, Outcome, Request, Settled, Span, Truth, execute,
 };
 
 use support::{Sequence, case};
@@ -245,6 +245,14 @@ fn iter_list(input: &str) -> Request {
     Request::new("iter-list", "", input)
 }
 
+fn iter_map(source: &str, function: &str) -> Request {
+    Request::new("iter-map", "", source).with_operand("function", function)
+}
+
+fn iter_filter(source: &str, function: &str) -> Request {
+    Request::new("iter-filter", "", source).with_operand("function", function)
+}
+
 fn iter_zip(left: &str, right: &str) -> Request {
     Request::new("iter-zip", "", left).with_operand("right", right)
 }
@@ -376,6 +384,16 @@ fn define_fail(session: &mut Session, name: &str, request: Request) -> Error {
         "failed define mutated session"
     );
     err
+}
+
+/// Binds the functions `sources`, each after the one before it.
+fn define_functions(session: &mut Session, sources: &[&str]) {
+    for source in sources {
+        let version = session.version();
+        let (out, _) = exec_with(session, Request::new("fn", "", *source), generous());
+        assert!(out.result().is_ok(), "{source}: {:?}", out.result());
+        assert_eq!(session.version(), version + 1, "{source}");
+    }
 }
 
 fn stateless_val(request: &Request, limits: Limits) -> (Result<Value, Error>, u64) {
@@ -1195,7 +1213,47 @@ fn bound_names_are_copied_whole_with_their_types() {
 }
 
 // ---------------------------------------------------------------------------
-// Boundaries (11 of 12)
+// Boundaries (12 of 12)
+
+// The name of the operation and the operand that an error is about are in its frame.
+#[test]
+fn every_error_row_names_its_operation() {
+    let mut session = Session::new();
+    define_ok(&mut session, "L", literal_req(WITNESS));
+    define_ok(&mut session, "M", literal_req("[[1]]"));
+    define_functions(&mut session, &["fn f(x) = x"]);
+    define_ok(&mut session, "e", literal_req("x + 1"));
+    let mismatch = FaultKind::Unsupported;
+    for (request, kind, operand) in [
+        (col_len("5"), mismatch, 0),
+        (col_elem("5", "0"), mismatch, 0),
+        (col_len("f"), mismatch, 0),
+        (col_elem("f", "0"), mismatch, 0),
+        (col_slice("f", "0", "0"), mismatch, 0),
+        (col_len("e"), mismatch, 0),
+        (col_elem("L", "L"), mismatch, 1),
+        (col_elem("L", "1/2"), mismatch, 1),
+        (col_elem("L", "-1"), mismatch, 1),
+        (col_elem("L", "2^64"), mismatch, 1),
+        (col_slice("L", "0", "4"), mismatch, 0),
+        (col_slice("L", "-1", "2"), mismatch, 1),
+        (col_slice("L", "3", "2"), FaultKind::InvalidInterval, 0),
+        (col_concat("\"a\"", "list()"), mismatch, 0),
+        (col_concat("1", "2"), mismatch, 0),
+    ] {
+        let err = exec_fail(&mut session, request.clone());
+        assert_eq!(err.kind(), ErrorKind::Fault(kind), "{request:?}");
+        let frames = err.frames().iter();
+        let frames: Vec<_> = frames.map(|f| (f.name(), f.operand_index())).collect();
+        let named = (request.operation.as_str(), operand);
+        assert_eq!(frames, [named], "{request:?}");
+    }
+    // `[[1]]` is a list with one element here, and no matrix.
+    assert_eq!(
+        exec_shown(&mut session, col_slice("M", "0", "1")),
+        "list(list(1))"
+    );
+}
 
 #[test]
 fn positions_are_evaluated_as_closed_scalar_expressions() {
@@ -1604,7 +1662,7 @@ fn session_rules_apply_to_collection_values() {
 }
 
 // ---------------------------------------------------------------------------
-// Resources (10 of 12)
+// Resources (12 of 12)
 
 #[test]
 fn each_limit_of_the_value_budget_is_exact() {
@@ -1673,6 +1731,67 @@ fn concatenations_cost_their_operands_less_one_container() {
             assert_limit(&err, LimitField::Nodes);
         }
     }
+}
+
+// The string costs one node and 20,008 bytes, its concatenation with itself 40,008
+// bytes; the frame of the call holds the parameter.
+#[test]
+fn concatenations_inside_calls_count_the_active_frames() {
+    let mut session = Session::new();
+    let a = "a".repeat(20_000);
+    define_ok(&mut session, "long", literal_req(&format!("\"{a}\"")));
+    define_functions(&mut session, &["fn twice(s) := { run col-concat(s, s) }"]);
+    let mut call = |bytes: u64| {
+        let limits = generous().with_max_storage_bytes(bytes);
+        let request = Request::new("call", "", "call twice(long)");
+        exec_with(&mut session, request, limits).0
+    };
+    for (bytes, scope) in [
+        // Too little for the value, and enough for it but not beside the frame and the
+        // operands that wait.
+        (30_000, LimitScope::Temporary),
+        (50_000, LimitScope::Temporary),
+    ] {
+        let outcome = call(bytes);
+        let err = outcome.result().as_ref().unwrap_err();
+        assert_limit(err, LimitField::StorageBytes);
+        let found = err.exceeded().unwrap().scope();
+        assert_eq!(found, Some(scope), "{bytes}");
+    }
+    let outcome = call(150_000);
+    let Ok(Settled::Value(answer)) = outcome.result() else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(value_text(&answer_to_value(answer)), a.repeat(2));
+}
+
+// Each copy of the parameter fits beside the frame, but not all three arguments that
+// wait for the call.
+#[test]
+fn pending_values_inside_calls_count_toward_the_totals() {
+    let mut session = Session::new();
+    let a = "a".repeat(20_000);
+    define_ok(&mut session, "long", literal_req(&format!("\"{a}\"")));
+    define_functions(
+        &mut session,
+        &[
+            "fn three(x, y, z) := { run col-len(x) }",
+            "fn spread(s) := { call three(s, s, s) }",
+        ],
+    );
+    let mut call = |bytes: u64| {
+        let limits = generous().with_max_storage_bytes(bytes);
+        let request = Request::new("call", "", "call spread(long)");
+        exec_with(&mut session, request, limits).0
+    };
+    let outcome = call(70_000);
+    let err = outcome.result().as_ref().unwrap_err();
+    assert_limit(err, LimitField::StorageBytes);
+    let outcome = call(150_000);
+    let Ok(Settled::Value(answer)) = outcome.result() else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(answer_display(answer), "20000");
 }
 
 #[test]
@@ -2231,7 +2350,7 @@ fn repeated_definitions_nest_lists_to_the_default_node_budget() {
 }
 
 // ---------------------------------------------------------------------------
-// Keyed values (8 of 9)
+// Keyed values (9 of 9)
 
 #[test]
 fn records_and_maps_sort_keys_without_changing_associations() {
@@ -2549,6 +2668,22 @@ fn key_bytes_and_the_result_are_checked_before_environment_adoption() {
         generous().with_max_storage_bytes(30),
     );
     assert!(ok_out.result().is_ok());
+}
+
+#[test]
+fn keyed_literals_escape_keys_and_round_trip_nested_kinds() {
+    let mut session = Session::new();
+    let source = r#"list(record(z: map("a;| then --work 0": tuple("\n", 2)), a: "é"), map("\"\\\u{0}": record(x: 3)))"#;
+    let built = exec_val(&mut session, literal_req(source));
+    assert!(same_value(&lit(&value_display(&built)), &built));
+    assert!(same_value(&built.clone(), &built));
+    let elements = built.as_list().unwrap();
+    let kind = |i: usize| elements.get(i, &mut wide_ctx()).unwrap().kind_name();
+    assert_eq!(kind(0), "record");
+    assert_eq!(kind(1), "map");
+    let program = format!("program {{ let m = {source}; run col-len(m) }}");
+    let length = exec_shown(&mut session, Request::new("program", "", &program));
+    assert_eq!(length, "2");
 }
 
 #[test]
@@ -2989,7 +3124,7 @@ fn keyed_three_valued_equality_agrees_with_the_shallow_reference() {
 }
 
 // ---------------------------------------------------------------------------
-// Iterator commands (9 of 12)
+// Iterator commands (12 of 12)
 
 #[test]
 fn integer_ranges_follow_the_half_open_progression() {
@@ -3103,6 +3238,124 @@ fn zip_takes_three_steps_for_two_singletons_and_preserves_nested_pairs() {
 }
 
 #[test]
+fn map_and_filter_call_owned_user_functions_with_their_captures() {
+    let mut session = Session::new();
+    define_ok(&mut session, "offset", literal_req("10"));
+    define_functions(&mut session, &["fn add(x) := { x + offset }"]);
+    define_ok(&mut session, "source", iter_range("0", "3", None));
+    define_ok(&mut session, "mapped", iter_map("source", "add"));
+    define_ok(&mut session, "offset", literal_req("100"));
+    define_functions(&mut session, &["fn add(x) := { x + offset }"]);
+    assert_eq!(
+        exec_shown(&mut session, iter_collect("mapped")),
+        "list(10, 11, 12)"
+    );
+
+    define_functions(&mut session, &["fn is_two(x) := { run col-equal(x, 2) }"]);
+    define_ok(&mut session, "selected", iter_filter("source", "is_two"));
+    assert_eq!(
+        exec_shown(&mut session, iter_collect("selected")),
+        "list(2)"
+    );
+    for (status, item) in [("skip", None), ("skip", None), ("yield", Some("2"))] {
+        define_ok(&mut session, "transition", iter_step("selected"));
+        assert_step_record(&mut session, "transition", status, item);
+        define_ok(&mut session, "selected", col_field("transition", "next"));
+    }
+
+    define_functions(&mut session, &["fn wrap(x) := { (x, \"semi;colon\") }"]);
+    define_ok(&mut session, "wrapped", iter_map("source", "wrap"));
+    assert_eq!(
+        exec_shown(&mut session, iter_collect("wrapped")),
+        "list(tuple(0, \"semi;colon\"), tuple(1, \"semi;colon\"), tuple(2, \"semi;colon\"))"
+    );
+    define_functions(
+        &mut session,
+        &["fn collected() := { let local = run iter-map(source, add); run iter-collect(local) }"],
+    );
+    assert_eq!(
+        exec_shown(&mut session, Request::new("call", "", "call collected()")),
+        "list(100, 101, 102)"
+    );
+}
+
+#[test]
+fn zip_keeps_the_left_value_across_right_skips_and_does_not_consult_after_done() {
+    let mut session = Session::new();
+    define_functions(&mut session, &["fn is_two(x) := { run col-equal(x, 2) }"]);
+    define_ok(&mut session, "left", iter_list("list(7)"));
+    define_ok(&mut session, "source", iter_list("list(1, 2)"));
+    define_ok(&mut session, "right", iter_filter("source", "is_two"));
+    define_ok(&mut session, "paired", iter_zip("left", "right"));
+    for (status, item) in [
+        ("skip", None),
+        ("skip", None),
+        ("yield", Some("tuple(7, 2)")),
+        ("done", None),
+    ] {
+        define_ok(&mut session, "transition", iter_step("paired"));
+        assert_step_record(&mut session, "transition", status, item);
+        define_ok(&mut session, "paired", col_field("transition", "next"));
+    }
+
+    define_functions(&mut session, &["fn fail(x) := { 1/0 }"]);
+    define_ok(&mut session, "empty", iter_list("list()"));
+    define_ok(&mut session, "failing", iter_map("source", "fail"));
+    define_ok(&mut session, "paired", iter_zip("empty", "failing"));
+    assert_eq!(exec_shown(&mut session, iter_collect("paired")), "list()");
+    define_ok(&mut session, "paired", iter_zip("failing", "empty"));
+    let err = exec_fail(&mut session, iter_collect("paired"));
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+}
+
+// A predicate without a decision is a state here and no error, and a value of another
+// kind than `truth` is `Unsupported`.
+#[test]
+fn collection_errors_propagate_without_committing_a_partial_list() {
+    let mut session = Session::new();
+    define_ok(&mut session, "result", literal_req("list(99)"));
+    define_functions(&mut session, &["fn reciprocal(x) := { 1/x }"]);
+    define_ok(&mut session, "source", iter_list("list(1, 0)"));
+    define_ok(&mut session, "mapped", iter_map("source", "reciprocal"));
+    let err = define_fail(&mut session, "result", iter_collect("mapped"));
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::DivisionByZero));
+    assert_eq!(exec_shown(&mut session, literal_req("result")), "list(99)");
+    assert_eq!(
+        exec_shown(&mut session, iter_collect("source")),
+        "list(1, 0)"
+    );
+
+    define_functions(
+        &mut session,
+        &["fn predicate(x) := { run col-equal(z, 1) }"],
+    );
+    define_ok(&mut session, "selected", iter_filter("source", "predicate"));
+    let before = snapshot(&session);
+    let (out, _) = define_with(&mut session, "result", iter_collect("selected"), generous());
+    assert!(matches!(
+        out.result(),
+        Ok(Settled::State(MathState::Undecided))
+    ));
+    assert!(same_snapshot(&snapshot(&session), &before));
+    define_functions(&mut session, &["fn predicate(x) := { 1 }"]);
+    define_ok(&mut session, "selected", iter_filter("source", "predicate"));
+    let err = define_fail(&mut session, "result", iter_collect("selected"));
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+
+    define_functions(&mut session, &["fn wrong(x, y) := { x }"]);
+    define_ok(&mut session, "mapped", iter_map("source", "wrong"));
+    let err = exec_fail(&mut session, iter_collect("mapped"));
+    assert_eq!(err.kind(), ErrorKind::Fault(FaultKind::InvalidBinding));
+
+    // The forecast of a `map` is that of its source, which is refused before a call.
+    define_ok(&mut session, "source", iter_range("0", "1000000", None));
+    define_functions(&mut session, &["fn fail(x) := { 1/0 }"]);
+    define_ok(&mut session, "mapped", iter_map("source", "fail"));
+    let err = define_fail(&mut session, "result", iter_collect("mapped"));
+    assert_eq!(err.kind(), ErrorKind::ResourceLimit);
+}
+
+#[test]
 fn combinatorial_commands_follow_source_positions_including_duplicate_values() {
     let mut session = Session::new();
     for (req, expected) in [
@@ -3182,12 +3435,14 @@ fn argument_errors_keep_the_prior_binding_and_version() {
     define_ok(&mut session, "keep", Request::new("eval", "", "17"));
     define_ok(&mut session, "source", iter_range("0", "2", None));
 
-    // 11 domain and type errors.
+    // 14 domain and type errors.
     for (req, expected_fault) in [
         (iter_range("0", "2", Some("0")), FaultKind::InvalidInterval),
         (iter_range("1/2", "2", None), FaultKind::Unsupported),
         (iter_range("0", "\"2\"", None), FaultKind::Unsupported),
         (iter_list("tuple(1)"), FaultKind::Unsupported),
+        (iter_map("source", "1"), FaultKind::Unsupported),
+        (iter_filter("source", "1"), FaultKind::Unsupported),
         (iter_zip("source", "list(1)"), FaultKind::Unsupported),
         (iter_product(&["tuple(1)"]), FaultKind::Unsupported),
         (iter_combinations("list(1)", "-1"), FaultKind::Unsupported),
@@ -3195,12 +3450,13 @@ fn argument_errors_keep_the_prior_binding_and_version() {
         (iter_collect("list(1)"), FaultKind::Unsupported),
         (iter_step("1"), FaultKind::Unsupported),
         (iter_collect("absent"), FaultKind::UnknownSymbol),
+        (iter_map("source", "absent"), FaultKind::UnknownSymbol),
     ] {
         let err = define_fail(&mut session, "keep", req);
         assert_eq!(err.kind(), ErrorKind::Fault(expected_fault));
     }
 
-    // 11 syntax errors (missing required roles, empty inputs, duplicate roles,
+    // 13 syntax errors (missing required roles, empty inputs, duplicate roles,
     // and malformed string literal).
     for req in [
         Request::new("iter-range", "", ""),
@@ -3211,6 +3467,8 @@ fn argument_errors_keep_the_prior_binding_and_version() {
             .with_operand("step", "3"),
         Request::new("iter-counter", "", ""),
         Request::new("iter-list", "", ""),
+        Request::new("iter-map", "", "source"),
+        iter_filter("source", ""),
         iter_zip("", "source"),
         iter_product(&["list(1)", ""]),
         Request::new("iter-permutations", "", "list(1)"),
@@ -3288,6 +3546,8 @@ fn single_command_dispatch_uses_one_operand_per_argument_and_work_options() {
         "iter-counter",
         "iter-repeat",
         "iter-list",
+        "iter-map",
+        "iter-filter",
         "iter-zip",
         "iter-product",
         "iter-permutations",
@@ -3296,12 +3556,6 @@ fn single_command_dispatch_uses_one_operand_per_argument_and_work_options() {
         "iter-step",
     ] {
         assert!(operation(name).is_some(), "{name} must be registered");
-    }
-    for name in ["iter-map", "iter-filter"] {
-        assert!(
-            operation(name).is_none(),
-            "{name} is deferred until user functions land"
-        );
     }
 
     let run_cli = |args: &[&str]| {
@@ -3359,18 +3613,6 @@ fn single_command_dispatch_uses_one_operand_per_argument_and_work_options() {
 // ---------------------------------------------------------------------------
 // Inventory completeness check (all 80 rows of the collections slice)
 
-/// The 7 inventory rows not replayed here: they need user functions or
-/// programs, planned later in release 0.3.
-const NEED_USER_FUNCTIONS: [&str; 7] = [
-    "environment::collections::boundaries::every_error_row_names_its_operation",
-    "environment::collections::keyed_values::keyed_literals_escape_keys_and_round_trip_nested_kinds",
-    "environment::collections::resources::concatenations_inside_calls_count_the_active_frames",
-    "environment::collections::resources::pending_values_inside_calls_count_toward_the_totals",
-    "environment::iterators_commands::collection_errors_propagate_without_committing_a_partial_list",
-    "environment::iterators_commands::map_and_filter_call_owned_user_functions_with_their_captures",
-    "environment::iterators_commands::zip_keeps_the_left_value_across_right_skips_and_does_not_consult_after_done",
-];
-
 #[test]
 fn every_inventory_row_of_the_collections_slice_has_its_disposition() {
     let source = include_str!("collections_slice.rs");
@@ -3413,10 +3655,8 @@ fn every_inventory_row_of_the_collections_slice_has_its_disposition() {
             .count(),
         7
     );
-    assert!(NEED_USER_FUNCTIONS.iter().all(|id| known.contains(id)));
 
     let mut replayed = 0_usize;
-    let mut need_user_fn = 0_usize;
     let mut arrays = 0_usize;
     let mut data = 0_usize;
 
@@ -3429,17 +3669,11 @@ fn every_inventory_row_of_the_collections_slice_has_its_disposition() {
         } else if id.starts_with("environment::data_commands::") {
             assert!(!exists, "deferred data row should not be replayed: {id}");
             data += 1;
-        } else if NEED_USER_FUNCTIONS.contains(&id) {
-            assert!(
-                !exists,
-                "row needing user functions should not be replayed: {id}"
-            );
-            need_user_fn += 1;
         } else {
             assert!(exists, "missing top-level replayed test for {id}");
             replayed += 1;
         }
     }
 
-    assert_eq!((replayed, need_user_fn, arrays, data), (56, 7, 10, 7));
+    assert_eq!((replayed, arrays, data), (63, 10, 7));
 }

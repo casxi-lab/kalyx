@@ -583,7 +583,7 @@ stored value then is the operand:
 | the `precision` of `approx` | `precision` | an error |
 | the role `scope` of `fexpr`, `f-refine`, `ask`, `f-ask`, `f-diff`, `f-series`, `f-subs`, `approx` and `assumptions`, and the input of `assume` | `assumption-scope` | an error |
 | the input of `series-coeff`, which can be nothing else | `series` | an error |
-| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`, `iter-list`, `iter-zip`, `iter-permutations`, `iter-combinations`, `iter-collect` and `iter-step`, the input of `col-field` and `decode-value`, and each `source` operand of `iter-product` (which ignores `input`) | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
+| the input and roles of `col-len`, `col-elem`, `col-slice`, `col-concat`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`, `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-permutations`, `iter-combinations`, `iter-collect` and `iter-step`, the input of `col-field` and `decode-value`, and each `source` operand of `iter-product` (which ignores `input`) | any bound value (the operation checks its kind in step 8); `true` and `false` are truth values | an error |
 | the input of `literal`, `iter-repeat`, `encode-value` and `value-digest`, and the input and `right` of `col-equal` | any bound value; `true` and `false` are truth values | is a symbol term |
 
 The operands of `mpoly` and of the operations like it, in the last row of the
@@ -613,7 +613,7 @@ text, or in parentheses, it stands for its terms.
   For an operand read with `literal_input` whose row says "an error" (every
   `literal_input` operand of `col-len`, `col-elem`, `col-slice`, `col-concat`,
   `col-field`, `col-lookup`, `col-contains`, `iter-range`, `iter-counter`,
-  `iter-list`, `iter-zip`, `iter-permutations`, `iter-combinations`,
+  `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-permutations`, `iter-combinations`,
   `iter-collect`, `iter-step` and `decode-value`, and each `source` operand of
   `iter-product`), this `FaultKind::UnknownSymbol`
   for a bare unbound symbol happens as soon as the operand is read in step 7,

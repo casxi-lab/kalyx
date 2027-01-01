@@ -286,6 +286,9 @@ fn a_tolerance_is_the_number_for_which_a_name_stands() {
         let source = format!("{{ run precision(40, nearest, {tolerance}, 1/4) }}");
         assert_eq!(outer.fault(&source), kind, "{source}");
     }
+    // The number of bits comes first, as at the command entry.
+    let source = "{ run precision(l, nearest, x, 1/4) }";
+    assert_eq!(outer.fault(source), FaultKind::Unsupported);
 }
 
 // The compiled form keeps no parentheses, in which `literal` takes expressions alone.
@@ -342,23 +345,6 @@ fn an_error_of_a_command_names_no_operand() {
     ] {
         assert_eq!(nothing().fault(source), kind, "{source}");
     }
-}
-
-#[test]
-fn a_command_without_an_operation_is_unsupported() {
-    let outer = Outer::new(&[("l", "[1, 2]")], "");
-    for source in [
-        "{ run iter-map(run iter-list(l), 1) }",
-        "{ fn big(x) = x - 1; run iter-filter(run iter-list(l), big) }",
-    ] {
-        let error = outer.run(source, &mut fresh()).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Unsupported));
-        assert_eq!((error.span(), error.frames().len()), (None, 0));
-    }
-    // The operands come first.
-    let error = outer.run("{ run iter-map(1/0, l) }", &mut fresh());
-    let kind = error.unwrap_err().kind();
-    assert_eq!(kind, ErrorKind::Fault(FaultKind::DivisionByZero));
 }
 
 // Every command that a program can write, with every number of operands, every word and
