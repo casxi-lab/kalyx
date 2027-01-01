@@ -548,7 +548,7 @@ functions that have captured each other, on a stack of 2 MiB, in
 through bytes are in `src/encoding/program_tests.rs`, which the
 [encoding contract](../encoding/contract.md#testing-obligations) describes.
 
-The machine is tested in four places. `src/command/program/tests.rs` has the
+The machine is tested in five places. `src/command/program/tests.rs` has the
 statements, the scopes, the commands, the conditions, the states, the limits and the
 cancellation of programs without functions, and `src/command/program/function_tests.rs`
 the definitions and calls in a program, the order of the calls, the three operators that
@@ -556,7 +556,12 @@ take calls apart, and a recursion of 100,000 calls on a stack of 2 MiB.
 `src/command/program/iterator_tests.rs` has the iterators with functions in programs:
 their results, states and errors, their frames and limits, and a chain of 100,000
 stages that a loop builds.
-`tests/programs.rs` has the three operations as a caller sees them. Together they cover:
+`tests/programs.rs` has the three operations as a caller sees them, and
+`tests/programs_slice.rs` the [tests of an earlier
+implementation](../../../vectors/README.md#the-slices) on functions, programs and loops,
+in the grammar of this contract. That calls and programs leave no memory behind is part
+of the [allocation check](../command/contract.md#the-allocation-check). Together they
+cover:
 
 1. **Capture-by-freeze isolation.** Defining `fn f(x) = a*x + 1` with `a = 3`,
    rebinding `a = 99` or removing `a` in `Session`, and asserting `call f(2)`

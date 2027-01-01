@@ -2598,7 +2598,7 @@ baseline after every run.
   the role `scope` and the text `x: real`, a role that `eval` does not read, so
   that the request fails with `Unsupported` with the entry frame of the index 1
   and publishes an `error-at` line. It also builds cases of the number fields,
-  the numerical operations, the numerical kernel and the value model, and eight
+  the numerical operations, the numerical kernel and the value model, and nine
   sequences of requests, each run in a new session with a context for every
   request: one that assigns, replaces and reads values, lists their names,
   exceeds a limit and clears them, one whose `committed` line does not fit its
@@ -2608,14 +2608,18 @@ baseline after every run.
   values as whole operands and inside expressions, one that binds and queries
   collection and literal values by bound name, exceeds `max_nodes` while a
   `col-concat` builds its list and `max_work` at the last charge before the
-  commit, the unit for binding the finished list, and clears them, and one that
+  commit, the unit for binding the finished list, and clears them, one that
   binds iterators from the eight constructors without a function, steps a range
   and a zip, materializes finite iterators, refuses infinite ones, exceeds
   `max_work` in the middle of an `iter-collect` and again at the unit for binding
   its finished list, and clears them, and then binds functions and iterators of
   `iter-map` and `iter-filter`, steps and materializes these, ends one
   `iter-collect` in an error, one in a state and one at `max_work`, and clears
-  them too. It then tests its own
+  them too, and one that defines functions, builds a chain of functions that each
+  hold the one before and a chain of maps in loops, runs calls and programs, also
+  from the operands of other operations, each of these as well with eight smaller
+  values of `max_work`, and ends calls and programs in errors, at the limits of the
+  frames and of the storage, and in a state. It then tests its own
   measurement and allocates the room in which it records the runs, and the live
   bytes after that are the baseline. Each case then runs 100 times. A run of a
   case with one request creates a context with the limits of the case, executes
