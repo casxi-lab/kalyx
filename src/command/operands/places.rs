@@ -353,8 +353,8 @@ impl<'t> Places<'t> {
     ///
     /// It reads the terms of the values and not the conditions of function values. None gets
     /// here: a call under a bound variable refuses a function value that it is given or has
-    /// captured, and no command that a program can run makes one. Once one does, the symbols
-    /// of its condition count here as well.
+    /// captured, and no command that a program can run makes one. Once a function value can
+    /// get here, the symbols of its condition count as well.
     fn add_inner<'a>(
         &mut self,
         names: &mut Names<'a>,
