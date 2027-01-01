@@ -1879,7 +1879,7 @@ fn a_filter_decides_by_a_truth_value_and_a_function_may_end_in_a_state() {
 
     let fault = |kind: FaultKind| {
         move |result: Result<Settled<()>>| {
-            let error = result.err().expect("an error");
+            let error = result.expect_err("an error");
             assert_eq!(error.kind(), ErrorKind::Fault(kind));
             assert_eq!((error.span(), error.frames().len()), (None, 0));
         }

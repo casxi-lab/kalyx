@@ -745,7 +745,7 @@ pub(crate) enum Iterated {
 pub(crate) enum Progress {
     Done(Iterated),
     /// It goes on once [`Iteration::answer`] has got the result of this call.
-    Call(Iteration, Call),
+    Call(Box<Iteration>, Call),
     /// It ends in this state.
     State(MathState),
 }
@@ -811,7 +811,7 @@ impl Iteration {
                 Poll::Call(cursor, call) => {
                     context.restore(mark);
                     self.cursor = cursor;
-                    return Ok(Progress::Call(self, call));
+                    return Ok(Progress::Call(Box::new(self), call));
                 }
                 Poll::State(state) => {
                     context.restore(mark);

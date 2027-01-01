@@ -208,15 +208,15 @@ fn an_iteration_gives_everything_back() {
     let list = "run iter-collect(run iter-map(run iter-range(0, 200), square))";
     let source = format!("{{ run col-len({list}) }}");
     let roomy = Limits::new().with_max_work(1_000_000).with_max_frames(2);
-    let c = &mut under(roomy.clone());
+    let c = &mut under(roomy);
     let Settled::Value(value) = outer.run(&source, c).unwrap() else {
         panic!("a state");
     };
     assert_eq!(value.display(c).unwrap(), "200");
     assert_eq!((c.open_frames(), c.retained()), (0, Storage::ZERO));
     for (limits, field) in [
-        (roomy.clone().with_max_frames(1), LimitField::Frames),
-        (roomy.clone().with_max_work(3_000), LimitField::Work),
+        (roomy.with_max_frames(1), LimitField::Frames),
+        (roomy.with_max_work(3_000), LimitField::Work),
         (roomy.with_max_nodes(200), LimitField::Nodes),
     ] {
         let c = &mut under(limits);

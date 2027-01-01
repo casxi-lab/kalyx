@@ -1065,7 +1065,7 @@ impl<H: Host> Machine<'_, H> {
     /// Schedules `call` and then the rest of `iteration`, which has stopped there.
     fn suspend(
         &mut self,
-        iteration: Iteration,
+        iteration: Box<Iteration>,
         call: Call,
         then: Then,
         context: &mut Context,
@@ -1073,7 +1073,6 @@ impl<H: Host> Machine<'_, H> {
         check_call(&call.function, 1)?;
         let reserved = context.reserve(iteration.retained())?;
         self.push(call.argument, context)?;
-        let iteration = Box::new(iteration);
         self.steps.extend([
             Step::Resume {
                 iteration,
