@@ -2192,6 +2192,7 @@ fn result_kind(outcome: &Outcome) -> &'static str {
             ErrorKind::Fault(FaultKind::Internal) => "Internal",
             ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain",
             ErrorKind::Fault(FaultKind::InvalidInterval) => "InvalidInterval",
+            ErrorKind::Fault(FaultKind::InvalidEncoding) => "InvalidEncoding",
             ErrorKind::Fault(FaultKind::ContradictoryAssumptions) => "ContradictoryAssumptions",
             _ => "another kind",
         },
