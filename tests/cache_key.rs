@@ -26,10 +26,12 @@ use kalyx::encoding::{
     CacheKey, CacheKeyInput, CalledFunction, ENGINE_VERSION, EnvironmentAnchor, EvaluationMode,
     ExternalDependency, VariableBinding, compute_cache_key, decode_value, value_digest,
 };
+use kalyx::number::Integer;
 use kalyx::numerical::{Precision, Rounding};
+use kalyx::random::RandomStream;
 use kalyx::session::Session;
 use kalyx::syntax::{parse_literal, parse_scope};
-use kalyx::value::{Binary64Value, KindDescriptor, Value};
+use kalyx::value::{Binary64Value, KindDescriptor, List, Value};
 use kalyx::{
     Context, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Outcome, Request,
     Settled, execute,
@@ -189,6 +191,56 @@ fn the_dependencies_of_the_session_operations_change_their_keys() {
     }
 }
 
+// A function that an operand calls decides under the assumptions of the session, and the
+// scope of the key does not tell them from the facts of the request. So a request with a
+// `scope` has the version of a session with assumptions in its key.
+#[test]
+fn a_call_in_an_operand_ties_a_key_with_a_scope_to_a_session_with_assumptions() {
+    let request = Request::new("fexpr", "x", "open(x) + y").with_operand("scope", "x: positive");
+    let scope = parse_scope("x: positive", &mut context(wide())).unwrap();
+    let define = "fn open(x) := { if x > 0 then { 1 } else { 2 } }";
+    let runs = [true, false].map(|is_assumed| {
+        let mut session = Session::new();
+        let mut run = |request: &Request| {
+            let request = request.clone().with_context_version(session.version());
+            let outcome = session.execute(&request, &mut context(wide()));
+            assert!(outcome.result().is_ok(), "{outcome:?}");
+            matches!(outcome.result(), Ok(Settled::State(_)))
+        };
+        run(&Request::new("fn", "", define));
+        if is_assumed {
+            run(&Request::new("assume", "", "x: positive"));
+        }
+        let is_state = run(&request);
+        let c = &mut context(wide());
+        let open = session.get("open", session.version(), c).unwrap().unwrap();
+        let calls = [CalledFunction::new(
+            "open",
+            1,
+            value_digest(&open, c).unwrap(),
+        )];
+        let variables = ["x", "y"].map(|name| (name, VariableBinding::FreeSymbolic));
+        let of = |anchor| {
+            let input = CacheKeyInput::new(&request)
+                .with_bound_variables(&variables)
+                .with_assumptions(&scope);
+            key(&input.with_anchor(anchor))
+        };
+        let by_calls = of(EnvironmentAnchor::CallTable(&calls));
+        let by_version = of(EnvironmentAnchor::SessionVersion {
+            version: session.version(),
+            call_table: Some(&calls),
+        });
+        // By the rule, and without it.
+        let ruled = if is_assumed { by_version } else { by_calls };
+        (is_state, ruled, by_calls)
+    });
+    // The results differ, and so do the keys, which the table of the calls leaves equal.
+    assert_eq!(runs.map(|run| run.0), [false, true]);
+    assert_ne!(runs[0].1, runs[1].1);
+    assert_eq!(runs[0].2, runs[1].2);
+}
+
 #[test]
 fn a_rebound_list_of_roots_changes_the_key() {
     let request = Request::new("refine", "", "r").with_operand("width", "1/100");
@@ -202,6 +254,46 @@ fn a_rebound_list_of_roots_changes_the_key() {
         key(&input)
     });
     assert_ne!(keys[0], keys[1]);
+}
+
+// A stream that is made again has the key of the first one; one more block or
+// another fork is another input.
+#[test]
+fn the_state_of_a_random_stream_is_in_the_key() {
+    let c = &mut context(wide());
+    let request = Request::new("session-get", "", "").with_operand("name", "s");
+    let of = |stream: &RandomStream| {
+        let c = &mut context(wide());
+        let value = Value::from_random_stream(stream.clone(), c).unwrap();
+        let listed = Value::from_list(
+            List::from_values(std::slice::from_ref(&value), c).unwrap(),
+            c,
+        )
+        .unwrap();
+        [value, listed].map(|value| {
+            let dependencies = [("s", &value)];
+            let input = CacheKeyInput::new(&request).with_dependencies(&dependencies);
+            key(&input.with_anchor(NO_CALLS))
+        })
+    };
+    let seed = Integer::from(42_i64);
+    let root = RandomStream::from_seed(&seed, c).unwrap();
+    assert_eq!(of(&root), of(&RandomStream::from_seed(&seed, c).unwrap()));
+    let used = root.next_block(c).unwrap().stream;
+    let (first, second) = (root.fork(0, c).unwrap(), root.fork(1, c).unwrap());
+    let streams = [
+        RandomStream::from_seed(&Integer::from(43_i64), c).unwrap(),
+        used.next_block(c).unwrap().stream,
+        first.fork(1, c).unwrap(),
+        root,
+        used,
+        first,
+        second,
+    ];
+    let mut keys: Vec<CacheKey> = streams.iter().flat_map(of).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), 2 * streams.len());
 }
 
 // ---------------------------------------------------------------------------

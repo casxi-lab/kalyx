@@ -305,7 +305,7 @@ fn check(index: u64) -> (Trace, String) {
     ((lines, session.version()), ended)
 }
 
-// RB15: 3,000 programs, 2,000 definitions and calls and 1,000 iterators. Each group ends
+// 3,000 programs, 2,000 definitions and calls and 1,000 iterators. Each group ends
 // in values, in faults of several kinds and at a limit, and the programs in states.
 #[test]
 fn six_thousand_random_requests_never_panic() {

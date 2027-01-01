@@ -196,7 +196,7 @@ pub(super) fn parse_term_binding<'a>(
     context: &mut Context,
 ) -> Reading<(String, Term)> {
     let parsed = split_binding_entry(op_name, entry, seen, context)?;
-    let rhs_term = match operands::read_term(table, parsed.rhs_text, context) {
+    let rhs_term = match operands::read_term(&table.outside(), parsed.rhs_text, context) {
         Ok(term) => term,
         Err(error) => {
             return Err(operands::at_operand(
@@ -210,8 +210,8 @@ pub(super) fn parse_term_binding<'a>(
 }
 
 /// Parses one `binding` operand (`name = expression`) into a
-/// `(name, FunctionValue)` pair using `operands::read_function` under an empty
-/// assumption scope, preserving the value's own `ErrorKind` with a shifted
+/// `(name, FunctionValue)` pair using `operands::read_function`, under an empty
+/// assumption scope without a call, preserving the value's own `ErrorKind` with a shifted
 /// span and operand cause frame on failure.
 pub(super) fn parse_function_binding<'a>(
     op_name: &'static str,

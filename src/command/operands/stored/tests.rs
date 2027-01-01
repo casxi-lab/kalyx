@@ -582,7 +582,7 @@ fn simplify_returns_a_stored_value_as_it_is() {
         }
         returned += 1;
     }
-    assert_eq!(returned, 35);
+    assert_eq!(returned, 36);
 
     let mut session = with_whole_values();
     store(&mut session, "names", ("session-vars", "", &[]));

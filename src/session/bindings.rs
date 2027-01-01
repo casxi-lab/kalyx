@@ -1,6 +1,6 @@
 //! The named values and the assumptions of a session with their storage.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
 use crate::context::{Storage, StorageCost};
@@ -30,6 +30,7 @@ pub(crate) struct NamedValues<'a> {
     values: &'a BTreeMap<String, Value>,
     assumptions: &'a Assumptions,
     has_functions: bool,
+    open: Option<&'a BTreeSet<String>>,
 }
 
 impl<'a> NamedValues<'a> {
@@ -43,7 +44,27 @@ impl<'a> NamedValues<'a> {
             values,
             assumptions,
             has_functions: false,
+            open: None,
         }
+    }
+
+    /// These names, of which those of `open` stand for a value as if it were written
+    /// there: a `derivative` or a `substitute` around such a name binds its variable in the
+    /// value as well.
+    pub(crate) const fn with_open(mut self, open: &'a BTreeSet<String>) -> Self {
+        self.open = Some(open);
+        self
+    }
+
+    /// These names under `assumptions` instead.
+    pub(crate) const fn under(mut self, assumptions: &'a Assumptions) -> Self {
+        self.assumptions = assumptions;
+        self
+    }
+
+    /// Whether `name` stands for its value as if this were written there.
+    pub(crate) fn is_open(self, name: &str) -> bool {
+        self.open.is_some_and(|open| open.contains(name))
     }
 
     /// Whether an operand of the session can call one of the values, a user function.
@@ -148,6 +169,7 @@ impl Bindings {
             values: &self.values,
             assumptions: &self.assumptions,
             has_functions: self.functions > 0,
+            open: None,
         }
     }
 

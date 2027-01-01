@@ -376,13 +376,13 @@ in [PORTING](../../../PORTING.md) say. Its first callers are the command-line
 program, `src/main.rs`, and the calculator job of krepi, built from a pinned
 commit of the library.
 
-The dispatch table holds 103 operations, and its
+The dispatch table holds 107 operations, and its
 [index](#the-dispatch-table) gives the roles and the result of each:
 
-- 66 operations read roles of the operand table. 56 of them require at least
+- 70 operations read roles of the operand table. 59 of them require at least
   one role; `count-roots`, `fexpr`, `f-refine`, `f-diff`, `f-subs`,
-  `session-clear`, `assume`, `assumptions`, `iter-counter` and `iter-product`
-  read only roles that a request may leave out. The other 37 operations read no
+  `session-clear`, `assume`, `assumptions`, `iter-counter`, `iter-product` and
+  `rand-stream` read only roles that a request may leave out. The other 37 operations read no
   role, so every entry of their table is an unknown role.
 - 15 operations return only terms, written as `value` lines, and so does
   `simplify` outside a session. In a session, `simplify` returns a term or, for
@@ -392,7 +392,7 @@ The dispatch table holds 103 operations, and its
   it runs, and `session-get` the bound value, each a term or a value of another
   kind. `col-elem`, `col-field`, `col-lookup`, `literal`, `decode-value`, `program`
   and `call` return a term or a value of another kind, whichever the value that they
-  give is. The other 78 return values of other kinds, written as `answer` lines.
+  give is. The other 82 return values of other kinds, written as `answer` lines.
   The value of a request that commits, of whatever kind, is written as a
   `committed` line instead. `factor`, `apart`, `approx`, `program`, `call`,
   `iter-collect` and `iter-step` may also return a state, written as a `state` line,
@@ -550,7 +550,8 @@ re-exports.
   `kalyx::value::Value` of the kind `iterator`, `Answer::UserFunction` of a
   `kalyx::value::Value` of the kind `user-function`, `Answer::Program` of a
   `kalyx::value::Value` of the kind `program`, `Answer::Evidence` of a
-  `kalyx::Evidence`, `Answer::Binary64Value` of a `kalyx::value::Binary64Value`, and
+  `kalyx::Evidence`, `Answer::Binary64Value` of a `kalyx::value::Binary64Value`,
+  `Answer::RandomStream` of a `kalyx::random::RandomStream`, and
   `Answer::Polynomial` of a `kalyx::value::ErasedPolynomial`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
@@ -862,9 +863,7 @@ request with several errors has. These operations take another order, and
   as a syntax tree, and build its value in step 8. So an error of that
   value, such as a division by zero, comes after the errors of the roles:
   `fexpr` of `0^(-1)` with `scope` of `x: foo` fails with `Syntax` at the
-  operand 1, and without `scope` with `DivisionByZero` at the operand 0. The
-  [calls of user functions](../session/contract.md#calls-in-operands) in such an
-  `input` run in step 8 too, and those in any other operand when it is read.
+  operand 1, and without `scope` with `DivisionByZero` at the operand 0.
 - **The optional roles together.** `precision` and `ball` check, after they
   read `input` and before they read a role, that the optional roles of the
   request are one of the sets that
@@ -1014,6 +1013,10 @@ message of an unknown operation are those of the table.
 | `program` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `program_input` | the `Answer` of the result, or `Settled::State` | `v0.3.0` |
 | `fn` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `fn_input`; `session only`, `mutating` | `Answer::UserFunction` | `v0.3.0` |
 | `call` | [user functions and programs](../program/contract.md#command-interface) | roles of the table: none; `input`, required, read with `call_input`; `session only` | the `Answer` of the result, or `Settled::State` | `v0.3.0` |
+| `rand-stream` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `algorithm`, optional (defaulting to `chacha20`), read with `random_algorithm`; `input`, required, read with `literal_input` | `Answer::RandomStream` | `v0.3.0` |
+| `rand-fork` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `label`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::RandomStream` | `v0.3.0` |
+| `rand-int` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | roles `low` and `high`, required, and `count`, optional (defaulting to `1`), read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
+| `rand-permute` | [random streams](../random-stream/contract.md#the-operations-of-the-command-entry) | role `stream`, required, read with `literal_input`; `input`, required, read with `literal_input` | `Answer::Record` | `v0.3.0` |
 
 **Session-only and mutating operations (release 0.3).** Every release 0.3
 session-only operation is registered in the single dispatch table and added
@@ -1063,7 +1066,7 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::List`, `Answer::AssumptionScope`, `Answer::Truth`, `Answer::Text`,
 `Answer::Tuple`, `Answer::Record`, `Answer::Map`, `Answer::Iterator`,
 `Answer::UserFunction`, `Answer::Program`, `Answer::Evidence`,
-`Answer::Binary64Value` or `Answer::Polynomial`;
+`Answer::Binary64Value`, `Answer::RandomStream` or `Answer::Polynomial`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,
@@ -2102,9 +2105,9 @@ sets:
    library added, $K$, $Q$ and $M$ are constants of the library. Their
    current values are $K = 24$, `ContradictoryAssumptions`; $Q = 24$,
    `Field(max_storage_bytes)`, since the list of parameter names is empty;
-   $M = 1126$, the message of an unknown operation; $d = 1$;
+   $M = 1174$, the message of an unknown operation; $d = 1$;
    and $N = 20$, `algebraic-evaluation`, the longest frame name. So
-   $B = 1417$, and $B \le$ 65,536, the default `max_output_bytes`. An error
+   $B = 1465$, and $B \le$ 65,536, the default `max_output_bytes`. An error
    line holds no display text and the fallback line charges one work unit
    per byte, so a line of at most $B \le$ 65,536 bytes also fits the default
    `max_work` of 100,000 units, and under a fresh flag without a deadline
@@ -2615,7 +2618,10 @@ baseline after every run.
   its finished list, and clears them, and then binds functions and iterators of
   `iter-map` and `iter-filter`, steps and materializes these, ends one
   `iter-collect` in an error, one in a state and one at `max_work`, and clears
-  them too, and one that defines functions, builds a chain of functions that each
+  them too, one that makes and forks random streams,
+  samples integers and a permutation from them, asks for an empty range, exceeds
+  `max_work` between two blocks, and clears its bindings, and one that defines
+  functions, builds a chain of functions that each
   hold the one before and a chain of maps in loops, runs calls and programs, also
   from the operands of other operations, each of these as well with eight smaller
   values of `max_work`, and ends calls and programs in errors, at the limits of the
@@ -2709,8 +2715,8 @@ to step 8.
 - **Implemented here.** `result_of` in `src/command.rs`, `run` and the
   operations in `src/command/dispatch.rs`, `src/command/multivariate.rs`,
   `src/command/numerical.rs`, `src/command/collection.rs`,
-  `src/command/iterator.rs`, `src/command/encoding.rs` and
-  `src/command/program.rs`, `check_set_table`
+  `src/command/iterator.rs`, `src/command/encoding.rs`,
+  `src/command/random.rs` and `src/command/program.rs`, `check_set_table`
   in `src/command/session.rs`, and `check_table`, `start` and `read` in
   `src/command/operands.rs`; steps 2b and 9 in `src/session.rs`.
 - **Evidence.** `operands_are_read_in_the_order_of_the_signature` in
@@ -2765,7 +2771,7 @@ with `Unsupported` before any work.
   operations in that file, in `src/command/multivariate.rs`, in
   `src/command/numerical.rs`, in `src/command/collection.rs`, in
   `src/command/iterator.rs`, in `src/command/encoding.rs`, in
-  `src/command/program.rs` and, with the
+  `src/command/random.rs`, in `src/command/program.rs` and, with the
   conversions of `src/command/values.rs`, in `src/command/session.rs`.
 - **Evidence.** Positive: `eval_gives_the_exact_number_of_the_input`,
   `expand_gives_the_polynomial_of_the_input_as_a_term`,
@@ -2870,8 +2876,8 @@ and the table of value kinds has a row for every variant of `Answer`.
   `typed_values_are_stored_at_their_own_cost`, which compares the fields after
   the versions with those of the `answer` line of the same value for every kind
   but `term` and `list` (including `truth`, `text`, `tuple`, `record`, `map`,
-  `iterator`, `user-function`, `program`, `evidence`, `binary64` and
-  `polynomial`).
+  `iterator`, `user-function`, `program`, `evidence`, `binary64`,
+  `random-stream` and `polynomial`).
 
 ### CMD-R08
 
@@ -2926,8 +2932,8 @@ names, and an `error-at` line writes the frames as its location.
 - **Implemented here.** `at_operand` and `in_operand` in
   `src/command/operands.rs`, the operations in `src/command/dispatch.rs`,
   `src/command/collection.rs`, `src/command/iterator.rs`,
-  `src/command/encoding.rs`, `src/command/multivariate.rs`, `src/command/numerical.rs`,
-  `src/command/program.rs` and `src/command/session.rs`, the reading of a `binding` in
+  `src/command/encoding.rs`, `src/command/random.rs`, `src/command/multivariate.rs`,
+  `src/command/numerical.rs`, `src/command/program.rs` and `src/command/session.rs`, the reading of a `binding` in
   `src/command/bindings.rs`, and the location in `src/command/line.rs`; the
   frames themselves in the
   [errors](../errors/contract.md#cause-frames).
@@ -2986,7 +2992,11 @@ gives no bytes.
   `empty_table_iter_product_stops_at_first_charge_on_cancellation_and_deadline`,
   `iterator_commands_observe_limits_and_cancellation_at_every_charge_point`,
   `session_set_rolls_back_iter_collect_on_limit_and_cancellation` and
-  `iter_collect_observes_a_deadline_on_an_injected_clock`.
+  `iter_collect_observes_a_deadline_on_an_injected_clock`; and, for the operations on
+  random streams, in `tests/random_commands.rs`
+  `each_operation_observes_exact_limits_and_every_cancellation`,
+  `a_request_that_fails_changes_no_binding` and
+  `a_deadline_ends_the_rejections_of_a_request`.
 
 ### CMD-R12
 
@@ -3138,7 +3148,9 @@ $d$ nested frames.
   as many with operands that name stored values, and, in
   `seeded_random_requests_across_all_collection_and_iterator_operations_never_panic`
   of `tests/iterator_commands.rs`, 2,048 seeded random requests across all 21
-  collection, literal and iterator operations;
+  collection, literal and iterator operations, and, in
+  `four_thousand_random_requests_give_a_value_or_a_known_error` of
+  `tests/random_commands.rs`, 1,000 of each operation on random streams;
   `deep_nested_zips_stay_within_two_mib_stack_and_default_limits` of the same
   file steps 1,000 nested `iter-zip`s on a 2 MiB stack; each error
   is also written under `Context::new(Limits::new(), CancelFlag::new())`; and

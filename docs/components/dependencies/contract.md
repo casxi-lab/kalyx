@@ -360,11 +360,18 @@ get one key for one request:
   `ball` included, and so are `program` and `call`, also when an `approx` runs in them:
   the settings of that one are not in this field. Its `precision` is in the text of the
   request, in a binding that the request reads or in a function that it calls, which
-  other fields hold.
+  other fields hold. It is the same with every operation that [calls a user
+  function in an operand](../session/contract.md#calls-in-operands) in which an `approx`
+  runs.
 - **Anchor.** `Stateless` is for a request without a session. A request of a
   session whose dependencies are all listed takes `CallTable` with the user
   functions that it calls, an empty table when it calls none, and every session
-  can use its key. Otherwise it takes `SessionVersion`. The version of a session
+  can use its key. Otherwise it takes `SessionVersion`, and so does a request with a
+  `scope` operand that [calls a user function in an
+  operand](../session/contract.md#calls-in-operands), in a session that has
+  assumptions. The function decides under the assumptions of the session alone, and
+  the key holds only the scope in which they are merged with the facts of the request. In
+  a session without assumptions such a request takes `CallTable`. The version of a session
   counts its own commits only, and two sessions at version 3 can have different
   bindings, so such a key serves the one session that it was computed for.
 
@@ -383,9 +390,9 @@ with `FaultKind::InvalidBinding`.
   a stored result only under the limits that gave it, or stores the limits beside the
   key. The settings of an `approx` whose `precision` is a number depend on
   `max_integer_bits` in the same way, and they are in the key, so it can have another
-  key under other limits. An `approx` inside a `program` or a `call` has its settings
-  outside the key, so such a request has one key under all limits, though its result
-  can differ between them.
+  key under other limits. An `approx` inside a `program`, a `call` or a function that an
+  operand calls has its settings outside the key, so such a request has one key under all
+  limits, though its result can differ between them.
 - **A full session.** All bindings of a session count against `max_nodes` and
   `max_storage_bytes` of its requests, and the key holds only those that the request
   reads. So a stored result can exist where the request itself would fail with
@@ -451,7 +458,7 @@ External callers and command-line users access canonical value encoding,
 content digests, and pure-computation cache keys through these public entry
 names (all charging library functions take `context: &mut Context` last per
 [convention 1](../../conventions/public-api.md#1-request-context-last)).
-All are implemented, for the 52 value kinds that the registry holds so far:
+All are implemented, for all 53 value kinds of the registry:
 
 - **Library entries (`kalyx::encoding`):**
   - `encode_value(value: &Value, context: &mut Context) -> Result<Vec<u8>>`
@@ -588,7 +595,10 @@ of the other functions and of the commands:
   `the_settings_of_an_approximate_request_are_in_its_key`,
   `a_stale_request_has_the_key_of_a_valid_one`,
   `the_dependencies_of_the_session_operations_change_their_keys`,
+  `a_call_in_an_operand_ties_a_key_with_a_scope_to_a_session_with_assumptions`,
   `a_rebound_list_of_roots_changes_the_key`,
+  `the_state_of_a_random_stream_is_in_the_key`, by which streams in the same state
+  give the same key and one more block or a fork another,
   `a_compiled_input_is_the_simplified_term` and
   `a_function_with_its_values_and_a_program_are_compiled_inputs`, and in
   `src/encoding/cache_key_tests.rs` `a_compiled_input_is_written_as_its_encoding`;
@@ -618,9 +628,7 @@ When the planned modules land, their test suites must cover:
    `max_storage_bytes` and cancellation checks; canonical wire encoding
    `[0x01, 0x45, ...]` and empty set `[0x01, 0x45, 0xFF]`; and stateless `deps`
    returning `list()`.
-2. **Cache keys of later kinds.** Tests asserting that identical `RandomStream`
-   (`0x4D`) states hit the same cache key while stepped counters and forked
-   streams produce distinct keys. Vectors of a compiled input of the kinds
+2. **Cache keys of other compiled inputs.** Vectors of a compiled input of the kinds
    `user-function` and `program`, which `compute_cache_key` takes already.
 
 ## Extractability

@@ -80,6 +80,7 @@ use kalyx::binary64::Binary64;
 use kalyx::coefficient::{Integers, NumberField, PrimeField, Rationals, ResidueRing};
 use kalyx::command::serialize;
 use kalyx::context::{CancelFlag, CancelProbe, Clock, StorageCost};
+use kalyx::encoding::{decode_value, encode_value};
 use kalyx::number::{Integer, Rational};
 use kalyx::numerical::{
     ComplexBall, ComplexBallTarget, ComplexKernel, EvalTarget, NumericMethod, NumericResult,
@@ -87,6 +88,7 @@ use kalyx::numerical::{
     dispatch_complex, dispatch_complex_power, dispatch_real, dispatch_real_pi,
 };
 use kalyx::polynomial::PolynomialRing;
+use kalyx::random::RandomStream;
 use kalyx::session::Session;
 use kalyx::syntax::parse_scope;
 use kalyx::value::{
@@ -800,6 +802,44 @@ fn value_binary64_display_and_equality(context: &mut Context) -> (&'static str, 
     ("ok", Some(summary.into_bytes()))
 }
 
+/// Makes a stream from a seed, forks it and takes two blocks, as values that are
+/// displayed, encoded, decoded and compared, and asks a used-up stream for a
+/// block.
+fn value_random_stream(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let run = |context: &mut Context| -> kalyx::Result<(bool, String)> {
+        let root = RandomStream::from_seed(&Integer::from(-42_i64), context)?;
+        let first = root.next_block(context)?;
+        let child = first.stream.fork(7, context)?.fork(0, context)?;
+        let second = child.next_block(context)?;
+        let value = Value::from_random_stream(second.stream, context)?;
+        let bytes = encode_value(&value, context)?;
+        let copy = decode_value(&bytes, context)?;
+        let other = Value::from_random_stream(child, context)?;
+        // The key `00 … 00`, the counter 2^64 - 1 and no labels.
+        let spent = [
+            &[0x01, 0x4D, 0x01][..],
+            &[0; 32],
+            &[
+                0x00, 0x08, 0x1C, 0x38, 0x46, 0x38, 0x1C, 0x08, 0x01, 0xFF, 0xFF,
+            ],
+        ];
+        let spent = decode_value(&spent.concat(), context)?;
+        let is_refused = spent
+            .as_random_stream()
+            .is_some_and(|stream| stream.next_block(context).is_err());
+        let is_right = is_refused
+            && copy.stored_eq(&value, context)?
+            && value.equal(&other, context)? == Truth::False
+            && first.value != second.value;
+        Ok((is_right, value.display(context)?))
+    };
+    match run(context) {
+        Ok((true, text)) => ("ok", Some(text.into_bytes())),
+        Ok((false, _)) => ("mismatch", None),
+        Err(_) => ("error", None),
+    }
+}
+
 fn value_erased_polynomial_all_five_rings(
     context: &mut Context,
 ) -> (&'static str, Option<Vec<u8>>) {
@@ -1406,7 +1446,7 @@ fn value_collection_and_iterator_commands(
     ("ok", Some(lines))
 }
 
-fn value_model_cases() -> [NumericCase; 14] {
+fn value_model_cases() -> [NumericCase; 15] {
     let limits = Limits::new().with_max_work(5_000_000);
     [
         NumericCase {
@@ -1420,6 +1460,12 @@ fn value_model_cases() -> [NumericCase; 14] {
             expected: "ok",
             limits,
             job: value_binary64_display_and_equality,
+        },
+        NumericCase {
+            id: "value_random_stream",
+            expected: "ok",
+            limits,
+            job: value_random_stream,
         },
         NumericCase {
             id: "value_erased_polynomial_all_five_rings",
@@ -2046,6 +2092,61 @@ fn session_iterator_commands(context: &mut Context) -> (&'static str, Option<Vec
     )
 }
 
+/// A session that makes and forks random streams, samples integers with rejected
+/// words and a permutation, takes the stream out of a record, asks for an empty
+/// range and for another kind of stream, exceeds `max_work` between two blocks
+/// and clears its bindings.
+fn session_random_commands(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = *context.limits();
+    let integers = |name: &str, high: &str| {
+        assign(name, "rand-int", "s")
+            .with_operand("low", "0")
+            .with_operand("high", high)
+            .with_operand("count", "12")
+    };
+    session_case(
+        &[
+            (assign("s", "rand-stream", "42"), limits, "ok"),
+            (
+                assign("f", "rand-fork", "s").with_operand("label", "1"),
+                limits,
+                "ok",
+            ),
+            (integers("r", "9223372036854775808"), limits, "ok"),
+            (
+                assign("t", "col-field", "r").with_operand("field", "stream"),
+                limits,
+                "ok",
+            ),
+            (
+                assign(
+                    "p",
+                    "rand-permute",
+                    "[[1, 2], x, \"a\", 4, 5, 6, 7, 8, 9, 10]",
+                )
+                .with_operand("stream", "t"),
+                limits,
+                "ok",
+            ),
+            (integers("r", "-1"), limits, "OutsideDomain"),
+            (
+                Request::new("rand-permute", "", "[1, 2]").with_operand("stream", "r"),
+                limits,
+                "Unsupported",
+            ),
+            // 234 work units are charged when the eight words of the first block
+            // are taken, and the second block would take 64 more.
+            (
+                integers("r", "9223372036854775808"),
+                limits.with_max_work(260),
+                "ResourceLimit",
+            ),
+            (Request::new("session-clear", "", ""), limits, "ok"),
+        ],
+        0,
+    )
+}
+
 /// A session that defines functions and runs calls and programs: a recursion, a
 /// chain of functions that each hold the one before, a chain of maps that a loop
 /// builds, commands, and calls in the operands of other operations. Each of these
@@ -2126,7 +2227,7 @@ fn session_functions_and_programs(context: &mut Context) -> (&'static str, Optio
 
 /// The session cases checked for zero leaked bytes across `RUNS` repeated
 /// runs.
-fn session_cases() -> [NumericCase; 9] {
+fn session_cases() -> [NumericCase; 10] {
     let limits = Limits::new();
     [
         NumericCase {
@@ -2176,6 +2277,12 @@ fn session_cases() -> [NumericCase; 9] {
             expected: "ok",
             limits,
             job: session_iterator_commands,
+        },
+        NumericCase {
+            id: "session_random_commands",
+            expected: "ok",
+            limits,
+            job: session_random_commands,
         },
         NumericCase {
             id: "session_functions_and_programs",
@@ -3447,7 +3554,7 @@ mod tests {
         }
     }
 
-    // Verifies the value-model cases (`Value`, `Binary64Value`,
+    // Verifies the value-model cases (`Value`, `Binary64Value`, `RandomStream`,
     // `ErasedPolynomial`, `Truth`, the five collection kinds, iterators,
     // collection and iterator commands, `Assumptions`) produce deterministic
     // summaries (zero-leak accounting runs in the single-threaded

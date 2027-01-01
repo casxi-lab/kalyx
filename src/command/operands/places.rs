@@ -7,17 +7,22 @@
 //! it and reads this text. The variable of a `derivative` is also a symbol outside the
 //! call, so in the new text a `substitute` around the call gives the other symbol the
 //! value of the first one. A variable that is itself the name of a value gets one too.
+//!
+//! The value of a call of a user function is open there: it was found with the bound
+//! symbols as its arguments, so they are bound in it too. Such a symbol gets no other name,
+//! and where it needs one, the operand has no value.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::functions::{Within, build_part};
 use crate::number::Rational;
+use crate::program::CAPTURED;
 use crate::session::NamedValues;
 use crate::syntax::SyntaxTree;
 use crate::syntax::tree::{SyntaxNode, SyntaxRange, SyntaxShape, text_at};
 use crate::term::Term;
-use crate::{Context, Error, ErrorKind, LimitField, LimitId, Result};
+use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Result};
 
 use super::terms::{Takes, named_value};
 use super::{Names, fault_apart, fresh_symbol, words};
@@ -45,6 +50,9 @@ struct Symbol<'t> {
     /// [`Places::calls`].
     call: Option<usize>,
     role: Role,
+    /// Whether this is a symbol of the value of the open name that is written there, which
+    /// some call in the expression binds. It matters only where a call around it does.
+    is_inner: bool,
 }
 
 /// What a symbol is.
@@ -119,12 +127,15 @@ struct Values<'n, 'a, 't> {
     used: Option<BTreeSet<String>>,
     /// The free symbols of the values that were asked for them.
     free: BTreeMap<usize, BTreeSet<String>>,
+    /// The positions of the values of open names.
+    open: BTreeSet<usize>,
 }
 
 impl Values<'_, '_, '_> {
     /// The position of the value of `symbol`, if it is the name of one.
     fn of(&self, symbol: &Symbol<'_>) -> Option<usize> {
         match symbol.role {
+            Role::Free if symbol.is_inner => None,
             Role::Free | Role::Variable(_) => self.known.get(symbol.name).copied().flatten(),
             Role::Bound | Role::Plain => None,
         }
@@ -189,6 +200,7 @@ impl<'t> Places<'t> {
                         name,
                         call: around,
                         role,
+                        is_inner: false,
                     });
                     continue;
                 }
@@ -233,6 +245,7 @@ impl<'t> Places<'t> {
                 within: Within {
                     opaque: in_defined || around.is_some(),
                     defined: in_defined,
+                    in_term: false,
                 },
             };
             ahead.push((operand, call));
@@ -332,6 +345,54 @@ impl<'t> Places<'t> {
     /// The range of the expression.
     pub(super) fn range(&self) -> SyntaxRange {
         self.range
+    }
+
+    /// Adds the symbols of the values of the open names in the first operand of a call, as
+    /// far as some call binds them, with the values of these symbols outside it. Gives the
+    /// positions of the values of these open names among `names`.
+    fn add_inner<'a>(
+        &mut self,
+        names: &mut Names<'a>,
+        bindings: NamedValues<'a>,
+        known: &mut Known<'t>,
+        takes: Takes<'_>,
+        context: &mut Context,
+    ) -> Result<BTreeSet<usize>> {
+        let mut open = BTreeSet::new();
+        let is_open = |symbol: &Symbol<'_>| symbol.call.is_some() && bindings.is_open(symbol.name);
+        if !self.symbols.iter().any(is_open) {
+            return Ok(open);
+        }
+        let binds = self.calls.iter().flat_map(|call| &call.binds);
+        let binds: BTreeSet<&'t str> = binds.map(|(name, _)| *name).collect();
+        let mut symbols = Vec::with_capacity(self.symbols.len());
+        for symbol in std::mem::take(&mut self.symbols) {
+            let position = known.get(symbol.name).copied().flatten();
+            symbols.push(symbol.clone());
+            let Some(position) = position.filter(|_| is_open(&symbol)) else {
+                continue;
+            };
+            open.insert(position);
+            let Ok(value) = &names.values[position].1 else {
+                continue;
+            };
+            let free = value.term.free_symbols(context)?;
+            let range = SyntaxRange::new(symbol.range.start, symbol.range.start);
+            for name in free {
+                let Some(&name) = binds.get(name.as_str()) else {
+                    continue;
+                };
+                names.look_up(name, bindings, known, takes, context)?;
+                symbols.push(Symbol {
+                    name,
+                    range,
+                    is_inner: true,
+                    ..symbol.clone()
+                });
+            }
+        }
+        self.symbols = symbols;
+        Ok(open)
     }
 
     /// Whether no symbol of the expression can be the name of a value.
@@ -474,7 +535,7 @@ impl<'t> Places<'t> {
             let Ok(value) = &stored[position].1 else {
                 continue;
             };
-            if !meet(&places, &any) {
+            if values.open.contains(&position) || !meet(&places, &any) {
                 continue;
             }
             let free = match values.free.get(&position) {
@@ -529,12 +590,26 @@ impl<'t> Places<'t> {
     /// and with a `substitute` around each outermost `derivative` in whose first operand its
     /// variable is free, if that has another name or is the name of a value; `None` when this
     /// is the text itself. Charges one unit for each byte that is new.
+    ///
+    /// # Errors
+    ///
+    /// `Fault(Unsupported)`, when a symbol needs another name that is bound in an open value
+    /// too, and the request failures.
     fn rewritten(
         &self,
         values: &mut Values<'_, '_, 't>,
         context: &mut Context,
     ) -> Result<Option<Rewritten>> {
         let captured = self.captured(values, context)?;
+        // An open value has its symbols under their own names.
+        let mut inner = self.symbols.iter().filter(|symbol| symbol.is_inner);
+        let is_captured = |symbol: &Symbol<'_>| {
+            matches!(symbol.role, Role::Bound | Role::Variable(_))
+                && captured.contains_key(symbol.name)
+        };
+        if inner.any(is_captured) {
+            return Err(Error::new(FaultKind::Unsupported, None, CAPTURED));
+        }
         // What stands in the place of each range, and the value of the name in it.
         let mut edits: BTreeMap<(usize, usize), (Cow<'_, str>, Option<usize>)> = BTreeMap::new();
         let calls = self.calls.iter().filter(|call| !call.is_polynomial());
@@ -667,6 +742,30 @@ fn named_nodes(tree: &SyntaxTree, names: &BTreeMap<usize, usize>) -> BTreeMap<us
 }
 
 impl<'a> Names<'a> {
+    /// Adds the value of `name`, if `bindings` bind it and it is none of `known`, which then
+    /// has it.
+    fn look_up<'t>(
+        &mut self,
+        name: &'t str,
+        bindings: NamedValues<'a>,
+        known: &mut Known<'t>,
+        takes: Takes<'_>,
+        context: &mut Context,
+    ) -> Result<()> {
+        if known.contains_key(name) {
+            return Ok(());
+        }
+        // `usize` is 64 bits wide on every target of the library.
+        context.charge((name.len() as u64).saturating_add(1))?;
+        let value = bindings.get(name);
+        known.insert(name, value.map(|_| self.values.len()));
+        if let Some(value) = value {
+            let value = fault_apart(named_value(name, value, takes, context))?;
+            self.values.push((String::from(name), value));
+        }
+        Ok(())
+    }
+
     /// The names of the expression with `places` that `bindings` binds, in the places of
     /// its tree, or in those of the text and the tree that are read instead, by `read`.
     /// `read_part` reads a part of it that is an expression. No error has a span in that text.
@@ -678,7 +777,13 @@ impl<'a> Names<'a> {
     /// each order that is neither a numeral nor a single symbol, or is the name of a value
     /// that can stand there and is no number, to see whether it is 0, if a symbol is in the
     /// first operand of its `derivative`. Another text is charged as every text is, and for
-    /// each byte that is new. Only a request failure is an error.
+    /// each byte that is new. An open name in the first operand of a call costs a walk of its
+    /// value more, and what a name costs for each symbol in it that a call binds.
+    ///
+    /// # Errors
+    ///
+    /// The request failures, and `Fault(Unsupported)` for a symbol that a call binds in an
+    /// open value and that is also one of another value there.
     pub(super) fn read(
         bindings: NamedValues<'a>,
         mut places: Places<'_>,
@@ -689,19 +794,9 @@ impl<'a> Names<'a> {
         let mut names = Self::default();
         let mut known = BTreeMap::new();
         for symbol in places.names() {
-            let name = symbol.name;
-            if known.contains_key(name) {
-                continue;
-            }
-            // `usize` is 64 bits wide on every target of the library.
-            context.charge((name.len() as u64).saturating_add(1))?;
-            let value = bindings.get(name);
-            known.insert(name, value.map(|_| names.values.len()));
-            if let Some(value) = value {
-                let value = fault_apart(named_value(name, value, takes, context))?;
-                names.values.push((String::from(name), value));
-            }
+            names.look_up(symbol.name, bindings, &mut known, takes, context)?;
         }
+        let open = places.add_inner(&mut names, bindings, &mut known, takes, context)?;
         let mut values = Values {
             names: &mut names,
             takes,
@@ -710,6 +805,7 @@ impl<'a> Names<'a> {
             text: text_at(places.text, places.range)?,
             used: None,
             free: BTreeMap::new(),
+            open,
         };
         let mut symbols = places.symbols.iter();
         let is_in_operand =

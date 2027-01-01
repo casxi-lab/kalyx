@@ -298,6 +298,13 @@ it:
     the assumptions of the session, and a value has to be a truth value, or it fails
     with `FaultKind::Unsupported`. `Truth::Unknown` ends the whole program with
     `Settled::State(MathState::Undecided)`, which is no error.
+  - In a function that is called in the first operand of a `derivative` or a
+    `substitute`, and in the functions that this one calls, the facts about the names
+    that are bound there are not used. They are about the symbols of these names
+    outside, as [for a function value](../functions/contract.md#fex-r13). Nor are those
+    about the symbols that an operation binds [in an
+    operand](../session/contract.md#calls-in-operands) with the call, such as its
+    variable.
   - Only the branch that is chosen runs.
 - **Tail-only `return expr` and the value of a block.** The value of a block is that
   of its last statement: of the expression, also after `return`; of what a `let` or a
@@ -401,10 +408,12 @@ it:
   - **`root` and `croot`** with a call in the polynomial fail with
     `FaultKind::Unsupported`. Their index can hold calls.
 - **Calls in an operand of another operation.** In a session an expression or a literal
-  that is an operand of another operation can call the functions of the session, with the
-  rules of this section. The [session
-  contract](../session/contract.md#calls-in-operands) states which operands can, when the
-  calls run and what the operand charges.
+  that is an operand of another operation can call the functions of the session. The
+  rules above say which calls run, in which order and with which variables, but all else
+  of the operand is built by its own rules, which also decide its conditions and its
+  orders. The [session contract](../session/contract.md#calls-in-operands) states which
+  operands can have a call, what stays of them, when the calls run and what the operand
+  charges.
 - **No spans.** An error while a program runs has no span, since the text that is read
   again is not that of the input. An error when the input is read has the span there.
 

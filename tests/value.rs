@@ -1,8 +1,9 @@
 //! Public integration tests for `kalyx::value`:
 //! - P0 display determinism, output-byte bounds, and display-grammar read-back
-//!   for `iterator` (`0x49`), `user-function` (`0x4A`), `binary64` (`0x4C`) and
-//!   `polynomial` (`0x4E`), and the first two with input-grammar read-back for
-//!   `program` (`0x4B`) and `assumption-scope` (`0x4F`).
+//!   for `iterator` (`0x49`), `user-function` (`0x4A`), `binary64` (`0x4C`),
+//!   `random-stream` (`0x4D`) and `polynomial` (`0x4E`), and the first two with
+//!   input-grammar read-back for `program` (`0x4B`) and `assumption-scope`
+//!   (`0x4F`).
 //! - Shared resource-bounding tests covering the 6 representative inputs
 //!   (`Term`, `Truth`, `ErasedPolynomial` over `Q[x]`, `ErasedPolynomial` over
 //!   `F_p[x]`, `Binary64Value`, and a deep wrapped value) across `construct`,
@@ -40,6 +41,7 @@ use kalyx::encoding::{decode_value, encode_value};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::PolynomialRing;
 use kalyx::program::UserFunction;
+use kalyx::random::RandomStream;
 use kalyx::session::Session;
 use kalyx::syntax::{
     UserCallTable, parse_literal, parse_program, parse_scope, parse_user_function,
@@ -232,7 +234,8 @@ impl AtomPayload for DeepChainAtom {
 
 // ---------------------------------------------------------------------------
 // Display determinism, output-byte bounds, and display-grammar read-back
-// (referenced by `docs/semantics.md#value-kinds` for `binary64` & `polynomial`)
+// (referenced by `docs/semantics.md#value-kinds` for `binary64`, `random-stream`
+// and `polynomial`)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -323,6 +326,89 @@ fn binary64_value_display_grammar_parses_back() {
     assert!(parse_binary64_display("binary64(0x7ff8000000000000)", &mut c).is_none());
     assert!(parse_binary64_display("binary64(0x3FF8000000000000)", &mut c).is_none());
     assert!(parse_binary64_display("binary64(0x0)", &mut c).is_none());
+}
+
+// The seed 42 gives the same text in every run, and so does a stream that was
+// read from its encoding in place of being forked from its root.
+#[test]
+fn random_stream_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let seeded = |c: &mut Context| {
+        let stream = RandomStream::from_seed(&Integer::from(42_i64), c).unwrap();
+        Value::from_random_stream(stream, c).unwrap()
+    };
+    let (first, second) = (seeded(c), seeded(c));
+    let root = "random-stream(chacha20, \
+                key=0xc6f4e2dd40950b7ab9330441fa9e09451fec26b7227544b20910de3c50c18aaf, \
+                counter=0, path=[])";
+    check_value_display(&first, &second, root);
+
+    let fork = first.as_random_stream().unwrap().fork(1, c).unwrap();
+    let fork = fork.fork(2, c).unwrap();
+    let fork = Value::from_random_stream(fork, c).unwrap();
+    let bytes = encode_value(&fork, c).unwrap();
+    let decoded = decode_value(&bytes, c).unwrap();
+    let text = "random-stream(chacha20, \
+                key=0x19c20f6a42790e3ca4d059c816bd8f42c3d02540035d51edb7b69fe958381296, \
+                counter=0, path=[1, 2])";
+    check_value_display(&fork, &decoded, text);
+}
+
+/// The fields of the text of a random stream: the key, the counter and the
+/// path.
+type StreamText = ([u8; 32], u64, Vec<u64>);
+
+/// Reads the text of a random stream: lowercase digits, no leading zero and
+/// nothing left out.
+fn parse_stream_display(text: &str) -> Option<StreamText> {
+    let number = |digits: &str| -> Option<u64> {
+        let value: u64 = digits.parse().ok()?;
+        (value.to_string() == digits).then_some(value)
+    };
+    let fields = text.strip_prefix("random-stream(chacha20, key=0x")?;
+    let (key, rest) = fields.split_once(", counter=")?;
+    let (counter, rest) = rest.split_once(", path=[")?;
+    let labels = rest.strip_suffix("])")?;
+    let lowercase = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if key.len() != 64 || !key.bytes().all(lowercase) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&key[2 * index..2 * index + 2], 16).ok()?;
+    }
+    let path = match labels {
+        "" => Vec::new(),
+        labels => labels.split(", ").map(number).collect::<Option<_>>()?,
+    };
+    Some((bytes, number(counter)?, path))
+}
+
+#[test]
+fn random_stream_display_grammar_parses_back() {
+    let c = &mut ctx(Limits::new());
+    let mut sequence = Sequence::new(0x5712_0002);
+    for _ in 0..64 {
+        let seed = Integer::from(sequence.next_in(i64::MIN / 4, i64::MAX / 4));
+        let mut stream = RandomStream::from_seed(&seed, c).unwrap();
+        for _ in 0..sequence.index(4) {
+            stream = stream
+                .fork(sequence.next() >> sequence.index(64), c)
+                .unwrap();
+        }
+        for _ in 0..sequence.index(4) {
+            stream = stream.next_block(c).unwrap().stream;
+        }
+        let (key, counter, path) = parse_stream_display(&stream.display(c).unwrap()).unwrap();
+        assert_eq!((&key, counter), (stream.key(), stream.counter()));
+        assert_eq!(path, stream.fork_path());
+    }
+    for text in [
+        "random-stream(chacha20, key=0x00, counter=0, path=[])",
+        "random-stream(chacha20, counter=0, path=[])",
+    ] {
+        assert_eq!(parse_stream_display(text), None, "{text}");
+    }
 }
 
 /// Checks the display of one value built in two ways: the same bytes in two

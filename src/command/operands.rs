@@ -34,8 +34,11 @@
 //! and the operations that need a value reject one unbound name, also outside
 //! a session. The table also
 //! gives the assumptions of the session, which [`with_session_scope`] merges with
-//! a scope once the operands are read. What else a session brings to an operand,
-//! such as its user functions, belongs here and in the table.
+//! a scope once the operands are read, and which [`read_function`] gives to a right side
+//! with a call when it reads it. The module `calls` runs the calls of the user
+//! functions of the session in an operand, and then another text is read here, in which
+//! names stand for their values. What else a session brings to an operand belongs here
+//! and in the table.
 
 mod calls;
 pub(super) mod given;
@@ -68,8 +71,10 @@ use super::bindings::ascii_trim_bounds;
 use super::metadata::{RoleMeta, RolePresence};
 use super::values::copied;
 use super::{Answer, Operand, Request};
+pub(super) use calls::decide;
 use places::{Places, Read};
-use terms::{Takes, ball_of};
+pub(super) use terms::Takes;
+use terms::ball_of;
 
 /// The message of a name that the session does not bind.
 pub(super) const UNBOUND: &str = "the session holds no binding of this name";
@@ -184,6 +189,26 @@ pub(super) struct Table<'a> {
     /// The entry with the name of a session operation, which [`start`] checks
     /// before the first operand is read.
     pub(super) bound_name: Option<Entry<'a>>,
+    /// The symbols of the operation itself.
+    pub(super) binds: Binds<'a>,
+}
+
+/// The symbols that an operation binds in its operands, such as the variable of `diff`.
+/// They are not those of these names outside the request, so a function that an operand
+/// calls uses no fact of the session about them. An operand that is a number, such as the
+/// `point` of `at`, is outside, and so is the right side of a `binding` of `subs`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Binds<'a> {
+    /// None.
+    Nothing,
+    /// This variable, in the input.
+    Input(&'a str),
+    /// This variable, in the input and in the operands of the roles.
+    Operands(&'a str),
+    /// The variables in the entry of the first role, in the elements of their ring.
+    Ring,
+    /// The names before the `=` of the entries of the first role, in the input.
+    Left,
 }
 
 impl<'a> Table<'a> {
@@ -193,7 +218,44 @@ impl<'a> Table<'a> {
             roles: Vec::new(),
             bindings: Some(names),
             bound_name: None,
+            binds: Binds::Nothing,
         }
+    }
+
+    /// The table without entries for an operand in which the operation binds nothing.
+    pub(super) const fn outside(&self) -> Self {
+        Self {
+            roles: Vec::new(),
+            bindings: self.bindings,
+            bound_name: None,
+            binds: Binds::Nothing,
+        }
+    }
+
+    /// The symbols that the operation binds in the operand that is read, for the bytes of
+    /// the texts that name them. A name that is none is left to the reading of its text.
+    fn bound_symbols(&self, context: &mut Context) -> Result<BTreeSet<String>> {
+        let entries = self.roles.first().map_or(&[][..], Vec::as_slice);
+        let mut symbols = BTreeSet::new();
+        match self.binds {
+            Binds::Nothing => {}
+            Binds::Input(variable) | Binds::Operands(variable) => {
+                context.charge((variable.len() as u64).saturating_add(1))?;
+                symbols.insert(String::from(variable));
+            }
+            Binds::Ring | Binds::Left => {
+                let name = |text| String::from(trimmed(text).0);
+                for entry in entries {
+                    context.charge((entry.text.len() as u64).saturating_add(1))?;
+                    if matches!(self.binds, Binds::Ring) {
+                        symbols.extend(entry.text.split(',').map(name));
+                    } else if let Some((left, _)) = entry.text.split_once('=') {
+                        symbols.insert(name(left));
+                    }
+                }
+            }
+        }
+        Ok(symbols)
     }
 }
 
@@ -265,6 +327,7 @@ pub(super) fn check_table<'a>(
         roles,
         bindings: None,
         bound_name: None,
+        binds: Binds::Nothing,
     })
 }
 
@@ -437,14 +500,19 @@ pub(super) fn start(
 }
 
 /// [`read_term`] for the text of `entry`, with the entry frame of the
-/// operation `name` at the index of the entry on an error.
+/// operation `name` at the index of the entry on an error. The operand is outside the
+/// symbols of the operation but for [`Binds::Operands`].
 pub(super) fn read_entry(
     name: &'static str,
     table: &Table<'_>,
     entry: Entry<'_>,
     context: &mut Context,
 ) -> Reading<Term> {
-    in_operand(read_term(table, entry.text, context), name, entry.index)
+    let term = match table.binds {
+        Binds::Operands(_) => read_term(table, entry.text, context),
+        _ => read_term(&table.outside(), entry.text, context),
+    };
+    in_operand(term, name, entry.index)
 }
 
 /// The functions of the parser that build the term of a text and read its tree.
@@ -492,6 +560,7 @@ fn read_calling(
     match calls::read(table, text, by, context)? {
         None => Ok(read_named(table, text, grammar, takes, context)?),
         Some(tree) if calls::has_call(&tree) => {
+            let by = (by, takes);
             calls::read_without(table, (text, tree), by, context, |table, text, context| {
                 read_named(table, text, grammar, takes, context)
             })
@@ -575,6 +644,31 @@ impl<'a> Names<'a> {
             terms.place(node, value.map_err(Error::clone))?;
         }
         Ok(())
+    }
+
+    /// Whether a value of a name that is not open in `bindings` has one of `symbols`.
+    fn has_symbol_of(
+        &self,
+        bindings: NamedValues<'_>,
+        symbols: &BTreeSet<String>,
+        context: &mut Context,
+    ) -> Result<bool> {
+        for (name, value) in &self.values {
+            let Ok(value) = value else {
+                continue;
+            };
+            if bindings.is_open(name) {
+                continue;
+            }
+            let condition = value.stored.as_ref().map(|(condition, _)| condition);
+            for term in std::iter::once(&value.term).chain(condition) {
+                let free = term.free_symbols(context)?;
+                if free.iter().any(|symbol| symbols.contains(symbol)) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The symbols of these values, also those that a call in one binds.
@@ -729,7 +823,7 @@ pub(super) fn session_scope<'a>(table: &Table<'a>) -> Option<&'a Assumptions> {
 /// The scope of a request that wrote the scope `written`, empty when it wrote
 /// none: what its session assumes merged with it, or `written` itself, without a
 /// charge, when there is nothing to merge. An operation calls it once it has
-/// read all its operands.
+/// read all its operands, and [`read_function`] for a right side with a call.
 ///
 /// # Errors
 ///
@@ -806,7 +900,7 @@ pub(super) fn payload_of<T: 'static>(value: &Value) -> Result<&T> {
 
 /// `text` without the ASCII white space around it, and the offset of what is
 /// left.
-fn trimmed(text: &str) -> (&str, usize) {
+pub(super) fn trimmed(text: &str) -> (&str, usize) {
     let (start, end) = ascii_trim_bounds(text, 0, text.len());
     (text.get(start..end).unwrap_or_default(), start)
 }
@@ -866,7 +960,8 @@ impl<'a> FunctionText<'a> {
             return Ok(self.build_text(table, scope, taken, context)?);
         }
         let operand = (self.text, self.tree);
-        let by = program::Grammar::Expression;
+        let takes = taken.map_or(Takes::Function, |_| Takes::Numeric);
+        let by = (program::Grammar::Expression, takes);
         calls::read_without(table, operand, by, context, |table, text, context| {
             FunctionText::read_text(text, context)?.build_text(table, scope, taken, context)
         })
@@ -914,13 +1009,20 @@ pub(super) type NumericFunction = (
 );
 
 /// Reads `text` as a function value without assumptions but for those of its
-/// stored values: both steps of [`FunctionText`] at once.
+/// stored values: both steps of [`FunctionText`] at once. A text with a call has those
+/// of the session of `table`, which the functions have used, as a stored value has.
 pub(super) fn read_function(
     table: &Table<'_>,
     text: &str,
     context: &mut Context,
 ) -> Reading<FunctionValue> {
-    FunctionText::read(table, text, context)?.build(table, Assumptions::new(), context)
+    let read = FunctionText::read(table, text, context)?;
+    let scope = if calls::has_call(&read.tree) {
+        with_session_scope(table, Assumptions::new(), context)?
+    } else {
+        Assumptions::new()
+    };
+    read.build(table, scope, context)
 }
 
 /// Reads the text of `entry` as a record field identifier, without looking up
@@ -1017,6 +1119,7 @@ fn read_literal_operand(
             context,
         )?),
         Some(tree) if calls::has_call(&tree) => {
+            let by = (by, Takes::Term);
             calls::read_without(table, (text, tree), by, context, |table, text, context| {
                 read_literal_text(table, text, false, context)
             })

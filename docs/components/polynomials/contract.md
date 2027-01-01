@@ -858,7 +858,8 @@ start symbol `input`, and the typed field `variable`. Each returns
    entry frame of the index 0.
 
 The result is `Settled::Value` of `Answer::Term`; neither operation ends in
-a state.
+a state, except in that of a call of a user function
+[in its input](../session/contract.md#calls-in-operands).
 
 ### Parents and elements
 

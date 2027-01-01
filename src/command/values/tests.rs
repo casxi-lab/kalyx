@@ -203,6 +203,7 @@ fn truth_and_collection_answers_round_trip_with_exact_storage_cost() {
 #[test]
 fn the_kinds_that_only_an_encoding_gives_become_answers() {
     use crate::encoding::decode_value;
+    use crate::random::RandomStream;
     use crate::value::Binary64Value;
     use crate::{Evidence, Truth};
 
@@ -229,6 +230,16 @@ fn the_kinds_that_only_an_encoding_gives_become_answers() {
     assert_eq!(value.as_binary64(), Some(scalar));
     let read = answer_of(value, c).unwrap();
     assert!(matches!(read, Answer::Binary64Value(bits) if bits == scalar));
+
+    let stream = RandomStream::from_key_bytes([7; 32]).fork(5, c).unwrap();
+    let value = value_of(&Answer::RandomStream(stream.clone()), c).unwrap();
+    assert_eq!(value.as_random_stream(), Some(&stream));
+    assert_eq!(
+        (value.kind_name(), value.storage()),
+        ("random-stream", Storage::new(1, 56))
+    );
+    let read = answer_of(value, c).unwrap();
+    assert!(matches!(read, Answer::RandomStream(again) if again == stream));
 
     let bytes = [
         0x01, 0x4E, 0x00, 0x01, 0xFF, 0x78, 0x01, 0xFF, 0x01, 0xFF, 0x00, 0x01, 0xFF, 0x01, 0xFF,

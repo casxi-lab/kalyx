@@ -16,19 +16,21 @@ mod iterator_tests;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
 use crate::context::StorageCost;
-use crate::functions::FunctionValue;
-use crate::program::{Grammar, Host, define, iterate, run_call, run_program};
+use crate::functions::{FunctionValue, Within};
+use crate::program::{
+    Decided, Grammar, Host, WithoutCalls, define, iterate, run_call, run_program,
+};
 use crate::session::NamedValues;
 use crate::term::{CondShape, Term};
 use crate::value::{Iterated, Iteration, Value};
 use crate::{Context, Error, FaultKind, Result, Settled, Truth};
 
 use super::operands::given::{Compute, Given};
-use super::operands::{self, Reading, Table, program_term, read_program_text};
+use super::operands::{self, Reading, Table, Takes, program_term, read_program_text};
 use super::values::{answer_of, value_of};
 use super::{Answer, Request, collection, iterator, numerical};
 
@@ -121,11 +123,22 @@ fn run_input(
 /// The command entry for a program that runs with the names `outer` around it.
 pub(crate) struct ProgramHost<'a> {
     outer: NamedValues<'a>,
+    /// What the names in the operand stand for whose calls run.
+    takes: Takes<'static>,
 }
 
 impl<'a> ProgramHost<'a> {
     pub(crate) const fn new(outer: NamedValues<'a>) -> Self {
-        Self { outer }
+        Self {
+            outer,
+            takes: Takes::Term,
+        }
+    }
+
+    /// This host for the calls in an operand that takes `takes`.
+    pub(super) const fn reading(&mut self, takes: Takes<'static>) -> &mut Self {
+        self.takes = takes;
+        self
     }
 
     const fn scope(&self) -> &'a Assumptions {
@@ -159,6 +172,7 @@ impl Host for ProgramHost<'_> {
         &mut self,
         text: &str,
         names: &BTreeMap<String, Value>,
+        bound: &BTreeSet<String>,
         context: &mut Context,
     ) -> Result<Truth> {
         let value = self.expression(text, Grammar::Literal, names, context)?;
@@ -169,8 +183,15 @@ impl Host for ProgramHost<'_> {
         if truth != Truth::Unknown {
             return Ok(truth);
         }
-        charge_scope(self.scope(), context)?;
-        let function = FunctionValue::from_term(term, self.scope().clone(), context)?;
+        // A `derivative` or a `substitute` binds the names of `bound`, so they are other
+        // symbols than those that the facts are about.
+        let scope = if bound.is_empty() {
+            charge_scope(self.scope(), context)?;
+            self.scope().clone()
+        } else {
+            self.scope().without(bound, context)?
+        };
+        let function = FunctionValue::from_term(term, scope, context)?;
         let refined = function.refine(&Assumptions::new(), context)?;
         // Where the condition of the value is open, so is whether it has one.
         match refined.condition().as_condition() {
@@ -181,6 +202,17 @@ impl Host for ProgramHost<'_> {
 
     fn term(&self, value: &Value, context: &mut Context) -> Result<Term> {
         program_term(value, context)
+    }
+
+    fn decide(
+        &mut self,
+        part: &WithoutCalls,
+        bound: &BTreeSet<String>,
+        within: Within,
+        context: &mut Context,
+    ) -> Result<Decided> {
+        let names = NamedValues::new(&part.names, self.scope()).with_open(&part.open);
+        operands::decide(names, &part.text, self.takes, (bound, within), context)
     }
 
     fn command(
@@ -194,6 +226,10 @@ impl Host for ProgramHost<'_> {
         let result = match (command, word, given.as_slice()) {
             ("col-field", Some(field), [target]) => collection::field_of(target, field, context),
             ("precision", Some(rounding), _) => numerical::precision_of(&given, rounding, context),
+            // It uses the facts only with a function value that has facts of its own, and
+            // no call that a `derivative` or a `substitute` is around gets one. Where the
+            // operation binds a symbol, a fact of the value about it fails either way,
+            // since the symbol has no number here.
             ("approx", None, _) => numerical::approx_of(&given, self.scope(), context),
             (_, None, _) => match compute(command) {
                 Some(compute) => compute(&given, context),

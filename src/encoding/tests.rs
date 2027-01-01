@@ -18,6 +18,7 @@ use crate::multivariate::{MonomialOrder, MultivariateRing};
 use crate::number::Integer;
 use crate::numerical::Rounding;
 use crate::program::function_tests::{function, program_value};
+use crate::random::RandomAlgorithm;
 use crate::real_roots::RealAlgebraic;
 use crate::real_sets::{Endpoint, RealSet};
 use crate::term::Relation;
@@ -85,6 +86,14 @@ pub(super) fn binary64(bits: u64) -> Value {
     let context = &mut default_context();
     let scalar = Binary64Value::from_bits(bits, context).unwrap();
     Value::from_binary64(scalar, context).unwrap()
+}
+
+/// The stream with the key `00 01 … 1F`, the counter `counter` and the labels
+/// `path`.
+pub(super) fn stream(counter: u64, path: &[u64]) -> Value {
+    let key = std::array::from_fn(|index| index as u8);
+    let fields = RandomStream::from_fields(RandomAlgorithm::ChaCha20, key, counter, path.to_vec());
+    Value::from_random_stream(fields, &mut default_context()).unwrap()
 }
 
 pub(super) fn encoded(value: &Value) -> Vec<u8> {
@@ -435,6 +444,7 @@ fn binary64_decodes_with_integer_operations_only_and_so_on_every_host() {
         include_str!("root_lists.rs"),
         include_str!("sets.rs"),
         include_str!("stages.rs"),
+        include_str!("streams.rs"),
         include_str!("terms.rs"),
         include_str!("writer.rs"),
     ];
@@ -460,11 +470,14 @@ fn decoded_values_cost_what_constructed_ones_do() {
     let scalar = decoded(&encoded(&binary64(NEGATIVE_ZERO)));
     assert_eq!(scalar.storage(), Storage::new(1, 8));
     assert_eq!(scalar.storage(), binary64(NEGATIVE_ZERO).storage());
+    let forked = decoded(&encoded(&stream(300, &[0, 7])));
+    assert_eq!(forked.storage(), Storage::new(1, 64));
+    assert_eq!(forked.storage(), stream(300, &[0, 7]).storage());
 }
 
 #[test]
 fn every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported() {
-    assert_eq!(VALUE_KINDS.len(), 52);
+    assert_eq!(VALUE_KINDS.len(), 53);
     for kind in VALUE_KINDS {
         assert!(covered_kind(kind).is_ok(), "{}", kind.name());
         // The tag is known, so what is missing is the payload.
@@ -480,13 +493,14 @@ fn every_kind_of_the_library_is_covered_and_a_registered_kind_is_unsupported() {
     assert_eq!(fault(result), FaultKind::Unsupported, "{value:?}");
 }
 
-/// The 47 kinds of one value, which are all but the five collections: each has
+/// The 48 kinds of one value, which are all but the five collections: each has
 /// a payload that a [`Value`] holds and displays, and an encoding.
 #[test]
 fn every_kind_of_one_value_can_be_stored_and_encoded() {
     let mut values = vec![
         ("number", number(1, 2)),
         ("binary64", binary64(ONE_AND_A_HALF)),
+        ("random-stream", stream(300, &[0, 7])),
     ];
     values.extend(KINDS.map(|name| (name, built(name, false))));
     let context = &mut default_context();
@@ -503,7 +517,7 @@ fn every_kind_of_one_value_can_be_stored_and_encoded() {
     let mut expected: Vec<_> = kinds.filter(|name| !collections.contains(name)).collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
-    assert_eq!(values.len(), 47);
+    assert_eq!(values.len(), 48);
 
     for (name, value) in values {
         assert_eq!(value.descriptor().name(), name);
@@ -521,6 +535,7 @@ fn a_payload_of_another_kind_is_not_encoded() {
         Value::from_atom(number_kind(), Truth::True, context).unwrap(),
         Value::from_atom(number_kind(), symbol, context).unwrap(),
         Value::from_atom(KIND_BINARY64, Truth::True, context).unwrap(),
+        Value::from_atom(KIND_RANDOM_STREAM, Truth::True, context).unwrap(),
     ];
     for value in values {
         let kind = fault(encode_value(&value, context));
@@ -808,6 +823,12 @@ fn the_codes_of_guarantees_are_fixed() {
         (Guarantee::Heuristic, 0x43),
     ];
     assert_codes(&table, guarantee_code, guarantee_from_code);
+}
+
+#[test]
+fn the_codes_of_random_generators_are_fixed() {
+    let table = [(RandomAlgorithm::ChaCha20, 0x01)];
+    assert_codes(&table, algorithm_code, algorithm_from_code);
 }
 
 #[test]

@@ -4976,7 +4976,7 @@ fn a_session_over_the_limits_can_be_cleared() {
     assert_eq!(session.version(), 3);
 }
 
-// A session over the limits of a request fails it at its first check of
+// A session over the limits of a request fails it at the first check that would add
 // storage, and the amount counts all that the session holds. The typed methods
 // check what they return alone.
 #[test]
@@ -4988,7 +4988,7 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
     let held = session.bindings.total().nodes;
     let before = state(&session);
     let limits = Limits::new().with_max_nodes(held - 1);
-    let cases: [(RequestTexts, u64, u64, bool); 13] = [
+    let cases: [(RequestTexts, u64, u64, bool); 14] = [
         (("eval", "1", &[]), 1, 0, true),
         (("eval", "b", &[]), 1, 0, true),
         (("simplify", "x + 1", &[]), 1, 0, true),
@@ -5012,6 +5012,7 @@ fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
         (("program", "{ 1 }", &[]), 1, 0, true),
         (("fn", "fn g(x) = x", &[]), 1, 0, true),
         (("call", "call inc(1)", &[]), 1, 0, true),
+        (("eval", "inc(1)", &[]), 1, 0, true),
     ];
     for (texts, added, index, has_span) in cases {
         let request = request(&session, texts);
@@ -6512,7 +6513,7 @@ fn a_whole_operand_that_is_a_name_reads_its_binding() {
 /// For each value kind but `term` and `list` that an answer has a request whose
 /// value has it. The `list` of `session-vars` is another once the request has
 /// bound it.
-pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 38] = [
+pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 39] = [
     ("divrem", ("divrem", "x^3 - 1", &[("divisor", "x - 1")])),
     ("gcdex", ("gcdex", "x^2 - 1", &[("right", "x - 1")])),
     ("squarefree", ("squarefree", "x^2", &[])),
@@ -6614,6 +6615,14 @@ pub(crate) const TYPED_VALUES: [(&str, RequestTexts); 38] = [
         ("decode-value", "\"014c3ff0000000000000\"", &[]),
     ),
     (
+        "random-stream",
+        (
+            "decode-value",
+            "\"014d01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2d01ff02ffff07ff\"",
+            &[],
+        ),
+    ),
+    (
         "polynomial",
         ("decode-value", "\"014e0001ff7801ff01ff0001ff01ff\"", &[]),
     ),
@@ -6675,7 +6684,7 @@ fn typed_values_are_stored_at_their_own_cost() {
         assert_eq!(value.storage(), other.storage(), "{kind}");
         assert_total(&session, &["v", "w"]);
     }
-    assert_eq!(kinds.len(), 39);
+    assert_eq!(kinds.len(), 40);
 
     let mut session = Session::new();
     bind(&mut session, "t", "simplify", "x + 1");
@@ -7665,7 +7674,7 @@ const REPRESENTATIVES: [Representative; 51] = [
         id: "RB14",
         build: || with_functions(&["fn sq(x) = x^2"]),
         call: |session, c| call(session, ("eval", "sq(3) + 1", &[]), c),
-        points: 100,
+        points: 99,
         least: (10, 43),
         ..VALUE
     },

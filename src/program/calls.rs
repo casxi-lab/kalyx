@@ -58,7 +58,8 @@ impl Calls {
         }
     }
 
-    fn holds(&self, node: usize) -> bool {
+    /// Whether the node `node` is or holds a call.
+    pub(super) fn holds(&self, node: usize) -> bool {
         self.held.get(node).copied().unwrap_or(false)
     }
 

@@ -218,7 +218,7 @@ fn the_vector_file_has_the_rows_of_the_seed_table() {
         assert_eq!(vector.sha256 == "-", !vector.is_valid(), "{}", vector.id);
     }
     let valid = vectors.iter().filter(|vector| vector.is_valid());
-    assert_eq!(valid.count(), 82);
+    assert_eq!(valid.count(), 84);
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn the_operations_reproduce_every_vector_in_a_session() {
     // A kind that the registry gets needs a vector and an answer.
     let registered: BTreeSet<&str> = VALUE_KINDS.iter().map(|kind| kind.name()).collect();
     assert_eq!(kinds, registered);
-    assert_eq!(kinds.len(), 52);
+    assert_eq!(kinds.len(), 53);
 }
 
 // ---------------------------------------------------------------------------
@@ -358,15 +358,20 @@ const COMPUTED: [Computed; 34] = [
     ("iterator", "iter-range", "", "0", &[("end", "3")]),
 ];
 
-/// The other kinds: one that only a session gives, and five that only an
+/// The other kinds: one that only a session gives, and six that only an
 /// encoding gives, each with its display text.
 const SCOPE: (&str, &str) = ("assumption-scope", "x: positive");
-const DECODED: [(&str, &str, &str); 5] = [
+const DECODED: [(&str, &str, &str); 6] = [
     ("evidence", "012420", "proved"),
     (
         "binary64",
         "014c3ff0000000000000",
         "binary64(0x3ff0000000000000)",
+    ),
+    (
+        "random-stream",
+        "014d01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2d01ff02ffff07ff",
+        "random-stream(chacha20, key=0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f, counter=300, path=[0, 7])",
     ),
     ("polynomial", "014e0001ff7801ff01ff0001ff01ff", "Q:x:(1,1)"),
     (
@@ -418,7 +423,7 @@ fn an_answer_of_every_variant_is_encoded_as_the_value_that_a_session_stores() {
             assert_eq!(c.retained(), Storage::ZERO);
         });
     }
-    assert_eq!(kinds.len(), 40);
+    assert_eq!(kinds.len(), 41);
 }
 
 #[test]
