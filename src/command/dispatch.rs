@@ -251,10 +251,12 @@ pub(super) enum CommandOperation {
     RandInt,
     /// `rand-permute`: random permutation of a list.
     RandPermute,
+    /// `deps`: direct session binding names read by a compiled unit.
+    Deps,
 }
 
 /// The dispatch table: each operation and its name.
-pub(super) const OPERATIONS: [(&str, CommandOperation); 107] = [
+pub(super) const OPERATIONS: [(&str, CommandOperation); 108] = [
     ("eval", CommandOperation::Eval),
     ("expand", CommandOperation::Expand),
     ("diff", CommandOperation::Diff),
@@ -362,6 +364,7 @@ pub(super) const OPERATIONS: [(&str, CommandOperation); 107] = [
     ("rand-fork", CommandOperation::RandFork),
     ("rand-int", CommandOperation::RandInt),
     ("rand-permute", CommandOperation::RandPermute),
+    ("deps", CommandOperation::Deps),
 ];
 
 /// The signature with one required role `"embedding"`.
@@ -747,7 +750,7 @@ pub(super) fn lookup(name: &str) -> Result<(&'static str, CommandOperation)> {
     Err(Error::new(
         FaultKind::Unsupported,
         None,
-        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-map, iter-filter, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn, call, rand-stream, rand-fork, rand-int and rand-permute",
+        "unknown operation: the operations of this release are eval, expand, diff, divrem, gcd, gcdex, resultant, discriminant, compose, squarefree, roots, count-roots, refine, fexpr, simplify, factor, apart, f-refine, ask, f-ask, poly-ring, mpoly, mdiv, mgcd, mfactor, mp-at, msubs, mdiff, f-diff, rat-diff, f-series, alg, alg-root, radical, alg-compare, minpoly, alg-at, f-subs, subs, at, complex, complex-roots, complex-root, conjugate, norm2, principal-root, complex-minpoly, complex-at, complex-equal, complex-real, complex-imag, ineq, interval, set, set-union, set-intersect, set-difference, set-complement, contains, rel-and, rel-or, rel-not, number-field, field-element, field-value, precision, ball, round, approx, session-set, session-get, session-vars, session-clear, assume, assumptions, series-coeff, col-len, col-elem, col-slice, col-concat, col-equal, col-field, col-lookup, col-contains, literal, iter-range, iter-counter, iter-repeat, iter-list, iter-map, iter-filter, iter-zip, iter-product, iter-permutations, iter-combinations, iter-collect, iter-step, encode-value, decode-value, value-digest, program, fn, call, rand-stream, rand-fork, rand-int, rand-permute and deps",
     ))
 }
 
@@ -846,6 +849,7 @@ pub(super) const fn signature(operation: CommandOperation) -> Signature {
         CommandOperation::RandFork => RAND_FORK_SIGNATURE,
         CommandOperation::RandInt => RAND_INT_SIGNATURE,
         CommandOperation::RandPermute => RAND_PERMUTE_SIGNATURE,
+        CommandOperation::Deps => super::dependencies::DEPS_SIGNATURE,
         CommandOperation::IterMap | CommandOperation::IterFilter => ITER_FUNCTION_SIGNATURE,
         CommandOperation::IterCounter => ITER_STEP_SIGNATURE,
         CommandOperation::IterProduct => ITER_PRODUCT_SIGNATURE,
@@ -1062,6 +1066,7 @@ fn operate(
         CommandOperation::RandFork => super::random::rand_fork(name, table, request, context),
         CommandOperation::RandInt => super::random::rand_int(name, table, request, context),
         CommandOperation::RandPermute => super::random::rand_permute(name, table, request, context),
+        CommandOperation::Deps => super::dependencies::deps(name, table, request, context),
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars

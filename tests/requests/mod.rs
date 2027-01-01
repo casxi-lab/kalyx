@@ -15,7 +15,7 @@ use kalyx::{Limits, Request};
 pub type Row = (&'static [&'static str], &'static str, i32, &'static str);
 
 /// The rows at the start of [`REQUESTS`] that hold one operation each.
-const OPERATIONS_WITH_A_ROW: usize = 106;
+const OPERATIONS_WITH_A_ROW: usize = 107;
 
 /// The request of `session-vars`, which reads nothing.
 const SESSION_VARS: Row = (
@@ -66,7 +66,7 @@ pub fn request(row: &Row) -> (Request, Limits) {
 }
 
 /// The requests.
-pub const REQUESTS: [Row; 132] = [
+pub const REQUESTS: [Row; 133] = [
     (
         &["eval", "1 + 2"],
         "eval\t\t1 + 2",
@@ -914,6 +914,12 @@ pub const REQUESTS: [Row; 132] = [
         "rand-permute\t\t[1, 2, 3]\t\tstream=42",
         1,
         "error-at\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\texpected a random stream\t1\n",
+    ),
+    (
+        &["deps", "a + b"],
+        "deps\t\ta + b",
+        0,
+        "answer\t0\t0\t0\tlist\tlist()\t-\t-\n",
     ),
     (
         &[

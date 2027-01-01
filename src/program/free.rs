@@ -48,6 +48,19 @@ impl CompiledExpr {
         walk.visit_root();
         walk.names(context)
     }
+
+    /// The free names of the expression for which `keep` returns `true`,
+    /// charging one work unit per candidate name before checking storage and
+    /// copying the retained names.
+    pub(crate) fn free_names_filtered(
+        &self,
+        keep: impl FnMut(&str) -> bool,
+        context: &mut Context,
+    ) -> Result<Vec<String>> {
+        let mut walk = NameWalk::new(&self.nodes);
+        walk.visit_root();
+        walk.names_where(keep, true, context)
+    }
 }
 
 impl CompiledFunction {
@@ -58,6 +71,19 @@ impl CompiledFunction {
         walk.definition(&self.definition, context)?;
         walk.names(context)
     }
+
+    /// The filtered free names of the function, as
+    /// [`CompiledExpr::free_names_filtered`].
+    pub(crate) fn free_names_filtered(
+        &self,
+        keep: impl FnMut(&str) -> bool,
+        context: &mut Context,
+    ) -> Result<Vec<String>> {
+        let mut walk = NameWalk::new(&self.nodes);
+        context.charge(VISIT_CHARGE)?;
+        walk.definition(&self.definition, context)?;
+        walk.names_where(keep, true, context)
+    }
 }
 
 impl CompiledProgram {
@@ -66,6 +92,18 @@ impl CompiledProgram {
         let mut walk = NameWalk::new(&self.nodes);
         walk.visit_root();
         walk.names(context)
+    }
+
+    /// The filtered free names of the program, as
+    /// [`CompiledExpr::free_names_filtered`].
+    pub(crate) fn free_names_filtered(
+        &self,
+        keep: impl FnMut(&str) -> bool,
+        context: &mut Context,
+    ) -> Result<Vec<String>> {
+        let mut walk = NameWalk::new(&self.nodes);
+        walk.visit_root();
+        walk.names_where(keep, true, context)
     }
 }
 
@@ -78,6 +116,20 @@ impl CompiledCall {
         walk.function(&self.name);
         walk.visit_all(self.args.iter().copied(), false);
         walk.names(context)
+    }
+
+    /// The filtered free names of the call form, as
+    /// [`CompiledExpr::free_names_filtered`].
+    pub(crate) fn free_names_filtered(
+        &self,
+        keep: impl FnMut(&str) -> bool,
+        context: &mut Context,
+    ) -> Result<Vec<String>> {
+        let mut walk = NameWalk::new(&self.nodes);
+        context.charge(VISIT_CHARGE)?;
+        walk.function(&self.name);
+        walk.visit_all(self.args.iter().copied(), false);
+        walk.names_where(keep, true, context)
     }
 }
 
@@ -173,7 +225,20 @@ impl<'a> NameWalk<'a> {
 
     /// Takes the scheduled steps until none is left, and copies the names that
     /// they found once their cost is checked.
-    fn names(mut self, context: &mut Context) -> Result<Vec<String>> {
+    fn names(self, context: &mut Context) -> Result<Vec<String>> {
+        self.names_where(|_| true, false, context)
+    }
+
+    /// Takes the scheduled steps until none is left, keeps the names for which
+    /// `keep` returns `true` (charging one work unit per candidate when
+    /// `charge_filter` is `true`), checks the storage cost of the retained
+    /// names, and copies them.
+    fn names_where(
+        mut self,
+        mut keep: impl FnMut(&str) -> bool,
+        charge_filter: bool,
+        context: &mut Context,
+    ) -> Result<Vec<String>> {
         let nodes = self.nodes;
         while let Some(step) = self.steps.pop() {
             match step {
@@ -192,11 +257,19 @@ impl<'a> NameWalk<'a> {
                 NameStep::EndVariables(mark) => self.variables.end(mark),
             }
         }
-        let cost = self.found.iter().fold(Storage::ZERO, |cost, name| {
-            cost.saturating_add(Storage::new(1, name.len() as u64))
-        });
+        let mut kept = Vec::new();
+        let mut cost = Storage::ZERO;
+        for name in self.found {
+            if charge_filter {
+                context.charge(VISIT_CHARGE)?;
+            }
+            if keep(name) {
+                cost = cost.saturating_add(Storage::new(1, name.len() as u64));
+                kept.push(name);
+            }
+        }
         context.check_storage(cost, LimitScope::Value)?;
-        Ok(self.found.into_iter().map(String::from).collect())
+        Ok(kept.into_iter().map(String::from).collect())
     }
 
     fn node(

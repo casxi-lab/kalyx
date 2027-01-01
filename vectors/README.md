@@ -46,6 +46,10 @@ and 66 malformed inputs. [Value encodings](#value-encodings) states its format.
 `random_stream.tsv` holds 47 vectors of the random streams: the keys of seeds and of
 forks, blocks, values, integers and permutations. [Random streams](#random-streams) states its format.
 
+`dependency_extraction.tsv` holds 29 vectors of static lexical-scope dependency
+extraction and canonical binary encoding. [Dependency
+extraction](#dependency-extraction) states its format.
+
 ## Format
 
 `r02.tsv` is plain TSV: UTF-8 text with tab-separated columns, no comment
@@ -196,6 +200,43 @@ The vectors were computed outside the library, from the
 [contract of the streams](../docs/components/random-stream/contract.md). The tests in
 `src/random/tests.rs` and `src/random/sampling_tests.rs` reproduce every row. The
 published vectors of ChaCha20 stand in the first of these files, with the sections of RFC 8439 that state them.
+
+## Dependency extraction
+
+`dependency_extraction.tsv` has the same plain form as `r02.tsv`, with the
+header row
+
+```text
+id	kind	user_calls	source	bound_names	free_reads	session_deps	wire_encoding
+```
+
+Every row describes one compiled unit, a set of bound session names, the
+expected free read names, the session projection, and its canonical binary wire
+encoding (`list` `0x45` of `text` `0x44`). `-` stands for an empty list, and
+`;` separates list entries in strictly ascending UTF-8 byte order.
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A unique name of the vector (`E01` through `E29`). |
+| `kind` | The compiled unit kind: `term`, `expr`, `fn`, `program`, or `call`. |
+| `user_calls` | User function entries supplied to the parser as `name/arity`, or `-` when empty. |
+| `source` | The source text parsed into the compiled unit of `kind`. |
+| `bound_names` | The bound session names `S` against which the unit is projected, or `-` when empty. |
+| `free_reads` | Expected output of `kalyx::dependencies::free_read_names`, or `-` when empty. |
+| `session_deps` | Expected output of `kalyx::dependencies::extract_dependencies` (`free_reads` intersected with `bound_names`), or `-` when empty. |
+| `wire_encoding` | Expected output of `DependencySet::encode` on `session_deps`, in lowercase hexadecimal digits (`0145ff` for the empty set). |
+
+Rows `E01` through `E13` match the thirteen worked examples of the
+[dependencies contract](../docs/components/dependencies/contract.md#thirteen-worked-examples)
+(including command calls `E11`, `E12`, and `E13`). Rows `E14` through `E29`
+cover `CompiledUnit::Term`, built-in-spelled symbols, `substitute`/`root`
+shadowing boundaries with same-named user functions, cancelling terms in
+`CompiledExpr`, a fourth command call (`E23`), immediate-function
+non-recursion, `if`-branch scope isolation, UTF-8 byte ordering, stateless empty
+projection, collection literal keys, and braced literal-input expressions
+(`{ [a, b] }`). All expected columns were computed independently outside the
+library from the formal rules and binary wire format; `tests/dependencies.rs`
+checks the TSV format, verifies malformed rejections, and replays every row.
 
 ## Full vectors
 
