@@ -4907,6 +4907,61 @@ fn a_session_over_the_limits_can_be_cleared() {
     assert_eq!(state(&session), before);
 }
 
+// A session over the limits of a request fails it at its first check of
+// storage, and the amount counts all that the session holds. The typed methods
+// check what they return alone.
+#[test]
+fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
+    let mut session = Session::new();
+    bind(&mut session, "a", "simplify", "x^2 + 3*x + 1");
+    bind(&mut session, "b", "eval", "1");
+    let held = session.bindings.total().nodes;
+    let before = state(&session);
+    let limits = Limits::new().with_max_nodes(held - 1);
+    let cases: [(RequestTexts, u64, u64, bool); 10] = [
+        (("eval", "1", &[]), 1, 0, true),
+        (("eval", "b", &[]), 1, 0, true),
+        (("simplify", "x + 1", &[]), 1, 0, true),
+        (("session-get", "", &[("name", "b")]), 1, 1, false),
+        (("session-vars", "", &[]), 3, 0, false),
+        (("assumptions", "", &[]), 1, 0, false),
+        (
+            ("session-set", "1", &[("name", "c"), ("operation", "eval")]),
+            1,
+            0,
+            true,
+        ),
+        (
+            ("session-set", "1", &[("name", "a"), ("operation", "eval")]),
+            1,
+            0,
+            true,
+        ),
+        (("assume", "x: positive", &[]), 1, 0, true),
+        (("assume", "-", &[]), 1, 0, false),
+    ];
+    for (texts, added, index, has_span) in cases {
+        let request = request(&session, texts);
+        let outcome = session.execute(&request, &mut context(limits));
+        let found = outcome.into_result().unwrap_err();
+        let (field, _, amount) = exceeded(&found);
+        assert_eq!(field, LimitField::Nodes, "{texts:?}");
+        assert_eq!(amount.value(), held + added, "{texts:?}");
+        let frames: Vec<_> = found
+            .frames()
+            .iter()
+            .map(|frame| (frame.name(), frame.operand_index()))
+            .collect();
+        assert_eq!(frames, [(texts.0, index)], "{texts:?}");
+        assert_eq!(found.span().is_some(), has_span, "{texts:?}");
+        assert_eq!(state(&session), before, "{texts:?}");
+    }
+    let version = session.version();
+    let c = &mut context(limits);
+    assert!(session.get("a", version, c).is_ok());
+    assert!(session.list_names(version, c).is_ok());
+}
+
 #[test]
 fn session_clear_counts_what_it_keeps_with_its_answer() {
     let mut session = Session::new();
