@@ -1,6 +1,6 @@
 //! The named values and the assumptions of a session with their storage.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assumptions::Assumptions;
 use crate::context::{Storage, StorageCost};
@@ -10,8 +10,8 @@ use crate::value::Value;
 /// byte order of the names, what its requests assume of the symbols, and the
 /// storage of all of them.
 ///
-/// The total is kept beside the values and changed with them, so reading it
-/// visits no binding.
+/// The total is kept beside the values and changed with them, as is the number of
+/// the user functions among them, so reading either visits no binding.
 #[derive(Debug, Default)]
 pub(crate) struct Bindings {
     values: BTreeMap<String, Value>,
@@ -19,6 +19,8 @@ pub(crate) struct Bindings {
     // Invariant: the sum of `binding_storage` over `values` and of
     // `scope_storage` of `assumptions`.
     total: Storage,
+    // Invariant: the number of user functions among `values`.
+    functions: usize,
 }
 
 /// The values that the operands of a request can name, and what the request
@@ -27,10 +29,13 @@ pub(crate) struct Bindings {
 pub(crate) struct NamedValues<'a> {
     values: &'a BTreeMap<String, Value>,
     assumptions: &'a Assumptions,
+    has_functions: bool,
+    open: Option<&'a BTreeSet<String>>,
 }
 
 impl<'a> NamedValues<'a> {
-    /// The names of `values`, under `assumptions`.
+    /// The names of `values`, under `assumptions`, for texts that call no user
+    /// function.
     pub(crate) const fn new(
         values: &'a BTreeMap<String, Value>,
         assumptions: &'a Assumptions,
@@ -38,7 +43,33 @@ impl<'a> NamedValues<'a> {
         Self {
             values,
             assumptions,
+            has_functions: false,
+            open: None,
         }
+    }
+
+    /// These names, of which those of `open` stand for a value as if it were written
+    /// there: a `derivative` or a `substitute` around such a name binds its variable in the
+    /// value as well.
+    pub(crate) const fn with_open(mut self, open: &'a BTreeSet<String>) -> Self {
+        self.open = Some(open);
+        self
+    }
+
+    /// These names under `assumptions` instead.
+    pub(crate) const fn under(mut self, assumptions: &'a Assumptions) -> Self {
+        self.assumptions = assumptions;
+        self
+    }
+
+    /// Whether `name` stands for its value as if this were written there.
+    pub(crate) fn is_open(self, name: &str) -> bool {
+        self.open.is_some_and(|open| open.contains(name))
+    }
+
+    /// Whether an operand of the session can call one of the values, a user function.
+    pub(crate) const fn has_functions(self) -> bool {
+        self.has_functions
     }
 
     /// Whether no value has a name.
@@ -96,6 +127,11 @@ fn binding_storage(name: &str, value: &Value) -> Storage {
         .saturating_add(Storage::new(0, name.len() as u64))
 }
 
+/// 1 for a user function and 0 for every other value.
+fn count_function(value: &Value) -> usize {
+    usize::from(value.as_user_function().is_some())
+}
+
 /// What the assumptions `scope` of a session retain: nothing without a fact, so
 /// a session that assumes nothing counts its bindings alone.
 fn scope_storage(scope: &Assumptions) -> Storage {
@@ -132,6 +168,8 @@ impl Bindings {
         NamedValues {
             values: &self.values,
             assumptions: &self.assumptions,
+            has_functions: self.functions > 0,
+            open: None,
         }
     }
 
@@ -179,13 +217,23 @@ impl Bindings {
         self.total = self.total_after(&change);
         match change {
             Change::Bind(name, value) => {
-                self.values.insert(name, value);
+                self.functions += count_function(&value);
+                if let Some(before) = self.values.insert(name, value) {
+                    self.functions -= count_function(&before);
+                }
                 0
             }
-            Change::Remove(name) => usize::from(self.values.remove(&name).is_some()),
+            Change::Remove(name) => match self.values.remove(&name) {
+                Some(before) => {
+                    self.functions -= count_function(&before);
+                    1
+                }
+                None => 0,
+            },
             Change::Clear => {
                 let removed = self.values.len();
                 self.values.clear();
+                self.functions = 0;
                 removed
             }
             Change::Assume(scope) => {

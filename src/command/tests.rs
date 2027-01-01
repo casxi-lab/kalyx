@@ -779,7 +779,11 @@ const MIXED: Signature = Signature {
 /// not read the variable, as the dispatch table runs them.
 fn probe(signature: &Signature, request: &Request, context: &mut Context) -> Result<Operands> {
     let table = operands::check_table(PROBE, signature, &request.operands, context)?;
-    operands::read(PROBE, &table, request, context)
+    match operands::read(PROBE, &table, request, context) {
+        Ok(operands) => Ok(operands),
+        Err(operands::Stop::Error(error)) => Err(error),
+        Err(operands::Stop::State(state)) => panic!("{state:?}"),
+    }
 }
 
 /// The cause frames of `error`, each as its name and operand index.
@@ -2066,9 +2070,14 @@ fn entry_sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The files that read operands: the module and the part of it that writes an
-/// operand again and builds an order of it, which reads by what the module gives it.
-const OPERANDS: [&str; 2] = ["command/operands.rs", "command/operands/places.rs"];
+/// The files that read operands: the module, the part of it that reads the calls of
+/// user functions, and the part that writes an operand again and builds an order of it,
+/// which reads by what the module gives it.
+const OPERANDS: [&str; 3] = [
+    "command/operands.rs",
+    "command/operands/calls.rs",
+    "command/operands/places.rs",
+];
 
 /// The files of `sources` other than those of [`OPERANDS`] that read a text by
 /// the grammar.
@@ -2084,7 +2093,8 @@ fn other_readers(sources: &[(String, String)]) -> Vec<&str> {
 
 // Every operand is read in `src/command/operands.rs`, which gives the names
 // that a session binds their values, so no operation can read an operand past
-// them. Its module `places` has the types of a syntax tree and names no reader.
+// them. Its module `calls` reads the operands that can have a call, and its module
+// `places` has the types of a syntax tree and names no reader.
 #[test]
 fn operands_are_read_in_one_place() {
     let sources = entry_sources();
@@ -2109,13 +2119,19 @@ fn operands_are_read_in_one_place() {
         );
         assert_eq!(uses.contains(&reader.to_owned()), read_there, "{reader}");
     }
-    let (_, places) = sources
-        .iter()
-        .find(|(file, _)| file == "command/operands/places.rs")
-        .unwrap();
-    let mut readers = grammar_uses(places);
-    readers.retain(|word| word != "syntax");
-    assert_eq!(readers, Vec::<String>::new());
+    for (part, expected) in [
+        (
+            "calls",
+            &["read_tree_with_calls", "read_literal_tree", "read_tree"][..],
+        ),
+        ("places", &[]),
+    ] {
+        let path = format!("command/operands/{part}.rs");
+        let (_, source) = sources.iter().find(|(file, _)| *file == path).unwrap();
+        let mut readers = grammar_uses(source);
+        readers.retain(|word| word != "syntax");
+        assert_eq!(readers, expected, "{part}");
+    }
 }
 
 // The check finds a second place, however it names the reader.

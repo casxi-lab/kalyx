@@ -18,7 +18,7 @@ use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Settled, 
 use super::bindings::ascii_trim_bounds;
 use super::dispatch::{self, CommandOperation, signature};
 use super::metadata::{RoleMeta, RolePresence};
-use super::operands::{self, Entry, Signature, Table};
+use super::operands::{self, Entry, Reading, Signature, Table, settled};
 use super::program;
 use super::values::{answer_of, copied, value_of};
 use super::{Answer, Found, Request};
@@ -120,8 +120,11 @@ fn run_checked(
     let answer = match operation {
         CommandOperation::SessionVars => vars(name, &table, request, bindings, context)?,
         CommandOperation::Assumptions => assumptions(name, &table, request, bindings, context)?,
-        CommandOperation::SeriesCoeff => series_coeff(name, &table, request, context)?,
-        CommandOperation::Call => return program::call(name, &table, request, context),
+        CommandOperation::SeriesCoeff => {
+            let answer = series_coeff(name, &table, request, context);
+            return settled(answer.map(Settled::Value));
+        }
+        CommandOperation::Call => return settled(program::call(name, &table, request, context)),
         _ => return dispatch::run_checked(name, operation, table, request, context),
     };
     Ok(Settled::Value(answer))
@@ -198,6 +201,7 @@ fn check_set_table<'a>(
         roles,
         bindings: Some(bindings.named()),
         bound_name: Some(*target),
+        binds: operands::Binds::Nothing,
     };
     Ok((target.text, operation, table))
 }
@@ -446,13 +450,13 @@ fn series_coeff(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Answer> {
+) -> Reading<Answer> {
     operands::start(name, table, request, context)?;
     let value = operands::stored_value(table, &request.input, context);
     let value = operands::in_operand(value, name, 0)?;
     let series: &SeriesExpansion = operands::in_operand(operands::payload_of(value), name, 0)?;
     let Some(&entry) = table.roles[ROLE].first() else {
-        return Err(missing_entry());
+        return Err(missing_entry().into());
     };
     let power = operands::read_entry(name, table, entry, context)?;
     let power = operands::in_operand(power_of(&power, context), name, entry.index)?;

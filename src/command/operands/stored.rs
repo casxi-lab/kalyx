@@ -20,7 +20,7 @@ use crate::term::Term;
 use crate::value::Value;
 use crate::{Completeness, Context, Error, FaultKind, LimitField, Result, Span};
 
-use super::{Entry, Table, payload_of, stored_whole, trimmed};
+use super::{Entry, Reading, Table, payload_of, stored_whole, trimmed};
 
 /// The terms of the entries of each role of a signature, in its order.
 pub(in crate::command) type RoleTerms = Vec<Vec<Term>>;
@@ -160,11 +160,11 @@ pub(in crate::command) fn read_roles(
     name: &'static str,
     table: &Table<'_>,
     context: &mut Context,
-) -> Result<RoleTerms> {
+) -> Reading<RoleTerms> {
     let mut roles = Vec::with_capacity(table.roles.len());
     for entries in &table.roles {
         let read = |entry: &Entry<'_>| super::read_entry(name, table, *entry, context);
-        roles.push(entries.iter().map(read).collect::<Result<_>>()?);
+        roles.push(entries.iter().map(read).collect::<Reading<_>>()?);
     }
     Ok(roles)
 }

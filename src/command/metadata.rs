@@ -263,6 +263,11 @@ const V0_2: &str = "v0.2.0";
 /// The third release.
 const V0_3: &str = "v0.3.0";
 
+/// Whether `operation` reads the variable of the request.
+pub(super) const fn reads_variable(operation: CommandOperation) -> bool {
+    matches!(describe(operation).0, Reads::VariableAndInput)
+}
+
 /// What `operation` reads beside its roles, the version that first had it
 /// and its summary.
 const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static str) {

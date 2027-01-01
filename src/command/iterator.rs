@@ -17,8 +17,8 @@ use crate::value::{
 };
 use crate::{Context, Error, FaultKind, Result, Settled};
 
-use super::operands::Table;
 use super::operands::given::{Given, GivenResult, Reads, about, miscounted, on_given};
+use super::operands::{Reading, Table};
 use super::program::with_host;
 use super::{Answer, Request};
 
@@ -29,7 +29,7 @@ pub(super) fn iter_range(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, range, context)
 }
 
@@ -50,7 +50,7 @@ pub(super) fn iter_counter(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, counter, context)
 }
 
@@ -71,7 +71,7 @@ pub(super) fn iter_repeat(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(
         name,
         table,
@@ -96,7 +96,7 @@ pub(super) fn iter_list(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, elements, context)
 }
 
@@ -114,7 +114,7 @@ pub(super) fn iter_map(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, mapping, context)
 }
 
@@ -130,7 +130,7 @@ pub(super) fn iter_filter(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, filtering, context)
 }
 
@@ -158,7 +158,7 @@ pub(super) fn iter_zip(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, pairs, context)
 }
 
@@ -179,7 +179,7 @@ pub(super) fn iter_product(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Entries, product, context)
 }
 
@@ -198,7 +198,7 @@ pub(super) fn iter_permutations(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, arrangements, context)
 }
 
@@ -221,7 +221,7 @@ pub(super) fn iter_combinations(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, selections, context)
 }
 
@@ -244,7 +244,7 @@ pub(super) fn iter_collect(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     go_through(name, table, request, Iteration::list, context)
 }
 
@@ -256,7 +256,7 @@ pub(super) fn iter_step(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     go_through(name, table, request, Iteration::step, context)
 }
 
@@ -267,7 +267,7 @@ fn go_through(
     request: &Request,
     start: impl FnOnce(&IteratorValue, &mut Context) -> Result<Iteration>,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let compute = |given: &[Given], context: &mut Context| {
         let [source] = given else {
             return Err(miscounted());

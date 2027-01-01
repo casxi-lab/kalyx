@@ -14,7 +14,7 @@ use crate::value::{MapKey, Value, truth_from_bool};
 use crate::{Context, Error, FaultKind, Result, Settled};
 
 use super::operands::given::{Given, GivenResult, Reads, miscounted, on_given};
-use super::operands::{self, Table};
+use super::operands::{self, Reading, Table};
 use super::values::answer_of;
 use super::{Answer, Request};
 
@@ -25,7 +25,7 @@ pub(super) fn col_len(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, length, context)
 }
 
@@ -47,7 +47,7 @@ pub(super) fn col_elem(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, element, context)
 }
 
@@ -70,7 +70,7 @@ pub(super) fn col_slice(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, slice, context)
 }
 
@@ -94,7 +94,7 @@ pub(super) fn col_concat(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, concatenation, context)
 }
 
@@ -115,7 +115,7 @@ pub(super) fn col_equal(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(
         name,
         table,
@@ -140,16 +140,16 @@ pub(super) fn col_field(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let value = operands::read_literal_input(name, table, &request.input, true, context)?;
     let target = Given { index: 0, value };
     let Some(&entry) = table.roles.iter().flatten().next() else {
-        return Err(miscounted().in_operation(name));
+        return Err(miscounted().in_operation(name).into());
     };
     let field = operands::read_identifier_entry(name, entry, context)?;
     let found = field_of(&target, field, context);
-    found.map_err(|error| error.in_operation(name))
+    Ok(found.map_err(|error| error.in_operation(name))?)
 }
 
 pub(super) fn field_of(
@@ -167,7 +167,7 @@ pub(super) fn col_lookup(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, lookup, context)
 }
 
@@ -189,7 +189,7 @@ pub(super) fn col_contains(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     on_given(name, table, request, Reads::Input, membership, context)
 }
 
@@ -211,7 +211,7 @@ pub(super) fn literal(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let value = operands::read_literal_input(name, table, &request.input, false, context)?;
     let answer = operands::in_operand(answer_of(value, context), name, 0)?;

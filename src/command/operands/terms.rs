@@ -27,7 +27,7 @@ use super::NOT_AN_EXPRESSION;
 
 /// The kinds of values that the names in an operand can stand for.
 #[derive(Clone, Copy)]
-pub(super) enum Takes<'r> {
+pub(in crate::command) enum Takes<'r> {
     /// Those that every expression and condition takes.
     Term,
     /// These and the multivariate polynomials and factorizations, which must be
@@ -38,6 +38,18 @@ pub(super) enum Takes<'r> {
     Function,
     /// These, the rounded numbers and the balls.
     Numeric,
+}
+
+impl Takes<'_> {
+    /// What a part of the operand takes, which is not one name as a whole.
+    pub(super) const fn in_part(self) -> Takes<'static> {
+        match self {
+            Takes::Term => Takes::Term,
+            Takes::Ring(_) => Takes::Ring(None),
+            Takes::Function => Takes::Function,
+            Takes::Numeric => Takes::Numeric,
+        }
+    }
 }
 
 /// The value of `name`, which is bound to `value`, in an operand that takes

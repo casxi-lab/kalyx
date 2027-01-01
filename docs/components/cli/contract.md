@@ -124,8 +124,8 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
 
 Because no literal writes an iterator or a random stream, `iter-map`, `iter-filter`,
 `iter-zip`, `iter-collect`, `iter-step`, `rand-fork`, `rand-int`, and `rand-permute`
-produce a value only in a session that binds one and always return
-an error in stateless argument and line modes.
+produce a value only in a session that binds one, or a function that gives one, and
+always return an error in stateless argument and line modes.
 
 ### `kalyx repl` subcommand dispatch
 

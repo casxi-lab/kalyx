@@ -224,6 +224,10 @@ pub(crate) struct Within {
     pub(crate) opaque: bool,
     /// A `defined`.
     pub(crate) defined: bool,
+    /// The first operand of a `derivative` or a `substitute`, outside the numbers and the
+    /// `defined` in it: the condition of a stored function value is there a part of its
+    /// term.
+    pub(crate) in_term: bool,
 }
 
 /// Builds the root of `tree`, and gives also the nodes that the building did not come to.
@@ -255,7 +259,7 @@ fn build_root(
     around.regions.push(Region {
         last: root_index,
         stored_only: within.defined,
-        in_term: false,
+        in_term: within.in_term,
     });
     while let Some(step) = stack.pop() {
         let named = run_named_step(

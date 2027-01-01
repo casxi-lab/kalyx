@@ -28,9 +28,9 @@ use crate::{
 };
 
 use super::bindings::{parse_function_binding, parse_term_binding};
-use super::metadata::{RoleMeta, RolePresence};
+use super::metadata::{RoleMeta, RolePresence, reads_variable};
 use super::operands::stored::{self, RoleTerms};
-use super::operands::{self, Entry, FunctionText, Signature, Table};
+use super::operands::{self, Binds, Entry, FunctionText, Reading, Signature, Stop, Table, settled};
 use super::values::{answer_of, copied};
 use super::{Answer, DivremAnswer, GcdexAnswer, QueryAnswer, Request};
 
@@ -916,129 +916,152 @@ pub(super) fn run_checked(
     request: &Request,
     context: &mut Context,
 ) -> Result<Settled<Answer>> {
+    let table = Table {
+        binds: binds(operation, request),
+        ..table
+    };
+    settled(operate(name, operation, &table, request, context))
+}
+
+/// What `operation` binds in the operands of `request`. `f-subs` and `approx` check the
+/// facts that the input has used about a name of their `binding` with its value, so they
+/// bind nothing here, and the input of a minimal polynomial is a number.
+const fn binds(operation: CommandOperation, request: &Request) -> Binds<'_> {
+    use CommandOperation as Op;
     match operation {
-        CommandOperation::Eval => eval(name, &table, request, context),
-        CommandOperation::Expand => expand(name, &table, request, context),
-        CommandOperation::Diff => diff(name, &table, request, context),
-        CommandOperation::Divrem => divrem(name, &table, request, context),
-        CommandOperation::Gcd => gcd(name, &table, request, context),
-        CommandOperation::Gcdex => gcdex(name, &table, request, context),
-        CommandOperation::Resultant => resultant(name, &table, request, context),
-        CommandOperation::Discriminant => discriminant(name, &table, request, context),
-        CommandOperation::Compose => compose(name, &table, request, context),
-        CommandOperation::Squarefree => squarefree(name, &table, request, context),
-        CommandOperation::Roots => roots(name, &table, request, context),
-        CommandOperation::CountRoots => count_roots(name, &table, request, context),
-        CommandOperation::Refine => refine(name, &table, request, context),
-        CommandOperation::Fexpr => fexpr(name, &table, request, context),
-        CommandOperation::Simplify => simplify(name, &table, request, context),
-        CommandOperation::Factor => factor(name, &table, request, context),
-        CommandOperation::Apart => apart(name, &table, request, context),
-        CommandOperation::FRefine => f_refine(name, &table, request, context),
-        CommandOperation::Ask => ask(name, &table, request, context),
-        CommandOperation::FAsk => f_ask(name, &table, request, context),
-        CommandOperation::PolyRing => {
-            super::multivariate::poly_ring(name, &table, request, context)
+        Op::Divrem | Op::Gcd | Op::Gcdex | Op::Resultant | Op::Compose => {
+            Binds::Operands(request.variable.as_str())
         }
-        CommandOperation::Mpoly => super::multivariate::mpoly(name, &table, request, context),
-        CommandOperation::Mdiv => super::multivariate::mdiv(name, &table, request, context),
-        CommandOperation::Mgcd => super::multivariate::mgcd(name, &table, request, context),
-        CommandOperation::Mfactor => super::multivariate::mfactor(name, &table, request, context),
-        CommandOperation::MpAt => super::multivariate::mp_at(name, &table, request, context),
-        CommandOperation::Msubs => super::multivariate::msubs(name, &table, request, context),
-        CommandOperation::Mdiff => super::multivariate::mdiff(name, &table, request, context),
-        CommandOperation::FDiff => f_diff(name, &table, request, context),
-        CommandOperation::RatDiff => rat_diff(name, &table, request, context),
-        CommandOperation::FSeries => f_series(name, &table, request, context),
-        CommandOperation::Alg => alg(name, &table, request, context),
-        CommandOperation::AlgRoot => alg_root(name, &table, request, context),
-        CommandOperation::Radical => radical(name, &table, request, context),
-        CommandOperation::AlgCompare => alg_compare(name, &table, request, context),
-        CommandOperation::Minpoly => minpoly(name, &table, request, context),
-        CommandOperation::AlgAt => alg_at(name, &table, request, context),
-        CommandOperation::FSubs => f_subs(name, &table, request, context),
-        CommandOperation::Subs => subs(name, &table, request, context),
-        CommandOperation::At => at(name, &table, request, context),
-        CommandOperation::Complex => complex(name, &table, request, context),
-        CommandOperation::ComplexRoots => complex_roots(name, &table, request, context),
-        CommandOperation::ComplexRoot => complex_root(name, &table, request, context),
-        CommandOperation::Conjugate => conjugate(name, &table, request, context),
-        CommandOperation::Norm2 => norm2(name, &table, request, context),
-        CommandOperation::PrincipalRoot => principal_root(name, &table, request, context),
-        CommandOperation::ComplexMinpoly => complex_minpoly(name, &table, request, context),
-        CommandOperation::ComplexAt => complex_at(name, &table, request, context),
-        CommandOperation::ComplexEqual => complex_equal(name, &table, request, context),
-        CommandOperation::ComplexReal => complex_real(name, &table, request, context),
-        CommandOperation::ComplexImag => complex_imag(name, &table, request, context),
-        CommandOperation::Ineq => ineq(name, &table, request, context),
-        CommandOperation::Interval => interval(name, &table, request, context),
-        CommandOperation::Set => set(name, &table, request, context),
-        CommandOperation::SetUnion => set_union(name, &table, request, context),
-        CommandOperation::SetIntersect => set_intersect(name, &table, request, context),
-        CommandOperation::SetDifference => set_difference(name, &table, request, context),
-        CommandOperation::SetComplement => set_complement(name, &table, request, context),
-        CommandOperation::Contains => contains(name, &table, request, context),
-        CommandOperation::RelAnd => rel_and(name, &table, request, context),
-        CommandOperation::RelOr => rel_or(name, &table, request, context),
-        CommandOperation::RelNot => rel_not(name, &table, request, context),
-        CommandOperation::NumberField => number_field(name, &table, request, context),
-        CommandOperation::FieldElement => field_element(name, &table, request, context),
-        CommandOperation::FieldValue => field_value(name, &table, request, context),
-        CommandOperation::Precision => super::numerical::precision(name, &table, request, context),
-        CommandOperation::Ball => super::numerical::ball(name, &table, request, context),
-        CommandOperation::Round => super::numerical::round(name, &table, request, context),
-        CommandOperation::Approx => super::numerical::approx(name, &table, request, context),
-        CommandOperation::ColLen => super::collection::col_len(name, &table, request, context),
-        CommandOperation::ColElem => super::collection::col_elem(name, &table, request, context),
-        CommandOperation::ColSlice => super::collection::col_slice(name, &table, request, context),
-        CommandOperation::ColConcat => {
-            super::collection::col_concat(name, &table, request, context)
+        Op::Mpoly | Op::Mdiv | Op::Mgcd | Op::Mfactor | Op::MpAt | Op::Msubs | Op::Mdiff => {
+            Binds::Ring
         }
-        CommandOperation::ColEqual => super::collection::col_equal(name, &table, request, context),
-        CommandOperation::ColField => super::collection::col_field(name, &table, request, context),
-        CommandOperation::ColLookup => {
-            super::collection::col_lookup(name, &table, request, context)
-        }
+        Op::Subs => Binds::Left,
+        Op::Minpoly | Op::ComplexMinpoly => Binds::Nothing,
+        _ if reads_variable(operation) => Binds::Input(request.variable.as_str()),
+        _ => Binds::Nothing,
+    }
+}
+
+/// The answer of `operation` on `request` with the operand table `table`, or why it has
+/// stopped.
+fn operate(
+    name: &'static str,
+    operation: CommandOperation,
+    table: &Table<'_>,
+    request: &Request,
+    context: &mut Context,
+) -> Reading<Settled<Answer>> {
+    match operation {
+        CommandOperation::Eval => eval(name, table, request, context),
+        CommandOperation::Expand => expand(name, table, request, context),
+        CommandOperation::Diff => diff(name, table, request, context),
+        CommandOperation::Divrem => divrem(name, table, request, context),
+        CommandOperation::Gcd => gcd(name, table, request, context),
+        CommandOperation::Gcdex => gcdex(name, table, request, context),
+        CommandOperation::Resultant => resultant(name, table, request, context),
+        CommandOperation::Discriminant => discriminant(name, table, request, context),
+        CommandOperation::Compose => compose(name, table, request, context),
+        CommandOperation::Squarefree => squarefree(name, table, request, context),
+        CommandOperation::Roots => roots(name, table, request, context),
+        CommandOperation::CountRoots => count_roots(name, table, request, context),
+        CommandOperation::Refine => refine(name, table, request, context),
+        CommandOperation::Fexpr => fexpr(name, table, request, context),
+        CommandOperation::Simplify => simplify(name, table, request, context),
+        CommandOperation::Factor => factor(name, table, request, context),
+        CommandOperation::Apart => apart(name, table, request, context),
+        CommandOperation::FRefine => f_refine(name, table, request, context),
+        CommandOperation::Ask => ask(name, table, request, context),
+        CommandOperation::FAsk => f_ask(name, table, request, context),
+        CommandOperation::PolyRing => super::multivariate::poly_ring(name, table, request, context),
+        CommandOperation::Mpoly => super::multivariate::mpoly(name, table, request, context),
+        CommandOperation::Mdiv => super::multivariate::mdiv(name, table, request, context),
+        CommandOperation::Mgcd => super::multivariate::mgcd(name, table, request, context),
+        CommandOperation::Mfactor => super::multivariate::mfactor(name, table, request, context),
+        CommandOperation::MpAt => super::multivariate::mp_at(name, table, request, context),
+        CommandOperation::Msubs => super::multivariate::msubs(name, table, request, context),
+        CommandOperation::Mdiff => super::multivariate::mdiff(name, table, request, context),
+        CommandOperation::FDiff => f_diff(name, table, request, context),
+        CommandOperation::RatDiff => rat_diff(name, table, request, context),
+        CommandOperation::FSeries => f_series(name, table, request, context),
+        CommandOperation::Alg => alg(name, table, request, context),
+        CommandOperation::AlgRoot => alg_root(name, table, request, context),
+        CommandOperation::Radical => radical(name, table, request, context),
+        CommandOperation::AlgCompare => alg_compare(name, table, request, context),
+        CommandOperation::Minpoly => minpoly(name, table, request, context),
+        CommandOperation::AlgAt => alg_at(name, table, request, context),
+        CommandOperation::FSubs => f_subs(name, table, request, context),
+        CommandOperation::Subs => subs(name, table, request, context),
+        CommandOperation::At => at(name, table, request, context),
+        CommandOperation::Complex => complex(name, table, request, context),
+        CommandOperation::ComplexRoots => complex_roots(name, table, request, context),
+        CommandOperation::ComplexRoot => complex_root(name, table, request, context),
+        CommandOperation::Conjugate => conjugate(name, table, request, context),
+        CommandOperation::Norm2 => norm2(name, table, request, context),
+        CommandOperation::PrincipalRoot => principal_root(name, table, request, context),
+        CommandOperation::ComplexMinpoly => complex_minpoly(name, table, request, context),
+        CommandOperation::ComplexAt => complex_at(name, table, request, context),
+        CommandOperation::ComplexEqual => complex_equal(name, table, request, context),
+        CommandOperation::ComplexReal => complex_real(name, table, request, context),
+        CommandOperation::ComplexImag => complex_imag(name, table, request, context),
+        CommandOperation::Ineq => ineq(name, table, request, context),
+        CommandOperation::Interval => interval(name, table, request, context),
+        CommandOperation::Set => set(name, table, request, context),
+        CommandOperation::SetUnion => set_union(name, table, request, context),
+        CommandOperation::SetIntersect => set_intersect(name, table, request, context),
+        CommandOperation::SetDifference => set_difference(name, table, request, context),
+        CommandOperation::SetComplement => set_complement(name, table, request, context),
+        CommandOperation::Contains => contains(name, table, request, context),
+        CommandOperation::RelAnd => rel_and(name, table, request, context),
+        CommandOperation::RelOr => rel_or(name, table, request, context),
+        CommandOperation::RelNot => rel_not(name, table, request, context),
+        CommandOperation::NumberField => number_field(name, table, request, context),
+        CommandOperation::FieldElement => field_element(name, table, request, context),
+        CommandOperation::FieldValue => field_value(name, table, request, context),
+        CommandOperation::Precision => super::numerical::precision(name, table, request, context),
+        CommandOperation::Ball => super::numerical::ball(name, table, request, context),
+        CommandOperation::Round => super::numerical::round(name, table, request, context),
+        CommandOperation::Approx => super::numerical::approx(name, table, request, context),
+        CommandOperation::ColLen => super::collection::col_len(name, table, request, context),
+        CommandOperation::ColElem => super::collection::col_elem(name, table, request, context),
+        CommandOperation::ColSlice => super::collection::col_slice(name, table, request, context),
+        CommandOperation::ColConcat => super::collection::col_concat(name, table, request, context),
+        CommandOperation::ColEqual => super::collection::col_equal(name, table, request, context),
+        CommandOperation::ColField => super::collection::col_field(name, table, request, context),
+        CommandOperation::ColLookup => super::collection::col_lookup(name, table, request, context),
         CommandOperation::ColContains => {
-            super::collection::col_contains(name, &table, request, context)
+            super::collection::col_contains(name, table, request, context)
         }
-        CommandOperation::Literal => super::collection::literal(name, &table, request, context),
-        CommandOperation::IterRange => super::iterator::iter_range(name, &table, request, context),
+        CommandOperation::Literal => super::collection::literal(name, table, request, context),
+        CommandOperation::IterRange => super::iterator::iter_range(name, table, request, context),
         CommandOperation::IterCounter => {
-            super::iterator::iter_counter(name, &table, request, context)
+            super::iterator::iter_counter(name, table, request, context)
         }
-        CommandOperation::IterRepeat => {
-            super::iterator::iter_repeat(name, &table, request, context)
-        }
-        CommandOperation::IterList => super::iterator::iter_list(name, &table, request, context),
-        CommandOperation::IterMap => super::iterator::iter_map(name, &table, request, context),
-        CommandOperation::IterFilter => {
-            super::iterator::iter_filter(name, &table, request, context)
-        }
-        CommandOperation::IterZip => super::iterator::iter_zip(name, &table, request, context),
+        CommandOperation::IterRepeat => super::iterator::iter_repeat(name, table, request, context),
+        CommandOperation::IterList => super::iterator::iter_list(name, table, request, context),
+        CommandOperation::IterMap => super::iterator::iter_map(name, table, request, context),
+        CommandOperation::IterFilter => super::iterator::iter_filter(name, table, request, context),
+        CommandOperation::IterZip => super::iterator::iter_zip(name, table, request, context),
         CommandOperation::IterProduct => {
-            super::iterator::iter_product(name, &table, request, context)
+            super::iterator::iter_product(name, table, request, context)
         }
         CommandOperation::IterPermutations => {
-            super::iterator::iter_permutations(name, &table, request, context)
+            super::iterator::iter_permutations(name, table, request, context)
         }
         CommandOperation::IterCombinations => {
-            super::iterator::iter_combinations(name, &table, request, context)
+            super::iterator::iter_combinations(name, table, request, context)
         }
         CommandOperation::IterCollect => {
-            super::iterator::iter_collect(name, &table, request, context)
+            super::iterator::iter_collect(name, table, request, context)
         }
-        CommandOperation::IterStep => super::iterator::iter_step(name, &table, request, context),
-        CommandOperation::EncodeValue => super::encoding::encode(name, &table, request, context),
-        CommandOperation::DecodeValue => super::encoding::decode(name, &table, request, context),
-        CommandOperation::ValueDigest => super::encoding::digest(name, &table, request, context),
-        CommandOperation::Program => super::program::program(name, &table, request, context),
-        CommandOperation::RandStream => super::random::rand_stream(name, &table, request, context),
-        CommandOperation::RandFork => super::random::rand_fork(name, &table, request, context),
-        CommandOperation::RandInt => super::random::rand_int(name, &table, request, context),
-        CommandOperation::RandPermute => {
-            super::random::rand_permute(name, &table, request, context)
-        }
+        CommandOperation::IterStep => super::iterator::iter_step(name, table, request, context),
+        CommandOperation::EncodeValue => super::encoding::encode(name, table, request, context),
+        CommandOperation::DecodeValue => super::encoding::decode(name, table, request, context),
+        CommandOperation::ValueDigest => super::encoding::digest(name, table, request, context),
+        CommandOperation::Program => super::program::program(name, table, request, context),
+        CommandOperation::RandStream => super::random::rand_stream(name, table, request, context),
+        CommandOperation::RandFork => super::random::rand_fork(name, table, request, context),
+        CommandOperation::RandInt => super::random::rand_int(name, table, request, context),
+        CommandOperation::RandPermute => super::random::rand_permute(name, table, request, context),
         CommandOperation::SessionSet
         | CommandOperation::SessionGet
         | CommandOperation::SessionVars
@@ -1047,7 +1070,7 @@ pub(super) fn run_checked(
         | CommandOperation::Assumptions
         | CommandOperation::SeriesCoeff
         | CommandOperation::Fn
-        | CommandOperation::Call => Err(session_required()),
+        | CommandOperation::Call => Err(session_required().into()),
     }
 }
 
@@ -1058,7 +1081,7 @@ fn eval(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     if term.as_number().is_some() || !operands::in_operand(term.has_free_symbol(context), name, 0)?
     {
@@ -1069,7 +1092,7 @@ fn eval(
                 FaultKind::UnknownSymbol,
                 None,
                 "eval requires a closed term, and the input holds a free symbol, which has no value",
-            ),
+            ).into(),
             name,
             0,
         ))
@@ -1083,7 +1106,7 @@ fn expand(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
     let expanded = operands::in_operand(ring.to_term(&polynomial, context), name, 0)?;
     Ok(Settled::Value(Answer::Term(expanded)))
@@ -1096,7 +1119,7 @@ fn diff(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let term = operands::read(name, table, request, context)?.input;
     let derivative = operands::in_operand(ring.differentiate(&term, context), name, 0)?;
@@ -1109,7 +1132,7 @@ fn divrem(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, dividend, divisor) = read_binary_polynomials(name, table, request, context)?;
     let division = operands::in_operand(
         ring.divide_with_remainder(&dividend, &divisor, context),
@@ -1130,7 +1153,7 @@ fn gcd(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, left, right) = read_binary_polynomials(name, table, request, context)?;
     let g = operands::in_operand(
         algebra::multimodular_gcd(&ring, &left, &right, context),
@@ -1147,7 +1170,7 @@ fn gcdex(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, a, b) = read_binary_polynomials(name, table, request, context)?;
     let bezout = operands::in_operand(ring.extended_gcd(&a, &b, context), name, 0)?;
     let left = operands::in_operand(ring.to_term(bezout.left(), context), name, 0)?;
@@ -1166,7 +1189,7 @@ fn resultant(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, left, right) = read_binary_polynomials(name, table, request, context)?;
     let value = operands::in_operand(
         algebra::subresultant_resultant(&ring, &left, &right, context),
@@ -1183,7 +1206,7 @@ fn discriminant(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
     let value = operands::in_operand(algebra::discriminant(&ring, &polynomial, context), name, 0)?;
     let term = operands::in_operand(Term::number(value, context), name, 0)?;
@@ -1196,7 +1219,7 @@ fn compose(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, outer, inner) = read_binary_polynomials(name, table, request, context)?;
     let composed = operands::in_operand(
         algebra::compose(&ring, &outer, &ring, &inner, context),
@@ -1213,7 +1236,7 @@ fn squarefree(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
     let decomposition = operands::in_operand(
         algebra::yun_squarefree(&ring, &polynomial, context),
@@ -1229,7 +1252,7 @@ fn roots(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
     let isolated = operands::in_operand(
         real_roots::isolate_real_roots(&ring, &polynomial, context),
@@ -1245,7 +1268,7 @@ fn count_roots(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let operands = operands::read(name, table, request, context)?;
     let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
@@ -1266,7 +1289,7 @@ fn refine(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, input, roles) = read_roots::<RealRoots>(name, table, request, context)?;
     let width = read_required_number(name, table, &roles, 0)?;
     let refined = match input {
@@ -1285,9 +1308,10 @@ fn fexpr(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
@@ -1302,14 +1326,15 @@ fn simplify(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let text = request.input.as_str();
     let stored = stored::stored_if(table, text, returned_whole, context);
     let answer = match operands::in_operand(stored, name, 0)? {
         Some(value) => value
             .clone_checked(context)
-            .and_then(|value| answer_of(value, context)),
+            .and_then(|value| answer_of(value, context))
+            .map_err(Stop::from),
         None => operands::read_term(table, text, context).map(Answer::Term),
     };
     Ok(Settled::Value(operands::in_operand(answer, name, 0)?))
@@ -1331,7 +1356,7 @@ fn factor(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, polynomial) = read_unary_polynomial(name, table, request, context)?;
     let settled = operands::in_operand(
         algebra::factor_univariate(&ring, &polynomial, context),
@@ -1351,7 +1376,7 @@ fn apart(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let term = operands::read(name, table, request, context)?.input;
     let rational = operands::in_operand(
@@ -1374,9 +1399,10 @@ fn f_refine(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let scope = merge_session_scope(name, table, written, context)?;
     let value = operands::in_operand(function.build(table, scope, context), name, 0)?;
@@ -1392,7 +1418,7 @@ fn ask(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let term = operands::in_operand(operands::read_term(table, &request.input, context), name, 0)?;
     let property = read_required_property(name, table, 0, context)?;
@@ -1413,9 +1439,10 @@ fn f_ask(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let property = read_required_property(name, table, 0, context)?;
     let written = read_optional_scope(name, table, 1, context)?;
     let scope = merge_session_scope(name, table, written, context)?;
@@ -1447,16 +1474,17 @@ fn f_diff(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     // Step 5: validate and charge `request.variable` without building a ring.
     if let Err(error) = crate::term::check_name(&request.variable) {
-        return Err(variable_error(error));
+        return Err(variable_error(error).into());
     }
     context.charge((request.variable.len() as u64).saturating_add(1))?;
     // Step 6: check total operand bytes when the operand table is non-empty.
     operands::start(name, table, request, context)?;
     // Step 7: read operands in signature order: input, optional scope, optional order.
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let order = read_optional_order(name, table, 1, context)?;
     // Step 8: build FunctionValue and differentiate without auto-refinement.
@@ -1477,7 +1505,7 @@ fn rat_diff(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let term = operands::read(name, table, request, context)?.input;
     let rational = operands::in_operand(
@@ -1498,17 +1526,18 @@ fn f_series(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     // Step 5: validate and charge `request.variable` without building a ring.
     if let Err(error) = crate::term::check_name(&request.variable) {
-        return Err(variable_error(error));
+        return Err(variable_error(error).into());
     }
     context.charge((request.variable.len() as u64).saturating_add(1))?;
     // Step 6: check total operand bytes when the operand table is non-empty.
     operands::start(name, table, request, context)?;
     // Step 7: read operands in signature order: input, optional scope,
     // required center, required order.
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let center = read_required_center(name, table, 1, context)?;
     let order = read_required_series_order(name, table, 2, context)?;
@@ -1530,7 +1559,7 @@ fn alg(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_algebraic_term(&term, context), name, 0)?;
     Ok(Settled::Value(Answer::RealAlgebraic(value)))
@@ -1543,7 +1572,7 @@ fn alg_root(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, input, roles) = read_roots::<RealRoots>(name, table, request, context)?;
     let index = read_required_algebraic_integer(
         name,
@@ -1569,7 +1598,7 @@ fn radical(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let operands = operands::read(name, table, request, context)?;
     let value = operands::in_operand(
         real_roots::evaluate_algebraic_term(&operands.input, context),
@@ -1597,7 +1626,7 @@ fn alg_compare(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let operands = operands::read(name, table, request, context)?;
     let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
     else {
@@ -1605,14 +1634,16 @@ fn alg_compare(
             FaultKind::Internal,
             None,
             "missing role table for alg-compare",
-        ));
+        )
+        .into());
     };
     let (Some(entry), Some(right_term)) = (role_entries.first(), role_terms.first()) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing required right operand for alg-compare",
-        ));
+        )
+        .into());
     };
     let left = operands::in_operand(
         real_roots::evaluate_algebraic_term(&operands.input, context),
@@ -1641,7 +1672,7 @@ fn minpoly(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_algebraic_term(&term, context), name, 0)?;
@@ -1658,23 +1689,20 @@ fn alg_at(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let operands = operands::read(name, table, request, context)?;
     let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
     else {
-        return Err(Error::new(
-            FaultKind::Internal,
-            None,
-            "missing role table for alg-at",
-        ));
+        return Err(Error::new(FaultKind::Internal, None, "missing role table for alg-at").into());
     };
     let (Some(point_entry), Some(point_term)) = (role_entries.first(), role_terms.first()) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing required point operand for alg-at",
-        ));
+        )
+        .into());
     };
     let function = operands::in_operand(
         algebra::RationalFunction::from_term(&ring, &operands.input, context),
@@ -1690,7 +1718,7 @@ fn alg_at(
         Ok(value) => Ok(Settled::Value(Answer::RealAlgebraic(value))),
         Err(error) => {
             let nested = error.with_outer_frame(CauseFrame::new(CATEGORY_NAMES[0], 0));
-            Err(operands::at_operand(nested, name, 0))
+            Err(operands::at_operand(nested.into(), name, 0))
         }
     }
 }
@@ -1704,16 +1732,18 @@ fn f_subs(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
-    let function = operands::in_operand(FunctionText::read(&request.input, context), name, 0)?;
+    let function =
+        operands::in_operand(FunctionText::read(table, &request.input, context), name, 0)?;
     let written = read_optional_scope(name, table, 0, context)?;
     let Some(binding_entries) = table.roles.get(1) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing role table entry for binding",
-        ));
+        )
+        .into());
     };
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut bindings = Vec::with_capacity(binding_entries.len());
@@ -1727,8 +1757,9 @@ fn f_subs(
     if bindings.is_empty() {
         return Ok(Settled::Value(Answer::FunctionValue(value)));
     }
-    // The assumptions of a stored value on a right side are merged once more in
-    // `substitute`, which does not say at which operand they contradict the scope.
+    // The assumptions of a stored value on a right side, or of the session with a call
+    // there, are merged once more in `substitute`, which does not say at which operand
+    // they contradict the scope.
     let mut rights = bindings.iter().map(|(_, right)| right.assumptions());
     if rights.any(|facts| !facts.is_empty()) {
         let replaced = bindings.iter().map(|(name, _)| name.clone()).collect();
@@ -1752,7 +1783,7 @@ fn subs(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let term = operands::in_operand(operands::read_term(table, &request.input, context), name, 0)?;
     let Some(binding_entries) = table.roles.first() else {
@@ -1760,7 +1791,8 @@ fn subs(
             FaultKind::Internal,
             None,
             "missing role table entry for binding",
-        ));
+        )
+        .into());
     };
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut bindings = Vec::with_capacity(binding_entries.len());
@@ -1780,23 +1812,15 @@ fn at(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let operands = operands::read(name, table, request, context)?;
     let (Some(point_entries), Some(point_terms)) = (table.roles.first(), operands.roles.first())
     else {
-        return Err(Error::new(
-            FaultKind::Internal,
-            None,
-            "missing role table for point",
-        ));
+        return Err(Error::new(FaultKind::Internal, None, "missing role table for point").into());
     };
     let (Some(point_entry), Some(point_term)) = (point_entries.first(), point_terms.first()) else {
-        return Err(Error::new(
-            FaultKind::Internal,
-            None,
-            "missing required point operand",
-        ));
+        return Err(Error::new(FaultKind::Internal, None, "missing required point operand").into());
     };
     let rational = operands::in_operand(
         algebra::RationalFunction::from_term(&ring, &operands.input, context),
@@ -1816,7 +1840,7 @@ fn complex(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
     Ok(Settled::Value(Answer::ComplexAlgebraic(value)))
@@ -1830,7 +1854,7 @@ fn complex_roots(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (ring, input, _) = read_roots::<ComplexRoots>(name, table, request, context)?;
     let isolated = match input {
         Input::Stored(roots) => copied(roots, roots.storage(), context),
@@ -1850,7 +1874,7 @@ fn complex_root(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (_, input, roles) = read_roots::<ComplexRoots>(name, table, request, context)?;
     let index = read_required_algebraic_integer(
         name,
@@ -1890,7 +1914,7 @@ fn conjugate(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
     let conj = operands::in_operand(value.conjugate(context), name, 0)?;
@@ -1904,7 +1928,7 @@ fn norm2(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
     let squared_norm = operands::in_operand(value.norm2(context), name, 0)?;
@@ -1918,7 +1942,7 @@ fn principal_root(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let operands = operands::read(name, table, request, context)?;
     let value = operands::in_operand(
         real_roots::evaluate_complex_term(&operands.input, context),
@@ -1945,7 +1969,7 @@ fn complex_minpoly(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
@@ -1962,7 +1986,7 @@ fn complex_at(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let operands = operands::read(name, table, request, context)?;
     let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
@@ -1971,14 +1995,16 @@ fn complex_at(
             FaultKind::Internal,
             None,
             "missing role table for complex-at",
-        ));
+        )
+        .into());
     };
     let (Some(point_entry), Some(point_term)) = (role_entries.first(), role_terms.first()) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing required point operand for complex-at",
-        ));
+        )
+        .into());
     };
     let function = operands::in_operand(
         algebra::RationalFunction::from_term(&ring, &operands.input, context),
@@ -2006,7 +2032,7 @@ fn complex_equal(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let operands = operands::read(name, table, request, context)?;
     let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
     else {
@@ -2014,14 +2040,16 @@ fn complex_equal(
             FaultKind::Internal,
             None,
             "missing role table for complex-equal",
-        ));
+        )
+        .into());
     };
     let (Some(entry), Some(right_term)) = (role_entries.first(), role_terms.first()) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing required right operand for complex-equal",
-        ));
+        )
+        .into());
     };
     let left = operands::in_operand(
         real_roots::evaluate_complex_term(&operands.input, context),
@@ -2043,7 +2071,8 @@ fn complex_equal(
                     FaultKind::Internal,
                     None,
                     "complex-equal produced non-decisive evidence",
-                ),
+                )
+                .into(),
                 name,
                 0,
             ));
@@ -2064,7 +2093,7 @@ fn complex_real(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
     let re = operands::in_operand(value.real_part(context), name, 0)?;
@@ -2078,7 +2107,7 @@ fn complex_imag(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let term = operands::read(name, table, request, context)?.input;
     let value = operands::in_operand(real_roots::evaluate_complex_term(&term, context), name, 0)?;
     let im = operands::in_operand(value.imag_part(context), name, 0)?;
@@ -2092,7 +2121,7 @@ fn ineq(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     operands::start(name, table, request, context)?;
     let condition = operands::in_operand(
@@ -2117,7 +2146,7 @@ fn interval(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     if set.intervals().len() > 1 {
@@ -2126,7 +2155,8 @@ fn interval(
                 FaultKind::InvalidInterval,
                 None,
                 "interval requires a single interval, not a disconnected union",
-            ),
+            )
+            .into(),
             name,
             0,
         ));
@@ -2141,7 +2171,7 @@ fn set(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     Ok(Settled::Value(Answer::RealSet(set)))
@@ -2154,7 +2184,7 @@ fn set_union(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (left, right) = read_binary_real_sets(name, table, request, context)?;
     let union = operands::in_operand(left.union(&right, context), name, 0)?;
     Ok(Settled::Value(Answer::RealSet(union)))
@@ -2167,7 +2197,7 @@ fn set_intersect(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (left, right) = read_binary_real_sets(name, table, request, context)?;
     let intersection = operands::in_operand(left.intersection(&right, context), name, 0)?;
     Ok(Settled::Value(Answer::RealSet(intersection)))
@@ -2180,7 +2210,7 @@ fn set_difference(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (left, right) = read_binary_real_sets(name, table, request, context)?;
     let difference = operands::in_operand(left.difference(&right, context), name, 0)?;
     Ok(Settled::Value(Answer::RealSet(difference)))
@@ -2193,7 +2223,7 @@ fn set_complement(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     let complement = operands::in_operand(set.complement(context), name, 0)?;
@@ -2209,21 +2239,20 @@ fn contains(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     operands::start(name, table, request, context)?;
     let Some(role_entries) = table.roles.first() else {
-        return Err(Error::new(
-            FaultKind::Internal,
-            None,
-            "missing role table for contains",
-        ));
+        return Err(
+            Error::new(FaultKind::Internal, None, "missing role table for contains").into(),
+        );
     };
     let Some(point_entry) = role_entries.first() else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing required point operand for contains",
-        ));
+        )
+        .into());
     };
     let set = operands::in_operand(read_set(table, &request.input, context), name, 0)?;
     let point_term = operands::read_entry(name, table, *point_entry, context)?;
@@ -2236,7 +2265,7 @@ fn contains(
         Ok(member) => member,
         Err(error) => {
             let nested = error.with_outer_frame(CauseFrame::new(CATEGORY_NAMES[2], 0));
-            return Err(operands::at_operand(nested, name, 0));
+            return Err(operands::at_operand(nested.into(), name, 0));
         }
     };
     let (truth, evidence) = if member {
@@ -2260,7 +2289,7 @@ fn rel_and(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     operands::start(name, table, request, context)?;
     let right_entry = required_right_entry(table, "rel-and")?;
@@ -2285,7 +2314,7 @@ fn rel_or(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     operands::start(name, table, request, context)?;
     let right_entry = required_right_entry(table, "rel-or")?;
@@ -2310,7 +2339,7 @@ fn rel_not(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     operands::start(name, table, request, context)?;
     let relation = eval_nested_ineq(name, table, 0, &request.input, ring.variable(), context)?;
@@ -2328,7 +2357,7 @@ fn number_field(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let ring = ring(&request.variable, context)?;
     let operands = operands::read(name, table, request, context)?;
     let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
@@ -2337,7 +2366,8 @@ fn number_field(
             FaultKind::Internal,
             None,
             "missing role table for number-field",
-        ));
+        )
+        .into());
     };
     let (Some(embedding_entry), Some(embedding_term)) = (role_entries.first(), role_terms.first())
     else {
@@ -2345,7 +2375,8 @@ fn number_field(
             FaultKind::Internal,
             None,
             "missing required embedding operand for number-field",
-        ));
+        )
+        .into());
     };
     let polynomial = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
     let embedding = operands::in_operand(
@@ -2369,7 +2400,7 @@ fn field_element(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (element, _) = read_field_element_operands(name, table, request, context)?;
     Ok(Settled::Value(Answer::FieldElement(element)))
 }
@@ -2384,13 +2415,13 @@ fn field_value(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<Settled<Answer>> {
+) -> Reading<Settled<Answer>> {
     let (element, field_index) = read_field_element_operands(name, table, request, context)?;
     match element.to_complex(context) {
         Ok(value) => Ok(Settled::Value(Answer::ComplexAlgebraic(value))),
         Err(error) => {
             let nested = error.with_outer_frame(CauseFrame::new(CATEGORY_NAMES[1], field_index));
-            Err(operands::at_operand(nested, name, 0))
+            Err(operands::at_operand(nested.into(), name, 0))
         }
     }
 }
@@ -2516,11 +2547,11 @@ fn eval_nested_ineq(
     text: &str,
     variable: &str,
     context: &mut Context,
-) -> Result<RealRelation> {
+) -> Reading<RealRelation> {
     match run_ineq_step(table, text, variable, context) {
         Ok(relation) => Ok(relation),
         Err(error) => {
-            let nested = error.with_outer_frame(CauseFrame::new("ineq", 0));
+            let nested = operands::at_operand(error, "ineq", 0);
             Err(operands::at_operand(nested, name, operand_index))
         }
     }
@@ -2533,12 +2564,12 @@ fn run_ineq_step(
     text: &str,
     variable: &str,
     context: &mut Context,
-) -> Result<RealRelation> {
+) -> Reading<RealRelation> {
     if let Some(relation) = stored::stored_relation(table, text, variable, context)? {
         return Ok(relation);
     }
     let condition = operands::read_condition(table, text, context)?;
-    real_sets::solve_condition(&condition, variable, context)
+    Ok(real_sets::solve_condition(&condition, variable, context)?)
 }
 
 /// Extracts an exact rational point from a parsed [`Term`]: free symbols fail
@@ -2649,20 +2680,19 @@ fn read_required_center(
     table: &Table<'_>,
     role_index: usize,
     context: &mut Context,
-) -> Result<Term> {
+) -> Reading<Term> {
     let Some(entries) = table.roles.get(role_index) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing role table entry for required center",
-        ));
+        )
+        .into());
     };
     let Some(entry) = entries.first() else {
-        return Err(Error::new(
-            FaultKind::Internal,
-            None,
-            "missing required center operand",
-        ));
+        return Err(
+            Error::new(FaultKind::Internal, None, "missing required center operand").into(),
+        );
     };
     let center = operands::read_entry(name, table, *entry, context)?;
     if operands::in_operand(center.has_free_symbol(context), name, entry.index)? {
@@ -2671,7 +2701,8 @@ fn read_required_center(
                 FaultKind::UnknownSymbol,
                 None,
                 "f-series center must be a closed term without free symbols",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         ));
@@ -2687,20 +2718,17 @@ fn read_required_series_order(
     table: &Table<'_>,
     role_index: usize,
     context: &mut Context,
-) -> Result<u64> {
+) -> Reading<u64> {
     let Some(entries) = table.roles.get(role_index) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing role table entry for required order",
-        ));
+        )
+        .into());
     };
     let Some(entry) = entries.first() else {
-        return Err(Error::new(
-            FaultKind::Internal,
-            None,
-            "missing required order operand",
-        ));
+        return Err(Error::new(FaultKind::Internal, None, "missing required order operand").into());
     };
     let term = operands::read_entry(name, table, *entry, context)?;
     let Some(rat) = term.as_number() else {
@@ -2709,7 +2737,8 @@ fn read_required_series_order(
                 FaultKind::OutsideDomain,
                 None,
                 "f-series order must be a nonnegative integer",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         ));
@@ -2720,7 +2749,8 @@ fn read_required_series_order(
                 FaultKind::OutsideDomain,
                 None,
                 "f-series order must be a nonnegative integer",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         ));
@@ -2743,7 +2773,8 @@ fn read_required_series_order(
                 FaultKind::Internal,
                 None,
                 "admitted f-series order did not fit in u64",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         )),
@@ -2758,13 +2789,14 @@ fn read_optional_order(
     table: &Table<'_>,
     role_index: usize,
     context: &mut Context,
-) -> Result<u64> {
+) -> Reading<u64> {
     let Some(entries) = table.roles.get(role_index) else {
         return Err(Error::new(
             FaultKind::Internal,
             None,
             "missing role table entry for optional order",
-        ));
+        )
+        .into());
     };
     let Some(entry) = entries.first() else {
         return Ok(1);
@@ -2776,7 +2808,8 @@ fn read_optional_order(
                 FaultKind::OutsideDomain,
                 None,
                 "f-diff order must be a nonnegative integer",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         ));
@@ -2787,7 +2820,8 @@ fn read_optional_order(
                 FaultKind::OutsideDomain,
                 None,
                 "f-diff order must be a nonnegative integer",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         ));
@@ -2805,7 +2839,8 @@ fn read_optional_order(
                 FaultKind::Internal,
                 None,
                 "admitted f-diff order did not fit in u64",
-            ),
+            )
+            .into(),
             name,
             entry.index,
         )),
@@ -3003,7 +3038,7 @@ fn read_unary_polynomial(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<(PolynomialRing, Polynomial)> {
+) -> Reading<(PolynomialRing, Polynomial)> {
     let ring = ring(&request.variable, context)?;
     let term = operands::read(name, table, request, context)?.input;
     let polynomial = operands::in_operand(ring.expand(&term, context), name, 0)?;
@@ -3028,7 +3063,7 @@ fn read_roots<'a, T: 'static>(
     table: &Table<'a>,
     request: &Request,
     context: &mut Context,
-) -> Result<(PolynomialRing, Input<&'a T, Polynomial>, RoleTerms)> {
+) -> Reading<(PolynomialRing, Input<&'a T, Polynomial>, RoleTerms)> {
     let ring = ring(&request.variable, context)?;
     operands::start(name, table, request, context)?;
     let text = request.input.as_str();
@@ -3051,7 +3086,7 @@ fn read_binary_polynomials(
     table: &Table<'_>,
     request: &Request,
     context: &mut Context,
-) -> Result<(PolynomialRing, Polynomial, Polynomial)> {
+) -> Reading<(PolynomialRing, Polynomial, Polynomial)> {
     let ring = ring(&request.variable, context)?;
     let operands = operands::read(name, table, request, context)?;
     let (Some(role_entries), Some(role_terms)) = (table.roles.first(), operands.roles.first())
@@ -3060,14 +3095,11 @@ fn read_binary_polynomials(
             FaultKind::Internal,
             None,
             "missing role table for binary operation",
-        ));
+        )
+        .into());
     };
     let (Some(entry), Some(role_term)) = (role_entries.first(), role_terms.first()) else {
-        return Err(Error::new(
-            FaultKind::Internal,
-            None,
-            "missing required role operand",
-        ));
+        return Err(Error::new(FaultKind::Internal, None, "missing required role operand").into());
     };
     let left = operands::in_operand(ring.expand(&operands.input, context), name, 0)?;
     let right = operands::in_operand(ring.expand(role_term, context), name, entry.index)?;

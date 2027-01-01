@@ -320,7 +320,8 @@ release 0.3. Every operand but `algorithm` is read with `literal_input`:
 | `rand-permute` | `input`: list to permute; required `stream` (`random-stream`) | `record` (`0x47`) | `record(algorithm: "chacha20", consumed: <u64>, stream: <new_stream>, value: list(<elem>...))` |
 
 - **Streams are stored values.** A stream has no input syntax, so an operand that takes
-  one is the name of a value that a session binds. `execute` without a session runs all
+  one is the name of a value that a session binds, or there a call of a user function
+  that gives one. `execute` without a session runs all
   four, and there only `rand-stream` can succeed. A session goes on with a stream by
   `col-field` on the field `stream` of a record.
 - **Sampling again.** A request on the same stream gives the same record again. To get
@@ -330,7 +331,9 @@ release 0.3. Every operand but `algorithm` is read with `literal_input`:
   Every operation checks storage before allocating and charges work monotonically
   through `Context`; on any argument error, resource limit, deadline, or
   cancellation, it returns `Err` and leaves the stream and
-  any session binding unchanged, also under `session-set`.
+  any session binding unchanged, also under `session-set`. A request ends in a state only
+  where a call of a user function [in an
+  operand](../session/contract.md#calls-in-operands) does, and changes nothing then.
 - **Order.** All operands are read before the kind of any of them is checked: `input`,
   then the roles in the order of the table. Then the kinds are checked in the same
   order, and the operation of the library runs.
