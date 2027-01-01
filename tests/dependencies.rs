@@ -214,7 +214,7 @@ fn parse_vector_file(text: &str) -> Result<Vec<VectorRow<'_>>, String> {
 fn call_table(entries: &[(&str, usize)]) -> UserCallTable {
     let mut table = UserCallTable::new();
     for (name, arity) in entries {
-        table.insert(*name, *arity);
+        table.insert(name, *arity);
     }
     table
 }

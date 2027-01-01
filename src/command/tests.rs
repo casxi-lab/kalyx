@@ -3138,15 +3138,21 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"assumptions"));
     assert!(listed_roots.contains(&"functions"));
     assert!(listed_roots.contains(&"encoding"));
+    assert!(listed_roots.contains(&"dependencies"));
     assert!(listed_roots.contains(&"numerical"));
     assert!(listed_roots.contains(&"value"));
     assert!(listed_roots.contains(&"Guarantee"));
-    assert_eq!(listed_roots.len(), 44);
+    assert_eq!(listed_roots.len(), 45);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list
             .lines()
             .any(|line| line.trim() == "Answer src/command.rs")
+    );
+    assert!(
+        enums_list
+            .lines()
+            .any(|line| line.trim() == "CompiledUnit src/dependencies.rs")
     );
     assert!(
         enums_list
