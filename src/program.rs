@@ -38,6 +38,8 @@
 //! ```
 
 mod compile;
+mod decimal;
+mod display;
 #[cfg_attr(
     not(test),
     expect(
@@ -48,6 +50,10 @@ mod compile;
 mod free;
 #[cfg(test)]
 mod free_tests;
+mod function;
+#[cfg(test)]
+pub(crate) mod function_tests;
+mod measure;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +62,11 @@ use crate::number::Rational;
 use crate::syntax::tree::SyntaxOperator;
 use crate::term::Relation;
 use crate::value::MapKey;
+
+pub(crate) use decimal::is_decimal;
+pub use function::UserFunction;
+pub(crate) use function::{Closure, StoredProgram};
+pub(crate) use measure::program_cost;
 
 /// An expression that may call user functions, as
 /// [`parse_with_calls`](crate::syntax::parse_with_calls) reads it.

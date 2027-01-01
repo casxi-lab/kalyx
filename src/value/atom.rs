@@ -26,6 +26,7 @@ use crate::context::{Storage, StorageCost};
 use crate::functions::{FunctionValue, SeriesExpansion};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::{Precision, RoundedReal};
+use crate::program::{StoredProgram, UserFunction};
 use crate::real_roots::{
     ComplexAlgebraic, ComplexRoots, FieldElement, RealAlgebraic, RealRoots, RootCount,
     number_field_text,
@@ -35,7 +36,7 @@ use crate::term::Term;
 use crate::{Context, Evidence, Result, Truth};
 
 use super::binary64::Binary64Value;
-use super::collection::{self, Collection, IteratorValue};
+use super::collection::{self, Collection, IteratorValue, same_closures};
 use super::polynomial::{ErasedPolynomial, push_charged};
 use super::{TRUTH_STORAGE, truth_equal, truth_from_bool, truth_stored_eq};
 
@@ -459,6 +460,25 @@ atom_payload!(
     Truth::Unknown,
     IteratorValue::format_display
 );
+
+// Two different definitions can give the same results.
+atom_payload!(
+    UserFunction,
+    same_function,
+    Truth::Unknown,
+    UserFunction::format_display
+);
+atom_payload!(
+    StoredProgram,
+    StoredProgram::same_program,
+    Truth::Unknown,
+    StoredProgram::format_display
+);
+
+/// Whether two functions have equal stored forms.
+fn same_function(left: &UserFunction, right: &UserFunction, context: &mut Context) -> Result<bool> {
+    same_closures(&left.closure, &right.closure, context)
+}
 
 /// Whether two complex algebraic numbers are equal, which always decides.
 fn same_complex(

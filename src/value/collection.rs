@@ -42,11 +42,15 @@ use crate::context::{Storage, StorageCost};
 use crate::{Context, Error, FaultKind, LimitField, LimitScope, Result, Truth};
 
 use super::Value;
-use display::{Names, write_container, write_quoted};
+use display::{Names, write_container};
 use tree::{Atom, CostSum};
 
+pub(super) use iteration::same_closures;
+
+pub(crate) use display::{write_integer, write_quoted};
 pub(crate) use iteration::{
-    EnumerationKind, Node, Stage, check_depth, own_cost, range_count, zip_forecast,
+    EnumerationKind, Node, Stage, check_depth, own_cost, range_count, release_captures,
+    zip_forecast,
 };
 pub(crate) use key::{Key, is_identifier};
 pub(crate) use literal::{LiteralItem, LiteralSource, finished};

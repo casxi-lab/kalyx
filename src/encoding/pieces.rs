@@ -35,6 +35,8 @@ pub(super) enum Piece<'a> {
     Byte(u8),
     Size(u64),
     Integer(&'a Integer),
+    /// A number without a sign.
+    Natural(&'a Integer),
     Text(&'a str),
     Key(&'a MapKey),
     Positions(&'a [usize]),
@@ -386,6 +388,7 @@ fn write_piece(piece: &Piece<'_>, writer: &mut Writer, context: &mut Context) ->
         Piece::Byte(byte) => writer.byte(*byte, context),
         Piece::Size(size) => writer.size(*size, context),
         Piece::Integer(value) => writer.integer(value, context),
+        Piece::Natural(value) => writer.natural(value, context),
         Piece::Text(text) => writer.text(text, context),
         Piece::Key(key) => write_key(key, writer, context),
         Piece::Positions(positions) => write_positions(positions, writer, context),

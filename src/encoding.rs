@@ -53,6 +53,16 @@ mod pieces;
 mod polynomial_tests;
 mod polynomials;
 mod positions;
+#[cfg(test)]
+mod program_tests;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "awaits the registration of the kinds of functions and programs"
+    )
+)]
+mod programs;
 mod reader;
 mod results;
 mod root_lists;

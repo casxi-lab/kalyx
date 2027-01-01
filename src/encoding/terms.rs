@@ -414,7 +414,7 @@ const fn constant_code(constant: NamedConstant) -> u8 {
 }
 
 /// The named constant of `code`.
-fn constant_from_code(code: u8) -> Result<NamedConstant> {
+pub(super) fn constant_from_code(code: u8) -> Result<NamedConstant> {
     match code {
         0x00 => Ok(NamedConstant::Pi),
         0x01 => Ok(NamedConstant::ImaginaryUnit),
@@ -423,7 +423,7 @@ fn constant_from_code(code: u8) -> Result<NamedConstant> {
 }
 
 /// The code of a relation.
-const fn relation_code(relation: Relation) -> u8 {
+pub(super) const fn relation_code(relation: Relation) -> u8 {
     match relation {
         Relation::Eq => 0x00,
         Relation::Ne => 0x01,
@@ -435,7 +435,7 @@ const fn relation_code(relation: Relation) -> u8 {
 }
 
 /// The relation of `code`.
-fn relation_from_code(code: u8) -> Result<Relation> {
+pub(super) fn relation_from_code(code: u8) -> Result<Relation> {
     match code {
         0x00 => Ok(Relation::Eq),
         0x01 => Ok(Relation::Ne),
@@ -448,7 +448,7 @@ fn relation_from_code(code: u8) -> Result<Relation> {
 }
 
 /// The code of a property.
-const fn property_code(property: Property) -> u8 {
+pub(super) const fn property_code(property: Property) -> u8 {
     match property {
         Property::Complex => 0x00,
         Property::Real => 0x01,
@@ -463,7 +463,7 @@ const fn property_code(property: Property) -> u8 {
 }
 
 /// The property of `code`.
-fn property_from_code(code: u8) -> Result<Property> {
+pub(super) fn property_from_code(code: u8) -> Result<Property> {
     match code {
         0x00 => Ok(Property::Complex),
         0x01 => Ok(Property::Real),

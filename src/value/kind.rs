@@ -269,6 +269,14 @@ pub const KIND_MAP: KindDescriptor =
 pub const KIND_ITERATOR: KindDescriptor =
     KindDescriptor::builtin("iterator", 0x49, KindOrigin::Release03, false);
 
+/// Canonical descriptor for the `user-function` value kind (`0x4A`).
+pub const KIND_USER_FUNCTION: KindDescriptor =
+    KindDescriptor::builtin("user-function", 0x4A, KindOrigin::Release03, true);
+
+/// Canonical descriptor for the `program` value kind (`0x4B`).
+pub const KIND_PROGRAM: KindDescriptor =
+    KindDescriptor::builtin("program", 0x4B, KindOrigin::Release03, true);
+
 /// Canonical descriptor for the finite `binary64` scalar value kind
 /// (`0x4C`).
 pub const KIND_BINARY64: KindDescriptor =
