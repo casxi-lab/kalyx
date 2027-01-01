@@ -5677,6 +5677,7 @@ fn approx_checks_the_assumptions_that_it_needs() {
     assume(&mut session, "y: positive");
     let root = ("approx", "sqrt(2)", none);
     assert_eq!(fields_in(&mut session, root), fields_outside(root));
+    // The evaluation itself needs a value for a symbol that it comes to.
     let with_y = ("approx", "x + y", at_two);
     let found = refused(&mut session, with_y);
     assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
@@ -5684,8 +5685,8 @@ fn approx_checks_the_assumptions_that_it_needs() {
     let written = [("precision", "53"), ("scope", "y: real")];
     let found = refused(&mut session, ("approx", "sqrt(2)", &written));
     assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
-    // A symbol that cancels is not in the value, and one in a branch that the
-    // evaluation does not take is.
+    // It comes neither to a symbol that cancels nor to one in a branch that it
+    // does not take.
     let cancelled = ("approx", "y - y + 1", none);
     assert_eq!(
         fields_in(&mut session, cancelled),
@@ -5696,16 +5697,22 @@ fn approx_checks_the_assumptions_that_it_needs() {
         fields_outside(branches),
         fields_outside(("approx", "2", none))
     );
-    let found = refused(&mut session, branches);
+    assert_eq!(fields_in(&mut session, branches), fields_outside(branches));
+    // The same fact in the request needs a value there.
+    let written = [
+        ("precision", "53"),
+        ("scope", "y: positive"),
+        ("binding", "x = 2"),
+    ];
+    let found = refused(&mut session, ("approx", branches.1, &written));
     assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
 
-    // The facts are checked in the order of their names, so that of a symbol
-    // which only the input holds, in its term or in its condition, comes first.
+    // Of two facts of the session, the one about the symbol with a value is
+    // checked, before the evaluation comes to the other symbol.
     let mut session = Session::new();
     assume(&mut session, "a: positive, x: negative");
     for input in ["a + x", "x + 0/a"] {
-        let found = refused(&mut session, ("approx", input, at_two));
-        assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+        outside(&refused(&mut session, ("approx", input, at_two)));
     }
 
     // A name that the session binds is replaced before anything is checked.
@@ -7186,7 +7193,7 @@ const REPRESENTATIVES: [Representative; 37] = [
             let operands = &[("precision", "16"), ("scope", "-"), ("binding", "x = 2")];
             call(session, ("approx", "x", operands), c)
         },
-        points: 125,
+        points: 122,
         least: (9, 53),
         ..VALUE
     },

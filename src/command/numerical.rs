@@ -290,7 +290,7 @@ pub(super) fn approx(
     bindings.extend(balls);
     if operands::session_scope(table).is_some() {
         named.extend(facts);
-        value = operands::in_operand(with_needed_facts(&value, named, context), name, 0)?;
+        value = operands::in_operand(with_needed_facts(&value, &named, context), name, 0)?;
     }
     let enclosed = enclosure(&value, &bindings, &precision, context);
     operands::in_operand(enclosed, name, 0)
@@ -424,7 +424,7 @@ fn named_enclosure(
     let function = FunctionText::read(NAME, context)?;
     let built = function.build_numeric(&table, scope.clone(), Some(&taken), context);
     let (value, balls, facts) = built.map_err(Error::without_span)?;
-    let value = with_needed_facts(&value, facts, context)?;
+    let value = with_needed_facts(&value, &facts, context)?;
     enclosure(&value, &balls, precision, context)
 }
 
@@ -448,15 +448,12 @@ fn integer_of<T: TryFrom<u64>>(given: &Given) -> GivenResult<T> {
     }
 }
 
-/// `value` with the assumptions about the symbols of `named` and the free
-/// symbols of its term and of its condition alone.
+/// `value` with the assumptions about the symbols of `named` alone.
 fn with_needed_facts(
     value: &FunctionValue,
-    mut named: BTreeSet<String>,
+    named: &BTreeSet<String>,
     context: &mut Context,
 ) -> Result<FunctionValue> {
-    named.extend(value.term().free_symbols(context)?);
-    named.extend(value.condition().free_symbols(context)?);
     let mut unneeded = BTreeSet::new();
     for (symbol, _) in value.assumptions().entries() {
         if !named.contains(symbol) {

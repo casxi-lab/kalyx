@@ -804,23 +804,23 @@ against it.
   checks the facts of the effective scope about
   - a symbol that the `scope` of the request states a fact about,
   - a symbol that the assumptions of a stored function value state a fact about,
-    when the building comes to the name of that value,
-  - a name that a `binding` of the request gives a value, and
-  - a symbol that is free in the value of `input` or in its domain condition,
-    once the names that the session binds have their stored values,
+    when the building comes to the name of that value, and
+  - a name that a `binding` of the request gives a value,
 
-  and leaves out the other facts of the session, which say nothing about the
-  request and would only ask for values that it does not have. So in a session
-  with `x: negative` and `y: positive`, `approx` of `x` with the `binding`
-  `x = 2` fails with `FaultKind::OutsideDomain`, and `approx` of `sqrt(2)` is
-  what it is without assumptions. In a session that binds `x` to `2`, `approx`
-  of `x` checks no fact about `x`, since the stored value leaves no `x`. A
-  symbol that cancels, as `y` in `y - y + 1`, is not free in the value. One in a
-  branch that the evaluation does not take is: with `y: positive` in the
-  session, `approx` of `piecewise(x > 0, x, y)` with the `binding` `x = 2` fails
-  with `FaultKind::UnknownSymbol`, as it does when the request writes the fact.
-  The facts only decide whether there is a value: they do not change it, and its
-  line does not show them.
+  and leaves out the other facts of the session, which would only ask for values
+  that the request does not have. So in a session with `x: negative` and
+  `y: positive`, `approx` of `x` with the `binding` `x = 2` fails with
+  `FaultKind::OutsideDomain`, and `approx` of `sqrt(2)` is what it is without
+  assumptions. In a session that binds `x` to `2`, `approx` of `x` checks no
+  fact about `x`, since the request gives it no value. A symbol without a value
+  is an error only where the evaluation comes to it: with `y: positive` in the
+  session, `approx` of `piecewise(x > 0, x, y)` with the `binding` `x = 2` is 2,
+  and that of `x + y` fails with `FaultKind::UnknownSymbol`. When the request
+  itself writes `y: positive`, both fail so. A fact that is checked comes before
+  the evaluation: with `a: positive` and `x: negative`, `approx` of `a + x` with
+  the `binding` `x = 2` fails with `FaultKind::OutsideDomain`. The facts only
+  decide whether there is a value: they do not change it, and its line does not
+  show them.
 - **Stored values keep their scope.** A value that `session-set` binds keeps the
   assumptions that its operation gave it under the effective scope of that
   request. A later change of the assumptions of the session neither computes the
@@ -949,7 +949,7 @@ for each distinct symbol of the two.
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
-| The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also the walks of the term and of its condition for their free symbols, one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
+| The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
 | `assume` | reading the input, the bytes of a `mode` that is given with one unit, one merge unless the session has no assumptions or `mode` is `replace`, and one copy of the new scope | no |
 | `assumptions` | without `scope` one copy of the assumptions; with it the reading of every entry and one merge for each entry after the first | no |
 | `series-coeff` | finding the name, reading `power`, one unit for the coefficient, which a binary search finds, the reading of all coefficients for the bases of their negative powers, with their sorting and comparison and the condition that names them, one copy of the assumptions of the series, and one unit for the function value; without a term of that power also one for the term 0. The reading grows with the size of the series, so taking all its coefficients one after another reads each of them every time; in the measured series, one coefficient took at most the work of the `f-series` that gave the series | $O(\log n)$ comparisons |
