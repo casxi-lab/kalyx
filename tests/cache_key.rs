@@ -215,7 +215,11 @@ fn the_state_of_a_random_stream_is_in_the_key() {
     let of = |stream: &RandomStream| {
         let c = &mut context(wide());
         let value = Value::from_random_stream(stream.clone(), c).unwrap();
-        let listed = Value::from_list(List::from_values(&[value.clone()], c).unwrap(), c).unwrap();
+        let listed = Value::from_list(
+            List::from_values(std::slice::from_ref(&value), c).unwrap(),
+            c,
+        )
+        .unwrap();
         [value, listed].map(|value| {
             let dependencies = [("s", &value)];
             let input = CacheKeyInput::new(&request).with_dependencies(&dependencies);
