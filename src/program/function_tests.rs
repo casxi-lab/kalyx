@@ -517,6 +517,21 @@ fn a_cost_beyond_every_limit_is_an_error() {
 }
 
 #[test]
+fn the_depth_is_checked_before_the_cost() {
+    let inner = function("fn f() = 1", &[]);
+    let limits = |depth| {
+        let limits = Limits::new().with_max_depth(depth).with_max_nodes(1);
+        under(limits.with_max_storage_bytes(1))
+    };
+    let error = |depth| {
+        let entries = captures(&[("a", &inner)]);
+        UserFunction::new(definition("fn g() = 1"), entries, &mut limits(depth)).unwrap_err()
+    };
+    assert_eq!(exceeded(&error(1)), Some(LimitField::Depth));
+    assert_eq!(exceeded(&error(64)), Some(LimitField::Nodes));
+}
+
+#[test]
 fn a_captured_name_is_an_identifier() {
     for name in ["", "1a", "a b", "é"] {
         let entries = captures(&[(name, &integer(1))]);

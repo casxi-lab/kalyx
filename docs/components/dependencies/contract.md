@@ -300,7 +300,7 @@ capture-by-freeze calls, local functions, and commands:
 | 2 | **Source and resolved dependencies** | (a) `operation`: canonical UTF-8 string (`request.operation`); (b) `variable`: canonical UTF-8 string (`""` if unused); (c) `input`: 1-byte `input_kind_tag` (`0x00 = SourceText` + canonical UTF-8 string, or `0x01 = CompiledUnit` + the canonical encoding of one value of the kind `term`, `user-function` or `program`, with its version byte and its tag); (d) `operands`: base-255 count `k` + `k` pairs `(role, text)` in `request.operands` order (preserving repeatable-role order); (e) `dependencies`: base-255 count `m` + `m` pairs `(name, canonical_value_bytes)` in strictly ascending UTF-8 order by `name` (duplicate or unsorted names fail with `FaultKind::InvalidBinding`), covering every referenced session value including `list`, `map`, `iterator` (`0x49`), `user-function` (`0x4A`), `program` (`0x4B`), `binary64` (`0x4C`), and `random-stream` (`0x4D`). | Identical source/unit and resolved dependency values yield identical preimages regardless of construction order or node sharing; changing any operand, repeatable-role order, or dependency wire byte changes the key. |
 | 3 | **Variable scope** | `bound_variables`: base-255 count `v` + `v` pairs `(var_name, binding_kind: u8)` in strictly ascending UTF-8 order by `var_name` (as in class 2), where `0x00 = FreeSymbolic` and `0x01 = SessionBound`. | Prevents cache collisions between an expression treating `x` as a free symbolic variable and one where `x` is bound/shadowed in a session. |
 | 4 | **Domain and assumptions** | (a) `explicit_domain`: `0x00` (`None`) or `0x01` + canonical UTF-8 domain label; (b) `assumptions`: canonical binary `assumption-scope` (`0x4F`) encoding of merged session-scoped assumptions and request-level `scope` operand (empty scope encodes as canonical empty `0x4F`). | Adding, removing, or strengthening any assumption changes the canonical `0x4F` bytes and key; equivalent scopes written in different orders normalize to identical bytes. |
-| 5 | **Exact or approximate mode** | `mode_tag: u8`: `0x00 = Exact` (no payload) for exact symbolic, algebraic, set, and exact random operations; `0x01 = Approximate` + canonical binary `precision` (`0x40`) encoding (`bits`, `rounding`, `abs_tol`, `rel_tol`, `initial_guard_bits`, `max_guard_bits`, `max_iterations`). | Strictly separates exact and approximate evaluation; any change in precision bits, rounding mode, guard bits, tolerances, or iteration limit changes the `0x40` payload and key. |
+| 5 | **Exact or approximate mode** | `mode_tag: u8`: `0x00 = Exact` (no payload) for exact symbolic, algebraic, set, and exact random operations; `0x01 = Approximate` + canonical binary `precision` (`0x40`) encoding (`bits`, `rounding`, `abs_tol`, `rel_tol`, `initial_guard_bits`, `max_guard_bits`, `max_iterations`). | Strictly separates the operation `approx` from every other one, `program` and `call` with an `approx` in them included; any change in the settings of that operation, in precision bits, rounding mode, guard bits, tolerances, or iteration limit changes the `0x40` payload and key. |
 | 6 | **Settings (exhaustive release 0.3 list: 0 items)** | `settings_count = 0` (base-255 `[0xFF]`, empty key-value list). **Active release 0.3 settings: none (0 items).** In release 0.3, `kalyx::command::Settings` has no fields (non-default settings fail at step 1 with `FaultKind::Unsupported`). No non-0.3 setting (such as angle units, branch-cut preferences, or display formatting) is included. `Request::settings_version` (host revision echo) and `Limits` (resource caps) are not mathematical settings and are excluded from the key. | Future releases introducing settings append tag-sorted entries with `settings_count > 0` (bumping `cache_key_schema_version` if needed). |
 | 7 | **Call table or session anchor** | `env_anchor_tag: u8`: `0x00 = Stateless` (no session, empty `UserCallTable`); `0x01 = CallTableSnapshot` + base-255 count `c` + `c` triples `(fn_name, arity: base-255, fn_value_digest: [u8; 32])` in strictly ascending UTF-8 order by `fn_name` (as in class 2; where `fn_value_digest` is the SHA-256 digest of the `user-function` `0x4A` canonical binary encoding); `0x02 = SessionVersionAnchor` + `session_version: u64` (8-byte little-endian) + `call_table_present: u8` (`0x00` absent, or `0x01` followed by the `CallTableSnapshot` count and triples). | Any change to a referenced user function's definition, arity, or frozen captures changes its `0x4A` digest and key; advancing `session_version` changes `0x02` anchors. |
 
@@ -357,7 +357,10 @@ get one key for one request:
   `precision` is a number or the name of a binding; the
   [numerical contract](../numerical/contract.md#the-precision-and-the-scope-of-approx)
   states how a number becomes them. Every other operation is `Exact`, `round` and
-  `ball` included.
+  `ball` included, and so are `program` and `call`, also when an `approx` runs in them:
+  the settings of that one are not in this field. Its `precision` is in the text of the
+  request, in a binding that the request reads or in a function that it calls, which
+  other fields hold.
 - **Anchor.** `Stateless` is for a request without a session. A request of a
   session whose dependencies are all listed takes `CallTable` with the user
   functions that it calls, an empty table when it calls none, and every session
@@ -380,7 +383,9 @@ with `FaultKind::InvalidBinding`.
   a stored result only under the limits that gave it, or stores the limits beside the
   key. The settings of an `approx` whose `precision` is a number depend on
   `max_integer_bits` in the same way, and they are in the key, so it can have another
-  key under other limits.
+  key under other limits. An `approx` inside a `program` or a `call` has its settings
+  outside the key, so such a request has one key under all limits, though its result
+  can differ between them.
 - **A full session.** All bindings of a session count against `max_nodes` and
   `max_storage_bytes` of its requests, and the key holds only those that the request
   reads. So a stored result can exist where the request itself would fail with
@@ -392,8 +397,9 @@ with `FaultKind::InvalidBinding`.
   `StaleEnvironment` and `Internal` are not results of the computation. A host
   compares the `context_version` of a request with its session before it looks for a
   stored result, since a stale request has the key of a valid one.
-- **Requests that change a session.** `session-set`, `session-clear` and `assume`
-  commit when they run. A stored result commits nothing, so it does not replace them.
+- **Requests that change a session.** `session-set`, `session-clear`, `assume` and
+  `fn` commit when they run. A stored result commits nothing, so it does not replace
+  them.
 - **Engine version.** `kalyx::encoding::ENGINE_VERSION` is the one definition of class
   1, and `compute_cache_key` writes what it holds. Its methods `package`,
   `wire_format` and `key_schema` read the three parts. Two builds of one development

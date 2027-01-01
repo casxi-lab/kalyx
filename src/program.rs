@@ -13,7 +13,7 @@
 //!
 //! A [`UserFunction`] is a definition with the values that it has captured, and
 //! [`Value`](crate::value::Value) holds functions and programs. Compiling evaluates
-//! nothing, and nothing in the library runs a unit yet.
+//! nothing. The operations `program`, `fn` and `call` of [`crate::command`] run units.
 //!
 //! The nodes of a unit are one vector in postorder: a node comes after the
 //! nodes that it holds, which it names by their indices. When the whole text is
@@ -39,15 +39,13 @@
 //! # Ok::<(), kalyx::Error>(())
 //! ```
 
+mod calls;
 mod compile;
 mod decimal;
 mod display;
 #[cfg_attr(
     not(test),
-    expect(
-        dead_code,
-        reason = "awaits the extraction of dependencies and the capture of functions"
-    )
+    expect(dead_code, reason = "awaits the extraction of dependencies")
 )]
 mod free;
 #[cfg(test)]
@@ -55,6 +53,7 @@ mod free_tests;
 mod function;
 #[cfg(test)]
 pub(crate) mod function_tests;
+mod machine;
 mod measure;
 #[cfg(test)]
 mod tests;
@@ -68,6 +67,9 @@ use crate::value::MapKey;
 pub(crate) use decimal::is_decimal;
 pub use function::UserFunction;
 pub(crate) use function::{Closure, StoredProgram};
+#[cfg(test)]
+pub(crate) use machine::with_step_peak;
+pub(crate) use machine::{Grammar, Host, define, run_call, run_program};
 pub(crate) use measure::program_cost;
 
 /// An expression that may call user functions, as

@@ -212,7 +212,13 @@ same cases, `tests/fixtures/startup_options.tsv`.
   up to the first `=`, and the calculation follows it.
 - **Calculation.** When its first word is the name of an operation, the rest is
   `INPUT; ROLE=TEXT; ...`, or `ROLE=TEXT; ...` for an operation that reads no
-  input. Every operand but the input is written with the name of its role, so
+  input. For `fn` and `call` the input starts with that word itself, which the
+  grammar of the [definition and of the
+  call](../syntax/contract.md#programs-and-user-functions) asks for: `fn f(x) = x + 1`
+  and `call f(2)` are lines, and so is `let y = call f(2)`. The word alone is still a
+  missing input. A program needs no such rule, since the word `program` may be left out
+  of its text: `program { let a = 1; a }` is a line. Every operand but the input is
+  written with the name of its role, so
   `at f; 1` is a usage error. When the first word names no operation, the
   whole calculation is the input of the operation `literal`, which reads an
   expression, a string, a truth value, a list, a tuple, a record or a map:
@@ -387,8 +393,9 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 - The [testing obligation](#testing-obligations) 4 and the planned part of 3 are
   not met yet; they are planned for release 0.3.
-- The operations `fn` and `call` do not exist yet, nor do program blocks. The
-  change that adds them states how a line of the REPL writes them.
+- The reading of a line does not follow the rule for `fn` and `call` under
+  [Calculation](#reading-a-line) yet; that is planned for release 0.3. Until then the word
+  is written twice, as in `fn fn f(x) = x + 1` and `call call f(2)`.
 - CI runs on Linux alone. The branch of `kalyx repl` for other systems than Unix
   is neither compiled nor tested, nor is the crate `repl/` there.
 

@@ -283,13 +283,14 @@ temporaries below zero.
   for the operation that it runs, opens no frame and does not count against
   `max_frames`. That field bounds the frames that an operation opens in its
   own steps or in the reading of its operands, the frames that the nested
-  steps open themselves among them, and the frames of user-function calls and
-  program blocks, which come with user functions and programs, planned for
-  0.3.
+  steps open themselves among them, and the frames of
+  [user-function calls and
+  programs](../program/contract.md#call-frames-max_frames-and-unchanged-error-frame-bound).
 - **CTX-R06, user-function frames,** is split. Its generic part is the frame
-  accounting of this contract. The frame semantics of user functions come
-  with user functions and programs, planned for 0.3, which rewrite its
-  wording on these rules.
+  accounting of this contract. Its part on user functions is
+  [one frame for a program and one for each call of a user
+  function](../program/contract.md#call-frames-max_frames-and-unchanged-error-frame-bound),
+  whose cost is the names of its scopes and their values.
 - **CTX-R09, iteration caps are result states,** belongs to the
   [errors and result states](../errors/contract.md#ctx-r09) and is implemented
   in the [numerical kernel and evaluation framework](../numerical/contract.md):
@@ -360,8 +361,8 @@ of the error does not name it.
     retained total;
   - the bits of a working precision from `max_integer_bits`;
   - the frames that an operation opens in its own steps or in the reading of
-    its operands, and the frames of user-function calls and program blocks,
-    planned for 0.3, from `max_frames`. Entering a nested operation opens no
+    its operands, and the frames of user-function calls and programs, from
+    `max_frames`. Entering a nested operation opens no
     frame and does not count; the frames that the nested steps open
     themselves do.
 - **Parameters.** A bound that is neither derived nor fixed is an explicit

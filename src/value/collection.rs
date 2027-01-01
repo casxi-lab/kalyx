@@ -47,7 +47,7 @@ use tree::{Atom, CostSum};
 
 pub(super) use iteration::same_closures;
 
-pub(crate) use display::{write_integer, write_quoted};
+pub(crate) use display::{quoted, write_integer, write_quoted};
 pub(crate) use iteration::{
     EnumerationKind, Node, Stage, check_depth, own_cost, range_count, release_captures,
     zip_forecast,
@@ -191,6 +191,19 @@ impl List {
 }
 
 impl Tuple {
+    /// The list of the elements of this tuple, which costs `storage` as the tuple
+    /// does; charges a copy of it.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceLimit` when the list does not fit, and the request failures of the
+    /// charges.
+    pub(crate) fn to_list(&self, storage: Storage, context: &mut Context) -> Result<List> {
+        context.check_storage(storage, LimitScope::Value)?;
+        charge_copy(storage, context)?;
+        Ok(List(tree::copy_items(&self.0, context)?))
+    }
+
     /// The tuple of copies of `values`, in their order.
     ///
     /// # Errors

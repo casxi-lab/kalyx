@@ -106,8 +106,9 @@ fn stateless_operations() -> Vec<(&'static OperationMeta, Request, Limits)> {
 }
 
 /// The operations that need a session, `session-set`, `session-get`,
-/// `session-vars`, `session-clear`, `assume`, `assumptions` and `series-coeff`.
-const SESSION_OPERATIONS: usize = 7;
+/// `session-vars`, `session-clear`, `assume`, `assumptions`, `series-coeff`, `fn`
+/// and `call`.
+const SESSION_OPERATIONS: usize = 9;
 
 /// Whether `operation` requires a role of the operand table.
 fn requires_a_role(operation: &OperationMeta) -> bool {
@@ -125,7 +126,7 @@ fn enters_ineq(operation: &str) -> bool {
     matches!(operation, "rel-and" | "rel-or" | "rel-not")
 }
 
-/// A session that binds `a` to 1 and `T` to a series, at version 2.
+/// A session that binds `a` to 1, `T` to a series and `f` to a function, at version 3.
 fn session_with_a_name() -> Session {
     let mut session = Session::new();
     let outcome = session.define("a", &Request::new("eval", "", "1"), &mut context(wide()));
@@ -136,7 +137,10 @@ fn session_with_a_name() -> Session {
         .with_context_version(1);
     let outcome = session.define("T", &series, &mut context(wide()));
     assert!(outcome.result().is_ok());
-    assert_eq!(session.version(), 2);
+    let function = Request::new("fn", "", "fn f(x) = a*x").with_context_version(2);
+    let outcome = session.execute(&function, &mut context(wide()));
+    assert!(outcome.result().is_ok());
+    assert_eq!(session.version(), 3);
     session
 }
 
@@ -419,8 +423,8 @@ fn an_unknown_operation_is_unsupported_before_any_work() {
 // operation that reads the input, with the operands by role that it requires.
 // `poly-ring` and `iter-product` read no input, so each gives the same value
 // for every blank input. Of the operations of a session, `session-set`, which
-// reads its input as the operation that it runs does, `assume` and
-// `series-coeff` read theirs.
+// reads its input as the operation that it runs does, `assume`,
+// `series-coeff`, `fn` and `call` read theirs.
 #[test]
 fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
     let blanks = ["", " ", "\t", "\n\r\u{c} \t"];
@@ -443,21 +447,21 @@ fn a_missing_operand_is_a_syntax_error_at_the_end_of_the_input() {
         }
         read += usize::from(meta.reads_input());
     }
-    assert_eq!(read, 89);
+    assert_eq!(read, 90);
 
     let mut session = session_with_a_name();
-    let of_a_session = ["session-set", "assume", "series-coeff"]
+    let of_a_session = ["session-set", "assume", "series-coeff", "fn", "call"]
         .map(|name| representative(name).0)
         .into_iter()
         .chain([Request::new("assume", "", "")]);
     for mut request in of_a_session {
-        request.context_version = 2;
+        request.context_version = 3;
         for input in blanks {
             request.input = input.to_owned();
             let outcome = session.execute(&request, &mut context(Limits::new()));
             let end = input.len();
             assert_fault(error(&outcome), FaultKind::Syntax, Span::new(end, end));
-            assert_eq!(session.version(), 2, "nothing is committed");
+            assert_eq!(session.version(), 3, "nothing is committed");
         }
     }
 }
@@ -504,10 +508,10 @@ fn an_operation_without_an_operand_never_falls_back_to_a_result() {
     }
     assert_eq!(without_a_role, 51);
     // Of the operations of a session, `session-set`, `session-get` and
-    // `series-coeff` require roles; `session-vars` has no role, and those of the
-    // others are optional.
+    // `series-coeff` require roles; `session-vars`, `fn` and `call` have no role,
+    // and those of the others are optional.
     for operation in ["session-set", "session-get", "series-coeff"] {
-        let request = Request::new(operation, "x", "1").with_context_version(2);
+        let request = Request::new(operation, "x", "1").with_context_version(3);
         let outcome = session_with_a_name().execute(&request, &mut context(Limits::new()));
         assert_fault(error(&outcome), FaultKind::Syntax, None);
         assert!(error(&outcome).frames().is_empty(), "{request:?}");
@@ -571,9 +575,11 @@ fn an_unknown_role_is_unsupported_at_its_index() {
         "assume",
         "assumptions",
         "series-coeff",
+        "fn",
+        "call",
     ] {
         let request = Request::new(operation, "", "")
-            .with_context_version(2)
+            .with_context_version(3)
             .with_operand(UNKNOWN, "a");
         let c = &mut context(Limits::new());
         let outcome = session_with_a_name().execute(&request, c);
@@ -582,7 +588,7 @@ fn an_unknown_role_is_unsupported_at_its_index() {
         assert_eq!(c.work_used(), 2, "{operation}");
     }
     let (request, _) = representative("session-set");
-    let request = request.with_context_version(2).with_operand(UNKNOWN, "a");
+    let request = request.with_context_version(3).with_operand(UNKNOWN, "a");
     let outcome = session_with_a_name().execute(&request, &mut context(Limits::new()));
     assert_fault(error(&outcome), FaultKind::Unsupported, None);
     assert_eq!(frames(error(&outcome)), [("session-set", 3)]);
@@ -728,7 +734,7 @@ fn every_role_is_read_as_its_metadata_says() {
         let needs_iterator = NEEDS_STORED_ITERATOR.contains(&meta.name());
         let execute = |request: &Request, limits: Limits| {
             if meta.requires_session() {
-                let request = request.clone().with_context_version(2);
+                let request = request.clone().with_context_version(3);
                 session_with_a_name().execute(&request, &mut context(limits))
             } else if needs_iterator {
                 let request = request.clone().with_context_version(2);
@@ -1001,7 +1007,7 @@ fn the_default_settings_are_the_only_settings_and_are_accepted() {
     assert_eq!(of_a_session.len(), SESSION_OPERATIONS);
     for operation in of_a_session {
         let (request, limits) = representative(operation);
-        let request = request.with_context_version(2);
+        let request = request.with_context_version(3);
         let execute =
             |request: &Request| session_with_a_name().execute(request, &mut context(limits));
         let given = request.clone().with_settings_version(u64::MAX);
@@ -2713,7 +2719,7 @@ fn an_operation_without_a_variable_fails_on_its_input_before_a_stop() {
             }
         }
     }
-    assert_eq!(checked, 24);
+    assert_eq!(checked, 25);
 }
 
 // An operation that reads the variable, and requires no role, charges it
@@ -2797,10 +2803,10 @@ fn an_operation_with_a_required_role_stops_before_it_reads_anything() {
             }
         }
     }
-    // With the 24, the 15 and the 1 of the other three groups, every operation
+    // With the 25, the 15 and the 1 of the other three groups, every operation
     // that needs no session.
     assert_eq!(checked, 51);
-    assert_eq!(24 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
+    assert_eq!(25 + 15 + 51 + 1 + SESSION_OPERATIONS, operations().len());
 }
 
 // An operation that reads neither the variable nor the input and requires no
@@ -2955,6 +2961,10 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
                 request.input = format!("Icc({deep}, 1)");
                 (0, 1_004)
             }
+            "program" => {
+                request.input = format!("{{ {deep} }}");
+                (0, 1_002)
+            }
             _ => {
                 request.input.clone_from(&deep);
                 (0, 1_000)
@@ -2962,11 +2972,9 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
         };
         let (outcome, _) = run(&request, limits.with_max_depth(2_000));
         let error = error(&outcome);
-        assert_fault(
-            error,
-            FaultKind::DivisionByZero,
-            Span::new(start, start + 3),
-        );
+        // An error while a program runs has no span.
+        let span = Span::new(start, start + 3).filter(|_| operation != "program");
+        assert_fault(error, FaultKind::DivisionByZero, span);
         let mut expected = vec![(operation, operand)];
         if enters_ineq(operation) {
             expected.push(("ineq", 0));
@@ -2981,7 +2989,7 @@ fn a_deep_input_has_no_more_than_d_nested_frames() {
         assert_eq!(fields(&line(&outcome)).len(), count, "{operation}");
         checked += 1;
     }
-    assert_eq!(checked, 90);
+    assert_eq!(checked, 91);
 }
 
 /// The operands by role of a request, each its role and its text.
@@ -15858,7 +15866,7 @@ fn numerical_field9_worked_examples_and_canonical_grammar() {
 #[test]
 fn numerical_commands_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_375_usize;
+    let max_fallback_bytes = 1_394_usize;
 
     let nested_tol = format!("{}1/100000{}", "1/100000+(".repeat(40), ")".repeat(40));
     let nested_sum = format!("{}1/3{}", "1+(".repeat(40), ")".repeat(40));
@@ -16860,7 +16868,7 @@ fn approx_field9_byte_bound_formula_and_live_upper_bounds() {
 #[test]
 fn approx_six_representative_resource_boundary_inputs() {
     let nested_limit = nested_frames();
-    let max_fallback_bytes = 1_375_usize;
+    let max_fallback_bytes = 1_394_usize;
 
     let handle = std::thread::Builder::new()
         .name("approx-rb-2mib".to_owned())

@@ -1,6 +1,6 @@
 //! The operations that need a session: `session-set`, `session-get`,
-//! `session-vars`, `session-clear`, `assume`, `assumptions` and
-//! `series-coeff`.
+//! `session-vars`, `session-clear`, `assume`, `assumptions`, `series-coeff`,
+//! `fn` and `call`.
 //!
 //! [`run`] runs steps 3 to 8 of the order of a request on the bindings and the
 //! assumptions of a session, which it only reads. A mutating operation returns
@@ -19,6 +19,7 @@ use super::bindings::ascii_trim_bounds;
 use super::dispatch::{self, CommandOperation, signature};
 use super::metadata::{RoleMeta, RolePresence};
 use super::operands::{self, Entry, Signature, Table};
+use super::program;
 use super::values::{answer_of, copied, value_of};
 use super::{Answer, Found, Request};
 
@@ -93,10 +94,11 @@ pub(crate) fn run(
         }
         CommandOperation::SessionClear => clear(name, request, bindings, context),
         CommandOperation::Assume => assume(name, request, bindings, context),
+        CommandOperation::Fn => function(name, request, bindings, context),
         _ => {
             let signature = signature(operation);
             let mut table = operands::check_table(name, &signature, &request.operands, context)?;
-            table.bindings = Some(bindings);
+            table.bindings = Some(bindings.named());
             let settled = run_checked(name, operation, table, request, bindings, context)?;
             Ok((settled, None))
         }
@@ -119,6 +121,7 @@ fn run_checked(
         CommandOperation::SessionVars => vars(name, &table, request, bindings, context)?,
         CommandOperation::Assumptions => assumptions(name, &table, request, bindings, context)?,
         CommandOperation::SeriesCoeff => series_coeff(name, &table, request, context)?,
+        CommandOperation::Call => return program::call(name, &table, request, context),
         _ => return dispatch::run_checked(name, operation, table, request, context),
     };
     Ok(Settled::Value(answer))
@@ -193,7 +196,7 @@ fn check_set_table<'a>(
     operands::check_required(&signature, &roles, context)?;
     let table = Table {
         roles,
-        bindings: Some(bindings),
+        bindings: Some(bindings.named()),
         bound_name: Some(*target),
     };
     Ok((target.text, operation, table))
@@ -337,7 +340,7 @@ fn assume(
     context: &mut Context,
 ) -> Result<(Settled<Answer>, Option<Change>)> {
     let mut table = operands::check_table(name, &ASSUME_SIGNATURE, &request.operands, context)?;
-    table.bindings = Some(bindings);
+    table.bindings = Some(bindings.named());
     operands::start(name, &table, request, context)?;
     // `-` and a name do not reach the parser, whose check of an input without an
     // operand table this is.
@@ -411,6 +414,27 @@ fn assumptions(
         merged = operands::in_operand(merged.merge(&scope, context), name, index)?;
     }
     Ok(Answer::AssumptionScope(merged))
+}
+
+/// `fn`: the user function that the input defines, bound to its name. It has
+/// captured the values that the session binds to its free names.
+///
+/// The answer and the change share the function.
+fn function(
+    name: &'static str,
+    request: &Request,
+    bindings: &Bindings,
+    context: &mut Context,
+) -> Result<(Settled<Answer>, Option<Change>)> {
+    let signature = signature(CommandOperation::Fn);
+    let table = operands::check_table(name, &signature, &request.operands, context)?;
+    operands::start(name, &table, request, context)?;
+    let defined = program::definition(&request.input, bindings.named(), context);
+    let (target, value) = operands::in_operand(defined, name, 0)?;
+    let copy = operands::in_operand(value.clone_checked(context), name, 0)?;
+    let answer = operands::in_operand(answer_of(copy, context), name, 0)?;
+    let change = Change::Bind(target, value);
+    Ok((Settled::Value(answer), Some(change)))
 }
 
 /// `series-coeff`: the coefficient of the power of the role `power` in the

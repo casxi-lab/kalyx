@@ -85,13 +85,14 @@ pub enum VariableBinding {
 }
 
 /// The mode of a request: `approx` is approximate, and every other operation
-/// is exact, `round` and `ball` included.
+/// is exact, `round` and `ball` included, and `program` and `call` also when an
+/// `approx` runs in them.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum EvaluationMode<'a> {
-    /// An exact operation.
+    /// Every operation but `approx`.
     Exact,
-    /// An approximate one, with the settings that it uses.
+    /// The operation `approx`, with the settings that it uses.
     Approximate(&'a Precision),
 }
 
@@ -233,7 +234,9 @@ impl<'a> CacheKeyInput<'a> {
     }
 
     /// The mode: [`EvaluationMode::Approximate`] for `approx`, and
-    /// [`EvaluationMode::Exact`] for every other operation.
+    /// [`EvaluationMode::Exact`] for every other operation, also for a `program` or a
+    /// `call` in which an `approx` runs. The settings of that one depend on
+    /// `max_integer_bits` when its precision is a number, and the key does not show it.
     #[must_use]
     pub const fn with_mode(mut self, mode: EvaluationMode<'a>) -> Self {
         self.mode = mode;

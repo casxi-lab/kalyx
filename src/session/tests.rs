@@ -29,7 +29,7 @@ use super::Session;
 use super::bindings::visits;
 
 /// The operations that need a session.
-const SESSION_ONLY: [&str; 7] = [
+const SESSION_ONLY: [&str; 9] = [
     "session-set",
     "session-clear",
     "session-get",
@@ -37,6 +37,8 @@ const SESSION_ONLY: [&str; 7] = [
     "assume",
     "assumptions",
     "series-coeff",
+    "fn",
+    "call",
 ];
 
 /// A name of 64 bytes, longer than the storage of a small value.
@@ -4351,6 +4353,49 @@ fn a_read_does_not_grow_with_the_bindings() {
     assert_eq!(work[0], work[1]);
 }
 
+// A program reads the bindings where every request does.
+#[test]
+fn a_program_reads_names_where_every_request_does() {
+    let run = |operation, input| {
+        let mut session = with_functions(&[]);
+        visits::take();
+        call(&mut session, (operation, input, &[]), &mut fresh()).unwrap();
+        (visits::take(), session)
+    };
+    // A name that is a whole value is looked up and read as no text.
+    let (once, _) = run("program", "{ a }");
+    let (three_times, _) = run("program", "{ a; a; a }");
+    assert_eq!(three_times, once + 2);
+    let (without, _) = run("fn", "fn affine(x) = x + 1");
+    let (captured, session) = run("fn", AFFINE);
+    assert_eq!(captured, without + 1);
+    let function = session.bindings.get("affine").unwrap().as_user_function();
+    let captures = function.unwrap().captures().map(|(name, _)| name);
+    assert_eq!(captures.collect::<Vec<_>>(), ["a"]);
+}
+
+// One unit for each binding and the bytes of the names of the functions, whatever
+// the input is.
+#[test]
+fn reading_a_program_charges_the_names_of_the_session() {
+    let work = |session: &mut Session, operation, input| {
+        let c = &mut fresh();
+        call(session, (operation, input, &[]), c).unwrap();
+        c.work_used()
+    };
+    let same = "fn same(x) = x";
+    for (operation, input) in [("program", "{ 1 }"), ("call", "call same(1)"), ("fn", same)] {
+        let mut session = with_functions(&[same]);
+        let before = work(&mut session, operation, input);
+        bind(&mut session, "longname", "eval", "1");
+        let with_a_number = work(&mut session, operation, input);
+        assert_eq!(with_a_number, before + 1, "{operation}");
+        call(&mut session, ("fn", "fn other(x) = x", &[]), &mut fresh()).unwrap();
+        let with_a_function = work(&mut session, operation, input);
+        assert_eq!(with_a_function, before + 2 + 5, "{operation}");
+    }
+}
+
 #[test]
 fn a_name_is_charged_by_its_bytes() {
     let mut session = Session::new();
@@ -4905,6 +4950,65 @@ fn a_session_over_the_limits_can_be_cleared() {
     );
     assert_eq!((found.span(), found.frames().len()), (None, 0));
     assert_eq!(state(&session), before);
+}
+
+// A session over the limits of a request fails it at its first check of
+// storage, and the amount counts all that the session holds. The typed methods
+// check what they return alone.
+#[test]
+fn a_session_over_the_limits_fails_at_the_first_check_of_storage() {
+    let mut session = Session::new();
+    bind(&mut session, "a", "simplify", "x^2 + 3*x + 1");
+    bind(&mut session, "b", "eval", "1");
+    call(&mut session, ("fn", "fn inc(x) = x + 1", &[]), &mut fresh()).unwrap();
+    let held = session.bindings.total().nodes;
+    let before = state(&session);
+    let limits = Limits::new().with_max_nodes(held - 1);
+    let cases: [(RequestTexts, u64, u64, bool); 13] = [
+        (("eval", "1", &[]), 1, 0, true),
+        (("eval", "b", &[]), 1, 0, true),
+        (("simplify", "x + 1", &[]), 1, 0, true),
+        (("session-get", "", &[("name", "b")]), 1, 1, false),
+        (("session-vars", "", &[]), 4, 0, false),
+        (("assumptions", "", &[]), 1, 0, false),
+        (
+            ("session-set", "1", &[("name", "c"), ("operation", "eval")]),
+            1,
+            0,
+            true,
+        ),
+        (
+            ("session-set", "1", &[("name", "a"), ("operation", "eval")]),
+            1,
+            0,
+            true,
+        ),
+        (("assume", "x: positive", &[]), 1, 0, true),
+        (("assume", "-", &[]), 1, 0, false),
+        (("program", "{ 1 }", &[]), 1, 0, true),
+        (("fn", "fn g(x) = x", &[]), 1, 0, true),
+        (("call", "call inc(1)", &[]), 1, 0, true),
+    ];
+    for (texts, added, index, has_span) in cases {
+        let request = request(&session, texts);
+        let outcome = session.execute(&request, &mut context(limits));
+        let found = outcome.into_result().unwrap_err();
+        let (field, _, amount) = exceeded(&found);
+        assert_eq!(field, LimitField::Nodes, "{texts:?}");
+        assert_eq!(amount.value(), held + added, "{texts:?}");
+        let frames: Vec<_> = found
+            .frames()
+            .iter()
+            .map(|frame| (frame.name(), frame.operand_index()))
+            .collect();
+        assert_eq!(frames, [(texts.0, index)], "{texts:?}");
+        assert_eq!(found.span().is_some(), has_span, "{texts:?}");
+        assert_eq!(state(&session), before, "{texts:?}");
+    }
+    let version = session.version();
+    let c = &mut context(limits);
+    assert!(session.get("a", version, c).is_ok());
+    assert!(session.list_names(version, c).is_ok());
 }
 
 #[test]
@@ -5677,6 +5781,7 @@ fn approx_checks_the_assumptions_that_it_needs() {
     assume(&mut session, "y: positive");
     let root = ("approx", "sqrt(2)", none);
     assert_eq!(fields_in(&mut session, root), fields_outside(root));
+    // The evaluation itself needs a value for a symbol that it comes to.
     let with_y = ("approx", "x + y", at_two);
     let found = refused(&mut session, with_y);
     assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
@@ -5684,8 +5789,8 @@ fn approx_checks_the_assumptions_that_it_needs() {
     let written = [("precision", "53"), ("scope", "y: real")];
     let found = refused(&mut session, ("approx", "sqrt(2)", &written));
     assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
-    // A symbol that cancels is not in the value, and one in a branch that the
-    // evaluation does not take is.
+    // It comes neither to a symbol that cancels nor to one in a branch that it
+    // does not take.
     let cancelled = ("approx", "y - y + 1", none);
     assert_eq!(
         fields_in(&mut session, cancelled),
@@ -5696,16 +5801,22 @@ fn approx_checks_the_assumptions_that_it_needs() {
         fields_outside(branches),
         fields_outside(("approx", "2", none))
     );
-    let found = refused(&mut session, branches);
+    assert_eq!(fields_in(&mut session, branches), fields_outside(branches));
+    // The same fact in the request needs a value there.
+    let written = [
+        ("precision", "53"),
+        ("scope", "y: positive"),
+        ("binding", "x = 2"),
+    ];
+    let found = refused(&mut session, ("approx", branches.1, &written));
     assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
 
-    // The facts are checked in the order of their names, so that of a symbol
-    // which only the input holds, in its term or in its condition, comes first.
+    // Of two facts of the session, the one about the symbol with a value is
+    // checked, before the evaluation comes to the other symbol.
     let mut session = Session::new();
     assume(&mut session, "a: positive, x: negative");
     for input in ["a + x", "x + 0/a"] {
-        let found = refused(&mut session, ("approx", input, at_two));
-        assert_fault(&found, FaultKind::UnknownSymbol, &[("approx", 0)]);
+        outside(&refused(&mut session, ("approx", input, at_two)));
     }
 
     // A name that the session binds is replaced before anything is checked.
@@ -6890,6 +7001,8 @@ struct Representative {
     least: (u64, u64),
     /// The fault that the call ends with, if it is no success.
     fault: Option<FaultKind>,
+    /// What does not fit under one node and under one byte less.
+    scopes: [LimitScope; 2],
 }
 
 impl Representative {
@@ -6908,6 +7021,7 @@ const VALUE: Representative = Representative {
     points: 0,
     least: (0, 0),
     fault: None,
+    scopes: [LimitScope::Value; 2],
 };
 
 /// A session that binds `a`, `b` and `c` to 1/3, 2 and a division.
@@ -6954,7 +7068,21 @@ fn with_stored(values: &[(&str, RequestTexts)]) -> Session {
     session
 }
 
-const REPRESENTATIVES: [Representative; 37] = [
+/// A session that binds `a` to 3 and defines the functions `definitions`.
+fn with_functions(definitions: &[&str]) -> Session {
+    let mut session = Session::new();
+    bind(&mut session, "a", "eval", "3");
+    for definition in definitions {
+        call(&mut session, ("fn", definition, &[]), &mut fresh()).unwrap();
+    }
+    session
+}
+
+const AFFINE: &str = "fn affine(x) = a*x + 1";
+const FACT: &str = "fn fact(n) := { if n == 0 then { 1 } else { let r = call fact(n - 1); n*r } }";
+const MAKE: &str = "fn make(a) := { fn add(x) = a + x; add }";
+
+const REPRESENTATIVES: [Representative; 46] = [
     Representative {
         id: "B01",
         build: Session::new,
@@ -7186,7 +7314,7 @@ const REPRESENTATIVES: [Representative; 37] = [
             let operands = &[("precision", "16"), ("scope", "-"), ("binding", "x = 2")];
             call(session, ("approx", "x", operands), c)
         },
-        points: 125,
+        points: 122,
         least: (9, 53),
         ..VALUE
     },
@@ -7250,6 +7378,7 @@ const REPRESENTATIVES: [Representative; 37] = [
         points: 177,
         least: (18, 86),
         fault: Some(FaultKind::OutsideDomain),
+        ..VALUE
     },
     Representative {
         id: "I18",
@@ -7335,6 +7464,95 @@ const REPRESENTATIVES: [Representative; 37] = [
         least: (42, 183),
         ..VALUE
     },
+    Representative {
+        id: "RB01",
+        build: || with_functions(&[]),
+        call: |session, c| call(session, ("fn", AFFINE, &[]), c),
+        points: 47,
+        least: (9, 46),
+        ..VALUE
+    },
+    Representative {
+        id: "RB02",
+        build: || with_functions(&[]),
+        call: |session, c| call(session, ("fn", FACT, &[]), c),
+        points: 116,
+        least: (21, 52),
+        ..VALUE
+    },
+    Representative {
+        id: "RB03",
+        build: || with_functions(&[AFFINE]),
+        call: |session, c| call(session, ("call", "call affine(2)", &[]), c),
+        points: 85,
+        least: (15, 60),
+        ..VALUE
+    },
+    Representative {
+        id: "RB04",
+        build: || with_functions(&[FACT]),
+        call: |session, c| call(session, ("call", "call fact(5)", &[]), c),
+        points: 1_619,
+        least: (42, 190),
+        ..VALUE
+    },
+    Representative {
+        id: "RB05",
+        build: || with_functions(&[MAKE]),
+        call: |session, c| call(session, ("call", "call make(2)", &[]), c),
+        points: 58,
+        least: (24, 99),
+        scopes: [LimitScope::Frame; 2],
+        ..VALUE
+    },
+    Representative {
+        id: "RB06",
+        build: || with_functions(&[]),
+        call: |session, c| {
+            let program = "{ let t = 0; for x in run iter-range(0, 4) do { let t = t + x }; t }";
+            call(session, ("program", program, &[]), c)
+        },
+        points: 347,
+        least: (16, 72),
+        scopes: [LimitScope::Value, LimitScope::Frame],
+        ..VALUE
+    },
+    Representative {
+        id: "RB07",
+        build: || with_functions(&[]),
+        call: |session, c| {
+            let program = "{ fn twice(x) = 2*x; if a > 2 then { call twice(a) } else { 0 } }";
+            call(session, ("program", program, &[]), c)
+        },
+        points: 321,
+        least: (21, 141),
+        ..VALUE
+    },
+    Representative {
+        id: "RB08",
+        build: || with_functions(&[]),
+        call: |session, c| call(session, ("program", "{ run approx(sqrt(2), 40) }", &[]), c),
+        points: 288,
+        least: (10, 267),
+        ..VALUE
+    },
+    Representative {
+        id: "RB09",
+        build: || {
+            let list = format!("[{}]", ["1"; 100].join(", "));
+            with_stored(&[("l", ("literal", &list, &[]))])
+        },
+        call: |session, c| {
+            call(
+                session,
+                ("program", "{ run col-concat(l, [a, 2]) }", &[]),
+                c,
+            )
+        },
+        points: 292,
+        least: (308, 1_547),
+        ..VALUE
+    },
 ];
 
 /// The least value of the storage limit that `limits` sets under which the
@@ -7403,24 +7621,23 @@ fn representative_requests_roll_back() {
         let nodes: fn(u64) -> Limits = |value| Limits::new().with_max_nodes(value);
         let bytes: fn(u64) -> Limits = |value| Limits::new().with_max_storage_bytes(value);
         let mut least = Vec::new();
-        for (field, limits) in [
+        let mut scopes = [LimitScope::Value; 2];
+        for ((field, limits), scope) in [
             (LimitField::Nodes, nodes),
             (LimitField::StorageBytes, bytes),
-        ] {
+        ]
+        .into_iter()
+        .zip(&mut scopes)
+        {
             let needed = least_storage(case, field, limits);
             succeeds(limits(needed));
             if let Some(less) = needed.checked_sub(1) {
                 let c = &mut context(limits(less));
                 let found = (case.call)(&mut session, c).unwrap_err();
-                assert_eq!(
-                    exceeded(&found),
-                    (
-                        field,
-                        Some(LimitScope::Value),
-                        LimitAmount::Required(needed)
-                    ),
-                    "{id}"
-                );
+                let (found_field, found_scope, amount) = exceeded(&found);
+                let required = LimitAmount::Required(needed);
+                assert_eq!((found_field, amount), (field, required), "{id}");
+                *scope = found_scope.unwrap();
                 unchanged(&session, c);
             }
             least.push(needed);
@@ -7441,11 +7658,11 @@ fn representative_requests_roll_back() {
             assert_eq!(found.kind(), ErrorKind::DeadlineExceeded, "{id}: {reading}");
             unchanged(&session, c);
         }
-        measured.push((id, points, (least[0], least[1])));
+        measured.push((id, points, (least[0], least[1]), scopes));
     }
     let expected: Vec<_> = REPRESENTATIVES
         .iter()
-        .map(|case| (case.id, case.points, case.least))
+        .map(|case| (case.id, case.points, case.least, case.scopes))
         .collect();
     assert_eq!(measured, expected);
 }

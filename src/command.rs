@@ -236,10 +236,17 @@
 //! - `decode-value` reads such a text, a string, and returns the value that it
 //!   encodes as its corresponding [`Answer`] variant;
 //! - `value-digest` writes the SHA-256 digest of the canonical encoding of the
-//!   value of `input` in the same digits, as [`Answer::Text`].
+//!   value of `input` in the same digits, as [`Answer::Text`];
+//! - `program` runs the program of `input` and returns its value as its
+//!   corresponding [`Answer`] variant, or the [`Settled::State`] in which it ends;
+//! - `fn` binds the user function that `input` defines to its name, with the values
+//!   that the session gives to its free names, and returns it as
+//!   [`Answer::UserFunction`];
+//! - `call` calls a user function of the session as `input` says and returns what
+//!   it gives, as `program` does.
 //!
 //! `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`,
-//! `assumptions` and `series-coeff` need a session and run only through
+//! `assumptions`, `series-coeff`, `fn` and `call` need a session and run only through
 //! [`Session::execute`](crate::session::Session::execute), which also reads
 //! the operands of the other operations with the names that its session binds
 //! and adds the assumptions of the session to every `scope`.
@@ -290,6 +297,7 @@ mod metadata;
 mod multivariate;
 mod numerical;
 mod operands;
+mod program;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -503,8 +511,8 @@ impl Request {
 /// `norm2`, `complex-minpoly`, `complex-real`, `complex-imag`, `ineq`,
 /// `interval`, `set`, `set-complement`, `rel-not`, `session-vars`, `col-len`,
 /// `literal`, `iter-repeat`, `iter-list`, `iter-collect`, `iter-step`,
-/// `encode-value`, `decode-value`, and `value-digest`) reject every entry as an
-/// unknown role.
+/// `encode-value`, `decode-value`, `value-digest`, `program`, `fn`, and `call`)
+/// reject every entry as an unknown role.
 ///
 /// ```
 /// use kalyx::command::Operand;
@@ -1402,12 +1410,12 @@ pub enum Answer {
     /// `col-field`, `col-lookup`, `literal`).
     Iterator(Value),
     /// A value of the kind `user-function`, a function with the values that it
-    /// has captured, which [`Value::as_user_function`] gives (`decode-value`,
-    /// `col-elem`, `col-field`, `col-lookup`, `literal`).
+    /// has captured, which [`Value::as_user_function`] gives (`fn`, `program`,
+    /// `call`, `decode-value`, `col-elem`, `col-field`, `col-lookup`, `literal`).
     UserFunction(Value),
     /// A value of the kind `program`, whose compiled form
-    /// [`Value::as_program`] gives (`decode-value`, `col-elem`, `col-field`,
-    /// `col-lookup`, `literal`).
+    /// [`Value::as_program`] gives (`decode-value`, `program`, `call`, `col-elem`,
+    /// `col-field`, `col-lookup`, `literal`).
     Program(Value),
     /// The evidence of a decision on its own (`decode-value`, `col-elem`,
     /// `col-field`, `col-lookup`, `literal`).

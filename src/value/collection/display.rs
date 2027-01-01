@@ -7,6 +7,8 @@
 //! a collection value and writes itself. Every step charges one unit, and
 //! every piece of text is charged as output before it is written.
 
+use std::borrow::Cow;
+
 use crate::number::Integer;
 use crate::value::Value;
 use crate::value::polynomial::push_charged;
@@ -124,20 +126,41 @@ pub(crate) fn write_quoted(text: &str, out: &mut String, context: &mut Context) 
 /// return and the tab by their short escapes, any other control character as
 /// `\u{...}` in lowercase hexadecimal, and every other character as it is.
 fn write_character(character: char, out: &mut String, context: &mut Context) -> Result<()> {
-    match character {
-        '"' => push_charged(out, "\\\"", context),
-        '\\' => push_charged(out, "\\\\", context),
-        '\n' => push_charged(out, "\\n", context),
-        '\r' => push_charged(out, "\\r", context),
-        '\t' => push_charged(out, "\\t", context),
-        control if control.is_control() => {
-            let escape = format!("\\u{{{:x}}}", u32::from(control));
-            push_charged(out, &escape, context)
-        }
-        other => {
-            context.charge_output(other.len_utf8() as u64)?;
-            out.push(other);
+    match escape(character) {
+        Some(escape) => push_charged(out, &escape, context),
+        None => {
+            context.charge_output(character.len_utf8() as u64)?;
+            out.push(character);
             Ok(())
         }
     }
+}
+
+/// The escape that stands for `character` in a string, or `None` for a character
+/// that stands for itself.
+fn escape(character: char) -> Option<Cow<'static, str>> {
+    match character {
+        '"' => Some(Cow::Borrowed("\\\"")),
+        '\\' => Some(Cow::Borrowed("\\\\")),
+        '\n' => Some(Cow::Borrowed("\\n")),
+        '\r' => Some(Cow::Borrowed("\\r")),
+        '\t' => Some(Cow::Borrowed("\\t")),
+        control if control.is_control() => {
+            Some(Cow::Owned(format!("\\u{{{:x}}}", u32::from(control))))
+        }
+        _ => None,
+    }
+}
+
+/// `text` as [`write_quoted`] writes it, without a charge.
+pub(crate) fn quoted(text: &str) -> String {
+    let mut out = String::from('"');
+    for character in text.chars() {
+        match escape(character) {
+            Some(escape) => out.push_str(&escape),
+            None => out.push(character),
+        }
+    }
+    out.push('"');
+    out
 }

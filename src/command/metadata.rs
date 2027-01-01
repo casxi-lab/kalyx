@@ -591,6 +591,17 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             V0_3,
             "SHA-256 digest of the encoding of a value, in hexadecimal",
         ),
+        Op::Program => (Input, V0_3, "result of a program"),
+        Op::Fn => (
+            Input,
+            V0_3,
+            "user function, bound to its name in the session",
+        ),
+        Op::Call => (
+            Input,
+            V0_3,
+            "result of a call of a user function that the session binds",
+        ),
         Op::IterRange => (
             Input,
             V0_3,
