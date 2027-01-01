@@ -35,6 +35,7 @@ use std::rc::Rc;
 
 use crate::context::{Storage, StorageCost};
 use crate::program::{CompiledProgram, StoredProgram, UserFunction};
+use crate::random::RandomStream;
 use crate::term::Term;
 use crate::{Context, Error, FaultKind, LimitScope, Result, Truth};
 
@@ -54,11 +55,11 @@ pub use collection::{
     Text, Tuple,
 };
 pub use kind::{
-    KIND_BINARY64, KIND_ITERATOR, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_PROGRAM, KIND_RECORD,
-    KIND_TERM, KIND_TEXT, KIND_TRUTH, KIND_TUPLE, KIND_USER_FUNCTION, KindDescriptor, KindId,
-    KindOrigin, KindRegistry, RESERVED_SLOTS, ReservedSlot, TagClass, VALUE_KINDS, classify_tag,
-    find_kind, find_kind_by_tag, find_reserved, find_reserved_by_tag, is_kind_name,
-    resolve_constructible_name, resolve_constructible_tag,
+    KIND_BINARY64, KIND_ITERATOR, KIND_LIST, KIND_MAP, KIND_POLYNOMIAL, KIND_PROGRAM,
+    KIND_RANDOM_STREAM, KIND_RECORD, KIND_TERM, KIND_TEXT, KIND_TRUTH, KIND_TUPLE,
+    KIND_USER_FUNCTION, KindDescriptor, KindId, KindOrigin, KindRegistry, RESERVED_SLOTS,
+    ReservedSlot, TagClass, VALUE_KINDS, classify_tag, find_kind, find_kind_by_tag, find_reserved,
+    find_reserved_by_tag, is_kind_name, resolve_constructible_name, resolve_constructible_tag,
 };
 pub(crate) use polynomial::push_charged;
 pub use polynomial::{BaseScalarRing, ErasedPolynomial};
@@ -170,6 +171,15 @@ impl Value {
     /// As [`from_truth`](Self::from_truth).
     pub fn from_binary64(value: Binary64Value, context: &mut Context) -> Result<Self> {
         Self::from_atom(KIND_BINARY64, value, context)
+    }
+
+    /// Constructs a `Value` of the `random-stream` kind (`0x4D`).
+    ///
+    /// # Errors
+    ///
+    /// As [`from_truth`](Self::from_truth).
+    pub fn from_random_stream(stream: RandomStream, context: &mut Context) -> Result<Self> {
+        Self::from_atom(KIND_RANDOM_STREAM, stream, context)
     }
 
     /// Constructs a `Value` of the `text` kind (`0x44`), caching the storage
@@ -422,6 +432,16 @@ impl Value {
             return None;
         }
         self.0.payload.downcast_ref::<Binary64Value>().copied()
+    }
+
+    /// Borrows the underlying [`RandomStream`] when this value has kind
+    /// `random-stream`.
+    #[must_use]
+    pub fn as_random_stream(&self) -> Option<&RandomStream> {
+        if self.0.descriptor.tag() != KIND_RANDOM_STREAM.tag() {
+            return None;
+        }
+        self.0.payload.downcast_ref::<RandomStream>()
     }
 
     /// Borrows the underlying [`Text`] when this value has kind `text`.

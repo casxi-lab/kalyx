@@ -542,7 +542,8 @@ re-exports.
   `kalyx::value::Value` of the kind `iterator`, `Answer::UserFunction` of a
   `kalyx::value::Value` of the kind `user-function`, `Answer::Program` of a
   `kalyx::value::Value` of the kind `program`, `Answer::Evidence` of a
-  `kalyx::Evidence`, `Answer::Binary64Value` of a `kalyx::value::Binary64Value`, and
+  `kalyx::Evidence`, `Answer::Binary64Value` of a `kalyx::value::Binary64Value`,
+  `Answer::RandomStream` of a `kalyx::random::RandomStream`, and
   `Answer::Polynomial` of a `kalyx::value::ErasedPolynomial`.
 - `QueryAnswer`, with private fields (`compile_fail,E0451`), `Clone` and
   `Debug`, built only by `execute` or `Session::execute` (`ask`, `f-ask`,
@@ -1047,7 +1048,7 @@ Operations of this release return `Settled::Value` of an `Answer::Term`,
 `Answer::List`, `Answer::AssumptionScope`, `Answer::Truth`, `Answer::Text`,
 `Answer::Tuple`, `Answer::Record`, `Answer::Map`, `Answer::Iterator`,
 `Answer::UserFunction`, `Answer::Program`, `Answer::Evidence`,
-`Answer::Binary64Value` or `Answer::Polynomial`;
+`Answer::Binary64Value`, `Answer::RandomStream` or `Answer::Polynomial`;
 `factor` and `apart` may also return `Settled::State(MathState::NotApplicable)`
 when complete factorization legitimately abandons a bounded verification method,
 and `approx` may return `Settled::State` with `MathState::NotConverged`,
@@ -2849,8 +2850,8 @@ and the table of value kinds has a row for every variant of `Answer`.
   `typed_values_are_stored_at_their_own_cost`, which compares the fields after
   the versions with those of the `answer` line of the same value for every kind
   but `term` and `list` (including `truth`, `text`, `tuple`, `record`, `map`,
-  `iterator`, `user-function`, `program`, `evidence`, `binary64` and
-  `polynomial`).
+  `iterator`, `user-function`, `program`, `evidence`, `binary64`,
+  `random-stream` and `polynomial`).
 
 ### CMD-R08
 

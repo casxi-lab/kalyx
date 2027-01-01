@@ -429,8 +429,11 @@ cost, is not a random operation: for example, a multimodular algorithm that
 takes its primes from a sequence written into its definition. A method whose
 result changes with the choices that it makes, such as Pollard's rho method,
 takes those choices from an explicit input, or its result names the method
-and the choices that it used. No operation of the library is random so far;
-the first random operation is planned for release 0.3. The guard of
+and the choices that it used. The random streams of the library,
+[`kalyx::random`](../components/random-stream/contract.md), are such inputs: a
+function that takes random bytes from a stream returns the stream that goes on
+after them. The operations of the command entry that use them are planned for
+release 0.3. The guard of
 `cargo xtask check` already rejects `RandomState` and `SystemTime` in library
 code, and the `rand` family of packages in `Cargo.lock`.
 

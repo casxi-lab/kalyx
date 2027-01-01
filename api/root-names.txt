@@ -44,6 +44,7 @@ numerical
 parse
 polynomial
 program
+random
 real_roots
 real_sets
 session

@@ -302,6 +302,24 @@ impl Integer {
         self.0.magnitude().to_radix_le(255)
     }
 
+    /// The two's complement of the integer with the least significant byte first,
+    /// in the fewest bytes that hold it with its sign: one byte for 0. Callers
+    /// charge the context first, by [`signed_length`](Self::signed_length).
+    pub(crate) fn to_signed_bytes(&self) -> Vec<u8> {
+        self.0.to_signed_bytes_le()
+    }
+
+    /// The number of bytes of [`to_signed_bytes`](Self::to_signed_bytes). A sign
+    /// needs a bit of its own, except that $-2^k$ needs only $k + 1$ bits.
+    pub(crate) fn signed_length(&self) -> u64 {
+        let bits = self.bits();
+        if self.is_negative() && self.significant_bits() == 1 {
+            (bits - 1) / 8 + 1
+        } else {
+            bits / 8 + 1
+        }
+    }
+
     /// The natural number of the base-255 `digits`, least significant first,
     /// or `None` when one of them is 255. Callers bound the number of digits
     /// and charge the context first.
