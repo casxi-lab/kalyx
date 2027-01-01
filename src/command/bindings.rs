@@ -210,8 +210,8 @@ pub(super) fn parse_term_binding<'a>(
 }
 
 /// Parses one `binding` operand (`name = expression`) into a
-/// `(name, FunctionValue)` pair using `operands::read_function` under an empty
-/// assumption scope, preserving the value's own `ErrorKind` with a shifted
+/// `(name, FunctionValue)` pair using `operands::read_function`, under an empty
+/// assumption scope without a call, preserving the value's own `ErrorKind` with a shifted
 /// span and operand cause frame on failure.
 pub(super) fn parse_function_binding<'a>(
     op_name: &'static str,

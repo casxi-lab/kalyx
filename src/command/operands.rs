@@ -1008,13 +1008,20 @@ pub(super) type NumericFunction = (
 );
 
 /// Reads `text` as a function value without assumptions but for those of its
-/// stored values: both steps of [`FunctionText`] at once.
+/// stored values: both steps of [`FunctionText`] at once. A text with a call has those
+/// of the session of `table`, which the functions have used, as a stored value has.
 pub(super) fn read_function(
     table: &Table<'_>,
     text: &str,
     context: &mut Context,
 ) -> Reading<FunctionValue> {
-    FunctionText::read(table, text, context)?.build(table, Assumptions::new(), context)
+    let read = FunctionText::read(table, text, context)?;
+    let scope = if calls::has_call(&read.tree) {
+        with_session_scope(table, Assumptions::new(), context)?
+    } else {
+        Assumptions::new()
+    };
+    read.build(table, scope, context)
 }
 
 /// Reads the text of `entry` as a record field identifier, without looking up

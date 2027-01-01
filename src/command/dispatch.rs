@@ -924,8 +924,8 @@ pub(super) fn run_checked(
 }
 
 /// What `operation` binds in the operands of `request`. `f-subs` and `approx` check the
-/// facts about a name of their `binding` with its value, so they bind nothing here, and
-/// the input of a minimal polynomial is a number.
+/// facts that the input has used about a name of their `binding` with its value, so they
+/// bind nothing here, and the input of a minimal polynomial is a number.
 const fn binds(operation: CommandOperation, request: &Request) -> Binds<'_> {
     use CommandOperation as Op;
     match operation {

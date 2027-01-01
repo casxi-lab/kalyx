@@ -855,6 +855,12 @@ does. Outside a session no operand has a function to call.
   `f-subs` and `approx` check the facts about a name of their `binding` with its value,
   so a call in their input uses them: `f-subs` of `a(t)` is 2 with `binding=t = 2` and
   fails with `FaultKind::OutsideDomain` with `binding=t = 0 - 2`.
+
+  A call on a right side of `f-subs` uses the facts of the session too. A right side with
+  a call has the assumptions of the session, whether the call has used them or not, as a
+  stored function value has those that it was computed under, and the answer names them,
+  also those about a symbol that is replaced. With `t: positive`, `f-subs` of `w - t` with
+  `binding=w = a(t)` and `binding=t = 1` is `-1 + t` under `t: positive`.
 - **States.** A call that ends in a state ends the operation in that state. The session
   stays as it is then, also after `session-set` and `Session::define`.
 - **Errors.** An error of reading the text has its span, as in every operand, and so
@@ -882,7 +888,8 @@ does. Outside a session no operand has a function to call.
   session with assumptions, a text with a call in which the operation binds symbols also
   charges the bytes of each text that names them and one unit for it, one unit, and one
   for each symbol with a fact; the facts that are left have to fit in `max_nodes` and
-  `max_storage_bytes`.
+  `max_storage_bytes`. A right side of `f-subs` with a call charges one unit and one for
+  each symbol with a fact.
 
 ### Session-scoped assumptions
 

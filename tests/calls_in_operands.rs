@@ -1061,6 +1061,38 @@ fn a_binding_that_is_wrong_fails_when_it_is_read() {
     }
 }
 
+// A right side can use the fact about a symbol that is replaced as well. This symbol in the
+// answer is the one outside, so the answer has the fact, as with a stored function value.
+#[test]
+fn the_answer_names_the_facts_that_a_right_side_has_used() {
+    let sign = "fn sg(u) := { if u > 0 then { 1 } else { 2 } }";
+    let session = &mut with(&[SQ, sign]);
+    value(session, "assume", "u: negative", &[]);
+    bind(session, "p", request("fexpr", "sg(u)", &[]));
+    bind(session, "q", request("fexpr", "0 - sg(u)", &[]));
+    for (bindings, written) in [
+        (["t = sg(u)", "u = 0 - sg(u)"], "4\ttrue\tu: negative"),
+        (["t = p", "u = q"], "4\ttrue\tu: negative"),
+        (["t = sg(u)", "u = 0 - 5"], "7\ttrue\tu: negative"),
+        (["t = sg(w)", "u = 0 - 5"], "Undecided"),
+        // Without a call nothing has used the fact.
+        (["t = 2", "u = 0 - 2"], "4\ttrue\t-"),
+        (["t = u", "u = 0 - 2"], "2 + u\ttrue\t-"),
+    ] {
+        let roles = bindings.map(|text| ("binding", text));
+        let request = request("f-subs", "t - u", &roles);
+        let found = shown(&run(session, &request, &mut context(Limits::new())));
+        let found = found.trim_start_matches("function-value\t");
+        assert_eq!(found, written, "{bindings:?}");
+    }
+    let absolute = "fn a(u) := { if u > 0 then { u } else { 0 - u } }";
+    let session = &mut with(&[absolute]);
+    value(session, "assume", "t: positive", &[]);
+    let roles = [("binding", "w = a(t)"), ("binding", "t = 1")];
+    let found = value(session, "f-subs", "w - t", &roles);
+    assert_eq!(found, "function-value\t-1 + t\ttrue\tt: positive");
+}
+
 // What an operation gave with a fact about its own symbol was wrong at the values that the
 // fact leaves out.
 #[test]
