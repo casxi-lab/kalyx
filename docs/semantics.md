@@ -577,7 +577,10 @@ where they are the name in an operand of the role `binding`, as
   its arguments are counted during reading only when the table holds the
   function and no local name hides it. An arity mismatch fails with `Syntax`,
   over the whole call for `f(a, b)` and from the name to the `)` for a call
-  form.
+  form. In a session an operand that is read with `input`, `literal_input` or
+  `binding` is read with the functions that the session binds, so `eval` of
+  `f(3) + 1` [calls `f`](components/session/contract.md#calls-in-operands); the
+  other operands, and every operand outside a session, call none.
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).
@@ -934,10 +937,11 @@ converge ends in `NotConverged`, `Undecided`, `IterationLimit` or
 `NotApplicable`. A `program` or a `call` ends in `Undecided` when the condition
 of an `if` is undecided, and in the state in which a command that it runs ends.
 An `iter-collect` or an `iter-step`, and a `program` or a `call` with a `for` over
-an iterator, ends in `Undecided` when the function of an `iter-filter` gives an
+an iterator, end in `Undecided` when the function of an `iter-filter` gives an
 undecided truth value, and in the state in which a call of a function of the
 iterator ends. A `session-set` ends in the state in which the operation that it
-runs ends.
+runs ends. An operation that runs a call in one of its operands ends in the
+state in which this call ends.
 
 **Answer lines.** Structured values of the
 [table of value kinds](#value-kinds) that do not fit a single term (`divrem`,

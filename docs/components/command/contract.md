@@ -390,7 +390,9 @@ The dispatch table holds 103 operations, and its
   The value of a request that commits, of whatever kind, is written as a
   `committed` line instead. `factor`, `apart`, `approx`, `program`, `call`,
   `iter-collect` and `iter-step` may also return a state, written as a `state` line,
-  and so may `session-set` when it runs one of them.
+  and so may `session-set` when it runs one of them. In a session so may every
+  operation with an operand that [calls a user
+  function](../session/contract.md#calls-in-operands).
 - `alg-at`, `contains`, `field-value`, `rel-and`, `rel-or` and `rel-not`
   enter a nested category of [the fallback line](#the-fallback-line), and so
   does `session-set` when it runs one of them.
@@ -1059,7 +1061,8 @@ which a command that they run ends; `iter-collect` and `iter-step`, and `program
 `call` with a `for` over an iterator, return `MathState::Undecided` when the function
 of an `iter-filter` gives `Truth::Unknown`, and the state in which a call of a
 function of the iterator ends; `session-set` returns the state in which the operation
-that it runs ends.
+that it runs ends; and every operation returns the state in which a call of a user
+function [in one of its operands](../session/contract.md#calls-in-operands) ends.
 `execute` does not follow
 [convention 17](../../conventions/public-api.md#17-no-implicit-conventions)
 for the exponent 0: `eval` and `expand` read their input with `parse`, so
@@ -3258,16 +3261,7 @@ registered, and none of its code has been extracted.
 
 ## Current deviations
 
-The group below changes what a caller sees: the parts that are not
-implemented yet.
-
-One part of this contract is planned for release 0.3 and not implemented yet:
-
-- **Calls in operands.** A call of a user function of the session in an operand of an
-  operation other than `program`, `fn` and `call` is not read yet and fails with
-  `Fault(Syntax)`, as the
-  [program contract](../program/contract.md#current-deviations) says. `session-set`
-  reads an operand as the operation that it runs does.
+None: the code and the tests follow every rule above.
 
 The deviations that [the fallback line](#the-fallback-line) asks for here are
 the examples and the generated requests that an operation entering a listed

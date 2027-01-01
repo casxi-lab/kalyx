@@ -142,6 +142,59 @@ fn an_operand_of_a_session_calls_its_functions() {
         ("subs", "x + 1", &[("binding", "x = sq(4)")], "17"),
         ("at", "x + 1", &[("point", "sq(2)")], "5"),
         ("col-elem", "pair(4)", &[("position", "sq(1)")], "5"),
+        (
+            "iter-range",
+            "sq(1)",
+            &[("end", "sq(2)")],
+            "iterator\titerator(range, next=1, end=4, step=1)\t-\t-",
+        ),
+    ] {
+        assert_eq!(value(session, operation, input, roles), expected, "{input}");
+    }
+}
+
+// A compiled expression keeps no parentheses around a value, as in a program, and the
+// operations that take the name of a value as their whole input take no call so.
+#[test]
+fn a_call_as_a_whole_is_its_value_where_a_literal_is_read() {
+    let session = &mut with(&[SQ, PAIR]);
+    bind(session, "l", request("literal", "[5]", &[]));
+    for (operation, input, expected) in [
+        ("col-len", "pair(1)", "2"),
+        ("literal", "(pair(1))", "list\tlist(1, 2)\t-\t-"),
+        ("literal", "[(l), sq(1)]", "list\tlist(list(5), 1)\t-\t-"),
+    ] {
+        assert_eq!(value(session, operation, input, &[]), expected, "{input}");
+    }
+    for (operation, input) in [
+        ("literal", "[(l), sin(1)]"),
+        ("simplify", "pair(1)"),
+        ("simplify", "(l)"),
+    ] {
+        let found = error(session, operation, input, &[]);
+        assert_eq!(found.kind(), UNSUPPORTED, "{input}");
+    }
+    assert_eq!(value(session, "simplify", "l", &[]), "list\tlist(5)\t-\t-");
+}
+
+// A function decides by the assumptions of the session, and the facts that the request
+// writes for its operation are not among them.
+#[test]
+fn a_function_runs_under_the_assumptions_of_the_session() {
+    let session = &mut with(&[OPEN]);
+    let scope = [("scope", "x: positive")];
+    let undecided = |session: &mut Session, roles: Roles| {
+        let c = &mut context(Limits::new());
+        shown(&run(session, &request("fexpr", "open(x) + y", roles), c))
+    };
+    assert_eq!(undecided(session, &[]), "Undecided");
+    assert_eq!(undecided(session, &scope), "Undecided");
+    value(session, "assume", "x: positive", &[]);
+    assert_eq!(undecided(session, &[]), undecided(session, &scope));
+    for (operation, input, roles, expected) in [
+        ("eval", "open(x) + 1", &[][..], "2"),
+        ("col-len", "[open(x)]", &[], "1"),
+        ("subs", "y", &[("binding", "y = open(x)")], "1"),
     ] {
         assert_eq!(value(session, operation, input, roles), expected, "{input}");
     }
@@ -573,6 +626,21 @@ fn a_call_that_ends_in_a_state_ends_the_operation() {
     let request = request("gcd", "open(x)", &[("right", "(")]);
     let outcome = run(session, &request, &mut context(Limits::new()));
     assert_eq!(shown(&outcome), "Undecided");
+}
+
+// The end points of a ball in a `binding` are expressions, and can have a call.
+#[test]
+fn an_end_point_of_a_ball_calls_a_function() {
+    let session = &mut with(&[SQ]);
+    let roles = |ball| [("precision", "20"), ("scope", "-"), ("binding", ball)];
+    let written = value(session, "approx", "x + 1", &roles("x = [4, 4]"));
+    let called = value(
+        session,
+        "approx",
+        "x + 1",
+        &roles("x = [sq(2), 2*sq(2) - 4]"),
+    );
+    assert_eq!(called, written);
 }
 
 // The names that stand for the values of calls are none of the operand's own.

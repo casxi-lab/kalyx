@@ -313,9 +313,9 @@ numerical evaluation on top of them. Its limits are:
   about symbols. A name can stand in an expression for a value that an
   expression can express, such as an algebraic number or a rational function,
   and for a whole operand that takes its kind, such as a set, a list of roots, a
-  scope or a precision. `fn` defines a function in a session, `call` and `program` call
-  it, and the operands of other operations cannot call it yet. Argument mode
-  and line mode answer each request independently. The interactive session has no
+  scope or a precision. `fn` defines a function in a session, which `call`, `program`
+  and the expressions and literals in the operands of other operations can call, but
+  not a condition, a set or a scope. Argument mode and line mode answer each request independently. The interactive session has no
   editing of a line beyond that of the terminal and no history, and after a
   Ctrl-C while it waits for a line it does not write its prompt again.
 - **Value encoding.** The library and the operations `encode-value`,
