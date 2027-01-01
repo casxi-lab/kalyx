@@ -395,7 +395,8 @@ with `FaultKind::InvalidBinding`.
 - **Requests that change a session.** `session-set`, `session-clear` and `assume`
   commit when they run. A stored result commits nothing, so it does not replace them.
 - **Engine version.** `kalyx::encoding::ENGINE_VERSION` is the one definition of class
-  1, and `compute_cache_key` writes what it holds. Two builds of one development
+  1, and `compute_cache_key` writes what it holds. Its methods `package`,
+  `wire_format` and `key_schema` read the three parts. Two builds of one development
   version, such as `0.3.0-dev.1`, have the same engine version though their code
   differs: a host that changes between such builds drops its stored results.
 
@@ -462,6 +463,74 @@ All are implemented, for the 52 value kinds that the registry holds so far:
 These entries cover all 53 constructible value kinds of releases 0.1 through
 0.3 (and reject the 4 reserved non-constructible slots `0xC0..=0xC3` with
 `FaultKind::Unsupported`).
+
+The engine version is read, and the input of a key is built, by these items of
+`kalyx::encoding`. The four enums and `CalledFunction` are `#[non_exhaustive]`; the
+fields of `EngineVersion`, `CacheKey` and `CacheKeyInput` are private.
+
+```rust
+pub const ENGINE_VERSION: EngineVersion
+
+impl EngineVersion {
+    pub const fn package(&self) -> &'static str // class 1 (a)
+    pub const fn wire_format(&self) -> u8       // class 1 (b)
+    pub const fn key_schema(&self) -> u8        // class 1 (c)
+}
+
+impl CacheKey {
+    pub const fn as_bytes(&self) -> &[u8; 32]
+}
+
+pub struct CalledFunction<'a> {
+    pub name: &'a str,
+    pub arity: u64,
+    pub digest: [u8; 32], // `value_digest` of the function
+}
+
+impl<'a> CalledFunction<'a> {
+    pub const fn new(name: &'a str, arity: u64, digest: [u8; 32]) -> Self
+}
+
+pub enum VariableBinding {
+    FreeSymbolic,
+    SessionBound,
+}
+
+pub enum EvaluationMode<'a> {
+    Exact,
+    Approximate(&'a Precision),
+}
+
+pub enum EnvironmentAnchor<'a> {
+    Stateless,
+    CallTable(&'a [CalledFunction<'a>]),
+    SessionVersion {
+        version: u64,
+        call_table: Option<&'a [CalledFunction<'a>]>,
+    },
+}
+
+pub enum ExternalDependency {
+    None,
+    FileOrDevice,
+}
+
+impl<'a> CacheKeyInput<'a> {
+    pub const fn new(request: &'a Request) -> Self
+    pub const fn with_compiled_input(self, value: &'a Value) -> Self
+    pub const fn with_dependencies(self, list: &'a [(&'a str, &'a Value)]) -> Self
+    pub const fn with_bound_variables(self, list: &'a [(&'a str, VariableBinding)]) -> Self
+    pub const fn with_explicit_domain(self, label: &'a str) -> Self
+    pub const fn with_assumptions(self, scope: &'a Assumptions) -> Self
+    pub const fn with_mode(self, mode: EvaluationMode<'a>) -> Self
+    pub const fn with_anchor(self, anchor: EnvironmentAnchor<'a>) -> Self
+    pub const fn with_io_dependency(self, dependency: ExternalDependency) -> Self
+}
+```
+
+Without a `with_` method the input has no compiled input, no dependency, no variable,
+no domain label, the empty scope, the mode `Exact`, the anchor `Stateless` and no
+external dependency.
 
 ## Testing obligations
 
