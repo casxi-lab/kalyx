@@ -578,9 +578,11 @@ where they are the name in an operand of the role `binding`, as
   function and no local name hides it. An arity mismatch fails with `Syntax`,
   over the whole call for `f(a, b)` and from the name to the `)` for a call
   form. In a session an operand that is read with `input`, `literal_input` or
-  `binding` is read with the functions that the session binds, so `eval` of
+  `binding`, and the numbers behind `abs:` and `rel:` in a `precision`, are read with the
+  functions that the session binds, so `eval` of
   `f(3) + 1` [calls `f`](components/session/contract.md#calls-in-operands); the
-  other operands, and every operand outside a session, call none.
+  other operands call none, apart from those of `program`, `fn` and `call`, and neither
+  does an operand outside a session.
 - **Commands in programs.** `run NAME(e1, ...)` names one of the 22 commands
   that
   [a program may run](components/syntax/contract.md#commands-that-a-program-may-run).

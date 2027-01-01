@@ -123,8 +123,8 @@ operands such as `kalyx eval -2` evaluate `-2` unambiguously without needing a
   `OPERATION` is a usage error (exit `2`).
 
 Because no literal writes an iterator, `iter-map`, `iter-filter`, `iter-zip`,
-`iter-collect`, and `iter-step` produce a value only in a session that binds one and
-always return an error in stateless argument and line modes.
+`iter-collect`, and `iter-step` produce a value only in a session that binds one, or a
+function that gives one, and always return an error in stateless argument and line modes.
 
 ### `kalyx repl` subcommand dispatch
 

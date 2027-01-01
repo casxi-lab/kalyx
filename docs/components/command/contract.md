@@ -862,9 +862,7 @@ request with several errors has. These operations take another order, and
   as a syntax tree, and build its value in step 8. So an error of that
   value, such as a division by zero, comes after the errors of the roles:
   `fexpr` of `0^(-1)` with `scope` of `x: foo` fails with `Syntax` at the
-  operand 1, and without `scope` with `DivisionByZero` at the operand 0. The
-  [calls of user functions](../session/contract.md#calls-in-operands) in such an
-  `input` run in step 8 too, and those in any other operand when it is read.
+  operand 1, and without `scope` with `DivisionByZero` at the operand 0.
 - **The optional roles together.** `precision` and `ball` check, after they
   read `input` and before they read a role, that the optional roles of the
   request are one of the sets that

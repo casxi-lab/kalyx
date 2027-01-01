@@ -1146,8 +1146,8 @@ expose controlled iteration through `execute`,
 are non-mutating and can be requested without a session. No literal writes an
 iterator, though, so `iter-map`, `iter-filter`, `iter-zip`, `iter-collect` and
 `iter-step` give a value
-only in a session that binds one; `execute` without a session always ends them
-with an error. `iter-product` reads only its repeatable
+only in a session that binds one or a function that gives one; `execute` without a
+session always ends them with an error. `iter-product` reads only its repeatable
 `source` role (`Reads::RolesOnly`) and ignores `input` in `Request` and line
 mode (while argument mode of the command-line program rejects any non-empty
 positional argument with a usage error); the other eleven read `input`. A program can
@@ -1159,7 +1159,7 @@ positional argument with a usage error); the other eleven read `input`. A progra
 | `iter-counter` | `input`, `step` (optional, default `1`), all `literal_input` | `Answer::Iterator` | Reads `input` and optional `step`; converts `start` (operand `0`) and `step` as exact integers, rejecting zero `step` with `FaultKind::InvalidInterval` at `step`'s index; constructs the unbounded counter via `IteratorValue::counter` |
 | `iter-repeat` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input` of any kind, keeping an unbound bare symbol as a symbol term; constructs the unbounded constant iterator via `IteratorValue::repeat` |
 | `iter-list` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input`; constructs the list cursor via `IteratorValue::list` (`FaultKind::Unsupported` if not a `list`) |
-| `iter-map` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `function`; verifies `input` is an `iterator` at operand `0`, then `function` is a `user-function` at `function`'s index, which only the name of a binding can give; constructs the iterator of its results via `IteratorValue::map` |
+| `iter-map` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `function`; verifies `input` is an `iterator` at operand `0`, then `function` is a `user-function` at `function`'s index, which only the name of a binding or a [call](../session/contract.md#calls-in-operands) can give; constructs the iterator of its results via `IteratorValue::map` |
 | `iter-filter` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads and checks its operands like `iter-map`; constructs the iterator of the accepted elements via `IteratorValue::filter` |
 | `iter-zip` | `input`, `right` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `right`; verifies `input` is an `iterator` at operand `0`, then `right` is an `iterator` at `right`'s index; constructs the paired iterator via `IteratorValue::zip` |
 | `iter-product` | `source` (repeatable `0+`, `literal_input`); `input` and `variable` ignored | `Answer::Iterator` | Reads every `source` entry in table order before any kind check; verifies each `source` is a `list` at its own operand index; constructs the Cartesian product via `IteratorValue::product` (zero sources yields the single empty tuple; any empty source short-circuits to an empty iterator without retaining all sources) |

@@ -315,9 +315,10 @@ numerical evaluation on top of them. Its limits are:
   and for a whole operand that takes its kind, such as a set, a list of roots, a
   scope or a precision. `fn` defines a function in a session, which `call`, `program`
   and the expressions and literals in the operands of other operations can call, but
-  not a condition, a set or a scope. Argument mode and line mode answer each request independently. The interactive session has no
-  editing of a line beyond that of the terminal and no history, and after a
-  Ctrl-C while it waits for a line it does not write its prompt again.
+  not a condition, a set or a scope. Argument mode and line mode answer each request
+  independently. The interactive session has no editing of a line beyond that of the
+  terminal and no history, and after a Ctrl-C while it waits for a line it does not
+  write its prompt again.
 - **Value encoding.** The library and the operations `encode-value`,
   `decode-value` and `value-digest` cover the 52 value kinds that exist so far.
   `kalyx::encoding::compute_cache_key` gives the key under which a host can
