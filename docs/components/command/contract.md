@@ -141,18 +141,19 @@ this contract for:
   instead of 15, where quotients stand in one another in an operand, as in one
   from 9 on instead of 26, where several `piecewise` are added, as in one from
   13 on instead of 20, and with a higher `order`, as in one from the order 4 on
-  instead of 12, and in one from 2 on instead of 3; others run out later; by
-  this change and the first one together, a nesting that is multiplied by 0, as
-  in one from 4 layers on instead of 8, and of 5 before this change; these are
-  examples that were found by trying and no bound, so that other requests, also
-  of other kinds, can lose more; the value and the condition that are written
-  differently, also for an input without an `and` or an `or`, so that no rule
-  says which lines of `f-diff` keep their bytes; answers that said that there is
-  no derivative and give it now, and errors `OutsideDomain` that are answers
-  now, where one operand of an `and` or an `or` decides it and another one has
-  no truth value; answers with a condition that held nowhere and that are
-  `OutsideDomain` now; answers that were right in release 0.2 and are wrong now,
-  at points beside which the input has no value; and, in the text about the
+  instead of 12, and in one from 2 on instead of 3, also in sums and products of
+  two short `piecewise`, as in one from 7 on instead of 8; others run out later;
+  by this change and the first one together, a nesting that is multiplied by 0,
+  as in one from 4 layers on instead of 8, and of 5 before this change; these
+  are examples that were found by trying and no bound, so that other requests,
+  also of other kinds, can lose more; the value and the condition that are
+  written differently, also for an input without an `and` or an `or`, so that no
+  rule says which lines of `f-diff` keep their bytes; answers that said that
+  there is no derivative and give it now, and errors `OutsideDomain` that are
+  answers now, where one operand of an `and` or an `or` decides it and another
+  one has no truth value; answers with a condition that held nowhere and that
+  are `OutsideDomain` now; answers that were right in release 0.2 and are wrong
+  now, at points beside which the input has no value; and, in the text about the
   first change, that the condition of `f-diff` no longer loses its truth value
   where it was true, the numbers of layers of `f-diff` in `y` and one number of
   units of `max_work`; all as listed in
@@ -1348,9 +1349,10 @@ answer is `x != 0` in release 0.3 and `true` in the others. The *third change*
 is about the points where an operand of an `and` or an `or` has no truth value,
 in the conditions that `f-diff` writes. The paragraph "The third change" lists
 it. It changes `f-diff` alone, **also where nothing cancels**. An `f-diff` in
-`y` of `piecewise(or(y < 1, 1/x != 1), y, 5)` tells release 0.3 from release 0.2
-and from the builds between them without this change: `x != 0` is an operand of
-the condition of the answer in the others and not in release 0.3.
+`y` of `piecewise(or(y < 1, 1/x != 1), y, 5)` without a `scope` tells release
+0.3 from release 0.2 and from the builds between them without this change:
+`x != 0` is an operand of the condition of the answer in the others and not in
+release 0.3.
 
 The 58 lines of [`vectors/r02.tsv`](#the-answer-vectors-across-releases) keep
 their bytes. The first change also keeps the bytes of every request in which
@@ -1602,13 +1604,14 @@ with 21 layers at the earliest, of `max_depth`, or, for `subs`, also of
 `max_work`: `eval` with layers that hold `and` around `or` had answers up to 31
 layers and has none from 21 on. In all operations a request that failed with
 another error can fail with `ResourceLimit` instead (C8): with the calls $r_n$,
-`f-subs` from 2 layers on, `f-diff` in `y` from 3 on, and `f-refine` and
-`f-diff` in `x` from 4 on. `f-subs` and `subs` also run out without any nesting
-where the bound value makes a part of the kept call too large, since they
-compute it now: `subs` of `0*piecewise(x > 1, 1/x, t^4000)` with `t = x^2` was
-`0*x^(-1)` and fails with `ResourceLimit` of `max_exponent`. These numbers are
-the earliest that were found and not a bound. In the other direction, some
-nestings that ran out of a limit in release 0.2 have an answer now (C6).
+`f-subs` from 2 layers on, `f-diff` in `y` from 3 on (without the third change,
+from 4 on), and `f-refine` and `f-diff` in `x` from 4 on. `f-subs` and `subs`
+also run out without any nesting where the bound value makes a part of the kept
+call too large, since they compute it now: `subs` of
+`0*piecewise(x > 1, 1/x, t^4000)` with `t = x^2` was `0*x^(-1)` and fails with
+`ResourceLimit` of `max_exponent`. These numbers are the earliest that were
+found and not a bound. In the other direction, some nestings that ran out of a
+limit in release 0.2 have an answer now (C6).
 
 **The second change: substitution, `f-series` and `f-ask`.** It changes results
 of `f-subs`, `subs`, `f-series` and `f-ask` and of no other operation of release
@@ -2042,6 +2045,20 @@ $p_0$ is `y`. The limit is mostly `max_work`:
 | | `piecewise(and(x > 1, 1/y > 1), x, 1)` | `y: real` | 4 (3) | 3 (3) |
 | | `piecewise(and(1/x != 1, 1/(y - 1) != 1), 1, 1)` | | 5 (4) | 4 (4) |
 | | `piecewise(and(x < 1, 1/(y + 1) != 0, or(1/y != 1, y > 0)), undefined, 1)` | | 12 (11) | 4 (4) |
+| | `piecewise(and(x > 0, y/x < 1), 1, 0)` | `x: real, y: real` | 4 (3) | 3 (3) |
+| | `piecewise(and(y > 0, x > 0), 1, 0) + piecewise(or(y > 0, y < x), 1, 0)` | `y: real` | 8 (7) | 7 (7) |
+| | `piecewise(or(y > 0, x > 0), 1, 0)*piecewise(or(y < 1, y < x), y, 0)` | `y: real` | 8 (7) | 7 (7) |
+
+The last three rows are everyday requests: they have no pole or one only, and
+run out with a higher `order`. Sums and products of two such `piecewise` lose
+more answers than they get. That was measured for the 861 sums and the 861
+products of each two of 42 short `piecewise` with one `and` or one `or` of two
+comparisons without a pole, for `f-diff` in `x`, without a `scope` and with
+`x: real`, with each `order` from 1 to 12 and computing only. Of 27,857 requests
+with an answer in release 0.2, 341 have none now, all with an `order` from 6 to
+9, and 2 others get one. Single functions of everyday kinds, such as absolute
+values, tax brackets, splines and densities, rarely lose an answer: of 254 in
+the same way, one request lost it, with the `order` 3, and 137 got one.
 
 Small requests with an `order` of 1 or 2 can lose their answer, too: many of
 them have a function such as `log` or `acos` in an operand, or a comparison such

@@ -738,6 +738,10 @@ differentiates `self` with respect to `variable` `order` times under
   `is_real(u)` where the `scope` does not prove `u` real. For an operand that
   holds a `piecewise`, a `substitute` or a `derivative`, `defined(u)` takes the
   place of its domain, which can be exponentially longer than nested ones are.
+  Such a condition can hold at the end of a domain and not beside it, as $y \le 1$
+  for $\operatorname{asin}(y)$. Therefore a step never chooses a branch of an
+  inner `piecewise` by the guards around it: each `piecewise` keeps its own
+  `stability(g)`.
   The guards make a condition longer, above all where a `piecewise` stands in
   the condition of another one:
   [changed results of released operations](../command/contract.md#changed-results-of-released-operations)
