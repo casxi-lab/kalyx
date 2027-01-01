@@ -1,11 +1,14 @@
 //! The conditions on the domain that a substitution and the results of
-//! `f-ask`, `f-series` and `series-coeff` have: the sections FEX-R12, FEX-R13
-//! and `f-ask` of `docs/components/functions/contract.md` state the rules, and
-//! `docs/components/session/contract.md` states that of `series-coeff`.
+//! `f-ask`, `f-diff`, `f-series` and `series-coeff` have: the sections FEX-R11,
+//! FEX-R12, FEX-R13 and `f-ask` of `docs/components/functions/contract.md` state
+//! the rules, and `docs/components/session/contract.md` states that of
+//! `series-coeff`.
 //!
-//! The rows of `tests/fixtures/domain_conditions.tsv` are single requests with
-//! their answers. The other tests measure nested requests: the work of each
-//! grows at most like a fourth power of the layers.
+//! The rows of `tests/fixtures/domain_conditions.tsv` and of
+//! `tests/fixtures/f_diff_conditions.tsv` are single requests with their
+//! answers. The other tests measure nested requests: the work of each grows at
+//! most like a fourth power of the layers, and that of `f-diff` stays near what
+//! it was before its conditions had a truth value.
 
 #![allow(
     clippy::panic,
@@ -29,9 +32,11 @@ fn context() -> Context {
 // ---------------------------------------------------------------------------
 // Single requests
 
+const SUBSTITUTIONS: &str = include_str!("fixtures/domain_conditions.tsv");
+const DERIVATIVES: &str = include_str!("fixtures/f_diff_conditions.tsv");
 const HEADER: &str = "case\tstored\toperation\tvariable\tinput\toperands\tanswer\tvalues";
 
-/// A row of the fixture; a column without content is `-` there.
+/// A row of a fixture; a column without content is `-` there.
 struct Row {
     case: &'static str,
     /// The name and the request whose result a session stores before.
@@ -53,8 +58,8 @@ fn request(operation: &str, variable: &str, input: &str, operands: &str) -> Requ
     })
 }
 
-fn rows() -> Vec<Row> {
-    let mut lines = include_str!("fixtures/domain_conditions.tsv").lines();
+fn rows(table: &'static str) -> Vec<Row> {
+    let mut lines = table.lines();
     assert_eq!(lines.next(), Some(HEADER));
     let read = |line: &'static str| {
         let columns: Vec<&str> = line.split('\t').collect();
@@ -119,10 +124,12 @@ fn answer_of(row: &Row) -> String {
 
 #[test]
 fn the_requests_of_the_fixture_have_their_answers() {
-    let rows = rows();
-    assert_eq!(rows.len(), 281);
-    for row in rows {
-        assert_eq!(answer_of(&row), row.answer, "{}", row.case);
+    for (table, count) in [(SUBSTITUTIONS, 281), (DERIVATIVES, 37)] {
+        let rows = rows(table);
+        assert_eq!(rows.len(), count);
+        for row in rows {
+            assert_eq!(answer_of(&row), row.answer, "{}", row.case);
+        }
     }
 }
 
@@ -169,7 +176,7 @@ fn value_at(fields: &[&str], point: &str) -> Option<String> {
 #[test]
 fn the_answers_of_the_fixture_have_the_derived_values() {
     let (mut checked, mut undecided) = (0, 0);
-    for row in rows().iter().filter(|row| row.values != "-") {
+    for row in rows(SUBSTITUTIONS).iter().filter(|row| row.values != "-") {
         let fields: Vec<&str> = row.answer.split(" | ").collect();
         for entry in row.values.split("; ") {
             let (point, expected) = entry.split_once(": ").unwrap();
@@ -187,6 +194,79 @@ fn the_answers_of_the_fixture_have_the_derived_values() {
         }
     }
     assert_eq!((checked, undecided), (127, 111));
+}
+
+/// `condition` with `0` in place of every `derivative(...)`, as if each of them had
+/// a value.
+fn with_every_derivative(condition: &str) -> String {
+    let mut text = String::from(condition);
+    while let Some(start) = text.find("derivative(") {
+        let mut open = 0;
+        let end = text[start..].find(|c| {
+            open += i32::from(c == '(') - i32::from(c == ')');
+            c == ')' && open == 0
+        });
+        text.replace_range(start..=start + end.unwrap(), "0");
+    }
+    text
+}
+
+// `f-diff` answers most of these requests with a formal `derivative`, which
+// `approx` does not evaluate. The derivative exists at the points, so the
+// condition of the answer has to be true there once every derivative that it asks
+// for counts as one. The rows with a `derivative` in the input are left out, and so
+// are those of the end of a domain: this check cannot see that a derivative does
+// not exist, and their conditions are too long for the default limits of `approx`.
+#[test]
+fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
+    let mut checked = 0;
+    for row in rows(DERIVATIVES) {
+        let fields: Vec<&str> = row.answer.split(" | ").collect();
+        let points = row.values.split("; ").map(|v| v.split_once(": ").unwrap());
+        if row.request.input.contains("derivative(") || row.case.starts_with("end of a domain") {
+            continue;
+        }
+        for (point, value) in points {
+            let condition = with_every_derivative(fields[2]);
+            let holds = approximate(&format!("piecewise({condition}, 1, 0)"), point);
+            let holds = holds.unwrap_or_else(|| panic!("{} at {point}", row.case));
+            assert_eq!(
+                holds == "[1, 1]",
+                value != "none",
+                "{} at {point}",
+                row.case
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 35);
+}
+
+// Many answers of the fixture are the formal derivative of the whole input. With a
+// factor in front they hold the guard that the step writes, which has to have a truth
+// value where one operand of the `or` has none. The derivative is 2 at each point.
+#[test]
+fn a_guard_of_f_diff_has_a_truth_value_where_an_operand_has_none() {
+    let c = &mut context();
+    for (operand, point) in [
+        ("z < 1", "z = i, y = -1"),
+        ("is_positive(1/x)", "x = 0, y = -1"),
+        ("log(x) > 0", "x = -1, y = -1"),
+        ("piecewise(t > 0, 1/x, 1) != 1", "t = 1, x = 0, y = -1"),
+        (
+            "piecewise(or(y < 1, 1/(x - 1) != 1), y, 1) < 2, 1/(x - 2) != 1",
+            "x = 2, y = -1",
+        ),
+    ] {
+        let input = format!("2*piecewise(or(y < 1, {operand}), y, 5)");
+        let value = FunctionValue::parse(&input, Assumptions::new(), c).unwrap();
+        let value = value.differentiate("y", 1, c).unwrap();
+        let term = value.term().display(c).unwrap();
+        assert!(term.starts_with("piecewise("), "{input} gives {term}");
+        let condition = with_every_derivative(&value.condition().display(c).unwrap());
+        let holds = approximate(&format!("piecewise({condition}, 1, 0)"), point);
+        assert_eq!(holds.as_deref(), Some("[1, 1]"), "{input} at {point}");
+    }
 }
 
 // The condition that a caller gives need not say where the term has a value. A
@@ -665,5 +745,203 @@ fn the_work_of_a_coefficient_is_at_most_that_of_its_series() {
         }
         let pairs = assert_doublings(name, &measured);
         assert_eq!(pairs, measured.len() - 1, "{name}");
+    }
+}
+
+/// The nested requests of `f-diff` in `y`, each with the work that it took for the
+/// numbers of layers or of poles of its kind, before its conditions had a truth
+/// value: for the first derivative, that with `scope=y: real`, the second one, and
+/// that with the scope.
+type Derivatives = (&'static str, Text, [&'static [u64]; 4]);
+
+/// A `piecewise` in the condition or in the branches of another one, whose condition
+/// has an operand without a value at a pole.
+fn nested_derivatives() -> [Derivatives; 6] {
+    let layer = |text: &'static str| {
+        nested("y", move |q, i| {
+            text.replace('Q', q).replace('N', &(i + 1).to_string())
+        })
+    };
+    [
+        (
+            "in a condition",
+            layer("piecewise(or(Q < N, 1/(x - N) != 1), y, N)"),
+            [
+                &[2_990, 12_684, 188_648],
+                &[3_223, 13_489, 199_893],
+                &[5_455, 21_745, 331_323],
+                &[5_813, 23_163, 352_421],
+            ],
+        ),
+        (
+            "in a condition, with an order",
+            layer("piecewise(or(Q < N, 1/(x - N) < 1), y, N)"),
+            [
+                &[2_539, 10_241, 152_393],
+                &[2_789, 11_295, 166_227],
+                &[4_546, 17_492, 264_794],
+                &[4_931, 19_315, 290_977],
+            ],
+        ),
+        (
+            "in a branch",
+            layer("piecewise(or(y < N, 1/(x - N) != 1), Q, N)"),
+            [
+                &[2_389, 9_478, 37_361],
+                &[4_070, 9_098, 23_042],
+                &[4_155, 24_516, 139_315],
+                &[30_155, 80_573, 265_769],
+            ],
+        ),
+        (
+            "in a branch, with poles in y",
+            layer("piecewise(or(y < N, 1/(y - N) != 1), Q, N)"),
+            [
+                &[2_380, 9_445, 37_280],
+                &[3_589, 10_305, 32_441],
+                &[4_204, 23_727, 136_846],
+                &[26_225, 100_489, 390_609],
+            ],
+        ),
+        (
+            "in both branches",
+            layer("piecewise(or(y < N, 1/(x - N) != 1), Q, Q + N)"),
+            [
+                &[3_114, 20_562, 367_043],
+                &[8_991, 60_763, 1_689_087],
+                &[5_216, 47_296, 978_853],
+                &[66_629, 589_220], // 24,337,494 for 8 layers
+            ],
+        ),
+        (
+            "in both branches, with poles in y",
+            layer("piecewise(or(y < N, 1/(y - N) != 1), Q, Q + N)"),
+            [
+                &[3_096, 20_418, 364_379],
+                &[6_421, 38_242, 725_862],
+                &[5_234, 46_086, 962_139],
+                &[37_000, 241_739, 4_415_887],
+            ],
+        ),
+    ]
+}
+
+/// A `piecewise` whose condition joins many operands without a value at a pole.
+fn joined_derivatives() -> [Derivatives; 4] {
+    let many = |start: &'static str, pole: &'static str| -> Text {
+        Box::new(move |count| {
+            let poles = (1..=count).map(|i| pole.replace('N', &i.to_string()));
+            let poles: Vec<String> = poles.collect();
+            format!("piecewise({start}, {}), y, 5)", poles.join(", "))
+        })
+    };
+    [
+        (
+            "`or`",
+            many("or(y < 1", "1/(x - N) != 1"),
+            [
+                &[2_429, 4_667, 9_638, 20_641, 44_745],
+                &[2_320, 4_353, 8_964, 19_331, 42_344],
+                &[4_869, 9_372, 19_357, 41_484, 89_994],
+                &[15_556, 27_246, 53_267, 111_020, 237_803],
+            ],
+        ),
+        (
+            "`or`, with poles in y",
+            many("or(y < 1", "1/(y - N) != 1"),
+            [
+                &[2_423, 4_643, 9_578, 20_509, 44_469],
+                &[2_321, 4_675, 10_073, 22_292, 49_485],
+                &[4_960, 9_583, 19_876, 42_755, 93_041],
+                &[16_234, 33_209, 71_744, 159_583, 354_615],
+            ],
+        ),
+        (
+            "`and`",
+            many("and(y > 1", "1/(x - N) != 1"),
+            [
+                &[2_847, 5_472, 11_385, 24_596, 53_809],
+                &[2_894, 5_514, 11_471, 24_944, 54_951],
+                &[6_555, 12_702, 26_537, 57_414, 125_669],
+                &[18_295, 32_528, 64_663, 136_902, 297_095],
+            ],
+        ),
+        (
+            "`and`, with poles in y",
+            many("and(y > 1", "1/(y - N) != 1"),
+            [
+                &[882, 1_698, 3_528, 7_604, 16_570],
+                &[2_909, 5_565, 11_665, 25_435, 56_071],
+                &[1_879, 3_357, 6_643, 13_899, 29_765],
+                &[21_257, 40_864, 85_847, 187_338, 412_351],
+            ],
+        ),
+    ]
+}
+
+/// Asserts that the work of each request is at most `bound` times what it was; the
+/// bound depends on the name of the shape and on the number of layers or poles.
+fn assert_work_of_f_diff(
+    shapes: &[Derivatives],
+    counts: &[usize],
+    bound: impl Fn(&str, usize) -> u64,
+) {
+    for (name, shape, table) in shapes {
+        let kinds = [("1", ""), ("1", "y: real"), ("2", ""), ("2", "y: real")];
+        for ((order, scope), measured) in kinds.into_iter().zip(table) {
+            for (&count, before) in counts.iter().zip(*measured) {
+                let request = Request::new("f-diff", "y", &shape(count));
+                let request = request.with_operand("order", order);
+                let request = match scope {
+                    "" => request,
+                    scope => request.with_operand("scope", scope),
+                };
+                let after = work(&request);
+                assert!(
+                    after <= bound(name, count) * before,
+                    "{name}, order {order}, `{scope}`, {count}: {before}, {after}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_work_of_f_diff_on_nested_conditions_stays_near_what_it_was() {
+    assert_work_of_f_diff(&nested_derivatives(), &[2, 4, 8], |name, layers| {
+        if name.starts_with("in a condition") && layers == 8 {
+            8
+        } else {
+            4
+        }
+    });
+}
+
+#[test]
+fn the_work_of_f_diff_on_many_operands_stays_near_what_it_was() {
+    assert_work_of_f_diff(&joined_derivatives(), &[2, 4, 8, 16, 32], |_, _| 4);
+}
+
+/// Operands that always have a value, and operands that all give the value that they share,
+/// need no condition: to find that out must not take a comparison of each two of them.
+#[test]
+fn the_work_of_f_diff_does_not_grow_with_each_two_operands() {
+    for (part, measured) in [
+        ("y <= N", [(16, 18_975), (64, 91_569)]),
+        ("1/y <= N", [(16, 25_330), (64, 123_020)]),
+    ] {
+        for (count, before) in measured {
+            let parts = (1..=count).map(|i| part.replace('N', &i.to_string()));
+            let parts: Vec<String> = parts.collect();
+            let input = format!("piecewise(or({}), y, 5)", parts.join(", "));
+            let request = Request::new("f-diff", "y", &input)
+                .with_operand("order", "1")
+                .with_operand("scope", "y: real");
+            let after = work(&request);
+            assert!(
+                after * 5 <= before * 6,
+                "{part}, {count}: {before}, {after}"
+            );
+        }
     }
 }
