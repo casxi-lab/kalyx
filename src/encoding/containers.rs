@@ -1,4 +1,5 @@
-//! The strict decoder of the values that hold other values, and of strings.
+//! The strict decoder of the values that hold other values, of programs and of
+//! strings.
 //!
 //! [`read_nested`] is one loop over a stack of the open values, so no nesting
 //! of the input uses the native stack. Each value goes through the same steps:
@@ -12,17 +13,19 @@
 //! before the fault, and the value is rejected after the last byte.
 //!
 //! The parts are moved into their container, and a [`Value`] is made only of the
-//! whole value and of a value that a stage holds, so the work is linear in the
-//! nesting.
+//! whole value and of a value that a stage holds or a function has captured, so
+//! the work is linear in the nesting.
 
 use super::codes::LIST_TAG;
 use super::fields::{Standing, larger};
 use super::keys::{read_key_after, read_name_after};
 use super::payload::broken;
+use super::programs::{is_accepted_head, read_body, read_head, read_program};
 use super::reader::Reader;
 use super::stages::StageTable;
 use super::{AtomKind, CoveredKind, NestingKind, covered_kind, invalid, read_atom};
 use crate::context::Storage;
+use crate::program::{CompiledFunction, CompiledProgram, UserFunction};
 use crate::value::{
     Key, KindDescriptor, MapKey, Tree, Value, container, finished, grow, resolve_constructible_tag,
 };
@@ -71,6 +74,8 @@ enum OpenContent {
     Record(Vec<String>, Vec<Tree<Value>>),
     Map(Vec<MapKey>, Vec<Tree<Value>>),
     Iterator(StageTable),
+    /// The captured values of a function.
+    Function(CompiledFunction, Vec<String>, Vec<Value>),
 }
 
 /// A value whose parts are being read.
@@ -99,19 +104,21 @@ struct NestedReader<'a> {
     input: Input<'a>,
     /// The open values, the innermost last.
     open: Vec<OpenValue>,
-    /// Whether some atom is one that the library cannot hold.
+    /// Whether some atom, function or program is one that the library cannot
+    /// hold.
     is_rejected: bool,
     /// The whole value, once it was read.
     root: Option<Tree<Value>>,
 }
 
 /// Reads the payload of a string or of a value with parts of the kind `covered`,
-/// which ends the input of `reader`; `None` when the library cannot hold an atom
-/// in it.
+/// which ends the input of `reader`; `None` when the library cannot hold it or an
+/// atom in it.
 ///
 /// Charges one unit for a string and for opening and closing each value with
-/// parts, the comparisons of the keys, the charges of each atom and of each
-/// stage, and those of the constructors of the value.
+/// parts, for reading a program, for each node of its syntax and that of a
+/// function, the comparisons of the names and keys, the charges of each atom and
+/// of each stage, and those of the constructors of the value.
 ///
 /// # Errors
 ///
@@ -203,8 +210,8 @@ impl NestedReader<'_> {
         }))
     }
 
-    /// Reads a string, or opens a value with parts, after its tag, with
-    /// `around` levels around it.
+    /// Reads a string or a program, or opens a value with parts, after its tag,
+    /// with `around` levels around it.
     fn begin(
         &mut self,
         covered: CoveredKind,
@@ -230,10 +237,48 @@ impl NestedReader<'_> {
             }
             CoveredKind::Nesting(NestingKind::Map) => OpenContent::Map(Vec::new(), Vec::new()),
             CoveredKind::Nesting(NestingKind::Iterator) => OpenContent::Iterator(StageTable::new()),
+            CoveredKind::Nesting(NestingKind::Function) => {
+                return self.begin_function(around, context);
+            }
+            CoveredKind::Nesting(NestingKind::Program) => {
+                let read = read_program(around, &mut self.input, context)?;
+                self.is_rejected |= !read.is_accepted;
+                let program = CompiledProgram::from_nodes(read.nodes);
+                let value = Value::from_program(program, context)?;
+                let Some(depth) = value.program_depth() else {
+                    return Err(broken("a program of another kind"));
+                };
+                let tree = Tree::Atom(value);
+                return Ok(ReadStep::Place(Part { tree, depth }));
+            }
             CoveredKind::Atom(_) => return Err(broken("an atom that is read as a container")),
         };
         context.check(LimitField::Depth, around.saturating_add(1))?;
         self.input.take(container(), context)?;
+        self.open_value(content, around, context)
+    }
+
+    /// Reads a function up to the captured values, with `around` levels around
+    /// it.
+    fn begin_function(&mut self, around: u64, context: &mut Context) -> Result<ReadStep> {
+        let inside = around.saturating_add(1);
+        context.check(LimitField::Depth, inside)?;
+        let mut head = read_head(&mut self.input, context)?;
+        let body = read_body(head.body, inside, &mut self.input, context)?;
+        self.is_rejected |= !(is_accepted_head(&head) && body.is_accepted);
+        head.body = head.body.at(body.nodes.len().saturating_sub(1));
+        let definition = CompiledFunction::from_nodes(head, body.nodes);
+        let content = OpenContent::Function(definition, Vec::new(), Vec::new());
+        self.open_value(content, around, context)
+    }
+
+    /// Reads how many parts the value has that `content` begins, and opens it.
+    fn open_value(
+        &mut self,
+        content: OpenContent,
+        around: u64,
+        context: &Context,
+    ) -> Result<ReadStep> {
         let left = self.input.reader.count(self.input.cost.nodes, context)?;
         self.open.push(OpenValue {
             content,
@@ -255,7 +300,7 @@ impl NestedReader<'_> {
         let input = &mut self.input;
         let wanted = match &mut open.content {
             OpenContent::List(_) | OpenContent::Tuple(_) => Some(Wanted::Any),
-            OpenContent::Record(names, _) => {
+            OpenContent::Record(names, _) | OpenContent::Function(_, names, _) => {
                 let name = read_name_after(names.last(), &mut input.reader, context)?;
                 input.take(Storage::new(0, name.logical_bytes()), context)?;
                 names.push(name);
@@ -291,6 +336,10 @@ impl NestedReader<'_> {
             OpenContent::Iterator(table) => {
                 table.place(part, open.around, &mut self.input, context)?
             }
+            OpenContent::Function(_, _, values) => {
+                values.push(finished(part.tree, context)?);
+                None
+            }
         };
         Ok(self.waiting(open, wanted))
     }
@@ -317,6 +366,15 @@ impl OpenValue {
             OpenContent::Record(names, values) => Tree::Record(names, values),
             OpenContent::Map(keys, values) => Tree::Map(keys, values),
             OpenContent::Iterator(table) => return table.close(context),
+            OpenContent::Function(definition, names, values) => {
+                let captures = names.into_iter().zip(values).collect();
+                let function = UserFunction::new(definition, captures, context)?;
+                // The body can be deeper than every captured value. The function knows
+                // the depth of its body, but not that of a term that it has captured.
+                let depth = larger(depth, function.closure.depth);
+                let tree = Tree::Atom(Value::from_user_function(function, context)?);
+                return Ok(Part { tree, depth });
+            }
         };
         Ok(Part { tree, depth })
     }

@@ -7,7 +7,7 @@ use super::cache_key::{
     CacheKeyInput, CalledFunction, ENGINE_VERSION, EngineVersion, EnvironmentAnchor,
     EvaluationMode, ExternalDependency, VariableBinding, compute_cache_key, preimage,
 };
-use super::decode_value;
+use super::{decode_value, encode_value};
 use crate::command::Request;
 use crate::context::{CancelFlag, Storage};
 use crate::digest::sha256;
@@ -236,6 +236,36 @@ fn a_preimage_begins_with_the_engine_version() {
     beginning.extend(package.as_bytes());
     beginning.extend([ENGINE_VERSION.wire_format(), ENGINE_VERSION.key_schema()]);
     assert!(found.unwrap().unwrap().starts_with(&beginning));
+}
+
+// A compiled input stands in the preimage as the byte 1 and its encoding,
+// whatever its kind, and nothing around it changes with it.
+#[test]
+fn a_compiled_input_is_written_as_its_encoding() {
+    let c = &mut wide();
+    let request = Request::new("simplify", "x", "").with_operand("scope", "x: real");
+    let image = |input: &CacheKeyInput<'_>| {
+        let found = preimage(ENGINE_VERSION, input, &mut wide());
+        found.unwrap().unwrap()
+    };
+    // The empty text is the byte 0 and the length 0.
+    let text = image(&CacheKeyInput::new(&request));
+    let marked = b"x\x00\xFF\x01\xFF";
+    let at = text.windows(5).position(|bytes| bytes == marked).unwrap() + 1;
+    let encodings = [
+        // The term `x`, `fn f(x) = x` and `{ x }`.
+        value("x", c),
+        value("#014a01ff660001ff01ff780301ff78ff", c),
+        value("#014b01ff1b0301ff78", c),
+    ];
+    for value in &encodings {
+        let found = image(&CacheKeyInput::new(&request).with_compiled_input(value));
+        let mut expected = text[..at].to_vec();
+        expected.push(0x01);
+        expected.extend(encode_value(value, c).unwrap());
+        expected.extend(&text[at + 2..]);
+        assert_eq!(found, expected, "{value:?}");
+    }
 }
 
 // The bound of a preimage is the output that is left, to the byte.

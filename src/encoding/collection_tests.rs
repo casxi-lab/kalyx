@@ -297,7 +297,7 @@ fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
         }
     }
     // The kinds and the stages that no release has yet are unassigned.
-    for tag in ["4A", "4B", "4D", "60", "D0", "FF"] {
+    for tag in ["4D", "60", "D0", "FF"] {
         assert_invalid(&format!("45 01 FF {tag}"));
         assert_invalid(tag);
     }
@@ -305,7 +305,7 @@ fn reserved_and_unassigned_tags_inside_a_value_are_told_apart() {
     let tight = Limits::new().with_max_depth(1).with_max_nodes(2);
     for (tag, kind) in [
         ("C0", FaultKind::Unsupported),
-        ("4A", FaultKind::InvalidEncoding),
+        ("4D", FaultKind::InvalidEncoding),
     ] {
         let bytes = hex(&format!("01 45 01 FF {tag}"));
         let result = decode_value(&bytes, &mut context_with(tight));

@@ -113,6 +113,7 @@ mod lexer;
 #[cfg(test)]
 mod literal_tests;
 mod parser;
+pub(crate) use parser::is_built_in;
 #[cfg(test)]
 mod program_tests;
 mod string;

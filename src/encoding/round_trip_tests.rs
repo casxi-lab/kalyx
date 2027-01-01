@@ -1,4 +1,4 @@
-//! Random values of every kind, encoded and decoded: for each of the 50 kinds a
+//! Random values of every kind, encoded and decoded: for each of the 52 kinds a
 //! fixed seed and a fixed number of values. Each value and its copy have the same
 //! structure, kind and cost, and the copy has the same encoding. The cost of the
 //! kinds in [`ISOLATED`] can differ, by the bytes of intervals that no encoding
@@ -40,6 +40,7 @@ use crate::numerical::{
     ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, round_rational,
 };
 use crate::polynomial::PolynomialRing;
+use crate::program::function_tests::{function, program_value, written_sources};
 use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots, RootCount};
 use crate::real_sets::{Endpoint, RealRelation, RealSet};
 use crate::term::{CondShape, Relation, TermPart, check_name};
@@ -83,7 +84,7 @@ struct Plan {
 macro_rules! round_trips {
     ($($test:ident: $name:literal, $tag:literal, $count:literal, $distinct:literal,
         $variants:expr, $draw:expr;)*) => {
-        const PLANS: [Plan; 50] = [$(Plan {
+        const PLANS: [Plan; 52] = [$(Plan {
             name: $name,
             tag: $tag,
             count: $count,
@@ -301,6 +302,14 @@ round_trips! {
         "range", "count", "repeat", "list", "zip", "Product", "Permutation", "Combination",
         "a moved cursor", "a waiting value", "a finished enumeration",
     ], any_iterator;
+    user_function: "user-function", 0x4A, 128, 112, [
+        "an immediate body", "a delayed body", "0 entries", "1 entries", "2 entries",
+        "3 entries", "keys out of order",
+    ], any_function;
+    program: "program", 0x4B, 128, 112, [], |random, index| {
+        let (source, _) = any_sources(random, index);
+        plain(program_value(&source))
+    };
     binary64: "binary64", 0x4C, 128, 120, [
         "a negative sign", "a positive sign", "an odd exponent", "an even exponent",
     ], any_binary64;
@@ -499,7 +508,7 @@ fn check_roots(copy: &Value, value: &Value) {
 }
 
 #[test]
-fn the_plans_are_the_registered_kinds_and_draw_3124_values() {
+fn the_plans_are_the_registered_kinds_and_draw_3380_values() {
     let plans: BTreeSet<_> = PLANS.iter().map(|plan| (plan.tag, plan.name)).collect();
     let kinds: BTreeSet<_> = VALUE_KINDS
         .iter()
@@ -507,7 +516,7 @@ fn the_plans_are_the_registered_kinds_and_draw_3124_values() {
         .collect();
     assert_eq!(plans, kinds);
     assert_eq!(plans.len(), PLANS.len());
-    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_124);
+    assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_380);
 }
 
 #[test]
@@ -1119,6 +1128,30 @@ fn any_map(random: &mut Sequence, _index: usize) -> Option<Drawn> {
         }
     }
     Some((map(&entries), variants))
+}
+
+/// The source of a program and that of a function, of a depth that goes with the
+/// index.
+fn any_sources(random: &mut Sequence, index: usize) -> (String, String) {
+    let seed = random.next_in(0, 1 << 30) as u64;
+    written_sources(seed, 4).swap_remove(index % 4)
+}
+
+/// A function that has captured up to three atoms, collections and iterators, under
+/// names that are given in the order in which they are drawn.
+fn any_function(random: &mut Sequence, index: usize) -> Option<Drawn> {
+    let (_, source) = any_sources(random, index);
+    let items = any_items(random, 3);
+    let (entries, mut variants) = keyed(items, || any_name(random, 8));
+    let entries: Vec<_> = entries.iter().map(|(k, v)| (&**k, v)).collect();
+    let function = function(&source, &entries);
+    let body = if source.contains(":=") {
+        "a delayed body"
+    } else {
+        "an immediate body"
+    };
+    variants.push(String::from(body));
+    Some((function, variants))
 }
 
 /// The list of up to `most` atoms, collections and iterators of one level.

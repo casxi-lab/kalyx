@@ -1,7 +1,8 @@
 //! Public integration tests for `kalyx::value`:
 //! - P0 display determinism, output-byte bounds, and display-grammar read-back
-//!   for `iterator` (`0x49`), `binary64` (`0x4C`) and `polynomial` (`0x4E`), and
-//!   the first two with input-grammar read-back for `assumption-scope` (`0x4F`).
+//!   for `iterator` (`0x49`), `user-function` (`0x4A`), `binary64` (`0x4C`) and
+//!   `polynomial` (`0x4E`), and the first two with input-grammar read-back for
+//!   `program` (`0x4B`) and `assumption-scope` (`0x4F`).
 //! - Shared resource-bounding tests covering the 6 representative inputs
 //!   (`Term`, `Truth`, `ErasedPolynomial` over `Q[x]`, `ErasedPolynomial` over
 //!   `F_p[x]`, `Binary64Value`, and a deep wrapped value) across `construct`,
@@ -18,6 +19,7 @@
 )]
 
 use core::any::Any;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -37,8 +39,11 @@ use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::encoding::{decode_value, encode_value};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::PolynomialRing;
+use kalyx::program::UserFunction;
 use kalyx::session::Session;
-use kalyx::syntax::{parse_literal, parse_scope};
+use kalyx::syntax::{
+    UserCallTable, parse_literal, parse_program, parse_scope, parse_user_function,
+};
 use kalyx::term::Term;
 use kalyx::value::{
     AtomPayload, BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, ErasedPolynomial,
@@ -1408,6 +1413,138 @@ fn iterator_display_grammar_parses_back() {
         "iterator(enumeration, kind=permutation, lengths=[2, 2], positions=[0, 1], done=false)",
     ] {
         assert_eq!(ShownIterator::parse(text), None, "{text}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// User functions and programs
+
+/// A table with the function `h` of one parameter.
+fn table() -> UserCallTable {
+    let mut calls = UserCallTable::new();
+    calls.insert("h", 1);
+    calls
+}
+
+/// The function that `source` defines, with the values `captures`.
+fn function_value(source: &str, captures: &[(&str, &Value)], context: &mut Context) -> Value {
+    let definition = parse_user_function(source, &table(), context).unwrap();
+    let captures: BTreeMap<String, Value> = captures
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).clone()))
+        .collect();
+    let function = UserFunction::new(definition, captures, context).unwrap();
+    Value::from_user_function(function, context).unwrap()
+}
+
+fn program_value(source: &str, context: &mut Context) -> Value {
+    let program = parse_program(source, &table(), context).unwrap();
+    Value::from_program(program, context).unwrap()
+}
+
+/// Definitions, each with another spelling of it and its canonical text.
+const FUNCTIONS: [(&str, &str, &str); 4] = [
+    (
+        "fn f(x)=a*x+1",
+        "fn f( x ) = (a*x) + 1",
+        "fn f(x) = a*x + 1",
+    ),
+    ("fn f()=1.50", "fn f() = (1.5)", "fn f() = 1.5"),
+    (
+        "fn g(x,y)=h(x)^(y-2)",
+        "fn g(x, y) = (h((x)))^(y - 2)",
+        "fn g(x, y) = h(x)^(y - 2)",
+    ),
+    (
+        "fn g(x,y):={let z=h(x);return z/y}",
+        "fn g(x, y) := { let z = (h(x)); return (z/y) }",
+        "fn g(x, y) := { let z = h(x); return z/y }",
+    ),
+];
+
+/// Programs, in the same way.
+const PROGRAMS: [(&str, &str, &str); 4] = [
+    ("{1}", "program { (1) }", "program { 1 }"),
+    (
+        "{let s=0;for k in [1,2.50] do {let s=s+k};s}",
+        "program { let s = 0; for k in list(1, 2.5) do { let s = (s + k) }; s }",
+        "program { let s = 0; for k in list(1, 2.5) do { let s = s + k }; s }",
+    ),
+    (
+        "{if x<1 then {call h(x)} else {run col-len(\"a\")}}",
+        "{ if x < (1) then { call h(x) } else { run col-len(\"\\u{61}\") } }",
+        "program { if x < 1 then { call h(x) } else { run col-len(\"a\") } }",
+    ),
+    (
+        "{fn g(x)=h(x);{b:(1,),a:{2:3,\"c\":()}}}",
+        "{ fn g(x) = h(x); record(b: tuple(1), a: map(2: 3, \"c\": tuple())) }",
+        "program { fn g(x) = h(x); record(b: tuple(1), a: map(2: 3, \"c\": tuple())) }",
+    ),
+];
+
+#[test]
+fn user_function_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    let (one, words) = (integer_value(1, c), text_value("words", c));
+    for (source, again, expected) in FUNCTIONS {
+        let [first, second] = [source, again].map(|source| function_value(source, &[], c));
+        check_value_display(&first, &second, &format!("{expected}; captures: []"));
+        // The names of the captures stand in their order, without the values.
+        let first = function_value(source, &[("b", &words), ("a", &one)], c);
+        let second = function_value(again, &[("a", &words), ("b", &first)], c);
+        check_value_display(&first, &second, &format!("{expected}; captures: [a, b]"));
+    }
+}
+
+/// The definition in the text of a function and the names of its captures.
+fn shown_function(text: &str) -> Option<(&str, Vec<&str>)> {
+    let (definition, names) = text.rsplit_once("; captures: [")?;
+    let names = names.strip_suffix(']')?;
+    let names = match names {
+        "" => Vec::new(),
+        _ => names.split(", ").collect(),
+    };
+    Some((definition, names))
+}
+
+#[test]
+fn user_function_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    let (one, words) = (integer_value(1, c), text_value("]; captures: [", c));
+    let captures = [("a", &one), ("b_2", &words)];
+    for (source, _, _) in FUNCTIONS {
+        for count in 0..=captures.len() {
+            let value = function_value(source, &captures[..count], c);
+            let text = value.display(c).unwrap();
+            let (definition, names) = shown_function(&text).unwrap();
+            let copy = function_value(definition, &captures[..names.len()], c);
+            assert!(copy.stored_eq(&value, c).unwrap(), "{text}");
+            assert_eq!(names, ["a", "b_2"][..count], "{text}");
+            // The whole text is no definition.
+            let error = parse_user_function(&text, &table(), c).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax));
+        }
+    }
+}
+
+#[test]
+fn program_display_determinism_and_output_bounds() {
+    let c = &mut ctx(Limits::new());
+    for (source, again, expected) in PROGRAMS {
+        let [first, second] = [source, again].map(|source| program_value(source, c));
+        check_value_display(&first, &second, expected);
+    }
+}
+
+#[test]
+fn program_display_reads_back() {
+    let c = &mut ctx(Limits::new());
+    for (source, _, _) in PROGRAMS {
+        let value = program_value(source, c);
+        let text = value.display(c).unwrap();
+        let copy = program_value(&text, c);
+        assert!(copy.stored_eq(&value, c).unwrap(), "{text}");
+        assert_eq!(copy.display(c).unwrap(), text);
     }
 }
 

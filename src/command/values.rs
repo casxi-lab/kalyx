@@ -3,8 +3,9 @@
 //!
 //! One table names the payload and the value kind of each variant of
 //! [`Answer`], and both conversions follow it. A term, the collection values,
-//! and an iterator are reference-counted and share their storage with the
-//! source without copying the payload, and a truth value is copied directly.
+//! an iterator, a user function and a program are reference-counted and share
+//! their storage with the source without copying the payload, and a truth value
+//! is copied directly.
 //! The payload of every other kind is copied, and the nodes and bytes of its
 //! cost are charged before the copy is made.
 
@@ -55,7 +56,9 @@ macro_rules! conversions {
                 | Answer::Tuple(value)
                 | Answer::Record(value)
                 | Answer::Map(value)
-                | Answer::Iterator(value) => value.clone_checked(context),
+                | Answer::Iterator(value)
+                | Answer::UserFunction(value)
+                | Answer::Program(value) => value.clone_checked(context),
                 $(Answer::$variant(payload) => stored($kind, payload, context),)+
             }
         }
@@ -94,6 +97,12 @@ macro_rules! conversions {
             }
             if value.as_iterator().is_some() {
                 return Ok(Answer::Iterator(value));
+            }
+            if value.as_user_function().is_some() {
+                return Ok(Answer::UserFunction(value));
+            }
+            if value.as_program().is_some() {
+                return Ok(Answer::Program(value));
             }
             match value.kind_name() {
                 $($kind => match value.downcast_atom::<$payload>() {

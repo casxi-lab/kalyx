@@ -29,6 +29,7 @@ use crate::multivariate::{MonomialOrder, MultivariatePolynomial, MultivariateRin
 use crate::number::Integer;
 use crate::numerical::{ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, Rounding};
 use crate::polynomial::{Polynomial, PolynomialRing};
+use crate::program::function_tests::{function, program_value};
 use crate::real_roots::{FieldElement, RealAlgebraic, count_real_roots, isolate_real_roots};
 use crate::real_sets::{Endpoint, RealSet, solve_condition};
 use crate::term::Relation;
@@ -352,6 +353,16 @@ fn collection(name: &str) -> Value {
         "iterator-zip-waiting" => valued(after(1, &one_seven)),
         "iterator-zip-nested" => valued(zip(&counted, &repeat(&text("a")))),
         "iterator-zip-finished-waiting" => valued(after(4, &two_one)),
+        "user-function" => function("fn f(x) = a*x^2", &[("a", &number(1, 2))]),
+        "program" => program_value("{ let s = 0; for k in [1, 2] do { let s = s + k }; s }"),
+        "function-with-functions" => {
+            let h = function("fn h(z) = z", &[]);
+            let source = "fn f() := { fn g(y) = y*pi; return call h(call g(2)) }";
+            function(source, &[("h", &h), ("l", &list(std::slice::from_ref(&h)))])
+        }
+        "program-with-commands" => program_value(
+            "{ if run col-contains({\"a\": 1}, \"a\") then { run col-field(r, a) } else { \"b\" } }",
+        ),
         "text-empty" => text(""),
         "list-empty" => list(&[]),
         "tuple-empty" => tuple(&[]),
@@ -457,7 +468,7 @@ fn spelled(bytes: &[u8]) -> String {
 fn every_valid_seed_is_the_encoding_of_its_value() {
     let rows = rows();
     let valid: Vec<_> = rows.iter().filter(|row| row.1 == "ok").collect();
-    assert_eq!(valid.len(), 76);
+    assert_eq!(valid.len(), 80);
     let mut wrong = String::new();
     for (name, _, bytes) in valid {
         let value = seed_value(name);
@@ -477,7 +488,7 @@ fn every_valid_seed_is_the_encoding_of_its_value() {
 fn every_malformed_seed_fails_with_the_error_of_its_row() {
     let rows = rows();
     let malformed: Vec<_> = rows.iter().filter(|row| row.1 != "ok").collect();
-    assert_eq!(malformed.len(), 50);
+    assert_eq!(malformed.len(), 56);
     let mut wrong = String::new();
     for (name, expected, bytes) in malformed {
         let found = match decode_value(bytes, &mut default_context()) {

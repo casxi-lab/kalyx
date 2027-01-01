@@ -31,22 +31,31 @@ pub(super) fn read_name_after(
 ///
 /// # Errors
 ///
-/// As [`Reader::integer`] and [`Reader::text`], `Fault(InvalidEncoding)` for an
-/// unassigned key tag, another byte of a truth value and a key that is not
-/// above `previous`, and the request failures of the comparison.
+/// As [`read_key`], `Fault(InvalidEncoding)` for a key that is not above
+/// `previous`, and the request failures of the comparison.
 pub(super) fn read_key_after(
     previous: Option<&MapKey>,
     reader: &mut Reader<'_>,
     context: &mut Context,
 ) -> Result<MapKey> {
-    let key = match reader.byte()? {
-        BOOL_KEY => MapKey::Bool(flag_from_code(reader.byte()?)?),
-        INTEGER_KEY => MapKey::Integer(reader.integer(context)?),
-        TEXT_KEY => MapKey::Text(String::from(reader.text(context)?)),
-        _ => return Err(invalid("unassigned tag of a map key")),
-    };
+    let key = read_key(reader, context)?;
     check_ascending(previous, &key, context)?;
     Ok(key)
+}
+
+/// Reads the key of a map, whatever stands before it.
+///
+/// # Errors
+///
+/// As [`Reader::integer`] and [`Reader::text`], and `Fault(InvalidEncoding)` for
+/// an unassigned key tag and another byte of a truth value.
+pub(super) fn read_key(reader: &mut Reader<'_>, context: &Context) -> Result<MapKey> {
+    match reader.byte()? {
+        BOOL_KEY => Ok(MapKey::Bool(flag_from_code(reader.byte()?)?)),
+        INTEGER_KEY => Ok(MapKey::Integer(reader.integer(context)?)),
+        TEXT_KEY => Ok(MapKey::Text(String::from(reader.text(context)?))),
+        _ => Err(invalid("unassigned tag of a map key")),
+    }
 }
 
 /// Rejects a key that is not above the one before it.

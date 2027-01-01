@@ -46,14 +46,19 @@ const REFUSED_BYTES: u64 = 16_384;
 /// and the sources of a product, as many as the default `max_nodes` admits.
 const COUNT_SEEDS: [&str; 2] = ["list-count-2-to-the-64-less-1", "sources-within-the-nodes"];
 
-/// Containers and an iterator that declare 8,000 entries, which the default limits
-/// admit, without any.
-const COUNTS: [(&str, &str); 5] = [
+/// Containers, an iterator, a function and a program that declare 8,000 entries,
+/// which the default limits admit, without any.
+const COUNTS: [(&str, &str); 7] = [
     ("list", "01 t45 n5F1FFF"),
     ("tuple", "01 t46 n5F1FFF"),
     ("record", "01 t47 n5F1FFF"),
     ("map", "01 t48 n5F1FFF"),
     ("iterator", "01 t49 n5F1FFF"),
+    (
+        "user-function",
+        "01 t4A n01FF 66 c00 nFF t00 n01FF n01FF n5F1FFF",
+    ),
+    ("program", "01 t4B n5F1FFF"),
 ];
 
 /// The most live bytes that decoding `length` bytes under `limits` may add.

@@ -1177,7 +1177,7 @@ fn value_head(parser: &SyntaxParser, name: &str) -> Option<SyntaxHead> {
 /// user function: a reserved name, a function of the registry, a special form,
 /// an algebraic number, the constructor of a collection, the head of a
 /// condition or a truth value.
-fn is_built_in(name: &str) -> bool {
+pub(crate) fn is_built_in(name: &str) -> bool {
     is_reserved(name.as_bytes())
         || value_call_kind(name).is_some()
         || constructor_kind(name).is_some()

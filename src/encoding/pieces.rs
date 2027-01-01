@@ -1,4 +1,5 @@
-//! The walk of the encoder over a string or a value that holds other values.
+//! The walk of the encoder over a string, a program or a value that holds other
+//! values.
 //!
 //! [`list_pieces`] goes through the value once, in the order of the wire and with
 //! an explicit stack. It compares every field with its limit and lists what is to
@@ -17,6 +18,7 @@ use super::codes::{
 use super::fields::larger;
 use super::keys::{check_key, write_key};
 use super::payload::broken;
+use super::programs::{list_head, list_syntax};
 use super::writer::Writer;
 use super::{CoveredKind, Payload, checked_payload, covered_kind, write_content};
 use crate::context::StorageCost;
@@ -35,6 +37,8 @@ pub(super) enum Piece<'a> {
     Byte(u8),
     Size(u64),
     Integer(&'a Integer),
+    /// A number without a sign.
+    Natural(&'a Integer),
     Text(&'a str),
     Key(&'a MapKey),
     Positions(&'a [usize]),
@@ -58,6 +62,8 @@ enum Visit<'a> {
     Trees(&'a [Tree<Value>], Keys<'a>, usize, u64),
     /// Values side by side from a position on.
     Values(&'a [Value], usize, u64),
+    /// The captured values of a function with their names, from a position on.
+    Captures(&'a [String], &'a [Value], usize, u64),
     /// The stages of a tree.
     Stages(&'a Node, u64),
     /// The row of a stage whose sides were visited.
@@ -96,8 +102,9 @@ pub(super) struct Walk<'a> {
 /// The pieces of the encoding of `value` from its tag on, after the checks of its
 /// fields in the order of the wire, of its depth and of its storage cost.
 ///
-/// Charges one unit for each step of the walk and of the check of the depth, and
-/// for each atom as [`checked_payload`].
+/// Charges one unit for each step of the walk, for each node of the syntax of a
+/// function or a program and for each step of the check of the depth, and for each
+/// atom as [`checked_payload`].
 ///
 /// # Errors
 ///
@@ -166,7 +173,13 @@ impl<'a> Walk<'a> {
                 self.work.push(Visit::Values(values, next + 1, around));
                 self.visit_value(&values[next], around, context)
             }
-            Visit::Trees(..) | Visit::Values(..) => Ok(()),
+            Visit::Captures(names, values, next, around) if next < values.len() => {
+                self.work
+                    .push(Visit::Captures(names, values, next + 1, around));
+                self.add_text(&names[next], context)?;
+                self.visit_value(&values[next], around, context)
+            }
+            Visit::Trees(..) | Visit::Values(..) | Visit::Captures(..) => Ok(()),
             Visit::Stages(node, around) => {
                 self.work.push(Visit::Row(node, around));
                 if let Stage::Zip { left, right, .. } = &node.stage {
@@ -240,6 +253,21 @@ impl<'a> Walk<'a> {
             self.open(tag, &record.values, Keys::Names(&record.keys), around);
         } else if let Some(map) = value.as_map() {
             self.open(tag, &map.values, Keys::Typed(&map.keys), around);
+        } else if let Some(function) = value.as_user_function() {
+            self.add(Piece::Byte(tag));
+            let (definition, nodes) = function.definition().parts();
+            let mut add = |piece| self.add(piece);
+            list_head(definition, &mut add, context)?;
+            list_syntax(nodes, definition.body.root(), &mut add, context)?;
+            let (names, values) = (&function.closure.names, &function.closure.values);
+            self.add(Piece::Size(values.len() as u64));
+            let inside = around.saturating_add(1);
+            self.work.push(Visit::Captures(names, values, 0, inside));
+        } else if let Some(program) = value.as_program() {
+            self.add(Piece::Byte(tag));
+            let nodes = program.nodes();
+            let mut add = |piece| self.add(piece);
+            list_syntax(nodes, nodes.len().saturating_sub(1), &mut add, context)?;
         } else {
             return Err(broken("a value with parts of an unknown form"));
         }
@@ -386,6 +414,7 @@ fn write_piece(piece: &Piece<'_>, writer: &mut Writer, context: &mut Context) ->
         Piece::Byte(byte) => writer.byte(*byte, context),
         Piece::Size(size) => writer.size(*size, context),
         Piece::Integer(value) => writer.integer(value, context),
+        Piece::Natural(value) => writer.natural(value, context),
         Piece::Text(text) => writer.text(text, context),
         Piece::Key(key) => write_key(key, writer, context),
         Piece::Positions(positions) => write_positions(positions, writer, context),
