@@ -41,13 +41,13 @@ impl Clock for Still {
 
 /// Cancels after a number of polls, which it counts.
 #[derive(Clone)]
-struct Probe {
+pub struct Probe {
     polls: Arc<AtomicU64>,
     last: u64,
 }
 
 impl Probe {
-    fn after(last: u64) -> Self {
+    pub fn after(last: u64) -> Self {
         let polls = Arc::new(AtomicU64::new(0));
         Self { polls, last }
     }

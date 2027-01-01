@@ -14,6 +14,10 @@
 //! a stream of their own and stay reproducible when one of them changes how much
 //! it draws.
 //!
+//! [`RandomStream::integers`] takes uniform integers between two bounds from a
+//! stream, and [`RandomStream::permute`] gives the elements of a list in a random
+//! order.
+//!
 //! ```
 //! use kalyx::context::CancelFlag;
 //! use kalyx::number::Integer;
@@ -45,6 +49,9 @@
 //! `docs/components/random-stream/contract.md`.
 
 mod chacha;
+mod sampling;
+#[cfg(test)]
+mod sampling_tests;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +105,23 @@ impl RandomAlgorithm {
     pub const fn keyword(self) -> &'static str {
         match self {
             Self::ChaCha20 => "chacha20",
+        }
+    }
+}
+
+/// The message about a name that no algorithm has.
+pub(crate) const UNKNOWN_ALGORITHM: &str =
+    "expected the name of a random generator, which is chacha20";
+
+/// Reads the [`keyword`](RandomAlgorithm::keyword) of an algorithm; any other
+/// text is a syntax error without a span.
+impl std::str::FromStr for RandomAlgorithm {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        match text {
+            "chacha20" => Ok(Self::ChaCha20),
+            _ => Err(Error::new(FaultKind::Syntax, None, UNKNOWN_ALGORITHM)),
         }
     }
 }
@@ -255,13 +279,7 @@ impl RandomStream {
     /// limits, both before the charge, or the charge the work; and `Cancelled` or
     /// `DeadlineExceeded` on interruption.
     pub fn next_block(&self, context: &mut Context) -> Result<SampleResult<[u8; 64]>> {
-        let Some(counter) = self.counter.checked_add(1) else {
-            return Err(Error::new(
-                FaultKind::OutsideDomain,
-                None,
-                "the random stream has no blocks left",
-            ));
-        };
+        let counter = self.after(self.counter)?;
         context.check_storage(self.storage(), LimitScope::Value)?;
         context.charge(BLOCK_CHARGE.saturating_add(self.labels()))?;
         Ok(SampleResult {
@@ -273,6 +291,14 @@ impl RandomStream {
             consumed: 1,
             value: self.block(self.counter),
         })
+    }
+
+    /// The number after `number`, or `Fault(OutsideDomain)` at the end of the
+    /// stream, whose last block has the number $2^{64} - 2$.
+    fn after(&self, number: u64) -> Result<u64> {
+        number
+            .checked_add(1)
+            .ok_or_else(|| outside_domain("the random stream has no blocks left"))
     }
 
     /// The block `number` of the stream, which is below $2^{64} - 1$. The caller
@@ -384,6 +410,11 @@ const fn block_nonce(high: u32) -> [u8; NONCE_BYTES] {
 const fn fork_nonce(label: u64) -> [u8; NONCE_BYTES] {
     let [l0, l1, l2, l3, l4, l5, l6, l7] = label.to_le_bytes();
     [b'F', b'O', b'R', b'K', l0, l1, l2, l3, l4, l5, l6, l7]
+}
+
+/// The fault of an argument outside the domain of an operation.
+fn outside_domain(what: &'static str) -> Error {
+    Error::new(FaultKind::OutsideDomain, None, what)
 }
 
 /// The lowercase hexadecimal digit of `value`, which is below 16.

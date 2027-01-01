@@ -179,6 +179,22 @@ impl List {
         element(&self.0, position, context)
     }
 
+    /// A copy of the list.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::new`], for the cost of the list.
+    pub(crate) fn copied(&self, context: &mut Context) -> Result<Self> {
+        let cost = admitted(sequence_cost(&self.0, context)?, context)?;
+        charge_copy(cost, context)?;
+        Ok(Self(tree::copy_items(&self.0, context)?))
+    }
+
+    /// Exchanges the elements at two positions of the list.
+    pub(crate) fn swap(&mut self, first: usize, second: usize) {
+        self.0.swap(first, second);
+    }
+
     /// Copies of the elements, in their order.
     ///
     /// # Errors

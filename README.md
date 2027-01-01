@@ -324,6 +324,10 @@ numerical evaluation on top of them. Its limits are:
   `kalyx::encoding::compute_cache_key` gives the key under which a host can
   store a result. The host lists the bindings that a request reads, since no
   operation finds them yet, and there is no public entry for stored values.
+- **Random numbers.** The library (`kalyx::random`) and the operations
+  `rand-stream`, `rand-fork`, `rand-int` and `rand-permute` give reproducible
+  random streams, uniform integers and permutations from a seed. There are no
+  probability distributions yet, and the streams are not for keys or passwords.
 - **Line buffering.** The command-line program reads one line into memory at a
   time and does not bound the length of a line before reading it; the request
   then checks the input against `max_input_bytes`.
