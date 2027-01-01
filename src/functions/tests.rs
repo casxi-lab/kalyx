@@ -1314,6 +1314,48 @@ fn assumption_interior_domain_interior_and_piecewise_stability_rules() {
     );
 }
 
+// The guard that a step writes around a derivative can hold at the end of the domain of
+// an operand, where the operand has a value and none beside it. The condition can hold on
+// both sides there, by another operand, and the term can jump, so that it has no
+// derivative: the step must not choose a branch of the term by that guard. No command
+// writes such a value, since it joins the domain of each condition to the condition.
+#[test]
+fn a_condition_that_a_caller_gives_selects_no_branch_at_the_end_of_a_domain() {
+    let mut context = ctx();
+    let real = Assumptions::new()
+        .with("y", Property::Real, true, &mut context)
+        .unwrap();
+    for (term, condition, kept) in [
+        (
+            "piecewise(y <= 1, y, 5*y)",
+            "or(is_real(sqrt(y - 1)), asin(y) > 1/2)",
+            "piecewise(-1 + y != 0, piecewise(y <= 1, 1, 5), derivative(piecewise(y <= 1, y, 5*y), y, 1))",
+        ),
+        (
+            "piecewise(y <= 1, y, 5*y)",
+            "or(y > 0, asin(y) > 1/2)",
+            "piecewise(-1 + y != 0, piecewise(y <= 1, 1, 5), derivative(piecewise(y <= 1, y, 5*y), y, 1))",
+        ),
+        (
+            "piecewise(y <= 1, y, 5*y)",
+            "or(y > 1, asin(y) > 1/2)",
+            "piecewise(-1 + y != 0, piecewise(y <= 1, 1, 5), derivative(piecewise(y <= 1, y, 5*y), y, 1))",
+        ),
+        (
+            "piecewise(y >= -1, y, 5*y)",
+            "or(is_real(sqrt(-1 - y)), asin(y) < 1/2)",
+            "piecewise(1 + y != 0, piecewise(y >= -1, 1, 5), derivative(piecewise(y >= -1, y, 5*y), y, 1))",
+        ),
+    ] {
+        let term = parse(term, &mut context).unwrap();
+        let condition = parse_condition(condition, &mut context).unwrap();
+        let value = FunctionValue::new(term, condition, real.clone(), &mut context).unwrap();
+        let value = value.differentiate("y", 1, &mut context).unwrap();
+        let text = value.term().display(&mut context).unwrap();
+        assert!(text.contains(kept), "{text}");
+    }
+}
+
 // An operand of an `and` or an `or` can have no truth value where the whole has one.
 // The two guards of a differentiation step have a truth value there all the same.
 #[test]

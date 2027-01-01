@@ -145,16 +145,18 @@ kalyx, and the values that are given for them were derived without it:
   a value first, and compares the answer byte for byte.
   `the_answers_of_the_fixture_have_the_derived_values` evaluates the answers at
   the points with `approx`, which decides 127 of them, and compares the values.
-- `f_diff_conditions.tsv` holds 34 requests of `f-diff` with their answers and
-  the derivative at 46 points. In 32 of them an operand of an `and` or an `or`
+- `f_diff_conditions.tsv` holds 37 requests of `f-diff` with their answers and
+  the derivative at 53 points. In 32 of them an operand of an `and` or an `or`
   has no truth value at the point and another one decides the condition, so that
-  the input has a derivative there; the other two are of the kind whose answers
-  do not depend on this. `the_requests_of_the_fixture_have_their_answers`
-  compares these answers too, and
-  `a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one` checks
-  with `approx`, at the 35 points of the rows without a `derivative` in the
-  input, that the condition holds exactly where the input has a derivative, once
-  every `derivative` that the condition asks for counts as one that exists.
+  the input has a derivative there. Three more jump at the end of the domain of
+  an `asin` or an `acos`, and have no derivative there. The answers of the other
+  two do not depend on any of this.
+  `the_requests_of_the_fixture_have_their_answers` compares these answers too,
+  and `a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one`
+  checks with `approx`, at the 35 points of the rows without a `derivative` in
+  the input and without the end of a domain, that the condition holds exactly
+  where the input has a derivative, once every `derivative` that the condition
+  asks for counts as one that exists.
 - `names_in_calls.tsv` holds 410 requests with a name of a session in the first
   operand of a `derivative` or a `substitute`, or beside one: every kind of value
   that can stand there and every kind that cannot, values that leave a part
@@ -585,7 +587,7 @@ The columns are those of [`domain_conditions.tsv`](#domain_conditionstsv).
 
 | Column | Content |
 | --- | --- |
-| `case` | What the row is about and a number: `found` (5 rows) are requests as a random comparison found them and `found, shorter` (4) the same in short; `false operand`, `not` and `closed intervals` (2 each) are other conditions; `real variable` (3), `second derivative` (3) and `third derivative` (1) have another `scope` or `order`; in `nonreal parameter` (3) and `nonreal operand` (1) an order has an operand that is not real; `predicate` (2) and `call` (1) are other operands without a value; `nested branch`, `nested condition` and `factor` (1 each) are places of the `piecewise`; the answers of `unchanged` (2) are those of release 0.2. |
+| `case` | What the row is about and a number: `found` (5 rows) are requests as a random comparison found them and `found, shorter` (4) the same in short; `false operand`, `not` and `closed intervals` (2 each) are other conditions; `real variable` (3), `second derivative` (3) and `third derivative` (1) have another `scope` or `order`; in `nonreal parameter` (3) and `nonreal operand` (1) an order has an operand that is not real; `predicate` (2) and `call` (1) are other operands without a value; `nested branch`, `nested condition` and `factor` (1 each) are places of the `piecewise`; `end of a domain` (3) jump where the domain of an `asin` or an `acos` ends; the answers of `unchanged` (2) are those of release 0.2. |
 | `stored` | `-`: no row needs a session. |
 | `values` | The derivative at each point, of the order that the row asks for, or `none` where the input has none. |
 
@@ -868,12 +870,14 @@ each of the 155 points. For the 67 points that `approx` does not decide this is
 the only check of the value. The SHA-256 of the file is
 `7d9e8ceb7a3e22ac9309b3582c83cd2c2735792a280305b66175d13dc30dc2f0`.
 
-The 34 rows of `f_diff_conditions.tsv` come from no other implementation either.
+The 37 rows of `f_diff_conditions.tsv` come from no other implementation either.
 The derivatives in the column `values` were computed by two programs that share
 no code with kalyx or with each other, from the text of the input and with exact
 numbers: at the point and on both sides of it. kalyx wrote the column `answer`,
 and the same two programs found that each condition holds exactly where the
-input has the derivative, and that the text then has its value. The text of 32
+input has the derivative, and that the text then has its value. The values of
+the rows `end of a domain` were derived by hand, and a third program, which
+computes with 420 digits, found the same of their answers. The text of 35
 answers holds a formal `derivative`, which `approx` does not evaluate, so no
 test of this repository checks the value. The SHA-256 of the file is
-`9ea830319fbc0cac5b2b1396e06af8e26b0a31a7bc4b5a034602fb9f1dcdb936`.
+`948e377eceb6ab03b06b7b36c993e1410bc93356b498f0ed2f79f64eb5d7d0bd`.
