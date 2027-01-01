@@ -29,13 +29,12 @@ use kalyx::command::{Answer, serialize};
 use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage, StorageCost};
 use kalyx::dependencies::{CompiledUnit, DependencySet, extract_dependencies, free_read_names};
 use kalyx::encoding::{
-    CacheKeyInput, EnvironmentAnchor, VariableBinding, compute_cache_key, decode_value,
-    encode_value,
+    CacheKey, CacheKeyInput, CalledFunction, EnvironmentAnchor, VariableBinding, compute_cache_key,
+    decode_value, encode_value, value_digest,
 };
 use kalyx::session::Session;
 use kalyx::syntax::{
-    UserCallTable, parse, parse_call, parse_literal, parse_program, parse_user_function,
-    parse_with_calls,
+    UserCallTable, parse, parse_call, parse_program, parse_user_function, parse_with_calls,
 };
 use kalyx::value::{List, Text, Value};
 use kalyx::{
@@ -47,7 +46,6 @@ use support::{Sequence, case};
 const VECTORS_TSV: &str = include_str!("../vectors/dependency_extraction.tsv");
 const HEADER: &str =
     "id\tkind\tuser_calls\tsource\tbound_names\tfree_reads\tsession_deps\twire_encoding";
-const NO_CALLS: EnvironmentAnchor<'static> = EnvironmentAnchor::CallTable(&[]);
 const MAX_FALLBACK_LINE_BYTES: usize = 1_471;
 
 fn context(limits: Limits) -> Context {
@@ -190,7 +188,23 @@ fn parse_vector_file(text: &str) -> Result<Vec<VectorRow<'_>>, String> {
             return Err(format!("{at}: unknown kind {kind:?}"));
         }
         let user_calls = parse_user_calls(user_calls).map_err(|err| format!("{at}: {err}"))?;
+        if user_calls
+            .windows(2)
+            .any(|pair| pair[0].0.as_bytes() >= pair[1].0.as_bytes())
+        {
+            return Err(format!(
+                "{at}: user_calls is not in strictly ascending UTF-8 order"
+            ));
+        }
         let bound_names = parse_list(bound_names).map_err(|err| format!("{at}: {err}"))?;
+        if bound_names
+            .windows(2)
+            .any(|pair| pair[0].as_bytes() >= pair[1].as_bytes())
+        {
+            return Err(format!(
+                "{at}: bound_names is not in strictly ascending UTF-8 order"
+            ));
+        }
         let free_reads = parse_list(free_reads).map_err(|err| format!("{at}: {err}"))?;
         let session_deps = parse_list(session_deps).map_err(|err| format!("{at}: {err}"))?;
         let wire_bytes = from_hex(wire_encoding).map_err(|err| format!("{at}: {err}"))?;
@@ -317,6 +331,10 @@ fn vector_format_rejects_malformed_rows() {
         format!("{HEADER}\nE99\texpr\t-\ta + b\ta\ta;b\ta\t014501FF4401FF61\n"),
         // Non-canonical base-255 length encoding (trailing zero digit before 0xFF)
         format!("{HEADER}\nE99\texpr\t-\t1\t-\t-\t-\t014500ff\n"),
+        // Unsorted bound_names (violates strictly ascending UTF-8 order)
+        format!("{HEADER}\nE99\texpr\t-\ta + b\tb;a\ta;b\ta;b\t014502ff4401ff614401ff62\n"),
+        // Unsorted user_calls (violates strictly ascending UTF-8 order)
+        format!("{HEADER}\nE99\texpr\tg/1;f/1\tf(a)\ta;f\ta;f\ta;f\t014502ff4401ff614401ff66\n"),
     ];
     for (index, bad) in malformed.iter().enumerate() {
         assert!(
@@ -463,56 +481,34 @@ fn cancelling_names_whole_operands_and_conditions_invalidate_cache_keys_without_
         );
     }
 
-    // Rebinding `f` changes the cache key of `0*f` even with CallTable(&[]) anchor (no SessionVersion).
+    // Rebinding `f` in a real session changes the cache key of `0*f` even with CallTable anchor.
+    let mut session = Session::new();
+    define_in(&mut session, "f", Request::new("eval", "", "0"));
+    define_in(&mut session, "r", Request::new("roots", "x", "x^2 - 2"));
+
     let req_cancel = Request::new("fexpr", "", "0*f");
-    let v_zero = parse_literal("0", &mut c).unwrap();
-    let v_inv = parse_literal("1/x", &mut c).unwrap();
-    let key_cancel_1 = compute_cache_key(
-        &CacheKeyInput::new(&req_cancel)
-            .with_dependencies(&[("f", &v_zero)])
-            .with_bound_variables(&[("f", VariableBinding::SessionBound)])
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap()
-    .unwrap();
-    let key_cancel_2 = compute_cache_key(
-        &CacheKeyInput::new(&req_cancel)
-            .with_dependencies(&[("f", &v_inv)])
-            .with_bound_variables(&[("f", VariableBinding::SessionBound)])
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap()
-    .unwrap();
+    let (key_cancel_1, deps_cancel_1) =
+        derive_session_cache_key(&mut session, &req_cancel, "expr", "0*f", &mut c);
+    assert_eq!(deps_cancel_1, vec!["f"]);
+    define_in(&mut session, "f", Request::new("fexpr", "", "1/x"));
+    let (key_cancel_2, deps_cancel_2) =
+        derive_session_cache_key(&mut session, &req_cancel, "expr", "0*f", &mut c);
+    assert_eq!(deps_cancel_2, vec!["f"]);
     assert_ne!(key_cancel_1, key_cancel_2);
 
-    // Whole-operand stored name `r` (e.g. `refine r`) extracted via CompiledExpr("r") invalidates key.
+    // Whole-operand stored name `r` (real `roots` values) extracted via CompiledExpr("r") & `deps` invalidates key.
     let r_expr = parse_with_calls("r", &UserCallTable::new(), &mut c).unwrap();
     let r_deps = extract_dependencies(CompiledUnit::Expr(&r_expr), &bound, &mut c).unwrap();
     assert_eq!(names_vec(&r_deps), vec!["r"]);
 
     let req_refine = Request::new("refine", "", "r").with_operand("width", "1/100");
-    let v_r1 = parse_literal("1", &mut c).unwrap();
-    let v_r2 = parse_literal("2", &mut c).unwrap();
-    let key_r1 = compute_cache_key(
-        &CacheKeyInput::new(&req_refine)
-            .with_dependencies(&[("r", &v_r1)])
-            .with_bound_variables(&[("r", VariableBinding::SessionBound)])
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap()
-    .unwrap();
-    let key_r2 = compute_cache_key(
-        &CacheKeyInput::new(&req_refine)
-            .with_dependencies(&[("r", &v_r2)])
-            .with_bound_variables(&[("r", VariableBinding::SessionBound)])
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap()
-    .unwrap();
+    let (key_r1, deps_r1) =
+        derive_session_cache_key(&mut session, &req_refine, "expr", "r", &mut c);
+    assert_eq!(deps_r1, vec!["r"]);
+    define_in(&mut session, "r", Request::new("roots", "x", "x^2 - 3"));
+    let (key_r2, deps_r2) =
+        derive_session_cache_key(&mut session, &req_refine, "expr", "r", &mut c);
+    assert_eq!(deps_r2, vec!["r"]);
     assert_ne!(key_r1, key_r2);
 
     // Condition comparisons extract both sides.
@@ -576,6 +572,10 @@ fn property_thousand_random_terms_match_free_symbols_intersection() {
     let mut c = context(wide());
     let empty_calls = UserCallTable::new();
     let mut tested = 0;
+    let mut non_empty_deps = 0;
+    let mut with_substitute = 0;
+    let mut with_derivative = 0;
+    let mut with_piecewise = 0;
 
     while tested < TARGET_COUNT {
         let depth = random.index(4) + 1;
@@ -583,6 +583,15 @@ fn property_thousand_random_terms_match_free_symbols_intersection() {
         let Ok(term) = parse(&source, &mut c) else {
             continue;
         };
+        if source.contains("substitute(") {
+            with_substitute += 1;
+        }
+        if source.contains("derivative(") {
+            with_derivative += 1;
+        }
+        if source.contains("piecewise(") {
+            with_piecewise += 1;
+        }
         let mask = random.next();
         let mut bound = BTreeSet::new();
         for (bit, sym) in PROP_SYMBOLS.iter().enumerate() {
@@ -591,11 +600,13 @@ fn property_thousand_random_terms_match_free_symbols_intersection() {
             }
         }
         tested += 1;
+        let mut had_deps = false;
         case(format!("term #{tested}: {source}"), || {
             let expected_free: BTreeSet<String> =
                 term.free_symbols(&mut c).unwrap().into_iter().collect();
             let expected_deps: BTreeSet<String> =
                 expected_free.intersection(&bound).cloned().collect();
+            had_deps = !expected_deps.is_empty();
 
             let actual_free = free_read_names(CompiledUnit::Term(&term), &mut c).unwrap();
             assert_eq!(actual_free.names(), &expected_free);
@@ -619,8 +630,15 @@ fn property_thousand_random_terms_match_free_symbols_intersection() {
             assert_eq!(encode_value(&decoded, &mut c).unwrap(), wire1);
             assert_eq!(c.retained(), Storage::ZERO);
         });
+        if had_deps {
+            non_empty_deps += 1;
+        }
     }
     assert_eq!(tested, TARGET_COUNT);
+    assert!(non_empty_deps >= 200, "non_empty_deps={non_empty_deps}");
+    assert!(with_substitute >= 100, "with_substitute={with_substitute}");
+    assert!(with_derivative >= 100, "with_derivative={with_derivative}");
+    assert!(with_piecewise >= 100, "with_piecewise={with_piecewise}");
 }
 
 // ---------------------------------------------------------------------------
@@ -924,6 +942,93 @@ fn format_expected_list_line(version: u64, names: &[&str]) -> String {
     format!("answer\t0\t{version}\t0\tlist\tlist({inner})\t-\t-\n")
 }
 
+/// Derives a pure-computation cache key for `request` directly from a live
+/// `Session` by compiling `unit_source` under `unit_kind` with the session's
+/// user-function call table, extracting free read names (`free_read_names`) and
+/// session dependencies (via the `deps` command), and classifying each name
+/// with `Session::get` into `CallTable`, `dependencies` + `SessionBound`, or
+/// `FreeSymbolic`.
+fn derive_session_cache_key(
+    session: &mut Session,
+    request: &Request,
+    unit_kind: &str,
+    unit_source: &str,
+    c: &mut Context,
+) -> (CacheKey, Vec<String>) {
+    let version = session.version();
+    let mut table = UserCallTable::new();
+    for name in session.list_names(version, c).unwrap() {
+        let val = session.get(&name, version, c).unwrap().unwrap();
+        if let Some(uf) = val.as_user_function() {
+            table.insert(&name, uf.definition().params().len());
+        }
+    }
+    let free = match unit_kind {
+        "expr" => {
+            let unit = parse_with_calls(unit_source, &table, c).unwrap();
+            free_read_names(CompiledUnit::Expr(&unit), c).unwrap()
+        }
+        "fn" => {
+            let unit = parse_user_function(unit_source, &table, c).unwrap();
+            free_read_names(CompiledUnit::Function(&unit), c).unwrap()
+        }
+        "program" => {
+            let unit = parse_program(unit_source, &table, c).unwrap();
+            free_read_names(CompiledUnit::Program(&unit), c).unwrap()
+        }
+        "call" => {
+            let unit = parse_call(unit_source, &table, c).unwrap();
+            free_read_names(CompiledUnit::Call(&unit), c).unwrap()
+        }
+        other => panic!("unexpected unit kind {other:?}"),
+    };
+    let deps_out = session.execute(&deps_request(Some(unit_kind), unit_source, version), c);
+    let extracted = extract_list_names(&deps_out);
+    let extracted_set: BTreeSet<String> = extracted.iter().cloned().collect();
+
+    let mut all_names: BTreeSet<String> = free.names().clone();
+    all_names.extend(extracted_set.iter().cloned());
+
+    let mut dep_owned: Vec<(String, Value)> = Vec::new();
+    let mut var_owned: Vec<(String, VariableBinding)> = Vec::new();
+    let mut called_owned: Vec<(String, u64, [u8; 32])> = Vec::new();
+
+    for name in all_names {
+        if extracted_set.contains(&name) {
+            let val = session.get(&name, version, c).unwrap().unwrap();
+            if let Some(uf) = val.as_user_function() {
+                let arity = uf.definition().params().len() as u64;
+                let digest = value_digest(&val, c).unwrap();
+                called_owned.push((name, arity, digest));
+            } else {
+                dep_owned.push((name.clone(), val));
+                var_owned.push((name, VariableBinding::SessionBound));
+            }
+        } else {
+            var_owned.push((name, VariableBinding::FreeSymbolic));
+        }
+    }
+
+    let dep_refs: Vec<(&str, &Value)> = dep_owned.iter().map(|(n, v)| (n.as_str(), v)).collect();
+    let var_refs: Vec<(&str, VariableBinding)> =
+        var_owned.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+    let called_refs: Vec<CalledFunction<'_>> = called_owned
+        .iter()
+        .map(|(n, a, d)| CalledFunction::new(n.as_str(), *a, *d))
+        .collect();
+
+    let key = compute_cache_key(
+        &CacheKeyInput::new(request)
+            .with_dependencies(&dep_refs)
+            .with_bound_variables(&var_refs)
+            .with_anchor(EnvironmentAnchor::CallTable(&called_refs)),
+        c,
+    )
+    .unwrap()
+    .unwrap();
+    (key, extracted)
+}
+
 fn publish_with_fallback(outcome: &Outcome, c: &mut Context) -> Vec<u8> {
     match serialize(outcome, c) {
         Ok(line) => line,
@@ -1106,11 +1211,11 @@ fn deps_command_handles_all_kinds_invalid_kinds_reading_order_and_stateless_mode
         );
     }
 
-    // Stateless negative cases report Syntax with span.
-    for (kind, input, expected_idx) in [
-        (None, "1 +", 0u64),
-        (Some("bad"), "a + b", 1u64),
-        (Some("expr"), "f(z)", 0u64),
+    // Stateless negative cases report Syntax with exact span and operand index.
+    for (kind, input, expected_idx, expected_span) in [
+        (None, "1 +", 0u64, Span::new(3, 3)),
+        (Some("bad"), "a + b", 1u64, Span::new(0, 3)),
+        (Some("expr"), "f(z)", 0u64, Span::new(0, 1)),
     ] {
         let mut c = context(wide());
         let outcome = execute(&deps_request(kind, input, 0), &mut c);
@@ -1120,7 +1225,7 @@ fn deps_command_handles_all_kinds_invalid_kinds_reading_order_and_stateless_mode
             ErrorKind::Fault(FaultKind::Syntax),
             "{kind:?} {input}"
         );
-        assert!(err.span().is_some(), "{kind:?} {input}");
+        assert_eq!(err.span(), expected_span, "{kind:?} {input}");
         assert_eq!(err.frames()[0].operand_index(), expected_idx);
     }
 
@@ -1161,8 +1266,8 @@ fn deps_command_never_substitutes_or_evaluates_and_accepts_every_value_kind() {
     let o3 = session.execute(&deps_request(None, "boom(a)", v), &mut c);
     assert_eq!(extract_list_names(&o3), vec!["a", "boom"]);
 
-    // Every session value kind (term, list, record, map, iterator, user-function,
-    // program, random-stream) is projected by name only without reading stored values.
+    // Eight representative session value kinds (term, list, record, map, iterator,
+    // user-function, program, random-stream) are projected by name only without reading values.
     define_in(&mut session, "v_term", Request::new("eval", "", "42"));
     define_in(
         &mut session,
@@ -1211,57 +1316,61 @@ fn deps_command_never_substitutes_or_evaluates_and_accepts_every_value_kind() {
     );
 
     // Direct call capture-by-freeze stability across rebinds via session `deps`.
-    let mut s19 = Session::new();
-    define_in(&mut s19, "a", Request::new("eval", "", "3"));
-    define_in(&mut s19, "b", Request::new("eval", "", "7"));
-    define_in(&mut s19, "z", Request::new("eval", "", "5"));
-    define_fn_in(&mut s19, "fn affine(x) = a*x + 1");
-    let out = s19.execute(
-        &deps_request(Some("call"), "call affine(z)", s19.version()),
+    let mut capture_session = Session::new();
+    define_in(&mut capture_session, "a", Request::new("eval", "", "3"));
+    define_in(&mut capture_session, "b", Request::new("eval", "", "7"));
+    define_in(&mut capture_session, "z", Request::new("eval", "", "5"));
+    define_fn_in(&mut capture_session, "fn affine(x) = a*x + 1");
+    let out = capture_session.execute(
+        &deps_request(Some("call"), "call affine(z)", capture_session.version()),
         &mut c,
     );
     assert_eq!(extract_list_names(&out), vec!["affine", "z"]);
-    define_in(&mut s19, "a", Request::new("eval", "", "99"));
-    let out = s19.execute(
-        &deps_request(Some("call"), "call affine(z)", s19.version()),
+    define_in(&mut capture_session, "a", Request::new("eval", "", "99"));
+    let out = capture_session.execute(
+        &deps_request(Some("call"), "call affine(z)", capture_session.version()),
         &mut c,
     );
     assert_eq!(extract_list_names(&out), vec!["affine", "z"]);
-    define_fn_in(&mut s19, "fn affine(x) = b*x");
-    let out = s19.execute(
-        &deps_request(Some("call"), "call affine(z)", s19.version()),
+    define_fn_in(&mut capture_session, "fn affine(x) = b*x");
+    let out = capture_session.execute(
+        &deps_request(Some("call"), "call affine(z)", capture_session.version()),
         &mut c,
     );
     assert_eq!(extract_list_names(&out), vec!["affine", "z"]);
 
     // Nested user calls and local shadowing via session `deps`.
-    let mut s20 = Session::new();
-    define_in(&mut s20, "secret", Request::new("eval", "", "99"));
-    define_in(&mut s20, "z", Request::new("eval", "", "1"));
-    define_in(&mut s20, "k", Request::new("eval", "", "2"));
-    define_fn_in(&mut s20, "fn f(x) = x + secret");
-    define_fn_in(&mut s20, "fn g(x) = x");
-    let out = s20.execute(
-        &deps_request(Some("expr"), "f(g(z))", s20.version()),
+    let mut shadow_session = Session::new();
+    define_in(
+        &mut shadow_session,
+        "secret",
+        Request::new("eval", "", "99"),
+    );
+    define_in(&mut shadow_session, "z", Request::new("eval", "", "1"));
+    define_in(&mut shadow_session, "k", Request::new("eval", "", "2"));
+    define_fn_in(&mut shadow_session, "fn f(x) = x + secret");
+    define_fn_in(&mut shadow_session, "fn g(x) = x");
+    let out = shadow_session.execute(
+        &deps_request(Some("expr"), "f(g(z))", shadow_session.version()),
         &mut c,
     );
     assert_eq!(extract_list_names(&out), vec!["f", "g", "z"]);
-    let out = s20.execute(
+    let out = shadow_session.execute(
         &deps_request(
             Some("program"),
             "{ fn f(u) = u + k; call f(z) }",
-            s20.version(),
+            shadow_session.version(),
         ),
         &mut c,
     );
     assert_eq!(extract_list_names(&out), vec!["k", "z"]);
 
     // Session-dependent parsing of `f(z) + a` via session `deps`.
-    let mut s21 = Session::new();
-    define_in(&mut s21, "a", Request::new("eval", "", "2"));
-    let err = s21
+    let mut parse_session = Session::new();
+    define_in(&mut parse_session, "a", Request::new("eval", "", "2"));
+    let err = parse_session
         .execute(
-            &deps_request(Some("expr"), "f(z) + a", s21.version()),
+            &deps_request(Some("expr"), "f(z) + a", parse_session.version()),
             &mut c,
         )
         .result()
@@ -1269,18 +1378,21 @@ fn deps_command_never_substitutes_or_evaluates_and_accepts_every_value_kind() {
         .unwrap_err()
         .kind();
     assert_eq!(err, ErrorKind::Fault(FaultKind::Syntax));
-    define_fn_in(&mut s21, "fn f(x) = x + 1");
-    let out = s21.execute(
-        &deps_request(Some("expr"), "f(z) + a", s21.version()),
+    define_fn_in(&mut parse_session, "fn f(x) = x + 1");
+    let out = parse_session.execute(
+        &deps_request(Some("expr"), "f(z) + a", parse_session.version()),
         &mut c,
     );
     assert_eq!(extract_list_names(&out), vec!["a", "f"]);
 
     // `substitute` and `root` variables do not hide same-named user fn `x`.
-    let mut s22 = Session::new();
-    define_fn_in(&mut s22, "fn x(u) = u + 1");
+    let mut binding_session = Session::new();
+    define_fn_in(&mut binding_session, "fn x(u) = u + 1");
     for src in ["substitute(x(1) + x, x = 2)", "root(x(1) - x, 0)"] {
-        let out = s22.execute(&deps_request(Some("expr"), src, s22.version()), &mut c);
+        let out = binding_session.execute(
+            &deps_request(Some("expr"), src, binding_session.version()),
+            &mut c,
+        );
         assert_eq!(extract_list_names(&out), vec!["x"], "{src}");
     }
 }
@@ -1288,6 +1400,55 @@ fn deps_command_never_substitutes_or_evaluates_and_accepts_every_value_kind() {
 #[test]
 fn deps_command_cancelling_names_and_cache_key_dependencies() {
     let mut c = context(wide());
+
+    // Live-session cache-key derivation for `deps` (all three mutations on one session).
+    let mut key_session = Session::new();
+    define_in(&mut key_session, "a", Request::new("eval", "", "1"));
+    define_in(&mut key_session, "z", Request::new("eval", "", "5"));
+    define_in(&mut key_session, "other", Request::new("eval", "", "10"));
+
+    // (a) `deps` on `a + u` (`a` bound, `u` unbound): rebinding unrelated `other` leaves
+    //     both the CallTable-anchored cache key and `deps` output unchanged.
+    let req_au = Request::new("deps", "", "a + u");
+    let (key_before, deps_before) =
+        derive_session_cache_key(&mut key_session, &req_au, "expr", "a + u", &mut c);
+
+    define_in(&mut key_session, "other", Request::new("eval", "", "20"));
+    let (key_after_unrelated, deps_after_unrelated) =
+        derive_session_cache_key(&mut key_session, &req_au, "expr", "a + u", &mut c);
+    assert_eq!(key_before, key_after_unrelated);
+    assert_eq!(deps_before, vec!["a"]);
+    assert_eq!(deps_after_unrelated, vec!["a"]);
+
+    // (b) Binding `u` in the same session changes `deps` from `[a]` to `[a, u]` and changes the key.
+    define_in(&mut key_session, "u", Request::new("eval", "", "9"));
+    let (key_after_bind_u, deps_after_bind_u) =
+        derive_session_cache_key(&mut key_session, &req_au, "expr", "a + u", &mut c);
+    assert_eq!(deps_after_bind_u, vec!["a", "u"]);
+    assert_ne!(key_before, key_after_bind_u);
+
+    // (c) `kind=call` on `call f(z)`: binding `f` from unbound to non-function `3` changes `deps`
+    //     from `[z]` to `[f, z]` and changes the key (`f` enters `dependencies` as `SessionBound`).
+    let req_call = Request::new("deps", "", "call f(z)").with_operand("kind", "call");
+    let (key_f_unbound, deps_f_unbound) =
+        derive_session_cache_key(&mut key_session, &req_call, "call", "call f(z)", &mut c);
+    assert_eq!(deps_f_unbound, vec!["z"]);
+
+    define_in(&mut key_session, "f", Request::new("eval", "", "3"));
+    let (key_f_non_fn, deps_f_non_fn) =
+        derive_session_cache_key(&mut key_session, &req_call, "call", "call f(z)", &mut c);
+    assert_eq!(deps_f_non_fn, vec!["f", "z"]);
+    assert_ne!(key_f_unbound, key_f_non_fn);
+
+    // Replacing `f` with a user function moves `f` into the CallTable anchor and changes the key again.
+    define_fn_in(&mut key_session, "fn f(x) = x + 1");
+    let (key_f_user_fn, deps_f_user_fn) =
+        derive_session_cache_key(&mut key_session, &req_call, "call", "call f(z)", &mut c);
+    assert_eq!(deps_f_user_fn, vec!["f", "z"]);
+    assert_ne!(key_f_non_fn, key_f_user_fn);
+    assert_ne!(key_f_unbound, key_f_user_fn);
+
+    // Cancelling names, whole-operand name, and conditions via session `deps`.
     let mut session = Session::new();
     define_in(&mut session, "f", Request::new("eval", "", "2"));
     define_in(&mut session, "r", Request::new("roots", "x", "x^2 - 2"));
@@ -1295,7 +1456,6 @@ fn deps_command_cancelling_names_and_cache_key_dependencies() {
     define_in(&mut session, "b", Request::new("eval", "", "3"));
     let v = session.version();
 
-    // Cancelling names, whole-operand name, and conditions via session `deps`.
     for src in ["0*f", "f^0", "f - f"] {
         let out = session.execute(&deps_request(None, src, v), &mut c);
         assert_eq!(extract_list_names(&out), vec!["f"], "{src}");
@@ -1304,84 +1464,6 @@ fn deps_command_cancelling_names_and_cache_key_dependencies() {
     assert_eq!(extract_list_names(&out_r), vec!["r"]);
     let out_pw = session.execute(&deps_request(None, "piecewise(a < b, 1, 2)", v), &mut c);
     assert_eq!(extract_list_names(&out_pw), vec!["a", "b"]);
-
-    // `deps` on `a + u` (`a` bound, `u` unbound): rebinding unrelated `other` leaves key unchanged.
-    let val_a = Value::from_term(parse("1", &mut c).unwrap(), &mut c).unwrap();
-    let val_u = Value::from_term(parse("9", &mut c).unwrap(), &mut c).unwrap();
-    let val_f = Value::from_term(parse("3", &mut c).unwrap(), &mut c).unwrap();
-    let val_z = Value::from_term(parse("5", &mut c).unwrap(), &mut c).unwrap();
-
-    let req_au = Request::new("deps", "", "a + u");
-    let deps_a = [("a", &val_a)];
-    let vars_a_bound_u_free = [
-        ("a", VariableBinding::SessionBound),
-        ("u", VariableBinding::FreeSymbolic),
-    ];
-    let key_before = compute_cache_key(
-        &CacheKeyInput::new(&req_au)
-            .with_dependencies(&deps_a)
-            .with_bound_variables(&vars_a_bound_u_free)
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap();
-    // Rebinding unrelated `other` does not enter dependencies or bound_variables.
-    let key_after_unrelated = compute_cache_key(
-        &CacheKeyInput::new(&req_au)
-            .with_dependencies(&deps_a)
-            .with_bound_variables(&vars_a_bound_u_free)
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap();
-    assert_eq!(key_before, key_after_unrelated);
-
-    // Binding `u` moves `u` into `dependencies` and flips `u` to `SessionBound` -> key changes.
-    let deps_au = [("a", &val_a), ("u", &val_u)];
-    let vars_both_bound = [
-        ("a", VariableBinding::SessionBound),
-        ("u", VariableBinding::SessionBound),
-    ];
-    let key_after_bind_u = compute_cache_key(
-        &CacheKeyInput::new(&req_au)
-            .with_dependencies(&deps_au)
-            .with_bound_variables(&vars_both_bound)
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap();
-    assert_ne!(key_before, key_after_bind_u);
-
-    // `kind=call` on `call f(z)`: `f` unbound -> `f` bound to non-function `3` changes key.
-    let req_call = Request::new("deps", "", "call f(z)").with_operand("kind", "call");
-    let deps_z = [("z", &val_z)];
-    let vars_f_free_z_bound = [
-        ("f", VariableBinding::FreeSymbolic),
-        ("z", VariableBinding::SessionBound),
-    ];
-    let key_f_unbound = compute_cache_key(
-        &CacheKeyInput::new(&req_call)
-            .with_dependencies(&deps_z)
-            .with_bound_variables(&vars_f_free_z_bound)
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap();
-
-    let deps_fz = [("f", &val_f), ("z", &val_z)];
-    let vars_fz_bound = [
-        ("f", VariableBinding::SessionBound),
-        ("z", VariableBinding::SessionBound),
-    ];
-    let key_f_non_fn = compute_cache_key(
-        &CacheKeyInput::new(&req_call)
-            .with_dependencies(&deps_fz)
-            .with_bound_variables(&vars_fz_bound)
-            .with_anchor(NO_CALLS),
-        &mut c,
-    )
-    .unwrap();
-    assert_ne!(key_f_unbound, key_f_non_fn);
 }
 
 fn assert_deps_output_boundary(mut run_outcome: impl FnMut(&mut Context) -> Outcome) {
@@ -1427,73 +1509,81 @@ fn deps_command_respects_exact_limits_cancellation_and_deadlines() {
     }
 
     // Session `deps` `kind=expr` (`f(a) + b`).
-    let mut s8 = Session::new();
-    define_in(&mut s8, "a", Request::new("eval", "", "1"));
-    define_in(&mut s8, "b", Request::new("eval", "", "2"));
-    define_fn_in(&mut s8, "fn f(x) = x + 1");
-    let v8 = s8.version();
-    let req8 = deps_request(Some("expr"), "f(a) + b", v8);
+    let mut expr_session = Session::new();
+    define_in(&mut expr_session, "a", Request::new("eval", "", "1"));
+    define_in(&mut expr_session, "b", Request::new("eval", "", "2"));
+    define_fn_in(&mut expr_session, "fn f(x) = x + 1");
+    let expr_v = expr_session.version();
+    let expr_req = deps_request(Some("expr"), "f(a) + b", expr_v);
     assert_boundaries(|c| {
-        let outcome = s8.execute(&req8, c);
-        assert_eq!(s8.version(), v8);
+        let outcome = expr_session.execute(&expr_req, c);
+        assert_eq!(expr_session.version(), expr_v);
         let _ = outcome.result().as_ref().map_err(Clone::clone)?;
         let _ = serialize(&outcome, c)?;
         Ok(())
     });
-    assert_deps_output_boundary(|c| s8.execute(&req8, c));
+    assert_deps_output_boundary(|c| expr_session.execute(&expr_req, c));
 
     // Session `deps` `kind=fn` and `kind=call`.
-    let mut s9 = Session::new();
-    define_in(&mut s9, "a", Request::new("eval", "", "3"));
-    define_in(&mut s9, "b", Request::new("eval", "", "4"));
-    define_in(&mut s9, "z", Request::new("eval", "", "5"));
-    define_fn_in(&mut s9, "fn affine(x) = a*x + 1");
-    let v9 = s9.version();
+    let mut fn_call_session = Session::new();
+    define_in(&mut fn_call_session, "a", Request::new("eval", "", "3"));
+    define_in(&mut fn_call_session, "b", Request::new("eval", "", "4"));
+    define_in(&mut fn_call_session, "z", Request::new("eval", "", "5"));
+    define_fn_in(&mut fn_call_session, "fn affine(x) = a*x + 1");
+    let fn_call_v = fn_call_session.version();
     for req in [
-        deps_request(Some("fn"), "fn h(u) = u + a + b", v9),
-        deps_request(Some("call"), "call affine(z)", v9),
+        deps_request(Some("fn"), "fn h(u) = u + a + b", fn_call_v),
+        deps_request(Some("call"), "call affine(z)", fn_call_v),
     ] {
         assert_boundaries(|c| {
-            let outcome = s9.execute(&req, c);
-            assert_eq!(s9.version(), v9);
+            let outcome = fn_call_session.execute(&req, c);
+            assert_eq!(fn_call_session.version(), fn_call_v);
             let _ = outcome.result().as_ref().map_err(Clone::clone)?;
             let _ = serialize(&outcome, c)?;
             Ok(())
         });
-        assert_deps_output_boundary(|c| s9.execute(&req, c));
+        assert_deps_output_boundary(|c| fn_call_session.execute(&req, c));
     }
 
     // Session `deps` `kind=program` (E13 with `run iter-map`).
-    let mut s10 = Session::new();
-    define_in(&mut s10, "dec", Request::new("eval", "", "1"));
-    define_in(&mut s10, "k", Request::new("eval", "", "2"));
-    define_in(&mut s10, "xs", Request::new("literal", "", "[1, 2]"));
-    define_fn_in(&mut s10, "fn inc(x) = x + 1");
-    let v10 = s10.version();
-    let req10 = deps_request(
+    let mut program_session = Session::new();
+    define_in(&mut program_session, "dec", Request::new("eval", "", "1"));
+    define_in(&mut program_session, "k", Request::new("eval", "", "2"));
+    define_in(
+        &mut program_session,
+        "xs",
+        Request::new("literal", "", "[1, 2]"),
+    );
+    define_fn_in(&mut program_session, "fn inc(x) = x + 1");
+    let program_v = program_session.version();
+    let program_req = deps_request(
         Some("program"),
         "program { fn dec(x) = x - k; let s = run iter-map(xs, inc); run iter-map(s, dec) }",
-        v10,
+        program_v,
     );
     assert_boundaries(|c| {
-        let outcome = s10.execute(&req10, c);
-        assert_eq!(s10.version(), v10);
+        let outcome = program_session.execute(&program_req, c);
+        assert_eq!(program_session.version(), program_v);
         let _ = outcome.result().as_ref().map_err(Clone::clone)?;
         let _ = serialize(&outcome, c)?;
         Ok(())
     });
-    assert_deps_output_boundary(|c| s10.execute(&req10, c));
+    assert_deps_output_boundary(|c| program_session.execute(&program_req, c));
 
     // Command `deps` mid-flight deadline on injected SteppingClock.
-    let mut s12 = Session::new();
+    let mut deadline_session = Session::new();
     for i in 0..80 {
-        define_in(&mut s12, &format!("s{i:02}"), Request::new("eval", "", "1"));
+        define_in(
+            &mut deadline_session,
+            &format!("s{i:02}"),
+            Request::new("eval", "", "1"),
+        );
     }
     let long_src: String = (0..80)
         .map(|i| format!("s{i:02}"))
         .collect::<Vec<_>>()
         .join(" + ");
-    let v12 = s12.version();
+    let deadline_v = deadline_session.version();
     let ticks = Arc::new(AtomicU64::new(0));
     let mut dc = Context::with_observers(
         wide(),
@@ -1503,11 +1593,12 @@ fn deps_command_respects_exact_limits_cancellation_and_deadlines() {
         Box::new(NeverCancel),
     )
     .with_deadline(1);
-    let outcome = s12.execute(&deps_request(Some("expr"), &long_src, v12), &mut dc);
+    let outcome =
+        deadline_session.execute(&deps_request(Some("expr"), &long_src, deadline_v), &mut dc);
     let err = outcome.result().as_ref().unwrap_err();
     assert_eq!(err.kind(), ErrorKind::DeadlineExceeded);
     assert_eq!(ticks.load(Ordering::SeqCst), 2);
-    assert_eq!(s12.version(), v12);
+    assert_eq!(deadline_session.version(), deadline_v);
     assert_eq!(dc.retained(), Storage::ZERO);
     assert_eq!(dc.output_used(), 0);
 }
@@ -1657,6 +1748,8 @@ fn seeded_500_random_deps_requests_never_panic_and_stay_within_bounds() {
     ];
 
     let mut seq = Sequence::new(SEED);
+    let mut ok_count = 0usize;
+    let mut err_count = 0usize;
     for idx in 0..REQUESTS {
         let in_session = seq.index(2) == 1;
         let kind = *seq.pick(&kinds);
@@ -1681,13 +1774,17 @@ fn seeded_500_random_deps_requests_never_panic_and_stay_within_bounds() {
             } else {
                 execute(&req, &mut c)
             };
-            if let Err(err) = outcome.result() {
-                assert_ne!(
-                    err.kind(),
-                    ErrorKind::Fault(FaultKind::Internal),
-                    "request #{idx} hit Internal: {err:?}"
-                );
-            }
+            let is_ok = match outcome.result() {
+                Ok(_) => true,
+                Err(err) => {
+                    assert_ne!(
+                        err.kind(),
+                        ErrorKind::Fault(FaultKind::Internal),
+                        "request #{idx} hit Internal: {err:?}"
+                    );
+                    false
+                }
+            };
             let bytes = publish_with_fallback(&outcome, &mut c);
             assert_eq!(
                 c.retained(),
@@ -1695,11 +1792,21 @@ fn seeded_500_random_deps_requests_never_panic_and_stay_within_bounds() {
                 "request #{idx} leaked retained"
             );
             assert_eq!(session.version(), v, "request #{idx} mutated session");
-            bytes
+            (is_ok, bytes)
         };
 
-        let first = run_once();
-        let second = run_once();
+        let (ok1, first) = run_once();
+        let (ok2, second) = run_once();
+        assert_eq!(ok1, ok2, "request #{idx} outcome kind differed");
         assert_eq!(first, second, "request #{idx} was non-deterministic");
+        if ok1 {
+            ok_count += 1;
+        } else {
+            err_count += 1;
+        }
     }
+    assert!(
+        ok_count > 0 && err_count > 0,
+        "ok={ok_count} err={err_count}"
+    );
 }

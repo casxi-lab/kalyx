@@ -2937,7 +2937,8 @@ fn a_deadline_on_an_injected_clock_ends_the_request() {
 // reads, at most the bound $d$ that the contract states. The levels stand in
 // the input: as an expression, as one side of a condition or as an end of a
 // set; and in a role for `precision` and `ball`, whose input is a number of
-// bits. `poly-ring` reads no expression.
+// bits. `poly-ring` reads no expression, and `deps` compiles without
+// evaluating `1/0`.
 #[test]
 fn a_deep_input_has_no_more_than_d_nested_frames() {
     let deep = format!("{}1/0{}", "(".repeat(1_000), ")".repeat(1_000));

@@ -120,7 +120,16 @@ below](#pure-computation-cache-key-specification), and the others as the
     never count against `max_nodes` or `max_storage_bytes`.
   - A `DependencySet` implements `StorageCost` as the sum over its retained
     names of `Storage::new(1, name.len())` (`Storage::ZERO` when empty), checked
-    at `LimitScope::Value` before copying the retained names.
+    at `LimitScope::Value`; on the four compiled program units this admission
+    check runs before copying the retained names (on `CompiledUnit::Term`,
+    `Term::free_symbols` allocates the candidate names first, then filtering
+    and `DependencySet` storage admission run).
+  - For the `deps` command, an explicit `kind` role charges `text.len() + 1`
+    work units before matching the keyword; inside a session with bindings,
+    building the parser's `UserCallTable` charges one unit per session binding
+    plus the UTF-8 byte lengths of bound user-function names, matching
+    `program`, `fn`, and `call`
+    ([session complexity](../session/contract.md#complexity)).
   - `DependencySet::encode(&self, context: &mut Context) -> Result<Vec<u8>>`
     charges `self.len()` work units, checks the `list`-of-`text` value storage
     (`Storage::new(1, 8)` plus `Storage::new(1, 8 + name.len())` per name at

@@ -751,15 +751,16 @@ text, or in parentheses, it stands for its terms.
   the binding that its `name` names, and `session-vars` on all bindings, also
   inside `session-set`; `session-clear`, which counts what it removes, depends on
   the binding of its `name`, or on all bindings without one. `program`, `fn` and
-  `call` depend on the free names of their text. `deps` depends on the names
-  written in its text in the same way: ordinary bound names enter `dependencies`
+  `call` depend on the free names of their text. `deps` depends on the free
+  names of its text in the same way: ordinary bound names enter `dependencies`
   and are marked `SessionBound` in `bound_variables`, while unbound free names
   enter `bound_variables` as `FreeSymbolic`; in `call f(...)`, a called name `f`
   bound to a user function enters the call table, one bound to a non-function
   value enters `dependencies` as `SessionBound`, and an unbound one is marked
-  `FreeSymbolic`. Thus rebinding an unrelated name leaves the cache key
-  unchanged, whereas binding a previously unbound name appearing in the text
-  (or binding `f` in `call f(...)` to a non-function value) changes the key.
+  `FreeSymbolic`. Thus under a `CallTable` anchor, rebinding an unrelated name
+  leaves the cache key unchanged, whereas binding a previously unbound free name
+  appearing in the text (or binding `f` in `call f(...)` to a non-function
+  value) changes the key.
   The functions that a text or an
   [operand](#calls-in-operands) calls are among its free names. The
   [dependencies contract](../dependencies/contract.md#session-projection-and-capture-by-freeze-alignment)
@@ -892,8 +893,8 @@ does. Outside a session no operand has a function to call.
   `eval` of `f(1)` takes one, as `call f(1)` does.
 - **Charges.** In a session that binds a user function, the text of each of these
   expressions and literals that has a `(`, whether it has a call or not, charges one unit
-  for each binding and the bytes of the names of the functions, as `program` does for its
-  input. An operand is one such text, but the end points of a ball in a `binding`, and
+  for each binding and the bytes of the names of the functions, as `program`,
+  `fn`, `call` and `deps` do for their input. An operand is one such text, but the end points of a ball in a `binding`, and
   the numbers behind `abs:` and `rel:`, are one each. A text without a `(`, an operand of
   another kind, and every operand in a session that binds no function charge nothing for
   the functions. A text with a call also charges one unit for each node of the compiled
@@ -1129,7 +1130,7 @@ for each distinct symbol of the two.
 | Reading a value back | `Session::get`, and `session-get` of a `term`, `truth`, `text`, `list`, `tuple`, `record`, `map`, `iterator`, `user-function` or `program`: one unit, since the value is shared (or, for `truth`, copied directly) and its storage is cached; `session-get` of another kind also the nodes and bytes of the value, before its payload is copied | no |
 | `list_names` | $n$ and the bytes of all names | yes, the size of the result |
 | `session-vars` | $n$, and a multiple of the storage of the list, for its texts and for the list | yes, the size of the result |
-| The functions of the session, which `program`, `fn` and `call` need to read their input, and every operation in a session with a function to read an operand that [can hold a call](#calls-in-operands) and has a `(` | $n$ and the bytes of the names of the functions, for each such text | yes |
+| The functions of the session, which `program`, `fn`, `call` and `deps` need to read their input, and every operation in a session with a function to read an operand that [can hold a call](#calls-in-operands) and has a `(` | $n$ and the bytes of the names of the functions, for each such text | yes |
 | `remove`, `session-clear` with `name` | one lookup and one removal | $O(\log n)$ comparisons |
 | `clear`, `session-clear` without `name` | one unit; dropping the values was paid for when they were built | yes, the values dropped |
 | The effective scope of a request | nothing in a session without assumptions; otherwise one merge, and for `approx` also one unit and one for each symbol of the merged scope, and one unit for the function value with the facts that are left | no |
