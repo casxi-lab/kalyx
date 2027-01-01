@@ -605,7 +605,7 @@ const fn describe(operation: CommandOperation) -> (Reads, &'static str, &'static
             "result of a call of a user function that the session binds",
         ),
         Op::RandStream => (Input, V0_3, "random stream of an integer seed"),
-        Op::RandFork => (Input, V0_3, "random stream of a label of a random stream"),
+        Op::RandFork => (Input, V0_3, "child of a random stream for a label"),
         Op::RandInt => (
             Input,
             V0_3,

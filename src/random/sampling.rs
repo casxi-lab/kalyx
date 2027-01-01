@@ -7,7 +7,7 @@
 use crate::context::{Storage, StorageCost};
 use crate::number::Integer;
 use crate::value::List;
-use crate::{Context, LimitScope, Result};
+use crate::{Context, LimitField, LimitScope, Result};
 
 use super::chacha::BLOCK_BYTES;
 use super::{BLOCK_CHARGE, RandomStream, SampleResult, outside_domain};
@@ -62,14 +62,27 @@ impl RandomStream {
         count: u64,
         context: &mut Context,
     ) -> Result<SampleResult<Vec<Integer>>> {
+        self.integers_counted(low, high, Some(count), context)
+    }
+
+    /// [`integers`](Self::integers) for a `count` that may not fit in a `u64`:
+    /// `None` stands for such a number, which exceeds `max_nodes` whatever it is.
+    pub(crate) fn integers_counted(
+        &self,
+        low: &Integer,
+        high: &Integer,
+        count: Option<u64>,
+        context: &mut Context,
+    ) -> Result<SampleResult<Vec<Integer>>> {
         if low > high {
             return Err(outside_domain("the lower bound is above the upper bound"));
         }
-        context.check_storage(Storage::new(count, 0), LimitScope::Value)?;
+        context.check_bound_at(LimitField::Nodes, count, None)?;
         let range = Range::of(high.subtract(low, context)?);
         let mut draw = Draw::start(self, context)?;
         let (mut values, mut total) = (Vec::new(), Storage::ZERO);
-        for _ in 0..count {
+        // The check above let no `None` through.
+        for _ in 0..count.unwrap_or(0) {
             context.charge(1)?;
             let value = low.add_unchecked(&draw.offset(&range, context)?);
             total = total.saturating_add(value.storage());

@@ -385,6 +385,17 @@ fn the_text_is_charged_by_its_length_before_it_is_written() {
 }
 
 #[test]
+fn an_algorithm_is_read_from_its_keyword_alone() {
+    let chacha = RandomAlgorithm::ChaCha20;
+    assert_eq!(chacha.keyword().parse::<RandomAlgorithm>().unwrap(), chacha);
+    for text in ["", "chacha", "ChaCha20", " chacha20", "chacha20 ", "pcg64"] {
+        let error = text.parse::<RandomAlgorithm>().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Fault(FaultKind::Syntax), "{text}");
+        assert_eq!(error.span(), None, "{text}");
+    }
+}
+
+#[test]
 fn a_stream_costs_its_key_its_counter_and_its_labels() {
     let c = &mut context();
     let mut stream = seeded("42");

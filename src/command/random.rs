@@ -90,10 +90,13 @@ fn integers(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answe
     let bound = "a bound of random integers is an integer";
     let (low, high) = (integer_of(low, bound)?, integer_of(high, bound)?);
     let count = match count.first() {
-        Some(count) => count_of(count)?,
-        None => 1,
+        Some(count) => {
+            let message = "the number of random integers is a non-negative integer";
+            natural_of(count, message)?
+        }
+        None => Some(1),
     };
-    let drawn = stream.check(source.integers(low, high, count, context))?;
+    let drawn = stream.check(source.integers_counted(low, high, count, context))?;
     stream.check(integer_record(drawn, context))
 }
 
@@ -149,14 +152,6 @@ fn natural_of(given: &Given, message: &'static str) -> GivenResult<Option<u64>> 
         return Err(given.unsupported(message));
     }
     Ok(integer.magnitude_u64())
-}
-
-/// The number of integers that `given` asks for, or `Fault(Unsupported)` about it.
-/// One above $2^{64} - 1$ stands for this number, which no limits admit: each
-/// integer takes a unit of work, and the difference of the bounds another one.
-fn count_of(given: &Given) -> GivenResult<u64> {
-    let message = "the number of random integers is a non-negative integer";
-    Ok(natural_of(given, message)?.unwrap_or(u64::MAX))
 }
 
 /// Reads `entry`, the name of a generator with or without ASCII white space

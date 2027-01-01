@@ -2119,9 +2119,11 @@ fn session_random_commands(context: &mut Context) -> (&'static str, Option<Vec<u
                 limits,
                 "Unsupported",
             ),
+            // 234 work units are charged when the eight words of the first block
+            // are taken, and the second block would take 64 more.
             (
                 integers("r", "9223372036854775808"),
-                limits.with_max_work(200),
+                limits.with_max_work(260),
                 "ResourceLimit",
             ),
             (Request::new("session-clear", "", ""), limits, "ok"),

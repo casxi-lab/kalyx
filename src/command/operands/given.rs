@@ -1,9 +1,9 @@
 //! The operands of the operations on values of any kind, apart from how they
 //! were given.
 //!
-//! An operation of the `col-` and `iter-` families has two halves. The first
-//! reads the texts of a request into values, [`read`]. The second computes the
-//! answer from values alone. It knows no operation and no text, so an error of
+//! An operation of the `col-`, `iter-` and `rand-` families has two halves. The
+//! first reads the texts of a request into values, [`read`]. The second computes
+//! the answer from values alone. It knows no operation and no text, so an error of
 //! it says only which operand it is about, and [`on_given`] adds the entry
 //! frame.
 

@@ -594,8 +594,8 @@ fn an_unknown_role_is_unsupported_at_its_index() {
     assert_eq!(frames(error(&outcome)), [("session-set", 3)]);
 }
 
-/// A session at version 3 with two iterators `it1` and `it2` and a random stream
-/// `rs`, kinds that have no input syntax.
+/// A session at version 4 with two iterators `it1` and `it2` and a random stream
+/// `rs`, kinds that have no input syntax, and a function `f`.
 fn session_with_stored_values() -> Session {
     let mut session = Session::new();
     let definitions = [

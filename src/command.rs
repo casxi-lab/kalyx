@@ -1442,8 +1442,8 @@ pub enum Answer {
     /// A finite binary64 number (`decode-value`, `col-elem`, `col-field`,
     /// `col-lookup`, `literal`).
     Binary64Value(Binary64Value),
-    /// The state of a reproducible random stream (`decode-value`, `col-elem`,
-    /// `col-field`, `col-lookup`, `literal`).
+    /// The state of a reproducible random stream (`rand-stream`, `rand-fork`,
+    /// `decode-value`, `col-elem`, `col-field`, `col-lookup`, `literal`).
     RandomStream(RandomStream),
     /// A univariate polynomial with its ring (`decode-value`, `col-elem`,
     /// `col-field`, `col-lookup`, `literal`).

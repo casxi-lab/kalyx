@@ -110,8 +110,10 @@ for the streams and one per label of the longer path.
 
 The methods `algorithm`, `key`, `counter` and `fork_path` of a stream give its fields,
 and `display` its [text](#canonical-display-and-wire-encoding).
-`RandomAlgorithm::keyword` is the name of the algorithm in the text. A stream becomes a
-value by `Value::from_random_stream`, and `Value::as_random_stream` gives it back.
+`RandomAlgorithm::keyword` is the name of the algorithm in the text, `chacha20`, and
+`FromStr` (with `type Err = Error`) reads exactly this name: any other text, also one
+with white space around the name, is a `FaultKind::Syntax` without a span. A stream
+becomes a value by `Value::from_random_stream`, and `Value::as_random_stream` gives it back.
 
 The Rust library module `kalyx::random` also exposes:
 
@@ -239,7 +241,8 @@ has this table.
 
 ### Unbiased uniform integer sampling on `[low, high]`
 
-- `RandomStream::integers(low, high, count)` gives `count` integers, each uniform
+- `RandomStream::integers(&self, low: &Integer, high: &Integer, count: u64, context)`
+  returns `Result<SampleResult<Vec<Integer>>>` with `count` integers, each uniform
   between `low` and `high` and independent of the others. Both bounds are included.
   This choice does not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions): only
@@ -264,16 +267,16 @@ has this table.
   compared with `max_nodes`, since each integer is at least one node; the bits of the
   bound of $\text{high} - \text{low}$, one more than those of the longer bound, are
   compared with `max_integer_bits`; and the storage of the new stream is checked. So
-  the integers that are drawn never decide whether the bits fit, and the work of a
-  number that does not fit does not grow with it.
+  the integers that are drawn never decide whether the bits fit, and a `count` above
+  `max_nodes` is refused before the first integer is drawn.
 - **Storage of the integers.** The cost of the integers so far, each that of its value,
   is compared with the storage limits after each of them.
 
 ### Random permutation (Durstenfeld / Fisher-Yates)
 
-- `RandomStream::permute` takes a `List`, and `rand-permute` strictly a `list` value
-  (wire tag `0x45`): an input of any other value kind fails with
-  `FaultKind::OutsideDomain`.
+- `RandomStream::permute(&self, list: &List, context)` returns
+  `Result<SampleResult<List>>`. `rand-permute` takes strictly a `list` value (wire tag
+  `0x45`): an input of any other value kind fails with `FaultKind::OutsideDomain`.
 - For a list of length $n \le 1$, returns an equal list consuming `0` blocks.
 - For a list of length $n \ge 2$, iterates $i$ from $n - 1$ down to $1$:
   charges `1` work unit (polling cancellation and deadline), draws an unbiased
@@ -290,7 +293,7 @@ A call charges, each before the work that it stands for:
 | Work | Units |
 | --- | --- |
 | the difference of the bounds, in `integers` | 1 |
-| the copy of the list, in `permute` | that of a [copy of a list](../value/contract.md#constructors-and-accessors) |
+| the copy of the list, in `permute` | its nodes and bytes, and a unit for each step of the [traversals](../value/contract.md#work-and-complexity) that add up its cost and make the copy: for $n$ integers $3(n + 1)$ and the bytes |
 | the labels of the path, which the new stream has too | 1 each, once for the call |
 | each integer, in `integers`; each place but the first, in `permute` | 1 |
 | each word or candidate that is rejected | 1 |
@@ -330,11 +333,11 @@ release 0.3. Every operand but `algorithm` is read with `literal_input`:
   then the roles in the order of the table. Then the kinds are checked in the same
   order, and the operation of the library runs.
 - **Errors.** Each error names the operand that it is about by its index in the request,
-  which is 0 for `input`. None but those of reading a text has a span:
+  which is 0 for `input`. Only an error in the text of an operand has a span:
 
 | Case | Error | Operand |
 | --- | --- | --- |
-| an operand that is one name without a value | `FaultKind::UnknownSymbol` | that operand |
+| an operand that is one name without a value | `FaultKind::UnknownSymbol` without a span | that operand |
 | `algorithm` is not `chacha20`, with or without ASCII white space around it | `FaultKind::Syntax` with the span of the word | `algorithm` |
 | an operand for a stream or an integer is a value of another kind | `FaultKind::Unsupported` | that operand |
 | `label` is negative or above $2^{64} - 1$; `count` is negative | `FaultKind::Unsupported` | that operand |
@@ -343,11 +346,16 @@ release 0.3. Every operand but `algorithm` is read with `literal_input`:
 | the stream has no blocks left | `FaultKind::OutsideDomain` | the one that is the stream |
 | the path of the child is longer than `max_depth` | `ErrorKind::ResourceLimit` with `LimitField::Depth` | 0 |
 | `count` is above `max_nodes`, whatever its size | `ErrorKind::ResourceLimit` with `LimitField::Nodes` | 0 |
-| another limit, a cancellation or the deadline, after the operands were read | as the operation of the library states | 0 |
+| another limit, a cancellation or the deadline, after the operands were read | `ErrorKind::ResourceLimit`, `Cancelled` or `DeadlineExceeded` | 0 |
 
-The wrong kind of the input of `rand-permute` is the one that is `OutsideDomain` and not
-`Unsupported`, as it is for the [other operations that take a
-list](../session/contract.md#bound-names-in-operands).
+For the input of `rand-permute` the wrong kind is `OutsideDomain`. The [other operations
+that take a list](../session/contract.md#bound-names-in-operands) fail with `Unsupported`
+there.
+
+- **Storage of the record.** The record is built after its values were drawn, and its
+  storage is compared then. It has five nodes beside those of the integers or of the
+  elements: itself, `algorithm`, `consumed`, the stream and the list. So a `count` that
+  `max_nodes` admits by less than five is refused after the integers were drawn.
 
 - **Programs.** No program can run these operations: they are not in the
   [list of the commands of programs](../syntax/contract.md#commands-that-a-program-may-run).
@@ -383,9 +391,10 @@ list](../session/contract.md#bound-names-in-operands).
    `src/random/tests.rs`: the end of the counter (`FaultKind::OutsideDomain`),
    `Limits::max_depth` on `fork`, the exact `max_work`, `max_nodes` and
    `max_storage_bytes` of every operation and one less, cancellation at every charge
-   point, no charge when a storage limit fails, and unchanged arguments after success or
-   failure. `src/random/sampling_tests.rs` has the order of the checks of `integers`, and
-   the charges of both operations with their rejections.
+   point, no charge when the new stream does not fit the storage limits, and unchanged
+   arguments after success or failure. `src/random/sampling_tests.rs` has the order of the
+   checks of `integers`, the check of their storage after each of them, and the charges of
+   both operations with their rejections.
 5. **Extensible enum, display, and wire tests.** The `compile_fail,E0004`
    documentation test on `RandomAlgorithm` and the check of `api/public-enums.txt`;
    the display in `tests/value.rs`; the encoding and its errors as the

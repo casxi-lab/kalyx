@@ -296,6 +296,27 @@ fn the_number_of_integers_is_compared_before_the_first_is_drawn() {
     }
 }
 
+// Each call breaks the rule of the check that fails and those of the checks after it.
+#[test]
+fn the_checks_of_integers_are_made_in_their_order() {
+    let one = integer("1");
+    let low = integer("-18446744073709551615");
+    let high = integer("18446744073709551615");
+    let limits = Limits::new()
+        .with_max_nodes(7)
+        .with_max_integer_bits(64)
+        .with_max_storage_bytes(47);
+    let c = &mut Context::new(limits, CancelFlag::new());
+    let root = seeded("42");
+    assert_outside_domain(&root.integers(&high, &low, 8, c).unwrap_err());
+    let error = root.integers(&low, &high, 8, c).unwrap_err();
+    assert_limit(&error, LimitField::Nodes);
+    let error = root.integers(&low, &high, 7, c).unwrap_err();
+    assert_limit(&error, LimitField::IntegerBits);
+    let error = root.integers(&one, &one, 7, c).unwrap_err();
+    assert_limit(&error, LimitField::StorageBytes);
+}
+
 // The difference of the bounds, the labels, the integers, the rejections and the
 // blocks.
 #[test]
@@ -325,11 +346,10 @@ fn integers_charge_what_the_contract_states() {
 fn a_permutation_charges_what_the_contract_states() {
     let root = seeded("42");
     let child = root.fork(1, &mut context()).unwrap();
-    for length in [0, 1, 2, 9, 10] {
+    // The copy of n integers charges 3(n + 1) units and the bytes of the list, 8
+    // and for each integer 4 and its bits.
+    for (length, copy) in [(0, 11), (1, 18), (2, 26), (9, 95), (10, 106)] {
         let list = positions(length);
-        let c = &mut context();
-        list.copied(c).unwrap();
-        let copy = c.work_used();
         for (stream, labels) in [(&root, 0), (&child, 1)] {
             let c = &mut context();
             let blocks = stream.permute(&list, c).unwrap().consumed;
@@ -354,6 +374,11 @@ fn a_result_that_does_not_fit_fails_with_its_storage() {
     assert!(root.integers(&one, &six, 9, &mut under(needed)).is_ok());
     let error = root.integers(&one, &six, 9, &mut under(needed - 1));
     assert_limit(&error.unwrap_err(), LimitField::StorageBytes);
+    // The first seven dice cost 44 bytes, and the eighth is the last one drawn.
+    let c = &mut under(48);
+    let error = root.integers(&one, &six, 1_000, c).unwrap_err();
+    assert_limit(&error, LimitField::StorageBytes);
+    assert_eq!(c.work_used(), 1 + 8 + 64);
     let c = &mut under(47);
     let error = root.permute(&positions(1), c).unwrap_err();
     assert_limit(&error, LimitField::StorageBytes);

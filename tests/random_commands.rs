@@ -25,13 +25,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use boundaries::assert_boundaries;
+use boundaries::{Probe, assert_boundaries};
 use kalyx::command::serialize;
-use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
+use kalyx::context::{CancelFlag, Clock, Storage};
 use kalyx::session::Session;
 use kalyx::{
-    Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Outcome, Request, Settled,
-    Span, execute,
+    Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, Limits, Outcome,
+    Request, Settled, Span, execute,
 };
 use support::{Sequence, case};
 
@@ -477,6 +477,11 @@ fn a_stream_has_no_text_outside_a_session() {
         assert_eq!(found.span(), None);
         assert_operand(found, &request.operation, index);
     }
+    let request = request("rand-int", "list(1)", &[("low", "1"), ("high", "6")]);
+    let outcome = execute(&request, &mut context(Limits::new()));
+    let found = error(&outcome);
+    assert_eq!(found.kind(), ErrorKind::Fault(FaultKind::Unsupported));
+    assert_operand(found, "rand-int", 0);
 }
 
 // All operands are read before the kind of any is looked at, and the name of a
@@ -543,10 +548,45 @@ fn too_many_integers_are_refused_before_the_first() {
             let outcome = session.execute(&request, c);
             assert_limit(error(&outcome), LimitField::Nodes);
             assert_operand(error(&outcome), "rand-int", 0);
+            // An amount that is not a `u64` is stated by a bound.
+            let amount = match count.parse() {
+                Ok(count) => LimitAmount::Required(count),
+                Err(_) => LimitAmount::Bound(u64::MAX),
+            };
+            assert_eq!(error(&outcome).exceeded().unwrap().amount(), amount);
             work.insert(c.work_used());
         }
     }
     assert!(work.iter().all(|work| *work < 1_000), "{work:?}");
+    let operands = [("low", "7"), ("high", "7"), ("count", TWO_TO_64)];
+    let most = Limits::new().with_max_nodes(u64::MAX);
+    let outcome = run_in(&mut session, &request("rand-int", "s", &operands), most);
+    assert_limit(error(&outcome), LimitField::Nodes);
+}
+
+// The record has five nodes beside those of its integers: itself, the name of the
+// generator, the number of blocks, the stream and the list.
+#[test]
+fn the_record_is_refused_after_its_integers_were_drawn() {
+    let mut session = session();
+    let operands = [("low", "1"), ("high", "6"), ("count", "20")];
+    let request = request("rand-int", "s", &operands).with_context_version(session.version());
+    let mut work = Vec::new();
+    for nodes in 19..25 {
+        let c = &mut context(Limits::new().with_max_nodes(nodes));
+        let outcome = session.execute(&request, c);
+        assert_limit(error(&outcome), LimitField::Nodes);
+        assert_operand(error(&outcome), "rand-int", 0);
+        work.push(c.work_used());
+    }
+    // The 20 integers take three blocks.
+    assert!(
+        work[1..]
+            .iter()
+            .all(|after| *after >= work[0] + 20 + 3 * 64)
+    );
+    let limits = Limits::new().with_max_nodes(25);
+    assert!(run_in(&mut session, &request, limits).result().is_ok());
 }
 
 #[test]
@@ -610,6 +650,73 @@ fn each_operation_observes_exact_limits_and_every_cancellation() {
             assert_boundaries(|c| session.execute(&request, c).into_result().map(drop));
         });
     }
+}
+
+/// The operand of the error of `request` under each context that `under` makes,
+/// from the first one to the last one that stops it, without repetitions and
+/// without the errors that have no operand.
+fn stopped_at(
+    session: &mut Session,
+    request: &Request,
+    under: impl Fn(u64) -> Context,
+) -> Vec<u64> {
+    let request = request.clone().with_context_version(session.version());
+    let mut operands = Vec::new();
+    for step in 0.. {
+        let outcome = session.execute(&request, &mut under(step));
+        let Err(error) = outcome.result() else { break };
+        operands.extend(error.frames().last().map(|frame| frame.operand_index()));
+    }
+    operands.dedup();
+    operands
+}
+
+// What stops a request while it reads an operand is about this one. After the last
+// of them was read it is about the input.
+#[test]
+fn what_stops_an_operation_is_about_its_input() {
+    let mut session = session();
+    let observed = |polls: u64| {
+        let probe = Box::new(Probe::after(polls));
+        Context::with_observers(wide(), Box::new(Ticking::default()), probe)
+    };
+    for request in representative() {
+        let expected = match request.operands.len() as u64 {
+            0 => vec![0],
+            last => vec![last, 0],
+        };
+        let worked = |work| context(wide().with_max_work(work));
+        for operands in [
+            stopped_at(&mut session, &request, worked),
+            stopped_at(&mut session, &request, observed),
+        ] {
+            assert!(operands.ends_with(&expected), "{request:?}: {operands:?}");
+        }
+    }
+    // The clock is read at the charge of a block.
+    let request = request("rand-permute", "[1, 2, 3]", &[("stream", "s")]);
+    let expired = |deadline| observed(u64::MAX).with_deadline(deadline);
+    assert!(stopped_at(&mut session, &request, expired).ends_with(&[0]));
+}
+
+// A request that the allocation check runs in a session too, to end it after one
+// block: the words of this block were all taken, and the next one does not fit.
+#[test]
+fn a_limit_of_the_work_ends_a_request_between_two_blocks() {
+    let mut session = session();
+    let operands = [
+        ("name", "r"),
+        ("operation", "rand-int"),
+        ("low", "0"),
+        ("high", TWO_TO_63),
+        ("count", "12"),
+    ];
+    let request = request("session-set", "s", &operands).with_context_version(session.version());
+    let c = &mut context(Limits::new().with_max_work(260));
+    let outcome = session.execute(&request, c);
+    assert_limit(error(&outcome), LimitField::Work);
+    let amount = error(&outcome).exceeded().unwrap().amount();
+    assert_eq!((c.work_used(), amount), (234, LimitAmount::Required(298)));
 }
 
 /// The lines of the values of `names` in `session`.
@@ -690,19 +797,6 @@ impl Clock for Ticking {
     }
 }
 
-#[derive(Clone)]
-struct Never;
-
-impl CancelProbe for Never {
-    fn is_cancelled(&mut self) -> bool {
-        false
-    }
-
-    fn fork(&self) -> Box<dyn CancelProbe> {
-        Box::new(self.clone())
-    }
-}
-
 #[test]
 fn a_deadline_ends_the_rejections_of_a_request() {
     let mut session = session();
@@ -718,7 +812,8 @@ fn a_deadline_ends_the_rejections_of_a_request() {
     let request = request("session-set", "s", &operands).with_context_version(before.0);
     let mut until = |deadline: u64| {
         let clock = Ticking::default();
-        let c = Context::with_observers(wide(), Box::new(clock.clone()), Box::new(Never));
+        let probe = Box::new(Probe::after(u64::MAX));
+        let c = Context::with_observers(wide(), Box::new(clock.clone()), probe);
         let c = &mut c.with_deadline(deadline);
         let outcome = session.execute(&request, c);
         if outcome.result().is_err() {
