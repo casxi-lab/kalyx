@@ -207,6 +207,7 @@ fn the_dispatch_table_holds_all_operations() {
             ("rand-fork", CommandOperation::RandFork),
             ("rand-int", CommandOperation::RandInt),
             ("rand-permute", CommandOperation::RandPermute),
+            ("deps", CommandOperation::Deps),
         ]
     );
     for (name, operation) in OPERATIONS {
@@ -267,7 +268,7 @@ fn the_dispatch_table_holds_all_operations() {
                 "the result of the operation that it runs, an `Answer` or `Settled::State`"
             }
             "session-get" => "the `Answer` of the bound value",
-            "session-vars" => "`Answer::List`",
+            "session-vars" | "deps" => "`Answer::List`",
             "iter-collect" => "`Answer::List`, or `Settled::State`",
             "assume" | "assumptions" => "`Answer::AssumptionScope`",
             "simplify" => {
@@ -440,6 +441,7 @@ rand-stream | v0.3.0 | input | algorithm optional random_algorithm
 rand-fork | v0.3.0 | input | label required literal_input
 rand-int | v0.3.0 | input | low required literal_input, high required literal_input, count optional literal_input
 rand-permute | v0.3.0 | input | stream required literal_input
+deps | v0.3.0 | input | kind optional deps_kind
 ";
 
 // The metadata has one entry for each operation of the dispatch table, in its
@@ -1646,7 +1648,7 @@ fn every_nested_category_writes_its_frame_in_the_location() {
 /// $B = 181 + K + Q + M + 20 + d \cdot (N + 22)$.
 const K: u64 = 24;
 const Q: u64 = 24;
-const M: u64 = 1_174;
+const M: u64 = 1_180;
 const N: u64 = 20;
 const B: u64 = 181 + K + Q + M + 20 + (NESTED_FRAMES as u64) * (N + 22);
 
@@ -2111,7 +2113,6 @@ fn operands_are_read_in_one_place() {
             "parse_binding"
                 | "parse_field_element"
                 | "parse_literal"
-                | "parse_with_calls"
                 | "read_call_tree"
                 | "read_program_tree"
                 | "read_tree_with_calls"
@@ -2209,10 +2210,10 @@ fn longest_message() -> u64 {
 // operation; the contract states these values and $B$.
 #[test]
 fn a_fallback_line_with_d_nested_frames_fits_its_bound() {
-    assert_eq!(B, 1_465);
+    assert_eq!(B, 1_471);
     const { assert!(B <= 65_536) };
     assert_eq!(longest_message(), M, "the longest message of the sources");
-    assert!(CONTRACT.contains("$B = 1465$"), "the contract states B");
+    assert!(CONTRACT.contains("$B = 1471$"), "the contract states B");
     let d = NESTED_FRAMES as u64;
     for (quantity, value) in [("K", K), ("Q", Q), ("M", M), ("d", d), ("N", N)] {
         let stated = format!("${quantity} = {value}$");
@@ -3164,15 +3165,21 @@ fn value_kinds_public_enums_root_names_and_completeness_checks_pass() {
     assert!(listed_roots.contains(&"assumptions"));
     assert!(listed_roots.contains(&"functions"));
     assert!(listed_roots.contains(&"encoding"));
+    assert!(listed_roots.contains(&"dependencies"));
     assert!(listed_roots.contains(&"numerical"));
     assert!(listed_roots.contains(&"value"));
     assert!(listed_roots.contains(&"Guarantee"));
-    assert_eq!(listed_roots.len(), 44);
+    assert_eq!(listed_roots.len(), 45);
     let enums_list = include_str!("../../api/public-enums.txt");
     assert!(
         enums_list
             .lines()
             .any(|line| line.trim() == "Answer src/command.rs")
+    );
+    assert!(
+        enums_list
+            .lines()
+            .any(|line| line.trim() == "CompiledUnit src/dependencies.rs")
     );
     assert!(
         enums_list
@@ -3196,8 +3203,8 @@ fn value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass() {
     a_fallback_line_with_d_nested_frames_fits_its_bound();
 }
 
-// Checks the 53 value kinds, all 107 registered operations, updated
-// fallback-line bounds (M = 1,174, B = 1,465 <= 65,536), and public API lists.
+// Checks the 53 value kinds, all 108 registered operations, updated
+// fallback-line bounds (M = 1,180, B = 1,471 <= 65,536), and public API lists.
 #[test]
 fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
     value_kinds_public_enums_dispatch_index_and_fallback_bounds_pass();
@@ -3206,12 +3213,12 @@ fn dispatch_table_value_kinds_and_fallback_bound_stay_consistent() {
         "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |",
     );
     assert_eq!(rows.len(), 53);
-    assert_eq!(OPERATIONS.len(), 107);
-    assert_eq!((M, B), (1_174, 1_465));
+    assert_eq!(OPERATIONS.len(), 108);
+    assert_eq!((M, B), (1_180, 1_471));
 }
 
-// Verifies the 107-operation dispatch table, 53 value kinds, fallback-line
-// bounds (M = 1,174, B = 1,465 <= 65,536), nested category invariants (`ineq` in
+// Verifies the 108-operation dispatch table, 53 value kinds, fallback-line
+// bounds (M = 1,180, B = 1,471 <= 65,536), nested category invariants (`ineq` in
 // `OPERATIONS`, `CATEGORY_NAMES` disjoint), and public API lists (`real_sets`,
 // `Endpoint`).
 #[test]

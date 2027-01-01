@@ -102,6 +102,13 @@ impl<'a> NamedValues<'a> {
         visits::record();
         self.values.get(name)
     }
+
+    /// Whether `name` is bound, found by key lookup without reading any value.
+    pub(crate) fn contains_name(self, name: &str) -> bool {
+        #[cfg(test)]
+        visits::record();
+        self.values.contains_key(name)
+    }
 }
 
 /// A change of the bindings or of the assumptions that a request computed and

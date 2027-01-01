@@ -322,8 +322,9 @@ numerical evaluation on top of them. Its limits are:
 - **Value encoding.** The library and the operations `encode-value`,
   `decode-value` and `value-digest` cover all 53 value kinds of the library.
   `kalyx::encoding::compute_cache_key` gives the key under which a host can
-  store a result. The host lists the bindings that a request reads, since no
-  operation finds them yet, and there is no public entry for stored values.
+  store a result, and `kalyx::dependencies` together with the `deps` operation
+  extracts the direct session binding names that a compiled unit reads; there
+  is no public entry for stored values.
 - **Random numbers.** The library (`kalyx::random`) and the operations
   `rand-stream`, `rand-fork`, `rand-int` and `rand-permute` give reproducible
   random streams, uniform integers and permutations from a seed. There are no

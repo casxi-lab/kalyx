@@ -63,6 +63,9 @@
 //! bytes that are the only output format of the library.
 //! The [`session`] module holds the session environment: named values that
 //! requests bind and read under a version that every change advances.
+//! The [`dependencies`] module extracts the direct session binding names read
+//! by a compiled unit and encodes a [`dependencies::DependencySet`] in
+//! canonical binary form.
 //!
 //! The public names of this crate root are listed in `api/root-names.txt`,
 //! and a test fails when the two differ.
@@ -79,6 +82,7 @@ pub mod binary64;
 pub mod coefficient;
 pub mod command;
 pub mod context;
+pub mod dependencies;
 pub(crate) mod digest;
 mod elimination;
 pub mod encoding;

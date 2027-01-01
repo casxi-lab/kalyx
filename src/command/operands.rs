@@ -55,7 +55,7 @@ use crate::context::{Context, StorageCost};
 use crate::functions::{FunctionValue, NamedValue, Names, build_from_syntax};
 use crate::multivariate::MultivariateRing;
 use crate::numerical::framework::ApproxInput;
-use crate::program::{self, CompiledCall, CompiledFunction, CompiledProgram};
+use crate::program::{self, CompiledCall, CompiledExpr, CompiledFunction, CompiledProgram};
 use crate::real_sets::RealSet;
 use crate::session::NamedValues;
 use crate::syntax::tree::{SyntaxLiteral, SyntaxRange, SyntaxShape, text_at};
@@ -1212,6 +1212,16 @@ fn literal_of_tree(
     };
     Value::from_literal_with(text, root, &mut source, context)
         .map_err(|error| strip_bound_span(error, &source.bound_ranges))
+}
+
+/// The compiled expression that `text` writes, which can call the functions of
+/// `names`, without substituting stored values or evaluating calls.
+pub(super) fn read_expr_with_calls(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<CompiledExpr> {
+    syntax::parse_with_calls(text, &user_calls(names, context)?, context)
 }
 
 /// The program that `text` writes, which can call the functions of `names`.
