@@ -34,6 +34,13 @@
 //! of what `f` makes of `t`. A value with a symbol of that name of its own would
 //! be bound with it, so this is an error.
 //!
+//! # Iterators
+//!
+//! A loop, `iter-collect` and `iter-step` go through an iterator here and not in the
+//! host, since a step of a `map` or a `filter` calls a function. The iteration stops
+//! there, the call runs like any other, and then the iteration goes on with its result.
+//! [`iterate`] does the same for an iteration outside a program.
+//!
 //! # Values of statements
 //!
 //! Every statement leaves one value, and that of the last one is the value of
@@ -59,7 +66,9 @@ use std::rc::Rc;
 use crate::context::{Frame, Reserved, Storage, StorageCost};
 use crate::number::Rational;
 use crate::term::Term;
-use crate::value::{IteratorStep, IteratorValue, Tuple, Value};
+use crate::value::{
+    Call, Iterated, Iteration, IteratorStep, IteratorValue, Progress, Tuple, Value,
+};
 use crate::{Context, Error, FaultKind, MathState, Result, Settled, Truth};
 
 use super::calls::{Calls, expression, symbols_of};
@@ -119,6 +128,9 @@ pub(crate) trait Host {
         word: Option<&str>,
         context: &mut Context,
     ) -> Result<Settled<Value>>;
+
+    /// The result of `iter-collect` or `iter-step`, which the machine runs itself.
+    fn iterated(&mut self, done: Iterated, context: &mut Context) -> Result<Value>;
 }
 
 /// The value of `program`, or the state in which one of its steps ended.
@@ -160,6 +172,34 @@ pub(crate) fn run_call(
     })
 }
 
+/// What `iteration` makes, whose functions run with `host`, or the state in which a
+/// function or a `filter` ended it. Without a function no step of the machine is taken.
+///
+/// # Errors
+///
+/// Those of the iteration and of the calls of its functions, as [`run_call`].
+pub(crate) fn iterate(
+    iteration: Iteration,
+    host: &mut impl Host,
+    context: &mut Context,
+) -> Result<Settled<Iterated>> {
+    let mark = context.mark();
+    let result = match iteration.go_on(context) {
+        Ok(Progress::Done(done)) => Ok(Settled::Value(done)),
+        Ok(Progress::State(state)) => Ok(Settled::State(state)),
+        Ok(Progress::Call(iteration, call)) => run_steps(
+            &[],
+            host,
+            context,
+            |machine, context| machine.suspend(iteration, call, Then::End, context),
+            |machine, _| machine.iterated.ok_or_else(internal),
+        ),
+        Err(error) => Err(error),
+    };
+    context.restore(mark);
+    result
+}
+
 /// The function `definition` with the values that `value_of` gives for its free
 /// names.
 ///
@@ -191,7 +231,9 @@ fn run<'a, H: Host>(
     start: impl FnOnce(&mut Machine<'a, H>, &mut Context) -> Result<()>,
 ) -> Result<Settled<Value>> {
     let mark = context.mark();
-    let result = run_steps(nodes, host, context, start);
+    let result = run_steps(nodes, host, context, start, |mut machine, context| {
+        machine.pop(context)
+    });
     context.restore(mark);
     result
 }
@@ -208,12 +250,15 @@ pub(crate) fn with_step_peak<T>(run: impl FnOnce() -> T) -> (T, usize) {
     (run(), STEP_PEAK.get())
 }
 
-fn run_steps<'a, H: Host>(
+/// Runs the steps that `start` schedules, and takes the result from the machine with
+/// `end`.
+fn run_steps<'a, H: Host, T>(
     nodes: &'a [CompiledNode],
     host: &'a mut H,
     context: &mut Context,
     start: impl FnOnce(&mut Machine<'a, H>, &mut Context) -> Result<()>,
-) -> Result<Settled<Value>> {
+    end: impl FnOnce(Machine<'a, H>, &mut Context) -> Result<T>,
+) -> Result<Settled<T>> {
     context.charge(nodes.len() as u64)?;
     let code = Code::Unit(nodes, Rc::new(Calls::of(nodes)));
     let mut machine = Machine {
@@ -222,6 +267,7 @@ fn run_steps<'a, H: Host>(
         callers: Vec::new(),
         steps: Vec::new(),
         values: Vec::new(),
+        iterated: None,
     };
     start(&mut machine, context)?;
     while let Some(step) = machine.steps.pop() {
@@ -232,7 +278,7 @@ fn run_steps<'a, H: Host>(
             return Ok(Settled::State(state));
         }
     }
-    machine.pop(context).map(Settled::Value)
+    end(machine, context).map(Settled::Value)
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +370,16 @@ fn local_cost(name: &str, value: Option<&Value>) -> Storage {
     Storage::new(0, name.len() as u64).saturating_add(value)
 }
 
+/// `value` as a name of a program holds it. An element of a decoded collection and a
+/// captured value of a decoded function can have a kind of a single term shape, and is
+/// then its term, as `col-elem` gives it.
+fn taken_out(value: Value, context: &mut Context) -> Result<Value> {
+    match value.downcast_atom::<Term>() {
+        Some(term) if value.as_term().is_none() => Value::from_term(term.clone(), context),
+        _ => Ok(value),
+    }
+}
+
 impl<'a> LocalFrame<'a> {
     fn new(code: Code<'a>, token: Option<Frame>) -> Self {
         let mut frame = Self {
@@ -395,6 +451,10 @@ impl<'a> LocalFrame<'a> {
         context: &mut Context,
     ) -> Result<()> {
         context.charge(self.name_charge(name))?;
+        let value = match value {
+            Some(value) => Some(taken_out(value, context)?),
+            None => None,
+        };
         let Some(scope) = self.scopes.get(place) else {
             return Err(internal());
         };
@@ -501,6 +561,24 @@ enum Step {
         /// The reservation of the iterator.
         reserved: Reserved,
     },
+    /// Go on with an iteration, for which the last value is the result of its function.
+    Resume {
+        iteration: Box<Iteration>,
+        then: Then,
+        /// The reservation of the iteration.
+        reserved: Reserved,
+    },
+}
+
+/// What uses the result of an iteration.
+#[derive(Clone, Copy)]
+enum Then {
+    /// The loop `node`, whose next round it begins.
+    Round(usize),
+    /// The command of a program, whose operand is the last value.
+    Command,
+    /// [`iterate`].
+    End,
 }
 
 struct Machine<'a, H> {
@@ -511,6 +589,8 @@ struct Machine<'a, H> {
     steps: Vec<Step>,
     /// The values that wait, each with its reservation.
     values: Vec<(Value, Reserved)>,
+    /// What the iteration of [`iterate`] has made.
+    iterated: Option<Iterated>,
 }
 
 impl<H: Host> Machine<'_, H> {
@@ -570,7 +650,18 @@ impl<H: Host> Machine<'_, H> {
             } => {
                 // The step reserves the iterator itself.
                 context.release(reserved);
-                return self.round(node, iterator, context);
+                let iteration = Iteration::step(&iterator, context)?;
+                drop(iterator);
+                return self.iterate(iteration, Then::Round(node), context);
+            }
+            Step::Resume {
+                iteration,
+                then,
+                reserved,
+            } => {
+                let value = self.pop(context)?;
+                context.release(reserved);
+                return self.iterate(iteration.answer(value)?, then, context);
             }
         }
         Ok(None)
@@ -882,14 +973,7 @@ impl<H: Host> Machine<'_, H> {
             let message = "no function has the name that is called";
             return Err(Error::new(FaultKind::UnknownSymbol, None, message));
         };
-        let Some(function) = value.as_user_function() else {
-            return Err(unsupported("the value that is called is not a function"));
-        };
-        if function.definition().params().len() != args.len() {
-            let message = "a function is called with another number of arguments than it has \
-                           parameters";
-            return Err(Error::new(FaultKind::InvalidBinding, None, message));
-        }
+        check_call(&value, args.len())?;
         self.steps.push(Step::Enter(value));
         self.values(args.iter(), context)
     }
@@ -931,6 +1015,14 @@ impl<H: Host> Machine<'_, H> {
             CommandOperand::Value(_) => None,
             CommandOperand::Word(word) => Some(word.as_str()),
         });
+        let iteration = match command.as_str() {
+            "iter-collect" => Some(Iteration::list(iterator_in(&given)?, context)?),
+            "iter-step" => Some(Iteration::step(iterator_in(&given)?, context)?),
+            _ => None,
+        };
+        if let Some(iteration) = iteration {
+            return self.iterate(iteration, Then::Command, context);
+        }
         let result = self.host.command(command, &given, word, context)?;
         self.release(given.len(), context);
         match result {
@@ -942,19 +1034,62 @@ impl<H: Host> Machine<'_, H> {
         }
     }
 
-    /// Makes the next step of the iterator of the loop `node`, and schedules the body
-    /// if that gives an element.
-    fn round(
+    /// Goes on with `iteration` up to its next call, which is scheduled, or to its end,
+    /// which is for `then`.
+    fn iterate(
         &mut self,
-        node: usize,
-        iterator: IteratorValue,
+        iteration: Iteration,
+        then: Then,
         context: &mut Context,
     ) -> Result<Option<MathState>> {
-        let advance = match iterator.step(context)? {
-            Settled::Value(advance) => advance,
-            Settled::State(state) => return Ok(Some(state)),
+        let done = match iteration.go_on(context)? {
+            Progress::Done(done) => done,
+            Progress::State(state) => return Ok(Some(state)),
+            Progress::Call(iteration, call) => {
+                self.suspend(iteration, call, then, context)?;
+                return Ok(None);
+            }
         };
-        drop(iterator);
+        match then {
+            Then::Round(node) => self.round(node, done, context)?,
+            Then::Command => {
+                let value = self.host.iterated(done, context)?;
+                self.release(1, context);
+                self.push(value, context)?;
+            }
+            Then::End => self.iterated = Some(done),
+        }
+        Ok(None)
+    }
+
+    /// Schedules `call` and then the rest of `iteration`, which has stopped there.
+    fn suspend(
+        &mut self,
+        iteration: Box<Iteration>,
+        call: Call,
+        then: Then,
+        context: &mut Context,
+    ) -> Result<()> {
+        check_call(&call.function, 1)?;
+        let reserved = context.reserve(iteration.retained())?;
+        self.push(call.argument, context)?;
+        self.steps.extend([
+            Step::Resume {
+                iteration,
+                then,
+                reserved,
+            },
+            Step::Enter(call.function),
+        ]);
+        Ok(())
+    }
+
+    /// Schedules the body of the loop `node` if the step that is `done` has given an
+    /// element, and otherwise the next step or the end of the loop.
+    fn round(&mut self, node: usize, done: Iterated, context: &mut Context) -> Result<()> {
+        let Iterated::Step(advance) = done else {
+            return Err(internal());
+        };
         match advance.outcome {
             IteratorStep::Done => {
                 let nothing = Tuple::from_values(&[], context)?;
@@ -974,7 +1109,7 @@ impl<H: Host> Machine<'_, H> {
                 self.frame.declare(var, Some(element), context)?;
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Reserves `iterator` and schedules the next round of its loop `node`.
@@ -1006,7 +1141,11 @@ impl<H: Host> Machine<'_, H> {
                 let is_itself = matches!(function.body(), FnBody::Delayed(_))
                     && function.definition().name() == name;
                 let itself = is_itself.then_some(value);
-                itself.or_else(|| function.captured(name)).cloned()
+                let found = itself.or_else(|| function.captured(name)).cloned();
+                match found {
+                    Some(value) => Some(taken_out(value, context)?),
+                    None => None,
+                }
             }
         };
         let binders = self.frame.binders().count() as u64;
@@ -1075,6 +1214,28 @@ fn is_truth_word(name: &str) -> bool {
 
 fn is_zero(term: &Term) -> bool {
     term.as_number().is_some_and(Rational::is_zero)
+}
+
+/// Checks that `value` is a function that takes `count` arguments.
+fn check_call(value: &Value, count: usize) -> Result<()> {
+    let Some(function) = value.as_user_function() else {
+        return Err(unsupported("the value that is called is not a function"));
+    };
+    if function.definition().params().len() != count {
+        let message = "a function is called with another number of arguments than it has \
+                       parameters";
+        return Err(Error::new(FaultKind::InvalidBinding, None, message));
+    }
+    Ok(())
+}
+
+/// The iterator that is the only one of the operands `given`.
+fn iterator_in(given: &[Value]) -> Result<&IteratorValue> {
+    let [source] = given else {
+        return Err(internal());
+    };
+    let iterator = source.as_iterator();
+    iterator.ok_or_else(|| unsupported("expected an iterator"))
 }
 
 /// The iterator over the elements of `source`, which is an iterator, a list or a

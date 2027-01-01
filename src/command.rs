@@ -219,6 +219,10 @@
 //!   [`Answer::Iterator`];
 //! - `iter-list` builds a lazy sequence of the elements of a list as
 //!   [`Answer::Iterator`];
+//! - `iter-map` builds a lazy sequence of the results of the user function
+//!   `function` for the elements of an iterator as [`Answer::Iterator`];
+//! - `iter-filter` builds a lazy sequence of the elements of an iterator for
+//!   which the user function `function` gives true as [`Answer::Iterator`];
 //! - `iter-zip` builds a lazy sequence of pairs from two iterators (`input`
 //!   and `right`) as [`Answer::Iterator`];
 //! - `iter-product` builds a lazy Cartesian product of zero or more `source`
@@ -306,6 +310,7 @@ mod values;
 pub use line::serialize;
 pub use metadata::{OperationMeta, RoleMeta, RolePresence, operation, operations};
 pub(crate) use numerical::{format_precision, format_rounded_real};
+pub(crate) use program::iterate_alone;
 pub(crate) use session::run as run_in_session;
 
 use crate::algebra::{
@@ -1405,9 +1410,9 @@ pub enum Answer {
     /// (`col-elem`, `col-field`, `col-lookup`, `literal`).
     Map(Value),
     /// A value of the kind `iterator`, whose state [`Value::as_iterator`] gives
-    /// (`iter-range`, `iter-counter`, `iter-repeat`, `iter-list`, `iter-zip`,
-    /// `iter-product`, `iter-permutations`, `iter-combinations`, `col-elem`,
-    /// `col-field`, `col-lookup`, `literal`).
+    /// (`iter-range`, `iter-counter`, `iter-repeat`, `iter-list`, `iter-map`,
+    /// `iter-filter`, `iter-zip`, `iter-product`, `iter-permutations`,
+    /// `iter-combinations`, `col-elem`, `col-field`, `col-lookup`, `literal`).
     Iterator(Value),
     /// A value of the kind `user-function`, a function with the values that it
     /// has captured, which [`Value::as_user_function`] gives (`fn`, `program`,

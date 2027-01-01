@@ -55,13 +55,12 @@ held in a `Value`, inside a collection too. The values of
 `src/value/collection/iteration/driver.rs`,
 `src/value/collection/iteration/enumeration.rs` and
 `src/value/collection/iteration/graph.rs`) are implemented at tier A1: the
-stages without a function with their checked constructors, their forecasts,
+stages with their checked constructors, their forecasts,
 storage costs, equalities, release and [display](#display-of-iterators), and
 the [steps and the list of all elements](#steps-and-materialization). The payloads of
 `user-function` and `program` are those of the [program
 contract](../program/contract.md#capture-by-freeze-closure-semantics); the walks of
-this component go through the values that a function has captured. The iterators over
-user functions remain planned for release 0.3.
+this component go through the values that a function has captured.
 The 23 `Answer` variants of releases 0.1 and 0.2, the 4 numerical variants and
 the earlier `Outcome` accessors in the
 [command entry](../command/contract.md) are unchanged; `Answer::List`, an
@@ -342,7 +341,8 @@ test for each kind of the other rows and
 - **Check of the levels of a value.** A crate-internal check, `check_depth` in
   `src/value/collection/iteration/graph.rs`, counts the containers and the
   iterator stages with an explicit worklist: the sides of a `zip` and the
-  element that waits in it, the sources of an enumeration and the value of any
+  element that waits in it, the source and the function of a `map` or a `filter`, the
+  sources of an enumeration and the value of any
   other stage are one level below their stage. A user function and a program count
   the [depth](../program/contract.md#capture-by-freeze-closure-semantics) that they
   keep from their construction, so the check does not enter them. It counts no level
@@ -419,7 +419,7 @@ implemented.
 | `collection/literal.rs` | 485, 622 | `literal nesting` | `Depth` | the levels of the source, and the containers with the term inside them, in `parse_literal` (implemented) |
 | `collection/literal.rs` | 533 | `literal bytes` | `InputBytes` | the length of the source in `parse_literal` (implemented) |
 | `collection/literal.rs` | 596 | `literal nesting` | `Depth` | array literals, 0.5 |
-| `collection/iteration/mod.rs` | 381, 385 | `iterator cost` | `Nodes` or `StorageBytes` | the iterators over user functions, 0.3 |
+| `collection/iteration/mod.rs` | 381, 385 | `iterator cost` | `Nodes` or `StorageBytes` | the sum of the cost of a `map` or a `filter` in its constructor (implemented) |
 | `collection/iteration/mod.rs` | 922 | `iterator cost` | `Nodes` or `StorageBytes` | the sum of the cost of an iterator in its constructor (implemented) |
 | `collection/iteration/mod.rs` | 563 | `iterator metadata` | `Nodes` or `StorageBytes` | the sum of the cost of an enumeration in its constructor (implemented) |
 | `collection/iteration/mod.rs` | 620 | `cannot materialize a never-finishing iterator` | `Nodes` | the check of a forecast (implemented) |
@@ -675,12 +675,12 @@ reported as `LimitField::Nodes` when its nodes overflow and as
 | Stage of an iterator whose forecast has $f$ bytes | `(1, 16 + f)`, and 8 bytes more for every position and every source of an enumeration | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
 | Integer of bit length $\ell$ in a stage | `(1, l + 4)`, the cost of the integer | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
 | Value in a stage, also the element that waits in a `zip` and a source of an enumeration | its cached cost | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
-| User function in a `map` or a `filter` stage | its [cost as a value](../program/contract.md#capture-by-freeze-closure-semantics) | planned with these stages |
+| User function in a `map` or a `filter` stage | its [cost as a value](../program/contract.md#capture-by-freeze-closure-semantics) | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
 
 The forecast of a stage has $f = \lceil \ell / 8 \rceil$ bytes when it is a
 number of bit length $\ell$, so none for the number zero, and $f = 0$ when it is
 not. An iterator adds the costs of all its stages, those of the two sides of a
-`zip` included, and `(1, 8)` once. The range from 0 to 2 in steps of 1 costs
+`zip` and of the source of a `map` or a `filter` included, and `(1, 8)` once. The range from 0 to 2 in steps of 1 costs
 `(5, 40)`: `(1, 8)` for the iterator, `(1, 17)` for its stage, whose forecast 2
 has one byte, and `(1, 4)`, `(1, 6)` and `(1, 5)` for the integers 0, 2 and 1.
 
@@ -805,11 +805,12 @@ An iterator, `IteratorValue`, is a state from which a sequence of values
 follows, one element after another. Its value has the kind `iterator` and is an
 atom of the collection values that hold it. The operations that make a step and
 that collect the elements in a list are
-[below](#steps-and-materialization). The stages `map` and `filter` over
-[user functions](../program/contract.md) are planned for release 0.3.
+[below](#steps-and-materialization).
 
-- **Stages.** An iterator holds one of six root stages: a range, a count
-  without end, one value again and again, a list, a `zip` of two iterators, or
+- **Stages.** An iterator holds one of eight root stages: a range, a count
+  without end, one value again and again, a list, a `zip` of two iterators, a
+  `map` or a `filter`, which applies a [user function](../program/contract.md) to the
+  elements of another iterator, or
   an enumeration, which is a product, the permutations or the combinations. A
   finished iterator keeps its stage; there is no stage of its own for it, and
   the empty iterator that some constructors return goes through an empty list.
@@ -819,17 +820,23 @@ that collect the elements in a list are
   count from zero. An enumeration chooses positions and not values, so equal
   elements at two positions are two choices, and it yields its choices in the
   lexicographic order of their positions: the last position moves first. A step
-  of a `zip` asks one side only, first the left one and then the right one. The
+  of a `zip` asks one side only, first the left one and then the right one. A
+  `map` and a `filter` hold the function as a value, with what it has captured, so
+  they go on as before when its name gets another function. The constructor does not
+  look at the number of its parameters: with another number than one the step that
+  calls it fails with `FaultKind::InvalidBinding`, as a call in a program does. The
   constructors and the step state these rules only in their documentation, so
   they do not follow
   [convention 17](../../conventions/public-api.md#17-no-implicit-conventions).
 - **Sharing.** Every stage is a node behind a reference count. A copy of an
-  iterator shares its root, and a `zip` shares the stages of its two sides. A
+  iterator shares its root, and a `zip`, a `map` and a `filter` share the stages of
+  the iterators that they are made of. A
   step and the collection of the elements move only the nodes that they hold
   alone in place; a node with another holder never changes, and a changed copy of
   it shares its parts. The storage cost and every charge count a shared part once
   for each holder, as if it were a copy, and the work of a step does not depend
-  on the holders (`the_work_of_a_step_does_not_depend_on_other_holders`).
+  on the holders (`the_work_of_a_step_does_not_depend_on_other_holders`,
+  `the_work_with_functions_does_not_depend_on_other_holders`).
 - **Construction order.** A constructor checks its arguments, computes the cost
   of its result from the cached costs of its parts, checks the cost by the rules
   of `Context::check_storage` at `LimitScope::Value`, charges it, and only then
@@ -851,9 +858,9 @@ that collect the elements in a list are
   sides, where `Never` is larger than every number; an element of the left side
   that waits for its partner still counts to the left side. When one side is
   `Unknown`, so is the forecast of the `zip`, unless the other side has no element
-  left. The planned `map` has the forecast of its source, and so has the planned
+  left. A `map` has the forecast of its source, and so has a
   `filter` when its source has no element left or never ends; any other `filter` is
-  `Unknown`. Apart from it no stage is `Unknown` by itself. A forecast follows from the
+  `Unknown` (`a_filter_forecasts_only_the_end_and_endlessness`). Apart from it no stage is `Unknown` by itself. A forecast follows from the
   state of the stage and is not a part of the stored form.
 - **Check of a forecast.** The elements can be collected in a list only when the
   list fits the limits beside what the request retains. It costs at least one node
@@ -873,7 +880,8 @@ that collect the elements in a list are
   Every step of the walk charges one unit, and that both sides share a node does
   not shorten it.
 - **Release.** Dropping the last holder of an iterator releases what it holds
-  with an explicit worklist too, through the sides of a `zip`, the iterators that
+  with an explicit worklist too, through the sides of a `zip`, the source of a `map` or
+  a `filter`, the iterators that
   a stage holds as a value, and the containers that hold iterators. A part with
   another holder only loses a reference. The worklists of both walks have at most
   a few entries for every level of the nesting, however many elements the
@@ -900,6 +908,8 @@ an expired deadline.
 | `IteratorValue::repeat` | one value, again and again | none | `iterators_are_built_and_stepped_within_their_exact_bounds` |
 | `IteratorValue::list` | the elements of a list, in their order | `Unsupported` for a value that is no list | `zero_steps_and_values_that_are_no_list_are_refused` |
 | `IteratorValue::zip` | the pairs, as tuples, of the elements of two iterators, up to the end of the first one that ends | none | `a_zip_forecasts_the_side_that_ends_first`, `a_zip_names_the_first_limit_that_its_cost_exceeds` |
+| `IteratorValue::map` | the results of a user function for the elements of an iterator | `Unsupported` for a value that is no user function | `a_map_gives_results_and_a_filter_gives_elements` |
+| `IteratorValue::filter` | the elements of an iterator for which a user function gives `Truth::True` | `Unsupported` for a value that is no user function | `a_map_gives_results_and_a_filter_gives_elements` |
 | `IteratorValue::product` | the tuples of one element of each list, and the empty tuple alone for no list | `Unsupported` for a source that is no list | `choices_of_no_positions_are_the_product_without_factors`, `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
 | `IteratorValue::permutations`, `combinations` | the tuples of $k$ elements of a list at distinct positions, or at increasing ones; the empty tuple alone for $k = 0$, and none for a $k$ beyond the length | `Unsupported` for a source that is no list | `choices_of_no_positions_are_the_product_without_factors`, `enumerations_without_a_choice_are_the_empty_list`, `zero_steps_and_values_that_are_no_list_are_refused` |
 | `Value::from_iterator` | the value of an iterator, with its cost | none | `iterator_costs_follow_the_formula_and_each_limit_is_exact` |
@@ -909,7 +919,8 @@ an expired deadline.
 | `IteratorValue::forecast` | the forecast, borrowed, without a charge | none | `constructors_store_the_first_state_with_its_forecast_and_cost` |
 | `Value::as_iterator` | the iterator, borrowed, or `None` for a value of another kind | none | `accessors::a_payload_is_borrowed_by_the_accessor_of_its_kind_only` in `src/value/collection/tests.rs` |
 
-`zip` is a method of its left side. The work of the operations is below, with
+`zip` is a method of its left side, and `map` and `filter` are methods of their source.
+The work of the operations is below, with
 $N$ and $b$ as in the [table above](#work-and-complexity).
 
 | Operation | Work | Test |
@@ -933,11 +944,15 @@ The other tests of iterators as values, beside those of the steps, are
 of its elements. Both leave the iterator that they are called on as it is, and
 both are the same loop, `Cursor::poll` in
 `src/value/collection/iteration/driver.rs`. They return `Settled`, whose value is
-the only case that occurs; a state is for the planned `filter` with an undecided
-predicate.
+the only case that occurs without a user function; a state comes from a `filter` whose
+function does not decide, or from a call that ends in one.
 
 - **Outcomes.** `IteratorStep` is `Yield` with the next element, `Skip` for a
   step that gives no element although a later one may, or `Done`. A step of a
+  `map` or a `filter` asks its source, and answers `Skip` or `Done` when that does. For
+  an element the `map` yields the result of its function; the `filter` yields the
+  element for `Truth::True` and answers `Skip` for `Truth::False`, and its other answers
+  are [above](#unified-truth-system). A step of a
   `zip` asks one of its sides. The element of the left side then waits in the
   stage and the step answers `Skip`; the next step asks the right side and yields
   the pair as a tuple. A side that is a `zip` can answer `Skip` itself, which the
@@ -950,6 +965,16 @@ predicate.
   every further step answers `Done` again
   (`finished_iterators_stay_finished_and_keep_their_stage`). An iterator that has
   ended has the forecast 0 and still costs what it holds.
+- **Calls.** A step calls a function for each `map` and each `filter` on its path that
+  gets an element, the innermost one first. The call runs as in a
+  [program](../program/contract.md), in a frame of its own, and the iterator takes none.
+  `IteratorValue::step` and `IteratorValue::materialize` run it without a session, where
+  a free name that the function has not captured is a symbol and nothing is assumed; the
+  [commands](#iterator-commands) and programs run it under the assumptions of the
+  session. The loop stops at the call and goes on with its result, so a function that
+  goes through an iterator of its own takes no native stack
+  (`a_function_of_a_step_goes_through_another_iterator` in
+  `src/command/program/iterator_tests.rs`).
 - **Integers.** The bits of an integer are checked against `max_integer_bits` by
   the step that yields it and not by the one before, which stores it
   (`a_counter_reports_the_integer_limit_only_at_the_step_that_needs_it`). A range
@@ -962,8 +987,11 @@ predicate.
   count that yields an integer fails when `max_depth` is 0, and the elements of a
   list are yielded under that limit too, however deep they are
   (`one_level_beyond_max_depth_is_refused`).
-- **Errors.** Both fail with `ResourceLimit`, `Cancelled` or `DeadlineExceeded`
-  only; `materialize` refuses an iterator that never ends with `ResourceLimit`
+- **Errors.** Without a user function both fail with `ResourceLimit`, `Cancelled` or
+  `DeadlineExceeded` only. With one they also have the errors of its calls,
+  `FaultKind::InvalidBinding` for a function that does not take one argument, and
+  `FaultKind::Unsupported` for a `filter` whose function gives no truth value
+  (`a_filter_decides_by_a_truth_value_and_a_function_may_end_in_a_state`). `materialize` refuses an iterator that never ends with `ResourceLimit`
   naming `max_nodes`. A failure gives no part of the result, and it leaves the
   iterator and `Context::retained()` as they were
   (`iterators_are_built_and_stepped_within_their_exact_bounds`,
@@ -979,7 +1007,9 @@ predicate.
   No part is counted twice: what is replaced is given up before what replaces it
   is checked, and a new value is checked, charged and made before it is reserved,
   since its constructor checks it beside everything that is reserved
-  (`values_beyond_a_limit_are_refused_before_their_charge`). This holds
+  (`values_beyond_a_limit_are_refused_before_their_charge`). While a function runs, the
+  iterator, the list so far and the element that a `filter` keeps stay reserved, beside
+  the frame of the call and what it holds. This holds
   - for each stage on the path, from the leaf to the root, which gets its new
     state while the stages above it still have the old one;
   - for the pair of a `zip`, in the place of the element that waited and of the
@@ -1003,7 +1033,7 @@ the stage that answers. The own cost of a stage is what the
 it: its node, its forecast, its integers and its positions, without the stages
 and values that it holds. A step adds up these charges, and
 `iterators_are_built_and_stepped_within_their_exact_bounds` states their sums,
-worked out by hand, for seven steps of four iterators and for the lists of six:
+worked out by hand, for twelve steps of nine iterators and for the lists of seven:
 
 | Part | Work |
 | --- | --- |
@@ -1015,9 +1045,11 @@ worked out by hand, for seven steps of four iterators and for the lists of six:
 | Integer that is yielded | its nodes and bytes, one unit for the term and one for the value |
 | Value that is repeated | its nodes and bytes |
 | Element of a list | as `List::get` |
-| Enumeration that has not ended | one unit for each source, whether or not the stage is shared; the nodes and bytes of the tuple, the walks that compute the costs of the chosen elements and copy them, and `Value::from_tuple`; and the move to the next positions |
+| Enumeration that has not ended | one unit for each source and for each position, whether or not the stage is shared; the nodes and bytes of the tuple, the walks that compute the costs of the chosen elements and copy them, and `Value::from_tuple`; and the move to the next positions |
 | Forecast of any of these stages that is a number | one unit |
 | Forecast of a `zip` | one unit when an element waits beside a number, one to compare two numbers, and the bytes of the result |
+| Forecast of a `map` or a `filter` | the bytes of the result |
+| Element that a `map` or a `filter` on the path gets | the work of the call, one unit for its result, and for a `filter` one more for the copy of the element that the function gets |
 | Each pair that a `zip` on the path completes | as `Tuple::from_values` and `Value::from_tuple` |
 | List of `materialize` | the nodes and bytes of the empty list; for each element, its nodes and bytes and the steps of its copy; and `Value::from_list` at the end |
 
@@ -1026,6 +1058,7 @@ The work of one step, for a path of $d$ stages:
 | Step | Computed costs of a stage | Work | Test |
 | --- | --- | --- | --- |
 | Any that yields or skips | $d$ | $O(d)$, the bytes of the integers and forecasts in the stages on the path, the value that the leaf yields, and the tuple of every `zip` that completes a pair, with copies of its two parts; one step can complete a pair at every `zip` on the path | `a_step_computes_the_cost_of_the_nodes_on_its_path_only`, `iterators_are_built_and_stepped_within_their_exact_bounds`, `one_step_completes_a_pair_at_every_zip_whose_left_element_waits` |
+| With functions | $d$ | as above, and the work of a call for each `map` and each `filter` on the path that gets an element | `iterators_are_built_and_stepped_within_their_exact_bounds` |
 | That ends the iterator | 0 | $O(d)$ | `a_step_computes_the_cost_of_the_nodes_on_its_path_only` |
 | Of a list | $d$ | as above, whatever the length of the list | `doubling_the_steps_multiplies_the_cost_calls_by_at_most_two_and_a_half` |
 | Of a product of $m$ sources | $d$ | $O(m)$ more | `iterators_are_built_and_stepped_within_their_exact_bounds` |
@@ -1050,8 +1083,10 @@ through the left sides
 (`one_step_completes_a_pair_at_every_zip_whose_left_element_waits`).
 
 A step, a comparison, a copy, the display and the release of 100,000 nested `zip`
-stages, and of 100,000 lists and iterators in turn, run on a native stack of
+stages, of as many nested `map` or `filter` stages, and of 100,000 lists and iterators
+in turn, run on a native stack of
 256 KiB (`a_hundred_thousand_nested_zips_use_a_fixed_stack`,
+`a_hundred_thousand_nested_maps_and_filters_use_a_fixed_stack`,
 `a_hundred_thousand_alternating_lists_and_iterators_use_a_fixed_stack`); so does
 the list of the elements when the innermost left side is empty.
 
@@ -1072,6 +1107,8 @@ reached, and computes no element:
 - a list: `iterator(list, position=0, length=3)`;
 - a `zip`: `iterator(zip, pending=none)`, or the name of the kind of the element
   of the left side that waits, as in `pending=term`;
+- a `map` or a `filter`: `iterator(map, function=inc)` and
+  `iterator(filter, function=big)`, with the name of the function;
 - an enumeration:
   `iterator(enumeration, kind=product, lengths=[2, 3], positions=[0, 0], done=false)`,
   where the kind is `product`, `permutation` or `combination`, the lengths are
@@ -1083,7 +1120,8 @@ reached, and computes no element:
 the element that it yields, if there is one: a range without a further element
 has a `next` at or past its `end`, and a list a `position` equal to its
 `length`. The text of a range or a count shows the whole state. The others leave
-out the values that they hold and the sides of a `zip`, so iterators of
+out the values that they hold, the sides of a `zip` and the source of a `map` or a
+`filter`, so iterators of
 different stored forms can display alike, and the length of the text does not
 depend on what is nested.
 
@@ -1099,21 +1137,21 @@ The tests are the two of `tests/value.rs` that
 
 ### Iterator commands
 
-Ten operations in the [command entry](../command/contract.md#the-dispatch-table)
-expose controlled iteration without a user function through `execute`,
+Twelve operations in the [command entry](../command/contract.md#the-dispatch-table)
+expose controlled iteration through `execute`,
 `Session::execute` and `session-set`: `iter-range`, `iter-counter`,
-`iter-repeat`, `iter-list`, `iter-zip`, `iter-product`, `iter-permutations`,
-`iter-combinations`, `iter-collect` and `iter-step`. All ten ignore `variable`,
+`iter-repeat`, `iter-list`, `iter-map`, `iter-filter`, `iter-zip`, `iter-product`,
+`iter-permutations`,
+`iter-combinations`, `iter-collect` and `iter-step`. All twelve ignore `variable`,
 are non-mutating and can be requested without a session. No literal writes an
-iterator, though, so `iter-zip`, `iter-collect` and `iter-step` give a value
+iterator, though, so `iter-map`, `iter-filter`, `iter-zip`, `iter-collect` and
+`iter-step` give a value
 only in a session that binds one; `execute` without a session always ends them
 with an error. `iter-product` reads only its repeatable
 `source` role (`Reads::RolesOnly`) and ignores `input` in `Request` and line
 mode (while argument mode of the command-line program rejects any non-empty
-positional argument with a usage error); the other nine read `input`.
-`iter-map` and `iter-filter` depend on user functions and remain deferred until
-user-function evaluation lands later in release 0.3 (requesting either fails at
-step 2 with `FaultKind::Unsupported` as an unknown operation).
+positional argument with a usage error); the other eleven read `input`. A program can
+[run](../syntax/contract.md#commands-that-a-program-may-run) all twelve.
 
 | Operation | Operands | Result | Behavior and check order |
 | --- | --- | --- | --- |
@@ -1121,16 +1159,19 @@ step 2 with `FaultKind::Unsupported` as an unknown operation).
 | `iter-counter` | `input`, `step` (optional, default `1`), all `literal_input` | `Answer::Iterator` | Reads `input` and optional `step`; converts `start` (operand `0`) and `step` as exact integers, rejecting zero `step` with `FaultKind::InvalidInterval` at `step`'s index; constructs the unbounded counter via `IteratorValue::counter` |
 | `iter-repeat` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input` of any kind, keeping an unbound bare symbol as a symbol term; constructs the unbounded constant iterator via `IteratorValue::repeat` |
 | `iter-list` | `input` (`literal_input`) | `Answer::Iterator` | Reads `input`; constructs the list cursor via `IteratorValue::list` (`FaultKind::Unsupported` if not a `list`) |
+| `iter-map` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `function`; verifies `input` is an `iterator` at operand `0`, then `function` is a `user-function` at `function`'s index, which only the name of a binding can give; constructs the iterator of its results via `IteratorValue::map` |
+| `iter-filter` | `input`, `function` (required), both `literal_input` | `Answer::Iterator` | Reads and checks its operands like `iter-map`; constructs the iterator of the accepted elements via `IteratorValue::filter` |
 | `iter-zip` | `input`, `right` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `right`; verifies `input` is an `iterator` at operand `0`, then `right` is an `iterator` at `right`'s index; constructs the paired iterator via `IteratorValue::zip` |
 | `iter-product` | `source` (repeatable `0+`, `literal_input`); `input` and `variable` ignored | `Answer::Iterator` | Reads every `source` entry in table order before any kind check; verifies each `source` is a `list` at its own operand index; constructs the Cartesian product via `IteratorValue::product` (zero sources yields the single empty tuple; any empty source short-circuits to an empty iterator without retaining all sources) |
 | `iter-permutations` | `input`, `count` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `count`; verifies `input` is a `list` at operand `0`, converts `count` at `count`'s index (non-negative exact integer; any count $\ge 2^{64}$ maps to `usize::MAX` and yields an empty iterator); constructs ordered positional choices via `IteratorValue::permutations` |
 | `iter-combinations` | `input`, `count` (required), both `literal_input` | `Answer::Iterator` | Reads `input` and `count`; verifies `input` is a `list` at operand `0`, converts `count` at `count`'s index (non-negative exact integer; any count $\ge 2^{64}$ maps to `usize::MAX` and yields an empty iterator); constructs increasing positional choices via `IteratorValue::combinations` |
-| `iter-collect` | `input` (`literal_input`) | `Answer::List` | Reads `input`; verifies `input` is an `iterator` at operand `0`; materializes all elements via `IteratorValue::materialize` (refusing unbounded iterators with `ResourceLimit` naming `max_nodes`) |
-| `iter-step` | `input` (`literal_input`) | `Answer::Record` | Reads `input`; verifies `input` is an `iterator` at operand `0`; advances one step via `IteratorValue::step` and returns a canonical record with fields `next` (`iterator`), `status` (`"done"`, `"skip"`, or `"yield"`), and, on `"yield"`, `value` |
+| `iter-collect` | `input` (`literal_input`) | `Answer::List`, or `Settled::State` | Reads `input`; verifies `input` is an `iterator` at operand `0`; materializes all elements like `IteratorValue::materialize` (refusing unbounded iterators with `ResourceLimit` naming `max_nodes`), and ends in a state where a function or a `filter` does |
+| `iter-step` | `input` (`literal_input`) | `Answer::Record`, or `Settled::State` | Reads `input`; verifies `input` is an `iterator` at operand `0`; advances one step like `IteratorValue::step` and returns a canonical record with fields `next` (`iterator`), `status` (`"done"`, `"skip"`, or `"yield"`), and, on `"yield"`, `value`, or ends in a state as `iter-collect` does |
 
 - **Operand reading, unbound bare names, and `iter-product`.** All
-  `literal_input` operands of the nine strict commands (`iter-range`,
-  `iter-counter`, `iter-list`, `iter-zip`, `iter-permutations`,
+  `literal_input` operands of the eleven strict commands (`iter-range`,
+  `iter-counter`, `iter-list`, `iter-map`, `iter-filter`, `iter-zip`,
+  `iter-permutations`,
   `iter-combinations`, `iter-collect`, `iter-step`, and every `source` entry of
   `iter-product`) reject a bare unbound symbol as soon as that operand is read
   in step 7 with `FaultKind::UnknownSymbol`, without a span, at that operand's
@@ -1159,16 +1200,18 @@ step 2 with `FaultKind::Unsupported` as an unknown operation).
     wrong-kind fault and any charge failure report at `count`'s operand index.
     A non-negative integer $\ge 2^{64}$ maps to `usize::MAX`, which exceeds
     every in-memory list length and yields an empty iterator without overflow.
-  - Kind checks on `input` (`iter-list`, `iter-zip`, `iter-permutations`,
+  - Kind checks on `input` (`iter-list`, `iter-map`, `iter-filter`, `iter-zip`,
+    `iter-permutations`,
     `iter-combinations`, `iter-collect`, `iter-step`) report
-    `FaultKind::Unsupported` at operand `0`; the kind check on `right` in
-    `iter-zip` reports `FaultKind::Unsupported` at `right`'s operand index;
+    `FaultKind::Unsupported` at operand `0`; the kind checks on `right` in
+    `iter-zip` and on `function` in `iter-map` and `iter-filter` report
+    `FaultKind::Unsupported` at the operand index of that role;
     each non-list `source` in `iter-product` reports `FaultKind::Unsupported`
     at that `source`'s operand index.
   - Iterator construction (`IteratorValue::range`, `counter`, `repeat`, `list`,
-    `zip`, `product`, `permutations`, `combinations`), wrapping into a value
-    (`Value::from_iterator`), materialization (`IteratorValue::materialize` in
-    `iter-collect`), advancing one step (`IteratorValue::step` in `iter-step`),
+    `map`, `filter`, `zip`, `product`, `permutations`, `combinations`), wrapping into a
+    value (`Value::from_iterator`), materialization in `iter-collect`, advancing one
+    step in `iter-step`, the calls of functions in both,
     and building the step record (`Value::from_iterator`, `Text::new`,
     `Value::from_text`, `Record::from_entries`, `Value::from_record` in
     `iter-step`) report every fault, `ResourceLimit`, `Cancelled`, and
@@ -1187,7 +1230,7 @@ step 2 with `FaultKind::Unsupported` as an unknown operation).
   `max_integer_bits` when formatting `next` in the record's `iterator` field.
   Under `session-set`, the binding commits and `serialize` emits no line under
   the request context.
-- **Resource limits.** All ten iterator commands are governed solely by the
+- **Resource limits.** All twelve iterator commands are governed solely by the
   nine fields of `Limits` (`max_work`, `max_nodes`, `max_storage_bytes`,
   `max_integer_bits`, `max_input_bytes`, `max_output_bytes`, `max_depth`,
   `max_exponent`, `max_frames`), with no separate item-count or step-count
@@ -1373,7 +1416,7 @@ values and iterators (`src/value/collection.rs`,
 | `List`, `Tuple` (`from_values`, `len`, `is_empty`, `get`, `iter`) | `Collections.lean`: `Val.list`, `Val.tuple`, `length`, `index`; `TreeText.lean`: `Tree`, `copyItems` | Sequences that store copies of their elements in order; a position out of range fails with `FaultKind::Unsupported`. |
 | `Record` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `recordOfEntries`, `isIdentifier`, `RecordFieldsWF`, `field` | Entries in any order; keys that are no identifiers or repeat fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
 | `Map` (`from_entries`, `len`, `is_empty`, `keys`, `values`, `get`, `iter`) | `Collections.lean`: `mapOfEntries`, `MapEntriesWF`, `lookup` | Entries in any order; repeated keys fail with `FaultKind::InvalidBinding`, and a missing key with `FaultKind::Unsupported`. |
-| `IteratorValue` (`range`, `counter`, `repeat`, `list`, `zip`, `product`, `permutations`, `combinations`, `forecast`, `StorageCost`), `IteratorForecast` | No counterpart in `Spec/Value/`; the encoding specifies the stages and their forecasts and costs (`verification/Kalyx/Spec/Encoding/Stages.lean`: `Stage`, `Forecast`, `stageCost`) | The [iterators](#iterators) without a function; a step of zero fails with `FaultKind::InvalidInterval`, a source that is no list with `FaultKind::Unsupported`. |
+| `IteratorValue` (`range`, `counter`, `repeat`, `list`, `zip`, `product`, `permutations`, `combinations`, `map`, `filter`, `forecast`, `StorageCost`), `IteratorForecast` | No counterpart in `Spec/Value/`; the encoding specifies the stages and their forecasts and costs (`verification/Kalyx/Spec/Encoding/Stages.lean`: `Stage`, `Forecast`, `stageCost`) | The [iterators](#iterators); a step of zero fails with `FaultKind::InvalidInterval`, a source that is no list and a function that is no user function with `FaultKind::Unsupported`. |
 | `IteratorValue::step`, `IteratorAdvance`, `IteratorStep` | No counterpart in `Spec/Value/`; the encoding specifies what a step gives (`verification/Kalyx/Spec/Encoding/Stepping.lean`: `Stage.advance`, `StepOutcome`) | One [step](#steps-and-materialization) without a change to the iterator; the specification says nothing of its cost and its limits. |
 | `IteratorValue::materialize` | No counterpart in `Spec/Value/`; `verification/Kalyx/Spec/Encoding/Stepping.lean`: `Stage.outcomes` | The list of the values that the steps yield, after the check of the forecast. |
 | `MapKey`, `MapKey::from_truth` | `Truth.lean`: `MapKey`, `MapKey.cmp`, `MapKey.ofTruth`; `Cost.lean`: `Costing.mapKeyBytes` | `Ord` is the total order of the keys; `Truth::Unknown` fails with `FaultKind::Unsupported`. |
@@ -1585,14 +1628,13 @@ names none. The 252 lines of
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/iteration/operation.rs`,
 which take the operands of the commands of iterators by name, go to the
 [iterator commands](#iterator-commands) (implemented), which are written anew
-but for the name and the three-outcome match of `step_record`, and those of
-`iter-map` and `iter-filter` to user functions, 0.3. The
+but for the name and the three-outcome match of `step_record`. The
 [porting record](../../../PORTING.md#lines-cut-from-the-reference-iteration-modules)
 lists the lines.
 
 | Cut references | Lines in `iteration/mod.rs` | Lines in `graph.rs` | Goes to |
 | --- | --- | --- | --- |
-| User functions: the stages `Map` and `Filter`, the pending call and the captures | 221 | 141 | [user functions and programs](../program/contract.md), 0.3 |
+| User functions: the stages `Map` and `Filter`, the pending call and the captures | 221 | 141 | the [steps](#steps-and-materialization) and the machine of [programs](../program/contract.md) (implemented, the machine written anew) |
 | Operands by name: the module `operation` and its export | 2 | 0 | the [iterator commands](#iterator-commands) (implemented) |
 | Arrays | 0 | 31 | release 0.5 |
 | Data: columns and data tables | 0 | 5 | release 0.6 |
@@ -1616,8 +1658,8 @@ is accounted for below without renumbering or reuse.
 | `COL-R09` | Check before allocating | Active (adapted) | Checks precomputed result `Storage` via `Context::check_storage` against the unified 9-field `Limits` (`max_nodes`, `max_storage_bytes`) including open frames and reserved temporaries. |
 | `COL-R10` | Atomic assignment | Active | [Restated](#requirements-restated-for-kalyx): one pool of `max_nodes` and `max_storage_bytes`; an overflow of the version is `FaultKind::Internal`. Implemented by the [session environment](../session/contract.md#execution-versioning-and-atomic-commit). |
 | `COL-R11` | Charges of operations | Active | Every operation charges work monotonically through `Context::charge`, respects deadlines and cancellation, and never modifies `Limits`. The [proof target of the tree and text core](#proof-target-of-the-tree-and-text-core) covers the charges of the copy and equality traversals, under its assumptions, for `COL-R01` and for this requirement. |
-| `COL-R12` | Loops | Active (execution layer, planned) | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
-| `COL-R13` | Iterators and generators | Active (adapted; `Map` and `Filter` planned) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`; all but `Map` and `Filter` are [implemented](#iterators) with their [steps](#steps-and-materialization). Clears the earlier deviation: iterators have a canonical wire encoding. |
+| `COL-R12` | Loops | Active | [Restated](#requirements-restated-for-kalyx): the one pool of `Limits`; a loop cannot catch a request failure. |
+| `COL-R13` | Iterators and generators | Active (adapted) | [Restated](#requirements-restated-for-kalyx): an undecided `filter` predicate settles to `MathState::Undecided`; the one pool of `Limits`. Covers `CollectionCursor`, `Range`, `Count`, `Repeat`, `Zip`, `Enumeration`, `Map`, and `Filter`, all [implemented](#iterators) with their [steps](#steps-and-materialization). Clears the earlier deviation: iterators have a canonical wire encoding. |
 | `COL-R14` | Materialization with a prediction | Active | Checks lower-bound forecast before stepping; known-infinite iterators fail with `ResourceLimit(LimitField::Nodes)` before step 0. The [check](#iterators) and the [materialization](#steps-and-materialization) that calls it are implemented. Forecast is derived and recomputed on wire decode. |
 | `COL-R15` | Explicit specialized conversion | Deferred (release 0.6) | The conversion of a finite indexed field of a specialized answer to a `list` in member order (with two-index rows as `tuple` elements) is planned for release 0.6, with typed columns and data tables; `col-specialized` is not registered in the dispatch table of release 0.3 and fails with `FaultKind::Unsupported` as an unknown operation. |
 | `COL-R16` | Typed column classes | Deferred (release 0.6) | Typed column values are planned for release 0.6. |
@@ -1699,7 +1741,7 @@ The value-model test suites (`src/value/tests.rs`,
    Truth::True` (never `Truth::Unknown`), full 3x3 three-valued and stored
    equality tables; `Truth::Unknown` rejected as a `MapKey` with
    `FaultKind::Unsupported`, `filter` settling `Truth::Unknown` to
-   `Settled::State(MathState::Undecided)` (when `filter` lands), and
+   `Settled::State(MathState::Undecided)`, and
    reflexivity, antisymmetry and transitivity of the `MapKey` order across
    `Bool < Integer < Text`, by the three tests of `key_order::` on 256 groups
    each.

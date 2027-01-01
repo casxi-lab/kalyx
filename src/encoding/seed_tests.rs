@@ -6,8 +6,8 @@
 
 use super::answer_tests::{complex_roots, flat_factorization};
 use super::collection_tests::{
-    after, choices, counter, elements, in_lists, int, ints, key, list, map, range, record, repeat,
-    text, truth, tuple, valued, zip,
+    after, choices, counter, elements, filtered, in_lists, int, ints, key, list, map, mapped,
+    range, record, repeat, text, truth, tuple, valued, zip,
 };
 use super::polynomial_tests::field;
 use super::term_tests::{hex, real_root, root, series_value, term, value_of};
@@ -353,6 +353,11 @@ fn collection(name: &str) -> Value {
         "iterator-zip-waiting" => valued(after(1, &one_seven)),
         "iterator-zip-nested" => valued(zip(&counted, &repeat(&text("a")))),
         "iterator-zip-finished-waiting" => valued(after(4, &two_one)),
+        "iterator-map" => valued(mapped(&range(0, 2, 1), &function("fn id(x) = x", &[]))),
+        "iterator-filter" => {
+            let accept = function("fn ok(x) := { k }", &[("k", &truth(true))]);
+            valued(filtered(&counter(0, 1), &accept))
+        }
         "user-function" => function("fn f(x) = a*x^2", &[("a", &number(1, 2))]),
         "program" => program_value("{ let s = 0; for k in [1, 2] do { let s = s + k }; s }"),
         "function-with-functions" => {
@@ -468,7 +473,7 @@ fn spelled(bytes: &[u8]) -> String {
 fn every_valid_seed_is_the_encoding_of_its_value() {
     let rows = rows();
     let valid: Vec<_> = rows.iter().filter(|row| row.1 == "ok").collect();
-    assert_eq!(valid.len(), 80);
+    assert_eq!(valid.len(), 82);
     let mut wrong = String::new();
     for (name, _, bytes) in valid {
         let value = seed_value(name);
@@ -488,7 +493,7 @@ fn every_valid_seed_is_the_encoding_of_its_value() {
 fn every_malformed_seed_fails_with_the_error_of_its_row() {
     let rows = rows();
     let malformed: Vec<_> = rows.iter().filter(|row| row.1 != "ok").collect();
-    assert_eq!(malformed.len(), 56);
+    assert_eq!(malformed.len(), 58);
     let mut wrong = String::new();
     for (name, expected, bytes) in malformed {
         let found = match decode_value(bytes, &mut default_context()) {

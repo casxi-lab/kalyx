@@ -2,16 +2,16 @@
 //! after the stages below it, with the root last.
 //!
 //! A row is read up to its next value, which the caller reads and gives back,
-//! until the row is complete. Then the stages that it names have to be the two
-//! latest trees, its state has to exist, and the depth of the tree that it
-//! completes and its own cost are compared with the limits, in this order. The
-//! number of elements that are left is not on the wire. It is computed last, once
-//! everything else of the cost has passed, since the input can be short and the
-//! number large.
+//! until the row is complete. Then the stages that it names have to be the latest
+//! trees, two for a `Zip` and one for a `Map` or a `Filter`, its state has to exist,
+//! and the depth of the tree that it completes and its own cost are compared with
+//! the limits, in this order. The number of elements that are left is not on the
+//! wire. It is computed last, once everything else of the cost has passed, since the
+//! input can be short and the number large.
 
 use super::codes::{
-    COUNT_STAGE, CURSOR_STAGE, ENUMERATION_STAGE, RANGE_STAGE, REPEAT_STAGE, ZIP_STAGE,
-    enumeration_from_code, flag_from_code,
+    COUNT_STAGE, CURSOR_STAGE, ENUMERATION_STAGE, FILTER_STAGE, MAP_STAGE, RANGE_STAGE,
+    REPEAT_STAGE, ZIP_STAGE, enumeration_from_code, flag_from_code,
 };
 use super::containers::{Input, Part, Wanted};
 use super::fields::{check_beside, larger};
@@ -21,8 +21,8 @@ use super::{invalid, reader::Reader};
 use crate::context::{Storage, StorageCost};
 use crate::number::Integer;
 use crate::value::{
-    EnumerationKind, IteratorForecast, IteratorValue, Stage, Tree, Value, finished, own_cost,
-    range_count, zip_forecast,
+    EnumerationKind, IteratorForecast, IteratorValue, Stage, Tree, Value, applied_forecast,
+    finished, own_cost, range_count, zip_forecast,
 };
 use crate::{Context, LimitField, Result};
 
@@ -54,6 +54,11 @@ enum OpenRow {
     Repeat,
     /// The rows that the pairs name.
     Zip(u64, u64),
+    /// A `Map` or a `Filter` with the row that it names.
+    Applied {
+        source: u64,
+        is_filter: bool,
+    },
     Enumeration(Sources),
 }
 
@@ -141,6 +146,12 @@ impl StageTable {
                     self.join(left, right, None, around, input, context)
                 }
             }
+            tag @ (MAP_STAGE | FILTER_STAGE) => {
+                let source = input.reader.index(self.rows)?;
+                let is_filter = tag == FILTER_STAGE;
+                let row = OpenRow::Applied { source, is_filter };
+                Ok(self.wait(row, Wanted::Function))
+            }
             ENUMERATION_STAGE => {
                 let kind = enumeration_from_code(input.reader.byte()?)?;
                 let sources = Sources {
@@ -191,6 +202,18 @@ impl StageTable {
             OpenRow::Zip(left, right) => {
                 let pending = Some((value, inside));
                 self.join(left, right, pending, around, input, context)
+            }
+            OpenRow::Applied { source, is_filter } => {
+                let Some(tree) = self.trees.pop() else {
+                    return Err(foreign_row());
+                };
+                // Exact: the number of rows is counted in memory.
+                if source + 1 != self.rows {
+                    return Err(foreign_row());
+                }
+                let inside = inside.with(tree.stages.root.cost, tree.depth);
+                let stage = Stage::applied(tree.stages.root, value, is_filter);
+                self.complete(stage, inside, tree.rows + 1, around, input, context)
             }
             OpenRow::Enumeration(mut sources) => {
                 sources.inside = sources.inside.with(inside.cost, inside.depth);
@@ -352,6 +375,8 @@ fn forecast_of(stage: &Stage, context: &mut Context) -> Result<IteratorForecast>
             let waits = pending.is_some();
             return zip_forecast(&left.forecast, &right.forecast, waits, context);
         }
+        Stage::Map { source, .. } => return applied_forecast(&source.forecast, false, context),
+        Stage::Filter { source, .. } => return applied_forecast(&source.forecast, true, context),
         Stage::Range { next, end, step } => range_count(next, end, step, context)?,
         Stage::List { source, position } => {
             let left = list_length(source)?.saturating_sub(*position);
@@ -385,7 +410,7 @@ fn check_step(step: &Integer) -> Result<()> {
     }
 }
 
-/// The fault of a row that names other rows than the two trees before it.
+/// The fault of a row that names other rows than the trees before it.
 fn foreign_row() -> crate::Error {
-    invalid("a stage does not stand on the two stages before it")
+    invalid("a stage does not stand on the stages before it")
 }

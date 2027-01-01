@@ -7082,7 +7082,30 @@ const AFFINE: &str = "fn affine(x) = a*x + 1";
 const FACT: &str = "fn fact(n) := { if n == 0 then { 1 } else { let r = call fact(n - 1); n*r } }";
 const MAKE: &str = "fn make(a) := { fn add(x) = a + x; add }";
 
-const REPRESENTATIVES: [Representative; 46] = [
+const INC: &str = "fn inc(x) = x + 1";
+const LATE: &str = "fn late(x) := { if x > 2 then { true } else { false } }";
+
+/// A session that defines `inc` and `late` and binds `r` to the integers from 0 to 4,
+/// `m` to three times `inc` of them and `f` to those for which `late` is true.
+fn with_applied() -> Session {
+    let mut session = with_functions(&[INC, LATE]);
+    store(&mut session, "r", ("iter-range", "0", &[("end", "5")]));
+    for (name, operation, input, function) in [
+        ("m", "iter-map", "r", "inc"),
+        ("m", "iter-map", "m", "inc"),
+        ("m", "iter-map", "m", "inc"),
+        ("f", "iter-filter", "r", "late"),
+    ] {
+        store(
+            &mut session,
+            name,
+            (operation, input, &[("function", function)]),
+        );
+    }
+    session
+}
+
+const REPRESENTATIVES: [Representative; 50] = [
     Representative {
         id: "B01",
         build: Session::new,
@@ -7551,6 +7574,38 @@ const REPRESENTATIVES: [Representative; 46] = [
         },
         points: 292,
         least: (308, 1_547),
+        ..VALUE
+    },
+    Representative {
+        id: "RB10",
+        build: with_applied,
+        call: |session, c| call(session, ("iter-map", "r", &[("function", "inc")]), c),
+        points: 11,
+        least: (77, 411),
+        ..VALUE
+    },
+    Representative {
+        id: "RB11",
+        build: with_applied,
+        call: |session, c| call(session, ("iter-filter", "r", &[("function", "late")]), c),
+        points: 11,
+        least: (85, 413),
+        ..VALUE
+    },
+    Representative {
+        id: "RB12",
+        build: with_applied,
+        call: |session, c| call(session, ("iter-collect", "m", &[]), c),
+        points: 707,
+        least: (98, 537),
+        ..VALUE
+    },
+    Representative {
+        id: "RB13",
+        build: with_applied,
+        call: |session, c| call(session, ("iter-step", "f", &[]), c),
+        points: 252,
+        least: (102, 523),
         ..VALUE
     },
 ];

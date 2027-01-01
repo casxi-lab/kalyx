@@ -1,4 +1,4 @@
-//! Mutation tests of the decoder of values. Six operators change 136 seeds: a
+//! Mutation tests of the decoder of values. Six operators change 140 seeds: a
 //! valid encoding of every value kind and of the states of containers and
 //! iterators, and inputs that are already malformed. Whatever the input is,
 //! decoding it gives a value whose encoding is this input again, or fails with
@@ -76,7 +76,7 @@ fn the_seed_table_has_the_seeds_of_each_group_and_of_every_kind() {
         assert_eq!(is_valid(seed), seed.group <= "G08", "{}", seed.name);
     }
     let sizes: Vec<i32> = groups.into_values().collect();
-    assert_eq!(sizes, [52, 4, 5, 4, 3, 5, 5, 2, 11, 10, 4, 6, 5, 10, 4, 6]);
+    assert_eq!(sizes, [52, 4, 5, 4, 5, 5, 5, 2, 11, 10, 4, 8, 5, 10, 4, 6]);
     let names: HashSet<&str> = seeds.iter().map(|seed| seed.name).collect();
     assert_eq!(names.len(), SEEDS);
 
@@ -254,7 +254,7 @@ fn check(first: u64, count: u64) {
 #[test]
 fn every_operator_meets_every_seed_under_both_limits() {
     for first in [0, 2_500, 10_000] {
-        let plans: HashSet<Plan> = (first..first + 1_632).map(Plan::new).collect();
+        let plans: HashSet<Plan> = (first..first + 1_680).map(Plan::new).collect();
         assert_eq!(plans.len(), 6 * SEEDS * 2);
     }
 }

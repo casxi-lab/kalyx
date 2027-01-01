@@ -37,8 +37,8 @@ rows of the pending slices. [Full vectors](#full-vectors) states where the
 files come from, how their fields are written, how their values map to kalyx
 and how the tests read them.
 
-`value_encoding.tsv` holds 136 vectors of the value encoding of release 0.3: 80 encodings
-and 56 malformed inputs. [Value encodings](#value-encodings) states its format.
+`value_encoding.tsv` holds 140 vectors of the value encoding of release 0.3: 82 encodings
+and 58 malformed inputs. [Value encodings](#value-encodings) states its format.
 
 `cache_key.tsv` holds 55 vectors of the keys under which a host stores results.
 [Cache keys](#cache-keys) states its format.
@@ -814,8 +814,7 @@ of `integration_tests.tsv`: 20 have a test of the same name in
 is planned for a later release. The slice `collections` also covers 80 rows of
 `integration_tests.tsv` (`environment::collections` 51,
 `environment::iterators_commands` 12, `environment::arrays_commands` 10 and
-`environment::data_commands` 7): 56 have a test of the same name in
-`tests/collections_slice.rs`, 7 need user functions or programs, planned later
-in release 0.3, 10 (`arrays_commands`) are deferred to release 0.5 and 7
+`environment::data_commands` 7): 63 have a test of the same name in
+`tests/collections_slice.rs`, 10 (`arrays_commands`) are deferred to release 0.5 and 7
 (`data_commands`) to release 0.6. A test in `tests/slices.rs` parses the table
 above and asserts that it matches `SLICES` row for row.

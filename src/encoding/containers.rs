@@ -41,6 +41,8 @@ pub(super) enum Wanted {
     Any,
     /// The list that a stage goes through.
     Source,
+    /// The function that a stage applies, without its tag.
+    Function,
 }
 
 /// The input that is left and the storage cost of what was read of the value.
@@ -172,9 +174,12 @@ impl NestedReader<'_> {
         }
     }
 
-    /// Reads the tag of a value inside another one, and the value as far as
-    /// [`begin`](Self::begin) does.
+    /// Reads the tag of a value inside another one, which the function of a stage does
+    /// not have, and the value as far as [`begin`](Self::begin) does.
     fn read(&mut self, wanted: Wanted, around: u64, context: &mut Context) -> Result<ReadStep> {
+        if matches!(wanted, Wanted::Function) {
+            return self.begin(CoveredKind::Nesting(NestingKind::Function), around, context);
+        }
         let kind = resolve_constructible_tag(self.input.reader.byte()?)?;
         if matches!(wanted, Wanted::Source) && kind.tag() != LIST_TAG {
             return Err(invalid("the source of a stage is not a list"));
