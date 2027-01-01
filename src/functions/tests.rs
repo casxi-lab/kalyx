@@ -1667,8 +1667,8 @@ fn a_step_keeps_the_formal_derivative_of_a_whole_term() {
         (
             "2*piecewise(and(x > 0, y > 0), x*y, 0)",
             1,
-            "piecewise(and(is_real(x), not(x > 0), not(and(x > 0, y > 0))), 0, derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1))",
-            "and(or(not(and(x > 0, y > 0)), and(x > 0, y > 0)), or(and(is_real(x), not(x > 0), not(and(x > 0, y > 0))), and(defined(derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1)), not(and(is_real(x), not(x > 0), not(and(x > 0, y > 0)))))))",
+            "piecewise(and(is_real(x), not(x > 0)), 0, derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1))",
+            "and(or(not(and(x > 0, y > 0)), and(x > 0, y > 0)), or(and(is_real(x), not(x > 0)), and(defined(derivative(2*piecewise(and(x > 0, y > 0), x*y, 0), y, 1)), not(and(is_real(x), not(x > 0))))))",
         ),
         // Nothing is left out where the condition of the value decides the guard.
         (
@@ -1690,6 +1690,19 @@ fn a_step_keeps_the_formal_derivative_of_a_whole_term() {
         assert_eq!(value.term().display(c).unwrap(), term, "{input}");
         assert_eq!(value.condition().display(c).unwrap(), condition, "{input}");
     }
+}
+
+#[test]
+fn a_step_leaves_out_an_or_that_another_one_makes_true() {
+    let c = &mut ctx();
+    let input = "piecewise(and(x != 1, y != 2), 1, 0)";
+    let value = FunctionValue::parse(input, Assumptions::new(), c).unwrap();
+    let value = value.differentiate("y", 2, c).unwrap();
+    let text = value.term().display(c).unwrap();
+    // The guard of the first order, and nothing of the condition of its branches.
+    let guard = "or(and(x != 1, y != 2), and(not(x != 1), not(and(x != 1, y != 2))))";
+    let start = format!("piecewise(and(-2 + y != 0, {guard}), 0, derivative(");
+    assert!(text.starts_with(&start), "{text}");
 }
 
 #[test]

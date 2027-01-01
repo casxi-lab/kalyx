@@ -1499,26 +1499,23 @@ impl Levels {
     }
 }
 
-/// `guard` without the conjuncts that are true wherever `cond` is, and without each `or`
-/// that the other conjuncts of `guard` make true.
+/// `guard` without the conjuncts that are true wherever `cond` and the ones that stay are.
 fn without_known(guard: Term, cond: &Term, context: &mut Context) -> Result<Term> {
     if domain::is_truth(&guard).is_some() {
         return Ok(guard);
     }
     let mut levels = Levels::default();
     let around = levels.add(cond, false, None);
-    let is_or = |part: &&Term| matches!(part.as_condition(), Some((CondShape::Or, _)));
-    let parts = conjuncts(&guard);
-    let atoms = parts.iter().filter(|part| !is_or(part)).cloned().collect();
-    let beside = levels.add_all(atoms, false, around);
-    let mut kept = Vec::new();
-    for part in parts {
-        let known = if is_or(&part) { beside } else { around };
-        if !levels.implies(known, part, false, context)? {
-            kept.push(part.clone());
+    let mut kept = conjuncts(&guard).to_vec();
+    let count = kept.len();
+    for index in (0..count).rev() {
+        let part = kept.remove(index);
+        let beside = levels.add_all(kept.clone(), false, around);
+        if !levels.implies(beside, &part, false, context)? {
+            kept.insert(index, part);
         }
     }
-    if kept.len() == parts.len() {
+    if kept.len() == count {
         return Ok(guard);
     }
     domain::conjoin(&kept, context)

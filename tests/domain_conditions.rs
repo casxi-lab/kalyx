@@ -243,7 +243,8 @@ fn a_condition_of_f_diff_only_asks_for_derivatives_where_there_is_one() {
 }
 
 // With the default limits. A step that wrote the part of the step before again would
-// leave these functions without an answer from the order 8, 8 and 6 on.
+// leave the first three without an answer from the order 8, 8 and 6 on, and one that
+// wrote each part of a guard the last one from the order 3 on.
 #[test]
 fn f_diff_answers_high_orders_of_a_guard_with_an_and() {
     let real = " ; scope=x: real";
@@ -254,6 +255,11 @@ fn f_diff_answers_high_orders_of_a_guard_with_an_and() {
             "piecewise(and(x > 0, or(y > 0, z > 0)), x*(y + z), 0)",
             "",
             13,
+        ),
+        (
+            "piecewise(and(x > 0, y > 0), 1, 0) + piecewise(or(x > 0, x < y), 1, 0)",
+            real,
+            5,
         ),
     ] {
         let answered = (1..30).take_while(|order| {
