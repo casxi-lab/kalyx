@@ -123,6 +123,17 @@ pub(super) struct Table<'a> {
     pub(super) bound_name: Option<Entry<'a>>,
 }
 
+impl<'a> Table<'a> {
+    /// The table without entries whose operands can use `names`.
+    pub(super) const fn naming(names: NamedValues<'a>) -> Self {
+        Self {
+            roles: Vec::new(),
+            bindings: Some(names),
+            bound_name: None,
+        }
+    }
+}
+
 /// The operands of a request after they are read: the term of the input and,
 /// for each role of the signature, the terms of its entries in the order of
 /// the table. An optional role that the table does not hold has no term, and
@@ -922,6 +933,18 @@ fn read_literal_operand_inner(
     };
     Value::from_literal_with(text, root, &mut source, context)
         .map_err(|error| strip_bound_span(error, &source.bound_ranges))
+}
+
+/// The value of the expression `text` of a program, in which the names of `names`
+/// stand for their values: that of `literal_input` in a session which binds them.
+/// An error has no span, since nobody wrote the text.
+pub(super) fn read_program_text(
+    names: NamedValues<'_>,
+    text: &str,
+    context: &mut Context,
+) -> Result<Value> {
+    let table = Table::naming(names);
+    read_literal_operand(&table, text, false, context).map_err(Error::without_span)
 }
 
 /// Whether the symbol at `range` is wrapped in grouping parentheses inside

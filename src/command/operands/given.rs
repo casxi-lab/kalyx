@@ -47,6 +47,15 @@ pub(in crate::command) enum Reads {
 }
 
 impl Given {
+    /// The `values` as operands, in their order.
+    pub(in crate::command) fn all(values: &[Value]) -> Vec<Self> {
+        let given = (0..).zip(values).map(|(index, value)| Self {
+            index,
+            value: value.clone(),
+        });
+        given.collect()
+    }
+
     /// `result` as one about this operand.
     pub(in crate::command) fn check<T>(&self, result: Result<T>) -> GivenResult<T> {
         about(self.index, result)
@@ -62,6 +71,12 @@ impl Given {
 }
 
 impl GivenError {
+    /// The error alone, for a program, which has no operands that a frame could
+    /// name.
+    pub(in crate::command) fn in_program(self) -> Error {
+        self.error
+    }
+
     /// The error with the entry frame of the operation `name`.
     pub(in crate::command) fn in_operation(self, name: &'static str) -> Error {
         at_operand(self.error, name, self.index)

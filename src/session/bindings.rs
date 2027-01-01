@@ -30,6 +30,17 @@ pub(crate) struct NamedValues<'a> {
 }
 
 impl<'a> NamedValues<'a> {
+    /// The names of `values`, under `assumptions`.
+    pub(crate) const fn new(
+        values: &'a BTreeMap<String, Value>,
+        assumptions: &'a Assumptions,
+    ) -> Self {
+        Self {
+            values,
+            assumptions,
+        }
+    }
+
     /// Whether no value has a name.
     pub(crate) fn is_empty(self) -> bool {
         self.values.is_empty()

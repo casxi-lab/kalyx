@@ -14,11 +14,14 @@ use crate::numerical::framework::{ApproxInput, approximate_function_value};
 use crate::numerical::{
     ComplexBall, NumericMethod, Precision, RealBall, RoundedReal, Rounding, round_rational,
 };
-use crate::term::CondShape;
+use crate::session::NamedValues;
+use crate::term::{CondShape, Term};
+use crate::value::Value;
 use crate::{Context, Error, FaultKind, Guarantee, LimitField, Result, Settled, Span};
 
 use super::bindings::{ascii_trim_bounds, split_binding_entry};
 use super::dispatch::extract_number;
+use super::operands::given::{Given, GivenResult, miscounted};
 use super::operands::{self, Entry, FunctionText, Table};
 use super::{Answer, ComplexBallAnswer, RealBallAnswer, Request, guarantee_keyword};
 
@@ -331,6 +334,117 @@ fn enclosure(
             }
         }
         Settled::State(state) => Ok(Settled::State(state)),
+    }
+}
+
+/// `precision` for the values `given` and the rounding mode `rounding`.
+///
+/// # Errors
+///
+/// `Fault(Unsupported)` for a value that is no number of its place, and those of
+/// [`PrecisionParts::build`].
+pub(super) fn precision_of(
+    given: &[Given],
+    rounding: &str,
+    context: &mut Context,
+) -> GivenResult<Settled<Answer>> {
+    let (Some(bits), Ok(rounding)) = (given.first(), rounding.parse::<Rounding>()) else {
+        return Err(miscounted());
+    };
+    let (tolerances, guards, iterations) = match &given[1..] {
+        [] => (None, None, None),
+        [absolute, relative, rest @ ..] => {
+            let tolerances = (rational_of(absolute)?, rational_of(relative)?);
+            match rest {
+                [] => (Some(tolerances), None, None),
+                [initial, maximum, rest @ ..] if rest.len() < 2 => {
+                    let guards = (integer_of(initial)?, integer_of(maximum)?);
+                    let iterations = rest.first().map(integer_of).transpose()?;
+                    (Some(tolerances), Some(guards), iterations)
+                }
+                _ => return Err(miscounted()),
+            }
+        }
+        [_] => return Err(miscounted()),
+    };
+    let parts = PrecisionParts {
+        bits: integer_of(bits)?,
+        rounding,
+        tolerances,
+        guards,
+        iterations,
+    };
+    let value = bits.check(parts.build(context))?;
+    Ok(Settled::Value(Answer::Precision(value)))
+}
+
+/// `approx` for the value and the precision that `given` are, under the
+/// assumptions `scope`. An integer is a precision of as many bits.
+///
+/// # Errors
+///
+/// `Fault(Unsupported)` for a value that is no precision, and those of an operand
+/// of `approx` that is one name with the value.
+pub(super) fn approx_of(
+    given: &[Given],
+    scope: &Assumptions,
+    context: &mut Context,
+) -> GivenResult<Settled<Answer>> {
+    let [function, precision] = given else {
+        return Err(miscounted());
+    };
+    let precision = match precision.value.downcast_atom::<Precision>() {
+        Some(stored) => {
+            precision.check(check_total_bits(stored, context))?;
+            stored.clone()
+        }
+        None => {
+            let bits = integer_of(precision)?;
+            precision.check(Precision::new(bits, Rounding::NearestEven, context))?
+        }
+    };
+    function.check(named_enclosure(&function.value, &precision, scope, context))
+}
+
+/// The ball around `value`, as `approx` finds it for an input that is one name
+/// with this value.
+fn named_enclosure(
+    value: &Value,
+    precision: &Precision,
+    scope: &Assumptions,
+    context: &mut Context,
+) -> Result<Settled<Answer>> {
+    const NAME: &str = "v";
+    let names = BTreeMap::from([(String::from(NAME), value.clone())]);
+    let table = Table::naming(NamedValues::new(&names, scope));
+    let taken: BTreeSet<String> = scope
+        .entries()
+        .map(|(symbol, _)| String::from(symbol))
+        .collect();
+    let function = FunctionText::read(NAME, context)?;
+    let built = function.build_numeric(&table, scope.clone(), Some(&taken), context);
+    let (value, balls, facts) = built.map_err(Error::without_span)?;
+    let value = with_needed_facts(&value, facts, context)?;
+    enclosure(&value, &balls, precision, context)
+}
+
+/// The rational number that `given` is.
+fn rational_of(given: &Given) -> GivenResult<Rational> {
+    let number = given.value.as_term().and_then(Term::as_number);
+    match number {
+        Some(number) => Ok(number.clone()),
+        None => Err(given.unsupported("a tolerance is an exact rational number")),
+    }
+}
+
+/// The integer that `given` is, in the range of `T`.
+fn integer_of<T: TryFrom<u64>>(given: &Given) -> GivenResult<T> {
+    let number = given.value.as_term().and_then(Term::as_number);
+    let integer = number.filter(|number| number.is_integer() && !number.is_negative());
+    let integer = integer.and_then(|number| number.numerator().magnitude_u64());
+    match integer.map(T::try_from) {
+        Some(Ok(integer)) => Ok(integer),
+        _ => Err(given.unsupported("expected a nonnegative bounded integer")),
     }
 }
 

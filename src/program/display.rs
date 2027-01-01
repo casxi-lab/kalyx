@@ -12,10 +12,16 @@
 //! The writer is a loop over one stack of what is still to be written, so the
 //! nesting of a unit takes no native recursion. Every step charges one unit,
 //! and every piece of text is charged as output before it is written.
+//!
+//! The machine that runs a program reads an expression by its text, as the
+//! command entry does. That text is no output, so it is charged as work alone.
 
+use std::collections::BTreeSet;
+
+use crate::number::Integer;
 use crate::syntax::tree::SyntaxOperator;
-use crate::value::{MapKey, push_charged, write_integer, write_quoted};
-use crate::{Context, Error, FaultKind, Result};
+use crate::value::{MapKey, push_charged, quoted, write_integer, write_quoted};
+use crate::{Context, Error, FaultKind, LimitField, Result};
 
 use super::decimal::decimal_text;
 use super::{
@@ -90,7 +96,9 @@ pub(super) fn function_text(
     steps.push(Text("; captures: ["));
     push_names(captures, &mut steps);
     steps.push(Text("]"));
-    write_steps(&function.nodes, steps, context)
+    let mut out = Writer::default();
+    out.write(&function.nodes, steps, context)?;
+    Ok(out.text)
 }
 
 /// The text of `program`.
@@ -100,55 +108,128 @@ pub(super) fn function_text(
 /// As [`function_text`].
 pub(super) fn program_text(program: &CompiledProgram, context: &mut Context) -> Result<String> {
     let block = program.nodes.len().saturating_sub(1);
-    write_steps(
-        &program.nodes,
-        vec![Text("program "), whole(block)],
-        context,
-    )
+    let mut out = Writer::default();
+    let steps = vec![Text("program "), whole(block)];
+    out.write(&program.nodes, steps, context)?;
+    Ok(out.text)
 }
 
-/// Writes `steps`, the first one first, with the nodes that they name.
-fn write_steps<'a>(
+/// The text of the expression `root` of `nodes` and its symbols. That of a
+/// condition is an expression which is 1 where the condition holds and 0 where it
+/// does not.
+///
+/// # Errors
+///
+/// As [`function_text`], without `max_output_bytes`.
+pub(super) fn expression_text<'a>(
     nodes: &'a [CompiledNode],
-    mut steps: Vec<TextStep<'a>>,
+    root: usize,
     context: &mut Context,
-) -> Result<String> {
-    let mut out = String::new();
-    steps.reverse();
-    while let Some(step) = steps.pop() {
-        context.charge(STEP_CHARGE)?;
-        let parts = match step {
-            Text(text) => {
-                push_charged(&mut out, text, context)?;
-                continue;
-            }
-            Key(key) => {
-                match key {
-                    MapKey::Bool(value) => push_charged(&mut out, truth_text(*value), context)?,
-                    MapKey::Integer(value) => write_integer(value, &mut out, context)?,
-                    MapKey::Text(text) => write_quoted(text, &mut out, context)?,
-                }
-                continue;
-            }
-            TextStep::Node { node, least, start } => match nodes.get(node) {
-                Some(CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Text(text)))) => {
-                    write_quoted(text, &mut out, context)?;
+) -> Result<(String, BTreeSet<&'a str>)> {
+    let mut out = Writer {
+        text: String::new(),
+        symbols: Some(BTreeSet::new()),
+    };
+    let steps = match nodes.get(root) {
+        Some(CompiledNode::Condition(_)) => {
+            vec![Text("piecewise("), whole(root), Text(", 1, 0)")]
+        }
+        _ => vec![whole(root)],
+    };
+    out.write(nodes, steps, context)?;
+    Ok((out.text, out.symbols.unwrap_or_default()))
+}
+
+/// A text that is being written.
+#[derive(Default)]
+struct Writer<'a> {
+    text: String,
+    /// The symbols of a text that is no output, and `None` for one that is.
+    symbols: Option<BTreeSet<&'a str>>,
+}
+
+impl<'a> Writer<'a> {
+    /// Writes `steps`, the first one first, with the nodes that they name.
+    fn write(
+        &mut self,
+        nodes: &'a [CompiledNode],
+        mut steps: Vec<TextStep<'a>>,
+        context: &mut Context,
+    ) -> Result<()> {
+        steps.reverse();
+        while let Some(step) = steps.pop() {
+            context.charge(STEP_CHARGE)?;
+            let parts = match step {
+                Text(text) => {
+                    self.push(text, context)?;
                     continue;
                 }
-                Some(CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Expr(
-                    SyntaxExpr::Number(value),
-                )))) => {
-                    let text = decimal_text(value, context)?;
-                    push_charged(&mut out, &text, context)?;
+                Key(key) => {
+                    match key {
+                        MapKey::Bool(value) => self.push(truth_text(*value), context)?,
+                        MapKey::Integer(value) => self.push_integer(value, context)?,
+                        MapKey::Text(text) => self.push_quoted(text, context)?,
+                    }
                     continue;
                 }
-                Some(node) => node_steps(node, least, start),
-                None => return Err(internal()),
-            },
-        };
-        steps.extend(parts.into_iter().rev());
+                TextStep::Node { node, least, start } => match nodes.get(node) {
+                    Some(CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Text(text)))) => {
+                        self.push_quoted(text, context)?;
+                        continue;
+                    }
+                    Some(CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Expr(
+                        SyntaxExpr::Number(value),
+                    )))) => {
+                        let text = decimal_text(value, context)?;
+                        self.push(&text, context)?;
+                        continue;
+                    }
+                    Some(node) => {
+                        self.note_symbol(node);
+                        node_steps(node, least, start)
+                    }
+                    None => return Err(internal()),
+                },
+            };
+            steps.extend(parts.into_iter().rev());
+        }
+        Ok(())
     }
-    Ok(out)
+
+    /// Notes the name of `node` if it is a symbol of a text that is no output.
+    fn note_symbol(&mut self, node: &'a CompiledNode) {
+        if let Some(symbols) = &mut self.symbols
+            && let CompiledNode::Value(ProgExpr::Lit(LiteralExpr::Expr(SyntaxExpr::Symbol(name)))) =
+                node
+        {
+            symbols.insert(name);
+        }
+    }
+
+    fn push(&mut self, text: &str, context: &mut Context) -> Result<()> {
+        if self.symbols.is_none() {
+            return push_charged(&mut self.text, text, context);
+        }
+        context.charge(text.len() as u64)?;
+        self.text.push_str(text);
+        Ok(())
+    }
+
+    fn push_integer(&mut self, value: &Integer, context: &mut Context) -> Result<()> {
+        if self.symbols.is_none() {
+            return write_integer(value, &mut self.text, context);
+        }
+        context.check(LimitField::IntegerBits, value.bits())?;
+        self.push(&value.to_string(), context)
+    }
+
+    fn push_quoted(&mut self, text: &str, context: &mut Context) -> Result<()> {
+        if self.symbols.is_none() {
+            return write_quoted(text, &mut self.text, context);
+        }
+        context.charge(text.len() as u64)?;
+        self.push(&quoted(text), context)
+    }
 }
 
 /// What the text of `node` consists of.

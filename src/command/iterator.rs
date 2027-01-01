@@ -28,7 +28,7 @@ pub(super) fn iter_range(
     on_given(name, table, request, Reads::Input, range, context)
 }
 
-fn range(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn range(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [start, end, step @ ..] = given else {
         return Err(miscounted());
     };
@@ -49,7 +49,7 @@ pub(super) fn iter_counter(
     on_given(name, table, request, Reads::Input, counter, context)
 }
 
-fn counter(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn counter(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [start, step @ ..] = given else {
         return Err(miscounted());
     };
@@ -77,7 +77,7 @@ pub(super) fn iter_repeat(
     )
 }
 
-fn repetition(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn repetition(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [element] = given else {
         return Err(miscounted());
     };
@@ -95,7 +95,7 @@ pub(super) fn iter_list(
     on_given(name, table, request, Reads::Input, elements, context)
 }
 
-fn elements(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn elements(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [source] = given else {
         return Err(miscounted());
     };
@@ -113,7 +113,7 @@ pub(super) fn iter_zip(
     on_given(name, table, request, Reads::Input, pairs, context)
 }
 
-fn pairs(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn pairs(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [left, right] = given else {
         return Err(miscounted());
     };
@@ -134,7 +134,7 @@ pub(super) fn iter_product(
     on_given(name, table, request, Reads::Entries, product, context)
 }
 
-fn product(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn product(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     for source in given {
         check_list(source)?;
     }
@@ -153,7 +153,7 @@ pub(super) fn iter_permutations(
     on_given(name, table, request, Reads::Input, arrangements, context)
 }
 
-fn arrangements(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn arrangements(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [source, count] = given else {
         return Err(miscounted());
     };
@@ -176,7 +176,7 @@ pub(super) fn iter_combinations(
     on_given(name, table, request, Reads::Input, selections, context)
 }
 
-fn selections(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn selections(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [source, count] = given else {
         return Err(miscounted());
     };
@@ -199,7 +199,7 @@ pub(super) fn iter_collect(
     on_given(name, table, request, Reads::Input, collection, context)
 }
 
-fn collection(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn collection(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [source] = given else {
         return Err(miscounted());
     };
@@ -222,7 +222,7 @@ pub(super) fn iter_step(
     on_given(name, table, request, Reads::Input, step, context)
 }
 
-fn step(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn step(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [source] = given else {
         return Err(miscounted());
     };

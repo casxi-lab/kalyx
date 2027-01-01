@@ -290,6 +290,7 @@ mod metadata;
 mod multivariate;
 mod numerical;
 mod operands;
+mod program;
 mod session;
 #[cfg(test)]
 mod tests;

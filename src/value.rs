@@ -45,8 +45,8 @@ pub use atom::AtomPayload;
 pub use binary64::{BINARY64_DISPLAY_BYTES, BINARY64_STORAGE, Binary64Value, is_finite_bits};
 pub(crate) use collection::{
     EnumerationKind, Key, LiteralItem, LiteralSource, Node, Stage, Tree, add_cost, admitted,
-    check_depth, compare_keys, container, finished, grow, is_identifier, own_cost, range_count,
-    release_captures, write_integer, write_quoted, zip_forecast,
+    check_depth, compare_keys, container, finished, grow, is_identifier, own_cost, quoted,
+    range_count, release_captures, write_integer, write_quoted, zip_forecast,
 };
 pub use collection::{
     IteratorAdvance, IteratorForecast, IteratorStep, IteratorValue, List, Map, MapKey, Record,

@@ -29,7 +29,7 @@ pub(super) fn col_len(
     on_given(name, table, request, Reads::Input, length, context)
 }
 
-fn length(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn length(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [target] = given else {
         return Err(miscounted());
     };
@@ -51,7 +51,7 @@ pub(super) fn col_elem(
     on_given(name, table, request, Reads::Input, element, context)
 }
 
-fn element(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn element(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [target, position] = given else {
         return Err(miscounted());
     };
@@ -74,7 +74,7 @@ pub(super) fn col_slice(
     on_given(name, table, request, Reads::Input, slice, context)
 }
 
-fn slice(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn slice(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [target, start, end] = given else {
         return Err(miscounted());
     };
@@ -98,7 +98,10 @@ pub(super) fn col_concat(
     on_given(name, table, request, Reads::Input, concatenation, context)
 }
 
-fn concatenation(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn concatenation(
+    given: &[Given],
+    context: &mut Context,
+) -> GivenResult<Settled<Answer>> {
     let [left, right] = given else {
         return Err(miscounted());
     };
@@ -123,7 +126,7 @@ pub(super) fn col_equal(
     )
 }
 
-fn equality(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn equality(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [left, right] = given else {
         return Err(miscounted());
     };
@@ -149,7 +152,11 @@ pub(super) fn col_field(
     found.map_err(|error| error.in_operation(name))
 }
 
-fn field_of(target: &Given, field: &str, context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn field_of(
+    target: &Given,
+    field: &str,
+    context: &mut Context,
+) -> GivenResult<Settled<Answer>> {
     let found = target.check(target.value.field(field, context))?;
     answer(target, found, context)
 }
@@ -164,7 +171,7 @@ pub(super) fn col_lookup(
     on_given(name, table, request, Reads::Input, lookup, context)
 }
 
-fn lookup(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn lookup(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [target, key] = given else {
         return Err(miscounted());
     };
@@ -186,7 +193,7 @@ pub(super) fn col_contains(
     on_given(name, table, request, Reads::Input, membership, context)
 }
 
-fn membership(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
+pub(super) fn membership(given: &[Given], context: &mut Context) -> GivenResult<Settled<Answer>> {
     let [target, key] = given else {
         return Err(miscounted());
     };
