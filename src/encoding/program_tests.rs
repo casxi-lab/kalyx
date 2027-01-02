@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use super::collection_tests::{int, list, map, mapped, record, repeat, tuple, valued};
 use super::containers::Input;
 use super::pieces::write_pieces;
 use super::programs::{
@@ -17,7 +18,7 @@ use crate::program::function_tests::{
     definition, function, program, program_value, wide, written_sources,
 };
 use crate::program::{CompiledFunction, CompiledNode, CompiledProgram};
-use crate::value::{IteratorValue, List, Text, Value};
+use crate::value::{IteratorValue, List, MapKey, Text, Value};
 use crate::{Context, Error, ErrorKind, FaultKind, LimitField, LimitId, Limits, Result, parse};
 
 // ---------------------------------------------------------------------------
@@ -523,6 +524,40 @@ fn a_condition_that_is_checked_last_comes_after_the_limits() {
         let c = &mut Context::new(narrow, CancelFlag::new());
         let found = decode_value(&behind, c).unwrap_err();
         assert_eq!(exceeded(&found), Some(LimitField::StorageBytes), "{inner}");
+    }
+}
+
+// A function and a program are values like any other inside a container, an iterator
+// and a function that has captured them.
+#[test]
+fn every_container_holds_a_function_and_a_program() {
+    let captured = int(3);
+    let bound = function("fn f(x) = a*x + 1", &[("a", &captured)]);
+    let every = function("fn all(x) := { true }", &[]);
+    for inner in [bound, program_value("{ let t = 1; [t, t + 1] }")] {
+        let own = encode_value(&inner, &mut wide()).unwrap();
+        for outer in [
+            list(std::slice::from_ref(&inner)),
+            tuple(&[inner.clone(), inner.clone()]),
+            record(&[("r", inner.clone())]),
+            map(&[(MapKey::Bool(true), inner.clone())]),
+            wrapped(&inner),
+            valued(repeat(&inner)),
+            valued(mapped(&repeat(&inner), &every)),
+            list(&[record(&[(
+                "r",
+                map(&[(MapKey::Bool(false), inner.clone())]),
+            )])]),
+        ] {
+            let written = encode_value(&outer, &mut wide()).unwrap();
+            // The bytes of the value without the version in front of them.
+            let inside = written.windows(own.len() - 1).any(|part| *part == own[1..]);
+            assert!(inside, "{outer:?}");
+            let copy = decode_value(&written, &mut wide()).unwrap();
+            assert!(copy.stored_eq(&outer, &mut wide()).unwrap(), "{outer:?}");
+            assert_eq!(copy.storage(), outer.storage(), "{outer:?}");
+            assert_eq!(encode_value(&copy, &mut wide()).unwrap(), written);
+        }
     }
 }
 

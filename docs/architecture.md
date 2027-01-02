@@ -1716,7 +1716,7 @@ interval   = ( "Icc" | "Ico" | "Ioc" | "Ioo" ) ,
 ### The order of the checks
 
 The command entry checks a request in this order and stops at the first
-failure:
+failure or state:
 
 1. The settings, as in 0.1.
 2. The operation name, as in 0.1.
@@ -1751,7 +1751,8 @@ failure:
 7. The operands, `input` first and then the roles in the order of the
    signature, unless the operation takes another order, as
    [the order of reading](components/command/contract.md#the-order-of-reading)
-   states; an error carries the index of its operand.
+   states; an error carries the index of its operand. This step ends in a state only
+   where a call of a user function in an operand does.
 8. The operation itself. Some operations take a part of this step before they
    have read every operand, as that section states.
 
