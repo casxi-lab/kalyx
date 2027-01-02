@@ -829,16 +829,16 @@ only with its proof.
   function: `NoValue`, `NoFamily`, `NoSignRule`, `SingleValued`, `NotEligible`
   and the quarter-turn tables of the records without the family `QuarterTurns`;
   and 11, those of the regular-point method, are not verified by any statement.
-  With the ten identities the set has 247 facts. The statement `VerifiedFacts` says that every one of them
-  holds, and that in every table the only labels of the other 27 slots left
-  out are those that state nothing; it lists these by name and does not read
-  them from the function that computes the set. The statement
-  `FalseFactsRejected` says that 40 false facts, each a change of one label or
-  entry and of no other, enter the set of the changed table and do not hold:
-  19 that mutants of the code make, and 21 more. Of these, 18 are one label in
-  each slot that the 19 leave unchanged, one is a second label at $i$, and two
-  are entries of the two identity classes that the 19 leave out. So each of
-  the 27 slots has a false label, and each of the three classes a false entry.
+  With the ten identities the set has 247 facts. The statement `VerifiedFacts`
+  says that every one of them holds, and that in every table the only labels of
+  the other 27 slots left out are those that state nothing; it lists these by
+  name and does not read them from the function that computes the set. The
+  statement `FalseFactsRejected` says that 40 false facts, each a change of one
+  label or entry and of no other, enter the set of the changed table and do not
+  hold: 19 that mutants of the code make, and 21 more. Of these, 18 are one
+  label in each slot that the 19 leave unchanged, one is a second label at $i$,
+  and two are entries of the two identity classes that the 19 leave out. So each
+  of the 27 slots has a false label, and each of the three classes a false entry.
 - **Evidence.** The specification tests `verifiedFactCount`,
   `verifiedFactPartition`, `unverifiedSlots` and `falseFactsAreNew`, in
   [`verification/Kalyx/SpecTests/Registry/Tests.lean`](../../../verification/Kalyx/SpecTests/Registry/Tests.lean).
@@ -898,9 +898,9 @@ None of the 17 is about the code; the
 [`verification/Kalyx/SpecTests/Registry/`](../../../verification/Kalyx/SpecTests/Registry),
 checked with `#guard`, compare the tables of the specification with those of
 this contract, written out again in the tests, and check the lookup, the
-errors of a call and the verified set. They, and not the 17 statements, reject a
-wrong label of the specification that is true of its record, such as `Zero` in
-place of `ZeroPi` for `asin` at 0.
+errors of a call and the verified set. They also reject wrong labels of the
+specification that the 17 statements allow, such as `Zero` in place of `ZeroPi`
+for `asin` at 0.
 
 ### Refinement of the lookup and the items
 
@@ -960,11 +960,17 @@ of the registry is at tier A3.
   identifier, so another order, with the accesses changed to match, gives the same
   results. Nor does a statement bound the work of a lookup or say that it is not
   charged: `LookupRefines` says that `lookup` returns, not after how many steps.
-- **The labels themselves.** The 14 statements allow a wrong label that is true
-  of its record or states nothing of it, and `ItemsRefine` does not, since it
-  compares the labels. The representation statements allow a reading of the code
-  that exchanges two names, two fields of one enumeration or two positions, and
-  loses nothing. The vectors and the specification tests in
+- **The labels themselves.** The 14 statements do not fix every label. They reject
+  a false fact of the verified set, and also one label that states a fact when
+  another that states nothing takes its place: with `NoValue` for `sin` at 0 the
+  set has 246 facts, and `VerifiedFacts` says 247. They allow some wrong labels
+  that are true of their record, such as `Zero` in place of `ZeroPi` for `asin` at
+  0, and any other method in the slot `expansion`, also one that is not valid for
+  the record, such as `CosineRecurrence` for `sin`. `ItemsRefine` rejects both
+  kinds, since it compares the labels themselves. The representation statements
+  allow a reading of the code that exchanges two names, two fields of one
+  enumeration or two positions, and loses nothing. The vectors and the
+  specification tests in
   [`verification/Kalyx/SpecTests/RegistryLookup/`](../../../verification/Kalyx/SpecTests/RegistryLookup)
   and
   [`verification/Kalyx/SpecTests/RegistryItems/`](../../../verification/Kalyx/SpecTests/RegistryItems)

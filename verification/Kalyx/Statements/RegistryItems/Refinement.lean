@@ -25,8 +25,9 @@ registered statements of `Kalyx.Statements.Registry.Items`, which speak of
 `registry`, holds for the code; `CodeFactsHold` says this of the verified set.
 
 A label that is true of its record but is not that of the contract, such as
-`Zero` in place of `ZeroPi` for `asin` at 0, passes those 14 statements.
-`ItemsRefine` rejects it, since it compares the labels themselves.
+`Zero` in place of `ZeroPi` for `asin` at 0, can pass those 14 statements, and so
+can any other method in the slot `expansion`, also one that is not valid for the
+record. `ItemsRefine` rejects both, since it compares the labels themselves.
 
 No statement has a hypothesis, and the code of the two functions calls nothing
 that the translation leaves without a body.
