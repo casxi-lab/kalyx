@@ -38,11 +38,11 @@ specification is written anew for kalyx; the strict orders of `grevlex` and
 of the block orders, as well as `Monomial::cmp` and its six comparison helper
 functions in `src/multivariate/order.rs`, are taken over from the earlier
 implementation, as [PORTING](../../../PORTING.md) records. The first production
-caller for `lex`, `grlex`, `grevlex` and multivariate rings is planned to be
-multivariate GCD and factorization over $\mathbb{Q}$, in release 0.2; block
-elimination orders are the second [exception](../../architecture.md#components)
-in the architecture, with their first production caller in ideals and
-polynomial systems in release 0.4.
+callers of `lex`, `grlex`, `grevlex` and multivariate rings are the multivariate
+GCD and factorization over $\mathbb{Q}$, in release 0.2; block elimination
+orders are the second [exception](../../architecture.md#components) in the
+architecture, with their first production caller in ideals and polynomial
+systems in release 0.4.
 
 ## Scope
 
@@ -87,11 +87,9 @@ polynomial systems in release 0.4.
     splits above $n$ by their types, the implementation reuses the existing
     `FaultKind::OutsideDomain` (for `Block { first > n }`, wrong exponent
     vector lengths, `generator` indices $\ge n$, and `evaluate` value counts
-    $\ne n$, to be followed by subsequent command-entry callers), and
-    `DimensionMismatch`, new in release 0.3, is returned by controlled
-    iteration, as the
-    [errors and result states](../errors/contract.md#kinds-of-the-earlier-implementation)
-    list.
+    $\ne n$), and `DimensionMismatch`, new in release 0.3, is returned by
+    controlled iteration, as the [errors and result
+    states](../errors/contract.md#kinds-of-the-earlier-implementation) list.
   - The faults of an exponent that is not a constant or not an integer: the
     exponents of the [term core](../terms/contract.md) are integers, so the
     expansion meets neither. The canonical form of a single coefficient: the
@@ -563,15 +561,14 @@ polynomial inspectors, perform pure bounded reads and omit `context`.
   `FaultKind::OutsideDomain`. `from_terms` rejects any term whose exponent
   vector length differs from `variables.len()` with `FaultKind::OutsideDomain`.
   `evaluate` checks `values.len() == variables.len()` first before any charge
-  and rejects any mismatch with `FaultKind::OutsideDomain` (without a span),
-  which subsequent command-entry callers follow. `derivative`, `substitute`
-  and `expand` reject any variable name not in `variables()` with
-  `FaultKind::UnknownSymbol` (without a span): `substitute` checks every key
-  in `values` first even when the polynomial is zero or omits that variable,
-  and `expand` expands the base of a `Power` before checking for a negative
-  exponent (so $z^{-1}$ in $\mathbb{Q}[x, y]$ fails with `UnknownSymbol`),
-  while negative exponents, constants, calls and conditions fail with
-  `FaultKind::NotPolynomial`.
+  and rejects any mismatch with `FaultKind::OutsideDomain` (without a span).
+  `derivative`, `substitute` and `expand` reject any variable name not in
+  `variables()` with `FaultKind::UnknownSymbol` (without a span): `substitute`
+  checks every key in `values` first even when the polynomial is zero or omits
+  that variable, and `expand` expands the base of a `Power` before checking for
+  a negative exponent (so $z^{-1}$ in $\mathbb{Q}[x, y]$ fails with
+  `UnknownSymbol`), while negative exponents, constants, calls and conditions
+  fail with `FaultKind::NotPolynomial`.
 - **Exponent bounds and storage cost.** Every exponent and total degree of
   a polynomial term (and the product/power degree sums checked before
   coefficient arithmetic in `multiply` and `power`) is checked against

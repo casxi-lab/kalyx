@@ -17,11 +17,9 @@ the errors and the result states to the
 written contract), with no upgrade to A3 planned. The skeleton is a
 crate-internal module: it has no public interface, and the public names of
 the crate root do not change. It is ported from the elimination skeleton of
-the earlier implementation, as [PORTING](../../../PORTING.md) records. No
-code outside the module calls it yet: its first production caller is
-planned to be the null space computation of the Berlekamp factorization
-over the prime fields, in release 0.2. Until then the module expects the
-`dead_code` lint outside its tests.
+the earlier implementation, as [PORTING](../../../PORTING.md) records. Its
+first production caller is the null space computation of the Berlekamp
+factorization over the prime fields, in release 0.2.
 
 ## Scope
 
@@ -30,10 +28,8 @@ over the prime fields, in release 0.2. Until then the module expects the
   transformed with the rows; the choice of pivots by the three answers of
   the zero test; the hooks of the storage and their order; the complete and
   the undecided result of a reduction.
-- **Planned.** The first production caller, the null space of the
-  Berlekamp factorization; the undecided column and the pivot columns found
-  before it, which the first caller that reads an undecided reduction adds
-  to the state.
+- **Planned.** The undecided column and the pivot columns found before it,
+  which the first caller that reads an undecided reduction adds to the state.
 - **Excluded.** Fraction-free elimination over rings that are not fields,
   and the operations of matrices, are planned for release 0.4. The skeleton
   holds no matrix type: the storage of the caller holds the entries.
