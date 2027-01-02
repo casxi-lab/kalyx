@@ -11,9 +11,9 @@
 //! them), and states the rows that it selects in each file. Rows outside every
 //! slice are the remaining `repl` sessions and command-line cases of later
 //! releases, the integration test inventory, the terminal session transcripts,
-//! and the library `expand` observations and root calls that no slice names.
-//! They are neither replayed nor counted as pending, and a test checks how many
-//! there are.
+//! which `repl/tests/replay.rs` replays, and the library `expand` observations
+//! and root calls that no slice names. They are neither replayed here nor
+//! counted as pending, and a test checks how many there are.
 //!
 //! A slice is enabled when its entry in `SLICES` is marked enabled and the
 //! dispatch table of the command entry registers every command that it selects
@@ -38,6 +38,8 @@
 //! place of its options, run through the program instead of `execute`:
 //! `PROGRAM_CASES` names them, with what the program does today and, where
 //! that differs from the row, why.
+//! The cases of the interactive session run in the tests of the crate `repl/`,
+//! which has its program; `SESSION_CASES` names the test of each.
 //! `vectors/README.md` states how a row becomes a request and under which
 //! limits it runs.
 
@@ -102,6 +104,7 @@ struct Operation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SliceState {
     Enabled,
+    #[allow(dead_code, reason = "no slice waits for a capability at present")]
     Pending,
 }
 
@@ -165,7 +168,7 @@ const PROGRAMS_CLI_IDS: &[&str] = &[
 ];
 
 /// The 10 command-line cases (9 `repl` rows and 1 `program` row) of the
-/// pending `terminal_session` slice.
+/// `terminal_session` slice.
 const TERMINAL_SESSION_CLI_IDS: &[&str] = &[
     "environment/collections-keyed-repl",
     "environment/collections-repl-session",
@@ -179,8 +182,51 @@ const TERMINAL_SESSION_CLI_IDS: &[&str] = &[
     "numerics/approx-reports-the-iteration-limit",
 ];
 
-/// The slices: the 15 enabled slices of releases 0.1 and 0.2, followed by the
-/// release 0.3 enabled and pending slices.
+/// The 9 `repl` rows of the `terminal_session` slice, in the order of their ids,
+/// each with the test of `repl/tests/replay.rs` that replays it. The tests of this
+/// package cannot run the program `kalyx-repl`; a test there holds this table to
+/// its own.
+const SESSION_CASES: [(&str, &str); 9] = [
+    (
+        "environment/collections-keyed-repl",
+        "the_sessions_of_the_command_line_cases_replay",
+    ),
+    (
+        "environment/collections-repl-session",
+        "the_sessions_of_the_command_line_cases_replay",
+    ),
+    (
+        "interface/repl-arguments-are-a-usage-error",
+        "another_argument_of_the_program_is_a_usage_error",
+    ),
+    (
+        "interface/repl-assignment-session-succeeds",
+        "the_sessions_of_the_command_line_cases_replay",
+    ),
+    (
+        "interface/repl-blank-lines-and-unterminated-quit-succeed",
+        "the_sessions_of_the_command_line_cases_replay",
+    ),
+    (
+        "interface/repl-empty-input-succeeds",
+        "the_sessions_of_the_command_line_cases_replay",
+    ),
+    (
+        "interface/repl-help-lists-clear",
+        "the_help_names_the_command_that_clears",
+    ),
+    (
+        "interface/repl-starts-without-earlier-bindings",
+        "the_sessions_of_the_command_line_cases_replay",
+    ),
+    (
+        "interface/repl-unterminated-failing-line-fails",
+        "the_sessions_of_the_command_line_cases_replay",
+    ),
+];
+
+/// The slices: the 15 slices of releases 0.1 and 0.2, followed by those of
+/// release 0.3.
 static SLICES: [Slice; 23] = [
     Slice {
         name: "exact_numbers",
@@ -450,7 +496,7 @@ static SLICES: [Slice; 23] = [
     },
     Slice {
         name: "terminal_session",
-        state: SliceState::Pending,
+        state: SliceState::Enabled,
         cli: CliSelector::Ids(TERMINAL_SESSION_CLI_IDS),
         requests: &[],
         operations: &[],
@@ -630,6 +676,8 @@ enum Disposition {
     /// `PROGRAM_CASES` says; `Err` says how the program differs from the
     /// entry.
     Program(Result<(), String>),
+    /// The row is one of `SESSION_CASES`, which the tests of `repl/` replay.
+    Session,
     /// A budget in the earlier work units other than 0 and the full budget,
     /// whose outcome depends on how work is counted: not compared.
     Budget,
@@ -642,6 +690,8 @@ struct Replay {
     compared: usize,
     /// The rows that ran through the command-line program.
     program: usize,
+    /// The rows that the tests of `repl/` replay.
+    session: usize,
     /// The rows under a budget that depends on how work is counted, not
     /// compared.
     budget: usize,
@@ -662,6 +712,10 @@ impl Replay {
             Disposition::Program(result) => {
                 self.program += 1;
                 result
+            }
+            Disposition::Session => {
+                self.session += 1;
+                return;
             }
             Disposition::Budget => {
                 self.budget += 1;
@@ -1136,9 +1190,13 @@ fn session_case(row: &Row) -> Result<(), String> {
 
 /// Replays a command-line case as its request; its expectation is its
 /// `kind` and, for `ok`, its standard output without the final line feed. A
-/// case of `PROGRAM_CASES` runs through the program instead, and a case of
-/// `SESSION_COMMANDS` in a session.
+/// case of `PROGRAM_CASES` runs through the program instead, a case of
+/// `SESSION_CASES` in the tests of `repl/`, and a case of `SESSION_COMMANDS` in a
+/// session.
 fn cli_case(row: &Row) -> Disposition {
+    if SESSION_CASES.iter().any(|(id, _)| *id == row.text("id")) {
+        return Disposition::Session;
+    }
     if let Some(case) = program_case(row.text("id")) {
         return Disposition::Program(replay_through_program(case, row));
     }
@@ -1454,11 +1512,11 @@ const fn rewritten(id: &'static str, arguments: &'static [&'static str]) -> Prog
     }
 }
 
-/// The programs of the rows of `program` that the replay compares as requests and
+/// The programs of the rows of `program` whose answer the replay compares and
 /// that kalyx writes in another way, each with its text in kalyx: `;` separates
 /// statements, a call has its arguments in parentheses, and `run` stands before a
 /// command.
-const WRITTEN_PROGRAMS: [(&str, &str); 2] = [
+const WRITTEN_PROGRAMS: [(&str, &str); 3] = [
     (
         "{ let s = \"x --work 1\" | col-elem s; 2 }",
         "{ let s = \"x --work 1\"; run col-elem(s, 2) }",
@@ -1467,7 +1525,15 @@ const WRITTEN_PROGRAMS: [(&str, &str); 2] = [
         "{ fn f(x) = x^2 | call f; 3 }",
         "{ fn f(x) = x^2; call f(3) }",
     ),
+    (
+        "{ let P = precision 40; nearest; 1/1000000000000; 0; 16; 16; 1 | approx P; {}; exp(1) }",
+        ITERATION_LIMIT_PROGRAM,
+    ),
 ];
+
+/// The program of the row that ends with the limit of the iterations.
+const ITERATION_LIMIT_PROGRAM: &str = "{ let P = run precision(40, nearest, \
+    1/1000000000000, 0, 16, 16, 1); run approx(exp(1), P) }";
 
 /// The arguments of the three rows of `mfactor` with a budget.
 const MFACTOR_ARGUMENTS: &[&str] = &[
@@ -1482,10 +1548,10 @@ const MFACTOR_ARGUMENTS: &[&str] = &[
 ];
 
 /// The rows of the enabled slices that run through the program: the usage
-/// errors of the earlier program, five answers and an error under a budget,
+/// errors of the earlier program, six answers and an error under a budget,
 /// which kalyx counts in its own units but which these rows stay far below, and
 /// the rows of the slice `command_line`.
-static PROGRAM_CASES: [ProgramCase; 34] = [
+static PROGRAM_CASES: [ProgramCase; 35] = [
     usage_error("core/eval-variable-option-is-a-usage-error"),
     usage_error("core/eval-without-expression-is-a-usage-error"),
     usage_error("symbolic/simplify-variable-option-is-a-usage-error"),
@@ -1599,6 +1665,10 @@ static PROGRAM_CASES: [ProgramCase; 34] = [
         outcome: ProgramOutcome::Error("InvalidBinding"),
         difference: Some(ProgramDifference::OptionsBeforeTheOperation),
     },
+    rewritten(
+        "numerics/approx-reports-the-iteration-limit",
+        &["--work", "500000000", "program", ITERATION_LIMIT_PROGRAM],
+    ),
 ];
 
 /// The case of `PROGRAM_CASES` for the row `id`.
@@ -2939,9 +3009,10 @@ fn assert_known_numerical_evaluation_differences(replay: &Replay) {
     );
 }
 
-/// The `(slice, compared, program, budget)` replay counts of the 22 enabled
-/// slices.
-const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 22] = [
+/// The `(slice, compared, program, budget)` replay counts of the 23 enabled
+/// slices. The rows of `SESSION_CASES`, which are in `terminal_session` alone, are
+/// none of these.
+const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 23] = [
     ("exact_numbers", 7, 2, 0),
     ("polynomials", 5 + 96, 0, 160),
     ("function_expressions", 1_563, 1, 2_250),
@@ -2964,7 +3035,17 @@ const ENABLED_SLICE_REPLAY_COUNTS: [(&str, usize, usize, usize); 22] = [
     ("session_environment", 4, 0, 0),
     ("command_line", 0, 8, 0),
     ("programs", 3, 4, 0),
+    ("terminal_session", 0, 1, 0),
 ];
+
+/// The number of the rows of `slice` that the tests of `repl/` replay.
+fn session_cases(slice: &Slice) -> usize {
+    if slice.name == "terminal_session" {
+        SESSION_CASES.len()
+    } else {
+        0
+    }
+}
 
 #[test]
 fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
@@ -2974,6 +3055,7 @@ fn the_rows_of_the_enabled_slices_replay_without_a_difference() {
     for slice in SLICES.iter().filter(|slice| enabled(slice)) {
         let replay = replay(&select(slice, vectors));
         enabled_slices.push((slice.name, replay.compared, replay.program, replay.budget));
+        assert_eq!(replay.session, session_cases(slice), "{}", slice.name);
         if slice.name == "function_expressions" {
             assert_known_function_expression_differences(&replay);
         } else if slice.name == "questions_and_refinement" {
@@ -3629,7 +3711,7 @@ fn numerical_evaluation_slice_replays_327_rows_with_accounted_differences() {
     );
 }
 
-// `PROGRAM_CASES` holds 34 rows of the enabled slices, each once. A case
+// `PROGRAM_CASES` holds 35 rows of the enabled slices, each once. A case
 // without a difference is a usage error for the arguments of its row, as in
 // the row; a case with one gives another status than its row, takes other
 // arguments for the same outcome, or lacks in the help what the row finds
@@ -3675,7 +3757,7 @@ fn the_program_cases_are_rows_of_the_enabled_slices() {
     }
     // Options before the operation, the generated help, the contract, a later
     // release.
-    assert_eq!(differences, [8, 6, 4, 0]);
+    assert_eq!(differences, [9, 6, 4, 0]);
 }
 
 // The replay through the program finds a wrong expectation: an answer that
@@ -3781,9 +3863,9 @@ fn the_pending_slices_are_counted() {
         rows[1],
         rows[2]
     );
-    assert_eq!(enabled_count, 22);
-    assert_eq!(pending, ["terminal_session"]);
-    assert_eq!(rows, [10, 0, 0]);
+    assert_eq!(enabled_count, 23);
+    assert!(pending.is_empty(), "{pending:?}");
+    assert_eq!(rows, [0, 0, 0]);
     assert!(enabled(slice("binary64_scalar_fixtures")));
     assert!(
         select(slice("command_line"), vectors)
@@ -3939,6 +4021,7 @@ fn vectors_readme_slice_table_matches_slices() {
             let mut compared = 0;
             let mut program = 0;
             let mut budget = 0;
+            let mut session = 0;
             for part in detail.split(", ") {
                 if let Some(n) = part.strip_suffix(" compared") {
                     compared = parse_count(n);
@@ -3946,6 +4029,8 @@ fn vectors_readme_slice_table_matches_slices() {
                     program = parse_count(n);
                 } else if let Some(n) = part.strip_suffix(" under other budgets") {
                     budget = parse_count(n);
+                } else if let Some(n) = part.strip_suffix(" in the tests of `repl/`") {
+                    session = parse_count(n);
                 } else {
                     panic!("{}: unexpected enabled state clause `{part}`", slice.name);
                 }
@@ -3962,8 +4047,9 @@ fn vectors_readme_slice_table_matches_slices() {
                 "{}: enabled replay counts mismatch",
                 slice.name
             );
+            assert_eq!(session, session_cases(slice), "{}", slice.name);
             assert_eq!(
-                compared + program + budget,
+                compared + program + budget + session,
                 slice.rows.iter().sum::<usize>(),
                 "{}: enabled counts do not sum to selected rows",
                 slice.name
