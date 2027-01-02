@@ -2429,7 +2429,7 @@ Of the following suites, 1, 4 and 5 cover all 53 kinds. Their lists are compared
    - `every_kind_of_the_table_is_registered_encoded_read_back_and_displayed` takes the
      kinds from the table of [value kinds](../../semantics.md#value-kinds). They are those
      of the registry, each is covered by the encoding, and one more random value of each
-     passes the checks above.
+     round-trips and is displayed as above.
    - `src/encoding/tests.rs` has the two zeros, a subnormal and the largest finite
      `binary64`, and `FaultKind::Unsupported` for each tag from `0xC0` to `0xC3`.
 2. **Enum code tables.** `src/encoding/tests.rs` fixes every assigned code in the five

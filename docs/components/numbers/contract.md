@@ -26,20 +26,21 @@ to the [context](../context/contract.md), and the errors to the
 with a written contract). The trait is implemented in `src/coefficient.rs`, the
 prime fields in `src/coefficient/prime.rs` and its child
 `src/coefficient/prime/traits.rs`, the simple algebraic number fields in
-`src/coefficient/number_field.rs` (with irreducibility certificates in
-`src/coefficient/certificate.rs`), the integers in
+`src/coefficient/number_field.rs`, the integers in
 `src/coefficient/integers.rs`, the residue rings in
 `src/coefficient/residue.rs` and the maps in `src/coefficient/maps.rs`, all at
-tier A2 (specification checked). The Lean specification of the trait, with those
-of the rationals, the prime fields, the integers, the residue rings, the maps
-and the number fields, is in `verification/Kalyx/Spec/Fields/`; its statements
-are registered and proved, as [requirements and
-statements](#requirements-and-statements) lists. The machine-word prime-field
-core in `src/coefficient/prime.rs` (`PrimeField::modulus`,
-`PrimeResidue::value`, `PrimeField::add`, `PrimeField::sub`, `PrimeField::mul`,
-and `PrimeField::inverse`) is at tier A3 (implementation proved) under the
-registered formal proof target `prime-field` in `verification/targets.json`,
-with refinement statements and proofs in
+tier A2 (specification checked). The irreducibility certificates of the number
+fields, in `src/coefficient/certificate.rs`, are at tier A1: the Lean
+specification takes the irreducibility of a minimal polynomial as given. The
+Lean specification of the trait, with those of the rationals, the prime fields,
+the integers, the residue rings, the maps and the number fields, is in
+`verification/Kalyx/Spec/Fields/`; its statements are registered and proved, as
+[requirements and statements](#requirements-and-statements) lists. The
+machine-word prime-field core in `src/coefficient/prime.rs`
+(`PrimeField::modulus`, `PrimeResidue::value`, `PrimeField::add`,
+`PrimeField::sub`, `PrimeField::mul`, and `PrimeField::inverse`) is at tier A3
+(implementation proved) under the registered formal proof target `prime-field`
+in `verification/targets.json`, with refinement statements and proofs in
 `verification/Kalyx/Statements/PrimeField/` and
 `verification/Kalyx/Proofs/PrimeField/Operations.lean`, and all statements
 recorded as proved in `verification/statements.json`. The first caller in the
