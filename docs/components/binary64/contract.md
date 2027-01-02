@@ -365,8 +365,13 @@ These rules specify **FP-R09** (`src/binary64/double_double.rs`,
     verified at tier A1 by
     `public_scalar_boundary_rejects_non_finite_inputs_and_reports_non_finite_results`
     and `non_finite_values_are_excluded_from_stored_scalar_values` in
-    `tests/binary64.rs`, and tier A3 refinement of the public boundary is
-    assigned to release 0.6 (alongside binary64 matrix entries).
+    `tests/binary64.rs`. For two of them, `DoubleDouble::from_binary64` and
+    `DoubleDouble::from_parts`, the fault `OutsideDomain` for an operand that is
+    not finite and the `None` of `from_parts` are also proved at tier A3, under
+    the hypotheses that the two statements take
+    ([their target](#refinement-target-for-double-double-arithmetic)). Tier A3
+    refinement of the rest of the public boundary is assigned to release 0.6
+    (alongside binary64 matrix entries).
 - **Exact rational conversions (`FP-R10`, `src/binary64/conversion.rs`).**
   - Conversions between `Rational` and `Binary64` use pure integer and
     exact-rational arithmetic with zero platform float parsing or formatting:
