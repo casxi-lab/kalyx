@@ -10,8 +10,12 @@
 //! must give the same lines, diagnostics and status, byte for byte; then each
 //! outcome of the library is compared with the recorded reply, a value with the
 //! comparison of `tests/support/expected.rs` and an error by its kind.
-//! [`KNOWN`] holds every difference with what kalyx gives now, and no row
-//! differs in another way. `vectors/README.md` describes the recordings.
+//! [`KNOWN`] holds every difference that this finds: in the answer, the result
+//! state, the kind of an error, what is committed, how a line is written or read,
+//! the help, and the status of the session. The texts of errors and the last line
+//! of a session are not compared: when a line had failed, the earlier session
+//! wrote `session completed with errors` at its end, and kalyx does not.
+//! `vectors/README.md` describes the recordings.
 
 #![allow(
     clippy::unwrap_used,
@@ -44,7 +48,7 @@ use expected::{compare_outcome, wide};
 use full_vectors::{
     CLI_CASES, File, INTEGRATION_TESTS, TERMINAL_COLLECTIONS, TERMINAL_SESSION, decode, lines,
 };
-use kalyx::command::Answer;
+use kalyx::command::{Answer, OperationMeta, operations};
 use kalyx::context::MonotonicClock;
 use kalyx::syntax::parse_scope;
 use kalyx::{Context, LimitField, Outcome, Request, Settled, execute};
@@ -318,8 +322,7 @@ fn placeholder(name: &str) -> String {
 
 /// The name that `input` bound, as its reply `output` says.
 fn bound_name<'a>(input: &'a str, output: &str) -> Option<&'a str> {
-    let (name, _) = input.strip_prefix("let ")?.split_once('=')?;
-    let name = name.trim();
+    let name = binding(input).0?;
     output.starts_with(&format!("{name} = ")).then_some(name)
 }
 
@@ -503,8 +506,8 @@ const COLLECTIONS_FILE: &str = TERMINAL_COLLECTIONS.name;
 const CASES_FILE: &str = CLI_CASES.name;
 const TESTS_FILE: &str = INTEGRATION_TESTS.name;
 
-/// Every difference, each row in the order of its file. A row with more than one
-/// has an entry for each.
+/// Every difference in what is compared, each row in the order of its file. A row
+/// with more than one has an entry for each.
 static KNOWN: &[Known] = &[
     (
         SESSION_FILE,
@@ -852,10 +855,12 @@ fn assert_known(file: &File, id: Option<&str>, found: &[(String, Way, String)]) 
         .filter(|(of, row, ..)| *of == file.name && id.is_none_or(|id| id == *row))
         .map(|(_, row, way, _, now)| (*row, *way, *now))
         .collect();
+    let all = found.len();
     let found: BTreeSet<(&str, Way, &str)> = found
         .iter()
         .map(|(row, way, now)| (row.as_str(), *way, now.as_str()))
         .collect();
+    assert_eq!(found.len(), all, "two differences of a row are the same");
     let unexpected: Vec<_> = found.difference(&known).collect();
     let stale: Vec<_> = known.difference(&found).collect();
     assert!(
@@ -893,13 +898,46 @@ struct Step<'a> {
 
 impl<'a> Step<'a> {
     fn new(input: &'a str, line: impl Into<Cow<'a, str>>, reply: Reply<'a>) -> Self {
+        let line = line.into();
+        // No result line shows the name, and few lines show the limit.
+        if input != line && !matches!(reply, Reply::Later) {
+            let (options, calculation) = options(&line);
+            assert_eq!(binding(calculation).0, binding(input).0, "{input}: {line}");
+            let work = final_option(input).filter(|(name, _)| *name == "work");
+            let works = options.into_iter().find(|(name, _)| *name == "work");
+            assert_eq!(works, work, "{input}: {line}");
+        }
         Self {
             input,
-            line: line.into(),
+            line,
             refused: None,
             reply,
         }
     }
+}
+
+/// The name that the `let` of `line` binds, if it has one, and the rest.
+fn binding(line: &str) -> (Option<&str>, &str) {
+    let bound = line.strip_prefix("let ");
+    match bound.and_then(|line| line.split_once('=')) {
+        Some((name, rest)) => (Some(name.trim()), rest.trim_start()),
+        None => (None, line),
+    }
+}
+
+/// The options before the calculation of `line`, each with its value, and the
+/// calculation.
+fn options(line: &str) -> (Vec<(&str, &str)>, &str) {
+    let (mut options, mut rest) = (Vec::new(), line);
+    while let Some((name, after)) = rest
+        .strip_prefix("--")
+        .and_then(|option| option.split_once(' '))
+    {
+        let (value, after) = after.split_once(' ').unwrap();
+        options.push((name, value));
+        rest = after;
+    }
+    (options, rest)
 }
 
 /// A line that runs as it was typed.
@@ -1001,7 +1039,7 @@ fn differences<F: FnMut(Startup) -> Context>(
         ways.push((Way::Options, now.clone()));
     }
     let Some(outcome) = outcome else {
-        if !matches!(step.reply, Says("")) {
+        if !matches!(step.reply, Says("")) || err.len() > reported {
             ways.push((Way::Unread, now));
         }
         return ways;
@@ -1029,17 +1067,18 @@ fn refused<F>(line: &str, kind: &str, library: &mut Library<F>) -> String {
     line.trim_end_matches('\n').to_string()
 }
 
+/// The option outside a string that `input` ends with, and its value.
+fn final_option(input: &str) -> Option<(&str, &str)> {
+    let (_, option) = input.rsplit_once(" --")?;
+    let (name, value) = option.split_once(' ')?;
+    let option = ["work", "var"].contains(&name) && !value.contains([' ', '"']);
+    option.then_some((name, value))
+}
+
 /// Whether `input` ends with an option outside a string, which kalyx leaves in
 /// the text of the calculation or refuses with the line.
 fn has_final_option(input: &str) -> bool {
-    let option = input.rsplit_once(" --").is_some_and(|(_, option)| {
-        let mut words = option.split(' ');
-        let name = words
-            .next()
-            .is_some_and(|name| ["work", "var"].contains(&name));
-        let value = words.next().is_some_and(|value| !value.contains('"'));
-        name && value && words.next().is_none()
-    });
+    let option = final_option(input).is_some();
     let taken = matches!(
         read(input.as_bytes()),
         Ok(Line::Run(calculation))
@@ -1213,6 +1252,64 @@ fn every_line_of_the_terminal_sessions_has_one_place() {
     assert_eq!(total, [213, 29, 8, 256]);
 }
 
+// Why a line that does not run has its place. A line of this release reads a name
+// whose value is missing, because a later release gives it; a line that is put
+// off asks for a member, or reads what such a line bound. No other line does
+// either, and a line that runs reads no name that holds a placeholder.
+#[test]
+fn a_line_that_does_not_run_reads_a_value_that_is_missing() {
+    let operations: BTreeSet<&str> = operations().iter().map(OperationMeta::name).collect();
+    for recording in [&SESSION, &COLLECTIONS] {
+        let rows = rows(recording);
+        let (mut later, mut deferred) = (Vec::new(), Vec::new());
+        // The names that hold a placeholder, by the place of the line.
+        let (mut missing, mut put_off) = (BTreeSet::new(), BTreeSet::new());
+        for (at, (step, (input, output))) in recording.steps(&rows).iter().zip(&rows).enumerate() {
+            let (number, text) = (at + 1, binding(input).1);
+            let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+            let words: BTreeSet<&str> = words.collect();
+            let reads = |names: &BTreeSet<&str>| !names.is_disjoint(&words);
+            let (lacks, follows) = (reads(&missing), reads(&put_off));
+            let runs = !matches!(step.reply, Reply::Later);
+            if runs {
+                let clears = input.starts_with(":clear");
+                assert!(clears || !lacks && !follows, "line {number}: {input}");
+            } else {
+                // A line of one word is an expression. The body of a function can
+                // call an operation of a later release.
+                let member = text.starts_with("member ") || text.starts_with("promote ");
+                let known = text.split_once(' ').is_none_or(|(first, _)| {
+                    first.starts_with(':') || first != "fn" && operations.contains(first)
+                });
+                if (member || known) && lacks {
+                    later.push(number);
+                } else if member || known && follows {
+                    deferred.push(number);
+                }
+            }
+            if let Some(name) = bound_name(input, output) {
+                missing.remove(name);
+                put_off.remove(name);
+                if deferred.last() == Some(&number) {
+                    put_off.insert(name);
+                } else if !runs {
+                    missing.insert(name);
+                }
+            }
+            if input == ":clear" {
+                missing.clear();
+                put_off.clear();
+            } else if let Some(name) = input.strip_prefix(":clear ") {
+                missing.remove(name);
+                put_off.remove(name);
+            }
+        }
+        let name = recording.file.name;
+        assert_eq!(later, recording.later, "{name}");
+        assert_eq!(deferred, recording.deferred, "{name}");
+    }
+}
+
 #[test]
 fn recorded_session_replays_line_by_line() {
     let statuses = replay_recording(&SESSION);
@@ -1305,6 +1402,7 @@ fn a_wrong_reply_is_a_difference() {
         ),
         ("", "", "", &[]),
         ("", "", "2\n", &[Way::Unread]),
+        (":nope", ":nope", "", &[Way::Unread]),
         (root, root, "root(x^2 - 3, (5/4, 5/2))\n", &[]),
         (root, root, "root(x^2 - 3, (-5/2, -5/4))\n", &[Way::Value]),
         (ball, ball, "real: [1, 2]; imaginary: [0, 0]\n", &[]),
@@ -1425,8 +1523,10 @@ fn case_sessions() -> [(&'static str, Vec<Step<'static>>); 7] {
                     "false\n",
                 ),
                 Step {
+                    input: "let i = 2",
+                    line: "let k = 2".into(),
                     refused: Some(("let i = 2", "Unsupported")),
-                    ..written("let i = 2", "let k = 2", "i = 2\n")
+                    reply: Says("i = 2\n"),
                 },
                 written("col-elem L; i", "col-elem L; position=k", "\"a\"\n"),
                 same("let t = \"x --work 1\"", "t = \"x --work 1\"\n"),

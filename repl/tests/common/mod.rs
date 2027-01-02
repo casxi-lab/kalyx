@@ -38,8 +38,10 @@ impl Ran {
             text.lines().map(str::to_string).collect()
         };
         // What the division into lines would hide.
-        assert!(out.is_empty() || out.ends_with(b"\n"), "{status}");
-        assert!(!out.contains(&b'\r'), "{status}");
+        for bytes in [out, err] {
+            assert!(bytes.is_empty() || bytes.ends_with(b"\n"), "{status}");
+            assert!(!bytes.contains(&b'\r'), "{status}");
+        }
         Self {
             status,
             out: lines(out),
@@ -418,11 +420,13 @@ impl Running {
             .spawn()
             .unwrap();
         drop(starting);
-        let out = BufReader::new(child.stdout.take().unwrap());
+        let mut out = BufReader::new(child.stdout.take().unwrap());
         let (sender, lines) = channel();
         spawn(move || {
-            for line in out.lines() {
-                if sender.send(line.unwrap()).is_err() {
+            // Each line with its line feed, and whatever follows the last one.
+            loop {
+                let mut line = String::new();
+                if out.read_line(&mut line).unwrap() == 0 || sender.send(line).is_err() {
                     return;
                 }
             }
@@ -455,9 +459,11 @@ impl Running {
         self.line_within(PATIENCE).unwrap()
     }
 
-    /// The next line of standard output, if it comes within `time`.
+    /// The next line of standard output without its line feed, if it comes
+    /// within `time`.
     pub fn line_within(&self, time: Duration) -> Option<String> {
-        self.lines.recv_timeout(time).ok()
+        let line = self.lines.recv_timeout(time).ok()?;
+        Some(line.strip_suffix('\n').unwrap().to_string())
     }
 
     /// Sends the program the signal of Ctrl-C. This process has not waited for
@@ -484,7 +490,7 @@ impl Running {
             sleep(Duration::from_millis(5));
         };
         let err = self.err.take().unwrap().join().unwrap();
-        let out: String = self.lines.iter().map(|line| line + "\n").collect();
+        let out: String = self.lines.iter().collect();
         Ran::new(status.code().unwrap(), out.as_bytes(), &err)
     }
 }
