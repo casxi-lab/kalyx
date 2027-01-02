@@ -193,14 +193,6 @@
       "carrier": "`Display::fmt` on `MonomialOrder` is outside the `monomial-orders` comparison core: no start item of that target reaches it. It writes its text through `fmt::Formatter`, and the proof of this formatting code is deferred to release 0.4.",
       "stage": "0.4",
       "contract": "docs/components/multivariate/contract.md"
-    },
-    {
-      "item": "src/registry.rs",
-      "kind": "code",
-      "verified_state": "neither",
-      "carrier": "The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate.",
-      "stage": "0.3",
-      "contract": "docs/components/registry/contract.md"
     }
   ]
 }
