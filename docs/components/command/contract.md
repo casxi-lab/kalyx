@@ -2479,8 +2479,8 @@ solely from the `Outcome` (deriving its decimal digit count $d(b)$ from the
 `bits:` value $b$ written in the text field, never from `Context` or
 `Limits`). No floating-point value determines any byte of field 9 or field
 10: it is computed with integer and rational arithmetic, without platform
-floating-point formatting (the decimal conversion of `num-bigint` uses a
-floating-point estimate only to size its buffer). A result
+floating-point formatting; the decimal conversion of `num-bigint` uses no
+floating-point arithmetic either. A result
 depends on the order of the operand table only through the indices of the
 operands and through the order of the entries of one repeatable role. Only
 the outcome of cancellation and of a deadline depends on the injected probe

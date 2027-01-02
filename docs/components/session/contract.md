@@ -1292,13 +1292,4 @@ of.
 
 ## Current deviations
 
-- The [boundary](#unified-storage-pool-and-dependency-closure-boundary)
-  keeps the transcendental functions of the host `libm` out of the
-  dependency closure, but `num-bigint` and `num-integer`, whose `std`
-  features are on, call `log2`, `ln`, `exp` and `cbrt`: to size the buffer
-  of a conversion between radices, and for the first guess of an integer
-  root, which exact integer steps then correct. With values near the true
-  ones, no result depends on them, only the memory reserved and the number of
-  steps; a function that returns zero or NaN can make a root panic.
-  `num-traits` forwards every transcendental function of `f64` and `f32` in
-  its `Float` implementations, none of which the library reaches.
+None: the code and the tests follow every rule above.

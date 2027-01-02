@@ -17,10 +17,13 @@ exclude = [".cargo/", ".githooks/", ".github/", "/repl/", "xtask/", "checks/", "
 
 [dependencies]
 # Arbitrary-precision integers and rationals, wrapped by the `number` module;
-# no type of these packages appears in the public interface.
-num-bigint = "=0.4.8"
-num-rational = "=0.4.2"
-num-traits = "=0.2.19"
+# no type of these packages appears in the public interface. Without the
+# features `std`, num-bigint and num-integer call no function of the platform
+# math library: they estimate the size of a buffer and the first guess of an
+# integer root with integers.
+num-bigint = { version = "=0.4.8", default-features = false }
+num-rational = { version = "=0.4.2", default-features = false, features = ["num-bigint"] }
+num-traits = { version = "=0.2.19", default-features = false }
 # SHA-256 content digests over canonical encodings, wrapped solely by
 # `src/digest.rs`; repository builds select the software backend via
 # `.cargo/config.toml` (when `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, and

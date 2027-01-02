@@ -144,12 +144,12 @@ which CI does not accept; `--help` lists all options):
      `release` profiles (`cargo build --lib --locked` and `cargo build --lib
      --release --locked`) on supported 64-bit hosts (64-bit ELF on Linux and
      64-bit Mach-O on macOS) and inspects every compiled object member inside
-     the resulting `libkalyx*.rlib` and `libsha2-*.rlib` archives (`LC_SYMTAB`
-     for 64-bit Mach-O and `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit ELF), failing
-     if any object references or exports a platform math library (`libm`),
-     compiler-rt `powi`, or library `fma`/`fmaf` symbol, or references or
-     defines a runtime CPU-probing or hardware SHA-256/SHA-512 backend symbol,
-     as the
+     the `.rlib` archives of the library and of all its dependencies
+     (`LC_SYMTAB` for 64-bit Mach-O and `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit
+     ELF), failing if any object references or exports a platform math library
+     (`libm`), compiler-rt `powi`, or library `fma`/`fmaf` symbol, or if one
+     of `libkalyx*.rlib` and `libsha2-*.rlib` references or defines a runtime
+     CPU-probing or hardware SHA-256/SHA-512 backend symbol, as the
      [binary64 contract](docs/components/binary64/contract.md#guardrails) and
      [encoding contract](docs/components/encoding/contract.md#content-digests)
      describe;
@@ -399,9 +399,9 @@ no interface in the list. For every other package, the list holds the paths of
 none does, as written, the macros that detect features of the processor, and
 the methods of `f64` and `f32` that only `std` has. In a dependency the
 methods are found by name, also where they belong to another type or where no
-call from the library reaches them; the
-[session contract](docs/components/session/contract.md#current-deviations)
-states which functions of the platform math library the program does call.
+call from the library reaches them. Today every dependency is `core`, which
+`default-features = false` in `Cargo.toml` keeps so for the packages of
+numbers; `kalyx-symbols` checks what the compiled code calls.
 
 The command fails when the library or a dependency uses a path below
 `std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::process` or
