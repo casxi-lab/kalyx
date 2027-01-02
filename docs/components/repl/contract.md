@@ -18,9 +18,9 @@ one-shot CLI option syntax and `kalyx repl` subcommand dispatch to
 to [context](../context/contract.md), and user functions and program blocks to
 [user functions and programs](../program/contract.md).
 
-**Status.** Implemented in the crate `repl/`, and `kalyx repl` starts it. One
-[testing obligation](#testing-obligations) is planned for release 0.3 and not
-met yet; [current deviations](#current-deviations) names it.
+**Status.** Implemented in the crate `repl/`, and `kalyx repl` starts it. The
+[testing obligations](#testing-obligations) are met;
+[current deviations](#current-deviations) states what CI leaves out.
 
 ## Scope and external UI-host boundary
 
@@ -352,10 +352,10 @@ contract links that table rather than duplicating it. It reads the table so:
 
 The unit tests of `repl/src/options.rs`, `repl/tests/session.rs`,
 `repl/tests/program.rs`, `repl/tests/interrupt.rs`, `repl/tests/entries.rs`,
-`repl/tests/resources.rs`, the tests of `xtask/src/guard/repl.rs` and, for
-`kalyx repl` and the two other entries, those of `src/main.rs` and
-`tests/cli.rs` cover the items below, but for the one marked planned. The
-test suites and the repository checks must cover:
+`repl/tests/resources.rs`, `repl/tests/replay.rs`, the tests of
+`xtask/src/guard/repl.rs` and, for `kalyx repl` and the two other entries, those of
+`src/main.rs` and `tests/cli.rs` cover the items below. The test suites and the
+repository checks must cover:
 
 1. **Isolation and guard verification.** `cargo tree --manifest-path Cargo.toml --locked --edges normal,build`
    reports 0 signal crates and 0 references to `kalyx-repl`; `check_repl_crate`
@@ -401,6 +401,8 @@ test suites and the repository checks must cover:
      [counts against](../session/contract.md#unified-storage-pool-and-dependency-closure-boundary)
      `max_nodes` and `max_storage_bytes` of every request, so a request can exceed
      them there and not without a session.
+     `what_a_session_holds_counts_against_every_request` in
+     `repl/tests/resources.rs` holds both to the same lines.
    - Requests whose outcome depends on `max_work`, the deadline or a cancellation.
      `Session::execute` charges one unit for the
      [version of the session](../session/contract.md#execution-versioning-and-atomic-commit),
@@ -408,9 +410,16 @@ test suites and the repository checks must cover:
      cancellation and the deadline before it checks `max_work`. So such a request
      can end one charge earlier in a session, with another line.
      `repl/tests/resources.rs` compares them.
-5. **Sequential replay (planned).** Sequential single-session replay of terminal
-   session fixtures without modifying `vectors/` (using a test-only syntax adapter
-   for updated grammar forms and recording explicit deferrals).
+5. **Sequential replay.** Sequential single-session replay of terminal
+   session fixtures without modifying `vectors/` (using a test-only table of the
+   lines for updated grammar forms and recording explicit deferrals).
+   `repl/tests/replay.rs` replays the two recorded sessions through the program and
+   on a `Session` of the library, which give the same bytes, and compares each
+   outcome with the recorded reply. It names every known difference of the
+   outcomes, and each line that does not run because its value waits for a later
+   release or because it is deferred; the other lines of later releases it only
+   counts. The [vectors README](../../../vectors/README.md#replay-of-the-recorded-sessions)
+   describes the replay.
 
 ## Extractability
 
@@ -420,8 +429,6 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 ## Current deviations
 
-- The [testing obligation](#testing-obligations) 5 is not met yet; it is planned
-  for release 0.3.
 - CI runs on Linux alone. The branch of `kalyx repl` for other systems than Unix
   is neither compiled nor tested, nor is the crate `repl/` there.
 
