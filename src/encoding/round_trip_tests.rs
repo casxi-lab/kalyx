@@ -9,6 +9,9 @@
 //! different encodings its values have at least, and which variants occur among
 //! them, so that a generator that repeats itself fails.
 //!
+//! One test goes through the table of value kinds of `docs/semantics.md`: every
+//! kind of it is registered, encoded, read back and displayed.
+//!
 //! The last test changes bytes of one value of each kind and reads them through
 //! the entries that report `VerificationFailure`: the one that expects a digest
 //! and the one for stored values.
@@ -47,11 +50,12 @@ use crate::real_roots::{ComplexAlgebraic, ComplexRoots, RealAlgebraic, RealRoots
 use crate::real_sets::{Endpoint, RealRelation, RealSet};
 use crate::term::{CondShape, Relation, TermPart, check_name};
 use crate::test_support::{Sequence, case};
+use crate::value::tests::semantics_value_kind_names;
 use crate::value::{
     BaseScalarRing, EnumerationKind, IteratorValue, MapKey, Stage, VALUE_KINDS, find_kind,
     find_kind_by_tag, is_finite_bits,
 };
-use crate::{ErrorKind, Evidence, Guarantee, Truth};
+use crate::{ErrorKind, Evidence, Guarantee, LimitId, Truth};
 
 /// The seed of the kind with the wire tag 0; that of any other kind is larger by
 /// its tag.
@@ -522,6 +526,49 @@ fn the_plans_are_the_registered_kinds_and_draw_3508_values() {
     assert_eq!(plans, kinds);
     assert_eq!(plans.len(), PLANS.len());
     assert_eq!(PLANS.iter().map(|plan| plan.count).sum::<usize>(), 3_508);
+}
+
+// The coverage of the table of value kinds: nothing is registered without an
+// encoding, a value that is read back, and a display.
+#[test]
+fn every_kind_of_the_table_is_registered_encoded_read_back_and_displayed() {
+    let names = semantics_value_kind_names();
+    assert_eq!((names.len(), VALUE_KINDS.len(), PLANS.len()), (53, 53, 53));
+    for name in &names {
+        case(name.clone(), || {
+            let kind = find_kind(name).expect("a registered kind");
+            assert_eq!(find_kind_by_tag(kind.tag()), Some(kind));
+            assert!(covered_kind(kind).is_ok());
+            let plan = PLANS.iter().find(|plan| plan.name == name);
+            let plan = plan.expect("values that are drawn");
+            assert_eq!(plan.tag, kind.tag());
+            let mut random = Sequence::new(SEED + 0x200 + u64::from(kind.tag()));
+            let (value, _) = drawn(name, || (plan.draw)(&mut random, 0));
+            assert_eq!(value.kind_name(), name);
+            checked_encoding(&value);
+            check_display(&value);
+        });
+    }
+}
+
+/// Checks that two displays of `value` are the same bytes, that a display charges
+/// each of them, and that it fails under a limit of one byte less.
+fn check_display(value: &Value) {
+    let within = |limit: usize| {
+        let mut context = context_with(roomy(128).with_max_output_bytes(limit as u64));
+        let shown = value.display(&mut context);
+        (shown, context.output_used())
+    };
+    let text = value.display(&mut room()).unwrap();
+    assert!(!text.is_empty());
+    let (shown, charged) = within(text.len());
+    assert_eq!((shown.unwrap(), charged), (text.clone(), text.len() as u64));
+    let (shown, charged) = within(text.len() - 1);
+    assert!(charged < text.len() as u64);
+    let error = shown.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+    let limit = error.exceeded().unwrap();
+    assert_eq!(limit.id(), &LimitId::Field(LimitField::OutputBytes));
 }
 
 #[test]

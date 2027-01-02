@@ -284,8 +284,13 @@ fn the_operations_reproduce_every_vector_in_a_session() {
             if vector.is_shape() {
                 assert_eq!(value.kind_name(), "term");
                 assert_eq!(value.display(c).unwrap(), library.display(c).unwrap());
-                assert_eq!(encoded, hex(&encode_value(&value, c).unwrap()));
+                let bytes = encode_value(&value, c).unwrap();
+                assert_eq!(encoded, hex(&bytes));
                 assert_ne!(encoded, vector.digits);
+                // The bytes of the term read back as they are.
+                let again = decode_value(&bytes, c).unwrap();
+                assert!(again.stored_eq(&value, c).unwrap());
+                assert_eq!(encode_value(&again, c).unwrap(), bytes);
                 assert_eq!(digest, hex(&value_digest(&value, c).unwrap()));
             } else {
                 assert!(value.stored_eq(&library, c).unwrap());

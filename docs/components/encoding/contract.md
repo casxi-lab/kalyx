@@ -2424,6 +2424,11 @@ Of the following suites, 1, 4 and 5 cover all 53 kinds. Their lists are compared
    - Four times for one value of each kind, a byte of its encoding is changed, and the
      result is read with the digest of the value and as a stored value of each class.
      `VerificationFailure` occurs only for bytes that are the encoding of another value.
+   - `every_kind_of_the_table_is_registered_encoded_read_back_and_displayed` takes the
+     kinds from the table of [value kinds](../../semantics.md#value-kinds). Each is
+     registered under its name and its tag, and covered by the encoding; a random value of
+     it round-trips as above; and its display is twice the same bytes, each of which is
+     charged as output, and fails with `ResourceLimit` under a limit of one byte less.
    - `src/encoding/tests.rs` has the two zeros, a subnormal and the largest finite
      `binary64`, and `FaultKind::Unsupported` for each tag from `0xC0` to `0xC3`.
 2. **Enum code tables.** `src/encoding/tests.rs` fixes every assigned code in the five
@@ -2697,8 +2702,13 @@ error-kind monotonicity.
 | Capability | Planned release | Notes |
 | --- | --- | --- |
 | Environment snapshots (`ENC-R10`, format byte `0xE0`) | 1.0 | The byte is reserved. Until then it fails with `InvalidEncoding`. |
-| Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `a_scope_with_each_of_the_masks_round_trips` in `src/encoding/term_tests.rs` tests it; its place in a saved session belongs to the snapshot format. |
+| Saving and restoring the random streams of a session | 1.0 | The state of a stream is one `random-stream` value (`0x4D`): its algorithm, key, counter and path. Its encoding is implemented, and `src/encoding/tests.rs::a_stream_that_is_read_back_continues_where_it_stood` tests it. |
+| Saving and restoring the bindings and the version of a session | 1.0 | Each binding holds one value. The encoding of a value of every answer is implemented, and `tests/encoding_commands.rs::an_answer_of_every_variant_is_encoded_as_the_value_that_a_session_stores` tests it. The names, their order and the version counter are not values; how they are written belongs to the snapshot format. |
+| Saving and restoring the user functions and the programs of a session | 1.0 | Each is one value, a `user-function` (`0x4A`) with the values that it has captured or a `program` (`0x4B`). Their encodings are implemented, and `src/encoding/program_tests.rs::a_function_is_written_with_its_captures` and `src/encoding/program_tests.rs::every_container_holds_a_function_and_a_program` test them. |
+| Saving and restoring the session-scoped assumptions | 1.0 | The state is one `assumption-scope` value (`0x4F`), the empty scope for a session without assumptions. Its encoding is implemented, and `src/encoding/term_tests.rs::a_scope_with_each_of_the_masks_round_trips` tests it; its place in a saved session belongs to the snapshot format. |
 | Public entries for stored values, and decoding with an expected digest | 1.0 | The environment snapshots are the first format that stores values. Until then `encode_stored`, `decode_stored` and `decode_value_with_digest` are implemented and tested inside the crate, and no production code calls them. |
+
+A snapshot has no history of the interactive session to keep: release 0.3 has none.
 
 ## Current deviations
 

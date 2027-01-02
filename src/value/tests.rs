@@ -37,7 +37,7 @@ pub(super) fn make_context(limits: Limits) -> Context {
     Context::new(limits, CancelFlag::new())
 }
 
-fn semantics_value_kind_names() -> Vec<String> {
+pub(crate) fn semantics_value_kind_names() -> Vec<String> {
     let header = "| Kind | Level | Component | Line | Condition | Scope | Display | Display tests | Reading | Round-trip tests | Value model and encoding |";
     let mut lines = SEMANTICS_DOC
         .lines()

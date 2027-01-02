@@ -527,6 +527,56 @@ fn every_kind_of_one_value_can_be_stored_and_encoded() {
     }
 }
 
+// The state of a stream is a value, which a snapshot is to keep.
+#[test]
+fn a_stream_that_is_read_back_continues_where_it_stood() {
+    let value = stream(300, &[0, 7]);
+    let copy = decoded(&encoded(&value));
+    let [kept, read] = [&value, &copy].map(|value| {
+        let stream = value.as_random_stream().unwrap();
+        stream.next_block(&mut default_context()).unwrap()
+    });
+    assert_eq!(read.value, kept.value);
+    assert_eq!(read.stream.counter(), 301);
+    assert_eq!(read.stream.fork_path(), [0, 7]);
+}
+
+// Each state that the snapshots of release 1.0 are to keep has a row in the
+// contract, which names the tests of the encoding of its values.
+#[test]
+fn the_states_of_a_snapshot_name_the_tests_of_their_encodings() {
+    const CONTRACT: &str = include_str!("../../docs/components/encoding/contract.md");
+    const SOURCES: [(&str, &str); 4] = [
+        ("src/encoding/tests.rs", include_str!("tests.rs")),
+        (
+            "src/encoding/program_tests.rs",
+            include_str!("program_tests.rs"),
+        ),
+        ("src/encoding/term_tests.rs", include_str!("term_tests.rs")),
+        (
+            "tests/encoding_commands.rs",
+            include_str!("../../tests/encoding_commands.rs"),
+        ),
+    ];
+    let states = CONTRACT
+        .lines()
+        .filter(|line| line.starts_with("| Saving and restoring "));
+    let states: Vec<&str> = states.collect();
+    assert_eq!(states.len(), 4, "{states:?}");
+    for state in states {
+        let tests: Vec<_> = state
+            .split('`')
+            .filter_map(|part| part.split_once("::"))
+            .collect();
+        assert!(!tests.is_empty(), "{state}");
+        for (file, name) in tests {
+            let source = SOURCES.iter().find(|(path, _)| *path == file);
+            let (_, source) = source.unwrap_or_else(|| panic!("no test file {file}"));
+            assert!(source.contains(&format!("fn {name}(")), "{file}::{name}");
+        }
+    }
+}
+
 #[test]
 fn a_payload_of_another_kind_is_not_encoded() {
     let context = &mut default_context();
