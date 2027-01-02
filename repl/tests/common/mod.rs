@@ -37,6 +37,9 @@ impl Ran {
             let text = std::str::from_utf8(bytes).unwrap();
             text.lines().map(str::to_string).collect()
         };
+        // What the division into lines would hide.
+        assert!(out.is_empty() || out.ends_with(b"\n"), "{status}");
+        assert!(!out.contains(&b'\r'), "{status}");
         Self {
             status,
             out: lines(out),
@@ -321,7 +324,11 @@ impl<F: FnMut(Startup) -> Context> Library<F> {
         };
         let mut context = (self.context)(calculation.changes.applied(&self.startup));
         let request = request(calculation).with_context_version(self.session.version());
+        let retained = context.retained();
         let outcome = self.session.execute(&request, &mut context);
+        // What the session holds counts against the limits only while the request
+        // runs, whether it commits, reads, fails or is cancelled.
+        assert_eq!(context.retained(), retained, "{line}");
         if let Some(line) = line_of(&outcome, &mut context) {
             self.ran.out.push(line.strip_suffix('\n').unwrap().into());
             let failed = outcome.result().is_err();

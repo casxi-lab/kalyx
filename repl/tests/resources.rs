@@ -28,8 +28,8 @@ use kalyx_repl::Program;
 use kalyx_repl::options::Startup;
 use kalyx_repl::signal::Interrupt;
 
-/// Requests that read a session or change it, each after the lines that it
-/// needs. The last three commit.
+/// Requests in a session, each after the lines that it needs. All but
+/// `mfactor` read the session or change it, and the last three commit.
 const CASES: [(&[&str], &str); 10] = [
     (&["let a = 1/3"], "eval a + 1/6"),
     (&["assume x: positive"], "f-refine sqrt(x^2)"),
@@ -52,7 +52,7 @@ const CASES: [(&[&str], &str); 10] = [
 /// A function that calls itself.
 const FACTORIAL: &str = "fn fac(n) := { if n == 0 then { 1 } else { let r = call fac(n-1); n*r } }";
 
-/// How many of [`CASES`] only read, those before the ones that commit.
+/// How many of [`CASES`] change nothing, those before the ones that commit.
 const READING: usize = 7;
 
 /// How a session has ended that took some lines and then one more.
@@ -400,7 +400,7 @@ fn line(random: &mut Random) -> String {
         2 => format!("--limits max_output_bytes={} ", random.below(40)),
         _ => String::new(),
     };
-    let line = match random.below(24) {
+    let line = match random.below(25) {
         0 => return ":vars".to_string(),
         1 => return format!(":get {name}"),
         2 => return format!(":clear {name}"),
@@ -432,6 +432,13 @@ fn line(random: &mut Random) -> String {
         22 => {
             let work = random.below(150);
             return format!("--work {work} col-concat [{second}]; right=[{first}, {first}]");
+        }
+        // One iteration is not enough, so the request ends in a state.
+        23 => {
+            let number = ["1", "2", "1/3", "a"][random.below(4)];
+            let precision = "bits: 32\\; rounding: nearest\\; abs: 1/10000000\\; rel: 0\\; \
+                             guards: 16..16\\; iterations: 1";
+            format!("approx exp({number}); precision={precision}; scope=-")
         }
         _ => first,
     };
@@ -466,12 +473,13 @@ fn random_lines_have_the_lines_of_the_library() {
         assert_eq!(found, expected);
     }
     assert!(ran == library.ran, "the sessions differ beside their lines");
-    // The lines are of every kind, and some have none.
+    // The lines are of each of these kinds.
     let kinds = ran.kinds();
     for expected in [
         "committed",
         "value",
         "answer",
+        "state",
         "error Syntax",
         "error ResourceLimit",
         "error-at ResourceLimit",
@@ -480,5 +488,9 @@ fn random_lines_have_the_lines_of_the_library() {
         let count = kinds.iter().filter(|kind| *kind == expected).count();
         assert!(count > 5, "{expected}: {count}");
     }
-    assert!(ran.err.len() > 50, "{}", ran.err.len());
+    // Some lines ask for nothing that can run, and some results have no line.
+    let count = |part: &str| ran.err.iter().filter(|line| line.contains(part)).count();
+    let (usage, unwritten) = (count(": bytes "), count(": the result has no line: "));
+    assert!(usage > 20 && unwritten > 20, "{usage} {unwritten}");
+    assert_eq!(usage + unwritten, ran.err.len());
 }

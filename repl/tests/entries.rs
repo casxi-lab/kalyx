@@ -29,7 +29,7 @@ use sessions::PAIRS;
 
 /// For each row of [`REQUESTS`], in its order, the line that asks for its
 /// request.
-static LINES: [&str; 133] = [
+static LINES: [&str; REQUESTS.len()] = [
     "eval 1 + 2",
     "--var x expand (x + 1)^3",
     "--var t diff t^3 - 2*t",
@@ -301,7 +301,7 @@ fn without_a_form(forms: &[&[&str]]) -> Vec<&'static str> {
 #[test]
 fn every_operation_can_be_written_in_the_session() {
     let forms = forms();
-    assert!(without_a_form(&forms).is_empty());
+    assert_eq!(without_a_form(&forms), [""; 0]);
     assert_eq!((forms.len(), operations().len()), (108, 108));
     for lines in forms {
         let ran = session(lines.join("\n"));
@@ -347,6 +347,24 @@ fn every_line_asks_for_the_request_of_its_row() {
         assert_eq!((found.request, limits), request(row), "{line}");
         assert_eq!(found.name, None, "{line}");
     }
+    // The one form that is no row of the table.
+    let form = request(requests::forms().last().unwrap()).0;
+    let written = SESSIONS.iter().map(|(lines, _)| lines.last().unwrap());
+    let found: Vec<_> = written
+        .map(|line| calculation(line).request)
+        .filter(|request| request.operation == form.operation)
+        .collect();
+    assert_eq!(found, [form]);
+}
+
+#[test]
+fn a_function_is_defined_called_and_its_value_bound() {
+    assert_answers(
+        &["fn f(x) = x + 1", "call f(2)", "let y = call f(2)"],
+        "committed\t0\t0\t0\t1\tuser-function\tfn f(x) = x + 1; captures: []\t-\t-\n\
+         value\t0\t1\t0\t3\n\
+         committed\t0\t1\t0\t2\tterm\t3\t-\t-\n",
+    );
 }
 
 /// Why the line of a row is not compared with that of the other entries.

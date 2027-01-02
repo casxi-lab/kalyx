@@ -706,7 +706,7 @@ fn every_operation_can_be_written_in_both_modes() {
         "rand-permute",
     ];
     let rows = forms();
-    assert!(without_a_form(&rows).is_empty());
+    assert_eq!(without_a_form(&rows), [""; 0]);
     assert_eq!(rows.len(), operations().len());
     for row in &rows {
         let (request, _) = requests::request(row);
