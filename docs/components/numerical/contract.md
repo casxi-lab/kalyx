@@ -584,7 +584,8 @@ the start of that operand.
     to a number, such as `pi`, `sqrt(2)` or `cos(pi/3)`.
 
 Each operation reads its operands in the order that its entry gives, whatever
-the order of the table, and the first error ends the request:
+the order of the table, and the first error, or the state of a call
+[in an operand](../session/contract.md#calls-in-operands), ends the request:
 
 - **`precision` (arities 2, 4, 6, 7).** `input` holds the count `bits`;
   required role `rounding` holds a rounding; optional paired roles
@@ -662,7 +663,7 @@ the order of the table, and the first error ends the request:
   - **Order.** The syntax of `input`, `precision`, `scope`, every `binding`, and
     then the value of `input` and its evaluation. So a syntax error of `input`,
     an empty one included, comes before the errors of the roles, and an error of
-    its value, such as a division by zero, after them, as
+    its value, such as a division by zero, or the state of a call in it, after them, as
     [the order of reading](../command/contract.md#the-order-of-reading) states.
     Both are at the operand 0. An error of the parser has its span, and so has
     one of building the function value, except at a part of the text that holds

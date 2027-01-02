@@ -1729,6 +1729,30 @@ fn session_assume_commit_failure(context: &mut Context) -> (&'static str, Option
     )
 }
 
+/// The work of `request` in `session`, when it ends with a value.
+fn whole_work(session: &mut Session, request: &Request, limits: Limits) -> Option<u64> {
+    let request = request.clone().with_context_version(session.version());
+    let mut whole = Context::new(limits, CancelFlag::new());
+    let outcome = session.execute(&request, &mut whole);
+    (result_kind(&outcome) == "ok").then(|| whole.work_used())
+}
+
+/// The steps of `request` with an eighth to seven eighths of its work, with all of
+/// it but one unit, and with all of it, so that they stop at places from its start
+/// to its end. Runs it in `session` to measure its work.
+fn stopped_steps(
+    session: &mut Session,
+    request: Request,
+    limits: Limits,
+) -> Option<Vec<SessionStep>> {
+    let work = whole_work(session, &request, limits)?;
+    let parts = (1..8).map(|part| work * part / 8).chain([work - 1]);
+    let stopped = parts.map(|part| (request.clone(), limits.with_max_work(part), "ResourceLimit"));
+    let mut steps: Vec<SessionStep> = stopped.collect();
+    steps.push((request, limits, "ok"));
+    Some(steps)
+}
+
 /// A session whose requests name its values: as whole operands, inside
 /// expressions, one that has no place there and one that is not bound. Three of
 /// them, which put a rational function, a function value with a condition and
@@ -1747,12 +1771,6 @@ fn session_stored_names(context: &mut Context) -> (&'static str, Option<Vec<u8>>
         .with_operand("scope", "-")
         .with_operand("binding", "x = B + 1");
     let mut session = Session::new();
-    let mut run = |request: &Request| {
-        let request = request.clone().with_context_version(session.version());
-        let mut whole = Context::new(limits, CancelFlag::new());
-        let outcome = session.execute(&request, &mut whole);
-        (result_kind(&outcome) == "ok").then(|| whole.work_used())
-    };
     let mut steps: Vec<SessionStep> = Vec::new();
     for request in [
         assign("f", "rat-diff", "((x^2 - 1)/(x - 1))^2/2"),
@@ -1761,19 +1779,16 @@ fn session_stored_names(context: &mut Context) -> (&'static str, Option<Vec<u8>>
         ball,
         assign("P", "precision", "8").with_operand("rounding", "nearest"),
     ] {
-        if run(&request).is_none() {
+        if whole_work(&mut session, &request, limits).is_none() {
             return ("mismatch", None);
         }
         steps.push((request, limits, "ok"));
     }
     for request in [at("3"), ask("fexpr", "sqrt(g^2) + a"), approx] {
-        let Some(work) = run(&request) else {
+        let Some(stopped) = stopped_steps(&mut session, request, limits) else {
             return ("mismatch", None);
         };
-        let parts = (1..8).map(|part| work * part / 8).chain([work - 1]);
-        let stopped = parts.map(|part| limits.with_max_work(part));
-        steps.extend(stopped.map(|limits| (request.clone(), limits, "ResourceLimit")));
-        steps.push((request, limits, "ok"));
+        steps.extend(stopped);
     }
     let refine = ask("refine", "r").with_operand("width", "1/100");
     let positive = ask("set-intersect", "s").with_operand("right", "q");
@@ -2134,6 +2149,84 @@ fn session_random_commands(context: &mut Context) -> (&'static str, Option<Vec<u
     )
 }
 
+/// A session that defines functions and runs calls and programs: a recursion, a
+/// chain of functions that each hold the one before, a chain of maps that a loop
+/// builds, commands, and calls in the operands of other operations. Each of these
+/// also runs with parts of its work, so that frames, arguments, loops and
+/// half-built values are released wherever it stops. Then calls and programs fail:
+/// at the limits of the frames and of the storage, in a loop, in a function that a
+/// command applies, with a wrong number of arguments and when they are read; and
+/// one ends in a state.
+fn session_functions_and_programs(context: &mut Context) -> (&'static str, Option<Vec<u8>>) {
+    let limits = context.limits().with_max_work(10_000_000);
+    let ask = |operation, input| Request::new(operation, "x", input);
+    let chain = "{ fn wrap(g) := { fn next(x) := { let y = call g(x); y + 1 }; next }; \
+         let f = twice; for k in run iter-range(0, 12) do { let f = call wrap(f) }; f }";
+    let maps = "{ let m = run iter-range(0, 3); \
+         for k in run iter-range(0, 12) do { let m = run iter-map(m, twice) }; m }";
+    let inner = "{ fn add(a, b) = a + b; let t = 0; \
+         for p in [[1, 2], [3, 4]] do { for v in p do { let t = call add(t, v) } }; \
+         let s = run col-concat(\"a\", \"b\"); \
+         if t > 9 then { record(sum: t, text: s) } else { 1/0 } }";
+    let mut session = Session::new();
+    let mut steps: Vec<SessionStep> = Vec::new();
+    for request in [
+        ask("fn", "fn twice(x) = 2*x"),
+        ask(
+            "fn",
+            "fn fact(n) := { if n == 0 then { 1 } else { let p = call fact(n - 1); n*p } }",
+        ),
+        assign("chain", "program", chain),
+        assign("maps", "program", maps),
+        ask("fn", "fn held(x) := { call chain(x) }"),
+        ask("call", "call fact(6)"),
+        ask("call", "call held(1)"),
+        ask("iter-collect", "maps"),
+        ask("program", inner),
+        ask("expand", "(x + twice(3))*fact(3)"),
+        ask("col-concat", "[fact(3)]").with_operand("right", "[held(1), chain]"),
+    ] {
+        let Some(stopped) = stopped_steps(&mut session, request, limits) else {
+            return ("mismatch", None);
+        };
+        steps.extend(stopped);
+    }
+    let grow =
+        "{ let s = \"ab\"; for k in run iter-range(0, 20) do { let s = run col-concat(s, s) }; s }";
+    let fail =
+        "{ fn bad(x) = 1/(x - 2); run iter-collect(run iter-map(run iter-range(0, 4), bad)) }";
+    steps.extend([
+        (ask("call", "call fact(40)"), limits, "ResourceLimit"),
+        (
+            ask("program", grow),
+            limits.with_max_storage_bytes(20_000),
+            "ResourceLimit",
+        ),
+        (
+            ask("program", "{ for k in [2, 1, 0] do { let q = [k, 1/k] } }"),
+            limits,
+            "DivisionByZero",
+        ),
+        (ask("program", fail), limits, "DivisionByZero"),
+        (
+            ask("program", "{ fn one(x) = x; call one(1, 2) }"),
+            limits,
+            "InvalidBinding",
+        ),
+        (ask("call", "call twice()"), limits, "Syntax"),
+        (ask("program", "{ let a = [1, 2]; for }"), limits, "Syntax"),
+        (ask("fn", "fn twice(x, x) = x"), limits, "InvalidBinding"),
+        (ask("eval", "twice(1) + fact(1/2)"), limits, "ResourceLimit"),
+        (
+            ask("program", "{ let a = [1]; if w > 0 then { a } else { 2 } }"),
+            limits,
+            "state",
+        ),
+        (Request::new("session-clear", "", ""), limits, "ok"),
+    ]);
+    session_case(&steps, 0)
+}
+
 /// Exercises `free_read_names`, `extract_dependencies`, `DependencySet::encode`,
 /// stateless `deps` and session `deps` (across `expr`, `fn`, `program`, `call`,
 /// invalid `kind`, and `max_work` failure) for zero leaked bytes across repeated
@@ -2222,7 +2315,7 @@ fn session_dependencies(context: &mut Context) -> (&'static str, Option<Vec<u8>>
 
 /// The session cases checked for zero leaked bytes across `RUNS` repeated
 /// runs.
-fn session_cases() -> [NumericCase; 10] {
+fn session_cases() -> [NumericCase; 11] {
     let limits = Limits::new();
     [
         NumericCase {
@@ -2278,6 +2371,12 @@ fn session_cases() -> [NumericCase; 10] {
             expected: "ok",
             limits,
             job: session_random_commands,
+        },
+        NumericCase {
+            id: "session_functions_and_programs",
+            expected: "ok",
+            limits,
+            job: session_functions_and_programs,
         },
         NumericCase {
             id: "session_dependencies",
@@ -2456,6 +2555,7 @@ fn result_kind(outcome: &Outcome) -> &'static str {
             ErrorKind::Fault(FaultKind::Internal) => "Internal",
             ErrorKind::Fault(FaultKind::OutsideDomain) => "OutsideDomain",
             ErrorKind::Fault(FaultKind::InvalidInterval) => "InvalidInterval",
+            ErrorKind::Fault(FaultKind::InvalidBinding) => "InvalidBinding",
             ErrorKind::Fault(FaultKind::InvalidEncoding) => "InvalidEncoding",
             ErrorKind::Fault(FaultKind::ContradictoryAssumptions) => "ContradictoryAssumptions",
             _ => "another kind",
