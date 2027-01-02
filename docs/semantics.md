@@ -1038,8 +1038,9 @@ kind `term`. The line and its fields end at the same bytes as those of an
 midpoint-plus-radius summary derived solely from the `Outcome`. No
 floating-point value determines any byte of field 9 or field 10: it is
 computed with integer and rational arithmetic, without platform
-floating-point formatting (the decimal conversion of `num-bigint` uses a
-floating-point estimate only to size its buffer). It is exempt from the
+floating-point formatting; `num-bigint`, which kalyx builds without its
+feature `std`, uses no floating-point arithmetic in the decimal conversion
+either. It is exempt from the
 value read-back rule below: only the text field (field 6 of an `answer`
 line, field 7 of a `committed` line) is read back by a display grammar.
 Non-converged mathematical outcomes of `approx` (insufficient precision,

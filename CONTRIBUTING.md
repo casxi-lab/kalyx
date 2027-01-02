@@ -144,12 +144,12 @@ which CI does not accept; `--help` lists all options):
      `release` profiles (`cargo build --lib --locked` and `cargo build --lib
      --release --locked`) on supported 64-bit hosts (64-bit ELF on Linux and
      64-bit Mach-O on macOS) and inspects every compiled object member inside
-     the resulting `libkalyx*.rlib` and `libsha2-*.rlib` archives (`LC_SYMTAB`
-     for 64-bit Mach-O and `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit ELF), failing
-     if any object references or exports a platform math library (`libm`),
-     compiler-rt `powi`, or library `fma`/`fmaf` symbol, or references or
-     defines a runtime CPU-probing or hardware SHA-256/SHA-512 backend symbol,
-     as the
+     the `.rlib` archives of the library and of all its dependencies
+     (`LC_SYMTAB` for 64-bit Mach-O and `SHT_SYMTAB`/`SHT_DYNSYM` for 64-bit
+     ELF), failing if any object references or exports a platform math library
+     (`libm`), compiler-rt `powi`, or library `fma`/`fmaf` symbol, or if one
+     of `libkalyx*.rlib` and `libsha2-*.rlib` references or defines a runtime
+     CPU-probing or hardware SHA-256/SHA-512 backend symbol, as the
      [binary64 contract](docs/components/binary64/contract.md#guardrails) and
      [encoding contract](docs/components/encoding/contract.md#content-digests)
      describe;
@@ -399,9 +399,17 @@ no interface in the list. For every other package, the list holds the paths of
 none does, as written, the macros that detect features of the processor, and
 the methods of `f64` and `f32` that only `std` has. In a dependency the
 methods are found by name, also where they belong to another type or where no
-call from the library reaches them; the
-[session contract](docs/components/session/contract.md#current-deviations)
-states which functions of the platform math library the program does call.
+call from the library reaches them. Today every dependency is `core`, which
+`default-features = false` in `Cargo.toml` keeps so for the packages of
+numbers.
+
+The list, and the rule that the library and its dependencies call no function
+of the platform math library, hold for a build in which no other package turns
+on the feature `std` of `num-bigint`, `num-integer`, `num-rational` or
+`num-traits`: Cargo builds a package once with the features that all its users
+ask for. `kalyx-symbols` checks only the build of this repository, so a
+program that uses kalyx has to check its own, for example with
+`cargo tree --edges features --invert num-traits`.
 
 The command fails when the library or a dependency uses a path below
 `std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::process` or
@@ -413,10 +421,10 @@ argument; only the message of a panic, which the panic handler of `std`
 writes, is not covered. The command also fails when a file could go unread,
 which is when a macro declares a file module, or a dependency with `std` has
 an `include!` or a `#[path]` attribute, and when the export differs from the
-file, which `cargo xtask interfaces --write` brings up to date. A test of xtask makes the
-same comparison in `cargo xtask check`, so a change of the code, of a
-dependency or of an entry of `guard/std-paths.txt` that changes the list
-changes the file in the same pull request.
+file, which `cargo xtask interfaces --write` brings up to date. A test of
+xtask makes the same comparison in `cargo xtask check`, so a change of the
+code, of a dependency or of an entry of `guard/std-paths.txt` that changes the
+list changes the file in the same pull request.
 
 ## Proof fields
 

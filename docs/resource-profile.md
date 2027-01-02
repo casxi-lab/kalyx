@@ -42,8 +42,8 @@ host does: a context with the limits of the case, `execute`, the line of
 the outcome under that context, and for an error whose line does not fit,
 the line under a fresh context. The heap peak is the largest number of live
 bytes above the level before the run, and the blocks are those that the run
-allocates. The allocation check measures the same peaks in its 5,800 runs
-of these cases and reports the largest, 966,792 bytes.
+allocates. The allocation check measures the same peaks in its 10,800 runs
+of these and other cases and reports the largest, 1,196,280 bytes.
 
 **Stack.** The stack is measured without `unsafe` code in the package or in
 the check. The program runs the request again in a child process, on a
@@ -65,28 +65,28 @@ frames, never the size of the thread.
 
 ## How to read it
 
-- **The stack does not grow with depth.** Every case uses about 8,200 to
-  10,950 bytes of stack, the most for `dense_rational_64` and
-  `dense_rational_128`. Inputs of 127 to 65,535 levels of parentheses and
-  right-nested sums of 63 to 32,767 levels all use the same 8,512 bytes to
-  evaluate and to differentiate: the parser, the term core and the expansion
-  walk their inputs with stacks on the heap and never recurse natively
-  ([traversal and drop](architecture.md#traversal-and-drop)). So the native
-  stack does not depend on `max_depth`: on this host, the requests measured
-  here need at most 10,944 bytes beyond the stack that a thread takes by
-  itself.
+- **The stack does not grow with depth.** Every case uses about 10,600 to
+  12,200 bytes of stack, the most for `dense_product_32` and
+  `dense_product_64`. Inputs of 127 to 65,535 levels of parentheses all use
+  the same 10,944 bytes, and right-nested sums of 63 to 32,767 levels 11,552
+  or 11,856 bytes, one frame apart, to evaluate and to differentiate: the
+  parser, the term core and the expansion walk their inputs with stacks on the
+  heap and never recurse natively ([traversal and
+  drop](architecture.md#traversal-and-drop)). So the native stack does not
+  depend on `max_depth`: on this host, the requests measured here need at most
+  12,160 bytes beyond the stack that a thread takes by itself.
 - **The heap grows with depth and size.** The heap peak of a deep input
   grows linearly with its levels: 348 bytes per level of parentheses, and
-  792 bytes per level of right-nested sums, which give 22.8 MB and 26.0 MB at
+  857 bytes per level of right-nested sums, which give 22.8 MB and 28.1 MB at
   `max_depth = 65536`. `max_depth`, with `max_input_bytes`, `max_nodes`
   and `max_storage_bytes`, is what bounds this part of the heap. Among the
-  cases, the largest heap peak is 966,792 bytes, for `flat_sum_2048`, the
-  sum of 2,048 numbers; `balanced_sum_2048` peaks at 917,344 bytes, every
-  other case stays below 121,000 bytes, and 46 of the 58 below 30,000 bytes.
-- **Errors are cheap.** The seven non-depth error cases peak below 3,400 bytes
+  cases, the largest heap peak is 1,196,280 bytes, for `flat_sum_2048`, the
+  sum of 2,048 numbers; `balanced_sum_2048` peaks at 1,083,752 bytes, every
+  other case stays below 150,000 bytes, and 46 of the 58 below 30,000 bytes.
+- **Errors are cheap.** The seven non-depth error cases peak below 4,700 bytes
   of heap, `right_depth_limit_1` and `depth_limit_1` stop at `max_depth` with
   12,752 and 44,592 bytes respectively, and all nine error cases use at most
-  9,424 bytes of stack; a request that exceeds a limit stops before it builds
+  11,856 bytes of stack; a request that exceeds a limit stops before it builds
   what the limit forbids.
 - **A power is computed before its size is stored.** `max_integer_bits`
   bounds a power of numbers before it is computed, and its work is charged
@@ -117,64 +117,64 @@ of the vector; blocks are the allocations of one run.
 
 | Case | Result | Heap peak (bytes) | Blocks | Stack (bytes) |
 | --- | --- | ---: | ---: | ---: |
-| `rational_sum` | ok | 3280 | 43 | 8512 |
-| `exact_decimal` | ok | 1456 | 28 | 9120 |
-| `wide_integer` | ok | 1312 | 27 | 8512 |
-| `negative_power` | ok | 2064 | 33 | 8816 |
-| `precedence` | ok | 2928 | 36 | 8816 |
-| `binomial` | ok | 3778 | 192 | 9120 |
-| `factor_product` | ok | 3708 | 162 | 9424 |
-| `rational_coefficients` | ok | 3281 | 171 | 10032 |
-| `derivative` | ok | 4163 | 170 | 8512 |
-| `named_variable` | ok | 3185 | 125 | 8512 |
-| `cancellation` | ok | 4780 | 141 | 9424 |
-| `integer_product_32` | ok | 1456 | 26 | 8512 |
-| `rational_sum_32` | ok | 3280 | 47 | 8512 |
-| `integer_product_64` | ok | 1456 | 28 | 8512 |
-| `rational_sum_64` | ok | 3280 | 52 | 8512 |
-| `integer_product_128` | ok | 1488 | 31 | 8512 |
-| `rational_sum_128` | ok | 3344 | 80 | 8512 |
-| `integer_product_256` | ok | 1584 | 36 | 8816 |
-| `rational_sum_256` | ok | 3536 | 90 | 8816 |
-| `integer_product_512` | ok | 1746 | 36 | 8816 |
-| `rational_sum_512` | ok | 3680 | 97 | 8816 |
-| `integer_product_1024` | ok | 4224 | 74 | 8816 |
-| `rational_sum_1024` | ok | 5781 | 177 | 8816 |
-| `flat_sum_32` | ok | 15240 | 66 | 8512 |
-| `balanced_sum_32` | ok | 14176 | 213 | 8512 |
-| `flat_sum_256` | ok | 120968 | 299 | 8512 |
-| `balanced_sum_256` | ok | 114528 | 1561 | 8512 |
-| `flat_sum_2048` | ok | 966792 | 2100 | 8512 |
-| `balanced_sum_2048` | ok | 917344 | 12317 | 8512 |
-| `right_nested_16` | ok | 17200 | 125 | 8512 |
-| `right_nested_63` | ok | 50768 | 412 | 8512 |
-| `dense_rational_8` | ok | 5338 | 324 | 10032 |
-| `derivative_8` | ok | 6347 | 256 | 8512 |
-| `coefficient_cancellation_8` | ok | 3819 | 82 | 9120 |
-| `dense_rational_32` | ok | 20506 | 1116 | 10032 |
-| `derivative_32` | ok | 24107 | 964 | 8512 |
-| `coefficient_cancellation_32` | ok | 3819 | 82 | 9120 |
-| `dense_rational_64` | ok | 44146 | 9336 | 10944 |
-| `derivative_64` | ok | 48555 | 2033 | 8512 |
-| `coefficient_cancellation_64` | ok | 3819 | 82 | 9120 |
-| `dense_rational_128` | ok | 100530 | 99425 | 10944 |
-| `derivative_128` | ok | 104027 | 12784 | 8512 |
-| `coefficient_cancellation_128` | ok | 3819 | 82 | 9120 |
-| `dense_product_8` | ok | 13521 | 712 | 9120 |
-| `dense_product_32` | ok | 53313 | 2888 | 9120 |
-| `dense_product_64` | ok | 106369 | 5976 | 9120 |
-| `sparse_product_8` | ok | 3395 | 144 | 9424 |
-| `sparse_product_32` | ok | 3395 | 152 | 9424 |
-| `sparse_product_128` | ok | 3395 | 160 | 9424 |
-| `zero_division_1` | DivisionByZero | 2096 | 34 | 8512 |
-| `fractional_power_1` | NonIntegerExponent | 2064 | 36 | 8512 |
-| `unknown_symbol_1` | UnknownSymbol | 1771 | 50 | 8816 |
-| `rational_function_1` | NotPolynomial | 3315 | 93 | 9424 |
-| `degree_limit_1` | ResourceLimit | 1297 | 35 | 9120 |
-| `bit_limit_1` | ResourceLimit | 1296 | 33 | 8512 |
-| `depth_limit_1` | ResourceLimit | 44592 | 31 | 8512 |
-| `right_depth_limit_1` | ResourceLimit | 12752 | 48 | 8512 |
-| `invalid_syntax_1` | Syntax | 253 | 20 | 8208 |
+| `rational_sum` | ok | 3280 | 43 | 11248 |
+| `exact_decimal` | ok | 1496 | 28 | 11552 |
+| `wide_integer` | ok | 1392 | 27 | 11248 |
+| `negative_power` | ok | 2520 | 33 | 11248 |
+| `precedence` | ok | 3424 | 36 | 11248 |
+| `binomial` | ok | 3778 | 192 | 11856 |
+| `factor_product` | ok | 5164 | 162 | 11856 |
+| `rational_coefficients` | ok | 3850 | 171 | 11856 |
+| `derivative` | ok | 4163 | 170 | 11552 |
+| `named_variable` | ok | 4219 | 125 | 11552 |
+| `cancellation` | ok | 6572 | 141 | 11856 |
+| `integer_product_32` | ok | 1496 | 26 | 11248 |
+| `rational_sum_32` | ok | 3280 | 47 | 11248 |
+| `integer_product_64` | ok | 1512 | 28 | 11248 |
+| `rational_sum_64` | ok | 3280 | 52 | 11248 |
+| `integer_product_128` | ok | 1568 | 31 | 11248 |
+| `rational_sum_128` | ok | 3344 | 80 | 11248 |
+| `integer_product_256` | ok | 1648 | 34 | 11248 |
+| `rational_sum_256` | ok | 3440 | 86 | 11248 |
+| `integer_product_512` | ok | 1792 | 35 | 11248 |
+| `rational_sum_512` | ok | 3688 | 95 | 11248 |
+| `integer_product_1024` | ok | 4422 | 74 | 11248 |
+| `rational_sum_1024` | ok | 5920 | 177 | 11248 |
+| `flat_sum_32` | ok | 18936 | 66 | 11248 |
+| `balanced_sum_32` | ok | 18040 | 213 | 11856 |
+| `flat_sum_256` | ok | 149752 | 299 | 11552 |
+| `balanced_sum_256` | ok | 137576 | 1561 | 11856 |
+| `flat_sum_2048` | ok | 1196280 | 2100 | 11552 |
+| `balanced_sum_2048` | ok | 1083752 | 12317 | 11856 |
+| `right_nested_16` | ok | 17200 | 125 | 11856 |
+| `right_nested_63` | ok | 54184 | 412 | 11856 |
+| `dense_rational_8` | ok | 5338 | 324 | 11856 |
+| `derivative_8` | ok | 6347 | 256 | 11552 |
+| `coefficient_cancellation_8` | ok | 5163 | 82 | 11856 |
+| `dense_rational_32` | ok | 20506 | 1116 | 11856 |
+| `derivative_32` | ok | 24107 | 964 | 11552 |
+| `coefficient_cancellation_32` | ok | 5163 | 82 | 11856 |
+| `dense_rational_64` | ok | 44146 | 9336 | 11856 |
+| `derivative_64` | ok | 48555 | 2033 | 11552 |
+| `coefficient_cancellation_64` | ok | 5163 | 82 | 11856 |
+| `dense_rational_128` | ok | 100530 | 99425 | 11856 |
+| `derivative_128` | ok | 104027 | 12784 | 11552 |
+| `coefficient_cancellation_128` | ok | 5163 | 82 | 11856 |
+| `dense_product_8` | ok | 19009 | 712 | 11856 |
+| `dense_product_32` | ok | 74929 | 2888 | 12160 |
+| `dense_product_64` | ok | 149489 | 5976 | 12160 |
+| `sparse_product_8` | ok | 4739 | 144 | 11856 |
+| `sparse_product_32` | ok | 4739 | 152 | 11856 |
+| `sparse_product_128` | ok | 4739 | 160 | 11856 |
+| `zero_division_1` | DivisionByZero | 2224 | 34 | 11248 |
+| `fractional_power_1` | NonIntegerExponent | 2256 | 36 | 11248 |
+| `unknown_symbol_1` | UnknownSymbol | 1931 | 50 | 11552 |
+| `rational_function_1` | NotPolynomial | 4659 | 93 | 11856 |
+| `degree_limit_1` | ResourceLimit | 1297 | 35 | 11856 |
+| `bit_limit_1` | ResourceLimit | 1296 | 33 | 11248 |
+| `depth_limit_1` | ResourceLimit | 44592 | 31 | 10944 |
+| `right_depth_limit_1` | ResourceLimit | 12752 | 48 | 11856 |
+| `invalid_syntax_1` | Syntax | 253 | 20 | 10640 |
 
 ## Deep inputs
 
@@ -187,15 +187,15 @@ $x+(x+(\ldots(x)\ldots))$.
 
 | Input | `max_depth` | Levels | Result | Heap peak (bytes) | Stack (bytes) |
 | --- | ---: | ---: | --- | ---: | ---: |
-| parentheses | 128 | 127 | ok | 44592 | 8512 |
-| parentheses | 1024 | 1023 | ok | 356400 | 8512 |
-| parentheses | 8192 | 8191 | ok | 2850864 | 8512 |
-| parentheses | 65536 | 65535 | ok | 22806576 | 8512 |
-| right-sums | 128 | 63 | ok | 50768 | 8512 |
-| right-sums | 1024 | 511 | ok | 405584 | 8512 |
-| right-sums | 8192 | 4095 | ok | 3244112 | 8512 |
-| right-sums | 65536 | 32767 | ok | 25952336 | 8512 |
-| right-sums-of-x | 128 | 63 | ok | 50769 | 8512 |
-| right-sums-of-x | 1024 | 511 | ok | 405585 | 8512 |
-| right-sums-of-x | 8192 | 4095 | ok | 3244113 | 8512 |
-| right-sums-of-x | 65536 | 32767 | ok | 25952337 | 8512 |
+| parentheses | 128 | 127 | ok | 44592 | 10944 |
+| parentheses | 1024 | 1023 | ok | 356400 | 10944 |
+| parentheses | 8192 | 8191 | ok | 2850864 | 10944 |
+| parentheses | 65536 | 65535 | ok | 22806576 | 10944 |
+| right-sums | 128 | 63 | ok | 54184 | 11856 |
+| right-sums | 1024 | 511 | ok | 437672 | 11856 |
+| right-sums | 8192 | 4095 | ok | 3505576 | 11856 |
+| right-sums | 65536 | 32767 | ok | 28048808 | 11856 |
+| right-sums-of-x | 128 | 63 | ok | 54247 | 11552 |
+| right-sums-of-x | 1024 | 511 | ok | 438183 | 11552 |
+| right-sums-of-x | 8192 | 4095 | ok | 3509671 | 11552 |
+| right-sums-of-x | 65536 | 32767 | ok | 28081575 | 11856 |

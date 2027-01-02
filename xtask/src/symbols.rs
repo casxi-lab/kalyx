@@ -1,15 +1,21 @@
-//! The `kalyx-symbols` step: verifies that compiled `kalyx` and `sha2` library
-//! artifacts neither call platform math library (`libm`) or compiler-rt `powi`
-//! routines, nor reference library `fma`/`fmaf` symbols, nor contain runtime
-//! CPU-probing or hardware SHA-256/SHA-512 backend symbols.
+//! The `kalyx-symbols` step: verifies that no compiled library of the
+//! dependency closure of `kalyx` calls platform math library (`libm`) or
+//! compiler-rt `powi` routines or references library `fma`/`fmaf` symbols, and
+//! that those of `kalyx` and `sha2` contain no runtime CPU-probing or hardware
+//! SHA-256/SHA-512 backend symbols.
 //!
 //! The step builds the `kalyx` library target in both the `dev` and `release`
 //! profiles (`cargo build --lib --locked` and `cargo build --lib --release
-//! --locked`) and inspects every object member inside the resulting
-//! `libkalyx*.rlib` and `libsha2-*.rlib` archives directly in pure Rust by
+//! --locked`) and inspects every object member inside the `.rlib` archive of
+//! every library that Cargo reports for the build, directly in pure Rust by
 //! parsing the `ar` container (BSD and GNU long-filename formats) and each
 //! object's native symbol table (`LC_SYMTAB` for 64-bit Mach-O on macOS;
-//! `SHT_SYMTAB` and `SHT_DYNSYM` for 64-bit ELF on Linux).
+//! `SHT_SYMTAB` and `SHT_DYNSYM` for 64-bit ELF on Linux). The library of a
+//! build dependency is among them, since the report does not tell it apart.
+//!
+//! The CPU-probing symbols are looked for in `kalyx` and `sha2` alone: the
+//! package `cpufeatures` carries its name in every symbol that it defines, and
+//! with the software backend `sha2` refers to none of them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -288,6 +294,9 @@ impl Endian {
     }
 }
 
+/// The kind of a symbol that only `kalyx` and `sha2` may not hold.
+const CPU_PROBE: &str = "runtime CPU-probe or hardware SHA-256 backend";
+
 /// Classifies a normalized symbol name as forbidden (`library fma`,
 /// `compiler-rt floating-point helper`, `platform math library (libm)`, or
 /// `runtime CPU-probe or hardware SHA-256 backend`), or `None` when permitted.
@@ -299,7 +308,7 @@ pub fn classify_symbol(normalized: &str) -> Option<&'static str> {
     } else if FORBIDDEN_LIBM.contains(&normalized) {
         Some("platform math library (libm)")
     } else if is_cpu_probe_or_hw_sha2(normalized) {
-        Some("runtime CPU-probe or hardware SHA-256 backend")
+        Some(CPU_PROBE)
     } else {
         None
     }
@@ -574,7 +583,7 @@ fn check_object_bytes(member: &str, payload: &[u8], report: &mut ScanReport) -> 
         let kind = if sym.undefined || sym.external {
             classify_symbol(&sym.name)
         } else if is_cpu_probe_or_hw_sha2(&sym.name) {
-            Some("runtime CPU-probe or hardware SHA-256 backend")
+            Some(CPU_PROBE)
         } else {
             None
         };
@@ -718,8 +727,9 @@ pub fn scan_artifact(path: &Path) -> Result<ScanReport, String> {
 }
 
 /// Builds the `kalyx` library target for one Cargo profile (`dev` or `release`)
-/// and returns the resulting `kalyx` and `sha2` `.rlib` artifact path(s).
-fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<PathBuf>, String> {
+/// and returns the `.rlib` artifact paths of every library of the build, each
+/// with the name of its library target.
+fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<(String, PathBuf)>, String> {
     let mut cmd = Command::new(check::cargo());
     cmd.arg("build")
         .arg("--lib")
@@ -745,8 +755,6 @@ fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<PathBuf>, S
     let stdout = String::from_utf8(output.stdout)
         .map_err(|_| "cargo build --lib JSON output was not UTF-8".to_string())?;
     let mut artifacts = Vec::new();
-    let mut found_kalyx = false;
-    let mut found_sha2 = false;
     for line in stdout.lines() {
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -754,42 +762,27 @@ fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<PathBuf>, S
         if value.get("reason").and_then(Value::as_str) != Some("compiler-artifact") {
             continue;
         }
-        let target_name = value
-            .get("target")
-            .and_then(|t| t.get("name"))
-            .and_then(Value::as_str);
-        let is_lib = value
-            .get("target")
-            .and_then(|t| t.get("kind"))
-            .and_then(Value::as_array)
-            .is_some_and(|kinds| kinds.iter().any(|k| k.as_str() == Some("lib")));
-        if !matches!(target_name, Some("kalyx" | "sha2")) || !is_lib {
+        let Some(name) = value["target"]["name"].as_str() else {
             continue;
-        }
-        if let Some(filenames) = value.get("filenames").and_then(Value::as_array) {
-            for filename in filenames.iter().filter_map(Value::as_str) {
-                if filename.ends_with(".rlib") {
-                    if target_name == Some("kalyx") {
-                        found_kalyx = true;
-                    } else if target_name == Some("sha2") {
-                        found_sha2 = true;
-                    }
-                    artifacts.push(PathBuf::from(filename));
-                }
+        };
+        for filename in value["filenames"].as_array().into_iter().flatten() {
+            if let Some(filename) = filename.as_str().filter(|name| name.ends_with(".rlib")) {
+                artifacts.push((name.to_string(), PathBuf::from(filename)));
             }
         }
     }
     artifacts.sort();
     artifacts.dedup();
     let profile = if release { "release" } else { "dev" };
-    if !found_kalyx {
+    let found = |name: &str| artifacts.iter().any(|(library, _)| library == name);
+    if !found("kalyx") {
         return Err(format!(
             "`cargo build --lib` ({profile}) reported no kalyx .rlib artifact"
         ));
     }
     let expects_sha2 = fs::read_to_string(root.join("Cargo.lock"))
         .is_ok_and(|lock| lock.lines().any(|line| line.trim() == "name = \"sha2\""));
-    if expects_sha2 && !found_sha2 {
+    if expects_sha2 && !found("sha2") {
         return Err(format!(
             "`cargo build --lib` ({profile}) reported no sha2 .rlib artifact"
         ));
@@ -797,8 +790,8 @@ fn build_library_artifacts(root: &Path, release: bool) -> Result<Vec<PathBuf>, S
     Ok(artifacts)
 }
 
-/// Runs the `kalyx-symbols` step of `cargo xtask check` against both the `dev`
-/// and `release` `kalyx` and `sha2` library artifacts.
+/// Runs the `kalyx-symbols` step of `cargo xtask check` against the `dev` and
+/// `release` artifacts of every library of the build.
 pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
     let mut problems = Vec::new();
     let mut total_objects = 0usize;
@@ -806,10 +799,15 @@ pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
     for (profile, release) in [("dev", false), ("release", true)] {
         let artifacts = build_library_artifacts(root, release)?;
         let mut profile_objects = 0usize;
-        for artifact in &artifacts {
-            let report = scan_artifact(artifact)?;
+        for (library, artifact) in &artifacts {
+            let report = scan_artifact(artifact)
+                .map_err(|error| format!("{}: {error}", artifact.display()))?;
             profile_objects += report.objects;
+            let probes = matches!(library.as_str(), "kalyx" | "sha2");
             for finding in report.findings {
+                if finding.kind == CPU_PROBE && !probes {
+                    continue;
+                }
                 let role = if finding.undefined {
                     "undefined reference to"
                 } else {
@@ -825,6 +823,7 @@ pub fn run(root: &Path, facts: &mut Facts) -> Result<(), String> {
             }
         }
         total_objects += profile_objects;
+        facts.push((format!("{profile}_libraries"), artifacts.len().to_string()));
         facts.push((format!("{profile}_objects"), profile_objects.to_string()));
     }
 
@@ -1274,6 +1273,40 @@ pub fn bad(x: f64, y: f64, z: f64) -> f64 {
         assert!(err.contains("`sin`"), "{err}");
         assert!(err.contains("`fma`"), "{err}");
         assert!(err.contains("dev (") && err.contains("release ("), "{err}");
+    }
+
+    /// The step reads the libraries of the dependencies too: with the feature
+    /// `std` of `num-bigint` on, which also turns on that of `num-integer` and
+    /// `num-traits`, both call the platform math library. The package is an
+    /// empty one with the manifest and the lock file of `kalyx`.
+    #[test]
+    fn run_fails_when_a_dependency_calls_libm() {
+        let scratch = Scratch::temporary("symbols-dependency");
+        let copy = |name: &str| {
+            fs::read_to_string(repo::root().join(name)).expect("read a file of the package")
+        };
+        let manifest = copy("Cargo.toml");
+        let pinned = "num-bigint = { version = \"=0.4.8\", default-features = false }";
+        assert_eq!(manifest.matches(pinned).count(), 1);
+        let with_std = pinned.replace(", default-features = false", "");
+        scratch.write("Cargo.toml", &manifest.replace(pinned, &with_std));
+        for name in ["Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"] {
+            scratch.write(name, &copy(name));
+        }
+        scratch.write("src/lib.rs", "");
+        let problem = run(&scratch.0, &mut Facts::new()).expect_err("a dependency calls libm");
+        for (library, symbol) in [("num_bigint", "log2"), ("num_integer", "cbrt")] {
+            for profile in ["dev", "release"] {
+                let named = |line: &str| {
+                    line.starts_with(&format!("{profile} ("))
+                        && line.contains(&format!("lib{library}-"))
+                        && line.contains(&format!("symbol `{symbol}`"))
+                };
+                assert!(problem.lines().any(named), "{profile} {library}: {problem}");
+            }
+        }
+        // `cpufeatures` is built and holds its own name in its symbols.
+        assert!(!problem.contains("libcpufeatures-"), "{problem}");
     }
 
     #[test]
