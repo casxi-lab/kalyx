@@ -15,8 +15,9 @@ only in the registry. The errors belong to the
 **Status.** Implemented in `src/registry.rs`, at tier A1 (tested with a
 written contract); an upgrade to tier A3 is planned for release 0.3. The 17
 [registered statements](#requirements-and-statements) about the tables of its
-specification are proved; that the code agrees with these tables is claimed
-only once the refinement is proved. The
+specification are proved. That the code agrees with these tables is stated by 13
+[refinement statements](#refinement-of-the-lookup-and-the-items), which are
+planned, and is claimed only once they are proved. The
 registry is a crate-internal module: it has no public interface, and the
 public names of the crate root do not change. It is ported from the
 registry of the earlier implementation, as [PORTING](../../../PORTING.md)
@@ -822,29 +823,31 @@ domain of its left side.
 only with its proof.
 
 - **Specified here.** The specification computes the set, the facts to be
-  proved, from its own table of the registry, so a changed label changes the
-  set. Of the 308 labels of the 28 filled slots, 237 are in it; 60 state
-  nothing of the function: `NoValue`, `NoFamily`, `NoSignRule`,
-  `SingleValued`, `NotEligible` and the quarter-turn tables of the records
-  without the family `QuarterTurns`; and 11, those of the regular-point
-  method, are not verified by any statement. With the ten identities the set
-  has 247 facts. The statement `VerifiedFacts` says that every one of them
-  holds, and that in every table the only labels of the other 27 slots left
-  out are those that state nothing; it lists these by name and does not read
-  them from the function that computes the set. The statement
-  `FalseFactsRejected` says that 40 false facts, each a change of one label or
-  entry and of no other, enter the set of the changed table and do not hold:
-  19 that mutants of the code make, and 21 more. Of these, 18 are one label in
-  each slot that the 19 leave unchanged, one is a second label at $i$, and two
-  are entries of the two identity classes that the 19 leave out. So each of
-  the 27 slots has a false label, and each of the three classes a false entry.
+  proved, from its own table of the registry, so another label in a filled slot
+  other than that of the regular-point method changes the set. Of the 308
+  labels of the 28 filled slots, 237 are in it; 60 state nothing of the
+  function: `NoValue`, `NoFamily`, `NoSignRule`, `SingleValued`, `NotEligible`
+  and the quarter-turn tables of the records without the family `QuarterTurns`;
+  and 11, those of the regular-point method, are not verified by any statement.
+  With the ten identities the set has 247 facts. The statement `VerifiedFacts`
+  says that every one of them holds, and that in every table the only labels of
+  the other 27 slots left out are those that state nothing; it lists these by
+  name and does not read them from the function that computes the set. The
+  statement `FalseFactsRejected` says that 40 false facts, each a change of one
+  label or entry and of no other, enter the set of the changed table and do not
+  hold: 19 that mutants of the code make, and 21 more. Of these, 18 are one
+  label in each slot that the 19 leave unchanged, one is a second label at $i$,
+  and two are entries of the two identity classes that the 19 leave out. So each
+  of the 27 slots has a false label, and each of the three classes a false entry.
 - **Evidence.** The specification tests `verifiedFactCount`,
   `verifiedFactPartition`, `unverifiedSlots` and `falseFactsAreNew`, in
   [`verification/Kalyx/SpecTests/Registry/Tests.lean`](../../../verification/Kalyx/SpecTests/Registry/Tests.lean).
-- **State.** Both statements speak of the table of the specification only;
-  that the tables of the code are the same is left to the refinement. They
-  are proved: every fact of the set of the specification holds. That the code
-  has these facts is not claimed before the refinement is proved.
+- **State.** Both statements speak of the table of the specification only, and
+  they are proved: every fact of the set of the specification holds. That the
+  table of the code is the same, and that its set has 247 facts which all hold,
+  is what the planned statements `CodeTableIsRegistry` and `CodeFactsHold`
+  [say](#refinement-of-the-lookup-and-the-items). It is not claimed before they
+  are proved.
 
 ### Requirements and statements
 
@@ -889,15 +892,98 @@ have no requirement of their own:
 
 `verification/statements.json` registers all 17 as proved, by the theorems of
 [`verification/Kalyx/Proofs/Registry/`](../../../verification/Kalyx/Proofs/Registry).
-No statement is about the code; that `src/registry.rs`
-agrees with the specification is to be stated for its translation by Charon
-and Aeneas. The 12 tests of
+None of the 17 is about the code; the
+[refinement statements](#refinement-of-the-lookup-and-the-items) compare
+`src/registry.rs` with the specification. The 12 tests of
 [`verification/Kalyx/SpecTests/Registry/`](../../../verification/Kalyx/SpecTests/Registry),
 checked with `#guard`, compare the tables of the specification with those of
 this contract, written out again in the tests, and check the lookup, the
-errors of a call and the verified set. They, and not the statements, reject a
-wrong label that is true of its record, such as `Zero` in place of `ZeroPi`
+errors of a call and the verified set. They also reject wrong labels of the
+specification that the 17 statements allow, such as `Zero` in place of `ZeroPi`
 for `asin` at 0.
+
+### Refinement of the lookup and the items
+
+Two proof targets are registered for the code of the registry, and both are
+planned: `function-registry-lookup` for `named`, `lookup`, `resolve` and
+`record`, and `function-registry-items` for `items` and `identity`. Their 13
+statements compare these functions, as Charon and Aeneas translate them from
+`src/registry.rs`, with the specification. They are in
+[`verification/Kalyx/Statements/RegistryLookup/`](../../../verification/Kalyx/Statements/RegistryLookup)
+and
+[`verification/Kalyx/Statements/RegistryItems/`](../../../verification/Kalyx/Statements/RegistryItems).
+The theorem of each is still `sorry`, so none of them is proved, and no function
+of the registry is at tier A3.
+
+| Statement | Requirement or rule | Content |
+| --- | --- | --- |
+| `LookupRepresentationFaithful` | [FUN-R01](#fun-r01), [FUN-R02](#fun-r02) | The reading of the identifiers, the roles, the byte slices and the records of the code as values of the specification loses nothing, neither a field of a record nor a byte after its name |
+| `NamedRefines` | [FUN-R01](#fun-r01) | `named` returns the answer of the specification for every byte slice and every record with a length of at most 8, the capacity of a name |
+| `LookupRefines` | [FUN-R01](#fun-r01) | `lookup` returns the identifier that the specification finds, or `None`, for every byte slice |
+| `ResolveRefines` | [FUN-R01](#fun-r01), [lookup and the entry](#lookup-and-the-entry) | `resolve` returns the identifier of a registered name; for every other name it is the call of `text`, followed by the error with the returned string, `Fault(Syntax)` with the span of the caller and without a cause frame |
+| `RecordRefines` | [FUN-R01](#fun-r01), [FUN-R02](#fun-r02) | `record` returns the five [identity fields](#identity-fields) of each of the eleven records, the zero bytes after the name included |
+| `LookupInvertsRecord` | [FUN-R01](#fun-r01), [FUN-R02](#fun-r02) | In the code itself, `lookup` returns an identifier exactly for the name in its record |
+| `LookupVectorWitnesses` | [FUN-R01](#fun-r01), [FUN-R02](#fun-r02) | The results of `lookup`, `resolve` and `record` on 36 inputs, written out |
+| `ItemsRepresentationFaithful` | [The record schema](#the-record-schema) | The reading of the 35 slot enumerations, of the items and of the entries of the identity list loses nothing, neither one of the 39 fields nor an entry of the quarter-turn table |
+| `ItemsRefine` | [FUN-R03](#fun-r03), [FUN-R04](#fun-r04), [FUN-R05](#fun-r05), [exemption list](#exemption-list), [numerical evaluation](#numerical-evaluation), [other fields](#other-fields) | `items` returns the labels of the specification in all 39 slots of each of the eleven records |
+| `IdentityRefines` | [FUN-R06](#fun-r06) | `identity` returns the five fields of each of the ten entries, with both positions of the records |
+| `CodeTableIsRegistry` | [FUN-R03](#fun-r03), [FUN-R04](#fun-r04), [FUN-R05](#fun-r05), [FUN-R06](#fun-r06) | The table read from `items` and `identity` is the table of the specification |
+| `CodeFactsHold` | [FUN-R07](#fun-r07) | The verified set computed from the table of the code has 247 facts, all different, and each of them holds |
+| `ItemsVectorWitnesses` | [FUN-R03](#fun-r03), [FUN-R06](#fun-r06) | The results of the two functions on all 21 inputs, written out |
+
+- **The statements about the specification.** `CodeTableIsRegistry` says that the
+  table of the code is the table `registry` of the specification. 14 of the 17
+  statements about the specification speak of this table, those of
+  `verification/Kalyx/Statements/Registry/Items.lean`, so each of them carries
+  over to the code. `RecordsFollowKeys` carries over by `RecordRefines` in what it
+  says of the record of each identifier, not in the order of the records, and
+  `LookupFindsNames` by `LookupRefines`, `LookupInvertsRecord` and
+  `ResolveRefines`, the part about the error of the entry only as far as the next
+  point says. `CallErrorOrder` is about the two checks that the call constructor
+  makes in `src/term/call.rs`. Neither target has this code, so no target lists
+  that statement, and it stays one about the specification. The component lane
+  `registry` checks the 17 proofs, and the lane `registry-code` the modules of the
+  13 refinement statements.
+- **What is trusted.** No statement has a hypothesis. The translation leaves one
+  function without a body, the private function `text`, which builds the message
+  of the error of the entry. `ResolveRefines`, and `LookupVectorWitnesses` with its
+  13 vectors of `resolve` for names that the registry does not hold, assume
+  nothing about it: for such a name they equate the call of `resolve` with the
+  call of `text` and what follows it, and if `text` did not return, neither
+  would `resolve`. So the kind, the span and the missing cause frames of the
+  error are stated of the code. That `text` returns normally, and with it
+  `resolve` for such a name, is trusted after review, and so is that `text` is
+  one call of `String::from`. The text of the message is not stated.
+- **What is not stated.** Besides the text of the message, no statement gives the
+  order in which the code stores its three static tables, the records, the items
+  and the identity list: the functions of both targets read them by a name or an
+  identifier, so another order, with the accesses changed to match, gives the same
+  results. Nor does a statement bound the work of a lookup or say that it is not
+  charged: `LookupRefines` says that `lookup` returns, not after how many steps.
+- **The labels themselves.** The 14 statements do not fix every label. They reject
+  a false fact of the verified set, and also one label that states a fact when
+  another that states nothing takes its place: with `NoValue` for `sin` at 0 the
+  set has 246 facts, and `VerifiedFacts` says 247. They allow some wrong labels
+  that are true of their record, such as `Zero` in place of `ZeroPi` for `asin` at
+  0, and any other method in the slot `expansion`, also one that is not valid for
+  the record, such as `CosineRecurrence` for `sin`. `ItemsRefine` rejects both
+  kinds, since it compares the labels themselves. The representation statements
+  allow a reading of the code that exchanges two names, two fields of one
+  enumeration or two positions, and loses nothing. The vectors and the
+  specification tests in
+  [`verification/Kalyx/SpecTests/RegistryLookup/`](../../../verification/Kalyx/SpecTests/RegistryLookup)
+  and
+  [`verification/Kalyx/SpecTests/RegistryItems/`](../../../verification/Kalyx/SpecTests/RegistryItems)
+  compare by name: every constructor of the identifiers, the roles, the 35 slot
+  enumerations and the three enumerations of the identity list, and every field
+  of `FunctionItems`. They also compare the positions of the quarter turns, of the
+  roles and of the records of an entry.
+- **Mutants.** `verification/targets.json` registers 32 edits of the source, 12
+  for the lookup and 20 for the items, and names for each the one theorem that
+  must fail on it: for the lookup those of `RecordRefines` (7), `NamedRefines`
+  (3), `LookupRefines` (1) and `ResolveRefines` (1), and for the items those of
+  `ItemsRefine` (19) and `IdentityRefines` (1). The gate runs them once the
+  targets are formal; none has been run as a mutant of its target yet.
 
 ## Deviations of the earlier implementation
 
@@ -1054,11 +1140,11 @@ with a test that rejects it:
 The registry is planned for tier A3 in release 0.3, so it is written in the
 provable subset of Rust from its first change, as the
 [architecture](../../architecture.md#verification-tiers) requires. Two proof
-targets are registered for it as planned, `function-registry-lookup` for
-`named`, `lookup`, `resolve` and `record`, and `function-registry-items` for
-`items` and `identity`; no statement of a refinement is written yet. An
-earlier trial extraction, with the proof tools pinned at that time, translated
-these six functions as they were then. The subset is that of the krepi
+targets are registered for it as planned, and the
+[refinement statements](#refinement-of-the-lookup-and-the-items) are about the
+translation of their six functions: `named`, `lookup`, `resolve` and `record` in
+`function-registry-lookup`, and `items` and `identity` in
+`function-registry-items`. The subset is that of the krepi
 convention on the provable subset of Rust, as
 [formal verification](../../formal-verification.md#provable-subset-and-design-rules)
 cites it: the constructs R1 to R7, the provable design rules 1 to 9 and the
@@ -1090,7 +1176,7 @@ loop shapes.
 - **External declarations.** An extraction needs the length and the indexing
   of byte slices and arrays, and, for the error of the entry, `Error::new` and
   the private function `text`, which builds the message and is one call of
-  `String::from`. The target planned for the lookup is to be cut at `text`:
+  `String::from`. The target `function-registry-lookup` is cut at `text`:
   the formal target `result-states` already declares `String::from`, and two
   targets may not both reach one external item
   ([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)).

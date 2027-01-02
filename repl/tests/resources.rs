@@ -12,13 +12,14 @@
 
 mod common;
 
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::Builder;
 
 use common::{
-    Counting, Library, Ran, Random, Watched, calculation, cancelled_at, context, converse, plain,
-    request,
+    Counting, Library, Ran, Random, Running, Watched, calculation, cancelled_at, context, converse,
+    plain, request,
 };
 use kalyx::command::serialize;
 use kalyx::context::{CancelFlag, Clock, MonotonicClock};
@@ -259,6 +260,197 @@ fn the_storage_of_a_request_has_two_ranges() {
         assert_eq!(over.state, start, "{last}");
         let fits = under(enough);
         assert_eq!((fits.line, fits.state), (whole.line, whole.state));
+    }
+}
+
+/// Sessions that hold a list, an assumption and a function, each under both
+/// limits, with their lines and what the program writes for them. Alone,
+/// `eval 1 + 2` fails under the first limit and fits the second one, which is one
+/// more. What the session holds then adds its nodes or its bytes: the request
+/// fails under that limit and under the one below the sum of both, and fits the
+/// sum. `:clear` removes bindings only, so the assumption still counts after it.
+const HOLDING: [&[(&str, &str)]; 6] = [
+    &[
+        (
+            "--limits max_nodes=2 eval 1 + 2",
+            "error\t0\t0\t0\tResourceLimit\t0..5\tField(max_nodes)\tValue\t2\tRequired(3)\tresource limit exceeded: max_nodes",
+        ),
+        ("--limits max_nodes=3 eval 1 + 2", "value\t0\t0\t0\t3"),
+        (
+            "let L = list(1, 2, 3)",
+            "committed\t0\t0\t0\t1\tlist\tlist(1, 2, 3)\t-\t-",
+        ),
+        (
+            "--limits max_nodes=3 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..1\tField(max_nodes)\tValue\t3\tRequired(5)\tresource limit exceeded: max_nodes",
+        ),
+        (
+            "--limits max_nodes=6 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..5\tField(max_nodes)\tValue\t6\tRequired(7)\tresource limit exceeded: max_nodes",
+        ),
+        ("--limits max_nodes=7 eval 1 + 2", "value\t0\t1\t0\t3"),
+        (":clear", "committed\t0\t1\t0\t2\tterm\t1\t-\t-"),
+        ("--limits max_nodes=3 eval 1 + 2", "value\t0\t2\t0\t3"),
+    ],
+    &[
+        (
+            "--limits max_storage_bytes=5 eval 1 + 2",
+            "error\t0\t0\t0\tResourceLimit\t4..5\tField(max_storage_bytes)\tValue\t5\tRequired(6)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "value\t0\t0\t0\t3",
+        ),
+        (
+            "let L = list(1, 2, 3)",
+            "committed\t0\t0\t0\t1\tlist\tlist(1, 2, 3)\t-\t-",
+        ),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..1\tField(max_storage_bytes)\tValue\t6\tRequired(31)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=31 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t4..5\tField(max_storage_bytes)\tValue\t31\tRequired(32)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=32 eval 1 + 2",
+            "value\t0\t1\t0\t3",
+        ),
+        (":clear", "committed\t0\t1\t0\t2\tterm\t1\t-\t-"),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "value\t0\t2\t0\t3",
+        ),
+    ],
+    &[
+        (
+            "--limits max_nodes=2 eval 1 + 2",
+            "error\t0\t0\t0\tResourceLimit\t0..5\tField(max_nodes)\tValue\t2\tRequired(3)\tresource limit exceeded: max_nodes",
+        ),
+        ("--limits max_nodes=3 eval 1 + 2", "value\t0\t0\t0\t3"),
+        (
+            "assume x: positive",
+            "committed\t0\t0\t0\t1\tassumption-scope\tx: positive\t-\t-",
+        ),
+        (
+            "--limits max_nodes=3 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t4..5\tField(max_nodes)\tValue\t3\tRequired(4)\tresource limit exceeded: max_nodes",
+        ),
+        (
+            "--limits max_nodes=4 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..5\tField(max_nodes)\tValue\t4\tRequired(5)\tresource limit exceeded: max_nodes",
+        ),
+        ("--limits max_nodes=5 eval 1 + 2", "value\t0\t1\t0\t3"),
+        (":clear", "committed\t0\t1\t0\t2\tterm\t0\t-\t-"),
+        (
+            "--limits max_nodes=3 eval 1 + 2",
+            "error\t0\t2\t0\tResourceLimit\t4..5\tField(max_nodes)\tValue\t3\tRequired(4)\tresource limit exceeded: max_nodes",
+        ),
+    ],
+    &[
+        (
+            "--limits max_storage_bytes=5 eval 1 + 2",
+            "error\t0\t0\t0\tResourceLimit\t4..5\tField(max_storage_bytes)\tValue\t5\tRequired(6)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "value\t0\t0\t0\t3",
+        ),
+        (
+            "assume x: positive",
+            "committed\t0\t0\t0\t1\tassumption-scope\tx: positive\t-\t-",
+        ),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..1\tField(max_storage_bytes)\tValue\t6\tRequired(15)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=15 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t4..5\tField(max_storage_bytes)\tValue\t15\tRequired(16)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=16 eval 1 + 2",
+            "value\t0\t1\t0\t3",
+        ),
+        (":clear", "committed\t0\t1\t0\t2\tterm\t0\t-\t-"),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "error\t0\t2\t0\tResourceLimit\t0..1\tField(max_storage_bytes)\tValue\t6\tRequired(15)\tresource limit exceeded: max_storage_bytes",
+        ),
+    ],
+    &[
+        (
+            "--limits max_nodes=2 eval 1 + 2",
+            "error\t0\t0\t0\tResourceLimit\t0..5\tField(max_nodes)\tValue\t2\tRequired(3)\tresource limit exceeded: max_nodes",
+        ),
+        ("--limits max_nodes=3 eval 1 + 2", "value\t0\t0\t0\t3"),
+        (
+            "fn f(x) = x",
+            "committed\t0\t0\t0\t1\tuser-function\tfn f(x) = x; captures: []\t-\t-",
+        ),
+        (
+            "--limits max_nodes=3 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..1\tField(max_nodes)\tValue\t3\tRequired(4)\tresource limit exceeded: max_nodes",
+        ),
+        (
+            "--limits max_nodes=5 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..5\tField(max_nodes)\tValue\t5\tRequired(6)\tresource limit exceeded: max_nodes",
+        ),
+        ("--limits max_nodes=6 eval 1 + 2", "value\t0\t1\t0\t3"),
+        (":clear", "committed\t0\t1\t0\t2\tterm\t1\t-\t-"),
+        ("--limits max_nodes=3 eval 1 + 2", "value\t0\t2\t0\t3"),
+    ],
+    &[
+        (
+            "--limits max_storage_bytes=5 eval 1 + 2",
+            "error\t0\t0\t0\tResourceLimit\t4..5\tField(max_storage_bytes)\tValue\t5\tRequired(6)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "value\t0\t0\t0\t3",
+        ),
+        (
+            "fn f(x) = x",
+            "committed\t0\t0\t0\t1\tuser-function\tfn f(x) = x; captures: []\t-\t-",
+        ),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t0..1\tField(max_storage_bytes)\tValue\t6\tRequired(17)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=17 eval 1 + 2",
+            "error\t0\t1\t0\tResourceLimit\t4..5\tField(max_storage_bytes)\tValue\t17\tRequired(18)\tresource limit exceeded: max_storage_bytes",
+        ),
+        (
+            "--limits max_storage_bytes=18 eval 1 + 2",
+            "value\t0\t1\t0\t3",
+        ),
+        (":clear", "committed\t0\t1\t0\t2\tterm\t1\t-\t-"),
+        (
+            "--limits max_storage_bytes=6 eval 1 + 2",
+            "value\t0\t2\t0\t3",
+        ),
+    ],
+];
+
+#[test]
+fn what_a_session_holds_counts_against_every_request() {
+    for lines in HOLDING {
+        let mut library = Library::new(Startup::default(), plain);
+        let mut program = Running::start(&mut Command::new(env!("CARGO_BIN_EXE_kalyx-repl")));
+        for (line, _) in lines {
+            library.take(line);
+            program.write(&format!("{line}\n"));
+        }
+        let out = lines.iter().map(|(_, written)| written.to_string());
+        let expected = Ran {
+            status: 1,
+            out: out.collect(),
+            err: Vec::new(),
+        };
+        assert_eq!(library.ran, expected);
+        assert_eq!(program.end(), expected);
     }
 }
 

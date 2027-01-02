@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "hash": "6ffe51c5b10a60e63f8c9aac635e6be71c0dbbef",
+  "hash": "8e0b31b397013dbbce1f1cb0a740ff797939c681",
   "statements": [
     {
       "name": "Kalyx.Statements.Fields.RingAxioms",
@@ -2695,6 +2695,84 @@
       "theorem": "Kalyx.Proofs.Registry.Rejections.falseFactsRejected",
       "module": "Kalyx.Proofs.Registry.Rejections",
       "state": "proved"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryLookup.LookupRepresentationFaithful",
+      "theorem": "Kalyx.Proofs.RegistryLookup.Refinement.lookupRepresentationFaithful",
+      "module": "Kalyx.Proofs.RegistryLookup.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryLookup.NamedRefines",
+      "theorem": "Kalyx.Proofs.RegistryLookup.Refinement.namedRefines",
+      "module": "Kalyx.Proofs.RegistryLookup.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryLookup.LookupRefines",
+      "theorem": "Kalyx.Proofs.RegistryLookup.Refinement.lookupRefines",
+      "module": "Kalyx.Proofs.RegistryLookup.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryLookup.ResolveRefines",
+      "theorem": "Kalyx.Proofs.RegistryLookup.Refinement.resolveRefines",
+      "module": "Kalyx.Proofs.RegistryLookup.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryLookup.RecordRefines",
+      "theorem": "Kalyx.Proofs.RegistryLookup.Refinement.recordRefines",
+      "module": "Kalyx.Proofs.RegistryLookup.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryLookup.LookupInvertsRecord",
+      "theorem": "Kalyx.Proofs.RegistryLookup.Refinement.lookupInvertsRecord",
+      "module": "Kalyx.Proofs.RegistryLookup.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryLookup.LookupVectorWitnesses",
+      "theorem": "Kalyx.Proofs.RegistryLookup.Vectors.lookupVectorWitnesses",
+      "module": "Kalyx.Proofs.RegistryLookup.Vectors",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryItems.ItemsRepresentationFaithful",
+      "theorem": "Kalyx.Proofs.RegistryItems.Refinement.itemsRepresentationFaithful",
+      "module": "Kalyx.Proofs.RegistryItems.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryItems.ItemsRefine",
+      "theorem": "Kalyx.Proofs.RegistryItems.Refinement.itemsRefine",
+      "module": "Kalyx.Proofs.RegistryItems.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryItems.IdentityRefines",
+      "theorem": "Kalyx.Proofs.RegistryItems.Refinement.identityRefines",
+      "module": "Kalyx.Proofs.RegistryItems.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryItems.CodeTableIsRegistry",
+      "theorem": "Kalyx.Proofs.RegistryItems.Refinement.codeTableIsRegistry",
+      "module": "Kalyx.Proofs.RegistryItems.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryItems.CodeFactsHold",
+      "theorem": "Kalyx.Proofs.RegistryItems.Refinement.codeFactsHold",
+      "module": "Kalyx.Proofs.RegistryItems.Refinement",
+      "state": "planned"
+    },
+    {
+      "name": "Kalyx.Statements.RegistryItems.ItemsVectorWitnesses",
+      "theorem": "Kalyx.Proofs.RegistryItems.Vectors.itemsVectorWitnesses",
+      "module": "Kalyx.Proofs.RegistryItems.Vectors",
+      "state": "planned"
     }
   ]
 }

@@ -472,6 +472,8 @@ compared every reply exactly; that replay passed at that commit, with Rust
 1.99.0, in the run that exported these files. An input that ends with
 `--work N` ran under that budget of the earlier implementation's work units,
 as in [Command-line cases](#command-line-cases).
+[Replay of the recorded sessions](#replay-of-the-recorded-sessions) says how
+kalyx replays them.
 
 ### Root calls
 
@@ -683,29 +685,33 @@ files totaling 1,053 rows in `tests/fixtures/` (replayed bit-exact on host by
 `tests/binary64.rs`) and selects 0 rows from `vectors/`. Each slice also
 states the number of rows that it selects in each of the three files, and no
 row is in two slices. Rows outside every slice in the three files are neither
-replayed nor counted as pending: the 6 remaining line-mode `repl` sessions and
+replayed here nor counted as pending: the 6 remaining line-mode `repl` sessions and
 188 other command-line cases of later releases (among them later `program`
 cases, `cancel`, `solve` and `matrix`); the 2,720 `expand` observations of the
 85 inputs other than the eight polynomial inputs; and the 486 root calls of
 the three requests `limit 0+`, `limit +inf` and `integral`. The integration
 test inventory (`integration_tests.tsv`) and the two terminal session
 transcripts (`terminal_session.tsv` and `terminal_collections.tsv`) are not
-selected by the three-file replay table; their release 0.3 subsets are tracked
-by the slices below. A test checks these numbers.
+selected by the three-file replay table; the slices below cover their release 0.3
+subsets, those of the transcripts by the
+[replay of the recorded sessions](#replay-of-the-recorded-sessions). A test checks
+these numbers.
 
 A slice is enabled when its entry in `SLICES` is marked enabled and the
 dispatch table of the command entry registers every command that it selects by
 name. The test looks each name up in the metadata of that table
 (`kalyx::command::operation`), since `execute` fails an operation that needs a
-session as it fails a name that the table does not hold. The other slices are
-marked pending (so slices with no
+session as it fails a name that the table does not hold. Every slice is enabled
+now. One that waits for a capability would be marked pending (so slices with no
 dispatch commands or row-id subsets remain pending until explicitly enabled):
-the test counts their rows, prints the counts and checks them, and replays
-none of them. The test reads the three files once and replays the rows of an
+the test counts the rows of such slices, prints the counts and checks them, and
+replays none of them. The test reads the three files once and replays the rows of an
 enabled slice, each row that it runs as one request through `execute`, but
-for the rows of `session_environment`, which run through `Session::execute`, and
-for the rows about the command line, which run through the program
-([below](#rows-that-run-through-the-program)):
+for the rows of `session_environment`, which run through `Session::execute`, for
+the rows about the command line, which run through the program
+([below](#rows-that-run-through-the-program)), and for the nine `repl` rows of
+`terminal_session`, which the crate `repl/` replays
+([below](#replay-of-the-recorded-sessions)):
 
 - A command-line case takes the input of the request from its arguments,
   the variable from `--var NAME`, or `x` without it, and runs under the
@@ -719,12 +725,13 @@ for the rows about the command line, which run through the program
   the command states. Its expectation is its `kind` and, for `ok`, its
   standard output without the final line feed. A case with the kind `usage`
   runs through the program, since the library entry has no usage error. A
-  case with `--work N` for an `N` other than 0 is not compared, but for six
+  case with `--work N` for an `N` other than 0 is not compared, but for seven
   that run through the program.
-- A case of `program` is written in the syntax of kalyx: `WRITTEN_PROGRAMS` in
-  `tests/slices.rs` holds the text of the two programs that are compared as requests
-  and differ, in which `;` stands between the statements, a call has its arguments in
-  parentheses and `run` stands before a command. The text of a third one is among the
+- A case of `program` is written in the syntax of kalyx, in which `;` stands
+  between the statements, a call has its arguments in parentheses and `run` stands
+  before a command. `WRITTEN_PROGRAMS` in `tests/slices.rs` holds the text of three
+  programs that differ. Two are compared as requests, and the third runs through the
+  program; its text and that of one more are among the
   [rows that run through the program](#rows-that-run-through-the-program).
 - A case of `assume` or `assumptions` runs in a new session under the default
   limits. The scope that `assumptions` takes becomes an entry of its role
@@ -739,17 +746,17 @@ for the rows about the command line, which run through the program
 - **Frozen algebraic literal rewrites (replay harness only).** The earlier
   command-line vectors are never edited; when a slice replays an expression
   operand or expected answer written with an earlier literal head,
-  `tests/slices.rs` mechanically rewrites only those literal heads to release
-  0.2 syntax before parsing:
+  `tests/support/expected.rs` mechanically rewrites only those literal heads to
+  release 0.2 syntax before parsing:
   - `principal(u, n)` $\mapsto$ `rootn(u, n)` (principal $n$-th root);
   - `radical(q, n)` $\mapsto$ `rootn(q, n)` when $q$ is a nonnegative rational
     literal, and `-rootn(-q, n)` when $q$ is a negative rational literal and
     $n$ is odd.
 - **Frozen real-set and interval literal mapping (replay harness only).**
   Because release 0.2 uses strictly additive `set_input` constructors rather
-  than bracketed intervals, `inf`, or `empty`, `tests/slices.rs` mechanically
-  translates frozen set/interval operands and expected outputs before replay
-  (leaving the vector files untouched):
+  than bracketed intervals, `inf`, or `empty`, `tests/support/expected.rs`
+  mechanically translates frozen set/interval operands and expected outputs before
+  replay (leaving the vector files untouched):
   - `empty` and `empty set` $\mapsto$ `union()`;
   - `(-inf, inf)` $\mapsto$ `reals()`;
   - `[a, b]` $\mapsto$ `Icc(a, b)`, `[a, b)` $\mapsto$ `Ico(a, b)`,
@@ -812,19 +819,20 @@ of the slice `collections`.
 
 #### Rows that run through the program
 
-34 command-line cases run through the program: 28 test the command line
-itself, and six are requests with `--work 1000000`, five with an answer and one
-with an error.
+35 command-line cases run through the program: 28 test the command line
+itself, and seven are requests with a budget, six with an answer and one with an
+error.
 `PROGRAM_CASES` in `tests/slices.rs` names them, and the replay runs the
 program `kalyx` on each, with an empty standard input, and checks its exit
 status and what it writes. 16 of them are usage errors with the same
-arguments in both programs. The other 18 differ, for one of three reasons,
+arguments in both programs. The other 19 differ, for one of three reasons,
 and the file keeps them as they are:
 
 | Reason | Cases | What kalyx does |
 | --- | --- | --- |
 | Options are read only before the operation; every argument after it is an operand. | the three `algebra/mfactor-...` cases with `--work 1000000`, `algebra/complex-equal-principal-square-root`, `algebra/field-value-with-named-variable` | The replay writes the options before the operation and the operands of the roles as `--operand ROLE=TEXT`; in `algebra/complex-equal-principal-square-root` it also writes `principal(3+4*i,2)` as `rootn(3+4*i,2)`, by the rewrites of literals above. The status is 0, the answer is that of the case, and the line is the one that `execute` and `serialize` give for the same request under the same `max_work`. |
 | The same | `environment/program-rejects-missing-argument` with `--work 1000000` | The replay writes the option before the operation and the program as `{ fn f(x) = x; call f() }`, which fails with `InvalidBinding` and status 1, as in the case. |
+| The same | `numerics/approx-reports-the-iteration-limit` with `--work 500000000` | The replay writes the option before the operation and the program as `{ let P = run precision(40, nearest, 1/1000000000000, 0, 16, 16, 1); run approx(exp(1), P) }`. The status is 0 and the line is the state `IterationLimit`, the status of the answer of the case. |
 | The same | `environment/program-invalid-work-is-a-usage-error` | The replay writes `--work bad` before the operation, which is a usage error, status 2, as in the case. |
 | The same | `algebra/factor-missing-variable-name-is-a-usage-error` | `factor x --var` factors the input `--var` in the variable `x` and fails with `UnknownSymbol`, status 1. |
 | The help is written from the dispatch table and lists only the operations of this release. | the six `interface/help-lists-...` cases | The help has status 0 and does not name the matrix operation of the case. |
@@ -844,6 +852,75 @@ cover what the second does with a session. The first of the two
 also has its options after the operation. Two of the six usage errors of
 `ex4_usage_errors_exit_with_status_2` are the two cases of the interface
 above.
+
+#### Replay of the recorded sessions
+
+`repl/tests/replay.rs` replays the two terminal sessions, the nine `repl` cases of
+the slice `terminal_session` and the sessions of ten more rows `interface::repl` and
+`interface::terminal` of `integration_tests.tsv`. The lines of a recording run in
+their order in one session, through the program `kalyx-repl` and on a `Session` of
+the library, which must give the same lines, diagnostics and status, byte for byte.
+The sessions of three tests, which the earlier implementation ran in a
+pseudo-terminal, run in the process of the test, with the prompt on. Each outcome is
+then compared with the recorded reply. When a line had failed, the earlier session
+wrote `session completed with errors` at its end; kalyx does not, and of the end of
+a session only the status is compared.
+
+| | `terminal_session.tsv` | `terminal_collections.tsv` | Together |
+| --- | --- | --- | --- |
+| lines that run | 187 | 26 | 213 |
+| lines that read a value of a later release | 27 | 2 | 29 |
+| lines about the members of a value, which are put off (`member`, `promote`) | 8 | 0 | 8 |
+| lines of later releases | 249 | 7 | 256 |
+
+- **Lines.** A line runs as it was typed or as the table of the test writes it in
+  the [line syntax](../docs/components/repl/contract.md) of kalyx: the options and
+  the variable before the operation, each operand with its role, a scope as
+  `x: real`, a ring as `variables` and `monomial_order`, a real set by its
+  constructors, a call with parentheses, and the scope of `assume` as
+  `assumptions` of two scopes, since `assume` changes the session in kalyx and
+  gives no scope to bind. An empty line stands for a line that does not run, so
+  the line numbers stay; where such a line bound a name, the name is bound to a
+  string, so that `:vars` and `:clear` find the same names.
+- **Values.** A value is compared as an [answer](#slice-replay) of the slices, without
+  the name that the reply of a `let` starts with. A real root that is written by
+  an isolating interval, `root(x^2 - 2, (1, 2))`, is first written by its index,
+  `root(x^2 - 2, 1)`. `:clear` is compared by the number of removed bindings and
+  `:vars` by the list of names; a scope is read with `parse_scope`; the ends of a
+  ball of the operation `ball` are compared; and a precision and a function are
+  compared by their text. A line that bound a name must commit.
+- **Errors.** A recording has the message of an error and not its kind. A table of
+  the test gives each message the kind that the earlier implementation built it
+  with, and the [errors contract](../docs/components/errors/contract.md#kinds-of-the-earlier-implementation)
+  gives the kind in kalyx.
+
+A table of the test, `KNOWN`, holds every difference with what kalyx gives now that
+the comparison finds, in the answer, the result state, the kind of an error, what is
+committed, how a line is written or read, the help, and the status of a session. The
+texts of errors and the last line of a session are not among them. The test fails
+when a row of the table does not differ or another row does:
+
+| Cause | Rows |
+| --- | --- |
+| An option stands after the calculation, where kalyx reads it as text; the replay writes it in front, and the outcome is compared. | 12 lines, 2 tests |
+| `--work` without a number is a usage error of the line, with a diagnostic and no error line. | 1 line, 2 tests |
+| `fexpr` and `f-diff` keep `sqrt(x^2)` for a real `x`; `f-refine` gives `abs(x)`. | 4 lines |
+| The condition that a value is not zero is written with `!=`, as in `0*(1/x)` with `x != 0`. | 2 lines |
+| The series of `sin(x)/x` has no condition `x != 0` and no assumption that `x` is real. | 1 line |
+| The text of a function is written from its tree, in the syntax of kalyx. | 4 lines |
+| `call f` without parentheses is a syntax error, and not an error of the number of arguments. | 1 line |
+| The end points of a set are evaluated while they are read, so a name of the session in them is an `UnknownSymbol`; the replay writes the value of the name. | 1 line |
+| `(1 + 2*i)^2` stays a power of a sum. | 1 line |
+| `sin(2*pi*k + pi/2)` stays as it is for an integer `k`; only rational multiples of $\pi$ are taken away. | 1 line |
+| An approximation that ends in a state binds no name, so a later `:clear` removes one binding less. | 2 lines |
+| A line that asks for no request is a usage error, and the session ends with status 2 in place of 1. | 1 line, 6 tests |
+| The help and the usage are written anew. | 2 cases, 2 tests |
+| `i` cannot be bound; the replay binds `k`. | 1 case |
+| A removal of a name without a binding commits. | 1 test |
+
+Of the 15 rows of `integration_tests.tsv` that the slice covers, 12 have a test of
+the same name in `repl/tests/replay.rs`, and 3 have their input, byte for byte, in
+`repl/tests/program.rs` and `repl/tests/session.rs`.
 
 #### The slices
 
@@ -871,16 +948,17 @@ above.
 | `session_environment` | `assume`, `assumptions` | | | 4, 0, 0 | enabled: 4 compared |
 | `command_line` | `-`, `--help`, `unknown` (8 by id) | | | 8, 0, 0 | enabled: 0 compared, 8 through the program |
 | `programs` | `program` (7 by id) | | | 7, 0, 0 | enabled: 3 compared, 4 through the program |
-| `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | pending |
+| `terminal_session` | `program`, `repl` (10 by id) | | | 10, 0, 0 | enabled: 1 through the program, 9 in the tests of `repl/` |
 
-The 22 enabled slices hold 198 command-line cases, 9,853 library observations
-and 1,296 root calls in `vectors/` (11,347 rows total, plus 6 external scalar
+The 23 enabled slices hold 208 command-line cases, 9,853 library observations
+and 1,296 root calls in `vectors/` (11,357 rows total, plus 6 external scalar
 fixture files totaling 1,053 rows for `binary64_scalar_fixtures` replayed
 bit-exact on host in `tests/binary64.rs`), and replay with all specification
-differences accounted for in `tests/slices.rs`. The pending slice holds 10
-command-line cases, 0 library observations and 0 root calls in `vectors/` (10
-rows total; it also covers 15 integration test inventory rows,
-222 rows of `terminal_session.tsv` and 28 rows of `terminal_collections.tsv`).
+differences accounted for in `tests/slices.rs` and `repl/tests/replay.rs`. No
+slice is pending. The slice `terminal_session` also covers 15 rows of
+`integration_tests.tsv`, 222 rows of `terminal_session.tsv` and 28 rows of
+`terminal_collections.tsv`, as the
+[replay of the recorded sessions](#replay-of-the-recorded-sessions) states.
 The slice `session_environment` also covers the 21 rows `environment::sessions`
 of `integration_tests.tsv`: 20 have a test of the same name in
 `tests/session.rs`, and the one that `LATER` names there needs an operation that
